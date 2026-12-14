@@ -3,6 +3,10 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
+// One reference day for the whole file, taken once, so every future date below is measured from the same moment (a fixed calendar date here stopped being in the future on 2026-12-01).
+const REFERENCE_DAY = Date.now();
+const daysAfterReference = (n: number) => new Date(REFERENCE_DAY + n * 86_400_000).toISOString().slice(0, 10);
+
 // decide_leave_approval()'s writes exist only within the transaction that
 // called it — like every asUser() call, that transaction always rolls back
 // at the end (see harness.ts). So checking its effect must happen with
@@ -709,8 +713,9 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       const { approvalId, requestId } = await seedPendingRequest({
         employeeId: EMPLOYEE_REPORT,
         approverId: USER_MANAGER,
-        startDate: "2026-12-01",
-        endDate: "2026-12-02",
+        // Not started yet on whatever day the suite runs: both dates are measured from the one reference day above.
+        startDate: daysAfterReference(30),
+        endDate: daysAfterReference(31),
         totalDays: 2,
       });
 
