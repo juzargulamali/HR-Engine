@@ -34,7 +34,7 @@ export function HandoverDecision({ handoverId }: { handoverId: string }) {
     <div className="rounded-md border border-primary/50 bg-primary/5 p-3" data-testid="handover-decision">
       <p className="flex items-center gap-1 text-sm font-medium">Your decision as Project Manager
         <InfoHint label="your decision">
-          <p>After accepting, open the Project Plan and press Bring in accepted technologies. That is a manual step: nothing is added to the plan automatically. Then break the scope into work.</p>
+          <p>After accepting, open the Tracker and press Bring in accepted technologies. That is a manual step: nothing is added to the plan automatically. Then break the scope into work.</p>
           <p className="mt-1.5">The brief is kept as it was agreed: later changes in Sales do not overwrite it.</p>
         </InfoHint>
       </p>

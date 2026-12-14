@@ -10,7 +10,7 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 - links: My Work -> /projects/work; Projects -> /projects; Project calendar -> /projects/calendar
 - screens: /projects; /projects/work; /projects/calendar
 
-Your own tasks are under My Work; the Projects page lists the projects you can see. A project opens on Work, with Timeline and Equipment beside it; the rest is under Manage project. The project's conversation is its group in Chat. JARVIS cannot read or change projects yet: use the screens.
+Your own tasks are under My Work; the Projects page lists the projects you can see. A project opens on the Tracker for the people who manage it and on Work for everyone else. Tracker, Work, Timeline, Equipment and Files are the tabs; Team and Feedback & changes are in the project header, and the rest is under Manage project. The project's conversation is its group in Chat. JARVIS cannot read or change projects yet: use the screens.
 
 1. Open My Work for your tasks, the reviews waiting for you and the blockers you can clear.
 2. Open Projects for the directory and choose a project. It opens on Work.
@@ -75,7 +75,7 @@ When Sales wins a job, the handover comes to Projects. Handovers waiting on you 
 
 1. Open the handover from My Day, or open Handovers.
 2. Read the brief.
-3. Press Accept handover to create the project with you as Project Manager; it opens on the project's Project Plan, and Sales is told in the app.
+3. Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.
 4. Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.
 5. If you press Accept twice, the same project opens: a second one is never created.
 
@@ -281,7 +281,7 @@ Dependencies on others are things outside the team that must happen first: struc
 
 Files & client plan holds the project's files and links and the client timeline. Anyone on the project can add and open files and links, and remove what they added; the Project Manager can remove any, and alone sees files marked Restricted. The client timeline shows only what was ticked for the client. Issuing freezes a numbered version and sends nothing; sent and accepted are recorded separately by the Project Manager. If the plan changes later, the latest version is marked Outdated until a new one is issued.
 
-1. Open the project, press Manage project and choose Files & client plan.
+1. Open the project and choose the Files tab.
 2. To add a file choose Upload a file, pick the file, choose What is it and press Upload file. For a link choose Add a link and press Add link.
 3. Project Manager: tick what the client sees (individual tasks only one by one), check What would be issued now, then press Issue this timeline (later, Issue a new version).
 4. Press Download PDF and send it to the client yourself. Then press Record as sent and say how and to whom.
@@ -297,7 +297,7 @@ Files & client plan holds the project's files and links and the client timeline.
 
 People & access lists everyone on a project, their role and their department team. The Project Manager, a temporary leader or a founder adds and removes people. Only people who already have Projects access can be added. A removed person loses the project's details, files, notices and Chat group straight away. The Project Manager and a department head cannot be removed until someone else takes that role.
 
-1. Open the project, press Manage project and choose People & access.
+1. Open the project and press Team in the project header.
 2. To add someone, choose them under Add a person, pick a department if you want one, and press Add to project.
 3. To remove someone, press Remove on their row, choose who takes over their open tasks if asked, and press Remove.
 4. For a department, press Add department team, name it and choose its head; use Department on a row to move a person.
@@ -313,7 +313,7 @@ People & access lists everyone on a project, their role and their department tea
 
 Feedback & changes keeps what was asked for after the job was agreed, and every change to the agreed scope. The Project Manager adds feedback as a correction or as a proposed change. Something outside the agreed scope needs a scope change proposal, and only a person with scope approval can approve or reject it, with a reason. Approving replaces the current scope; the original stays on record. No date or cost moves by itself, and a chat message never approves anything.
 
-1. Open the project, press Manage project and choose Feedback & changes.
+1. Open the project and press Feedback & changes in the project header.
 2. Project Manager: press Record feedback, say who gave it, what was asked and whether it is a correction or a proposed change, then Save feedback.
 3. The person responsible presses Update on the entry to set its status and say how it was resolved, declined or deferred.
 4. Project Manager: press Propose a scope change, write the whole scope as it would read and the effect on dates, then Record proposal.
@@ -364,7 +364,7 @@ When Sales submits a handover, a founder, an Operations Manager, or someone a fo
 1. Open Handovers under Projects, or open the handover from My Day.
 2. Read the brief: agreed scope, site and dates, equipment, dependencies and risks.
 3. Choose a person under Project Manager and press Assign Project Manager.
-4. To name someone else later, press Change Project Manager. On a live project it is under People & access and asks for a reason; both Project Managers are told.
+4. To name someone else later, press Change Project Manager. On a live project it is under Team (People & access) and asks for a reason; both Project Managers are told.
 5. If the person is not in the list, a founder gives them Projects access first.
 
 ## The Equipment tab of a project
@@ -407,31 +407,31 @@ Where your company uses dispatch notes, each time the warehouse sends equipment 
 - links: Handovers -> /projects/handovers; Projects -> /projects; My Work -> /projects/work; Requests -> /inventory/requests
 - screens: /projects/handovers; /projects/[id]/work; /projects/[id]/equipment
 
-A won job passes from Sales to a founder or Operations Manager, to the Project Manager, to the warehouse and back. Sales submits the handover. A founder or Operations Manager names the Project Manager, who accepts it: that creates the project and opens its Project Plan (the Work page is one click away). The Project Manager adds the team, plans the tasks and submits the equipment request. The warehouse reserves, sends out and later records what came back. Completing the project does not return equipment.
+A won job passes from Sales to a founder or Operations Manager, to the Project Manager, to the warehouse and back. Sales submits the handover. A founder or Operations Manager names the Project Manager, who accepts it: that creates the project and opens its Tracker (the Work page is one click away). The Project Manager adds the team, plans the tasks and submits the equipment request. The warehouse reserves, sends out and later records what came back. Completing the project does not return equipment.
 
 1. Sales: confirm the enquiry as won, then prepare and submit the handover.
 2. Founder or Operations Manager: open Handovers and press Assign Project Manager.
-3. Project Manager: press Accept handover (it opens the Project Plan, where you press Bring in accepted technologies), add people under Manage project, People & access, and add tasks on Work. Everyone added is in the project's Chat.
+3. Project Manager: press Accept handover (it opens the Tracker, where you press Bring in accepted technologies), add people under Team in the project header, and add tasks on Work. Everyone added is in the project's Chat.
 4. Project Manager: on Equipment, check the draft, tick its site runs and press Send to Warehouse; acknowledge the dispatch note when it comes.
 5. Project Manager: use Manage project, Complete project when the work is done. Warehouse: record the returns; the Project Manager confirms the return list.
 
-## The Project Plan of a project
+## The Tracker of a project
 - id: projects-delivery-plan
 - area: projects
 - status: published
-- keywords: project plan; delivery plan; plan the project; break a technology into requirements; technologies and activations; requirements; summary of what needs attention; next site date; delegate a section; accountable owner; start from a sequence; bring in accepted technologies; raise a correction
+- keywords: tracker; project tracker; one row per activation; project plan; delivery plan; plan the project; break a technology into requirements; technologies and activations; requirements; summary of what needs attention; next site date; delegate a section; accountable owner; start from a sequence; bring in accepted technologies; raise a correction
 - links: Projects -> /projects
 - screens: /projects/[id]/delivery
 
-The Project Plan is where the Project Manager breaks each technology of an accepted job into what it needs, gives each piece an owner and dates, and sees what holds up delivery. Everyone on the project can read it. Sections: Hardware, Content, Apps, Engineering & integration, Site work; a simple job may use only Hardware and Site work.
+The Tracker (called the Project Plan until December 2026) is where the Project Manager breaks each technology of an accepted job into what it needs, gives each piece an owner and dates, and sees what holds up delivery. Everyone on the project can read it. Sections: Hardware, Content, Apps, Engineering & integration, Site work; a simple job may use only Hardware and Site work.
 
-1. Open the project and choose the Project Plan tab (also the card at the top of Work, and where Accept handover takes you).
+1. Open the project and choose the Tracker tab (the project opens there for the people who manage it; also the card on Work, and where Accept handover takes you). Each activation is one row: owner, ready-by date, Hardware, Content, other work and the next action. Open a row to see its requirements; search, or choose Mine or Needs attention, to narrow the list.
 2. Read the strip at the top: the next site date, what needs attention (blockers first, then missing owners, late dependencies, hardware to source, equipment drafts to send) and the next action. Each item opens its row.
 3. Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date.
 4. Open a technology and press Add requirement, or Start from a sequence (Moodboard, Storyboard, First draft and so on, each waiting for the one before; rename, add or remove steps, give each an owner and dates).
 5. Use Who defines each section to hand a section to Engineering, Content, Programming or the Site Lead. Anyone can press Correction if something is wrong.
 
-## Hardware and releasing the Project Plan
+## Hardware and releasing the plan
 - id: projects-plan-hardware-and-release
 - area: projects
 - status: published
@@ -455,7 +455,7 @@ Release gives the work to the teams: each work requirement becomes one task for 
 - links: Projects -> /projects; My Work -> /projects/work
 - screens: /projects/[id]/delivery
 
-After release the task is the record: the person doing it updates it once in My Work, and the Project Plan, its Timeline and the milestone show the same status. Dates and owners change by proposal.
+After release the task is the record: the person doing it updates it once in My Work, and the Tracker, its Timeline and the milestone show the same status. Dates and owners change by proposal.
 
 1. Press Timeline beside Breakdown to see the same work with dates across; work with no dates is listed under the chart and a late predecessor is shown against the work that waits for it.
 2. A milestone shows how many of its tasks are complete and which are outstanding. All tasks complete means ready to confirm; confirming the milestone is a separate step on Work.
@@ -463,7 +463,7 @@ After release the task is the record: the person doing it updates it once in My 
 4. When a new owner, date or milestone is approved, or an old one is cleared, the task is updated to match. If the task cannot take it, the requirement says Task update pending.
 5. Project Manager: press Resolve, then Retry the update, or Keep the task as it is.
 
-## Fill the Project Plan from Excel
+## Fill the Tracker from Excel
 - id: projects-delivery-plan-excel
 - area: projects
 - status: published
@@ -471,13 +471,13 @@ After release the task is the record: the person doing it updates it once in My 
 - links: Projects -> /projects
 - screens: /projects/[id]/delivery/import
 
-You can prepare the Project Plan in Excel. Download template gives a workbook with a Deliverables sheet and an optional Breakdown sheet; a simple job needs only Deliverables. Export Excel gives the current plan with its IDs, so you can edit and import it again without making duplicates. Importing shows a preview first and changes nothing until you confirm; it never releases anything. Planned start dates, supply routes, details, milestones and waits-for are set on screen, not in the workbook.
+You can prepare the plan in Excel (the Excel menu on the Tracker). Download template gives a workbook with a Deliverables sheet and an optional Breakdown sheet; a simple job needs only Deliverables. Export Excel gives the current plan with its IDs, so you can edit and import it again without making duplicates. Importing shows a preview first and changes nothing until you confirm; it never releases anything. Planned start dates, supply routes, details, milestones and waits-for are set on screen, not in the workbook.
 
-1. On the Project Plan press Download template, or Export Excel to edit the current plan.
+1. On the Tracker open the Excel menu and press Download template, or Export Excel to edit the current plan.
 2. Fill one row per technology. Keep the ID columns as they are; leave them empty for new rows.
 3. Press Import Excel and upload the file. Read the preview: Add, Update, Unchanged, Needs attention.
 4. Answer anything under Needs attention, such as a name that matches two people, then press Import.
-5. Back on the Project Plan, the Project Manager presses Release plan when the work should go to the teams.
+5. Back on the Tracker, the Project Manager presses Release plan when the work should go to the teams.
 
 ## The closeout report of a project
 - id: projects-closeout-report
@@ -583,7 +583,7 @@ When a project is completed or archived, its group moves in Chat to a closed sec
 
 Quick add saves a whole list of requirements for one technology in one go, and saving it again never adds a row twice. Rows can be put in order by dragging or with the arrow buttons; the order is saved.
 
-1. Open the technology on the Project Plan and press Quick add. Choose the section if you are offered more than one.
+1. Open the activation's row on the Tracker and press Quick add. Choose the section if you are offered more than one.
 2. Type the rows, or press Paste a list, put one requirement on each line (a quantity can follow a tab, or be written like Batak unit x 4), and press Put these in the rows below. Add an owner and dates to any row.
 3. Press Add rows. Rows that are already in the plan are left as they are and the message says so. If a row is refused, nothing is added and the message names the row.
 4. To change the order, drag the grip at the start of a row, or press the up or down arrow beside it (Tab to the button, then Enter). The order is saved as you go and is the same for everyone.
@@ -644,9 +644,9 @@ Your decision applies to the one version you are looking at. If a newer version 
 - links: Projects -> /projects
 - screens: /projects/[id]/delivery
 
-The Deliverables view on the Project Plan gathers the expected outputs of a project, grouped by activation, with the current version, status and times.
+The Deliverables view on the Tracker gathers the expected outputs of a project, grouped by activation, with the current version, status and times.
 
-1. Open the project, go to Project Plan, then Deliverables.
+1. Open the project, go to Tracker, then Deliverables.
 2. Use Missing, Awaiting review, Changes requested or Approved to narrow the list.
 3. Open a row's Version history to see earlier versions and decisions.
 4. Press Export register (CSV) for a spreadsheet. It holds only what you can see on the screen: a restricted file appears as restricted.
@@ -659,9 +659,9 @@ The Deliverables view on the Project Plan gathers the expected outputs of a proj
 - links: Projects -> /projects
 - screens: /projects/[id]/plan
 
-The Site schedule is what happens at the venue. It is separate from the Project Plan's work schedule, which is the tasks. A plan with gaps still saves, and the gaps are listed with a link to fix each.
+The Site schedule is what happens at the venue. It is separate from the Tracker's work schedule, which is the tasks. A plan with gaps still saves, and the gaps are listed with a link to fix each.
 
-1. Open the project, go to Project Plan, then Site.
+1. Open the project, go to Tracker, then press Site schedule under Other schedules.
 2. Press Add activity, or Quick add to enter several runs in one go (for example installation 11 Nov, the live days 12 to 13 Nov, dismantling).
 3. Give each run an owner, a place, the date or time window and its time zone, and mark it Tentative or Confirmed.
 4. Changing the date of a Confirmed run asks you for a reason. Only the Project Manager can add or change site activities.
@@ -692,10 +692,10 @@ Each run can have a crew by role. A shipment records when it leaves, when it sho
 
 The crew card says where, when and what is ready, from the project's own records, so nothing is typed twice. The venue is the activity's own, else the project's, and says so. The date is the activity's own, else the project's installation or event date, only when the project has exactly one activity of that kind; with several runs nothing is guessed. A call time is personal: until the Project Manager sets it, the card says Not set yet.
 
-1. Project Manager: open Project Plan, Site and read Still missing from the briefing under each run.
+1. Project Manager: open the Tracker, then Site schedule, and read Still missing from the briefing under each run.
 2. If it says to choose which run a project date belongs to, press This run on the right one. Only that run gets the date.
 3. Press Crew (or Set call times), and beside a person's call time press Use the activity start. It needs a start time on the activity.
-4. Press Brief to set Hardware, Content and App by hand. Leave Not recorded to use the Project Plan; choose Not applicable when it does not apply.
+4. Press Brief to set Hardware, Content and App by hand. Leave Not recorded to use the Tracker; choose Not applicable when it does not apply.
 5. Anyone assigned opens My site assignments to read their card. Not applicable and Not recorded mean different things.
 
 ## The ⓘ help buttons
@@ -752,7 +752,7 @@ A new project's Work page opens with Set up your project team. Choose teams from
 
 The Project Manager can put a company employee on an installation activity without adding them to the project; they are labelled site-only. In Assign crew choose the role, call time and instructions; Brief records hardware, content and app readiness. A site-only technician sees only their own assignment under My site assignments: activity, role, venue, call time and instructions. They cannot open Project Chat, tasks, files or exports. Access ends when they are removed, or the activity or project ends.
 
-1. Open Project Plan and choose Site schedule.
+1. Open the Tracker and choose Site schedule under Other schedules.
 2. Press Assign crew on the activity and choose people, roles, call times and instructions.
 3. Press Brief to record Hardware, Content and App readiness.
 4. Read the warning if a person is already committed at that time, or give the reason for the override.
@@ -782,9 +782,9 @@ When the Project Manager hands in a version of a task's output, even on someone 
 - links: Projects -> /projects
 - screens: /projects/[id]/delivery
 
-The Project Plan view once called Timeline is now Work schedule: each activation and requirement as a bar by its dates. Installation, dismantling, crew and shipments stay under Site schedule. A week fits a normal desktop window; nine or thirty days scroll sideways inside the chart while the page stays still. Names and the date header stay pinned, Today is marked and rows print exact dates. Choose Day or Week, press Today, and hover, focus or tap a bar for details. Bars are read only.
+The Tracker view once called Timeline is now Work schedule: each activation and requirement as a bar by its dates. Installation, dismantling, crew and shipments stay under Site schedule. A week fits a normal desktop window; nine or thirty days scroll sideways inside the chart while the page stays still. Names and the date header stay pinned, Today is marked and rows print exact dates. Choose Day or Week, press Today, and hover, focus or tap a bar for details. Bars are read only.
 
-1. Open the project and choose Project Plan, then Work schedule.
+1. Open the project and choose Tracker, then Work schedule.
 2. Scroll the chart sideways, or press Today. On a phone the chart scrolls inside itself and the page stays still.
 3. Choose Day or Week.
 4. Hover, focus or tap a bar for its details.
@@ -813,7 +813,7 @@ Work lists the real task outputs with their review state and a link to each vers
 
 Every screen words a site activity the same way. A date from the project header reads Tentative, from the project header: a suggestion. A passed date with no recorded start reads Scheduled installation date passed, start unconfirmed. Started appears only when the Project Manager recorded it; a passed date never means the work began.
 
-1. Project Manager: open Project Plan, Site schedule and find the activity.
+1. Project Manager: open the Tracker, then Site schedule, and find the activity.
 2. When the crew actually begin, press Record started, add a note if useful, and press Record that work began.
 3. If it was recorded by mistake, press Clear start record. The activity goes back to its schedule wording.
 4. Technicians, Work, Calendar and Operations all read the same wording from that one record.
@@ -828,10 +828,10 @@ Every screen words a site activity the same way. A date from the project header 
 
 Preview briefing lets the Project Manager read exactly what one crew member will read, in a phone-sized frame: reporting status, call time, venue and the named contact first, then instructions and readiness. Anything missing is listed with a shortcut. The call time belongs to each person and is not the activity start.
 
-1. Open Project Plan, Site schedule and press Preview briefing beside Crew on the activity.
+1. Open the Tracker, then Site schedule, and press Preview briefing beside Crew on the activity.
 2. Choose the crew member at the top of the preview.
 3. Use the shortcuts to add the date, the venue or a call time, then press Refresh in the preview.
-4. Readiness appears for this run and, on its own line, as Project-wide readiness from the Project Plan. A finished task alone never marks an output approved or equipment ready.
+4. Readiness appears for this run and, on its own line, as Project-wide readiness from the Tracker. A finished task alone never marks an output approved or equipment ready.
 
 ## What crew are told when a date, venue or call time changes
 - id: projects-crew-change-notices

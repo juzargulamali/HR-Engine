@@ -110,7 +110,7 @@ html[data-theme="light"]:has(.os-v2) {
 }
 /* A faint teal glow at the top of a migrated page in the dark theme: depth, not decoration on content. */
 html:not([data-theme="light"]):has(.os-v2) body {
-  background-image: radial-gradient(60% 420px at 70% 0%, hsl(183 70% 30% / 0.14), transparent 70%);
+  background-image: radial-gradient(60% 420px at 70% 0%, hsl(183 70% 30% / 0.06), transparent 70%);
   background-repeat: no-repeat;
 }
 
@@ -142,11 +142,11 @@ html:not([data-theme="light"]):has(.os-v2) body {
   --os-purple: 268 80% 80%;
   --brand-deep: 176 66% 42%;
   --brand-glow: 178 70% 50%;
-  background: linear-gradient(180deg, hsl(195 46% 8.5%), hsl(195 46% 6.5%));
+  background: hsl(195 46% 7.5%);
   color: hsl(var(--foreground));
 }
-.os-topbar { background: hsl(195 46% 8%); border-bottom: 1px solid hsl(195 30% 17%); }
-.os-sidebar { border-right: 1px solid hsl(195 30% 15%); }
+.os-topbar { background: hsl(195 46% 7.5%); border-bottom: 1px solid hsl(195 30% 15%); }
+.os-sidebar { border-right: 1px solid hsl(195 30% 13%); }
 .os-chrome :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 
 /* ------------------------------------------------------------------ surfaces */
@@ -420,3 +420,26 @@ html[data-theme="light"] .os-chrome .os-badge[data-tone="green"], html[data-them
 @keyframes jarvis-pulse { 0% { box-shadow: 0 0 0 0 hsl(var(--accent) / 0.55); } 100% { box-shadow: 0 0 0 14px hsl(var(--accent) / 0); } }
 .jarvis-pulse { animation: jarvis-pulse 0.9s ease-out 1; }
 @media (prefers-reduced-motion: reduce) { .jarvis-pulse { animation: none; } .jarvis-launcher, .jarvis-launcher * { transition: none !important; } }
+
+/* ------------------------------------------------------------------ lighter surfaces (interface pilot: Projects & Tasks)
+   Added by `os-light` on a module's wrapper. Flat cards with one soft border, no shadow or gradient, tinted callouts instead of glowing ones, and status words
+   without a filled pill. Text, focus, selection and the error and warning colours are untouched, so contrast is unchanged. Other modules do not use the class. */
+.os-light .os-card,
+html:not([data-theme="light"]) .os-light .os-card,
+html[data-theme="light"] .os-light .os-card {
+  background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 10px; box-shadow: none;
+}
+.os-light .os-card .os-card,
+html:not([data-theme="light"]) .os-light .os-card .os-card,
+html[data-theme="light"] .os-light .os-card .os-card { background: transparent; border-color: hsl(var(--border) / 0.55); }
+html:not([data-theme="light"]) .os-light .os-card.os-warm, html[data-theme="light"] .os-light .os-card.os-warm { background: hsl(var(--os-amber) / 0.07); border-color: hsl(var(--os-amber) / 0.35); }
+html:not([data-theme="light"]) .os-light .os-card.os-cool, html[data-theme="light"] .os-light .os-card.os-cool { background: hsl(var(--primary) / 0.06); border-color: hsl(var(--primary) / 0.3); }
+.os-light .os-pill:not(button) { background: transparent; border-color: transparent; padding-left: 0; padding-right: 0; }
+.os-light button.os-pill { background: transparent; border-color: hsl(var(--border)); }
+.os-light .os-badge:not([data-tone="quiet"]) { background: hsl(var(--foreground) / 0.07); }
+.os-light .os-badge[data-tone="cyan"] { background: hsl(var(--accent) / 0.1); }
+.os-light .os-badge[data-tone="blue"] { background: hsl(var(--os-info) / 0.1); }
+.os-light .os-badge[data-tone="amber"] { background: hsl(var(--os-amber) / 0.1); }
+.os-light .os-badge[data-tone="red"] { background: hsl(var(--os-red) / 0.1); }
+.os-light .os-badge[data-tone="green"] { background: hsl(var(--os-green) / 0.1); }
+.os-light .os-badge[data-tone="purple"] { background: hsl(var(--os-purple) / 0.1); }

@@ -107,6 +107,11 @@ export interface PlanSummary {
   released: number;
   unreleased: number;
   pendingScope: number;
+  /** Activations in the plan, counted apart from requirements: a plan can have four activations and no requirement at all. */
+  activations: number;
+  /** Activations with no requirement yet, and the first of them (its key opens its row). */
+  needRequirements: number;
+  firstNeedingRequirements: string | null;
 }
 
 /** The next-step summary at the top: the next recorded site date, what needs attention (most urgent first) and the one next action. */
@@ -122,7 +127,11 @@ export function planSummary(plan: DeliveryPlan, today: string): PlanSummary {
   for (const a of attention) counts[a.kind] += 1;
   const lines = plan.items.reduce((n, i) => n + i.lines.length, 0);
   const released = plan.items.reduce((n, i) => n + i.lines.filter((l) => l.released_at).length, 0);
-  return { nextSite: upcoming, siteRecorded: dates.length > 0, attention, counts, next: attention[0] ?? null, lines, released, unreleased: lines - released, pendingScope: plan.scope?.pending?.length ?? 0 };
+  const bare = plan.items.filter((i) => i.lines.length === 0);
+  return {
+    nextSite: upcoming, siteRecorded: dates.length > 0, attention, counts, next: attention[0] ?? null, lines, released, unreleased: lines - released, pendingScope: plan.scope?.pending?.length ?? 0,
+    activations: plan.items.length, needRequirements: bare.length, firstNeedingRequirements: bare[0]?.key ?? null,
+  };
 }
 
 export const ATTENTION_LABELS: Record<Attention["kind"], string> = {

@@ -14,7 +14,7 @@ import { DeliveryPlanView, type DeliveryPlanViewProps } from "./delivery-plan-vi
 // jsdom has no <dialog> methods: open and close it the plain way so the dialog's contents can be read.
 HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
-afterEach(cleanup);
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });      // the Tracker keeps its filters and opened row in the address: start each test from a clean one
 const line = (over: Partial<DpLine>): DpLine => ({ id: "l1", key: "L0001", section: "content", description: "Welcome loop video", qty: 3, inv_item_id: null, assignee_id: "content", assignee_name: "Fictional Cara", needed_by: null, notes: null, released_at: null, version: 1, task: null, equipment: null, ...over });
 const wall: DpItem = {
   id: "i1", key: "D001", zone: "Entrance", title: "Interactive LED welcome wall", specs: "6 x 4 m, touch", owner_id: "eng", owner_name: "Fictional Eli", needed_by: "2027-03-01", image_file_id: null, released_at: "2026-11-12T08:00:00Z", version: 2, sort_order: 10,
@@ -41,8 +41,8 @@ const text = () => document.body.textContent ?? "";
 describe("Project Plan screen", () => {
   it("an ordinary member reads the whole plan, every section, with progress from the task and the equipment line, and can raise a correction but change nothing", () => {
     render(<DeliveryPlanView {...props(plan())} />);
-    expect(text()).toContain("D001 · Interactive LED welcome wall");
-    expect(text()).toContain("Accountable owner: Fictional Eli");
+    expect(text()).toContain("D001 Interactive LED welcome wall");
+    expect(screen.getByTestId("dp-activation-D001").textContent).toMatch(/Fictional Eli.*Ready by 1 Mar 2027/);
     expect(within(screen.getByTestId("dp-line-L0001")).getByText("Task in progress")).toBeTruthy();
     expect(within(screen.getByTestId("dp-line-L0002")).getByText("Sent 48 of 48, 30 returned, 18 still out")).toBeTruthy();     // delivered and returned stay separate
     expect(within(screen.getByTestId("dp-line-L0003")).getByText("Draft: not released")).toBeTruthy();
@@ -115,7 +115,9 @@ describe("Project Plan screen", () => {
 
   it("a finished project's plan is read-only for everyone, the manager included", () => {
     render(<DeliveryPlanView {...props(plan({ can_manage: true, my_sections: ["content"] }), { readOnly: true })} />);
-    expect(text()).toContain("This project is completed. Its delivery plan is read-only.");
+    expect(text()).toContain("This project is completed: the Tracker is a read-only record.");
+    expect(screen.getByTestId("dp-closed").querySelector('a[href="/projects/p1/history"]')).toBeTruthy();       // a closed project leads with completion, history and files
+    expect(screen.getByTestId("dp-closed").querySelector('a[href="/projects/p1/documents"]')).toBeTruthy();
     for (const name of ["Edit", "Add requirement", "Correction", "Approve change", "Accept correction"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.queryByTestId("dp-release")).toBeNull();
     expect(screen.queryByRole("link", { name: /Import Excel/ })).toBeNull();
@@ -124,7 +126,9 @@ describe("Project Plan screen", () => {
   it("an empty plan says what to do; a failed image read says so", () => {
     render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [], corrections: [], changes: [] }), { imagesFailed: true })} />);
     expect(text()).toContain("No technologies or activations yet");
-    expect(text()).toMatch(/download the template, fill it in Excel and import it/);
+    expect(text()).toMatch(/download the template from the Excel menu, fill it in and import it/);
+    expect(screen.getByTestId("summary-next").textContent).toMatch(/The Project Manager is still building the plan|Add the first activation/);
+    expect(screen.getByTestId("summary-attention").textContent).toMatch(/No activations yet/);      // never "nothing is holding the plan up"
     expect(text()).toContain("Could not load this project's image files");
   });
 
@@ -181,9 +185,10 @@ describe("Project Plan screen", () => {
     it("an activation shows name, quantity, owner, ready-by and a readiness summary; sections with no lines are not drawn; a delegated section with no input is named", () => {
       render1(r1({ delegations: [{ section: "content", user_id: "c", name: "Fictional Cara" }, { section: "engineering", user_id: "eng", name: "Fictional Eli" }] }));
       const card = screen.getByTestId("dp-activation-D001");
-      expect(card.textContent).toMatch(/D001 · Kids photobooth × 2/);
-      expect(card.textContent).toMatch(/Accountable owner: Fictional Eli · ready by 28 Apr 2027/);
-      expect(card.textContent).toMatch(/\d of 5 lines done · \d+ need/);
+      expect(card.textContent).toMatch(/D001 Kids photobooth × 2/);
+      expect(card.textContent).toMatch(/Fictional Eli.*Ready by 28 Apr 2027/);
+      expect(screen.getByTestId("tracker-progress-D001").textContent).toBe("0 of 2 released requirements finished · 3 drafts");      // real counts, no percentage
+      expect(screen.getByTestId("tracker-hardware-D001").textContent).toMatch(/0 of 2 finished · 1 draft · 1 on a draft request · 1 missing information/);
       expect(within(card).getAllByRole("heading", { level: 4 }).map((h) => h.textContent?.split(" · ")[0])).toEqual(["Hardware", "Content", "Apps"]);   // no Engineering or Site work heading: nothing recorded there
       expect(screen.getByTestId("dp-waiting-D001").textContent).toBe("Waiting for Fictional Eli: Engineering & integration");
       expect(screen.queryByText("No zone")).toBeNull();                                                                       // a project without zones shows no zone heading
@@ -238,10 +243,12 @@ describe("Project Plan screen", () => {
       expect(within(screen.getByTestId("tl-unscheduled")).getByText("Undated")).toBeTruthy();
     });
 
-    it("scope that exists only as a brief is shown beside the plan; accepted technologies not yet in the plan are offered once to the manager", () => {
+    it("scope that exists only as a brief is a collapsed panel that never takes a column from the table; accepted technologies not yet in the plan are offered once to the manager", () => {
       render1(r1({ scope: { brief: "Photobooth with a cartoon app, printed on the spot.", technologies: [], pending: [] } }));
       expect(screen.getByTestId("dp-brief").textContent).toMatch(/Photobooth with a cartoon app/);
-      expect(screen.getByTestId("dp-brief").closest(".grid")).toBeTruthy();
+      expect(screen.getByTestId("dp-brief").textContent).toMatch(/the handover has a brief only/);
+      expect(screen.getByTestId("dp-brief").closest(".grid")).toBeNull();                       // no side column beside the table
+      expect(screen.getByTestId("dp-brief").querySelector("details")?.hasAttribute("open")).toBe(false);      // the plan has activations to read it beside
       cleanup();
       render1(r1({ items: [], scope: { brief: null, technologies: [{ name: "Photobooth", qty: 2 }], pending: [{ name: "Photobooth", qty: 2 }, { name: "Cartoon app", qty: 1 }] } }));
       const pending = screen.getByTestId("dp-scope-pending").textContent ?? "";
@@ -339,3 +346,94 @@ describe("Project Plan screen: compact Breakdown, Quick add and order", () => {
     expect(screen.queryByRole("button", { name: /Move L0010/ })).toBeNull();
   });
 });
+
+describe("Tracker: rows, filters and messages (fictional data)", () => {
+  const bare = (n: number): DpItem => ({ id: `b${n}`, key: `D00${n}`, zone: "", title: `Activation ${n}`, specs: null, owner_id: null, owner_name: null, needed_by: null, image_file_id: null, released_at: null, version: 1, sort_order: n * 10, lines: [] });
+  const four = () => [bare(1), bare(2), bare(3), bare(4)];
+  const mgr = (items: DpItem[], over: Partial<DeliveryPlanViewProps> = {}) => render(<DeliveryPlanView {...props(plan({ can_manage: true, items, corrections: [], changes: [], delegations: [] }), { userId: "pm", ...over })} />);
+
+  it("four activations with no requirement are four rows needing requirements, never an empty plan", () => {
+    mgr(four());
+    expect(text()).not.toMatch(/Nothing in the plan yet|Add the first technology or activation/);
+    expect(screen.getByTestId("summary-needs-requirements").textContent).toBe("4 activations need requirements");
+    expect(screen.getByTestId("summary-next").textContent).toMatch(/Open D001 and add its requirements/);
+    expect(screen.getByTestId("tracker-count").textContent).toBe("4 activations");
+    for (const k of ["D001", "D002", "D003", "D004"]) expect(screen.getByTestId(`tracker-add-${k}`).textContent).toBe("Add requirements");
+    expect(screen.getByTestId("tracker-progress-D001").textContent).toBe("No requirements yet");
+    expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/Needs attention\s*4/);
+  });
+
+  it("the Add requirements action opens that exact row and lands on the existing Add requirement control", () => {
+    mgr(four());
+    const row = screen.getByTestId("dp-activation-D002");
+    expect(row.getAttribute("data-open")).toBe("false");
+    expect((screen.getByTestId("tracker-toggle-D002") as HTMLButtonElement).getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByTestId("tracker-add-D002"));
+    expect(screen.getByTestId("dp-activation-D002").getAttribute("data-open")).toBe("true");
+    expect(screen.getByTestId("dp-activation-D001").getAttribute("data-open")).toBe("false");          // only the chosen row opens
+    expect(within(row).getByRole("button", { name: "Add requirement" })).toBeTruthy();                  // the existing form, not a copy
+  });
+
+  it("a row opens and closes from its title, and its details are the existing breakdown", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [wall, kiosk, bare(3)] }), { userId: "pm" })} />);
+    const toggle = screen.getByTestId("tracker-toggle-D001");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(screen.getByTestId("dp-activation-D001")).getAllByRole("button", { name: "Edit" }).length).toBeGreaterThan(0);      // the activation's own Edit and each requirement's Edit
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("filters and search work on what is loaded, say how many match, and clear again; a plan with rows never says it is empty", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [wall, kiosk, bare(3)] }), { userId: "eng" })} />);
+    fireEvent.click(screen.getByTestId("tracker-filter-mine"));                         // eng owns D001
+    expect(screen.getByTestId("tracker-count").textContent).toBe("Showing 1 of 3");
+    expect(screen.queryByTestId("dp-activation-D002")).toBeNull();
+    fireEvent.click(screen.getByTestId("tracker-clear"));
+    expect(screen.getByTestId("tracker-count").textContent).toBe("3 activations");
+    fireEvent.change(screen.getByTestId("tracker-search"), { target: { value: "zzz-nothing" } });
+    expect(screen.getByTestId("tracker-no-match").textContent).toMatch(/No activation matches “zzz-nothing”\./);
+    expect(screen.getByTestId("tracker-no-match").textContent).toMatch(/The plan has 3 activations/);       // no matches is not no plan
+    fireEvent.click(within(screen.getByTestId("tracker-no-match")).getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByTestId("tracker-count").textContent).toBe("3 activations");
+  });
+
+  it("a link to an activation shows it even when the saved filter would hide it", () => {
+    window.history.replaceState(null, "", "/projects/p1/delivery?show=mine&open=D003");      // the address the page was made for
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [wall, kiosk, bare(3)] }), { userId: "pm", initialFilter: "mine", openKey: "D003" })} />);
+    expect(screen.getByTestId("dp-activation-D003").getAttribute("data-open")).toBe("true");
+    expect(screen.queryByTestId("dp-activation-D002")).toBeNull();
+  });
+
+  it("a page made for an earlier address takes the opened row and filter from the address it is shown at (Back from a task)", () => {
+    window.history.replaceState(null, "", "/projects/p1/delivery?show=attention&q=kiosk&open=D002");
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [wall, kiosk, bare(3)] }), { userId: "pm", initialFilter: "all", initialQuery: "", openKey: null })} />);
+    expect(screen.getByTestId("dp-activation-D002").getAttribute("data-open")).toBe("true");
+    expect((screen.getByTestId("tracker-search") as HTMLInputElement).value).toBe("kiosk");
+    expect(screen.getByTestId("tracker-filter-attention").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("a person who can only read sees no add action and is told who is awaited; a closed project offers none and keeps its link to history", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: false, my_sections: [], items: four(), corrections: [], changes: [], delegations: [] }))} />);
+    expect(screen.queryByTestId("tracker-add-D001")).toBeNull();
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("Waiting for the Project Manager to add requirements");
+    expect(screen.getByTestId("summary-next").textContent).toMatch(/Waiting for the Project Manager to add requirements/);
+    cleanup();
+    mgr(four(), { readOnly: true });
+    expect(screen.queryByTestId("tracker-add-D001")).toBeNull();
+    expect(screen.queryByTestId("summary-needs-requirements")).toBeNull();
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("No requirements were recorded");
+  });
+
+  it("the Excel template, import and export are one menu, and the old views stay reachable", () => {
+    mgr(four(), {});
+    expect(within(screen.getByTestId("dp-excel-menu")).getAllByRole("link").map((a) => a.textContent?.trim())).toEqual(["Download template", "Import Excel", "Export Excel"]);
+    cleanup();
+    render(<DeliveryPlanView {...props(plan({ can_manage: false, my_sections: [], items: four() }))} />);
+    expect(within(screen.getByTestId("dp-excel-menu")).getAllByRole("link").map((a) => a.textContent?.trim())).toEqual(["Download template", "Export Excel"]);       // import needs a section to edit
+    expect(screen.getByTestId("dp-view-timeline").getAttribute("href")).toBe("/projects/p1/delivery?view=timeline");
+    expect(screen.getByTestId("dp-view-deliverables").getAttribute("href")).toBe("/projects/p1/delivery?view=deliverables");
+  });
+});
+

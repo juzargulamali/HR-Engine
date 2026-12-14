@@ -82,7 +82,7 @@ describe("Add proposal version: upload the document or reuse one, in the same fo
   it("an existing file is reused without any upload; the restrictions sit behind one ⓘ", async () => {
     addProposal.mockResolvedValue({ error: null });
     render(<AddProposalForm opportunityId="o1" nextVersion={2} files={[{ id: FILE_ID, label: "Fictional deck.pdf" }]} />);
-    expect(screen.getAllByRole("button", { name: "More information" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^More information about/ })).toHaveLength(1);
     expect(screen.queryByText(/up to 20 MB/)).toBeNull();
     fireEvent.click(screen.getByLabelText("Use a file already added"));
     fireEvent.click(screen.getByRole("button", { name: "Add version 2 as a draft" }));

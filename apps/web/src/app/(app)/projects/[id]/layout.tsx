@@ -3,9 +3,9 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { allowedStatusMoves, canReopenProject, isFinishedProject, projectStatusLabel } from "@enginious-hr/domain";
 import { Alert } from "@/components/ui/alert";
-import { OsHero, OsTeamStack } from "@/components/os/hero";
 import { KindBadge, PriorityBadge, ProjectStatusBadge } from "@/components/projects/badges";
 import { ManageMenu } from "@/components/projects/manage-menu";
+import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectTabs } from "@/components/projects/project-tabs";
 import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectBudgetAccess } from "@/lib/budget/data";
@@ -22,7 +22,7 @@ import { BackToCalendar } from "@/components/projects/calendar/back-to-calendar"
 import { LoadError } from "@/components/workspace/states";
 
 /**
- * One project. Members and founders get a compact banner, three sections (Work, Timeline, Equipment), a fourth (Budget) for the people who may open it, a Chat button that opens the
+ * One project. Members and founders get a quiet header (title, status, Project Manager, the dates that matter, Team and Feedback & changes), five sections (Tracker, Work, Timeline, Equipment, Files), a sixth (Budget) for the people who may open it, a Chat button that opens the
  * project's group in the app-wide Chat panel (enrolled members only), and one "Manage project" menu for the rest; a person who can only see the summary (a Projects-access holder who is not a member, or a linked Sales person) gets
  * the summary page and neither: the details, discussion, plans and files are not theirs.
  */
@@ -88,28 +88,30 @@ export default async function ProjectLayout({ children, params }: { children: Re
         {/* Shown only on a record opened from a calendar entry: returns to that calendar with its date, view and filters. */}
         <BackToCalendar projectId={id} />
       </div>
-      <OsHero
-        eyebrow={project.reference}
+      <ProjectHeader
+        reference={project.reference}
         title={project.name}
-        sub={<><span className="hidden sm:inline">{project.reference} · </span>{view.companyName}</>}
+        company={view.companyName}
+        teamNames={team}
+        teamHref={view.level === "details" ? `${base}/people` : undefined}
+        feedbackHref={view.level === "details" ? `${base}/changes` : undefined}
         meta={
           <>
             <ProjectStatusBadge status={project.status} />
             <PriorityBadge priority={project.priority} />
             <KindBadge kind={project.kind} ongoing={project.is_ongoing} />
-            <span>Project Manager: <span className="font-medium text-white">{view.pmName}</span></span>
-            {details?.install_start ? <span>Installation: <span className="font-medium text-white">{dateText(details.install_start)}</span></span> : null}
-            {details?.event_start ? <span>Event: <span className="font-medium text-white">{dateRangeText(details.event_start, details.event_end)}</span></span> : null}
-            {briefId ? <Link href={handoverHref(briefId)} className="font-medium text-white underline underline-offset-4" data-testid="project-accepted-brief">Accepted brief</Link> : null}
+            <span>Project Manager: <span className="font-medium text-foreground">{view.pmName}</span></span>
+            {details?.install_start ? <span>Installation: <span className="font-medium text-foreground">{dateText(details.install_start)}</span></span> : null}
+            {details?.event_start ? <span>Event: <span className="font-medium text-foreground">{dateRangeText(details.event_start, details.event_end)}</span></span> : null}
+            {briefId ? <Link href={handoverHref(briefId)} className="font-medium text-foreground underline underline-offset-4" data-testid="project-accepted-brief">Accepted brief</Link> : null}
           </>
         }
       >
-        {team.length > 0 ? <OsTeamStack names={team} /> : null}
-        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} className="border-white/30 text-white hover:bg-white/10" /> : null}
+        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} className="border-transparent text-muted-foreground hover:text-foreground" /> : null}
         {view.level === "details" ? (
           <ManageMenu projectId={id} projectName={project.name} items={items} editable={editable} moves={moves} currentStatusLabel={projectStatusLabel(project.status)} />
         ) : null}
-      </OsHero>
+      </ProjectHeader>
       {view.level === "summary" ? (
         <Alert role="status">
           Summary only. Details, tasks, chat and files are for the people working on this project; the Project Manager can add you if you should take part.

@@ -44,7 +44,7 @@ describe("Send out", () => {
 
   it("a scan ticks a reserved unit; a code that is not reserved blocks the review; one already sent says so", async () => {
     render(send());
-    const box = screen.getByLabelText(/scan or type a code/i);
+    const box = screen.getByLabelText(/^scan or type a code/i);
     fireEvent.change(box, { target: { value: "pj-0403" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect((screen.getByLabelText(/PJ-0403/) as HTMLInputElement).checked).toBe(true);

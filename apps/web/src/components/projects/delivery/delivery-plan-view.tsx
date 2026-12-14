@@ -1,6 +1,6 @@
 import { SCHEDULE_PURPOSES } from "@/lib/projects/plan-view";
 import Link from "next/link";
-import { Download, FileSpreadsheet, Upload } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, Upload } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { InfoHint } from "@/components/ui/info-hint";
@@ -14,14 +14,16 @@ import {
 import { MilestonePanel, PlanSummaryStrip } from "@/components/projects/delivery/plan-summary";
 import { PlanTimeline } from "@/components/projects/delivery/plan-timeline";
 import { QuickAddDialog } from "@/components/projects/delivery/quick-add-dialog";
+import { TrackerList, type TrackerEntry } from "@/components/projects/delivery/tracker-list";
 import { ReorderableLines } from "@/components/projects/delivery/reorderable-lines";
 import {
-  activationReadiness, detailText, hardwareState, lateDependency, lineAttention, lineSchedule, planSummary, routeOf, timelineModel,
+  detailText, hardwareState, lateDependency, lineAttention, lineSchedule, planSummary, routeOf, timelineModel,
 } from "@/lib/projects/delivery-plan/insights";
 import {
-  byZone, canEditSection, describeChange, DP_CURRENT_SECTIONS, DP_SECTION_LABELS, DP_SECTIONS, itemProgress, lineProgress, releasePreview, sectionFamily, SUPPLY_ROUTE_LABELS,
+  canEditSection, describeChange, DP_CURRENT_SECTIONS, DP_SECTION_LABELS, DP_SECTIONS, lineProgress, releasePreview, sectionFamily, SUPPLY_ROUTE_LABELS,
   type DeliveryPlan, type DpItem, type DpLine, type DpSection,
 } from "@/lib/projects/delivery-plan/model";
+import { trackerRows, type TrackerFilter } from "@/lib/projects/delivery-plan/tracker";
 import { dateText, formatDateTime, todayIso } from "@/lib/projects/format";
 
 export interface DeliveryPlanViewProps {
@@ -38,17 +40,20 @@ export interface DeliveryPlanViewProps {
   openKey?: string | null;
   /** Today as YYYY-MM-DD; the page passes it so the same day is used throughout. */
   today?: string;
+  /** The Tracker's filter and search as the address carried them (`show`, `q`). */
+  initialFilter?: TrackerFilter;
+  initialQuery?: string;
 }
 
 const SECTION_ORDER: DpSection[] = ["hardware", "content", "apps", "engineering", "site", "programming", "installation", "testing"];
 const WORK_SECTIONS: DpSection[] = ["content", "apps", "engineering", "site"];
 
 /**
- * The Project Plan as drawn: technologies / activations (grouped by zone when the project has zones), what each needs, the next-step summary, milestones, and the
- * Breakdown / Work schedule views of the same records. It receives the plan already read for this person; which controls it draws follows `plan.can_manage` and
+ * The Project Plan as drawn, named the Tracker: one row per technology / activation (grouped by zone when the project has zones) that opens to what it needs, the next-step
+ * summary, milestones, and the Work schedule / Deliverables views of the same records. It receives the plan already read for this person; which controls it draws follows `plan.can_manage` and
  * `plan.my_sections`, and the database decides again on every action.
  */
-export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, nameOfUser, view = "breakdown", deliverablesSlot = null, openKey = null, today = todayIso() }: DeliveryPlanViewProps) {
+export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, nameOfUser, view = "breakdown", deliverablesSlot = null, openKey = null, today = todayIso(), initialFilter = "all", initialQuery = "" }: DeliveryPlanViewProps) {
   const manage = plan.can_manage && !readOnly;
   const editable = (s: DpSection) => !readOnly && canEditSection(plan, s);
   const mySections = DP_CURRENT_SECTIONS.filter(editable);
@@ -83,8 +88,6 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   const pendingNames = (scope?.pending ?? []).map((t) => String(t.name ?? "")).filter(Boolean);
   const briefOnly = !!scope?.brief && (scope.technologies ?? []).length === 0;
   const others = (self: string): LineChoice[] => allLines.filter((x) => x.l.id !== self && x.l.section !== "hardware").map((x) => ({ id: x.l.id, label: `${x.l.key} ${x.i.title}: ${x.l.description}` }));
-  const zones = byZone(plan.items);
-  const showZones = zones.length > 1 || (zones[0] !== undefined && zones[0].zone !== "No zone");
 
   const lineRow = (item: DpItem, l: DpLine) => {
     const p = lineProgress(l);
@@ -145,36 +148,18 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
     );
   };
 
-  const activation = (item: DpItem) => {
-    const prog = itemProgress(item);
-    const ready = activationReadiness(item, today);
+  const activationDetail = (item: DpItem) => {
     const sections = SECTION_ORDER.filter((s) => item.lines.some((l) => l.section === s));
     const itemPreview = releasePreview([item]);
     const waitingFor = plan.delegations.filter((d) => !item.lines.some((l) => sectionFamily(l.section) === sectionFamily(d.section)) && (DP_CURRENT_SECTIONS as readonly string[]).includes(sectionFamily(d.section)));
     const seqSection = WORK_SECTIONS.find(editable);
-    const open = openKey === item.key || plan.items.length <= 2;
     return (
-      <details key={item.id} id={`dp-${item.key}`} open={open} className="os-card group scroll-mt-24" data-testid={`dp-activation-${item.key}`}>
-        <summary className="flex cursor-pointer list-none flex-wrap items-start justify-between gap-x-4 gap-y-1.5 px-4 py-3 [&::-webkit-details-marker]:hidden">
-          <div className="min-w-0 flex-1 basis-72">
-            <p className="break-words text-sm font-semibold"><span className="font-mono text-[12px] font-normal text-muted-foreground">{item.key}</span> · {item.title}{item.qty ? <span className="font-normal text-muted-foreground"> × {item.qty}</span> : null}</p>
-            <p className="break-words text-[13px] text-muted-foreground">
-              Accountable owner: {item.owner_name ?? "not chosen yet"} · ready by {item.needed_by ? dateText(item.needed_by) : "no date recorded"} · {prog.text}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <OsBadge tone={ready.tone === "quiet" ? "quiet" : ready.tone} className="whitespace-normal! text-left">{ready.text}</OsBadge>
-            <OsBadge tone={item.released_at ? "green" : "quiet"}>{item.released_at ? "Released" : "Draft"}</OsBadge>
-            <span className="text-[13px] font-medium text-accent group-open:hidden">Open</span>
-            <span className="hidden text-[13px] font-medium text-accent group-open:inline">Close</span>
-          </div>
-        </summary>
-        <div className="space-y-3 border-t border-border px-4 py-3">
+      <div className="space-y-3" data-testid={`dp-detail-${item.key}`}>
           <div className="flex flex-wrap items-center gap-1.5">
             {manage ? <DeliverableDialog projectId={id} members={members} images={images} item={{ id: item.id, version: item.version, zone: item.zone, title: item.title, specs: item.specs, qty: item.qty ?? null, owner_id: item.owner_id, needed_by: item.needed_by, image_file_id: item.image_file_id, released: !!item.released_at }} /> : null}
             {manage && !item.released_at && item.lines.every((l) => !l.released_at) ? <RemoveDialog projectId={id} kind="deliverable" id={item.id} name={item.title} /> : null}
             {manage && item.lines.some((l) => !l.released_at) ? <ReleaseDialog projectId={id} itemId={item.id} label="Release" preview={itemPreview} /> : null}
-            {mySections.length > 0 ? <LineDialog projectId={id} itemId={item.id} sections={mySections} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others("")} /> : null}
+            {mySections.length > 0 ? <span data-dp-add><LineDialog projectId={id} itemId={item.id} sections={mySections} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others("")} /></span> : null}
             {quickSections.length > 0 ? <QuickAddDialog projectId={id} itemId={item.id} sections={quickSections} members={members} milestones={milestoneOptions} activationOwner={item.owner_name} /> : null}
             {seqSection ? <SequenceDialog projectId={id} itemId={item.id} section={seqSection} members={members} milestones={milestoneOptions} activationOwner={item.owner_name} /> : null}
             {!readOnly ? <CorrectionDialog projectId={id} targetType="deliverable" targetId={item.id} about={`${item.key} ${item.title}`} label="Correction" /> : null}
@@ -199,10 +184,14 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
               </div>
             );
           })}
-        </div>
-      </details>
+      </div>
     );
   };
+
+  const itemById = new Map(plan.items.map((i) => [i.id, i]));
+  const tracker = trackerRows(plan, { userId, today, readOnly, canAdd: mySections.length > 0, canRelease: manage }, imageName);
+  // The row summaries are cheap; the full breakdown (forms and all) is drawn only for the Tracker view that shows it.
+  const entries: TrackerEntry[] = view === "breakdown" ? tracker.map((row) => ({ row, detail: activationDetail(itemById.get(row.id)!) })) : [];
 
   const viewLink = (v: "breakdown" | "timeline" | "deliverables", label: string) => (
     <Link href={v === "breakdown" ? `${base}/delivery` : `${base}/delivery?view=${v}`} aria-current={view === v ? "page" : undefined} data-testid={`dp-view-${v}`}
@@ -210,24 +199,32 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   );
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold">Project Plan<InfoHint label="the Project Plan" className="ml-1.5" testId="dp-help">
-            <p>Break each technology into what it needs, assign and schedule it, then release it.</p>
-            <p className="mt-1.5">Work is entered once: Release creates the tasks and adds stock-matched hardware to the draft equipment request. Progress comes from those tasks and from Inventory.</p>
+          <h2 className="text-lg font-semibold" data-testid="tracker-heading">Tracker<InfoHint label="the Tracker" className="ml-1.5" testId="dp-help">
+            <p>One row per technology or activation. Open a row to break it into what it needs, assign and schedule it, then release it.</p>
+            <p className="mt-1.5">Work is entered once: Release creates the tasks and adds stock-matched hardware to the draft equipment request. Progress comes from those tasks and from Inventory, so it is never typed in twice. This is the same plan as before the Tracker was named.</p>
           </InfoHint></h2>
-          <p className="text-sm"><Link href={`${base}/work`} className="underline underline-offset-2">Open the Work overview</Link></p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a href={`/api/projects/${id}/delivery-plan/template`} className={buttonVariants({ variant: "outline", size: "sm" })}><Download className="h-4 w-4" aria-hidden /> Download template</a>
-          {mySections.length > 0 ? <Link href={`${base}/delivery/import`} className={buttonVariants({ variant: "outline", size: "sm" })}><Upload className="h-4 w-4" aria-hidden /> Import Excel</Link> : null}
-          <a href={`/api/projects/${id}/delivery-plan/export`} className={buttonVariants({ variant: "outline", size: "sm" })}><FileSpreadsheet className="h-4 w-4" aria-hidden /> Export Excel</a>
           {manage ? <DeliverableDialog projectId={id} members={members} images={images} /> : null}
           {manage ? <ReleaseDialog projectId={id} label={drafts > 0 ? `Release plan (${drafts} draft ${drafts === 1 ? "line" : "lines"})` : "Release plan"} preview={preview} /> : null}
+          <details className="relative" data-testid="dp-excel-menu">
+            <summary className={`${buttonVariants({ variant: "outline", size: "sm" })} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}><FileSpreadsheet className="h-4 w-4" aria-hidden /> Excel <ChevronDown className="h-3.5 w-3.5" aria-hidden /></summary>
+            <div className="absolute right-0 z-20 mt-1 flex w-56 flex-col rounded-md border border-border bg-raised p-1 shadow-lg" role="group" aria-label="Excel template, import and export">
+              <a href={`/api/projects/${id}/delivery-plan/template`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><Download className="h-4 w-4" aria-hidden /> Download template</a>
+              {mySections.length > 0 ? <Link href={`${base}/delivery/import`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><Upload className="h-4 w-4" aria-hidden /> Import Excel</Link> : null}
+              <a href={`/api/projects/${id}/delivery-plan/export`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><FileSpreadsheet className="h-4 w-4" aria-hidden /> Export Excel</a>
+            </div>
+          </details>
         </div>
       </div>
-      {readOnly ? <Muted>This project is {statusWord}. Its delivery plan is read-only.</Muted> : null}
+      {readOnly ? (
+        <p className="text-sm" data-testid="dp-closed">
+          This project is {statusWord}: the Tracker is a read-only record. <Link href={`${base}/work`} className="font-medium underline underline-offset-2">Completion and work</Link> · <Link href={`${base}/history`} className="font-medium underline underline-offset-2">History</Link> · <Link href={`${base}/documents`} className="font-medium underline underline-offset-2">Files</Link>
+        </p>
+      ) : null}
       {imagesFailed ? <Alert variant="warning" role="status">Could not load this project&apos;s image files, so a reference image cannot be chosen or named just now.</Alert> : null}
 
       {manage && pendingNames.length > 0 ? (
@@ -238,11 +235,11 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </section>
       ) : null}
 
-      <PlanSummaryStrip projectId={id} summary={summary} manage={manage} releaseHint={releaseHint} />
+      <PlanSummaryStrip projectId={id} summary={summary} manage={manage} canAdd={mySections.length > 0} readOnly={readOnly} releaseHint={releaseHint} />
 
-      <div className={briefOnly ? "grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : "space-y-5"}>
+      <div className="space-y-5">
         <div className="min-w-0 space-y-5">
-          <nav aria-label="Plan views" className="flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border p-1">{viewLink("breakdown", "Breakdown")}{viewLink("timeline", "Work schedule")}{viewLink("deliverables", "Deliverables")}</nav>
+          <nav aria-label="Plan views" className="flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border p-1">{viewLink("breakdown", "Tracker")}{viewLink("timeline", "Work schedule")}{viewLink("deliverables", "Deliverables")}</nav>
           <p className="text-[13px] text-muted-foreground" data-testid="dp-schedules-links">
             Other schedules: <Link href={`${base}/plan?plan=site`} className="font-medium underline underline-offset-2" data-testid="dp-site-schedule-link">Site schedule</Link> (who is where on site), <Link href={`${base}/plan?plan=delivery`} className="font-medium underline underline-offset-2">Delivery timeline</Link> (dates the client sees) and <Link href={`${base}/plan?mode=calendar`} className="font-medium underline underline-offset-2">Calendar</Link>.
             <InfoHint label="which schedule is which" className="ml-1" testId="dp-schedule-purposes">
@@ -284,32 +281,27 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
             </Panel>
           ) : null}
 
-          {milestones.length > 0 ? <MilestonePanel projectId={id} milestones={milestones} /> : null}
-
           {view === "deliverables" ? (
             deliverablesSlot ?? <Muted>The deliverables register could not be shown.</Muted>
           ) : view === "timeline" ? (
             <PlanTimeline projectId={id} model={timelineModel(plan, today)} today={today} />
           ) : plan.items.length === 0 ? (
             <EmptyState icon={FileSpreadsheet} title="No technologies or activations yet"
-              description={manage ? "Add the first technology or activation, bring in what the handover accepted, or download the template, fill it in Excel and import it. A simple job needs only a few rows." : "The Project Manager builds the plan. You will see the whole plan here."} />
-          ) : zones.map((g) => (
-            <section key={g.zone} aria-label={showZones ? `Zone ${g.zone}` : "Technologies and activations"} className="space-y-3">
-              {showZones ? <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{g.zone} <span className="font-normal">({g.items.length})</span></h3> : null}
-              {g.items.map(activation)}
-            </section>
-          ))}
+              description={manage ? "Bring in what the handover accepted, add the first activation, or download the template from the Excel menu, fill it in and import it. A simple job needs only a few rows." : "The Project Manager builds the plan. You will see the whole plan here."} />
+          ) : (
+            <TrackerList projectId={id} entries={entries} initialFilter={initialFilter} initialQuery={initialQuery} openKey={openKey} />
+          )}
+
+          {milestones.length > 0 ? <MilestonePanel projectId={id} milestones={milestones} /> : null}
         </div>
 
+        {/* The accepted scope never takes a column from the table: a collapsed panel, open only while the plan has no activation to read it beside. */}
         {scope?.brief ? (
-          <aside aria-label="Accepted scope" className={briefOnly ? "lg:sticky lg:top-4" : ""} data-testid="dp-brief">
-            {briefOnly ? (
-              <Panel title="Accepted scope (brief)" hint="The handover has the scope as a brief only, with no list of technologies. Read it here while you build the plan.">
-                <p className="whitespace-pre-wrap break-words text-sm">{scope.brief}</p>
-              </Panel>
-            ) : (
-              <details className="os-card px-4 py-3"><summary className="cursor-pointer text-sm font-semibold">Accepted scope (brief)</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{scope.brief}</p></details>
-            )}
+          <aside aria-label="Accepted scope" data-testid="dp-brief">
+            <details className="os-card px-4 py-3" open={plan.items.length === 0 || undefined}>
+              <summary className="cursor-pointer text-sm font-semibold">Accepted scope (brief){briefOnly ? <span className="font-normal text-muted-foreground"> · the handover has a brief only, with no list of technologies</span> : null}</summary>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm">{scope.brief}</p>
+            </details>
           </aside>
         ) : null}
       </div>

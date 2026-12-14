@@ -1,0 +1,195 @@
+// Real-browser check of the Tracker (Enginious OS upgrade, Phase 1). LOCAL STACK ONLY (see README.md). Seed first with `seed/project-tracker.sh`, then run against the production build.
+//   MODE=after (default)  asserts the behaviour and takes the screenshots of the new interface
+//   MODE=before           takes the same screenshots of the OLD build (main) with no assertions, for the before/after pairs
+// Fictional data only: a mall with four activations and no requirements (and an empty draft equipment request), and an exhibition of eight activations in three zones.
+// Checks: the landing for a manager and a member, the populated Tracker at 390 and 1366 px in both themes, a row opened and its next action followed and returned to, one permitted draft
+// edit through the existing form, filters and search, a direct link that a filter would hide, the old addresses, the Files tab, the Work page's single listing of the equipment draft,
+// overflow (page and nested wrappers), a member who may not edit, a summary-only viewer, and two pages outside Projects after the shared styling change.
+import { chromium, newPage, login, BASE, psql as sql } from "./lib.mjs";
+import { mkdirSync } from "node:fs";
+const MODE = process.env.MODE === "before" ? "before" : "after";
+const SHOTS = process.env.SHOTS_DIR ?? "/tmp/tracker-shots";
+mkdirSync(SHOTS, { recursive: true });
+const browser = await chromium.launch();
+let page = null; let fails = 0; let passes = 0;
+const DESKTOP = { width: 1366, height: 900 }; const PHONE = { width: 390, height: 844 };
+const as = async (email, viewport = DESKTOP, theme = "dark") => { if (page) await page.context().close(); page = await newPage(browser, viewport, theme); await login(page, `${email}@e2e.local`); return page; };
+const step = async (name, fn) => {
+  if (MODE === "before" && /^assert:/.test(name)) return;
+  try { await fn(); passes++; console.log("PASS", name); }
+  catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 50)}.png`, fullPage: true }).catch(() => {}); }
+};
+const idOf = (name) => sql(`select id from proj_projects where name like '${name}%'`);
+const EXPO = idOf("Fictional Heritage Expo"); const FOUR = idOf("Fictional Mall Kiosks");
+const text = async () => (await page.locator("main").innerText().catch(() => page.locator("body").innerText()));
+const go = async (path) => { await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); };
+const shot = async (name, full = true) => { await page.screenshot({ path: `${SHOTS}/${MODE}-${name}.png`, fullPage: full }); };
+// No sideways scroll on the page, and none inside any wrapper (a clipped table or menu hides what it cannot show).
+const noOverflow = async (what) => {
+  const r = await page.evaluate(() => {
+    const page = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest(".sr-only") || e.classList.contains("sr-only")) return false; const s = getComputedStyle(e); return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
+      .slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} ${e.scrollWidth}>${e.clientWidth}`);
+    return { page, bad };
+  });
+  if (r.page > 1) throw new Error(`${what}: the page scrolls sideways by ${r.page}px`);
+  if (r.bad.length) throw new Error(`${what}: clipped content in ${r.bad.join("; ")}`);
+};
+const toggle = async (key) => { const b = page.getByTestId(`tracker-toggle-${key}`); if ((await b.getAttribute("aria-expanded")) !== "true") await b.click(); };
+
+// ------------------------------------------------------------------------------------------------------------------------------ the manager
+await as("mgr");
+await step("assert: the project home lands a manager on the Tracker, and a member on Work", async () => {
+  await page.goto(`${BASE}/projects/${EXPO}`, { waitUntil: "networkidle" });
+  if (!page.url().endsWith(`/projects/${EXPO}/delivery`)) throw new Error(`a manager landed on ${page.url()}`);
+  const t = await page.locator("nav[aria-label='Project sections'] a").allInnerTexts();
+  if (!/^Tracker,Work,Timeline,Equipment,Files(,Budget)?$/.test(t.join(","))) throw new Error(`tabs: ${t.join(",")}`);
+  if ((await page.locator("nav[aria-label='Project sections'] [aria-current='page']").innerText()).trim() !== "Tracker") throw new Error("the Tracker tab is not the active one");
+});
+await go(`/projects/${FOUR}/delivery`);
+await step("assert: four activations with no requirement read as four rows needing requirements, never as an empty plan", async () => {
+  const t = await text();
+  if (/Nothing in the plan yet|Add the first technology or activation/.test(t)) throw new Error("the false empty message is back");
+  if (!/4 activations need requirements/.test(t)) throw new Error("the count is missing");
+  for (const k of ["D001", "D002", "D003", "D004"]) if (!(await page.getByTestId(`tracker-add-${k}`).isVisible())) throw new Error(`no Add requirements action on ${k}`);
+});
+await shot("four-1366-dark");
+await step("assert: Add requirements opens that row on the existing form and one draft requirement is saved", async () => {
+  await page.getByTestId("tracker-add-D002").click();
+  await page.waitForTimeout(300);
+  if ((await page.getByTestId("dp-activation-D002").getAttribute("data-open")) !== "true") throw new Error("the row did not open");
+  await page.getByTestId("dp-activation-D002").getByRole("button", { name: "Add requirement" }).click();
+  const d = page.getByRole("dialog"); await d.waitFor();
+  const sec = d.getByLabel("Section"); if (await sec.count()) await sec.selectOption({ label: "Content" }).catch(() => {});
+  await d.getByLabel(/What is needed|Content name|Deliverable/i).first().fill("Wayfinding map artwork");
+  await d.getByRole("button", { name: "Add requirement" }).click();
+  for (let i = 0; i < 40 && sql(`select count(*) from proj_dp_lines where project_id='${FOUR}' and description='Wayfinding map artwork'`) !== "1"; i++) await page.waitForTimeout(250);
+  if (sql(`select count(*) from proj_dp_lines where project_id='${FOUR}' and description='Wayfinding map artwork'`) !== "1") throw new Error("the requirement was not saved");
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.reload({ waitUntil: "networkidle" });
+  const t = await text();
+  if (!/3 activations need requirements/.test(t)) throw new Error("the count did not follow the save");
+});
+
+await go(`/projects/${EXPO}/delivery`);
+await step("assert: the first activation is visible without scrolling through explanatory panels (1366 x 900)", async () => {
+  const box = await page.getByTestId("dp-activation-D001").boundingBox();
+  if (!box || box.y + 60 > DESKTOP.height) throw new Error(`the first row starts at y=${box?.y}`);
+});
+await shot("expo-1366-dark");
+await step("assert: the populated Tracker draws one row per activation with owner, ready-by, source states and a specific next action", async () => {
+  const n = await page.locator('[data-testid^="dp-activation-"]').count();
+  if (n !== 8) throw new Error(`${n} rows`);
+  const t = await text();
+  for (const w of ["entrance", "main hall", "lounge", "needs attention", "no requirements yet", "blocked", "on a draft request"]) if (!t.toLowerCase().includes(w)) throw new Error(`missing "${w}"`);
+  if (/\d+%/.test(await page.getByTestId("tracker").innerText())) throw new Error("a percentage is shown");
+  if (!(await page.getByTestId("tracker-next-D003").innerText()).trim()) throw new Error("no next action on D003");
+});
+await step("assert: a row opens to the existing breakdown, its next action opens the exact requirement, and going to the task and back returns to the same row", async () => {
+  await page.getByTestId("tracker-next-D003").click();
+  await page.waitForTimeout(400);
+  if ((await page.getByTestId("dp-activation-D003").getAttribute("data-open")) !== "true") throw new Error("the row did not open");
+  if (!/open=D003/.test(page.url())) throw new Error(`the address does not name the opened row: ${page.url()}`);
+  await shot("expo-1366-row-open-dark", false);
+  await page.getByTestId("dp-activation-D003").getByRole("link", { name: "Open task" }).first().click();
+  await page.waitForURL(/\/work\?task=/); await page.waitForLoadState("networkidle");
+  await page.goBack({ waitUntil: "networkidle" });
+  // The page is drawn first and the opened row is taken from the address as soon as it is on screen: allow it a moment.
+  await page.waitForFunction(() => document.querySelector('[data-testid="dp-activation-D003"]')?.getAttribute("data-open") === "true", null, { timeout: 5000 }).catch(() => { throw new Error("Back did not return to the opened row"); });
+});
+await step("assert: filters and search work on the loaded plan, and a direct link beats a filter", async () => {
+  await go(`/projects/${EXPO}/delivery`);
+  await page.getByTestId("tracker-filter-attention").click();
+  const n = Number((await page.getByTestId("tracker-count").innerText()).match(/Showing (\d+) of 8/)?.[1] ?? 0);
+  if (n < 2 || n > 7) throw new Error(`Needs attention shows ${n} of 8`);
+  await page.getByTestId("tracker-search").fill("zzzz nothing");
+  if (!(await page.getByTestId("tracker-no-match").isVisible())) throw new Error("no no-match message");
+  if (!/The plan has 8 activations/.test(await page.getByTestId("tracker-no-match").innerText())) throw new Error("no-match does not say the plan has rows");
+  await page.getByTestId("tracker-clear").first().click();
+  await go(`/projects/${EXPO}/delivery?show=mine&open=D008`);
+  if (!(await page.getByTestId("dp-activation-D008").isVisible())) throw new Error("a linked row was hidden by the filter");
+  if ((await page.getByTestId("dp-activation-D008").getAttribute("data-open")) !== "true") throw new Error("a linked row was not opened");
+});
+await step("assert: the old addresses still land where they did", async () => {
+  await go(`/projects/${EXPO}/delivery?view=timeline`);
+  if (!(await page.getByTestId("dp-view-timeline").getAttribute("aria-current"))) throw new Error("Work schedule view lost");
+  await go(`/projects/${EXPO}/delivery?view=deliverables`);
+  if (!(await page.getByTestId("dp-view-deliverables").getAttribute("aria-current"))) throw new Error("Deliverables view lost");
+  await go(`/projects/${EXPO}/documents`);
+  if ((await page.locator("nav[aria-label='Project sections'] [aria-current='page']").innerText()).trim() !== "Files") throw new Error("Files is not the active tab on the documents page");
+  await go(`/projects/${EXPO}/people`); await go(`/projects/${EXPO}/changes`);
+});
+await step("assert: the header carries Team and Feedback & changes, and the tabs reach Files", async () => {
+  await go(`/projects/${EXPO}/delivery`);
+  await page.getByTestId("project-team-link").click(); await page.waitForURL(/\/people$/);
+  await page.goBack(); await page.getByTestId("project-feedback-link").click(); await page.waitForURL(/\/changes$/);
+  await page.goBack(); await page.locator("nav[aria-label='Project sections']").getByRole("link", { name: "Files" }).click(); await page.waitForURL(/\/documents$/);
+});
+await go(`/projects/${EXPO}/work`);
+await shot("expo-work-1366-dark");
+await step("assert: the equipment draft is listed once on Work, and an empty draft is not called ready to submit", async () => {
+  const t = await text();
+  const drafts = (t.match(/Equipment draft needs submission/g) ?? []).length;
+  if (drafts !== 1) throw new Error(`the equipment draft is named ${drafts} times`);
+  await go(`/projects/${FOUR}/work`);
+  const f = await text();
+  if (!/Equipment draft has no lines/.test(f)) throw new Error("an empty draft is not described as empty");
+  if (/Equipment draft needs submission/.test(f)) throw new Error("an empty draft is called ready to submit");
+  if ((f.match(/Equipment draft has no lines/g) ?? []).length !== 1) throw new Error("the empty draft is listed more than once");
+});
+await go(`/projects/${EXPO}/delivery`);
+await step("assert: no sideways scroll at 1366 px, with a row open", async () => { await toggle("D002"); await noOverflow("expo 1366"); });
+
+// ------------------------------------------------------------------------------------------------------------------------------ light theme and the phone
+await as("mgr", DESKTOP, "light");
+await go(`/projects/${EXPO}/delivery`); await shot("expo-1366-light");
+await go(`/projects/${EXPO}/delivery`);
+await as("mgr", PHONE, "dark");
+await go(`/projects/${EXPO}/delivery`); await shot("expo-390-dark");
+await step("assert: the phone shows title, next action, owner and date in each row, and nothing scrolls sideways", async () => {
+  await noOverflow("expo 390");
+  const row = page.getByTestId("dp-activation-D003");
+  for (const id of ["tracker-next-D003", "tracker-date-D003"]) if (!(await page.getByTestId(id).isVisible())) throw new Error(`${id} is hidden on a phone`);
+  if (await page.getByTestId("tracker-hardware-D003").isVisible()) throw new Error("the wide columns should wait for the row to open on a phone");
+  await toggle("D003"); await noOverflow("expo 390 row open");
+  if (!(await page.getByTestId("tracker-summary-D003").isVisible())) throw new Error("the section summary is missing when the row is open");
+  await row.scrollIntoViewIfNeeded(); await shot("expo-390-row-open-dark", false);
+});
+await go(`/projects/${FOUR}/delivery`); await shot("four-390-dark");
+await go(`/projects/${EXPO}/work`); await shot("expo-work-390-dark");
+await as("mgr", PHONE, "light");
+await go(`/projects/${EXPO}/delivery`); await shot("expo-390-light");
+
+// ------------------------------------------------------------------------------------------------------------------------------ other people
+await as("hr");
+await step("assert: a member lands on Work, reads the Tracker and is offered no editing", async () => {
+  await page.goto(`${BASE}/projects/${EXPO}`, { waitUntil: "networkidle" });
+  if (!page.url().endsWith(`/projects/${EXPO}/work`)) throw new Error(`a member landed on ${page.url()}`);
+  await go(`/projects/${EXPO}/delivery`);
+  const addActions = await page.locator('[data-testid^="tracker-add-"]').count();
+  if (addActions > 0 && sql(`select count(*) from proj_dp_delegations where project_id='${EXPO}' and user_id=(select id from auth.users where email='hr@e2e.local')`) === "0") throw new Error("a read-only member is offered Add requirements");
+  if (await page.getByRole("button", { name: "Release plan" }).count()) throw new Error("a member sees Release plan");
+});
+await as("hr1");
+await step("assert: a summary-only viewer sees the summary and neither tabs nor the Tracker", async () => {
+  await page.goto(`${BASE}/projects/${EXPO}`, { waitUntil: "networkidle" });
+  const t = await page.locator("body").innerText();
+  if (/Tracker/.test(await page.locator("nav[aria-label='Project sections']").innerText().catch(() => ""))) throw new Error("tabs are offered to a summary-only viewer");
+  if (!/Summary only|Summary/.test(t)) throw new Error("no summary");
+  await page.goto(`${BASE}/projects/${EXPO}/delivery`, { waitUntil: "networkidle" });
+  if (/\/delivery$/.test(page.url())) throw new Error("the Tracker opened for a summary-only viewer");
+});
+
+// ------------------------------------------------------------------------------------------------------------------------------ the shared styling outside Projects
+await as("mgr");
+for (const [label, path] of [["my-day", "/"], ["sales", "/sales/opportunities"]]) {
+  await go(path); await shot(`${label}-1366-dark`);
+  await step(`assert: ${label} still fits at 1366 px after the shared styling change`, async () => { await noOverflow(label); });
+}
+await as("mgr", PHONE, "light");
+await go("/"); await shot("my-day-390-light");
+await step("assert: My Day still fits on a phone in the light theme", async () => { await noOverflow("my day 390"); });
+
+console.log(`\n${MODE}: ${passes} passed, ${fails} failed`);
+await browser.close();
+process.exit(fails ? 1 : 0);

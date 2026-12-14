@@ -150,7 +150,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
               <div id="choose-client-items" data-testid="ct-choose">
                 <h3 className="mb-2 text-sm font-semibold">1. Choose what the client sees</h3>
                 {pickRows.length === 0 ? (
-                  <EmptyState dense title="No milestones or timeline activities yet" description={`Add milestones in the Project Plan or timeline activities in the Delivery timeline, then tick the ones the client should see.`}
+                  <EmptyState dense title="No milestones or timeline activities yet" description={`Add milestones in the Tracker or timeline activities in the Delivery timeline, then tick the ones the client should see.`}
                     action={<div className="flex flex-wrap gap-2"><Link href={`/projects/${id}/delivery?view=milestones`} className={buttonVariants({ variant: "outline", size: "sm" })}>Add milestones</Link><Link href={`/projects/${id}/plan`} className={buttonVariants({ variant: "outline", size: "sm" })}>Open the timelines</Link></div>} />
                 ) : (
                   <ClientTimelinePicker projectId={id} rows={pickRows} canEdit={!finished} />

@@ -31,7 +31,7 @@ export interface AttentionItem {
 }
 
 export type EquipmentState =
-  | { status: "ok"; drafts: { id: string; code: string }[]; waiting: { id: string; code: string }[]; importFailed: { at: string; detail: string | null } | null; requests: number }
+  | { status: "ok"; drafts: { id: string; code: string; /** Lines on the draft; absent when they could not be counted (then nothing is said about them). */ lines?: number }[]; waiting: { id: string; code: string }[]; importFailed: { at: string; detail: string | null } | null; requests: number }
   | { status: "unavailable" }
   | { status: "error" };
 
@@ -98,7 +98,10 @@ export function workAttention(i: AttentionInput): { needsYou: AttentionItem[]; w
       needsYou.push({ key: "e-import", kind: "equipment", label: "Import failed — review", title: "The handover equipment was not imported", href: i.equipmentHref(), owner: "You", due: null, detail: e.importFailed.detail ?? "No reason was recorded.", tone: "red", recovery: "import" });
     }
     for (const d of e.drafts) {
-      (i.manager ? needsYou : waiting).push({ key: `e-d-${d.id}`, kind: "equipment", label: "Equipment draft needs submission", title: `Request ${d.code}`, href: i.equipmentHref(d.id), owner: i.manager ? "You" : i.pmName, due: null, detail: "The warehouse does not see a draft. Review the list and submit it on the Equipment page.", tone: "amber" });
+      // A draft with no lines has nothing to send: it is not "ready to submit".
+      const empty = d.lines === 0;
+      (i.manager ? needsYou : waiting).push({ key: `e-d-${d.id}`, kind: "equipment", label: empty ? "Equipment draft has no lines" : "Equipment draft needs submission", title: `Request ${d.code}`, href: i.equipmentHref(d.id), owner: i.manager ? "You" : i.pmName, due: null,
+        detail: empty ? "Nothing in this draft yet, so there is nothing to send. Add the equipment it needs on the Equipment page, then submit it." : "The warehouse does not see a draft. Review the list and submit it on the Equipment page.", tone: "amber" });
     }
     for (const w of e.waiting) {
       waiting.push({ key: `e-w-${w.id}`, kind: "equipment", label: "Waiting for Warehouse", title: `Request ${w.code}`, href: i.equipmentHref(w.id), owner: "Warehouse", due: null, detail: "Submitted. The warehouse has not started preparing it.", tone: "quiet" });
@@ -129,7 +132,10 @@ export function workAttention(i: AttentionInput): { needsYou: AttentionItem[]; w
 export function equipmentSummary(e: EquipmentState, readiness?: EquipmentReadinessResult): { text: string; tone: "red" | "amber" | "quiet"; detail?: string | null } {
   if (e.status === "error") return { text: "Could not load the equipment state", tone: "red" };
   if (e.status === "ok" && e.importFailed) return { text: "Import failed — review", tone: "red" };
-  if (e.status === "ok" && e.drafts.length > 0) return { text: e.drafts.length === 1 ? "Equipment draft needs submission" : `${e.drafts.length} equipment drafts need submission`, tone: "amber" };
+  if (e.status === "ok" && e.drafts.length > 0) {
+    if (e.drafts.every((d) => d.lines === 0)) return { text: e.drafts.length === 1 ? "Equipment draft has no lines yet" : `${e.drafts.length} equipment drafts have no lines yet`, tone: "amber" };
+    return { text: e.drafts.length === 1 ? "Equipment draft needs submission" : `${e.drafts.length} equipment drafts need submission`, tone: "amber" };
+  }
   if (readiness?.state === "error") return { text: READINESS_LOAD_ERROR, tone: "red" };
   if (readiness?.state === "ok") {
     const r = readinessSummary(readiness.readiness);
@@ -138,4 +144,16 @@ export function equipmentSummary(e: EquipmentState, readiness?: EquipmentReadine
   if (e.status === "unavailable") return { text: "Not available to you here", tone: "quiet" };
   if (e.waiting.length > 0) return { text: "Waiting for Warehouse", tone: "quiet" };
   return { text: e.requests === 0 ? "No equipment request yet" : "No decision waiting", tone: "quiet" };
+}
+
+/**
+ * The equipment fact of the Delivery summary, without repeating what "What needs doing" already lists: a draft, a failed import and a request the warehouse has not started are
+ * each a line there (once, linked to the exact request), so this returns only what that list does not carry (what is reserved, short or still out), or null. A failed read stays here.
+ */
+export function equipmentFact(e: EquipmentState, readiness?: EquipmentReadinessResult): { text: string; tone: "red" | "amber" | "quiet"; detail?: string | null } | null {
+  if (e.status === "ok" && (e.importFailed || e.drafts.length > 0 || e.waiting.length > 0)) {
+    if (readiness?.state === "error") return { text: READINESS_LOAD_ERROR, tone: "red" };
+    return readiness?.state === "ok" ? readinessSummary(readiness.readiness) : null;
+  }
+  return equipmentSummary(e, readiness);
 }

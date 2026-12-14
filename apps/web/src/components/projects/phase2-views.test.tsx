@@ -241,6 +241,8 @@ describe("work overview", () => {
   it("reads as empty, not as broken, when nothing is recorded", () => {
     render(<WorkOverviewAreas projectId="p1" overview={{ tz: "UTC", today: "2027-11-10", next_on_site: null, attention: [], recent: [] }} />);
     expect(screen.getByTestId("overview-next").textContent).toMatch(/Nothing is recorded on the site schedule yet/);
-    expect(screen.getByTestId("overview-attention").textContent).toMatch(/Nothing is waiting/);
+    const attention = screen.getByTestId("overview-attention").textContent ?? "";
+    expect(attention).toMatch(/No missing output, waiting review, site-plan gap or shipment conflict is recorded/);
+    expect(attention).toMatch(/does not cover tasks or equipment/);      // a narrow check never reads as a general all-clear
   });
 });

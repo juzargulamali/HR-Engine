@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Info } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * The shared ⓘ help control: optional descriptions, calculation rules and longer examples live behind it, beside the heading or label they explain. Keep what a person needs to ACT
+ * The shared help control (a small circled exclamation mark in the quiet text colour; a warning is never this glyph: warnings keep the triangle and the warning colour): optional descriptions, calculation rules and longer examples live behind it, beside the heading or label they explain. Keep what a person needs to ACT
  * (a missing prerequisite beside its button), every warning (⚠), validation error, who acts next and the consequence of approving or publishing visible in the page itself.
  *
  * Opens on mouse hover, on keyboard focus and on a tap (touch). Escape, an outside tap or moving focus away closes it. The popover is drawn in a portal at a fixed position taken from
@@ -20,7 +20,7 @@ const WIDTH = 320;
 
 type Pointer = "mouse" | "touch" | "key";
 
-/** The icon's accessible name is the same everywhere ("More information"): it sits right after the label it explains, and a name that repeated the label would match every label search for the field itself. Find one by its test id. */
+/** Find one by its test id. */
 export const slug = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
 function place(pop: HTMLElement | null, anchor: HTMLElement | null) {
@@ -68,7 +68,7 @@ export function InfoHint({ label, children, className, testId }: { label: string
   return (
     <span className={cn("inline-flex align-middle", className)}>
       <button
-        ref={anchor} type="button" data-testid={testId ?? `info-hint-${slug(label)}`} data-help-for={label} aria-label="More information" aria-expanded={open} aria-describedby={open ? id : undefined}
+        ref={anchor} type="button" data-testid={testId ?? `info-hint-${slug(label)}`} data-help-for={label} aria-label={`More information about ${label}`} aria-expanded={open} aria-describedby={open ? id : undefined}
         className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onPointerDown={(e) => { last.current = e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"; }}
         onKeyDown={() => { last.current = "key"; }}
@@ -79,7 +79,7 @@ export function InfoHint({ label, children, className, testId }: { label: string
         onBlur={(e) => { if (!pop.current?.contains(e.relatedTarget as Node | null)) hide(60); }}
         onClick={() => { if (last.current === "touch") setOpen((o) => !o); else show(); }}
       >
-        <Info className="h-3.5 w-3.5" aria-hidden />
+        <CircleAlert className="h-3.5 w-3.5" aria-hidden />
       </button>
       {open && typeof document !== "undefined" ? createPortal(
         <div

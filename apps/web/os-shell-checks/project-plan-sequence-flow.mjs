@@ -31,7 +31,7 @@ const NAMES = ["Moodboard", "Storyboard", "First draft", "Client review", "Final
 // The sequence starts blank (nothing is prefilled); the check types its own six steps.
 const openForm = async () => {
   await page.goto(`${BASE}/projects/${PRJ}/delivery?open=D001`, { waitUntil: "networkidle" });
-  const c = page.getByTestId("dp-activation-D001"); if (!(await c.evaluate((e) => e.open))) await c.locator("summary").click();
+  const c = page.getByTestId("dp-activation-D001"); if ((await c.getAttribute("data-open")) !== "true") await c.locator('[data-testid^="tracker-toggle-"]').click();
   await c.getByRole("button", { name: "Start from a sequence" }).click();
   await dialog().waitFor();
   if ((await dialog().getByLabel("Step 1 name").inputValue()) !== "") throw new Error("the sequence starts prefilled");

@@ -1,0 +1,210 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, ImageIcon, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { dateText } from "@/lib/projects/format";
+import {
+  filterTrackerRows, parseTrackerFilter, TRACKER_FILTER_LABELS, TRACKER_FILTERS, TRACKER_GROUP_LABELS, trackerColumns, trackerCounts, trackerZones,
+  type TrackerFilter, type TrackerGroup, type TrackerRow,
+} from "@/lib/projects/delivery-plan/tracker";
+
+export interface TrackerEntry {
+  row: TrackerRow;
+  /** The existing breakdown for this activation (its actions, its requirements and their forms), drawn by the server and shown when the row is opened. */
+  detail: React.ReactNode;
+}
+
+const DOT: Record<string, string> = { quiet: "", blue: "blue", amber: "amber", green: "green", red: "red" };
+const TONE_TEXT: Record<string, string> = { red: "text-[hsl(var(--os-red))]", amber: "text-foreground", green: "text-foreground", blue: "text-foreground", quiet: "text-muted-foreground" };
+
+function Status({ tone, children, testId }: { tone: string; children: React.ReactNode; testId?: string }) {
+  return (
+    <span className={cn("flex items-start gap-1.5 text-[13px] leading-snug", TONE_TEXT[tone])} data-testid={testId}>
+      <span className="os-dot mt-1.5" data-tone={DOT[tone]} aria-hidden />
+      <span className="min-w-0 break-words">{children}</span>
+    </span>
+  );
+}
+
+/**
+ * The Tracker's table: one row per activation, grouped by zone, with search and three filters over the plan already loaded (no request per row, no request per keystroke).
+ * A row opens to the existing breakdown; the filters never hide the row the address names; the choice is kept in the address so Back and refresh come back to the same place.
+ * One set of elements serves every width: a table from the md breakpoint, stacked rows below it (title, next action, owner and date visible, the rest on opening).
+ */
+export function TrackerList({ projectId, entries, initialFilter = "all", initialQuery = "", openKey = null }: { projectId: string; entries: TrackerEntry[]; initialFilter?: TrackerFilter; initialQuery?: string; openKey?: string | null }) {
+  const [filter, setFilter] = useState<TrackerFilter>(initialFilter);
+  const [query, setQuery] = useState(initialQuery);
+  const [open, setOpen] = useState<Set<string>>(() => new Set(openKey ? [openKey] : entries.length <= 2 ? entries.map((e) => e.row.key) : []));
+  // The row the address names, for the filters to spare. It starts as the page's own answer and is re-read from the address once the page is on screen (Back can bring a page whose
+  // server answer was made for an earlier address).
+  const [named, setNamed] = useState<string | null>(openKey);
+  const rows = useMemo(() => entries.map((e) => e.row), [entries]);
+  const detailOf = useMemo(() => new Map(entries.map((e) => [e.row.key, e.detail])), [entries]);
+  const visible = useMemo(() => filterTrackerRows(rows, filter, query, named), [rows, filter, query, named]);
+  const counts = useMemo(() => trackerCounts(rows), [rows]);
+  const columns = useMemo(() => trackerColumns(rows), [rows]);
+  const zones = useMemo(() => trackerZones(visible), [visible]);
+  const showZones = zones.length > 1 || (zones[0] !== undefined && zones[0].zone !== "No zone");
+  const nextCol = columns.length + 3;
+  const cols = ["minmax(0,2.4fr)", "minmax(0,1.3fr)", ...columns.map(() => "minmax(0,1.5fr)"), "minmax(0,2.1fr)"].join(" ");
+  const filtered = filter !== "all" || query.trim() !== "";
+  const pending = useRef<{ key: string; line: string | null; add: boolean } | null>(null);
+
+  // Once on screen, take the view from the address itself (an external system, so this is a synchronisation and not a derived value): after Back from a task or a request the page can be
+  // a stored one, made for the address as it was before the row was opened. It changes nothing when the address and the page agree.
+  /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const key = sp.get("open");
+    if (key && rows.some((r) => r.key === key)) { setNamed(key); setOpen((s) => (s.has(key) ? s : new Set([...s, key]))); pending.current = { key, line: null, add: false }; }
+    const f = parseTrackerFilter(sp.get("show") ?? undefined);
+    setFilter((cur) => (cur === f ? cur : f));
+    const q = sp.get("q") ?? "";
+    setQuery((cur) => (cur === q ? cur : q));
+  }, []);
+  /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
+
+  // The choice lives in the address (replaceState: no navigation, no new request), so Back from a task or request and a refresh come back to the same view.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const set = (k: string, v: string | null) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
+    set("show", filter === "all" ? null : filter);
+    set("q", query.trim() || null);
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [filter, query]);
+
+  // After a row has opened from a link or button inside the table, move to the requirement it named or to the "Add requirement" control.
+  useEffect(() => {
+    const p = pending.current;
+    if (!p) return;
+    pending.current = null;
+    const root = document.getElementById(`dp-${p.key}`);
+    if (!root) return;
+    if (p.add) {
+      const target = root.querySelector<HTMLElement>("[data-dp-add] button, [data-dp-add] a");
+      target?.scrollIntoView?.({ block: "center" });
+      target?.focus();
+    } else if (p.line) {
+      const line = document.getElementById(`dp-${p.line}`);
+      (line ?? root).scrollIntoView?.({ block: "center" });
+    } else root.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+
+  // The row last opened by hand is the one the address names, so Back from a task, a request or the import page lands on the same row.
+  const remember = (next: Set<string>) => {
+    const url = new URL(window.location.href);
+    const last = [...next].pop();
+    if (last) url.searchParams.set("open", last); else url.searchParams.delete("open");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  };
+  const toggle = (key: string) => setOpen((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); remember(n); return n; });
+  const reveal = (key: string, line: string | null, add: boolean) => {
+    pending.current = { key, line, add };
+    setOpen((s) => { const n = new Set(s); n.add(key); remember(n); return n; });
+    // Already open: the effect above does not rerun, so move now.
+    if (open.has(key)) window.requestAnimationFrame(() => { const r = pending.current; if (r) { pending.current = null; const root = document.getElementById(`dp-${r.key}`); const t = r.add ? root?.querySelector<HTMLElement>("[data-dp-add] button, [data-dp-add] a") : (r.line ? document.getElementById(`dp-${r.line}`) : root); t?.scrollIntoView?.({ block: "center" }); if (r.add) t?.focus(); } });
+  };
+  const clear = () => { setFilter("all"); setQuery(""); };
+
+  return (
+    <div className="space-y-3" data-testid="tracker">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="relative w-full sm:w-72">
+          <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input id="tracker-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search activations" className="pl-8" autoComplete="off" data-testid="tracker-search" />
+        </div>
+        <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1">
+          {TRACKER_FILTERS.map((f) => (
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} data-testid={`tracker-filter-${f}`}
+              className={cn("inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-[13px] font-normal">{counts[f]}</span>
+            </button>
+          ))}
+        </div>
+        {filtered ? <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="tracker-clear">Clear filters</Button> : null}
+        <p className="text-[13px] text-muted-foreground sm:ml-auto" role="status" data-testid="tracker-count">{filtered ? `Showing ${visible.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "activation" : "activations"}`}</p>
+      </div>
+
+      {visible.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-border px-4 py-6 text-center" data-testid="tracker-no-match">
+          <p className="text-sm font-medium">No activation matches{query.trim() ? ` “${query.trim()}”` : ""}{filter !== "all" ? ` in ${TRACKER_FILTER_LABELS[filter]}` : ""}.</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">The plan has {rows.length} {rows.length === 1 ? "activation" : "activations"}.</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={clear}>Clear filters</Button>
+        </div>
+      ) : (
+        <div role="table" aria-label="Activations" className="rounded-lg border border-border" style={{ "--cols": cols, "--next": nextCol } as React.CSSProperties}>
+          <div role="rowgroup" className="hidden border-b border-border md:block">
+            <div role="row" className="grid gap-x-3 px-3 py-2 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols)]">
+              <span role="columnheader" className="md:[grid-column:1]">Activation</span>
+              <span role="columnheader" className="md:[grid-column:2]">Owner · ready by</span>
+              {columns.map((g, n) => <span key={g} role="columnheader" style={{ "--c": n + 3 } as React.CSSProperties} className="md:[grid-column:var(--c)]">{TRACKER_GROUP_LABELS[g]}</span>)}
+              <span role="columnheader" className="md:[grid-column:var(--next)]">Next action</span>
+            </div>
+          </div>
+          {zones.map((z) => (
+            <div key={z.zone} role="rowgroup">
+              {showZones ? <div role="row"><h3 role="rowheader" className="border-b border-border bg-muted/40 px-3 py-1.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{z.zone} <span className="font-normal">({z.rows.length})</span></h3></div> : null}
+              {z.rows.map((row) => {
+                const isOpen = open.has(row.key);
+                const next = row.next;
+                const nextBody = next.kind === "add_requirements" ? (
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${row.key}`} onClick={(e) => { e.preventDefault(); reveal(row.key, null, true); }} className="inline-flex min-h-8 items-center rounded-md border border-input px-2.5 text-[13px] font-medium text-accent hover:bg-muted" data-testid={`tracker-add-${row.key}`}>{next.text}</a>
+                ) : next.lineKey ? (
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline" data-testid={`tracker-next-${row.key}`}>{next.text}</a>
+                ) : <span className={cn("break-words text-[13px]", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
+                return (
+                  <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="scroll-mt-24 border-b border-border last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
+                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2.5 md:items-start md:[grid-template-columns:var(--cols)]">
+                      <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:1]">
+                        <button type="button" id={`dp-btn-${row.key}`} aria-expanded={isOpen} aria-controls={`dp-panel-${row.key}`} onClick={() => toggle(row.key)} data-testid={`tracker-toggle-${row.key}`}
+                          className="flex w-full items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <ChevronRight className={cn("mt-0.5 h-4 w-4 flex-none text-muted-foreground transition-transform", isOpen && "rotate-90")} aria-hidden />
+                          <span className="min-w-0">
+                            <span className="block break-words text-sm font-semibold"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}</span>
+                            <span className="block break-words text-[13px] text-muted-foreground" data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
+                          </span>
+                        </button>
+                        {row.hasImage ? <p className="ml-[1.375rem] mt-0.5 flex items-center gap-1 text-[12px] text-muted-foreground"><ImageIcon className="h-3.5 w-3.5" aria-hidden /> Reference image (shown when opened)</p> : null}
+                      </div>
+                      <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:var(--next)]">
+                        <span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}
+                      </div>
+                      <div role="cell" className="min-w-0 text-[13px] md:row-start-1 md:[grid-column:2]">
+                        <span className="block break-words">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
+                        <span className={cn("block", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? `Ready by ${dateText(row.neededBy)}${row.overdue ? " (overdue)" : ""}` : "No ready-by date"}</span>
+                      </div>
+                      {columns.map((g, n) => <GroupCell key={g} group={g} row={row} col={n + 3} />)}
+                    </div>
+                    <div role="row" hidden={!isOpen} id={`dp-panel-${row.key}`}>
+                      <div role="cell" aria-labelledby={`dp-btn-${row.key}`} className="space-y-3 border-t border-border/70 px-3 py-3 md:pl-9">
+                        <dl className="grid gap-2 md:hidden" data-testid={`tracker-summary-${row.key}`}>
+                          {(["hardware", "content", "other"] as TrackerGroup[]).map((g) => row.cells[g] ? (
+                            <div key={g}><dt className="text-[12px] font-semibold text-muted-foreground">{TRACKER_GROUP_LABELS[g]}</dt><dd><Status tone={row.cells[g]!.tone}>{row.cells[g]!.text}</Status></dd></div>
+                          ) : null)}
+                        </dl>
+                        {detailOf.get(row.key)}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupCell({ group, row, col }: { group: TrackerGroup; row: TrackerRow; col: number }) {
+  const c = row.cells[group];
+  return (
+    <div role="cell" style={{ "--c": col } as React.CSSProperties} className="hidden min-w-0 md:row-start-1 md:block md:[grid-column:var(--c)]" data-testid={`tracker-${group}-${row.key}`}>
+      {c ? <Status tone={c.tone}>{c.text}</Status> : <span className="text-[13px] text-muted-foreground">None</span>}
+    </div>
+  );
+}

@@ -33,6 +33,8 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
     );
   }
 
-  // Details level (members and founders): the old overview now lives in Work, next to the tasks. The address keeps working.
-  redirect(`/projects/${id}/work`);
+  // Details level (members and founders). Whoever manages the project lands on the Tracker (the plan is theirs to run); everyone else keeps Work, where the tasks are. Only
+  // `canManage` (the Project Manager, a temporary leader or a founder: the same rule the plan's own database function uses) decides it, so nobody is sent to a plan they cannot open.
+  // The old overview address keeps working: it is this redirect.
+  redirect(view.canManage ? `/projects/${id}/delivery` : `/projects/${id}/work`);
 }

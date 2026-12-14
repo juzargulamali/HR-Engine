@@ -31,7 +31,7 @@ const batakOrder = () => db(`select string_agg(description, ',' order by sort_or
 const batakFields = () => db(`select string_agg(description || '|' || coalesce(qty::text,'') || '|' || coalesce(assignee_id::text,'') || '|' || coalesce(start_date::text,'') || '|' || coalesce(needed_by::text,'') || '|' || version, ';' order by description) from proj_dp_lines where item_id='${BAT}' and removed_at is null`);
 const openActivation = async (key) => {
   await page.goto(`${BASE}/projects/${PRJ}/delivery?open=${key}`, { waitUntil: "networkidle" });
-  const c = page.getByTestId(`dp-activation-${key}`); if (!(await c.evaluate((e) => e.open))) await c.locator("summary").click();
+  const c = page.getByTestId(`dp-activation-${key}`); if ((await c.getAttribute("data-open")) !== "true") await c.locator('[data-testid^="tracker-toggle-"]').click();
   return c;
 };
 const domOrder = async () => page.getByTestId(`dp-section-${BKEY}-hardware`).locator('[data-testid^="reorder-row-"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid").replace("reorder-row-", "")));
