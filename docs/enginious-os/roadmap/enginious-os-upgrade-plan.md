@@ -1,4 +1,4 @@
-> **Status of this document.** This is the master roadmap and long-term direction for the Project Tracker and lighter everyday screens, saved from the owner's brief of 15 December 2026 so future phases start from the same text. **Only Phase 1 is being built** (draft pull request from `feat/projects-tracker-phase1`; see `06-change-log.md`). Phases 2 to 4 are a roadmap for review: nothing in them is approved until the owner says so, and each starts from the latest `main` in its own draft pull request. Where this plan and the code differ, the code and the Map win. The text below is the owner's, unchanged.
+> **Status of this document.** This is the master roadmap and long-term direction for the Project Tracker and lighter everyday screens, saved from the owner's brief of 15 December 2026 so future phases start from the same text. **Only Phase 1 is being built** (draft pull request from `feat/projects-tracker-phase1`; see `06-change-log.md`). Phases 2A, 2B, 3 and 4 are a roadmap for review: nothing in them is approved until the owner says so, and each starts from the latest `main` in its own draft pull request. Where this plan and the code differ, the code and the Map win. The text below is the owner's, unchanged, except that on 15 December 2026 Phase 2 was divided into Phase 2A (spreadsheet-style fast entry and editing) and Phase 2B (pictures, bilingual creative workflows, attachments, client inputs and content approvals) at the owner's request, with every original Phase 2 requirement kept. Phase 2A is not approved or started.
 
 # Enginious OS | Project Tracker and lighter everyday screens
 
@@ -63,17 +63,104 @@ Show one row per activation grouped by zone if used. Expand the relevant cell to
 
 ## Phase 2 — Fast entry, bilingual content, pictures and client inputs
 
-**Goal** — replace the daily work done in the four Excel tabs.
+**Goal** — replace the daily work done in the four Excel tabs. *Added 15 December 2026 after the owner reviewed the Phase 1 Tracker:* Phase 1 improved the overview, but entering information is still far slower than Excel. Opening Add requirements, filling a form, saving and repeating it for every requirement is impractical when a project has dozens of activations and hundreds of requirements. Phase 2 is therefore split in two. **Phase 2A** (fast entry and editing) is the primary product requirement and comes first. **Phase 2B** (pictures, bilingual creative workflows, attachments, client inputs and content approvals) follows. Every original Phase 2 requirement is preserved below and now sits in 2A or 2B. Neither part is approved or started. No packages, database changes or implementation until the owner approves.
 
-1. Reuse the accepted handover. Show what is already linked, what remains, and let the PM confirm any grouping once. Reuse existing ExcelJS template/import/export and Quick add. For new pasted rows, preview matches, duplicates, invalid cells and true additions before committing. Preserve orders, quantities, corrections and released-item protection. Do not promise to import arbitrary merged cells, colours and pictures from a client workbook.
-2. Enable inline updates for allowed draft fields. Support keyboard navigation, paste, visible save state, retry with edits retained and conflict handling using existing versions. No autosave for release, approval, deleting, dispatch or publishing. Duplicate templates should copy structure only, never approvals, stock holds or confidential attachments.
-3. Keep existing Hardware, Content, Apps, Engineering & integration and Site work. Map fabrication to the right existing work or introduce a narrowly scoped subtype if needed. Preserve legacy sections. Support supply from stock, purchase, rental or client with different next actions.
+| Original Phase 2 item | Now in |
+|---|---|
+| 1. Reuse the accepted handover, grouping, Quick add and ExcelJS, paste preview | 2A |
+| 2. Inline updates for allowed draft fields, keyboard, paste, save state, conflicts, structure-only templates | 2A |
+| 3. Keep existing work categories, fabrication mapping, supply from stock, purchase, rental or client | 2A (entry and editing of the categories); next actions per supply route continue in 2B where they touch content or files |
+| 4. Bilingual content sequence and reviews | 2B |
+| 5. Structured client, agency and internal inputs | 2B |
+| 6. Pictures, private files, previews | 2B |
+| 7. Document missing storage before new tables | 2A for sheet fields, 2B for content, input and file fields |
+
+### Phase 2A — Spreadsheet-style fast entry and editing (primary product requirement)
+
+**Goal** — a project manager can build and maintain a large plan at the speed of Excel, on the same records the rest of the application uses.
+
+The Tracker gets two views of exactly the same project, activation and requirement records:
+
+1. **Overview** — the existing activation monitoring interface from Phase 1.
+2. **Sheet** — an Excel-like editable operational workspace. There is no second database, no duplicate project model and no copy to reconcile.
+
+**Sheet capabilities**
+
+- Activations grouped by zone, with expandable and collapsible activation groups.
+- Direct inline editing of permitted cells.
+- A continuously available blank entry row, and adding activations directly within the sheet.
+- Mixed requirement categories in one sheet, without repeatedly opening dialogs or changing screens.
+- Keyboard navigation with Tab, Shift+Tab, Enter and the arrow keys.
+- Multi-cell copy and paste from Excel.
+- Fill down and duplicate rows.
+- Undo of unsaved changes.
+- Searchable dropdowns for people and stock; date pickers, numerical fields and category selectors.
+- Intelligent defaults based on the activation and the previous row.
+- Sticky column headings, frozen identifying columns where practical, and adjustable column widths.
+- Filters by category, owner, status and attention.
+- Compact and comfortable row density.
+- Clear, accessible validation directly at the cell.
+- Visible saving, saved and failed states.
+- Batched draft saving, with edits retained on failure.
+- Conflict detection using the existing record versions.
+- No silent data loss, truncation or duplicate creation.
+- A full detailed editor, still reachable from every row, for uncommon or advanced fields.
+- **Duplicate activation structures** without copying completed work, approvals, inventory reservations, confidential files or historical activity. Structure only.
+- A lightweight, responsive interface consistent with the Enginious OS design system, both themes and the circled-exclamation information controls.
+- **Mobile**: a practical compact editing experience. Do not squeeze the desktop spreadsheet onto a phone. For example, a compact row opens a focused editor with the next field ready, an add-another action and the same save and validation states.
+
+**Carried from the original Phase 2 (items 1, 2, 3 and 7)**
+
+- Reuse the accepted handover. Show what is already linked, what remains, and let the PM confirm any grouping once. Reuse the existing ExcelJS template, import and export and Quick add. For new pasted rows, preview matches, duplicates, invalid cells and true additions before committing, so exceptions can be reviewed and the rest committed together. Preserve orders, quantities, corrections and released-item protection. Do not promise to import arbitrary merged cells, colours and pictures from a client workbook.
+- Inline updates only for allowed draft fields, with visible save state, retry with edits retained, and conflict handling using existing versions. No autosave for release, approval, deleting, dispatch or publishing. Duplicate templates copy structure only, never approvals, stock holds or confidential attachments.
+- Keep the existing Hardware, Content, Apps, Engineering & integration and Site work categories. Map fabrication to the right existing work, or introduce a narrowly scoped subtype if needed. Preserve legacy sections. Support supply from stock, purchase, rental or client with different next actions.
+- Before proposing new tables, document which fields genuinely lack storage.
+
+**Business rules the Sheet must not bend**
+
+- Reuse existing Project Plan records and IDs.
+- Preserve all existing permissions and section delegation.
+- Preserve the distinction between draft and released work.
+- Respect the existing correction and approval process.
+- A spreadsheet edit must never bypass Inventory, Warehouse, task, approval or project controls.
+- System-derived progress stays derived. A person must not mark hardware dispatched through a spreadsheet status cell; status cells that are derived are read-only and explain where the fact comes from.
+- Release, approvals, inventory movements, deletion and publishing are always explicit actions, never a side effect of an edit, a paste or a save.
+- Reuse Quick Add, ExcelJS, existing validation, server actions and database functions wherever appropriate.
+- No database call per keystroke. Save in batches. Keep Supabase and Vercel free-tier consumption low.
+
+**Technical investigation (first step of 2A, before any development)**
+
+Inspect the packages already installed (at this writing the web app has ExcelJS and no grid library) and evaluate **React Data Grid**, **AG Grid Community**, **Glide Data Grid** and **TanStack Table** against the requirements above. For each, check and record, from its own current documentation and a throwaway local trial, not from memory:
+
+- licence, and which features are genuinely free (clipboard, fill, row grouping, pinned columns, range selection and undo are often paid or absent in "community" editions);
+- keyboard behaviour, and clipboard support for multi-cell paste from Excel;
+- performance with hundreds of rows, with and without virtualisation;
+- accessibility (grid roles, screen-reader and focus behaviour, validation announced at the cell);
+- bundle impact on the pages that load it, and whether it can be loaded only for the Sheet view;
+- mobile usability, and whether the phone editor needs to be separate;
+- compatibility with the current Next.js and React versions, server and client components, and both themes.
+
+Recommend the simplest suitable solution, with the trade-offs and what would have to be written by hand. Rules: do not build a spreadsheet engine from scratch, do not introduce a paid dependency, do not create a second database or duplicate project model. The recommendation, any new dependency and the 2A design are presented to the owner for approval before implementation starts. Whether any database change is needed (for example a batched save function or version columns) is part of that proposal, with ordered preflight, migration, verify and rollback files for the owner to run.
+
+**Acceptance (2A)**
+
+- A Project Manager can create an activation, enter ten mixed-category requirements and assign owners and deadlines without opening ten individual forms or pressing Save ten times.
+- A user can paste twenty requirements from Excel, review the exceptions and commit them together.
+- Routine edits are significantly faster than with the form-based workflow (measure keystrokes and time for the same task in both, with fictional data).
+- Overview and Sheet always show the same records. Reopening, retrying or a failed save creates no duplicates and loses no edits. Derived progress cannot be edited. Permissions match the existing screens exactly.
+
+### Phase 2B — Pictures, bilingual creative workflows, attachments, client inputs and content approvals
+
+**Goal** — the creative and client-facing side of the four Excel tabs, built on the same records and the 2A entry experience. Starts only after 2A is approved and reviewed.
+
 4. Build on the existing sequence and output review flow. Allow moodboard, storyboard, review, first draft, revisions, final file and device test as applicable. Distinguish received, produced, submitted, approved and verified. An Arabic revision reopens that version only. Retain accepted English. An unused language is explicitly not applicable.
 5. Create a structured request for a client, agency or internal input. Record required item, destination screen or component, format, responsible organisation, internal follow-up owner, deadline, received version and outstanding question. Update one row through receipt and decision. Attach dated feedback and the resulting assignment. Avoid burying requests in comments.
 6. Reuse private project files and the activation image link. Allow choosing an existing file or uploading directly at the relevant row. Add references, output versions, workshop photos and installation evidence. One stored object can have multiple authorised links. Provide in-app image and PDF previews, thumbnail loading on demand, and a clear fallback for other types. Respect private and restricted visibility for names, previews, links and downloads. Preserve the existing limits unless independently approved.
 7. Before proposing new tables, document which fields genuinely lack storage. Reuse the current signed-upload pattern where suitable and enforce authorisation at upload, association and read. Never expose service credentials or persist signed URLs as permanent references.
 
-**Acceptance** — a PM can record one activation with two screens, three bilingual videos, a missing agency asset and a fabrication photo. Filtering for Arabic work, client inputs or hardware shows the same records. Reopening, retrying or exporting creates no extra work or file copies.
+Where practical, content, input and file columns are also available in the Sheet view, using the same inline, paste and batch-save behaviour, and the same rules (no autosave for approval, publishing or deleting).
+
+**Acceptance (2B)** — a PM can record one activation with two screens, three bilingual videos, a missing agency asset and a fabrication photo. Filtering for Arabic work, client inputs or hardware shows the same records. Reopening, retrying or exporting creates no extra work or file copies.
 
 ## Phase 3 — Connected operations, trustworthy warnings and wider UI rollout
 
