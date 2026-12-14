@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { allowedStatusMoves, canReopenProject, isFinishedProject, projectStatusLabel } from "@enginious-hr/domain";
 import { Alert } from "@/components/ui/alert";
-import { KindBadge, PriorityBadge, ProjectStatusBadge } from "@/components/projects/badges";
+import { PriorityBadge, ProjectStatusBadge } from "@/components/projects/badges";
 import { ManageMenu } from "@/components/projects/manage-menu";
 import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectTabs } from "@/components/projects/project-tabs";
@@ -82,13 +82,14 @@ export default async function ProjectLayout({ children, params }: { children: Re
   const team = view.level === "details" ? [...new Set([project.pm_user_id, ...view.people.map((p) => p.user_id)].filter((x): x is string => !!x))].map((u) => view.nameOf(u)).filter((n) => n && n !== "—") : [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-        <BackLink section="projects" fallback="/projects">All projects</BackLink>
-        {/* Shown only on a record opened from a calendar entry: returns to that calendar with its date, view and filters. */}
-        <BackToCalendar projectId={id} />
-      </div>
+    // The bottom padding keeps the last control clear of the floating Chat button (and, on a phone, of the bottom navigation) when the page is scrolled to its end.
+    <div className="space-y-3 pb-24">
       <ProjectHeader
+        back={<>
+          <BackLink section="projects" fallback="/projects" className="min-h-8 text-[13px]">All projects</BackLink>
+          {/* Shown only on a record opened from a calendar entry: returns to that calendar with its date, view and filters. */}
+          <BackToCalendar projectId={id} />
+        </>}
         reference={project.reference}
         title={project.name}
         company={view.companyName}
@@ -99,7 +100,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
           <>
             <ProjectStatusBadge status={project.status} />
             <PriorityBadge priority={project.priority} />
-            <KindBadge kind={project.kind} ongoing={project.is_ongoing} />
+            <span data-testid="project-kind">{project.kind === "client" ? "Client project" : project.is_ongoing ? "Internal, ongoing" : "Internal"}</span>
             <span>Project Manager: <span className="font-medium text-foreground">{view.pmName}</span></span>
             {details?.install_start ? <span>Installation: <span className="font-medium text-foreground">{dateText(details.install_start)}</span></span> : null}
             {details?.event_start ? <span>Event: <span className="font-medium text-foreground">{dateRangeText(details.event_start, details.event_end)}</span></span> : null}
@@ -107,7 +108,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
           </>
         }
       >
-        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} className="border-transparent text-muted-foreground hover:text-foreground" /> : null}
+        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} compact className="min-h-9 border-transparent px-2 text-muted-foreground hover:text-foreground max-sm:min-w-10 max-sm:justify-center max-sm:px-2.5" /> : null}
         {view.level === "details" ? (
           <ManageMenu projectId={id} projectName={project.name} items={items} editable={editable} moves={moves} currentStatusLabel={projectStatusLabel(project.status)} />
         ) : null}

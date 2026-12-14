@@ -2181,8 +2181,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "The Tracker (called the Project Plan until December 2026) is where the Project Manager breaks each technology of an accepted job into what it needs, gives each piece an owner and dates, and sees what holds up delivery. Everyone on the project can read it. Sections: Hardware, Content, Apps, Engineering & integration, Site work; a simple job may use only Hardware and Site work.",
     "steps": [
-      "Open the project and choose the Tracker tab (the project opens there for the people who manage it; also the card on Work, and where Accept handover takes you). Each activation is one row: owner, ready-by date, Hardware, Content, other work and the next action. Open a row to see its requirements; search, or choose Mine or Needs attention, to narrow the list.",
-      "Read the strip at the top: the next site date, what needs attention (blockers first, then missing owners, late dependencies, hardware to source, equipment drafts to send) and the next action. Each item opens its row.",
+      "Open the project and choose the Tracker tab (the project opens there for the people who manage it; also the card on Work, and where Accept handover takes you). Each activation is one row: owner, ready-by date, Hardware, Content, other work and the next action; each status is a short phrase with a thin bar (hover it for the full count, for example \"0 of 2 finished · 1 draft\"). Open a row to see its requirements; search, or choose Mine or Needs attention, to narrow the list.",
+      "Read the Needs attention line at the top. It keeps the critical items (open blockers, late or overdue work, an activation whose ready-by date has passed) and the next action in view; press it to open the next site date and every item, most urgent first. Each item opens its row. Equipment that was only partly sent reads \"Sent 1 of 5, 4 outstanding\", never as delivered, and a requirement that was cancelled or deferred is shown as such, never as finished. A completed or archived project shows its history first and prompts only for equipment still out.",
       "Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date.",
       "Open a technology and press Add requirement, or Start from a sequence (Moodboard, Storyboard, First draft and so on, each waiting for the one before; rename, add or remove steps, give each an owner and dates).",
       "Use Who defines each section to hand a section to Engineering, Content, Programming or the Site Lead. Anyone can press Correction if something is wrong."
@@ -2667,7 +2667,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "The Site schedule is what happens at the venue. It is separate from the Tracker's work schedule, which is the tasks. A plan with gaps still saves, and the gaps are listed with a link to fix each.",
     "steps": [
-      "Open the project, go to Tracker, then press Site schedule under Other schedules.",
+      "Open the project, go to Tracker, then press Site schedule in the Views menu.",
       "Press Add activity, or Quick add to enter several runs in one go (for example installation 11 Nov, the live days 12 to 13 Nov, dismantling).",
       "Give each run an owner, a place, the date or time window and its time zone, and mark it Tentative or Confirmed.",
       "Changing the date of a Confirmed run asks you for a reason. Only the Project Manager can add or change site activities."
@@ -2866,7 +2866,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "The Project Manager can put a company employee on an installation activity without adding them to the project; they are labelled site-only. In Assign crew choose the role, call time and instructions; Brief records hardware, content and app readiness. A site-only technician sees only their own assignment under My site assignments: activity, role, venue, call time and instructions. They cannot open Project Chat, tasks, files or exports. Access ends when they are removed, or the activity or project ends.",
     "steps": [
-      "Open the Tracker and choose Site schedule under Other schedules.",
+      "Open the Tracker and choose Site schedule in the Views menu.",
       "Press Assign crew on the activity and choose people, roles, call times and instructions.",
       "Press Brief to record Hardware, Content and App readiness.",
       "Read the warning if a person is already committed at that time, or give the reason for the override.",

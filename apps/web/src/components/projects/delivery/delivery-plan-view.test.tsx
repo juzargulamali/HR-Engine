@@ -82,7 +82,7 @@ describe("Project Plan screen", () => {
   it("the Project Manager adds, releases, delegates and decides; release says what it will create and that the equipment request stays a draft", () => {
     render(<DeliveryPlanView {...props(plan({ can_manage: true }), { userId: "pm" })} />);
     expect(screen.getByTestId("dp-add-deliverable")).toBeTruthy();
-    expect(screen.getByTestId("dp-release").textContent).toBe("Release plan (1 draft line)");
+    expect(screen.getByTestId("dp-release").textContent).toBe("Release plan (1)");
     expect(screen.getByTestId("dp-delegations")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Approve change" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept correction" })).toBeTruthy();
@@ -115,7 +115,9 @@ describe("Project Plan screen", () => {
 
   it("a finished project's plan is read-only for everyone, the manager included", () => {
     render(<DeliveryPlanView {...props(plan({ can_manage: true, my_sections: ["content"] }), { readOnly: true })} />);
-    expect(text()).toContain("This project is completed: the Tracker is a read-only record.");
+    expect(text()).toContain("This project is completed: a read-only record.");
+    expect(screen.getByTestId("summary-history").textContent).toMatch(/finished/);                                 // a closed project leads with what happened, not with set-up prompts
+    expect(screen.queryByTestId("summary-site")).toBeNull();
     expect(screen.getByTestId("dp-closed").querySelector('a[href="/projects/p1/history"]')).toBeTruthy();       // a closed project leads with completion, history and files
     expect(screen.getByTestId("dp-closed").querySelector('a[href="/projects/p1/documents"]')).toBeTruthy();
     for (const name of ["Edit", "Add requirement", "Correction", "Approve change", "Accept correction"]) expect(screen.queryByRole("button", { name })).toBeNull();
@@ -188,7 +190,10 @@ describe("Project Plan screen", () => {
       expect(card.textContent).toMatch(/D001 Kids photobooth × 2/);
       expect(card.textContent).toMatch(/Fictional Eli.*Ready by 28 Apr 2027/);
       expect(screen.getByTestId("tracker-progress-D001").textContent).toBe("0 of 2 released requirements finished · 3 drafts");      // real counts, no percentage
-      expect(screen.getByTestId("tracker-hardware-D001").textContent).toMatch(/0 of 2 finished · 1 draft · 1 on a draft request · 1 missing information/);
+      const hw = screen.getByTestId("tracker-hardware-D001");
+      expect(hw.textContent).toMatch(/1 missing info · 1 draft · \+1 more/);                                                  // a short phrase in the cell ...
+      expect(hw.textContent).toMatch(/0 of 2 finished · 1 missing information · 1 draft · 1 on a draft request/);            // ... the full count in the tooltip and for a screen reader
+      expect(hw.querySelector('[title*="0 of 2 finished"]')).toBeTruthy();
       expect(within(card).getAllByRole("heading", { level: 4 }).map((h) => h.textContent?.split(" · ")[0])).toEqual(["Hardware", "Content", "Apps"]);   // no Engineering or Site work heading: nothing recorded there
       expect(screen.getByTestId("dp-waiting-D001").textContent).toBe("Waiting for Fictional Eli: Engineering & integration");
       expect(screen.queryByText("No zone")).toBeNull();                                                                       // a project without zones shows no zone heading
@@ -437,3 +442,72 @@ describe("Tracker: rows, filters and messages (fictional data)", () => {
   });
 });
 
+describe("the compact Tracker: one toolbar, one attention line, concise cells", () => {
+  const task = (over: Record<string, unknown> = {}) => ({ id: "t9", title: "x", status: "in_progress", due_date: "2027-03-01", blocked: false, assignee_name: "Fictional Cara", ...over });
+  const hwLine = (eq: Partial<NonNullable<DpLine["equipment"]>>): DpLine => line({ id: "h1", key: "L0010", section: "hardware", description: "Display", qty: 5, inv_item_id: "led", assignee_id: null, assignee_name: null, released_at: "2026-11-12T08:00:00Z",
+    equipment: { request_id: "r9", request_code: "EQ-9", request_status: "in_progress", qty: 5, reserved: 5, dispatched: 1, returned: 0, ...eq } as DpLine["equipment"] });
+  const one = (over: Partial<DpItem>): DpItem => ({ ...wall, ...over });
+
+  it("the Tracker view has no repeated heading and no row of view links: every other view and schedule is one Views menu, each with its purpose", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: true }), { userId: "pm" })} />);
+    expect(screen.queryByTestId("tracker-heading")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Plan views" })).toBeNull();
+    expect(screen.queryByTestId("dp-schedules-links")).toBeNull();
+    const menu = within(screen.getByTestId("dp-views-menu"));
+    expect(menu.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/projects/p1/delivery", "/projects/p1/delivery?view=timeline", "/projects/p1/delivery?view=deliverables", "/projects/p1/plan?plan=site", "/projects/p1/plan?plan=delivery", "/projects/p1/plan?mode=calendar"]);
+    expect(menu.getByTestId("dp-site-schedule-link").textContent).toMatch(/Site schedule.*Runs on site/);
+    expect(screen.getByTestId("dp-help")).toBeTruthy();                                   // the explanation is behind the circled help control
+    expect(screen.getByTestId("dp-add-deliverable").className).toMatch(/brand-gradient/);   // one dominant action ...
+    expect(screen.getByTestId("dp-release").className).not.toMatch(/brand-gradient/);       // ... the release is quieter
+  });
+
+  it("another view names itself once and offers the way back to the Tracker", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: true }), { userId: "pm", view: "deliverables", deliverablesSlot: <p>register</p> })} />);
+    expect(screen.getByTestId("dp-view-title").textContent).toBe("Deliverables");
+    expect(screen.getByTestId("dp-back-to-tracker").getAttribute("href")).toBe("/projects/p1/delivery");
+  });
+
+  it("an overdue activation with no overdue task line is in the attention line, in the row and under the Needs attention filter, with the same count", () => {
+    const late = one({ id: "iL", key: "D007", title: "Late wall", needed_by: "2026-12-01", lines: [line({ id: "lx", key: "L0070", released_at: "2026-11-12T08:00:00Z", task: task() })] });
+    render(<DeliveryPlanView {...props(plan({ items: [late], corrections: [], changes: [] }), { today: "2026-12-14" })} />);
+    expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 overdue activations/);
+    expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 activation to review/);
+    expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/1$/);        // the headline and the filter count the same activations
+    expect(screen.getByTestId("tracker-date-D007").textContent).toBe("Ready by 1 Dec 2026 (overdue)");
+    expect(screen.getByTestId("tracker-next-D007").textContent).toBe("D007 Late wall was due 2026-12-01");
+    fireEvent.click(screen.getByTestId("tracker-filter-attention"));
+    expect(screen.getByTestId("dp-activation-D007")).toBeTruthy();
+  });
+
+  it("a part-sent requirement reads 'sent 1 of 5', never as delivered, with a bar for the sent share and the full wording for a screen reader", () => {
+    const it1 = one({ lines: [hwLine({ dispatched: 1, returned: 0 })] });
+    render(<DeliveryPlanView {...props(plan({ items: [it1], corrections: [], changes: [] }))} />);
+    const cell = screen.getByTestId("tracker-hardware-D001");
+    expect(cell.textContent).toMatch(/sent 1 of 5/);
+    expect(cell.textContent).toMatch(/0 of 1 finished · sent 1 of 5/);
+    expect(cell.textContent).not.toMatch(/All done|returned 5|finished 1 of 1/);
+    expect((screen.getByTestId("tracker-status-hardware-D001-bar").firstElementChild as HTMLElement).style.width).toBe("20%");
+    expect(screen.getByTestId("tracker-next-D001").textContent).toMatch(/Sent 1 of 5, 4 outstanding, 1 still out/);
+    expect(within(screen.getByTestId("dp-line-L0010")).getByText("Sent 1 of 5, 4 outstanding, 1 still out")).toBeTruthy();
+  });
+
+  it("a requirement that was only cancelled is never 'All requirements finished'", () => {
+    const it1 = one({ lines: [line({ id: "lc", key: "L0071", released_at: "2026-11-12T08:00:00Z", task: task({ status: "cancelled" }) })] });
+    render(<DeliveryPlanView {...props(plan({ items: [it1], corrections: [], changes: [] }))} />);
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("Nothing was finished: 1 requirement was cancelled or deferred");
+    expect(text()).not.toMatch(/All requirements finished/);
+  });
+
+  it("a closed project leads with its history, keeps equipment still out, and shows no pending proposal, correction or site-date prompt", () => {
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [one({ lines: [hwLine({ dispatched: 5, returned: 2 }), line({ id: "d1", key: "L0072" })] })] }), { userId: "pm", readOnly: true })} />);
+    expect(screen.getByTestId("summary-history").textContent).toMatch(/1 of 2 finished · 1 not finished · 3 units still out/);
+    expect(screen.getByTestId("summary-next").textContent).toMatch(/3 units are still out/);
+    expect(screen.queryByTestId("dp-proposed")).toBeNull();
+    expect(screen.queryByTestId("dp-corrections")).toBeNull();
+    expect(screen.queryByTestId("summary-site")).toBeNull();
+    expect(screen.queryByTestId("dp-add-deliverable")).toBeNull();
+    expect(screen.queryByTestId("dp-release")).toBeNull();
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("3 units are still out: confirm the return on Equipment");
+  });
+});

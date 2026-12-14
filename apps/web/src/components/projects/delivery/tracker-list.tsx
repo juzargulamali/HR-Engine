@@ -19,12 +19,21 @@ export interface TrackerEntry {
 
 const DOT: Record<string, string> = { quiet: "", blue: "blue", amber: "amber", green: "green", red: "red" };
 const TONE_TEXT: Record<string, string> = { red: "text-[hsl(var(--os-red))]", amber: "text-foreground", green: "text-foreground", blue: "text-foreground", quiet: "text-muted-foreground" };
+const TONE_BAR: Record<string, string> = { red: "bg-[hsl(var(--os-red))]", amber: "bg-[hsl(var(--os-amber))]", green: "bg-[hsl(var(--os-green))]", blue: "bg-[hsl(var(--os-info))]", quiet: "bg-muted-foreground/50" };
 
-function Status({ tone, children, testId }: { tone: string; children: React.ReactNode; testId?: string }) {
+/** One status: a dot, a short phrase, and a thin bar that is the real share finished (a part-sent requirement counts the sent share). The full wording is in the tooltip and read out in full. */
+function Status({ tone, text, detail, fraction = null, testId }: { tone: string; text: string; detail?: string; fraction?: number | null; testId?: string }) {
   return (
-    <span className={cn("flex items-start gap-1.5 text-[13px] leading-snug", TONE_TEXT[tone])} data-testid={testId}>
-      <span className="os-dot mt-1.5" data-tone={DOT[tone]} aria-hidden />
-      <span className="min-w-0 break-words">{children}</span>
+    <span className={cn("block text-[13px] leading-snug", TONE_TEXT[tone])} data-testid={testId} title={detail && detail !== text ? detail : undefined}>
+      <span className="flex items-start gap-1.5">
+        <span className="os-dot mt-1.5" data-tone={DOT[tone]} aria-hidden />
+        <span className="min-w-0 break-words">{text}{detail && detail !== text ? <span className="sr-only"> ({detail})</span> : null}</span>
+      </span>
+      {fraction !== null ? (
+        <span className="mt-1 block h-1 w-full max-w-24 overflow-hidden rounded-full bg-muted" aria-hidden data-testid={testId ? `${testId}-bar` : undefined}>
+          <span className={cn("block h-full rounded-full", TONE_BAR[tone])} style={{ width: `${Math.round(fraction * 100)}%` }} />
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -34,7 +43,7 @@ function Status({ tone, children, testId }: { tone: string; children: React.Reac
  * A row opens to the existing breakdown; the filters never hide the row the address names; the choice is kept in the address so Back and refresh come back to the same place.
  * One set of elements serves every width: a table from the md breakpoint, stacked rows below it (title, next action, owner and date visible, the rest on opening).
  */
-export function TrackerList({ projectId, entries, initialFilter = "all", initialQuery = "", openKey = null }: { projectId: string; entries: TrackerEntry[]; initialFilter?: TrackerFilter; initialQuery?: string; openKey?: string | null }) {
+export function TrackerList({ projectId, entries, initialFilter = "all", initialQuery = "", openKey = null, actions = null, menus = null, help = null }: { projectId: string; entries: TrackerEntry[]; initialFilter?: TrackerFilter; initialQuery?: string; openKey?: string | null; /** The primary buttons (add, release). */ actions?: React.ReactNode; /** The quiet menus (other views, Excel): beside the search on a phone, after the buttons on a wide screen. */ menus?: React.ReactNode; help?: React.ReactNode }) {
   const [filter, setFilter] = useState<TrackerFilter>(initialFilter);
   const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState<Set<string>>(() => new Set(openKey ? [openKey] : entries.length <= 2 ? entries.map((e) => e.row.key) : []));
@@ -49,7 +58,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
   const zones = useMemo(() => trackerZones(visible), [visible]);
   const showZones = zones.length > 1 || (zones[0] !== undefined && zones[0].zone !== "No zone");
   const nextCol = columns.length + 3;
-  const cols = ["minmax(0,2.4fr)", "minmax(0,1.3fr)", ...columns.map(() => "minmax(0,1.5fr)"), "minmax(0,2.1fr)"].join(" ");
+  const cols = ["minmax(0,2.3fr)", "minmax(0,1.25fr)", ...columns.map(() => "minmax(0,1.35fr)"), "minmax(0,2.3fr)"].join(" ");
   const filtered = filter !== "all" || query.trim() !== "";
   const pending = useRef<{ key: string; line: string | null; add: boolean } | null>(null);
 
@@ -111,22 +120,25 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
 
   return (
     <div className="space-y-3" data-testid="tracker">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="relative w-full sm:w-72">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-56 sm:flex-none">
           <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id="tracker-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search activations" className="pl-8" autoComplete="off" data-testid="tracker-search" />
+          <Input id="tracker-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search activations" className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
         </div>
-        <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1">
+        <div role="group" aria-label="Show" className="flex flex-wrap items-center max-sm:order-3">
           {TRACKER_FILTERS.map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} data-testid={`tracker-filter-${f}`}
-              className={cn("inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-[13px] font-normal">{counts[f]}</span>
             </button>
           ))}
         </div>
         {filtered ? <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="tracker-clear">Clear filters</Button> : null}
-        <p className="text-[13px] text-muted-foreground sm:ml-auto" role="status" data-testid="tracker-count">{filtered ? `Showing ${visible.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "activation" : "activations"}`}</p>
+        <p className={cn("text-[13px] text-muted-foreground", !filtered && "sr-only")} role="status" data-testid="tracker-count">{filtered ? `Showing ${visible.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "activation" : "activations"}`}</p>
+        <span className="max-sm:order-3">{help}</span>
+        {actions ? <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 max-sm:order-4 max-sm:basis-full sm:ml-auto" data-testid="tracker-actions">{actions}</div> : null}
+        {menus ? <div className="flex items-center max-sm:order-2" data-testid="tracker-menus">{menus}</div> : null}
       </div>
 
       {visible.length === 0 ? (
@@ -138,7 +150,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
       ) : (
         <div role="table" aria-label="Activations" className="rounded-lg border border-border" style={{ "--cols": cols, "--next": nextCol } as React.CSSProperties}>
           <div role="rowgroup" className="hidden border-b border-border md:block">
-            <div role="row" className="grid gap-x-3 px-3 py-2 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols)]">
+            <div role="row" className="grid gap-x-3 px-3 py-1.5 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols)]">
               <span role="columnheader" className="md:[grid-column:1]">Activation</span>
               <span role="columnheader" className="md:[grid-column:2]">Owner · ready by</span>
               {columns.map((g, n) => <span key={g} role="columnheader" style={{ "--c": n + 3 } as React.CSSProperties} className="md:[grid-column:var(--c)]">{TRACKER_GROUP_LABELS[g]}</span>)}
@@ -154,36 +166,36 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                 const nextBody = next.kind === "add_requirements" ? (
                   <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${row.key}`} onClick={(e) => { e.preventDefault(); reveal(row.key, null, true); }} className="inline-flex min-h-8 items-center rounded-md border border-input px-2.5 text-[13px] font-medium text-accent hover:bg-muted" data-testid={`tracker-add-${row.key}`}>{next.text}</a>
                 ) : next.lineKey ? (
-                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline" data-testid={`tracker-next-${row.key}`}>{next.text}</a>
-                ) : <span className={cn("break-words text-[13px]", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline line-clamp-2" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
+                ) : <span className={cn("break-words text-[13px] line-clamp-2", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
                 return (
                   <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="scroll-mt-24 border-b border-border last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
-                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1.5 px-3 py-2.5 md:items-start md:[grid-template-columns:var(--cols)]">
+                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:var(--cols)]">
                       <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:1]">
                         <button type="button" id={`dp-btn-${row.key}`} aria-expanded={isOpen} aria-controls={`dp-panel-${row.key}`} onClick={() => toggle(row.key)} data-testid={`tracker-toggle-${row.key}`}
                           className="flex w-full items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <ChevronRight className={cn("mt-0.5 h-4 w-4 flex-none text-muted-foreground transition-transform", isOpen && "rotate-90")} aria-hidden />
                           <span className="min-w-0">
-                            <span className="block break-words text-sm font-semibold"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}</span>
-                            <span className="block break-words text-[13px] text-muted-foreground" data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
+                            <span className="block break-words text-sm font-semibold"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>
+                            <span className="block break-words text-[13px] text-muted-foreground line-clamp-1" title={row.progress} data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
                           </span>
                         </button>
-                        {row.hasImage ? <p className="ml-[1.375rem] mt-0.5 flex items-center gap-1 text-[12px] text-muted-foreground"><ImageIcon className="h-3.5 w-3.5" aria-hidden /> Reference image (shown when opened)</p> : null}
                       </div>
-                      <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:var(--next)]">
+                      <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:var(--next)] md:pr-11">
                         <span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}
                       </div>
                       <div role="cell" className="min-w-0 text-[13px] md:row-start-1 md:[grid-column:2]">
-                        <span className="block break-words">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
-                        <span className={cn("block", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? `Ready by ${dateText(row.neededBy)}${row.overdue ? " (overdue)" : ""}` : "No ready-by date"}</span>
+                        <span className="block break-words max-md:inline">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
+                        <span className="hidden text-muted-foreground max-md:inline" aria-hidden> · </span>
+                        <span className={cn("block max-md:inline", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? `Ready by ${dateText(row.neededBy)}${row.overdue ? " (overdue)" : ""}` : "No ready-by date"}</span>
                       </div>
                       {columns.map((g, n) => <GroupCell key={g} group={g} row={row} col={n + 3} />)}
                     </div>
                     <div role="row" hidden={!isOpen} id={`dp-panel-${row.key}`}>
-                      <div role="cell" aria-labelledby={`dp-btn-${row.key}`} className="space-y-3 border-t border-border/70 px-3 py-3 md:pl-9">
+                      <div role="cell" aria-labelledby={`dp-btn-${row.key}`} className="space-y-3 border-t border-border/70 py-3 pl-3 pr-3 max-md:pr-14 md:pl-9 md:pr-14">
                         <dl className="grid gap-2 md:hidden" data-testid={`tracker-summary-${row.key}`}>
                           {(["hardware", "content", "other"] as TrackerGroup[]).map((g) => row.cells[g] ? (
-                            <div key={g}><dt className="text-[12px] font-semibold text-muted-foreground">{TRACKER_GROUP_LABELS[g]}</dt><dd><Status tone={row.cells[g]!.tone}>{row.cells[g]!.text}</Status></dd></div>
+                            <div key={g}><dt className="text-[12px] font-semibold text-muted-foreground">{TRACKER_GROUP_LABELS[g]}</dt><dd><Status tone={row.cells[g]!.tone} text={row.cells[g]!.detail} fraction={row.cells[g]!.fraction} /></dd></div>
                           ) : null)}
                         </dl>
                         {detailOf.get(row.key)}
@@ -204,7 +216,7 @@ function GroupCell({ group, row, col }: { group: TrackerGroup; row: TrackerRow; 
   const c = row.cells[group];
   return (
     <div role="cell" style={{ "--c": col } as React.CSSProperties} className="hidden min-w-0 md:row-start-1 md:block md:[grid-column:var(--c)]" data-testid={`tracker-${group}-${row.key}`}>
-      {c ? <Status tone={c.tone}>{c.text}</Status> : <span className="text-[13px] text-muted-foreground">None</span>}
+      {c ? <Status tone={c.tone} text={c.text} detail={c.detail} fraction={c.fraction} testId={`tracker-status-${group}-${row.key}`} /> : <span className="text-[13px] text-muted-foreground">None</span>}
     </div>
   );
 }

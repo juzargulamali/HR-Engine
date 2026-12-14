@@ -24,11 +24,28 @@ const EXPO = idOf("Fictional Heritage Expo"); const FOUR = idOf("Fictional Mall 
 const text = async () => (await page.locator("main").innerText().catch(() => page.locator("body").innerText()));
 const go = async (path) => { await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); };
 const shot = async (name, full = true) => { await page.screenshot({ path: `${SHOTS}/${MODE}-${name}.png`, fullPage: full }); };
+// The page as it is first seen (the real viewport) and the whole page, side by side.
+const shotBoth = async (name) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: `${SHOTS}/${MODE}-${name}-viewport.png`, fullPage: false }); await page.screenshot({ path: `${SHOTS}/${MODE}-${name}.png`, fullPage: true }); };
+const rect = async (sel) => page.locator(sel).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, b: r.y + r.height, r: r.x + r.width }; }).catch(() => null);
+const overlaps = (a, b) => !!a && !!b && a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
+// Which of the page's interactive elements sit under the floating Chat button at this scroll position (visible ones only). The bottom navigation is checked separately: a row that continues
+// below it is simply scrolled, so what matters is that the first row is above it and that the end of the page can be scrolled clear of it.
+const coveredByFloating = async () => page.evaluate(() => {
+  const fixed = [...document.querySelectorAll('[data-testid="chat-launcher"]')].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getBoundingClientRect());
+  const hit = [];
+  for (const e of document.querySelectorAll("main a, main button, main summary, main input")) {
+    if (e.closest("[class*='sr-only']")) continue;
+    const d = e.closest("details"); if (d && !d.open && !e.closest("summary")) continue;       // a closed disclosure's contents are not drawn
+    const r = e.getBoundingClientRect(); if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > innerHeight) continue;
+    for (const f of fixed) if (r.left < f.right && f.left < r.right && r.top < f.bottom && f.top < r.bottom) hit.push(`${e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
+  }
+  return hit.slice(0, 4);
+});
 // No sideways scroll on the page, and none inside any wrapper (a clipped table or menu hides what it cannot show).
 const noOverflow = async (what) => {
   const r = await page.evaluate(() => {
     const page = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest(".sr-only") || e.classList.contains("sr-only")) return false; const s = getComputedStyle(e); return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
+    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest("[class*='sr-only']")) return false; const s = getComputedStyle(e); return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
       .slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} ${e.scrollWidth}>${e.clientWidth}`);
     return { page, bad };
   });
@@ -53,7 +70,7 @@ await step("assert: four activations with no requirement read as four rows needi
   if (!/4 activations need requirements/.test(t)) throw new Error("the count is missing");
   for (const k of ["D001", "D002", "D003", "D004"]) if (!(await page.getByTestId(`tracker-add-${k}`).isVisible())) throw new Error(`no Add requirements action on ${k}`);
 });
-await shot("four-1366-dark");
+await shotBoth("four-1366-dark");
 await step("assert: Add requirements opens that row on the existing form and one draft requirement is saved", async () => {
   await page.getByTestId("tracker-add-D002").click();
   await page.waitForTimeout(300);
@@ -72,11 +89,42 @@ await step("assert: Add requirements opens that row on the existing form and one
 });
 
 await go(`/projects/${EXPO}/delivery`);
-await step("assert: the first activation is visible without scrolling through explanatory panels (1366 x 900)", async () => {
-  const box = await page.getByTestId("dp-activation-D001").boundingBox();
-  if (!box || box.y + 60 > DESKTOP.height) throw new Error(`the first row starts at y=${box?.y}`);
+await step("assert: at least three activation rows are fully visible in the first 1366 x 900 screen, with one primary action and a collapsed attention line", async () => {
+  const rows = await page.locator('[data-testid^="dp-activation-"]').evaluateAll((els) => els.slice(0, 6).map((e) => { const r = e.getBoundingClientRect(); return { key: e.getAttribute("data-testid"), top: r.top, bottom: r.bottom }; }));
+  const fully = rows.filter((r) => r.top >= 0 && r.bottom <= 900).length;
+  if (fully < 3) throw new Error(`only ${fully} rows fit: ${rows.map((r) => `${r.key}@${Math.round(r.top)}-${Math.round(r.bottom)}`).join(" ")}`);
+  if (await page.locator("[data-testid=plan-summary] details").evaluate((d) => d.open)) throw new Error("the attention summary starts open");
+  if (!(await page.getByTestId("summary-headline").isVisible()) || !(await page.getByTestId("summary-next").isVisible())) throw new Error("the attention line or the next action is not visible");
+  if (!/overdue|blocker|review/.test(await page.getByTestId("summary-counts").innerText())) throw new Error("the critical items are not named on the line");
+  const filled = await page.locator("[data-testid=tracker-actions] button").evaluateAll((bs) => bs.filter((b) => /brand-gradient/.test(b.className)).map((b) => b.textContent.trim()));
+  if (filled.length !== 1 || !/Add technology/.test(filled[0])) throw new Error(`the primary action: ${JSON.stringify(filled)}`);
+  if ((await page.locator("h2", { hasText: /^Tracker$/ }).count()) !== 0) throw new Error("a repeated Tracker heading is back");
+  if ((await coveredByFloating()).length) throw new Error(`controls under the floating Chat button: ${(await coveredByFloating()).join(", ")}`);
 });
-await shot("expo-1366-dark");
+await shotBoth("expo-1366-dark");
+await step("assert: the attention line opens to every item, each linked to its row, and shows the site date", async () => {
+  await page.getByTestId("summary-headline").click();
+  if (!(await page.getByTestId("summary-list").isVisible())) throw new Error("the list did not open");
+  const links = await page.getByTestId("summary-list").locator("a").count();
+  const counted = await page.getByTestId("summary-attention").innerText();
+  if (links < 3 || !/Overdue tasks|Open blockers/.test(counted)) throw new Error(`items: ${links}`);
+  if (!(await page.getByTestId("summary-site").isVisible())) throw new Error("no site date block");
+  await page.getByTestId("summary-headline").click();
+});
+await step("assert: an overdue activation with no overdue task line is under Needs attention, in the line and in the filter count", async () => {
+  sql(`update proj_dp_items set needed_by = current_date - 2 where project_id='${EXPO}' and item_key='D006'`);
+  await go(`/projects/${EXPO}/delivery`);
+  const before = await page.getByTestId("tracker-filter-attention").innerText();
+  if (!/overdue activation/.test(await page.getByTestId("summary-counts").innerText())) throw new Error("the line does not name the overdue activation");
+  if (!/\(overdue\)/.test(await page.getByTestId("tracker-date-D006").innerText())) throw new Error("the row does not say overdue");
+  await page.getByTestId("tracker-filter-attention").click();
+  if (!(await page.getByTestId("dp-activation-D006").isVisible())) throw new Error("D006 is not under Needs attention");
+  const head = Number((await page.getByTestId("summary-counts").innerText()).match(/(\d+) activations? to review/)?.[1] ?? -1);
+  const chip = Number(before.match(/(\d+)\s*$/)?.[1] ?? -2);
+  if (head !== chip) throw new Error(`the line says ${head} to review, the filter says ${chip}`);
+  sql(`update proj_dp_items set needed_by = current_date + 40 where project_id='${EXPO}' and item_key='D006'`);
+  await go(`/projects/${EXPO}/delivery`);
+});
 await step("assert: the populated Tracker draws one row per activation with owner, ready-by, source states and a specific next action", async () => {
   const n = await page.locator('[data-testid^="dp-activation-"]').count();
   if (n !== 8) throw new Error(`${n} rows`);
@@ -113,11 +161,24 @@ await step("assert: filters and search work on the loaded plan, and a direct lin
 await step("assert: the old addresses still land where they did", async () => {
   await go(`/projects/${EXPO}/delivery?view=timeline`);
   if (!(await page.getByTestId("dp-view-timeline").getAttribute("aria-current"))) throw new Error("Work schedule view lost");
+  if (!(await page.getByTestId("dp-back-to-tracker").isVisible())) throw new Error("no way back to the Tracker from another view");
   await go(`/projects/${EXPO}/delivery?view=deliverables`);
   if (!(await page.getByTestId("dp-view-deliverables").getAttribute("aria-current"))) throw new Error("Deliverables view lost");
   await go(`/projects/${EXPO}/documents`);
   if ((await page.locator("nav[aria-label='Project sections'] [aria-current='page']").innerText()).trim() !== "Files") throw new Error("Files is not the active tab on the documents page");
   await go(`/projects/${EXPO}/people`); await go(`/projects/${EXPO}/changes`);
+});
+await step("assert: the Views menu holds every other schedule, with what each is for, and closes on Escape and on an outside tap", async () => {
+  await go(`/projects/${EXPO}/delivery`);
+  const menu = page.getByTestId("dp-views-menu");
+  await menu.locator("summary").click();
+  const t = await menu.innerText();
+  for (const w of ["Work schedule", "Deliverables", "Site schedule", "Delivery timeline", "Calendar", "Runs on site"]) if (!t.includes(w)) throw new Error(`the menu lacks "${w}"`);
+  await page.keyboard.press("Escape");
+  if (await menu.evaluate((d) => d.open)) throw new Error("Escape did not close the menu");
+  await menu.locator("summary").click(); await page.mouse.click(5, 450);
+  if (await menu.evaluate((d) => d.open)) throw new Error("an outside tap did not close the menu");
+  await menu.locator("summary").click(); await menu.getByTestId("dp-site-schedule-link").click(); await page.waitForURL(/\/plan\?plan=site/);
 });
 await step("assert: the header carries Team and Feedback & changes, and the tabs reach Files", async () => {
   await go(`/projects/${EXPO}/delivery`);
@@ -142,10 +203,20 @@ await step("assert: no sideways scroll at 1366 px, with a row open", async () =>
 
 // ------------------------------------------------------------------------------------------------------------------------------ light theme and the phone
 await as("mgr", DESKTOP, "light");
-await go(`/projects/${EXPO}/delivery`); await shot("expo-1366-light");
-await go(`/projects/${EXPO}/delivery`);
+await go(`/projects/${EXPO}/delivery`); await shotBoth("expo-1366-light");
 await as("mgr", PHONE, "dark");
-await go(`/projects/${EXPO}/delivery`); await shot("expo-390-dark");
+await go(`/projects/${EXPO}/delivery`); await shotBoth("expo-390-dark");
+await step("assert: the first activation is fully inside the first 390 x 844 screen, above the bottom navigation, and nothing floats over a control", async () => {
+  const nav = await rect('nav[aria-label="Primary"]'); const row = await rect('[data-testid^="dp-activation-"]');
+  if (!row || !nav) throw new Error("row or navigation missing");
+  if (row.b > nav.y) throw new Error(`the first row ends at ${Math.round(row.b)} but the navigation starts at ${Math.round(nav.y)}`);
+  const hit = await coveredByFloating(); if (hit.length) throw new Error(`under the floating Chat button: ${hit.join(", ")}`);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(200);
+  const last = await page.evaluate(() => { const all = [...document.querySelectorAll("main a, main button, main summary")].filter((e) => !e.closest(".sr-only") && e.getBoundingClientRect().height > 0); const e = all[all.length - 1]; const r = e.getBoundingClientRect(); return { b: r.bottom, t: (e.textContent || "").trim().slice(0, 30) }; });
+  const nav2 = await rect('nav[aria-label="Primary"]');
+  if (last.b > nav2.y) throw new Error(`the last control "${last.t}" is under the bottom navigation when scrolled to the end`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+});
 await step("assert: the phone shows title, next action, owner and date in each row, and nothing scrolls sideways", async () => {
   await noOverflow("expo 390");
   const row = page.getByTestId("dp-activation-D003");
@@ -155,10 +226,10 @@ await step("assert: the phone shows title, next action, owner and date in each r
   if (!(await page.getByTestId("tracker-summary-D003").isVisible())) throw new Error("the section summary is missing when the row is open");
   await row.scrollIntoViewIfNeeded(); await shot("expo-390-row-open-dark", false);
 });
-await go(`/projects/${FOUR}/delivery`); await shot("four-390-dark");
+await go(`/projects/${FOUR}/delivery`); await shotBoth("four-390-dark");
 await go(`/projects/${EXPO}/work`); await shot("expo-work-390-dark");
 await as("mgr", PHONE, "light");
-await go(`/projects/${EXPO}/delivery`); await shot("expo-390-light");
+await go(`/projects/${EXPO}/delivery`); await shotBoth("expo-390-light");
 
 // ------------------------------------------------------------------------------------------------------------------------------ other people
 await as("hr");

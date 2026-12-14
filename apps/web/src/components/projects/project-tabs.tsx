@@ -30,7 +30,7 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
             aria-current={on ? "page" : undefined}
             className={cn(
               tabs.length > 5 && "max-sm:text-[12px]",
-              "-mb-px flex min-h-[3.5rem] flex-col items-center justify-center gap-1 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
+              "-mb-px flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
               on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >

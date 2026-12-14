@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { planSummary } from "./insights";
+import { activationReadiness, planAttention, planSummary } from "./insights";
 import type { DeliveryPlan, DpItem, DpLine } from "./model";
-import { filterTrackerRows, parseTrackerFilter, progressText, trackerCell, trackerColumns, trackerCounts, trackerRow, trackerRows, trackerZones, type TrackerOptions } from "./tracker";
+import { closedOverview, filterTrackerRows, parseTrackerFilter, progressText, trackerCell, trackerColumns, trackerCounts, trackerRow, trackerRows, trackerZones, type TrackerOptions } from "./tracker";
+import { isFulfilled, itemProgress, lineProgress } from "./model";
 
 // Fictional data only.
 const TODAY = "2027-04-01";
@@ -15,25 +16,141 @@ const task = (o: Partial<NonNullable<DpLine["task"]>> = {}) => ({ id: "t1", titl
 const opts = (o: Partial<TrackerOptions> = {}): TrackerOptions => ({ userId: "u-pm", today: TODAY, readOnly: false, canAdd: true, canRelease: true, ...o });
 const plan = (items: DpItem[]): DeliveryPlan => ({ rev: 1, can_manage: true, my_sections: [], delegations: [], items, corrections: [], changes: [] });
 
+const eq = (qty: number, reserved: number, dispatched: number, returned: number, status = "submitted"): DpLine["equipment"] => ({ request_status: status, request_code: "R1", qty, reserved, dispatched, returned });
+const sent = (key: string, e: DpLine["equipment"]) => hw({ id: key, key, released_at: "x", equipment: e });
+
 describe("trackerCell: real counts in words, never a percentage", () => {
   it("keeps a draft, a draft request, a reservation and a dispatch apart", () => {
     const lines = [
       hw({ id: "a", key: "L1" }),                                                                                                   // draft, matched to stock
-      hw({ id: "b", key: "L2", released_at: "x", equipment: { request_status: "draft", request_code: "R1", qty: 2, reserved: 0, dispatched: 0, returned: 0 } }),
-      hw({ id: "c", key: "L3", released_at: "x", equipment: { request_status: "submitted", qty: 2, reserved: 2, dispatched: 0, returned: 0 } }),
-      hw({ id: "d", key: "L4", released_at: "x", equipment: { request_status: "submitted", qty: 2, reserved: 2, dispatched: 2, returned: 0 } }),
+      sent("L2", { request_status: "draft", request_code: "R1", qty: 2, reserved: 0, dispatched: 0, returned: 0 }),
+      sent("L3", eq(2, 2, 0, 0)),
+      sent("L4", eq(2, 2, 2, 0)),
     ];
     const c = trackerCell(item(), lines)!;
-    expect(c.text).toBe("1 of 4 finished · 1 draft · 1 on a draft request · 1 reserved · 1 sent");
-    expect(c.text).not.toMatch(/%/);
+    expect(c.detail).toBe("1 of 4 finished · 1 draft · 1 on a draft request · 1 reserved · 1 sent");
+    expect(c.text).toBe("1 draft · 1 draft request · +1 more");
+    expect(`${c.text}${c.detail}`).not.toMatch(/%/);
     expect(c.tone).toBe("amber");           // a draft request is not a reservation, a reservation is not a dispatch
+    expect(c.fraction).toBeCloseTo(0.25);   // only the fully sent requirement is progress
   });
   it("names what is missing apart from a plain draft, and is red for a blocked or unreadable line", () => {
-    expect(trackerCell(item({ owner_name: null }), [line({ key: "L1" })])!.text).toBe("0 of 1 finished · 1 draft · 1 missing information");      // nobody to do it: not complete
-    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: task({ blocked: true }) })])!).toMatchObject({ tone: "red", text: "0 of 1 finished · 1 blocked" });
-    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: null })])!).toMatchObject({ tone: "red", text: "0 of 1 finished · 1 could not be read" });
-    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: task({ status: "done" }) })])!).toMatchObject({ tone: "green", text: "1 of 1 finished" });
+    expect(trackerCell(item({ owner_name: null }), [line({ key: "L1" })])!.detail).toBe("0 of 1 finished · 1 missing information · 1 draft");      // nobody to do it: not complete
+    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: task({ blocked: true }) })])!).toMatchObject({ tone: "red", text: "1 blocked", detail: "0 of 1 finished · 1 blocked" });
+    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: null })])!).toMatchObject({ tone: "red", text: "1 unreadable" });
+    expect(trackerCell(item(), [line({ key: "L1", released_at: "x", task: task({ status: "done" }) })])!).toMatchObject({ tone: "green", text: "All done", detail: "1 of 1 finished", fraction: 1 });
     expect(trackerCell(item(), [])).toBeNull();
+  });
+});
+
+describe("REGRESSION: partial dispatch is not fulfilment, and a return does not deliver the rest", () => {
+  it("required 5, sent 1, returned 0: 1 of 5 sent, 4 outstanding, not finished", () => {
+    const l = sent("L1", eq(5, 5, 1, 0));
+    expect(lineProgress(l)).toMatchObject({ state: "part_dispatched", text: "Sent 1 of 5, 4 outstanding, 1 still out" });
+    expect(isFulfilled(lineProgress(l))).toBe(false);
+    const c = trackerCell(item(), [l])!;
+    expect(c).toMatchObject({ total: 1, finished: 0, text: "sent 1 of 5", detail: "0 of 1 finished · sent 1 of 5", tone: "blue" });
+    expect(c.fraction).toBeCloseTo(0.2);                                                    // the bar is the sent share, not a completed requirement
+    expect(itemProgress(item({ lines: [l] }))).toMatchObject({ finished: 0, released: 1 });
+    expect(progressText(item({ lines: [l] }))).toBe("0 of 1 released requirement finished");
+    expect(trackerRow(item({ lines: [l] }), opts()).next).toMatchObject({ kind: "waiting", text: "L1 Display: Sent 1 of 5, 4 outstanding, 1 still out (Eli)" });
+  });
+  it("returning the one unit that was sent does not make all five delivered", () => {
+    const l = sent("L1", eq(5, 5, 1, 1));
+    expect(lineProgress(l)).toMatchObject({ state: "part_dispatched", text: "Sent 1 of 5, 4 outstanding, 1 returned" });
+    expect(lineProgress(l).state).not.toBe("returned");
+    expect(trackerCell(item(), [l])!.finished).toBe(0);
+    expect(trackerRow(item({ lines: [l] }), opts()).next.kind).toBe("waiting");              // still 4 to send, nothing "still out"
+  });
+  it("reserved, fully sent and fully returned stay distinct; only the last two are fulfilment", () => {
+    expect(lineProgress(sent("L1", eq(5, 3, 0, 0)))).toMatchObject({ state: "reserved", text: "Reserved 3 of 5" });
+    expect(lineProgress(sent("L2", eq(5, 5, 5, 0)))).toMatchObject({ state: "dispatched", text: "Sent 5 of 5, 5 still out" });
+    expect(lineProgress(sent("L3", eq(5, 5, 5, 2)))).toMatchObject({ state: "dispatched", text: "Sent 5 of 5, 2 returned, 3 still out" });
+    expect(lineProgress(sent("L4", eq(5, 5, 5, 5)))).toMatchObject({ state: "returned", text: "Returned 5 of 5 sent" });
+    expect([eq(5, 3, 0, 0), eq(5, 5, 5, 0), eq(5, 5, 5, 5)].map((e) => isFulfilled(lineProgress(sent("L", e))))).toEqual([false, true, true]);
+  });
+  it("sent but not yet returned is finished delivery and a return still to chase, so a live activation is not 'finished' while units are out", () => {
+    const l = sent("L1", eq(2, 2, 2, 0));
+    expect(trackerRow(item({ lines: [l] }), opts()).next).toMatchObject({ kind: "still_out", text: "2 units are still out: confirm the return on Equipment" });
+    expect(trackerRow(item({ lines: [l] }), opts()).next.kind).not.toBe("finished");
+  });
+  it("with other work still open, units out are not the first prompt on a live project", () => {
+    const out = sent("L1", eq(2, 2, 2, 0));
+    expect(trackerRow(item({ lines: [out, line({ key: "L2", released_at: "x", task: task() })] }), opts()).next).toMatchObject({ kind: "waiting" });
+  });
+});
+
+describe("REGRESSION: cancelled and deferred requirements are never reported as finished", () => {
+  const cancelled = (key: string) => line({ id: key, key, released_at: "x", task: task({ status: "cancelled" }) });
+  const deferred = (key: string) => line({ id: key, key, released_at: "x", task: task({ status: "deferred" }) });
+  const done = (key: string) => line({ id: key, key, released_at: "x", task: task({ status: "done" }) });
+  it("only cancelled: 'Nothing was finished', never 'All requirements finished'", () => {
+    const it = item({ lines: [cancelled("L1"), cancelled("L2")] });
+    const r = trackerRow(it, opts());
+    expect(r.next).toMatchObject({ kind: "closed_out", text: "Nothing was finished: 2 requirements were cancelled or deferred", tone: "amber" });
+    expect(r.next.text).not.toMatch(/All requirements finished/);
+    expect(r.progress).toBe("0 released requirements · 2 cancelled");
+    expect(r.cells.content).toMatchObject({ total: 0, finished: 0, closed: 2, text: "All cancelled", fraction: null });
+    expect(itemProgress(it)).toMatchObject({ finished: 0, closed: 2 });
+    expect(activationReadiness(it, TODAY).text).toBe("Nothing left to do · 2 cancelled or deferred");
+  });
+  it("done plus cancelled or deferred: the done ones are counted, the ended ones named, and it is not 'All requirements finished'", () => {
+    const it = item({ lines: [done("L1"), cancelled("L2"), deferred("L3")] });
+    const r = trackerRow(it, opts());
+    expect(r.next).toMatchObject({ kind: "closed_out", text: "1 finished · 2 cancelled or deferred", tone: "quiet" });
+    expect(r.progress).toBe("1 of 1 released requirement finished · 1 cancelled · 1 deferred");
+    expect(r.cells.content!.detail).toBe("1 of 1 finished · 1 cancelled · 1 deferred");
+    expect(activationReadiness(it, TODAY).text).toBe("1 of 1 lines done · 2 cancelled or deferred");
+  });
+  it("a cancelled equipment line is closed, not sent", () => {
+    const l = sent("L1", eq(2, 0, 0, 0, "cancelled"));
+    expect(lineProgress(l)).toMatchObject({ state: "closed", closedAs: "cancelled" });
+    expect(trackerRow(item({ lines: [l] }), opts()).next.kind).toBe("closed_out");
+  });
+  it("all fulfilled still reads 'All requirements finished'", () => {
+    expect(trackerRow(item({ lines: [done("L1"), done("L2")] }), opts()).next).toMatchObject({ kind: "finished", text: "All requirements finished" });
+  });
+});
+
+describe("REGRESSION: an overdue activation is under Needs attention even when no line is overdue", () => {
+  const late = item({ id: "late", key: "D009", title: "Late wall", needed_by: "2027-03-20", lines: [line({ key: "L1", released_at: "x", task: task({ due_date: "2027-04-20" }) })] });     // the task is not due until later
+  it("the activation's own ready-by date counts, in the row, the filter, the summary and the next action alike", () => {
+    const r = trackerRow(late, opts());
+    expect(r).toMatchObject({ overdue: true, needsAttention: true, attentionCount: 1, next: { kind: "attention", text: "D009 Late wall was due 2027-03-20", lineKey: "D009", tone: "red" } });
+    const rows = trackerRows(plan([late, item({ id: "ok", key: "D010", needed_by: "2027-06-01", lines: [line({ key: "L2", released_at: "x", task: task() })] })]), opts());
+    expect(filterTrackerRows(rows, "attention", "", null).map((x) => x.key)).toEqual(["D009"]);
+    expect(trackerCounts(rows).attention).toBe(1);
+    const s = planSummary(plan([late]), TODAY);
+    expect(s.counts.item_overdue).toBe(1);
+    expect(s.attention.map((a) => a.kind)).toEqual(["item_overdue"]);
+    expect(s.next?.text).toBe("D009 Late wall was due 2027-03-20");
+    expect(planAttention(plan([late]), TODAY)).toHaveLength(1);
+    expect(activationReadiness(late, TODAY).blockers).toBe(1);
+  });
+  it("a settled activation is never overdue, and one with no requirement and a passed date is", () => {
+    const settled = item({ needed_by: "2027-03-20", lines: [line({ key: "L1", released_at: "x", task: task({ status: "done" }) }), line({ id: "c", key: "L2", released_at: "x", task: task({ status: "cancelled" }) })] });
+    expect(trackerRow(settled, opts()).overdue).toBe(false);
+    expect(trackerRow(item({ needed_by: "2027-03-20" }), opts())).toMatchObject({ overdue: true, needsAttention: true });
+    expect(trackerRow(item({ needed_by: "2027-04-02" }), opts()).overdue).toBe(false);          // the day after "today" is not late
+  });
+});
+
+describe("REGRESSION: a finished project leads with history and keeps only genuine returns as a prompt", () => {
+  const ro = opts({ readOnly: true });
+  it("no setup or operational prompt: not Add requirements, not release, not an overdue or blocked item", () => {
+    const blocked = line({ key: "L1", released_at: "x", task: task({ blocked: true }) });
+    const r = trackerRow(item({ needed_by: "2027-03-01", lines: [blocked, line({ id: "d", key: "L2" })] }), ro);
+    expect(r).toMatchObject({ overdue: false, attentionCount: 0, needsAttention: false, next: { kind: "history", text: "0 finished · 2 not finished", tone: "amber" } });
+    expect(trackerRow(item(), ro)).toMatchObject({ needsRequirements: false, next: { kind: "none" } });
+  });
+  it("equipment still out is kept: it is the row's next action and puts it under Needs attention", () => {
+    const out = sent("L1", eq(3, 3, 3, 1));
+    const r = trackerRow(item({ lines: [out, line({ id: "d", key: "L2" })] }), ro);
+    expect(r).toMatchObject({ stillOut: 2, needsAttention: true, next: { kind: "still_out", text: "2 units are still out: confirm the return on Equipment" } });
+  });
+  it("the closed-project overview counts finished, ended and unfinished requirements and the units still out", () => {
+    const p = plan([item({ id: "a", key: "D001", title: "Wall", lines: [sent("L1", eq(3, 3, 3, 1)), line({ id: "b", key: "L2", released_at: "x", task: task({ status: "done" }) }), line({ id: "c", key: "L3", released_at: "x", task: task({ status: "cancelled" }) }), line({ id: "d", key: "L4" })] })]);
+    expect(closedOverview(p)).toEqual({ requirements: 4, finished: 2, ended: 1, unfinished: 1, stillOut: 2, stillOutActivations: [{ key: "D001", title: "Wall", units: 2 }] });
   });
 });
 
@@ -58,7 +175,7 @@ describe("next action", () => {
     const blocked = line({ key: "L2", released_at: "x", task: task({ blocked: true, blocked_reason: "No script" }) });
     expect(trackerRow(item({ lines: [blocked, line({ id: "d", key: "L3" })] }), opts()).next).toMatchObject({ kind: "attention", lineKey: "L2", tone: "red" });
     const out = hw({ released_at: "x", equipment: { request_status: "submitted", qty: 3, reserved: 3, dispatched: 3, returned: 1 } });
-    expect(trackerRow(item({ lines: [out] }), opts()).next).toMatchObject({ kind: "still_out", text: "2 items are still out: confirm the return on Equipment" });
+    expect(trackerRow(item({ lines: [out] }), opts()).next).toMatchObject({ kind: "still_out", text: "2 units are still out: confirm the return on Equipment" });
     expect(trackerRow(item({ lines: [line({ key: "L5" })] }), opts()).next).toMatchObject({ kind: "release", text: "Review and release 1 draft requirement" });
     expect(trackerRow(item({ lines: [line({ key: "L5" })] }), opts({ canRelease: false })).next).toMatchObject({ kind: "waiting", text: "1 draft requirement is waiting for the Project Manager to release" });
     expect(trackerRow(item({ lines: [line({ key: "L6", released_at: "x", task: task() })] }), opts()).next).toMatchObject({ kind: "waiting", text: "L6 Storyboard: Task in progress (Cara)" });
