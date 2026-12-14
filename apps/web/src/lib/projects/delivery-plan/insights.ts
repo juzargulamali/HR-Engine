@@ -154,6 +154,12 @@ export const ATTENTION_LABELS: Record<Attention["kind"], string> = {
   blocker: "Open blockers", no_owner: "Missing owners", late_dependency: "Late dependencies", overdue: "Overdue tasks", item_overdue: "Overdue activations", sourcing: "Hardware to source", draft_ready: "Equipment drafts to send", task_pending: "Task updates pending", unread: "Could not be read",
 };
 
+const ATTENTION_ONE: Record<Attention["kind"], string> = {
+  blocker: "Open blocker", no_owner: "Missing owner", late_dependency: "Late dependency", overdue: "Overdue task", item_overdue: "Overdue activation", sourcing: "Hardware to source", draft_ready: "Equipment draft to send", task_pending: "Task update pending", unread: "Could not be read",
+};
+/** The label for a count, in the right number: "Open blocker" for one, "Open blockers" for more. */
+export const attentionLabel = (kind: Attention["kind"], n: number): string => (n === 1 ? ATTENTION_ONE[kind] : ATTENTION_LABELS[kind]);
+
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Milestones
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------

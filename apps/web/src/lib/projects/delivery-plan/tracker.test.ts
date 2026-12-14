@@ -140,8 +140,13 @@ describe("REGRESSION: a finished project leads with history and keeps only genui
   it("no setup or operational prompt: not Add requirements, not release, not an overdue or blocked item", () => {
     const blocked = line({ key: "L1", released_at: "x", task: task({ blocked: true }) });
     const r = trackerRow(item({ needed_by: "2027-03-01", lines: [blocked, line({ id: "d", key: "L2" })] }), ro);
-    expect(r).toMatchObject({ overdue: false, attentionCount: 0, needsAttention: false, next: { kind: "history", text: "0 finished · 2 not finished", tone: "amber" } });
+    expect(r).toMatchObject({ overdue: false, attentionCount: 0, needsAttention: false, next: { kind: "history", text: "0 finished · 2 not finished", tone: "quiet" } });
     expect(trackerRow(item(), ro)).toMatchObject({ needsRequirements: false, next: { kind: "none" } });
+  });
+  it("recorded blockers and drafts keep their words and counts but are not drawn as alarms", () => {
+    const r = trackerRow(item({ lines: [line({ key: "L1", released_at: "x", task: task({ blocked: true }) }), line({ id: "d", key: "L2" })] }), ro);
+    expect(r.cells.content).toMatchObject({ text: "1 blocked · 1 draft", tone: "quiet" });
+    expect(trackerRow(item({ lines: [line({ key: "L1", released_at: "x", task: task({ blocked: true }) })] }), opts()).cells.content!.tone).toBe("red");     // the same line on a live project is red
   });
   it("equipment still out is kept: it is the row's next action and puts it under Needs attention", () => {
     const out = sent("L1", eq(3, 3, 3, 1));

@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, ImageIcon, Search } from "lucide-react";
+import { ChevronRight, FileText, ImageIcon, Package, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { dateText } from "@/lib/projects/format";
 import {
   filterTrackerRows, parseTrackerFilter, TRACKER_FILTER_LABELS, TRACKER_FILTERS, TRACKER_GROUP_LABELS, trackerColumns, trackerCounts, trackerZones,
-  type TrackerFilter, type TrackerGroup, type TrackerRow,
+  type TrackerCell, type TrackerFilter, type TrackerGroup, type TrackerRow,
 } from "@/lib/projects/delivery-plan/tracker";
 
 export interface TrackerEntry {
@@ -109,14 +109,47 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
     if (last) url.searchParams.set("open", last); else url.searchParams.delete("open");
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   };
-  const toggle = (key: string) => setOpen((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); remember(n); return n; });
+  // A row the address named is shown even when a filter would hide it, until the person closes it or deliberately changes the search or filter: after that it must not keep appearing in
+  // results it does not belong to, and the address stops naming it (or a refresh would pin it again).
+  const unpin = () => {
+    if (!named) return;
+    setNamed(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("open") === named) { url.searchParams.delete("open"); window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`); }
+  };
+  const toggle = (key: string) => {
+    if (open.has(key) && key === named) unpin();
+    setOpen((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); remember(n); return n; });
+  };
+  const changeFilter = (f: TrackerFilter) => { unpin(); setFilter(f); };
+  const changeQuery = (q: string) => { unpin(); setQuery(q); };
   const reveal = (key: string, line: string | null, add: boolean) => {
     pending.current = { key, line, add };
     setOpen((s) => { const n = new Set(s); n.add(key); remember(n); return n; });
     // Already open: the effect above does not rerun, so move now.
     if (open.has(key)) window.requestAnimationFrame(() => { const r = pending.current; if (r) { pending.current = null; const root = document.getElementById(`dp-${r.key}`); const t = r.add ? root?.querySelector<HTMLElement>("[data-dp-add] button, [data-dp-add] a") : (r.line ? document.getElementById(`dp-${r.line}`) : root); t?.scrollIntoView?.({ block: "center" }); if (r.add) t?.focus(); } });
   };
-  const clear = () => { setFilter("all"); setQuery(""); };
+  // A link to a row followed while the Tracker is already on screen (the summary's items, its next action): the page is not remounted, only the address changes, so the row it names is opened,
+  // pinned and scrolled to (the requirement too, when the address names one) here.
+  const seen = useRef(openKey);
+  /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
+  useEffect(() => {
+    if (openKey === seen.current) return;
+    seen.current = openKey;
+    if (!openKey || !rows.some((r) => r.key === openKey)) return;
+    setNamed(openKey);
+    window.requestAnimationFrame(() => {
+      // The link's address has no filter or search in it: put the ones on screen back so Back and refresh agree with what is shown.
+      const url = new URL(window.location.href);
+      if (filter !== "all") url.searchParams.set("show", filter); else url.searchParams.delete("show");
+      if (query.trim()) url.searchParams.set("q", query.trim()); else url.searchParams.delete("q");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      const hash = window.location.hash.replace(/^#dp-/, "");
+      reveal(openKey, hash && hash !== openKey ? hash : null, false);
+    });
+  }, [openKey]);
+  /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
+  const clear = () => { unpin(); setFilter("all"); setQuery(""); };
 
   return (
     <div className="space-y-3" data-testid="tracker">
@@ -124,11 +157,11 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-56 sm:flex-none">
           <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id="tracker-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search activations" className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
+          <Input id="tracker-search" type="search" value={query} onChange={(e) => changeQuery(e.target.value)} placeholder="Search activations" className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
         </div>
         <div role="group" aria-label="Show" className="flex flex-wrap items-center max-sm:order-3">
           {TRACKER_FILTERS.map((f) => (
-            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} data-testid={`tracker-filter-${f}`}
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => changeFilter(f)} data-testid={`tracker-filter-${f}`}
               className={cn("inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-[13px] font-normal">{counts[f]}</span>
             </button>
@@ -166,8 +199,8 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                 const nextBody = next.kind === "add_requirements" ? (
                   <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${row.key}`} onClick={(e) => { e.preventDefault(); reveal(row.key, null, true); }} className="inline-flex min-h-8 items-center rounded-md border border-input px-2.5 text-[13px] font-medium text-accent hover:bg-muted" data-testid={`tracker-add-${row.key}`}>{next.text}</a>
                 ) : next.lineKey ? (
-                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline line-clamp-2" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
-                ) : <span className={cn("break-words text-[13px] line-clamp-2", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
+                ) : <span className={cn("break-words text-[13px]", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
                 return (
                   <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="scroll-mt-24 border-b border-border last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
                     <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:var(--cols)]">
@@ -181,8 +214,15 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                           </span>
                         </button>
                       </div>
+                      {!isOpen && (row.cells.hardware || row.cells.content) ? (
+                        // A phone shows the two statuses people look for (the same calculated cells as the wide table) as one short line; the opened row shows every section in full.
+                        <div role="cell" className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 pl-[1.375rem] md:hidden max-md:col-span-2" data-testid={`tracker-mobile-status-${row.key}`}>
+                          {row.cells.hardware ? <MiniStatus icon={Package} label="Hardware" cell={row.cells.hardware} /> : null}
+                          {row.cells.content ? <MiniStatus icon={FileText} label="Content" cell={row.cells.content} /> : null}
+                        </div>
+                      ) : null}
                       <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:var(--next)] md:pr-11">
-                        <span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}
+                        {next.kind === "add_requirements" ? <><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</> : <div className="line-clamp-2"><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</div>}
                       </div>
                       <div role="cell" className="min-w-0 text-[13px] md:row-start-1 md:[grid-column:2]">
                         <span className="block break-words max-md:inline">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
@@ -209,6 +249,16 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         </div>
       )}
     </div>
+  );
+}
+
+function MiniStatus({ icon: Icon, label, cell }: { icon: typeof Package; label: string; cell: TrackerCell }) {
+  return (
+    <span className={cn("inline-flex items-start gap-1.5 text-[13px] leading-snug", TONE_TEXT[cell.tone])} title={cell.detail}>
+      <Icon className="mt-0.5 h-3.5 w-3.5 flex-none text-muted-foreground" role="img" aria-label={label} />
+      <span className="os-dot mt-1.5" data-tone={DOT[cell.tone]} aria-hidden />
+      <span className="min-w-0 break-words">{cell.text}<span className="sr-only"> ({cell.detail})</span></span>
+    </span>
   );
 }
 

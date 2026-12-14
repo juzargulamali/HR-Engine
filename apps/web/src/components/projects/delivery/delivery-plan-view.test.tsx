@@ -162,10 +162,10 @@ describe("Project Plan screen", () => {
       const s = screen.getByTestId("plan-summary");
       expect(within(s).getByTestId("summary-site").textContent).toMatch(/1 May 2027.*Installation starts/);
       const attention = within(s).getByTestId("summary-attention").textContent ?? "";
-      expect(attention).toMatch(/1 · Open blockers/);
-      expect(attention).toMatch(/1 · Late dependencies/);
+      expect(attention).toMatch(/1 · Open blocker(?!s)/);
+      expect(attention).toMatch(/1 · Late dependency(?!ies)/);
       expect(attention).toMatch(/1 · Hardware to source/);
-      expect(attention).toMatch(/1 · Equipment drafts to send/);
+      expect(attention).toMatch(/1 · Equipment draft to send/);
       const next = within(within(s).getByTestId("summary-next")).getByRole("link");
       expect(next.textContent).toMatch(/L0012 Storyboard is blocked: Waiting for the script\. Next: Chase the client/);
       expect(next.getAttribute("href")).toBe("/projects/p1/delivery?open=D001#dp-L0012");
@@ -471,7 +471,7 @@ describe("the compact Tracker: one toolbar, one attention line, concise cells", 
   it("an overdue activation with no overdue task line is in the attention line, in the row and under the Needs attention filter, with the same count", () => {
     const late = one({ id: "iL", key: "D007", title: "Late wall", needed_by: "2026-12-01", lines: [line({ id: "lx", key: "L0070", released_at: "2026-11-12T08:00:00Z", task: task() })] });
     render(<DeliveryPlanView {...props(plan({ items: [late], corrections: [], changes: [] }), { today: "2026-12-14" })} />);
-    expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 overdue activations/);
+    expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 overdue activation(?!s)/);                    // one, not "1 overdue activations"
     expect(screen.getByTestId("summary-counts").textContent).toMatch(/1 activation to review/);
     expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/1$/);        // the headline and the filter count the same activations
     expect(screen.getByTestId("tracker-date-D007").textContent).toBe("Ready by 1 Dec 2026 (overdue)");
@@ -509,5 +509,69 @@ describe("the compact Tracker: one toolbar, one attention line, concise cells", 
     expect(screen.queryByTestId("dp-add-deliverable")).toBeNull();
     expect(screen.queryByTestId("dp-release")).toBeNull();
     expect(screen.getByTestId("tracker-next-D001").textContent).toBe("3 units are still out: confirm the return on Equipment");
+  });
+
+  // ---- finished projects: recorded attention is history, never a current action --------------------------------------------------------------------------------------------
+  const blockedLine = () => line({ id: "bl", key: "L0080", released_at: "2026-11-12T08:00:00Z", task: task({ blocked: true, due_date: "2027-03-01" }) });
+  const draftReq = () => hwLine({ request_status: "draft", dispatched: 0, reserved: 0, returned: 0 });
+  const closed = (lines: DpLine[]) => render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [one({ needed_by: "2027-02-01", lines })], corrections: [], changes: [] }), { userId: "pm", readOnly: true, today: "2027-06-01" })} />);
+
+  it("a completed project with a recorded blocker, an overdue line and an unsent draft request reports history: nothing is offered as current work", () => {
+    closed([blockedLine(), hwLine({ request_status: "draft", dispatched: 0, reserved: 0, returned: 0 })]);
+    const s = screen.getByTestId("plan-summary");
+    expect(screen.getByTestId("summary-history")).toBeTruthy();
+    expect(screen.queryByTestId("summary-counts")).toBeNull();                                           // no "1 open blocker" / "1 overdue" alarm line
+    expect(screen.getByTestId("summary-next").textContent).toBe("Next: Closed. The plan is kept as a record.");
+    expect(s.textContent).not.toMatch(/blocked|overdue|No owner|send it to Warehouse|Review and send/i);
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("0 finished · 2 not finished");     // history, not "L0080 ... is blocked"
+    expect(screen.getByTestId("tracker-date-D001").textContent).toBe("Ready by 1 Feb 2027");            // the fact is kept, with no "(overdue)" alarm
+    expect(screen.getByTestId("tracker-date-D001").className).not.toMatch(/red/);
+    expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/0$/);
+    expect(text()).not.toMatch(/Review and send to Warehouse|Review and release/);
+    // The facts and their record links stay, in the quiet colour and in the past tense.
+    const att = screen.getByTestId("dp-attention-L0080");
+    expect(att.textContent).toMatch(/Was blocked/);
+    expect(att.innerHTML).not.toMatch(/os-red/);
+    expect(within(screen.getByTestId("dp-line-L0080")).getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("/projects/p1/work?task=t9");
+    const req = within(screen.getByTestId("dp-line-L0010")).getByRole("link", { name: "Open equipment request (draft, never sent)" });
+    expect(req.getAttribute("href")).toBe("/projects/p1/equipment?request=r9");
+  });
+
+  it("the same completed project with equipment still out keeps that one prompt, linked to its row, and nothing else", () => {
+    closed([blockedLine(), hwLine({ dispatched: 5, returned: 2 })]);
+    const next = screen.getByTestId("summary-next");
+    expect(next.textContent).toBe("Next: 3 units are still out: confirm the return on Equipment");
+    expect(within(next).getByRole("link").getAttribute("href")).toBe("/projects/p1/delivery?open=D001#dp-D001");
+    expect(screen.getByTestId("summary-history").textContent).toMatch(/3 units still out/);
+    expect(screen.getByTestId("tracker-next-D001").textContent).toBe("3 units are still out: confirm the return on Equipment");
+    expect(screen.getByTestId("tracker-filter-attention").textContent).toMatch(/1$/);                 // only the return is "needs attention"
+    expect(screen.getByTestId("plan-summary").textContent).not.toMatch(/blocked|overdue/i);
+  });
+
+  it("singular and plural wording: 1 open blocker, 1 overdue task, 1 overdue activation; more than one is plural", () => {
+    const late = one({ id: "iL", key: "D007", title: "Late wall", needed_by: "2026-12-01", lines: [line({ id: "lx", key: "L0070", released_at: "2026-11-12T08:00:00Z", task: task({ blocked: true, blocked_reason: "No script", due_date: "2026-12-05" }) })] });
+    render(<DeliveryPlanView {...props(plan({ items: [late], corrections: [], changes: [] }), { today: "2026-12-14" })} />);
+    const c = screen.getByTestId("summary-counts").textContent ?? "";
+    expect(c).toMatch(/1 open blocker(?!s)/);
+    expect(c).toMatch(/1 overdue task(?!s)/);
+    expect(c).toMatch(/1 overdue activation(?!s)/);
+    expect(screen.getByTestId("summary-attention").textContent).toMatch(/1 · Open blocker(?!s)/);
+    cleanup();
+    const two = [late, one({ id: "iM", key: "D008", title: "Second", needed_by: "2026-12-02", lines: [line({ id: "ly", key: "L0071", released_at: "2026-11-12T08:00:00Z", task: task({ blocked: true, due_date: "2026-12-06" }) })] })];
+    render(<DeliveryPlanView {...props(plan({ items: two, corrections: [], changes: [] }), { today: "2026-12-14" })} />);
+    expect(screen.getByTestId("summary-counts").textContent).toMatch(/2 open blockers.*2 overdue tasks.*2 overdue activations/);
+  });
+
+  it("a phone row shows the Hardware and Content statuses compactly when those categories exist, and not for a category the activation lacks", () => {
+    render(<DeliveryPlanView {...props(plan({ items: [one({ lines: [hwLine({ dispatched: 1 }), line({ id: "cx", key: "L0090", released_at: "2026-11-12T08:00:00Z", task: task() })] }), one({ id: "i3", key: "D003", title: "Only content", lines: [line({ id: "cy", key: "L0091", released_at: "2026-11-12T08:00:00Z", task: task() })] }), one({ id: "i4", key: "D004", title: "Third", lines: [] })], corrections: [], changes: [] }))} />);
+    const m = screen.getByTestId("tracker-mobile-status-D001");
+    expect(m.textContent).toMatch(/sent 1 of 5/);
+    expect(m.textContent).toMatch(/in progress/);
+    expect(within(m).getByRole("img", { name: "Hardware" })).toBeTruthy();
+    expect(within(m).getByRole("img", { name: "Content" })).toBeTruthy();
+    const only = screen.getByTestId("tracker-mobile-status-D003");
+    expect(within(only).queryByRole("img", { name: "Hardware" })).toBeNull();
+    fireEvent.click(screen.getByTestId("tracker-toggle-D001"));                                      // (three rows: none starts opened)
+    expect(screen.queryByTestId("tracker-mobile-status-D001")).toBeNull();                          // opened: the full section summary replaces it, nothing twice
   });
 });

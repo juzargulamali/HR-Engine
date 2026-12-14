@@ -136,7 +136,7 @@ function nextAction(item: DpItem, o: TrackerOptions, attention: ReturnType<typeo
     // A finished project leads with what happened. Only a genuine outstanding return is a prompt.
     if (out > 0) return stillOut;
     const finished = p.filter(isFulfilled).length, closed = p.filter(isClosed).length, rest = p.length - finished - closed;
-    return { kind: "history", text: [`${finished} finished`, closed > 0 ? `${closed} cancelled or deferred` : "", rest > 0 ? `${rest} not finished` : ""].filter(Boolean).join(" · "), lineKey: null, tone: rest > 0 ? "amber" : "quiet" };
+    return { kind: "history", text: [`${finished} finished`, closed > 0 ? `${closed} cancelled or deferred` : "", rest > 0 ? `${rest} not finished` : ""].filter(Boolean).join(" · "), lineKey: null, tone: "quiet" };
   }
   const top = attention[0];
   if (top) return { kind: "attention", text: top.text, lineKey: top.lineKey, tone: top.kind === "blocker" || top.kind === "late_dependency" || top.kind === "overdue" || top.kind === "item_overdue" || top.kind === "unread" ? "red" : "amber" };
@@ -164,7 +164,8 @@ function nextAction(item: DpItem, o: TrackerOptions, attention: ReturnType<typeo
 export function trackerRow(item: DpItem, o: TrackerOptions, imageName?: string): TrackerRow {
   const ready = activationReadiness(item, o.today);
   const attention = o.readOnly ? [] : ready.attention;
-  const cells = Object.fromEntries(TRACKER_GROUPS.map((g) => [g, trackerCell(item, item.lines.filter((l) => trackerGroupOf(l.section) === g))])) as Record<TrackerGroup, TrackerCell | null>;
+  // On a finished project a cell is a record of what happened: the same words and counts, but no alarm colour (a blocked or draft line is history there, not a task).
+  const cells = Object.fromEntries(TRACKER_GROUPS.map((g) => { const c = trackerCell(item, item.lines.filter((l) => trackerGroupOf(l.section) === g)); return [g, c && o.readOnly ? { ...c, tone: "quiet" as const } : c]; })) as Record<TrackerGroup, TrackerCell | null>;
   const mine = item.owner_id === o.userId || item.lines.some((l) => l.assignee_id === o.userId || l.task?.assignee_id === o.userId);
   const needsRequirements = item.lines.length === 0 && !o.readOnly;
   const out = stillOutUnits(item.lines);

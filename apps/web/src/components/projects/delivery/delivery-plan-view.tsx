@@ -116,11 +116,11 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </p>
         <p className="min-w-0 break-words text-[13px] text-muted-foreground" data-testid={`dp-when-${l.key}`}><span className="md:hidden">Dates: </span>{when}{l.milestone_id && milestoneName.get(l.milestone_id) ? ` · for ${milestoneName.get(l.milestone_id)}` : ""}</p>
         <div className="mt-1 flex flex-wrap items-start gap-1 md:mt-0" data-testid={`dp-status-${l.key}`}>
-          <OsBadge tone={hs ? hs.tone : p.tone} className="whitespace-normal! text-left">{hs ? hs.text : p.text}</OsBadge>
+          <OsBadge tone={hs && !readOnly ? hs.tone : readOnly ? "quiet" : p.tone} className="whitespace-normal! text-left">{hs && !readOnly ? hs.text : p.text}</OsBadge>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1 md:mt-0 md:justify-end">
           {l.task ? <Link href={`${base}/work?task=${l.task.id}`} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open task</Link> : null}
-          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">{draftRequest ? "Review and send to Warehouse" : "Open equipment request"}</Link> : null}
+          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">{draftRequest && !readOnly ? "Review and send to Warehouse" : draftRequest ? "Open equipment request (draft, never sent)" : "Open equipment request"}</Link> : null}
           {editable(l.section) ? (
             <LineDialog projectId={id} itemId={item.id} sections={[l.section]} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others(l.id)}
               triggerLabel={l.section === "hardware" && route === "inventory" && !l.inv_item_id && !l.released_at ? "Match to stock" : undefined}
@@ -134,13 +134,18 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           <div className="min-w-0 md:col-span-5">
             {att.length > 0 ? (
               <ul className="mt-0.5 space-y-0.5" data-testid={`dp-attention-${l.key}`}>
-                {att.map((a, n) => <li key={`${a.kind}-${n}`} className="break-words text-[13px] font-medium text-[hsl(var(--os-red))]">{a.kind === "blocker" ? a.text.replace(/^.*? is blocked: /, "Blocked: ") : a.kind === "late_dependency" ? `Late: ${late}` : a.kind === "no_owner" ? "No owner: name who does this" : a.kind === "overdue" ? `Overdue: ${a.text.replace(/^.* was due /, "was due ")}` : `Task update pending: ${l.task_pending?.reason ?? "the task could not take it"}`}</li>)}
+                {att.map((a, n) => {
+                  const live = a.kind === "blocker" ? a.text.replace(/^.*? is blocked: /, "Blocked: ") : a.kind === "late_dependency" ? `Late: ${late}` : a.kind === "no_owner" ? "No owner: name who does this" : a.kind === "overdue" ? `Overdue: ${a.text.replace(/^.* was due /, "was due ")}` : `Task update pending: ${l.task_pending?.reason ?? "the task could not take it"}`;
+                  // On a finished project these are what was recorded when it closed, in the quiet colour and with no instruction.
+                  const past = a.kind === "blocker" ? a.text.replace(/^.*? is blocked: /, "Was blocked: ") : a.kind === "late_dependency" ? `Was late: ${late}` : a.kind === "no_owner" ? "No owner was recorded" : a.kind === "overdue" ? `Was overdue: ${a.text.replace(/^.* was due /, "due ")}` : "A task update was pending";
+                  return <li key={`${a.kind}-${n}`} className={readOnly ? "break-words text-[13px] text-muted-foreground" : "break-words text-[13px] font-medium text-[hsl(var(--os-red))]"}>{readOnly ? past : live}</li>;
+                })}
               </ul>
             ) : null}
             {l.task_pending ? (
               <p className="mt-0.5 text-[13px]" data-testid={`dp-pending-${l.key}`}>
                 <span className="text-muted-foreground">The plan says {Object.entries(l.task_pending.fields).map(([k, v]) => `${k === "assignee_id" ? "owner" : k === "due_date" ? "due date" : k === "start_date" ? "start date" : "milestone"} ${v === null || v === undefined ? "cleared" : nameOf(k === "assignee_id" ? "assignee_id" : k === "milestone_id" ? "milestone_id" : "needed_by", String(v))}`).join(", ")}; the task still has {l.task?.assignee_name ?? "its owner"}{l.task?.start_date ? `, start ${dateText(l.task.start_date)}` : ""}{l.task?.due_date ? `, due ${dateText(l.task.due_date)}` : ""}{l.task?.milestone_id && milestoneName.get(l.task.milestone_id) ? `, milestone ${milestoneName.get(l.task.milestone_id)}` : ""}. </span>
-                {manage ? <ReconcileDialog projectId={id} lineId={l.id} reason={l.task_pending.reason} /> : <span className="text-muted-foreground">The Project Manager can resolve it.</span>}
+                {manage ? <ReconcileDialog projectId={id} lineId={l.id} reason={l.task_pending.reason} /> : readOnly ? null : <span className="text-muted-foreground">The Project Manager can resolve it.</span>}
               </p>
             ) : null}
           </div>

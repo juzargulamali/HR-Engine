@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { OsBadge } from "@/components/os/pills";
-import { ATTENTION_LABELS, type Attention, type MilestoneProgress, type PlanSummary } from "@/lib/projects/delivery-plan/insights";
+import { ATTENTION_LABELS, attentionLabel, type Attention, type MilestoneProgress, type PlanSummary } from "@/lib/projects/delivery-plan/insights";
 import type { DpMilestone } from "@/lib/projects/delivery-plan/model";
 import { milestoneProgress } from "@/lib/projects/delivery-plan/insights";
 import type { closedOverview } from "@/lib/projects/delivery-plan/tracker";
@@ -40,7 +40,9 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
   const nothingScoped = noActivations ? (readOnly ? "No activation was recorded." : "No activations yet.") : "No blocked, overdue, ownerless or unsourced requirement is recorded.";
   const attentionRows = activationsNeedingAttention ?? 0;
 
-  const nextBody = readOnly && !summary.next ? <span className="text-muted-foreground">{history && history.stillOut > 0 ? `${plural(history.stillOut, "unit is", "units are")} still out: confirm the return on Equipment.` : "Closed. The plan is kept as a record."}</span>
+  // A closed project's recorded blockers, overdue lines, missing owners and unsent drafts are history: they never become the next action. Only equipment still out is.
+  const firstOut = history?.stillOutActivations[0];
+  const nextBody = readOnly ? (firstOut && history ? <Link href={`/projects/${projectId}/delivery?open=${firstOut.key}#dp-${firstOut.key}`} className="font-medium underline underline-offset-2">{plural(history.stillOut, "unit is", "units are")} still out: confirm the return on Equipment</Link> : <span className="text-muted-foreground">Closed. The plan is kept as a record.</span>)
     : summary.next ? <Link href={rowHref(projectId, summary.next)} className="font-medium underline underline-offset-2">{summary.next.text}</Link>
     : bare > 0 && bareHref ? (canAdd ? <Link href={bareHref} className="font-medium underline underline-offset-2">Open {summary.firstNeedingRequirements} and add its requirements</Link> : <span className="text-muted-foreground">Waiting for the Project Manager to add requirements.</span>)
     : noActivations && summary.pendingScope > 0 && manage ? <span>Bring the {summary.pendingScope} accepted technolog{summary.pendingScope === 1 ? "y" : "ies"} into the plan.</span>
@@ -68,7 +70,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
             ) : <span className="text-sm text-muted-foreground">No requirement was recorded.</span>
           ) : critical.length > 0 || attentionRows > 0 || bare > 0 || other > 0 ? (
             <span className="flex flex-wrap items-center gap-x-3 text-sm" data-testid="summary-counts">
-              {critical.map((k, n) => <span key={k} className={cn("font-medium text-[hsl(var(--os-red))]", n > 0 && "max-sm:hidden")}><span className="os-dot mr-1.5 align-middle" data-tone="red" aria-hidden />{summary.counts[k]} {ATTENTION_LABELS[k].toLowerCase()}</span>)}
+              {critical.map((k, n) => <span key={k} className={cn("font-medium text-[hsl(var(--os-red))]", n > 0 && "max-sm:hidden")}><span className="os-dot mr-1.5 align-middle" data-tone="red" aria-hidden />{summary.counts[k]} {attentionLabel(k, summary.counts[k]).toLowerCase()}</span>)}
               {critical.length > 1 ? <span className="font-medium text-[hsl(var(--os-red))] sm:hidden">+{critical.length - 1} more</span> : null}
               {bare > 0 ? <span className="text-muted-foreground max-sm:hidden">{bareText}</span> : null}
               {attentionRows > 0 && (bare === 0 || attentionRows > bare) ? <span className="text-muted-foreground max-sm:hidden">{plural(attentionRows, "activation", "activations")} to review</span> : null}
@@ -98,7 +100,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
               <>
                 <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
                   {bare > 0 ? <li data-testid="summary-needs-requirements">{bareHref ? <Link href={bareHref} className="underline-offset-2 hover:underline">{bareText}</Link> : bareText}</li> : null}
-                  {kinds.map((k) => <li key={k} className={CRITICAL.includes(k) ? "text-[hsl(var(--os-red))]" : undefined}>{summary.counts[k]} · {ATTENTION_LABELS[k]}</li>)}
+                  {kinds.map((k) => <li key={k} className={CRITICAL.includes(k) ? "text-[hsl(var(--os-red))]" : undefined}>{summary.counts[k]} · {attentionLabel(k, summary.counts[k])}</li>)}
                 </ul>
                 {summary.attention.length > 0 ? (
                   <ul className="mt-2 space-y-1" data-testid="summary-list">

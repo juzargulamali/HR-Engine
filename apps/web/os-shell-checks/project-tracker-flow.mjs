@@ -107,7 +107,7 @@ await step("assert: the attention line opens to every item, each linked to its r
   if (!(await page.getByTestId("summary-list").isVisible())) throw new Error("the list did not open");
   const links = await page.getByTestId("summary-list").locator("a").count();
   const counted = await page.getByTestId("summary-attention").innerText();
-  if (links < 3 || !/Overdue tasks|Open blockers/.test(counted)) throw new Error(`items: ${links}`);
+  if (links < 3 || !/Overdue tasks?|Open blockers?/.test(counted)) throw new Error(`items: ${links}`);
   if (!(await page.getByTestId("summary-site").isVisible())) throw new Error("no site date block");
   await page.getByTestId("summary-headline").click();
 });
@@ -157,6 +157,19 @@ await step("assert: filters and search work on the loaded plan, and a direct lin
   await go(`/projects/${EXPO}/delivery?show=mine&open=D008`);
   if (!(await page.getByTestId("dp-activation-D008").isVisible())) throw new Error("a linked row was hidden by the filter");
   if ((await page.getByTestId("dp-activation-D008").getAttribute("data-open")) !== "true") throw new Error("a linked row was not opened");
+});
+await step("assert: a summary link followed on the Tracker opens and scrolls to the exact requirement, and a closed linked row stops being pinned", async () => {
+  await go(`/projects/${EXPO}/delivery?q=robot%20greeter`);
+  const rowsBefore = await page.locator('[data-testid^="dp-activation-"]').count();
+  await page.getByTestId("summary-next").getByRole("link").click();
+  await page.waitForFunction(() => /open=D003/.test(location.search) && document.querySelector('[data-testid="dp-activation-D003"]')?.getAttribute("data-open") === "true", null, { timeout: 8000 });
+  await page.waitForTimeout(500);
+  const line = await rect("#dp-L0008");
+  if (!line || line.y < 0 || line.b > DESKTOP.height) throw new Error(`the requirement is not in view: ${JSON.stringify(line)}`);
+  if (!/q=robot/.test(page.url())) throw new Error(`the search fell out of the address: ${page.url()}`);
+  await page.getByTestId("tracker-toggle-D003").click();
+  if (await page.getByTestId("dp-activation-D003").count()) throw new Error("a closed linked row is still pinned under the filter");
+  if ((await page.locator('[data-testid^="dp-activation-"]').count()) > rowsBefore) throw new Error("the filtered list grew after closing the linked row");
 });
 await step("assert: the old addresses still land where they did", async () => {
   await go(`/projects/${EXPO}/delivery?view=timeline`);
@@ -217,6 +230,12 @@ await step("assert: the first activation is fully inside the first 390 x 844 scr
   if (last.b > nav2.y) throw new Error(`the last control "${last.t}" is under the bottom navigation when scrolled to the end`);
   await page.evaluate(() => window.scrollTo(0, 0));
 });
+await step("assert: collapsed phone rows show compact Hardware and Content statuses where those exist, and the first row still clears the navigation", async () => {
+  for (const k of ["D001", "D003"]) { const m = page.getByTestId(`tracker-mobile-status-${k}`); if (!(await m.isVisible())) throw new Error(`${k} has no compact statuses`); if (!/./.test(await m.innerText())) throw new Error(`${k} statuses are empty`); }
+  if (await page.getByTestId("tracker-mobile-status-D007").count()) throw new Error("a row with no hardware or content shows statuses");
+  const fs = await page.getByTestId("tracker-mobile-status-D001").evaluate((e) => parseFloat(getComputedStyle(e.querySelector("span span:last-child") ?? e).fontSize));
+  if (fs < 13) throw new Error(`status text is ${fs}px`);
+});
 await step("assert: the phone shows title, next action, owner and date in each row, and nothing scrolls sideways", async () => {
   await noOverflow("expo 390");
   const row = page.getByTestId("dp-activation-D003");
@@ -249,6 +268,33 @@ await step("assert: a summary-only viewer sees the summary and neither tabs nor 
   if (!/Summary only|Summary/.test(t)) throw new Error("no summary");
   await page.goto(`${BASE}/projects/${EXPO}/delivery`, { waitUntil: "networkidle" });
   if (/\/delivery$/.test(page.url())) throw new Error("the Tracker opened for a summary-only viewer");
+});
+
+// ------------------------------------------------------------------------------------------------------------------------------ a completed project (last: completing a project also cancels its draft equipment requests)
+await as("mgr");
+await step("assert: a completed project reports history: its recorded blocker, overdue activation and draft request are not current actions", async () => {
+  sql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
+  try {
+    await go(`/projects/${EXPO}/delivery`);
+    if (!(await page.getByTestId("summary-history").isVisible())) throw new Error("no history line");
+    if (await page.getByTestId("summary-counts").count()) throw new Error("the alarm line is drawn on a closed project");
+    const head = await page.getByTestId("summary-headline").innerText();
+    if (/blocker|overdue|No owner|Warehouse/i.test(head)) throw new Error(`current-action words on the closed line: ${head}`);
+    if (/Review and send to Warehouse|Review and release|Add requirements/.test(await text())) throw new Error("a setup or send prompt is offered");     // (completing a project also cancels its draft equipment requests: the row says so)
+    if (await page.getByTestId("dp-add-deliverable").count() || await page.getByTestId("dp-release").count()) throw new Error("Add or Release is offered");
+    await toggle("D001");
+    if (!(await page.getByRole("link", { name: /^Open equipment request/ }).count())) throw new Error("the record link to the equipment request is gone");
+    await toggle("D003");
+    if ((await page.getByTestId("dp-attention-L0008").innerText()).match(/^Blocked|Overdue:/)) throw new Error("a recorded blocker reads as current");
+    if (!/Was blocked/.test(await page.getByTestId("dp-attention-L0008").innerText())) throw new Error("the recorded blocker is not kept as history");
+    await shotBoth("closed-1366-dark");
+  } finally { sql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
+});
+await as("mgr", PHONE, "light");
+await step("assert: a completed project on a phone leads with history and is not wider than the screen", async () => {
+  sql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
+  try { await go(`/projects/${EXPO}/delivery`); if (!(await page.getByTestId("summary-history").isVisible())) throw new Error("no history line"); await noOverflow("closed 390"); await shotBoth("closed-390-light"); }
+  finally { sql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
 });
 
 // ------------------------------------------------------------------------------------------------------------------------------ the shared styling outside Projects
