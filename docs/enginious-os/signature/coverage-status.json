@@ -17,10 +17,10 @@
  },
  "(app)/projects/[id]/delivery/page.tsx": {
   "desktop": "reviewed by agent (dark and light)",
-  "mobile": "reviewed by agent (dark and light; first-row target not met)",
+  "mobile": "reviewed by agent (dark and light; first activation at 357px at 360 and 390, populated, empty and completed)",
   "light": "reviewed by agent",
   "dark": "reviewed by agent",
-  "functional": "project-tracker-flow 25/25 and signature-interaction 14/14 (local stack); owner Preview check pending",
+  "functional": "signature-interaction 25/25, signature-contrast 34/34, signature-visual (Tracker 144/144, completed 24/24) on the local stack; owner Preview check pending",
   "stage": "S1 (pilot)"
  },
  "(app)/projects/page.tsx": {

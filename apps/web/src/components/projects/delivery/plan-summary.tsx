@@ -74,7 +74,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
           </span>
           {readOnly ? (
             history && history.requirements > 0 ? (
-              <span className="text-sm" data-testid="summary-history">
+              <span className="text-sm max-sm:min-w-0 max-sm:flex-1 max-sm:truncate" data-testid="summary-history">
                 {history.finished} of {history.requirements} finished
                 {history.ended > 0 ? ` · ${history.ended} cancelled or deferred` : ""}
                 {history.unfinished > 0 ? ` · ${history.unfinished} not finished` : ""}

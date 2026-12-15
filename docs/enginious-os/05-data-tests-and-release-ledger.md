@@ -40,7 +40,7 @@ RLS: access needs a `crm_company_grants` row for the company; founders see every
 
 **Added (2026-11-15; PR #99 from `claude/pr2-sales-ops-projects-handover`: **merged** as `b1d1cdd` (2026-11-15); required CI green on head `c32163a`; hosted migrations (install-order rows 44 to 48) applied and their verifiers passed, owner-confirmed, not run by Claude; Production not verified by Claude).** `proj_handovers.job_type` / `agency_org_id` / `agency_name` / `parties_recorded_at` and the table `proj_handover_site_contacts` (one copy of a Sales contact per handover; row level security on, no policy; frozen with its handover) (`20270112000100`); `crm_outreach.contact_id` and the ninth enquiry source `outreach` (`20270112000300`); `crm_enquiry_submissions` (person, identifier) -> enquiry, primary key on both (`20270112000400`); `crm_company_settings.follow_up_time_zone` (IANA name; each existing company takes the zone of its country once: AE `Asia/Dubai`, SA `Asia/Riyadh`, PL `Europe/Warsaw`, any other country `Asia/Dubai`) (`20270112000500`). `20270112000200` adds no column (a trigger on `ops_enquiry_planning` and the notification type `project_ops_question`).
 
-**Phase 1B S1 (Signature design, draft PR, not merged):** no migration and no SQL; see `modules/signature-design.md`. Hosted: unchanged. Production: not deployed.
+**Phase 1B S1 (Signature design, draft PR, not merged):** no migration and no SQL; see `modules/signature-design.md` (QA-corrections round added `signature-contrast.mjs` and a rewritten `signature-interaction.mjs`). Hosted: unchanged. Production: not deployed.
 
 ### A.3 Projects & Tasks (`20261120000000` to `…0600`, plus `20261216000200/820/900`)
 

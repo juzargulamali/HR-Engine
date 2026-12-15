@@ -45,7 +45,7 @@ const coveredByFloating = async () => page.evaluate(() => {
 const noOverflow = async (what) => {
   const r = await page.evaluate(() => {
     const page = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest("[class*='sr-only']")) return false; const s = getComputedStyle(e); return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
+    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest("[class*='sr-only']")) return false; const s = getComputedStyle(e); /* Signature S1: the one-line phone strip is deliberately cut with an ellipsis inside its <summary>; the full text is in the breakdown it opens (checked by signature-interaction.mjs). */ if (s.textOverflow === "ellipsis" && e.closest("summary")) return false; return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
       .slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} ${e.scrollWidth}>${e.clientWidth}`);
     return { page, bad };
   });
