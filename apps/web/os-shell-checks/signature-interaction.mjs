@@ -92,13 +92,17 @@ const gotoReady = async (p, path, readySel) => { await p.goto(`${BASE}${path}`, 
     if (!OPP) skip("no enquiry in the local database");
     await gotoReady(p, "/sales/opportunities?status=all", "main"); const link = p.locator("main a[href*='open=']").first();
     if (!(await link.count())) skip("the enquiry list shows no row link to open the record panel");
-    await tabTo(p, () => !!document.activeElement?.matches("main a[href*='open=']"), 200); const invoker = await p.evaluate(() => document.activeElement.getAttribute("href")); must(/open=/.test(invoker ?? ""), "the focused control is not a record link"); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    await tabTo(p, () => !!document.activeElement?.matches("main a[href*='open=']"), 200); const invoker = await p.evaluate(() => { const el = document.activeElement; el.setAttribute("data-qa-invoker", "1"); const same = [...document.querySelectorAll("main a")].filter((x) => x.getAttribute("href") === el.getAttribute("href")); return { href: el.getAttribute("href"), index: same.indexOf(el), sameHref: same.length, text: (el.textContent || "").trim().slice(0, 60), rowText: (el.closest("tr,li,[role=row]")?.textContent || "").trim().slice(0, 80) }; }); // the ACTUAL originating element is tagged, because two links can share one href
+    must(/open=/.test(invoker.href ?? ""), "the focused control is not a record link"); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
     const panel = p.locator("aside.os-sidepanel"); must(await panel.isVisible(), "record panel did not open"); const b = await panel.boundingBox();
     must(b && b.y >= 0 && b.x + b.width <= 1366 && b.y + b.height <= 900, `panel outside the window ${JSON.stringify(b)}`);
     const tb = await p.locator("header.os-topbar").boundingBox(); must(b.y >= tb.y + tb.height - 1, "the panel starts above the bottom edge of the top bar");
     await p.keyboard.press("Tab"); must(await p.evaluate(() => !!document.activeElement?.closest("aside.os-sidepanel")), "Tab left the panel (focus is not kept inside it)");
     await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await panel.isVisible().catch(() => false)), "Escape did not close the panel");
-    const back = await p.evaluate(() => ({ tag: document.activeElement?.tagName, href: document.activeElement?.getAttribute("href") })); must(back.tag === "A" && back.href === invoker, `focus did not return to the record link that opened the panel (it is on ${JSON.stringify(back)}, expected ${invoker})`);
+    // Focus must be on the very node that opened the panel. If the list legitimately remounted it (the tag is gone), the equivalent is the link with the same href, at the same position among links sharing that href, with the same text and in the same row; anything else fails.
+    const back = await p.evaluate((inv) => { const el = document.activeElement; const same = [...document.querySelectorAll("main a")].filter((x) => x.getAttribute("href") === inv.href); return { tag: el?.tagName, sameNode: el?.getAttribute("data-qa-invoker") === "1", href: el?.getAttribute("href"), index: same.indexOf(el), text: (el?.textContent || "").trim().slice(0, 60), rowText: (el?.closest("tr,li,[role=row]")?.textContent || "").trim().slice(0, 80) }; }, invoker);
+    const remounted = !back.sameNode && back.tag === "A" && back.href === invoker.href && back.index === invoker.index && back.text === invoker.text && back.rowText === invoker.rowText;
+    must(back.sameNode || remounted, `focus did not return to the record link that opened the panel (it is on ${JSON.stringify(back)}, expected ${JSON.stringify(invoker)})`); console.log(`    focus restored to ${back.sameNode ? "the same element" : "an equivalent remounted element (same href, position, text, row)"}; ${invoker.sameHref} link(s) share this href, it was #${invoker.index}`);
   }, p);
   await test("JARVIS (local simulated fixture) and Chat open one at a time from the keyboard, stay inside the window, Escape restores focus, and neither floating button covers a Tracker control", async () => {
     const j = p.getByTestId("jarvis-launcher"); if (!(await j.count())) skip("JARVIS is not enabled in this local fixture (start the app with the simulated provider and enable the pilot for mgr@)");
@@ -122,6 +126,14 @@ const gotoReady = async (p, path, readySel) => { await p.goto(`${BASE}${path}`, 
 for (const [w, h] of [[360, 800], [390, 844], [768, 1024], [1024, 768]]) {
   const { c, p } = await open({ viewport: { width: w, height: h }, hasTouch: w < 800 }, "light");
   await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]");
+  await test(`${w}x${h}: the Tracker search hint fits its box (short "Search" on a phone, full wording from 640px), the accessible label stays complete and the box keeps its size`, async () => {
+    await p.waitForTimeout(800); const r = await p.evaluate(() => { const i = document.querySelector("#tracker-search"); const cs = getComputedStyle(i); const cv = document.createElement("canvas").getContext("2d"); cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); const b = i.getBoundingClientRect();
+      return { ph: i.getAttribute("placeholder"), need: cv.measureText(i.getAttribute("placeholder")).width, room, h: b.height, w: b.width, label: document.querySelector("label[for=tracker-search]")?.textContent }; });
+    must(r.need <= r.room, `the hint "${r.ph}" needs ${r.need.toFixed(0)}px but the box has ${r.room.toFixed(0)}px`); must(r.ph === (w < 640 ? "Search" : "Search activations"), `unexpected hint "${r.ph}"`);
+    must(r.label === "Search activations and requirements", `the accessible label changed: ${r.label}`); must((w < 640 ? Math.round(r.h) === 40 : r.h >= 30), `the search box size changed (40px on a phone; from 640px it follows the existing density: 44px at 768, about 32px at 1024+): ${r.h}`);
+    console.log(`    hint "${r.ph}" needs ${r.need.toFixed(0)}px of ${r.room.toFixed(0)}px; box ${r.w.toFixed(0)}x${r.h.toFixed(0)}`);
+  }, p);
   if (w < 640) {
     await test(`${w}x${h}: the project Details control opens and closes from the keyboard and shows the full title, reference and actions`, async () => {
       const tog = p.locator("[data-testid=project-details-toggle]"); await tog.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(250);

@@ -20,7 +20,7 @@
   "mobile": "reviewed by agent (dark and light; first activation at 357px populated, 335px without requirements, 359px completed, at 360 and 390)",
   "light": "reviewed by agent",
   "dark": "reviewed by agent",
-  "functional": "signature-interaction 31/31, signature-contrast 102/102, project-tracker-flow 25/25, signature-visual 336/336 plus completed 24/24 on the local stack; owner Preview check pending",
+  "functional": "signature-interaction 35/35, signature-contrast 102/102, project-tracker-flow 25/25, signature-visual 336/336 plus completed 24/24 on the local stack; owner Preview check pending",
   "stage": "S1 (pilot)"
  },
  "(app)/projects/page.tsx": {

@@ -327,3 +327,5 @@ html[data-theme="light"] .os-tk-pill[data-tone="amber"] { color: hsl(30 95% 18%)
 @keyframes os-rise { from { opacity: 0; transform: translateY(-0.25rem); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .os-tk-row[data-open="true"] > [role="row"]:last-child > [role="cell"] { animation: none; } }
 @media (max-width: 47.99rem) { .os-tk-head { position: static; } .os-tk-table { border-radius: var(--os-r-card); } }
+/* The shared table header is `text-[13px]`, which the desktop density scale renders as 11.7px, under the 12px floor. Hold exactly those headers at 12px (found by the corrected visibility audit: they are `max-lg:sr-only` on a phone and drawn on a desktop). */
+.os-signature th.text-\[13px\] { font-size: max(12px, 13px * var(--os-scale)); }

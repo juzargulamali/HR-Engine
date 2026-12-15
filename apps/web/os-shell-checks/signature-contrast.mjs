@@ -41,7 +41,10 @@ async function audit(p, tag, name, st) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let n; (n = walker.nextNode());) {
         const t = n.textContent.trim(); const el = n.parentElement; if (!t || !el || seen.has(n)) continue; seen.add(n);
-        if (el.closest("[inert],[hidden],.sr-only,[class*='sr-only']") || el.closest("[aria-hidden='true']")) continue;
+        // rendered visibility from computed style and geometry, never from class names: `max-sm:sr-only` text IS visible on a desktop; visible aria-hidden text is painted, so it is measured too
+        if (el.closest("[inert],[hidden]")) continue;
+        let clippedAway = false; for (let a = el; a && a !== document.body; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === "none" || c.visibility === "hidden") { clippedAway = true; break; } if ((c.overflowX === "hidden" || c.overflowY === "hidden" || c.clip !== "auto") && (a.clientWidth <= 2 || a.clientHeight <= 2 || /rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(c.clip))) { clippedAway = true; break; } }
+        if (clippedAway) continue;
         // content inside a CLOSED <details> is hidden, but its visible <summary> and everything inside the summary is on screen
         let hiddenByDetails = false; for (let a = el; a; a = a.parentElement) if (a.tagName === "DETAILS" && !a.open && !el.closest("summary")) { hiddenByDetails = true; break; }
         if (hiddenByDetails) continue;
@@ -68,9 +71,20 @@ async function audit(p, tag, name, st) {
   }
   const w = p.viewportSize().width; const problems = [];
   for (const [cname, , req] of COMPONENTS) { const c = per[cname]; if (req(w, st) && c.samples === 0) problems.push(`required component "${cname}" received 0 samples`); for (const f of c.fails) problems.push(`${cname}: ${f}`); }
+  // Proof that responsive-sr-only text is measured when it is visible: the strip's heading, line ID and next action are `max-sm:sr-only` (hidden on a phone, painted from 640px up). From 640px each MUST be sampled; under 640px
+  // none of the three may be (they are visually clipped there), so a wrong visibility rule fails in either direction.
+  const probeResults = [];
+  if (/^critical/.test(name) && /strip closed/.test(name)) {
+    const inStrip = items.filter((it) => it.comp === "strip");
+    for (const [label, re] of [["priority heading", /^Needs attention/], ["line ID", /^L0008\b/], ["next action", /Chase the client/]]) {
+      const hits = inStrip.filter((it) => re.test(it.text)); const want = w >= 640; probeResults.push({ label, sampled: hits.length, lowest: hits.length ? undefined : null, expected: want ? "sampled" : "not sampled" });
+      if (want && hits.length === 0) problems.push(`probe: the ${label} is visible at ${w}px but was not sampled`);
+      if (!want && hits.length > 0) problems.push(`probe: the ${label} is clipped at ${w}px but was sampled`);
+    }
+  }
   const status = problems.length ? "FAIL" : "PASS"; if (status === "FAIL") failed++;
   const counts = COMPONENTS.map(([n]) => `${n}=${per[n].samples}${per[n].samples ? `@${per[n].lowest}` : ""}`).join(" ");
-  results.push({ tag, name, status, components: per, problems }); console.log(`${status}  ${tag} ${name}: ${counts}${problems.length ? "\n      " + problems.slice(0, 8).join("\n      ") : ""}`);
+  results.push({ tag, name, status, components: per, probes: probeResults, problems }); console.log(`${status}  ${tag} ${name}: ${counts}${probeResults.length ? ` probes[${probeResults.map((r) => `${r.label}:${r.sampled}`).join(",")}]` : ""}${problems.length ? "\n      " + problems.slice(0, 8).join("\n      ") : ""}`);
 }
 
 async function pass(stateLabel, path, extra) {

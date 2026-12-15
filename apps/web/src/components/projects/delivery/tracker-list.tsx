@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, FileText, ImageIcon, ListChecks, Package, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,16 @@ export interface TrackerEntry {
   row: TrackerRow;
   /** The existing breakdown for this activation (its actions, its requirements and their forms), drawn by the server and shown when the row is opened. */
   detail: React.ReactNode;
+}
+
+/** True below the `sm` breakpoint (640px). Used only to shorten the search box's visible hint on a phone, where "Search activations" is cut off; the accessible label is unchanged. The server render and first paint use the full hint. */
+const PHONE = "(max-width: 639.98px)";
+function usePhoneWidth(): boolean {
+  return useSyncExternalStore(
+    (notify) => { if (typeof window.matchMedia !== "function") return () => {}; const m = window.matchMedia(PHONE); m.addEventListener("change", notify); return () => m.removeEventListener("change", notify); },
+    () => (typeof window.matchMedia === "function" ? window.matchMedia(PHONE).matches : false),
+    () => false,
+  );
 }
 
 const DOT: Record<string, string> = { quiet: "", blue: "blue", amber: "amber", green: "green", red: "red" };
@@ -46,6 +56,7 @@ function Status({ tone, text, detail, fraction = null, testId }: { tone: string;
  */
 export function TrackerList({ projectId, entries, initialFilter = "all", initialQuery = "", openKey = null, actions = null, menus = null, help = null }: { projectId: string; entries: TrackerEntry[]; initialFilter?: TrackerFilter; initialQuery?: string; openKey?: string | null; /** The primary buttons (add, release). */ actions?: React.ReactNode; /** The quiet menus (other views, Excel): beside the search on a phone, after the buttons on a wide screen. */ menus?: React.ReactNode; help?: React.ReactNode }) {
   const [filter, setFilter] = useState<TrackerFilter>(initialFilter);
+  const phone = usePhoneWidth();
   const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState<Set<string>>(() => new Set(openKey ? [openKey] : entries.length <= 2 ? entries.map((e) => e.row.key) : []));
   // The row the address names, for the filters to spare. It starts as the page's own answer and is re-read from the address once the page is on screen (Back can bring a page whose
@@ -160,7 +171,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-56 sm:flex-none">
           <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id="tracker-search" type="search" value={query} onChange={(e) => changeQuery(e.target.value)} placeholder="Search activations" className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
+          <Input id="tracker-search" type="search" value={query} onChange={(e) => changeQuery(e.target.value)} placeholder={phone ? "Search" : "Search activations"} className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
         </div>
         <div role="group" aria-label="Show" className="os-tk-filters flex flex-wrap items-center gap-1 max-sm:order-3">
           {TRACKER_FILTERS.map((f) => (

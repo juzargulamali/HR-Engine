@@ -42,10 +42,15 @@ const PAGES = {
 };
 // Pages with text under 12px that this work does not change (pre-existing; the 12px floor for them belongs to a later stage). Named so they cannot hide a new problem elsewhere.
 const KNOWN_UNDER_12 = { login: "sign-in page: outside the signed-in density change", operations: "Operations screens: text-size conversion is stage S3" };
-// Finance: the local-only fixture grant that seed/budget.sh writes (hr1@ is a fictional Finance person in the throwaway database); added here, idempotently, so the Finance page can be photographed. No application permission is changed.
-if (Object.keys(PAGES).includes("finance")) psql(`insert into pbx_company_grants (user_id, company_id, capabilities, note) select '00000000-0000-4000-8000-0000000000a1','00000000-0000-4000-8000-00000000a001','{finance,manage_access}','local seed: Finance 1' where not exists (select 1 from pbx_company_grants where user_id='00000000-0000-4000-8000-0000000000a1' and company_id='00000000-0000-4000-8000-00000000a001')`);
 const BAD_TEXT = /Could not load|could not be loaded|Something went wrong|do not have access|not allowed to see|This page could not be found|Application error/i;
 const want = (process.env.PAGES ?? Object.keys(PAGES).filter((k) => k !== "tracker-completed").join(",")).split(",");
+// Finance fixture, ONLY when Finance is among the requested pages: hr1@ is a fictional Finance person in the throwaway local database and the grant is the one seed/budget.sh writes. An existing grant for that user and company is never touched; if this run had to insert one it removes exactly that row at the end. No application permission or hosted data is involved.
+const FIN = "user_id='00000000-0000-4000-8000-0000000000a1' and company_id='00000000-0000-4000-8000-00000000a001'";
+let financeInserted = false;
+if (want.includes("finance")) {
+  if (!String(psql(`select count(*) from pbx_company_grants where ${FIN}`)).trim().startsWith("0")) console.log("finance fixture: existing grant kept");
+  else { psql(`insert into pbx_company_grants (user_id, company_id, capabilities, note) values ('00000000-0000-4000-8000-0000000000a1','00000000-0000-4000-8000-00000000a001','{finance,manage_access}','local seed: Finance 1 (signature-visual)')`); financeInserted = true; console.log("finance fixture: grant inserted for this run (removed at the end)"); }
+}
 if (want.includes("tracker-completed") && want.length > 1) { console.error("FAIL: run tracker-completed alone (PAGES=tracker-completed)"); process.exit(1); }
 if (want.includes("tracker-completed")) psql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
 const browser = await chromium.launch();
@@ -54,19 +59,21 @@ const results = [];
 async function measure(page, name, w, h) {
   return page.evaluate(({ name, w, h }) => {
     const de = document.documentElement; const vw = innerWidth, vh = innerHeight;
+    // visually hidden by computed style/geometry (the sr-only clip: an overflow-hidden ancestor of about 1px), never by class name: `max-sm:sr-only` is visible on a desktop
+    const clippedAway = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === "none" || c.visibility === "hidden") return true; if ((c.overflowX === "hidden" || c.overflowY === "hidden" || c.clip !== "auto") && (a.clientWidth <= 2 || a.clientHeight <= 2)) return true; } return false; };
     const shown = (el) => { const cs = getComputedStyle(el); if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return null; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 ? r : null; };
     // text under 12px
     let small = 0; const sizes = {};
     for (const el of document.querySelectorAll("body *")) {
       let own = false; for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) own = true; if (!own) continue;
-      if (el.closest(".sr-only,[class*='sr-only'],#__next-build-watcher,nextjs-portal")) continue;
-      if (!shown(el)) continue; const fs = parseFloat(getComputedStyle(el).fontSize); if (fs < 12) { small++; sizes[fs.toFixed(1)] = (sizes[fs.toFixed(1)] ?? 0) + 1; }
+      if (el.closest("#__next-build-watcher,nextjs-portal")) continue;
+      if (!shown(el) || clippedAway(el)) continue; const fs = parseFloat(getComputedStyle(el).fontSize); if (fs < 12) { small++; sizes[fs.toFixed(1)] = (sizes[fs.toFixed(1)] ?? 0) + 1; }
     }
     // sideways scrollers
     const inScroller = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if ((o === "auto" || o === "scroll") && p.scrollWidth > p.clientWidth + 1) return true; } return false; };
     const barEl = document.querySelector("header.os-topbar"); const barB = barEl && getComputedStyle(barEl).position === "sticky" ? barEl.getBoundingClientRect().bottom : 0;
     const navEl = document.querySelector(".os-bottomnav"); const navR = navEl && shown(navEl); const navT = navR && navR.top > vh / 2 ? navR.top : vh;
-    const controls = [...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=tab],summary")].filter((e) => !e.closest("nextjs-portal,#__next-build-watcher,[inert],[aria-hidden=true]") && !e.matches(".sr-only,[class*='sr-only']"));
+    const controls = [...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=tab],summary")].filter((e) => !e.closest("nextjs-portal,#__next-build-watcher,[inert],[aria-hidden=true]") && !clippedAway(e));
     const hiddenBox = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) { const c = getComputedStyle(p); if ((c.overflowX === "hidden" || c.overflowY === "hidden") && (p.clientWidth <= 2 || p.clientHeight <= 2)) return true; } return false; }; // a visually hidden table head, for example
     const clipped = [], covered = [];
     for (const e of controls) {
@@ -139,6 +146,7 @@ for (const theme of THEMES) for (const [w, h] of only) {
   if (page) await page.context().close();
 }
 await browser.close();
+if (financeInserted) psql(`delete from pbx_company_grants where ${FIN} and note='local seed: Finance 1 (signature-visual)'`);
 if (want.includes("tracker-completed")) psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`);
 const failed = results.filter((r) => r.fails.length), known = results.filter((r) => r.known);
 writeFileSync(`${OUT}/${LABEL}-metrics.json`, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, total: results.length, passed: results.length - failed.length - results.filter((r) => r.skipped).length, skipped: results.filter((r) => r.skipped).length, failed: failed.length, knownExceptions: known.length, results }, null, 1));
