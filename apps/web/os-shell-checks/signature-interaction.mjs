@@ -5,6 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { chromium, login, BASE, psql } from "./lib.mjs";
 const EXPO = psql("select id from proj_projects where name like 'Fictional Heritage Expo%' limit 1");
+const KIOSK = psql("select id from proj_projects where name like 'Fictional Mall Kiosks%' limit 1");
 const OPP = psql("select id from crm_opportunities limit 1");
 const results = [];
 const rec = (status, name, why = "") => { results.push({ status, name, why }); console.log(`${status}  ${name}${why ? `  (${why})` : ""}`); };
@@ -91,13 +92,13 @@ const gotoReady = async (p, path, readySel) => { await p.goto(`${BASE}${path}`, 
     if (!OPP) skip("no enquiry in the local database");
     await gotoReady(p, "/sales/opportunities?status=all", "main"); const link = p.locator("main a[href*='open=']").first();
     if (!(await link.count())) skip("the enquiry list shows no row link to open the record panel");
-    await tabTo(p, () => !!document.activeElement?.matches("main a[href*='open=']"), 200); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    await tabTo(p, () => !!document.activeElement?.matches("main a[href*='open=']"), 200); const invoker = await p.evaluate(() => document.activeElement.getAttribute("href")); must(/open=/.test(invoker ?? ""), "the focused control is not a record link"); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
     const panel = p.locator("aside.os-sidepanel"); must(await panel.isVisible(), "record panel did not open"); const b = await panel.boundingBox();
     must(b && b.y >= 0 && b.x + b.width <= 1366 && b.y + b.height <= 900, `panel outside the window ${JSON.stringify(b)}`);
     const tb = await p.locator("header.os-topbar").boundingBox(); must(b.y >= tb.y + tb.height - 1, "the panel starts above the bottom edge of the top bar");
     await p.keyboard.press("Tab"); must(await p.evaluate(() => !!document.activeElement?.closest("aside.os-sidepanel")), "Tab left the panel (focus is not kept inside it)");
     await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await panel.isVisible().catch(() => false)), "Escape did not close the panel");
-    must(await p.evaluate(() => !!document.activeElement && document.activeElement !== document.body), "focus was lost when the panel closed");
+    const back = await p.evaluate(() => ({ tag: document.activeElement?.tagName, href: document.activeElement?.getAttribute("href") })); must(back.tag === "A" && back.href === invoker, `focus did not return to the record link that opened the panel (it is on ${JSON.stringify(back)}, expected ${invoker})`);
   }, p);
   await test("JARVIS (local simulated fixture) and Chat open one at a time from the keyboard, stay inside the window, Escape restores focus, and neither floating button covers a Tracker control", async () => {
     const j = p.getByTestId("jarvis-launcher"); if (!(await j.count())) skip("JARVIS is not enabled in this local fixture (start the app with the simulated provider and enable the pilot for mgr@)");
@@ -128,6 +129,18 @@ for (const [w, h] of [[360, 800], [390, 844], [768, 1024], [1024, 768]]) {
       must(await p.locator(".os-band-fulltitle").isVisible(), "full title not shown"); await p.keyboard.press("Space"); await p.waitForTimeout(250);
       must((await tog.getAttribute("aria-expanded")) === "false" && !(await p.locator(".os-band-ref").isVisible()), "did not close");
     }, p);
+    for (const [label, path, want] of [["blocker with its next action", `/projects/${EXPO}/delivery`, [/Platform video is blocked/, /Chase the client for the script/, /L0008/]], ["activations that need requirements", `/projects/${KIOSK}/delivery`, [/(\d+) activations? needs? requirements|add its requirements/i]]]) {
+      await test(`${w}x${h}: the opened priority breakdown shows, in full and visibly, what the one-line strip cuts (${label})`, async () => {
+        await gotoReady(p, path, "[data-testid=tracker]"); const strip = p.getByTestId("plan-summary"); const sum = strip.locator("summary").first();
+        const line = await sum.boundingBox(); must(line.height <= 52, `the collapsed strip is not compact (${Math.round(line.height)}px)`);
+        await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+        const full = p.getByTestId("summary-full"); must(await full.isVisible(), "the full block is not visible when opened"); const txt = (await full.innerText()).replace(/\s+/g, " ");
+        for (const re of want) must(re.test(txt), `the opened breakdown does not show ${re} (it shows: ${txt.slice(0, 160)})`);
+        const fit = await full.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, hiddenKids: [...e.querySelectorAll("*")].filter((x) => { const r = x.getBoundingClientRect(); const c = getComputedStyle(x); return x.textContent.trim() && (c.display === "none" || c.visibility === "hidden" || r.width < 2 || r.height < 2); }).map((x) => x.className.toString().slice(0, 30)).filter((n) => !/sr-only/.test(n)) }));
+        must(fit.over <= 1, `the full block is clipped sideways by ${fit.over}px`); must(!fit.hiddenKids.length, `text in the full block is not drawn: ${fit.hiddenKids.join(",")}`);
+        await p.keyboard.press("Space"); await p.waitForTimeout(250); must(!(await full.isVisible()), "the breakdown did not close");
+      }, p);
+    }
     await test(`${w}x${h}: all project tabs are reachable in the window and the first activation starts within 360px`, async () => {
       const tabs = await p.evaluate(() => [...document.querySelectorAll(".os-band .os-tab")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.height)]; }));
       must(tabs.length >= 5 && tabs.every(([l, r, hh]) => l >= 0 && r <= w && hh >= 40), `tabs not all inside the window at 40px+: ${JSON.stringify(tabs)}`);
@@ -175,6 +188,25 @@ for (const [w, h] of [[360, 800], [390, 844], [768, 1024], [1024, 768]]) {
   await c.close();
 }
 await browser.close();
+// ---------------------------------------------------------------------------------------------------------------------------- a COMPLETED project on a phone (this changes the throwaway database: reseed afterwards; WITH_COMPLETED=0 skips it)
+if (process.env.WITH_COMPLETED === "0") rec("SKIP", "completed project: the opened breakdown carries the history counts", "WITH_COMPLETED=0");
+else {
+  psql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
+  try {
+    for (const [w, h] of [[360, 800], [390, 844]]) {
+      const { c, p } = await open({ viewport: { width: w, height: h }, hasTouch: true }, "light");
+      await test(`${w}x${h}: completed project (cancelled and unfinished counts, no equipment outstanding): the strip is one compact line and the opened breakdown shows every count`, async () => {
+        await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]"); const sum = p.getByTestId("plan-summary").locator("summary").first(); const line = await sum.boundingBox(); must(line.height <= 52, `the collapsed history strip is not compact (${Math.round(line.height)}px)`);
+        const top = await p.evaluate(() => Math.round(document.querySelector(".os-tk-row").getBoundingClientRect().top)); must(top <= 360, `first activation at ${top}px`);
+        await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+        const txt = (await p.getByTestId("summary-history-full").innerText()).replace(/\s+/g, " "); must(/\d+ of \d+ finished/.test(txt) && /cancelled or deferred/.test(txt) && /not finished/.test(txt), `the opened breakdown lacks the history counts: ${txt}`);
+        must(/Closed\. The plan is kept as a record|still out/.test((await p.getByTestId("summary-next-full").innerText())), "the opened breakdown lacks the closing next-step sentence");
+        must(/No equipment is recorded as still out/.test(await p.getByTestId("summary-attention").innerText()), "the equipment-outstanding statement is missing");
+      }, p);
+      await c.close();
+    }
+  } finally { psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
+}
 const n = (s) => results.filter((r) => r.status === s).length;
 console.log(`\n${n("PASS")} passed, ${n("FAIL")} failed, ${n("SKIP")} skipped`);
 if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, passed: n("PASS"), failed: n("FAIL"), skipped: n("SKIP"), results }, null, 1));

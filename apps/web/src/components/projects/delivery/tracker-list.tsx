@@ -234,7 +234,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                           <span className="min-w-0 break-words">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
                         </span>
                         <span className="hidden text-muted-foreground max-md:inline" aria-hidden> · </span>
-                        <span className={cn("block max-md:inline", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? `Ready by ${dateText(row.neededBy)}${row.overdue ? " (overdue)" : ""}` : "No ready-by date"}</span>
+                        <span className={cn("block max-md:inline", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? <>Ready by <span className="whitespace-nowrap">{dateText(row.neededBy)}</span>{row.overdue ? " (overdue)" : ""}</> : "No ready-by date"}</span>
                       </div>
                       {columns.map((g, n) => <GroupCell key={g} group={g} row={row} col={n + 3} />)}
                     </div>

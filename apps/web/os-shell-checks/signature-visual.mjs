@@ -35,13 +35,15 @@ const PAGES = {
   approvals: ["ceo", "/approvals", {}],
   alerts: ["ceo", "/alerts", {}],
   operations: ["ceo", "/operations", {}],
-  finance: ["ceo", "/finance/project-budgets", { accessFixture: true }],
+  finance: ["hr1", "/finance/project-budgets", { accessFixture: true }],
   access: ["ceo", "/people-access", {}],
   admin: ["ceo", "/admin/companies", {}],
   login: [null, "/login", { auth: true }],
 };
 // Pages with text under 12px that this work does not change (pre-existing; the 12px floor for them belongs to a later stage). Named so they cannot hide a new problem elsewhere.
 const KNOWN_UNDER_12 = { login: "sign-in page: outside the signed-in density change", operations: "Operations screens: text-size conversion is stage S3" };
+// Finance: the local-only fixture grant that seed/budget.sh writes (hr1@ is a fictional Finance person in the throwaway database); added here, idempotently, so the Finance page can be photographed. No application permission is changed.
+if (Object.keys(PAGES).includes("finance")) psql(`insert into pbx_company_grants (user_id, company_id, capabilities, note) select '00000000-0000-4000-8000-0000000000a1','00000000-0000-4000-8000-00000000a001','{finance,manage_access}','local seed: Finance 1' where not exists (select 1 from pbx_company_grants where user_id='00000000-0000-4000-8000-0000000000a1' and company_id='00000000-0000-4000-8000-00000000a001')`);
 const BAD_TEXT = /Could not load|could not be loaded|Something went wrong|do not have access|not allowed to see|This page could not be found|Application error/i;
 const want = (process.env.PAGES ?? Object.keys(PAGES).filter((k) => k !== "tracker-completed").join(",")).split(",");
 if (want.includes("tracker-completed") && want.length > 1) { console.error("FAIL: run tracker-completed alone (PAGES=tracker-completed)"); process.exit(1); }

@@ -295,6 +295,9 @@ html[data-theme="light"] .os-signature {
 .os-tk-pill { border-radius: 999px; padding: 0.0625rem 0.625rem; font-size: max(12px, 0.8125rem); background: hsl(var(--secondary)); color: hsl(var(--muted-foreground)); }
 .os-tk-pill[data-tone="red"] { background: hsl(var(--os-red) / 0.13); color: hsl(var(--os-red)); }
 .os-tk-pill[data-tone="amber"] { background: hsl(var(--os-amber) / 0.14); color: hsl(var(--os-amber)); }
+/* Light theme: the chip sits on the tinted alert strip, so its words are darker than the plain status colour (4.5:1 on the tinted strip). */
+html[data-theme="light"] .os-tk-pill[data-tone="red"] { color: hsl(355 68% 31%); }
+html[data-theme="light"] .os-tk-pill[data-tone="amber"] { color: hsl(30 95% 18%); }
 .os-tk-allitems { transition: color var(--os-dur-fast) var(--os-ease); }
 .os-tk-alert summary:hover .os-tk-allitems { color: hsl(var(--foreground)); }
 .os-tk-next { text-decoration-color: hsl(var(--primary) / 0.45); }

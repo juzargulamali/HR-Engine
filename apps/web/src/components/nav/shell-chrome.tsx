@@ -34,9 +34,9 @@ interface ShellChromeProps {
 function Crumbs({ modules }: { modules: NavModuleData[] }) {
   const pathname = usePathname();
   const { module, page } = breadcrumbFor(pathname, modules);
-  if (!module) return <p className="truncate text-sm text-muted-foreground">ENGINIOUS OS</p>;
+  if (!module) return <p className="truncate text-sm text-muted-foreground max-[30rem]:hidden">ENGINIOUS OS</p>;
   return (
-    <p className="truncate text-sm text-muted-foreground">
+    <p className="truncate text-sm text-muted-foreground max-[30rem]:hidden">
       <span className={page ? "" : "font-medium text-foreground"}>{module}</span>
       {page ? (
         <>

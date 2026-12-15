@@ -31,7 +31,7 @@ Floating sidebar panel and top bar on the canvas, page content in a rounded work
 
 ## 6. Tracker pilot
 **Project header (band).** A client component (`project-header.tsx`). It is no longer an `os-chrome` token island: it uses `--os-band-*` variables defined per theme and original artwork `public/brand/os-band-dark.svg` / `os-band-light.svg` (4.8 KB each, about 1.5 KB gzipped, a CSS layer that fades out towards the text; no project, client or event is shown, no storage, no query). Secondary text and action links in the band use a stronger foreground so they hold 4.5:1 on the glow. On a phone the header is one row (back arrow, title on one line, a **Details** control with `aria-expanded`, `data-testid="project-details-toggle"`); the reference, the full title (also on the `title` attribute), the meta and the actions (Team, Feedback, Chat, Manage) open under it. Tabs are text-only on a phone, and the active mark is the single `.os-tab::after` bar.
-**Priority strip.** Count chips (`os-tk-pill`), the top blocker and its next action as issue then arrow then action (a presentation-only split of the existing text; every count and deep link is unchanged), and an "All items" control for the breakdown. On a phone it is one line (the breakdown opens as before); a closed project shows a one-line history.
+**Priority strip.** Count chips (`os-tk-pill`), the top blocker and its next action as issue then arrow then action (a presentation-only split of the existing text; every count and deep link is unchanged), and an "All items" control for the breakdown. On a phone it is one line that leads with the words of the issue (the internal line id such as "L0008" stays in the accessible name and in the opened breakdown) and a one-line history for a closed project. Opened, a phone-only block (`data-testid="summary-full"`) shows the complete next step (line id, issue and action) and, for a closed project, every history count, as ordinary visible text (no hover, title or screen-reader-only text). Short ready-by dates are not split across lines, and the top bar's module label is hidden below 30rem (the logo and navigation stay).
 **List.** Wide table from 80rem; below it each activation is a stacked row (title and owner, a mini status line for hardware, content and other work, then the full next action), so no row is cut into fragments at tablet widths. Sticky column header, grouped rows, clamped title (full title in the opened row).
 **Phone first activation** starts at **357px** at 360x800 and at 390x844 (populated, empty and completed projects; target 360).
 All data, permissions and logic are unchanged (component props and server calls are untouched).
@@ -53,3 +53,13 @@ All data, permissions and logic are unchanged (component props and server calls 
 * The completed-project check changes the throwaway database (completing a project cancels its open requirements); reseed afterwards. The harness warns of this and restores only the project status.
 * Pre-existing, unchanged: `operations` and login contain text under 12px; `my-day-checks` (3), `rollout-checks` (timeout) and `overflow-audit` (enquiry panel tab strip at 390) fail identically on the baseline build. `contrast-audit.mjs` (whole app) still does not finish in 10 minutes; use `signature-contrast.mjs` for the header.
 * **Unverified:** signed-in Preview and a real phone (owner), JARVIS on a real provider, the Finance page (fixture gap), `/tv` pixel comparison (isolation asserted in source only), the final CSS refinements on pages other than the Tracker and Projects (covered by the earlier whole-app matrix only).
+
+## 9. Carried to the dedicated Projects design stage (not S1)
+The approved V3.1.1 reference is a larger ambition than this foundation. The teal line artwork here is an **interim, lightweight foundation** (two 4.8 KB SVGs), not the destination. The Projects design stage must still deliver, from V3.1.1:
+* Immersive, project-specific header artwork (without a fictional event shown as a client's project).
+* Layered and floating workspace surfaces with refined visual depth and shadows.
+* Purposeful hover, press and opening transitions (reduced motion respected).
+* Brand-specific visual treatment.
+* Activation reference thumbnails when the data supports them.
+* Equivalent visual quality in the light and dark themes.
+S1 introduces no image upload, no storage change, no new data model and no Sheet; those belong to the stages that own them.

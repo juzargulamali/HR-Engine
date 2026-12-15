@@ -1,62 +1,98 @@
-// Targeted RENDERED contrast audit for the Signature project header, tabs, strip, toolbar and sidebar. LOCAL STACK ONLY.
-// For every visible text node it reads the computed text colour, hides all text, screenshots the page and samples the real
-// pixels behind the text box (so gradients and artwork count), then reports the worst WCAG ratio. Exits 1 on any failure.
-// Env: WIDTHS="360,390,639,640,768,1366"  THEMES="light,dark"  RESULTS_JSON=path
+// Targeted RENDERED contrast audit for the Signature project header, tabs, priority strip, toolbar and sidebar. LOCAL STACK ONLY (fictional data).
+// For every visible text run it reads the computed colour, hides all text, screenshots the page and samples the real pixels behind the text box (so gradients and artwork count),
+// then reports the worst WCAG ratio per COMPONENT. Each required component must receive samples: a component with zero samples FAILS (it is never a silent pass).
+// States: critical (blocker), warning (activations need requirements), history (completed project: run last, it completes the Expo project and cancels its open requirements: reseed after).
+// Env: WIDTHS="360,390,639,640,768,1024,1366"  THEMES="light,dark"  WITH_COMPLETED=0 to skip the history state  RESULTS_JSON=path
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
 const { PNG } = createRequire(import.meta.url)("pngjs");
-const EXPO = psql("select id from proj_projects where name like 'Fictional Heritage%' limit 1");
-if (!EXPO) { console.error("FAIL: tracker fixtures missing (seed/project-tracker.sh)"); process.exit(1); }
+const id = (like) => psql(`select id from proj_projects where name like '${like}%' limit 1`);
+const EXPO = id("Fictional Heritage"), KIOSK = id("Fictional Mall Kiosks");
+if (!EXPO || !KIOSK) { console.error("FAIL: tracker fixtures missing (seed/project-tracker.sh)"); process.exit(1); }
 const WIDTHS = (process.env.WIDTHS ?? "360,390,639,640,768,1024,1366").split(",").map(Number);
 const THEMES = (process.env.THEMES ?? "light,dark").split(",");
-const SCOPES = "header.os-band, .os-band, .os-tk-strip, [data-testid='plan-summary'], .os-tk-toolbar, .os-nav-link[aria-current], nav.os-tabs";
+// component -> selector, and when it must have samples (phone = under 640, side = the sidebar is on screen from 1024)
+const COMPONENTS = [
+  ["details-control", "[data-testid=project-details-toggle]", (w) => w < 640],
+  ["header-tabs", ".os-band .os-tabs", () => true],
+  ["header", ".os-band .os-band-inner", () => true],
+  ["strip", "[data-testid=plan-summary] summary", () => true],
+  ["strip-breakdown", "[data-testid=plan-summary] details > div", (w, s) => s.opensStrip],
+  ["toolbar", ".os-tk-toolbar", () => true],
+  ["sidebar-parent-active", "aside a[data-active=true]", (w) => w >= 1024],
+  ["sidebar-child-active", "aside a[aria-current=page]:not([data-active=true])", (w) => w >= 1024],
+];
+const SCOPE = COMPONENTS.map((c) => c[1]).join(", ");
 const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 const blend = (fg, a, bg) => fg.map((c, i) => Math.round(c * a + bg[i] * (1 - a)));
 const results = []; let failed = 0;
 const browser = await chromium.launch();
-for (const theme of THEMES) for (const w of WIDTHS) {
-  const p = await newPage(browser, { width: w, height: 900 }, theme); await login(p, "mgr@e2e.local");
-  const tag = `${theme} ${w}px`;
-  for (const [name, path, open] of [["tracker", `/projects/${EXPO}/delivery`, false], ["tracker, details open", `/projects/${EXPO}/delivery`, true], ["work tab", `/projects/${EXPO}/work`, false]]) {
-    await p.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); await p.waitForTimeout(500);
-    if (!(await p.locator("header.os-band").count())) { results.push({ tag, name, status: "FAIL", why: "project header did not render" }); failed++; console.log(`FAIL  ${tag} ${name}: project header did not render`); continue; }
-    if (open) { const t = p.getByTestId("project-details-toggle"); if (!(await t.isVisible())) continue; await t.click(); await p.waitForTimeout(300); }
-    const items = await p.evaluate((scopes) => {
-      const out = []; const seen = new Set();
-      for (const root of document.querySelectorAll(scopes)) {
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        for (let n; (n = walker.nextNode());) {
-          const t = n.textContent.trim(); const el = n.parentElement; if (!t || !el || seen.has(n)) continue; seen.add(n);
-          if (el.closest("[inert],[hidden],.sr-only,details:not([open])") || el.closest("[aria-hidden='true']")) continue;
-          const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none") continue;
-          const range = document.createRange(); range.selectNodeContents(n); const r = range.getBoundingClientRect();
-          if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight) continue; // only what is on screen
-          const m = cs.color.match(/[\d.]+/g).map(Number); let op = 1; for (let e = el; e; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity);
-          out.push({ cls: (el.className?.toString?.() || el.tagName).slice(0, 80) + " < " + (el.parentElement?.className?.toString?.() || "").slice(0, 60), text: t.slice(0, 40), x: r.left, y: r.top, w: r.width, h: r.height, rgb: m.slice(0, 3), a: (m[3] ?? 1) * op, size: parseFloat(cs.fontSize), weight: +cs.fontWeight });
-        }
+
+async function audit(p, tag, name, st) {
+  // wait until the page has stopped moving (focus can scroll the page), so the text positions measured now are where the pixels are when the screenshot is taken
+  for (let i = 0, last = -1, same = 0; i < 40 && same < 3; i++) { const y = await p.evaluate(() => Math.round(scrollY * 10) + ":" + Math.round(document.documentElement.scrollHeight)); same = y === last ? same + 1 : 0; last = y; await p.waitForTimeout(100); }
+  const items = await p.evaluate(({ components }) => {
+    const out = []; const seen = new Set();
+    const which = (el) => { for (const [n, sel] of components) if (el.closest(sel)) return n; return null; };
+    const SCOPE = components.map((c) => c[1]).join(", ");
+    for (const root of document.querySelectorAll(SCOPE)) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walker.nextNode());) {
+        const t = n.textContent.trim(); const el = n.parentElement; if (!t || !el || seen.has(n)) continue; seen.add(n);
+        if (el.closest("[inert],[hidden],.sr-only,[class*='sr-only']") || el.closest("[aria-hidden='true']")) continue;
+        // content inside a CLOSED <details> is hidden, but its visible <summary> and everything inside the summary is on screen
+        let hiddenByDetails = false; for (let a = el; a; a = a.parentElement) if (a.tagName === "DETAILS" && !a.open && !el.closest("summary")) { hiddenByDetails = true; break; }
+        if (hiddenByDetails) continue;
+        const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none") continue;
+        const range = document.createRange(); range.selectNodeContents(n); const r = range.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue; // only what is on screen
+        const m = cs.color.match(/[\d.]+/g).map(Number); let op = 1; for (let e = el; e; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity);
+        out.push({ comp: which(el), cls: (el.className?.toString?.() || el.tagName).slice(0, 60), text: t.slice(0, 40), x: r.left, y: r.top, w: r.width, h: r.height, rgb: m.slice(0, 3), a: (m[3] ?? 1) * op, size: parseFloat(cs.fontSize), weight: +cs.fontWeight });
       }
-      return out;
-    }, SCOPES);
-    await p.addStyleTag({ content: "*,*::before,*::after{color:transparent!important;text-shadow:none!important;-webkit-text-fill-color:transparent!important} svg{visibility:hidden!important}" });
-    const png = PNG.sync.read(await p.screenshot({ fullPage: false })); const worst = [];
-    for (const it of items) {
-      let min = 99; let bgAt = null; let fgAt = null;
-      for (let gx = 0; gx <= 4; gx++) for (let gy = 0; gy <= 2; gy++) {
-        const x = Math.min(png.width - 1, Math.max(0, Math.round(it.x + (it.w * gx) / 4))), y = Math.min(png.height - 1, Math.max(0, Math.round(it.y + (it.h * (gy + 0.5)) / 3)));
-        const i = (png.width * y + x) * 4; const bg = [png.data[i], png.data[i + 1], png.data[i + 2]];
-        const fg = blend(it.rgb, it.a, bg); const r = ratio(fg, bg); if (r < min) { min = r; bgAt = bg; fgAt = fg; }
-      }
-      const large = it.size >= 24 || (it.size >= 18.66 && it.weight >= 700); const need = large ? 3 : 4.5;
-      worst.push({ bg: bgAt, fg: fgAt, cls: it.cls, text: it.text, ratio: +min.toFixed(2), need, size: +it.size.toFixed(1), pass: min >= need });
     }
-    const bad = worst.filter((x) => !x.pass); const lowest = worst.reduce((m, x) => Math.min(m, x.ratio), 99);
-    const status = !items.length ? "FAIL" : bad.length ? "FAIL" : "PASS"; if (status === "FAIL") failed++;
-    results.push({ tag, name, status, samples: items.length, lowest, failures: bad });
-    console.log(`${status}  ${tag} ${name}: ${items.length} text runs, lowest ${lowest}:1${!items.length ? " (no text found: the page did not load as expected)" : ""}${bad.length ? "\n      " + bad.slice(0, 8).map((x) => `"${x.text}" ${x.ratio}:1 (needs ${x.need}) [${x.cls}] fg=${x.fg} bg=${x.bg}`).join("\n      ") : ""}`);
+    return out;
+  }, { components: COMPONENTS.map((c) => [c[0], c[1]]) });
+  const style = await p.addStyleTag({ content: "*,*::before,*::after{color:transparent!important;text-shadow:none!important;-webkit-text-fill-color:transparent!important} svg{visibility:hidden!important} .os-fab-chat,.os-fab-jarvis{visibility:hidden!important}" }); /* the floating buttons are overlays that move over the page as it scrolls: the audit measures the page itself */
+  const png = PNG.sync.read(await p.screenshot({ fullPage: false })); await style.evaluate((e) => e.remove());
+  const per = Object.fromEntries(COMPONENTS.map((c) => [c[0], { samples: 0, lowest: 99, fails: [] }]));
+  for (const it of items) {
+    let min = 99, bgAt = null, fgAt = null;
+    for (let gx = 0; gx <= 4; gx++) for (let gy = 0; gy <= 2; gy++) {
+      const x = Math.min(png.width - 1, Math.max(0, Math.round(it.x + it.w * (0.06 + 0.88 * gx / 4)))), y = Math.min(png.height - 1, Math.max(0, Math.round(it.y + (it.h * (gy + 0.5)) / 3)));
+      const i = (png.width * y + x) * 4; const bg = [png.data[i], png.data[i + 1], png.data[i + 2]]; const fg = blend(it.rgb, it.a, bg); const r = ratio(fg, bg); if (r < min) { min = r; bgAt = bg; fgAt = fg; }
+    }
+    const large = it.size >= 24 || (it.size >= 18.66 && it.weight >= 700); const need = large ? 3 : 4.5; const c = per[it.comp]; if (!c) continue;
+    c.samples++; c.lowest = Math.min(c.lowest, +min.toFixed(2)); if (min < need) c.fails.push(`"${it.text}" ${min.toFixed(2)}:1 (needs ${need}) [${it.cls}] at ${Math.round(it.x)},${Math.round(it.y)} ${Math.round(it.w)}x${Math.round(it.h)} fg=${fgAt} bg=${bgAt}`);
   }
-  await p.context().close();
+  const w = p.viewportSize().width; const problems = [];
+  for (const [cname, , req] of COMPONENTS) { const c = per[cname]; if (req(w, st) && c.samples === 0) problems.push(`required component "${cname}" received 0 samples`); for (const f of c.fails) problems.push(`${cname}: ${f}`); }
+  const status = problems.length ? "FAIL" : "PASS"; if (status === "FAIL") failed++;
+  const counts = COMPONENTS.map(([n]) => `${n}=${per[n].samples}${per[n].samples ? `@${per[n].lowest}` : ""}`).join(" ");
+  results.push({ tag, name, status, components: per, problems }); console.log(`${status}  ${tag} ${name}: ${counts}${problems.length ? "\n      " + problems.slice(0, 8).join("\n      ") : ""}`);
+}
+
+async function pass(stateLabel, path, extra) {
+  for (const theme of THEMES) for (const w of WIDTHS) {
+    const p = await newPage(browser, { width: w, height: w >= 1024 ? 900 : 844 }, theme, { reducedMotion: "reduce" }); await login(p, "mgr@e2e.local"); const tag = `${theme} ${w}px`;
+    await p.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); await p.waitForTimeout(500);
+    if (!(await p.locator("header.os-band").count()) || !(await p.getByTestId("plan-summary").count())) { failed++; results.push({ tag, name: stateLabel, status: "FAIL", problems: ["the project page did not render its header and strip"] }); console.log(`FAIL  ${tag} ${stateLabel}: the project page did not render its header and strip`); await p.context().close(); continue; }
+    await audit(p, tag, `${stateLabel}, strip closed`, { opensStrip: false });
+    const sum = p.getByTestId("plan-summary").locator("summary").first(); await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(400); await audit(p, tag, `${stateLabel}, strip open`, { opensStrip: true });
+    await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+    const dt = p.getByTestId("project-details-toggle");
+    if (await dt.isVisible()) { await dt.click(); await p.waitForTimeout(300); await audit(p, tag, `${stateLabel}, details open`, { opensStrip: false }); }
+    if (extra) await extra(p, tag);
+    await p.context().close();
+  }
+}
+await pass("critical (blocker)", `/projects/${EXPO}/delivery`);
+await pass("warning (needs requirements)", `/projects/${KIOSK}/delivery`);
+if (process.env.WITH_COMPLETED !== "0") {
+  psql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
+  try { await pass("history (completed project)", `/projects/${EXPO}/delivery`); }
+  finally { psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
 }
 await browser.close();
 if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ total: results.length, failed, results }, null, 1));
