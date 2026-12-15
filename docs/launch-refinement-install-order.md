@@ -76,7 +76,7 @@ Not part of any of these results, and still not done: the dispatch / return note
 
 ## 6. Later, separate changes (not part of the 15, not applied unless the owner says so)
 
-Applied after the 15, each with its own owner pack and guide. Row order is install order (the file-name timestamps). **Status last reconciled 2026-11-10 at `main` `296b748`.** The "Hosted state" column keeps three things apart: what merged (checked on GitHub), what the owner reported for the hosted V2 database (never run or seen by Claude), and Vercel Production (not verified by Claude unless a row says otherwise). Wording such as "no PR yet" in older text of this page is historical.
+Applied after the 15, each with its own owner pack and guide. Row order is install order (the file-name timestamps). **Status last reconciled 2026-11-10 at `main` `296b748`.** The "Hosted state" column keeps three things apart: what merged (checked on GitHub), what the owner reported for the hosted V2 database (never run or seen by Claude), and Vercel Production (not verified by Claude unless a row says otherwise). Wording such as "no PR yet" in older text of this page is historical. **2026-12-15:** PR #112 (the Tracker, Phase 1; merge `28a121c`) added no migration, so this table has no row for it and nothing was applied on the hosted database for it.
 
 | # | Migration | Pack prefix | PR | Guide | Hosted state |
 |---|---|---|---|---|---|
