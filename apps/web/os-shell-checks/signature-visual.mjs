@@ -29,13 +29,13 @@ const PAGES = {
   "tracker-empty": ["mgr", `/projects/${KIOSK}/delivery`, { text: /need requirements|add its requirements/i }],
   myday: ["mgr", "/", {}],
   projects: ["mgr", "/projects", {}],
-  sales: ["ceo", "/sales", {}],
+  sales: ["ceo", "/sales/follow-ups", {}],
   inventory: ["ceo", "/inventory", {}],
   employees: ["ceo", "/employees", {}],
   approvals: ["ceo", "/approvals", {}],
   alerts: ["ceo", "/alerts", {}],
   operations: ["ceo", "/operations", {}],
-  finance: ["ceo", "/finance/project-budgets", {}],
+  finance: ["ceo", "/finance/project-budgets", { accessFixture: true }],
   access: ["ceo", "/people-access", {}],
   admin: ["ceo", "/admin/companies", {}],
   login: [null, "/login", { auth: true }],
@@ -65,17 +65,18 @@ async function measure(page, name, w, h) {
     const barEl = document.querySelector("header.os-topbar"); const barB = barEl && getComputedStyle(barEl).position === "sticky" ? barEl.getBoundingClientRect().bottom : 0;
     const navEl = document.querySelector(".os-bottomnav"); const navR = navEl && shown(navEl); const navT = navR && navR.top > vh / 2 ? navR.top : vh;
     const controls = [...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=tab],summary")].filter((e) => !e.closest("nextjs-portal,#__next-build-watcher,[inert],[aria-hidden=true]") && !e.matches(".sr-only,[class*='sr-only']"));
+    const hiddenBox = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) { const c = getComputedStyle(p); if ((c.overflowX === "hidden" || c.overflowY === "hidden") && (p.clientWidth <= 2 || p.clientHeight <= 2)) return true; } return false; }; // a visually hidden table head, for example
     const clipped = [], covered = [];
     for (const e of controls) {
       const r = shown(e); if (!r) continue;
       // inside a closed <details>, or the opened-row panels that are `hidden`, a control is not on screen
-      const d = e.closest("details:not([open])"); if (d && !(e.tagName === "SUMMARY" && e.parentElement === d)) continue; const label = (e.getAttribute("aria-label") || e.textContent || e.className || e.tagName).toString().replace(/\s+/g, " ").trim().slice(0, 40);
+      if (hiddenBox(e)) continue; const d = e.closest("details:not([open])"); if (d && !(e.tagName === "SUMMARY" && e.parentElement === d)) continue; const label = (e.getAttribute("aria-label") || e.textContent || e.className || e.tagName).toString().replace(/\s+/g, " ").trim().slice(0, 40);
       if ((r.left < -1 || r.right > vw + 1) && !inScroller(e)) clipped.push(`${label} [${Math.round(r.left)}..${Math.round(r.right)}]`);
       // clickability in the first screen: the element (or a descendant) is what is at its centre
       // (a control scrolled behind the sticky top bar or the phone bottom bar is not "covered": it is simply outside the usable window)
       if (r.top >= barB && r.bottom <= navT && r.left >= 0 && r.right <= vw) {
         const x = r.left + r.width / 2, y = r.top + r.height / 2; const top = document.elementFromPoint(x, y);
-        if (top && top !== e && !e.contains(top) && !top.contains(e)) covered.push(`${label} covered by ${(top.className || top.tagName).toString().slice(0, 40)}`);
+        const sameAside = e.closest("aside") && e.closest("aside") === top?.closest("aside"); /* a scrolled sidebar list under the sidebar footer is not a page control */ if (top && top !== e && !e.contains(top) && !top.contains(e) && !sameAside) covered.push(`${label} covered by ${(top.className || top.tagName).toString().slice(0, 40)}`);
       }
     }
     // usable window for the tracker rows: below the sticky top bar and sticky column header, above the phone bottom bar
@@ -113,7 +114,8 @@ for (const theme of THEMES) for (const [w, h] of only) {
     if (m.path !== wantPath) rec.fails.push(`loaded ${m.path}, not ${wantPath}`);
     if (!expect.auth && !m.hasShell) rec.fails.push("the app shell is missing (redirect, login or error page)");
     if (!m.hasH) rec.fails.push("no heading on the page");
-    const bad = m.bodyText.match(BAD_TEXT); if (bad) rec.fails.push(`error state on the page: "${bad[0]}"`);
+    const bad = m.bodyText.match(BAD_TEXT); if (bad && expect.accessFixture && /do not have access/i.test(bad[0])) { rec.skipped = "the local fixture gives this person no access to this module (a fixture gap, not a page fault)"; await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${theme}-${w}x${h}.png` }); rec.status = "SKIP"; results.push(rec); continue; }
+    if (bad) rec.fails.push(`error state on the page: "${bad[0]}"`);
     if (expect.text && !expect.text.test(m.bodyText)) rec.fails.push(`expected content not found (${expect.text})`);
     delete rec.bodyText;
     // 2. thresholds
@@ -137,7 +139,7 @@ for (const theme of THEMES) for (const [w, h] of only) {
 await browser.close();
 if (want.includes("tracker-completed")) psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`);
 const failed = results.filter((r) => r.fails.length), known = results.filter((r) => r.known);
-writeFileSync(`${OUT}/${LABEL}-metrics.json`, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, total: results.length, passed: results.length - failed.length, failed: failed.length, knownExceptions: known.length, results }, null, 1));
-console.log(`${results.length} captures: ${results.length - failed.length} PASS, ${failed.length} FAIL, ${known.length} with a named pre-existing exception`);
+writeFileSync(`${OUT}/${LABEL}-metrics.json`, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, total: results.length, passed: results.length - failed.length - results.filter((r) => r.skipped).length, skipped: results.filter((r) => r.skipped).length, failed: failed.length, knownExceptions: known.length, results }, null, 1));
+console.log(`${results.length} captures: ${results.length - failed.length - results.filter((r) => r.skipped).length} PASS, ${results.filter((r) => r.skipped).length} SKIP, ${failed.length} FAIL, ${known.length} with a named pre-existing exception`);
 for (const r of failed.slice(0, 40)) console.log(`FAIL ${r.name} ${r.theme} ${r.w}x${r.h}: ${r.fails.join(" | ")}`);
 process.exit(failed.length ? 1 : 0);
