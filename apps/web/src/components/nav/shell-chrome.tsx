@@ -60,17 +60,17 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
   const hasSales = modules.some((m) => m.id === "sales");
   const onClockPage = pathname === "/attendance-clock" || pathname.startsWith("/attendance-clock/");
 
-  const tab = "flex min-h-[3.5rem] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-center text-[13px] leading-tight";
+  const tab = "flex min-h-[var(--os-bottomnav-h)] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-center text-[13px] leading-tight";
   const tabClass = (on: boolean) => cn(tab, on ? "font-semibold text-accent" : "font-medium text-muted-foreground hover:text-foreground");
 
   return (
     <>
-      <header className="os-chrome os-topbar sticky top-0 z-40 flex h-14 items-center gap-2 px-3 sm:px-5 lg:h-16 lg:gap-4 lg:px-6">
+      <header className="os-shell-surface os-topbar sticky top-0 z-40 flex items-center gap-2 px-3 sm:px-5 lg:gap-4">
         <button
           type="button"
           aria-label="Open menu"
           onClick={() => setDrawer(true)}
-          className="flex h-9 w-9 flex-none items-center justify-center rounded-md border border-input hover:bg-secondary lg:hidden"
+          className="os-top-ctl flex h-9 w-9 flex-none rounded-md lg:hidden"
         >
           <Menu className="h-5 w-5" aria-hidden />
         </button>
@@ -86,15 +86,15 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         <div className="ml-auto flex items-center gap-1.5">
           {isEmployee ? <ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /> : null}
           {showAlertsLink ? (
-            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "hidden h-9 w-9 px-0 lg:inline-flex")}>
+            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 px-0 lg:inline-flex")}>
               <BellRing className="h-4 w-4" aria-hidden />
             </Link>
           ) : null}
-          <ThemeToggle />
+          <ThemeToggle className="os-top-ctl" />
         </div>
       </header>
 
-      <div className="os-chrome" style={{ display: "contents" }}>
+      <div className="os-shell-surface" style={{ display: "contents", background: "none" }}>
       <Drawer open={drawer} onClose={() => setDrawer(false)} title="ENGINIOUS OS menu">
         <div className="flex h-full flex-col">
           <BrandMark />
@@ -106,7 +106,7 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
       </Drawer>
       </div>
 
-      <nav aria-label="Primary" className="os-chrome fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-chrome pb-[env(safe-area-inset-bottom)] lg:hidden">
+      <nav aria-label="Primary" className="os-shell-surface os-bottomnav fixed inset-x-0 bottom-0 z-40 flex border-t border-border pb-[env(safe-area-inset-bottom)] lg:hidden">
         <Link href="/" aria-current={active === "my-day" ? "page" : undefined} className={tabClass(active === "my-day")}>
           <LayoutDashboard className="h-5 w-5" aria-hidden />
           <span>My Day</span>

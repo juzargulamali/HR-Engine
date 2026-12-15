@@ -115,7 +115,7 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
       <button
         ref={buttonRef} type="button" aria-label={launcherLabel(groups)} aria-haspopup="dialog" aria-expanded={open} data-testid="chat-launcher"
         onClick={() => { setOpen((o) => !o); if (!open) void refresh(); }}
-        className="fixed bottom-[9.25rem] right-3 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[var(--shadow-pop)] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:bottom-5 lg:right-5"
+        className="os-fab-chat fixed z-40 flex items-center justify-center rounded-full bg-primary text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
         <MessageCircle className="h-6 w-6" aria-hidden />
         {total > 0 ? (
@@ -128,7 +128,7 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
           <div className="fixed inset-0 z-50 bg-black/50 lg:hidden" aria-hidden onClick={() => setOpen(false)} />
           <div
             ref={panelRef} role="dialog" aria-modal={phone ? true : undefined} aria-labelledby={titleId} data-testid="chat-panel"
-            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] lg:inset-x-auto lg:bottom-20 lg:right-5 lg:h-[min(40rem,calc(100dvh-7rem))] lg:w-[26rem] lg:rounded-xl"
+            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] os-chat-panel lg:inset-x-auto lg:bottom-auto lg:h-[min(40rem,calc(100dvh-7rem))] lg:w-[26rem] lg:rounded-xl"
           >
             <header className="flex items-center gap-3 border-b border-border px-4 py-3">
               <MessageCircle className="h-5 w-5 text-primary" aria-hidden />

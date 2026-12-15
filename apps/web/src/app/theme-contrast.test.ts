@@ -50,6 +50,8 @@ const THEMES = {
   light: { ...block(":root"), ...block(':root[data-theme="light"]') },
   "dark (v2 pages)": { ...block(":root"), ...block('html:not([data-theme="light"]):has(.os-v2)', v2css) },
   "light (v2 pages)": { ...block(":root"), ...block(':root[data-theme="light"]'), ...block('html[data-theme="light"]:has(.os-v2)', v2css) },
+  "dark (Signature shell)": { ...block(":root"), ...block('html:not([data-theme="light"]):has(.os-v2)', v2css), ...block('html:not([data-theme="light"]):has(.os-signature)', v2css) },
+  "light (Signature shell)": { ...block(":root"), ...block(':root[data-theme="light"]'), ...block('html[data-theme="light"]:has(.os-v2)', v2css), ...block('html[data-theme="light"]:has(.os-signature)', v2css) },
 };
 
 describe.each(Object.entries(THEMES))("%s theme tokens meet WCAG AA", (_name, t) => {

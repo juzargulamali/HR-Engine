@@ -38,7 +38,11 @@ export function BrandMark({ compact }: { compact?: boolean }) {
       {compact ? (
         <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 26, width: "auto" }} className="flex-none" />
       ) : (
-        <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} priority style={{ height: 30, width: "auto" }} className="flex-none" />
+        <>
+          {/* Both lockups are in the page; the theme (a CSS rule) shows one. The unused one is not fetched until needed. */}
+          <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} priority style={{ height: 30, width: "auto" }} className="os-logo-dark flex-none" />
+          <Image src="/brand/enginious-os-lockup-light.png" alt="" width={772} height={124} loading="lazy" style={{ height: 30, width: "auto" }} className="os-logo-light flex-none" />
+        </>
       )}
     </Link>
   );
@@ -208,9 +212,9 @@ export function DesktopSidebar({
       aria-label="ENGINIOUS OS modules"
       data-collapsed={collapsed ? "true" : "false"}
       className={cn(
-        "os-chrome os-sidebar sticky top-0 hidden h-screen flex-none flex-col lg:flex",
+        "os-shell-surface os-sidebar hidden flex-none flex-col lg:flex",
         animate ? "transition-[width] duration-200" : "",
-        collapsed ? "w-[4.5rem]" : "w-[16rem]",
+        collapsed ? "w-[var(--os-rail-w)]" : "w-[var(--os-sidebar-w)]",
       )}
     >
       <BrandMark compact={collapsed} />

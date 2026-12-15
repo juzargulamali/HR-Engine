@@ -23,12 +23,12 @@ const sidebar = (props: Partial<React.ComponentProps<typeof DesktopSidebar>> = {
 describe("collapsed desktop sidebar", () => {
   it("is drawn collapsed from the first paint when the server says so: icon rail width, no wide-then-narrow flash, nothing animates yet", () => {
     const html = renderToStaticMarkup(sidebar({ defaultCollapsed: true }));
-    expect(html).toContain("w-[4.5rem]");
-    expect(html).not.toContain("w-[16rem]");
+    expect(html).toContain("w-[var(--os-rail-w)]");
+    expect(html).not.toContain("w-[var(--os-sidebar-w)]");
     expect(html).toContain('data-collapsed="true"');
     expect(html).not.toContain("transition-[width]");
     expect(html).toContain('aria-label="Expand sidebar"');
-    expect(renderToStaticMarkup(sidebar())).toContain("w-[16rem]");
+    expect(renderToStaticMarkup(sidebar())).toContain("w-[var(--os-sidebar-w)]");
   });
 
   it("the Collapse button persists the choice in a cookie (what the server reads) and in storage, and Expand clears it", () => {

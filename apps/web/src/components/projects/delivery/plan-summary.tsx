@@ -51,9 +51,9 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
     : <span className="text-muted-foreground">No next step is recorded on this plan.</span>;
 
   return (
-    <section aria-label="Next steps" className="border-b border-border/70" data-testid="plan-summary">
+    <section aria-label="Next steps" className="os-tk-alert" data-severity={readOnly ? "history" : critical.length > 0 ? "critical" : attentionRows > 0 || bare > 0 || other > 0 ? "attention" : "ok"} data-testid="plan-summary">
       <details className="group">
-        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden" data-testid="summary-headline">
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 rounded-md px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden" data-testid="summary-headline">
           <span className="flex items-center gap-1.5 text-sm font-semibold">
             <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
             {readOnly ? "History" : "Needs attention"}
@@ -79,7 +79,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
           ) : <span className="text-sm text-muted-foreground">{noActivations ? "No activations yet" : "Nothing flagged"}</span>}
           <span className="min-w-0 basis-64 flex-1 text-sm max-sm:line-clamp-1" data-testid="summary-next"><span className="font-semibold text-muted-foreground">Next: </span>{nextBody}</span>
         </summary>
-        <div className="grid gap-x-6 gap-y-3 pb-3 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div className="grid gap-x-6 gap-y-3 px-3 pb-3 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           {readOnly ? null : (
             <div data-testid="summary-site">
               <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Next site date</h2>

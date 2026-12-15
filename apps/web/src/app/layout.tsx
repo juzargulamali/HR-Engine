@@ -3,6 +3,7 @@ import { Manrope, Sora } from "next/font/google";
 import { cn } from "@/lib/utils";
 import "./globals.css";
 import "./os-design.css";
+import "./os-signature.css";
 
 const manrope = Manrope({ subsets: ["latin"], variable: "--font-manrope" });
 const sora = Sora({ subsets: ["latin"], variable: "--font-sora" });

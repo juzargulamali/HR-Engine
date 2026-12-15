@@ -19,7 +19,7 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
   const pathname = usePathname();
   const active = activeTabHref(pathname, base);
   return (
-    <nav aria-label="Project sections" className={cn("grid border-b border-border sm:flex sm:gap-1", tabs.length > 6 ? "grid-cols-7" : tabs.length === 6 ? "grid-cols-6" : tabs.length === 5 ? "grid-cols-5" : tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+    <nav aria-label="Project sections" className={cn("os-tabs grid border-b border-border sm:flex sm:gap-1", tabs.length > 6 ? "grid-cols-7" : tabs.length === 6 ? "grid-cols-6" : tabs.length === 5 ? "grid-cols-5" : tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
       {tabs.map((t) => {
         const Icon = ICONS[t.label] ?? ClipboardList;
         const on = active === t.href;
@@ -30,7 +30,7 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
             aria-current={on ? "page" : undefined}
             className={cn(
               tabs.length > 5 && "max-sm:text-[12px]",
-              "-mb-px flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
+              "os-tab -mb-px flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
               on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >

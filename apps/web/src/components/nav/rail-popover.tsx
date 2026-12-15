@@ -88,7 +88,7 @@ export function RailFlyout({ m, sub, onNavigate, children }: { m: NavModuleData;
       {children}
       {open && typeof document !== "undefined" ? createPortal(
         <div ref={setPop} role="group" aria-label={`${m.label} pages`} data-testid={`rail-flyout-${m.id}`} style={{ maxHeight: "calc(100vh - 16px)" }}
-          className={`os-chrome fixed ${Z} w-60 overflow-y-auto overscroll-contain rounded-xl border border-border p-2 shadow-xl`}
+          className={`os-shell-surface fixed ${Z} w-60 overflow-y-auto overscroll-contain rounded-xl border border-border p-2 shadow-xl`}
           onKeyDown={(e) => {
             const els = items(); const i = els.indexOf(document.activeElement as HTMLElement);
             if (e.key === "ArrowDown") { e.preventDefault(); els[(i + 1) % els.length]?.focus(); }

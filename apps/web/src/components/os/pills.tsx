@@ -26,8 +26,8 @@ export function OsPill({ tone = "neutral", children, className }: { tone?: OsTon
 }
 
 /** Two letters of the first name in one of three restrained tones. Decorative: the name is always written next to it. */
-export function OsAvatar({ name, size }: { name: string; size?: "sm" | "lg" }) {
+export function OsAvatar({ name, size, className }: { name: string; size?: "sm" | "lg"; className?: string }) {
   const first = name.trim().split(/\s+/)[0] ?? "";
   const tone = ["slate", "teal", "blue"][(first.charCodeAt(0) + first.length) % 3];
-  return <span className="os-avatar" data-tone={tone} data-size={size} aria-hidden>{first.slice(0, 2).toUpperCase()}</span>;
+  return <span className={className ? `os-avatar ${className}` : "os-avatar"} data-tone={tone} data-size={size} aria-hidden>{first.slice(0, 2).toUpperCase()}</span>;
 }

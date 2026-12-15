@@ -76,7 +76,7 @@ export function CommandPalette({ groups }: { groups: NavGroupData[] }) {
         type="button"
         onClick={openPalette}
         aria-label="Search or jump to a page"
-        className="flex h-9 w-9 items-center justify-center gap-2 rounded-md border border-input bg-field text-sm text-muted-foreground transition-colors hover:border-accent/60 hover:text-foreground lg:w-full lg:max-w-sm lg:justify-start lg:px-3"
+        className="os-top-ctl os-top-search flex h-9 w-9 items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground lg:w-full lg:max-w-sm lg:justify-start lg:px-3"
       >
         <Search className="h-4 w-4 flex-none" aria-hidden />
         <span className="hidden flex-1 truncate text-left lg:inline">Search or jump to…</span>

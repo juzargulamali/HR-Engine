@@ -1,0 +1,271 @@
+/*
+ * ENGINIOUS Signature (Phase 1B). The shared design foundation: sizing, layout, surface, shadow, radius, control and motion tokens, the floating shell,
+ * the floating Chat and JARVIS controls, and the overlays. Reference: the approved V3.1.1 prototype (not shipped; see docs/enginious-os/modules/signature-design.md).
+ *
+ * Scope: everything below applies only while the signed-in shell is on screen (`.os-signature`, drawn by AppShell). `/tv`, the sign-in pages (which also use `.os-v2`) and
+ * any page without the shell keep their own sizing and colours, byte for byte.
+ *
+ * Sizing: the desktop target of 14.4px is reached with a PERCENTAGE of the browser's own font size (90% of 16px), so a person's browser font
+ * preference still applies. Media queries written in rem ignore the root size (they use the browser's initial size), so Tailwind's breakpoints
+ * (sm 40rem, lg 64rem) do not move. There is no `zoom` and no `transform: scale`. A phone (below 640px) keeps 100%.
+ *
+ * Colour tokens (--background, --work, --chrome, --card, --raised, --field, text, brand) live in os-design.css so the contrast test reads them.
+ */
+
+/* ------------------------------------------------------------------ sizing and layout tokens */
+html:has(.os-signature) {
+  --os-scale: 0.9;
+  font-size: calc(100% * var(--os-scale));
+
+  /* layout: every dimension that must line up with another is declared once, here */
+  --os-gap: 0.7rem;                    /* the margin of the floating panels */
+  --os-sidebar-w: 16.667rem;           /* 240px at the desktop size */
+  --os-rail-w: 5rem;                   /* the collapsed sidebar */
+  --os-header-h: 3.5rem;               /* the top bar (also the phone bar) */
+  --os-pad: 1.25rem;                   /* the inside padding of the workspace panel */
+  --os-content-max: 80rem;             /* the readable width of an ordinary page */
+  --os-content-wide: 100rem;           /* a page that opts in with data-os-wide (the Projects pilot) */
+  --os-bottomnav-h: 3.5rem;            /* the phone bottom bar, without the safe-area inset */
+
+  /* shape */
+  --os-r-panel: 1.25rem;
+  --os-r-card: 0.875rem;
+  --os-r-ctl: 0.625rem;
+  --os-r-chip: 999px;
+
+  /* controls and icons */
+  --os-ctl-h: 2.5rem;
+  --os-ctl-h-sm: 2.125rem;
+  --os-icon: 1.125rem;
+  --os-icon-sm: 0.9375rem;
+
+  /* floating Chat and JARVIS */
+  --os-fab: 3rem;
+  --os-fab-right: 1.25rem;
+  --os-fab-bottom: 1.25rem;            /* desktop */
+
+  /* motion */
+  --os-dur-fast: 120ms;
+  --os-dur: 180ms;
+  --os-dur-slow: 260ms;
+  --os-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* the secondary text floor: Tailwind's text-xs would be 10.8px at 90%, which is below the 12px minimum on desktop and tablet */
+  --text-xs: max(12px, 0.75rem);
+}
+/* Tablet: a little larger than desktop (the V3.1.1 tablet value is 15.2px). */
+@media (max-width: 63.99rem) { html:has(.os-signature) { --os-scale: 0.95; --os-gap: 0.5rem; } }
+/* Phone: the sizing of the application before this change, unchanged. */
+@media (max-width: 39.99rem) {
+  html:has(.os-signature) { --os-scale: 1; --os-pad: 1rem; --os-header-h: 3.5rem; }
+}
+
+/* Shadows and elevation. Dark depends on the edge light, light on a soft low shadow; both stay quiet. */
+html:not([data-theme="light"]):has(.os-signature) {
+  --os-sh-1: 0 1px 0 hsl(190 40% 90% / 0.04) inset, 0 1px 2px hsl(200 60% 2% / 0.5);
+  --os-sh-2: 0 1px 0 hsl(190 40% 90% / 0.05) inset, 0 0.5rem 1.4rem -0.4rem hsl(200 60% 2% / 0.55);
+  --os-sh-3: 0 1.25rem 3.25rem -0.5rem hsl(200 60% 1% / 0.7);
+  --os-edge: hsl(190 30% 80% / 0.07);
+  --os-hover-fill: hsl(var(--primary) / 0.08);
+}
+html[data-theme="light"]:has(.os-signature) {
+  --os-sh-1: 0 1px 2px hsl(205 45% 25% / 0.1);
+  --os-sh-2: 0 0.375rem 1.1rem -0.25rem hsl(205 45% 25% / 0.16);
+  --os-sh-3: 0 1.125rem 3rem -0.5rem hsl(205 45% 25% / 0.28);
+  --os-edge: hsl(0 0% 100% / 0.8);
+  --os-hover-fill: hsl(var(--primary) / 0.06);
+}
+
+/* ------------------------------------------------------------------ the canvas */
+/* A quiet ambient light behind everything, one fixed layer made of two gradients (no image, no animation, no extra request). */
+html:has(.os-signature) body { background-image: none; }
+html:has(.os-signature) body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(70rem 26rem at 78% -6rem, hsl(var(--brand-accent) / 0.13), transparent 70%),
+    radial-gradient(48rem 30rem at -4rem 105%, hsl(var(--brand-glow) / 0.06), transparent 70%);
+}
+html[data-theme="light"]:has(.os-signature) body::before {
+  background:
+    radial-gradient(70rem 26rem at 78% -6rem, hsl(var(--brand-accent) / 0.12), transparent 70%),
+    radial-gradient(48rem 30rem at -4rem 105%, hsl(var(--brand-glow) / 0.05), transparent 70%);
+}
+
+/* ------------------------------------------------------------------ the shell (desktop: floating sidebar and a workspace panel) */
+.os-shell-surface { background: hsl(var(--chrome)); color: hsl(var(--foreground)); }
+.os-logo-light { display: none; }
+html[data-theme="light"] .os-logo-dark { display: none; }
+html[data-theme="light"] .os-logo-light { display: block; }
+
+.os-sidebar { width: var(--os-sidebar-w); }
+.os-sidebar[data-collapsed="true"] { width: var(--os-rail-w); }
+@media (min-width: 64rem) {
+  .os-sidebar {
+    position: sticky; top: var(--os-gap); height: calc(100dvh - 2 * var(--os-gap)); margin: var(--os-gap) 0 var(--os-gap) var(--os-gap);
+    border: 1px solid hsl(var(--border) / 0.9); border-radius: var(--os-r-panel); box-shadow: var(--os-sh-2); overflow: hidden;
+  }
+  .os-sidebar > nav { scrollbar-width: thin; }
+  .os-topbar { background: hsl(var(--background)); border: 0; padding-inline: var(--os-gap) calc(var(--os-gap) + 0.25rem); }
+  /* The workspace: the page itself sits on one raised panel over the canvas. */
+  .os-main { padding: 0 var(--os-gap) var(--os-gap) var(--os-gap); }
+  .os-workspace {
+    position: relative; margin-inline: auto; max-width: var(--os-content-max); min-height: calc(100dvh - var(--os-header-h) - 2 * var(--os-gap));
+    padding: var(--os-pad); background: hsl(var(--work)); border: 1px solid hsl(var(--border) / 0.85); border-radius: var(--os-r-panel); box-shadow: var(--os-sh-1);
+  }
+  .os-main:has([data-os-wide]) .os-workspace { max-width: var(--os-content-wide); }
+}
+@media (max-width: 63.99rem) {
+  .os-topbar { background: hsl(var(--chrome)); border-bottom: 1px solid hsl(var(--border)); }
+}
+.os-topbar { height: var(--os-header-h); }
+
+/* Top-bar controls: raised pills with a quiet edge; the same shape for the search, the clock, the alerts and the theme. */
+.os-top-ctl {
+  align-items: center; justify-content: center; min-height: var(--os-ctl-h-sm); border-radius: var(--os-r-chip);
+  border: 1px solid hsl(var(--border)); background: hsl(var(--raised)); color: hsl(var(--foreground)); box-shadow: var(--os-sh-1);
+  transition: background-color var(--os-dur-fast) var(--os-ease), border-color var(--os-dur-fast) var(--os-ease), transform var(--os-dur-fast) var(--os-ease), box-shadow var(--os-dur-fast) var(--os-ease);
+}
+.os-top-ctl:hover { border-color: hsl(var(--primary) / 0.55); background: hsl(var(--secondary)); }
+.os-top-ctl:active { transform: translateY(1px); box-shadow: none; }
+.os-top-search { border-radius: var(--os-r-ctl); }
+
+/* Mobile bar and menu follow the theme too (they used to be dark in both). */
+.os-bottomnav { background: hsl(var(--chrome)); }
+
+/* ------------------------------------------------------------------ navigation */
+.os-nav-link { min-height: var(--os-ctl-h); border-radius: var(--os-r-ctl); font-size: 0.9375rem; transition: background-color var(--os-dur-fast) var(--os-ease), color var(--os-dur-fast) var(--os-ease), border-color var(--os-dur-fast) var(--os-ease), transform var(--os-dur-fast) var(--os-ease); }
+.os-signature .os-nav-link:hover { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+.os-nav-link:active { transform: scale(0.985); }
+.os-signature .os-nav-link[data-active="true"] {
+  background: hsl(var(--sel)); border-color: hsl(var(--primary) / 0.4); color: hsl(var(--foreground)); font-weight: 600; box-shadow: var(--os-sh-1);
+}
+.os-signature .os-nav-sub:hover { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+.os-signature .os-nav-sub[aria-current="page"] { background: hsl(var(--sel)); color: hsl(var(--foreground)); font-weight: 600; }
+.os-nav-sub { transition: background-color var(--os-dur-fast) var(--os-ease), color var(--os-dur-fast) var(--os-ease); }
+
+/* ------------------------------------------------------------------ floating Chat and JARVIS (one place for their offsets) */
+.os-fab-chat { right: var(--os-fab-right); bottom: var(--os-fab-bottom); width: var(--os-fab); height: var(--os-fab); }
+@media (max-width: 63.99rem) {
+  /* above the phone bottom bar, and above the JARVIS button */
+  .os-fab-chat { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 5.25rem); width: 3rem; height: 3rem; }
+  .os-fab-jarvis { right: 0.75rem; bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 2rem); }
+}
+.os-fab-chat { transition: transform var(--os-dur) var(--os-ease), box-shadow var(--os-dur) var(--os-ease); box-shadow: var(--os-sh-3); }
+.os-fab-chat:hover { transform: translateY(-2px); }
+.os-fab-chat:active { transform: translateY(0) scale(0.97); }
+.os-chat-panel { bottom: calc(var(--os-fab-bottom) + var(--os-fab) + 0.75rem); right: var(--os-fab-right); }
+
+/* ------------------------------------------------------------------ overlays: side panels, drawers, dialogs */
+.os-sidepanel { box-shadow: var(--os-sh-3); }
+@media (min-width: 64rem) {
+  /* A record panel floats at the right edge of the screen, below the top bar, with the same margin as the other panels. */
+  .os-signature aside[role="dialog"].os-sidepanel, aside[role="dialog"].os-sidepanel {
+    top: calc(var(--os-header-h) + var(--os-gap) * 0.5); right: var(--os-gap); bottom: var(--os-gap); left: auto; width: min(38rem, 94vw);
+    border: 1px solid hsl(var(--border)); border-radius: var(--os-r-panel); overflow: hidden;
+  }
+}
+@keyframes os-in { from { opacity: 0; transform: translateX(0.75rem); } to { opacity: 1; transform: none; } }
+@keyframes os-pop { from { opacity: 0; transform: translateY(0.5rem) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes os-fade { from { opacity: 0; } to { opacity: 1; } }
+.os-signature dialog[open] { animation: os-pop var(--os-dur-slow) var(--os-ease); }
+.os-signature dialog[open]::backdrop { animation: os-fade var(--os-dur) ease-out; }
+.os-signature dialog { border-radius: var(--os-r-panel); box-shadow: var(--os-sh-3); }
+
+/* Menus and popovers open with a short fade and rise; they use opacity and transform only. */
+.os-signature [role="menu"] { animation: os-pop var(--os-dur) var(--os-ease); transform-origin: top; }
+
+/* ------------------------------------------------------------------ controls */
+/* One focus ring, drawn the same on every control: two strokes so it reads on both light and dark surfaces. */
+.os-signature :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+/* Buttons: a clear press, a quiet hover. Buttons already carry `transition-all`; only transform and colour change. */
+.os-signature button:not(:disabled), .os-signature a.os-press { transition-property: color, background-color, border-color, box-shadow, transform, opacity, filter; transition-duration: var(--os-dur-fast); transition-timing-function: var(--os-ease); }
+.os-signature button:not(:disabled):active:not([role="menuitem"]):not([role="tab"]) { transform: translateY(0.5px) scale(0.985); }
+.os-signature .brand-gradient { box-shadow: 0 1px 0 hsl(0 0% 100% / 0.22) inset, var(--os-sh-1); }
+html:has(.os-signature) .brand-gradient { background-image: linear-gradient(180deg, hsl(var(--brand-glow)), hsl(var(--brand-deep))); }
+
+/* Cards: a flat layer on the workspace with a hairline edge and one soft shadow (no gradient wash). */
+.os-signature .os-v2 .os-surface, .os-signature .os-v2 .os-card, .os-signature .os-surface, .os-signature .os-card {
+  background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: var(--os-r-card); box-shadow: var(--os-sh-1);
+}
+html:not([data-theme="light"]) .os-signature .os-surface, html:not([data-theme="light"]) .os-signature .os-card { border-color: hsl(var(--border)); background: hsl(var(--card)); }
+html[data-theme="light"] .os-signature .os-surface, html[data-theme="light"] .os-signature .os-card { border-color: hsl(var(--border)); }
+
+/* Tabs: an underline that slides in rather than jumps (opacity and transform only). */
+.os-tab { position: relative; transition: color var(--os-dur-fast) var(--os-ease); }
+.os-tab::after { content: ""; position: absolute; left: 0.75rem; right: 0.75rem; bottom: -1px; height: 2px; border-radius: 2px; background: hsl(var(--primary)); opacity: 0; transform: scaleX(0.4); transition: opacity var(--os-dur) var(--os-ease), transform var(--os-dur) var(--os-ease); }
+.os-tab[aria-current="page"]::after { opacity: 1; transform: none; }
+
+/* Theme switching: colours ease for a moment, never the layout. Added by ThemeToggle only while it switches. */
+html.os-theme-switching, html.os-theme-switching *, html.os-theme-switching *::before, html.os-theme-switching *::after { transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, box-shadow 200ms ease !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  dialog[open], .os-signature dialog[open]::backdrop, .os-signature [role="menu"] { animation: none; }
+  .os-fab-chat:hover, .os-fab-chat:active, .os-nav-link:active, .os-signature button:not(:disabled):active { transform: none; }
+}
+
+/* ------------------------------------------------------------------ the project band (Projects pilot) */
+/* The Enginious fallback artwork: the shared header drawing (public/brand/os-header-art.svg, 15 KB, cached) on a deep petrol gradient. It is a CSS background of
+   this one element, so there is no per-project request, no storage and no query. A project image can use the same slot later. A scrim keeps the words legible
+   whether the artwork is bright or dark. The band is dark in both themes (it carries the dark token set through `os-chrome`). */
+.os-band { position: relative; color: hsl(var(--foreground)); background: none; }
+.os-band-inner { position: relative; }
+@media (min-width: 40rem) {
+  .os-band {
+    margin: calc(-1 * var(--os-pad)) calc(-1 * var(--os-pad)) 0; padding: var(--os-pad) var(--os-pad) 0;
+    border-radius: calc(var(--os-r-panel) - 1px) calc(var(--os-r-panel) - 1px) 0 0;
+    background:
+      linear-gradient(90deg, hsl(194 52% 7% / 0.92) 0%, hsl(194 50% 8% / 0.7) 46%, hsl(194 50% 9% / 0.25) 100%),
+      url("/brand/os-header-art.svg") right center / auto 135% no-repeat,
+      linear-gradient(110deg, hsl(194 54% 8.5%) 0%, hsl(192 52% 11%) 55%, hsl(190 56% 15%) 100%);
+  }
+  html[data-theme="light"] .os-band {
+    background:
+      linear-gradient(90deg, hsl(192 62% 15% / 0.9) 0%, hsl(191 60% 19% / 0.62) 50%, hsl(190 58% 24% / 0.2) 100%),
+      url("/brand/os-header-art.svg") right center / auto 135% no-repeat,
+      linear-gradient(110deg, hsl(192 60% 15%) 0%, hsl(191 58% 21%) 60%, hsl(189 56% 27%) 100%);
+  }
+  .os-band .os-band-title { font-size: 1.6875rem; letter-spacing: -0.02em; }
+  .os-band-tabs { margin: 0.9rem calc(-1 * var(--os-pad)) 0; padding: 0 var(--os-pad); border-top: 1px solid hsl(0 0% 100% / 0.08); background: hsl(194 50% 6% / 0.42); }
+  .os-band-tabs .os-tabs { border-bottom: 0; }
+}
+.os-band .os-band-actions a, .os-band .os-band-actions button { color: hsl(var(--muted-foreground)); }
+.os-band .os-band-actions a:hover, .os-band .os-band-actions button:hover { color: hsl(var(--foreground)); background: hsl(0 0% 100% / 0.08); }
+.os-band .os-tab[aria-current="page"] { color: hsl(var(--foreground)); }
+.os-band .os-tab::after { background: hsl(var(--primary)); }
+/* On a phone the band is the quiet header it was, so the first activation stays within the first 360px. */
+@media (max-width: 39.99rem) {
+  .os-band { background: none; }
+  .os-band-tabs { margin-top: 0.5rem; }
+}
+/* The Chat button in the header keeps the dark band tokens; on a phone the band has no dark backing, so the page tokens apply there. */
+@media (max-width: 39.99rem) { .os-band.os-chrome { background: none; color: inherit; --foreground: inherit; } }
+
+/* ------------------------------------------------------------------ the Tracker (Overview) */
+.os-tk-alert { border: 1px solid hsl(var(--border)); border-radius: var(--os-r-card); background: hsl(var(--card)); box-shadow: var(--os-sh-1); transition: border-color var(--os-dur) var(--os-ease); }
+.os-tk-alert[data-severity="critical"] { border-color: hsl(var(--os-red) / 0.5); background: linear-gradient(90deg, hsl(var(--os-red) / 0.09), hsl(var(--card)) 55%); }
+.os-tk-alert[data-severity="attention"] { border-color: hsl(var(--os-amber) / 0.45); background: linear-gradient(90deg, hsl(var(--os-amber) / 0.09), hsl(var(--card)) 55%); }
+.os-tk-alert summary:hover { background: hsl(var(--foreground) / 0.035); }
+.os-tk-alert details[open] > summary { border-bottom: 1px solid hsl(var(--border) / 0.7); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+.os-tk-filters { padding: 0.2rem; border: 1px solid hsl(var(--border)); border-radius: var(--os-r-ctl); background: hsl(var(--field)); }
+.os-tk-chip { position: relative; transition: background-color var(--os-dur-fast) var(--os-ease), color var(--os-dur-fast) var(--os-ease); }
+.os-tk-chip:hover { background: hsl(var(--foreground) / 0.06); }
+.os-tk-chip[data-on="true"] { background: hsl(var(--sel)); box-shadow: 0 0 0 1px hsl(var(--primary) / 0.35) inset, var(--os-sh-1); }
+
+.os-tk-table { border: 1px solid hsl(var(--border)); border-radius: var(--os-r-card); background: hsl(var(--card)); box-shadow: var(--os-sh-1); }
+.os-tk-head { position: sticky; top: var(--os-header-h); z-index: 5; background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border)); border-radius: var(--os-r-card) var(--os-r-card) 0 0; box-shadow: 0 1px 0 hsl(var(--border) / 0.4); }
+.os-tk-zone { background: hsl(var(--secondary) / 0.7); border-bottom: 1px solid hsl(var(--border) / 0.7); font-size: max(12px, 0.75rem); text-transform: uppercase; letter-spacing: 0.06em; }
+.os-tk-row { transition: background-color var(--os-dur-fast) var(--os-ease); }
+.os-tk-row:hover { background: var(--os-hover-fill); }
+.os-tk-row[data-open="true"] { background: linear-gradient(90deg, hsl(var(--primary) / 0.10), hsl(var(--primary) / 0.03) 70%); box-shadow: inset 3px 0 0 hsl(var(--primary)); }
+.os-tk-row [role="row"] { align-items: center; }
+.os-tk-row [aria-expanded] svg { transition: transform var(--os-dur) var(--os-ease); }
+.os-tk-row [hidden] { display: none; }
+.os-tk-row:not([data-open="true"]) .os-tk-fulltitle { display: none; }
+@media (min-width: 48rem) { .os-tk-row [role="row"]:first-child { padding-block: 0.55rem; } }
+/* Opening a row eases its breakdown in (opacity and a short rise; no height animation, so nothing below jumps while it plays). */
+.os-tk-row[data-open="true"] > [role="row"]:last-child > [role="cell"] { animation: os-rise var(--os-dur-slow) var(--os-ease); }
+@keyframes os-rise { from { opacity: 0; transform: translateY(-0.25rem); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .os-tk-row[data-open="true"] > [role="row"]:last-child > [role="cell"] { animation: none; } }
+@media (max-width: 47.99rem) { .os-tk-head { position: static; } .os-tk-table { border-radius: var(--os-r-card); } }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, FileText, ImageIcon, Package, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { OsAvatar } from "@/components/os/pills";
 import { cn } from "@/lib/utils";
 import { dateText } from "@/lib/projects/format";
 import {
@@ -58,7 +59,9 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
   const zones = useMemo(() => trackerZones(visible), [visible]);
   const showZones = zones.length > 1 || (zones[0] !== undefined && zones[0].zone !== "No zone");
   const nextCol = columns.length + 3;
-  const cols = ["minmax(0,2.3fr)", "minmax(0,1.25fr)", ...columns.map(() => "minmax(0,1.35fr)"), "minmax(0,2.3fr)"].join(" ");
+  // Wide screens give each column a readable minimum; below that (tablet, small laptop) the columns share what there is and their words wrap, so the table never scrolls sideways.
+  const cols = ["minmax(13rem,2.2fr)", "minmax(10.75rem,1.1fr)", ...columns.map(() => "minmax(8rem,1fr)"), "minmax(11rem,1.8fr)"].join(" ");
+  const colsFit = ["minmax(0,2.3fr)", "minmax(0,1.3fr)", ...columns.map(() => "minmax(0,1.2fr)"), "minmax(0,2fr)"].join(" ");
   const filtered = filter !== "all" || query.trim() !== "";
   const pending = useRef<{ key: string; line: string | null; add: boolean } | null>(null);
 
@@ -152,17 +155,17 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
   const clear = () => { unpin(); setFilter("all"); setQuery(""); };
 
   return (
-    <div className="space-y-3" data-testid="tracker">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+    <div className="os-tk space-y-3" data-testid="tracker">
+      <div className="os-tk-toolbar flex flex-wrap items-center gap-x-2 gap-y-2">
         <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-56 sm:flex-none">
           <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input id="tracker-search" type="search" value={query} onChange={(e) => changeQuery(e.target.value)} placeholder="Search activations" className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
         </div>
-        <div role="group" aria-label="Show" className="flex flex-wrap items-center max-sm:order-3">
+        <div role="group" aria-label="Show" className="os-tk-filters flex flex-wrap items-center gap-1 max-sm:order-3">
           {TRACKER_FILTERS.map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => changeFilter(f)} data-testid={`tracker-filter-${f}`}
-              className={cn("inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("os-tk-chip inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "text-foreground" : "text-muted-foreground hover:text-foreground")} data-on={filter === f ? "true" : "false"}>
               {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-[13px] font-normal">{counts[f]}</span>
             </button>
           ))}
@@ -181,9 +184,9 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
           <Button type="button" variant="outline" size="sm" className="mt-2" onClick={clear}>Clear filters</Button>
         </div>
       ) : (
-        <div role="table" aria-label="Activations" className="rounded-lg border border-border" style={{ "--cols": cols, "--next": nextCol } as React.CSSProperties}>
-          <div role="rowgroup" className="hidden border-b border-border md:block">
-            <div role="row" className="grid gap-x-3 px-3 py-1.5 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols)]">
+        <div role="table" aria-label="Activations" className="os-tk-table" style={{ "--cols": cols, "--cols-fit": colsFit, "--next": nextCol } as React.CSSProperties}>
+          <div role="rowgroup" className="os-tk-head hidden md:block">
+            <div role="row" className="grid gap-x-3 px-3 py-2 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols-fit)] min-[80rem]:[grid-template-columns:var(--cols)]">
               <span role="columnheader" className="md:[grid-column:1]">Activation</span>
               <span role="columnheader" className="md:[grid-column:2]">Owner · ready by</span>
               {columns.map((g, n) => <span key={g} role="columnheader" style={{ "--c": n + 3 } as React.CSSProperties} className="md:[grid-column:var(--c)]">{TRACKER_GROUP_LABELS[g]}</span>)}
@@ -192,7 +195,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
           </div>
           {zones.map((z) => (
             <div key={z.zone} role="rowgroup">
-              {showZones ? <div role="row"><h3 role="rowheader" className="border-b border-border bg-muted/40 px-3 py-1.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{z.zone} <span className="font-normal">({z.rows.length})</span></h3></div> : null}
+              {showZones ? <div role="row"><h3 role="rowheader" className="os-tk-zone px-3 py-1.5 text-[13px] font-semibold tracking-wide text-muted-foreground">{z.zone} <span className="font-normal">({z.rows.length})</span></h3></div> : null}
               {z.rows.map((row) => {
                 const isOpen = open.has(row.key);
                 const next = row.next;
@@ -202,15 +205,15 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                   <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-[13px] font-medium text-accent underline-offset-2 hover:underline" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
                 ) : <span className={cn("break-words text-[13px]", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
                 return (
-                  <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="scroll-mt-24 border-b border-border last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
-                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:var(--cols)]">
+                  <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="os-tk-row scroll-mt-24 border-b border-border/70 last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
+                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:var(--cols-fit)] min-[80rem]:[grid-template-columns:var(--cols)]">
                       <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:1]">
                         <button type="button" id={`dp-btn-${row.key}`} aria-expanded={isOpen} aria-controls={`dp-panel-${row.key}`} onClick={() => toggle(row.key)} data-testid={`tracker-toggle-${row.key}`}
                           className="flex w-full items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <ChevronRight className={cn("mt-0.5 h-4 w-4 flex-none text-muted-foreground transition-transform", isOpen && "rotate-90")} aria-hidden />
                           <span className="min-w-0">
-                            <span className="block break-words text-sm font-semibold"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>
-                            <span className="block break-words text-[13px] text-muted-foreground line-clamp-1" title={row.progress} data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
+                            <span className="os-tk-title block break-words text-sm font-semibold md:line-clamp-1" title={row.title}><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>
+                            <span className="block text-[13px] text-muted-foreground line-clamp-1" title={row.progress} data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
                           </span>
                         </button>
                       </div>
@@ -225,7 +228,10 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                         {next.kind === "add_requirements" ? <><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</> : <div className="line-clamp-2"><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</div>}
                       </div>
                       <div role="cell" className="min-w-0 text-[13px] md:row-start-1 md:[grid-column:2]">
-                        <span className="block break-words max-md:inline">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
+                        <span className="flex items-center gap-2 max-md:inline-flex">
+                          {row.ownerName ? <OsAvatar name={row.ownerName} size="sm" className="max-md:hidden" /> : null}
+                          <span className="min-w-0 break-words">{row.ownerName ?? <span className="text-muted-foreground">Owner not chosen</span>}</span>
+                        </span>
                         <span className="hidden text-muted-foreground max-md:inline" aria-hidden> · </span>
                         <span className={cn("block max-md:inline", row.overdue ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground")} data-testid={`tracker-date-${row.key}`}>{row.neededBy ? `Ready by ${dateText(row.neededBy)}${row.overdue ? " (overdue)" : ""}` : "No ready-by date"}</span>
                       </div>
@@ -233,6 +239,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                     </div>
                     <div role="row" hidden={!isOpen} id={`dp-panel-${row.key}`}>
                       <div role="cell" aria-labelledby={`dp-btn-${row.key}`} className="space-y-3 border-t border-border/70 py-3 pl-3 pr-3 max-md:pr-14 md:pl-9 md:pr-14">
+                        <p className="os-tk-fulltitle text-sm font-semibold md:max-w-[70%]"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}</p>
                         <dl className="grid gap-2 md:hidden" data-testid={`tracker-summary-${row.key}`}>
                           {(["hardware", "content", "other"] as TrackerGroup[]).map((g) => row.cells[g] ? (
                             <div key={g}><dt className="text-[12px] font-semibold text-muted-foreground">{TRACKER_GROUP_LABELS[g]}</dt><dd><Status tone={row.cells[g]!.tone} text={row.cells[g]!.detail} fraction={row.cells[g]!.fraction} /></dd></div>

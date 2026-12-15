@@ -60,6 +60,10 @@ export function ThemeToggle({ variant = "icon", className }: { variant?: "icon" 
   function toggle() {
     const next: Theme = theme === "light" ? "dark" : "light";
     setTheme(next);
+    // Colours ease for a moment (a class that os-signature.css styles, removed again at once); the layout never moves. Reduced motion shortens every transition globally.
+    const root = document.documentElement;
+    root.classList.add("os-theme-switching");
+    window.setTimeout(() => root.classList.remove("os-theme-switching"), 260);
     applyTheme(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);

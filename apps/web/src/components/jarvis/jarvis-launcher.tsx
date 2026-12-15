@@ -245,7 +245,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={openPanel}
-        className={`jarvis-launcher group fixed z-40 flex items-center gap-2 border border-border bg-card px-2.5 py-2.5 text-sm font-medium text-foreground shadow-[var(--shadow-pop)] transition-all hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:bottom-24 max-lg:right-3 max-lg:rounded-full lg:right-0 lg:top-1/2 lg:-translate-y-1/2 lg:rounded-l-xl lg:border-r-0 ${pulse ? "jarvis-pulse" : ""}`}
+        className={`jarvis-launcher os-fab-jarvis group fixed z-40 flex items-center gap-2 border border-border bg-card px-2.5 py-2.5 text-sm font-medium text-foreground shadow-[var(--shadow-pop)] transition-all hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:rounded-full lg:right-0 lg:top-1/2 lg:-translate-y-1/2 lg:rounded-l-xl lg:border-r-0 ${pulse ? "jarvis-pulse" : ""}`}
         data-testid="jarvis-launcher"
       >
         <JarvisMark size={22} />
@@ -261,7 +261,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
             aria-modal={phone ? true : undefined}
             aria-labelledby={titleId}
             data-testid="jarvis-panel"
-            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] lg:inset-x-auto lg:bottom-auto lg:right-0 lg:top-0 lg:h-dvh lg:w-[27rem] lg:rounded-none lg:border-y-0 lg:border-r-0"
+            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] lg:inset-x-auto lg:bottom-auto lg:right-[var(--os-gap)] lg:top-[var(--os-gap)] lg:h-[calc(100dvh-2*var(--os-gap))] lg:w-[27rem] lg:rounded-[var(--os-r-panel)]"
           >
             <header className="flex items-start gap-3 border-b border-border px-4 py-3">
               <JarvisMark size={26} />
