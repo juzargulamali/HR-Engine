@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-15 | Phase 1B S1: Signature design foundation and Tracker pilot (branch `claude/s1-signature-foundation` from `main` `28a121c`; **draft pull request; not merged; no migration, no SQL, no dependency; hosted database unchanged; Production not deployed; owner Preview acceptance pending**)
+
+Scoped tokens, floating shell, top bar, floating Chat/JARVIS positions and the Projects Tracker pilot, all keyed on `.os-signature` (drawn by `AppShell`), so auth pages and `/tv` are unchanged. Reference: `modules/signature-design.md`; coverage register: `signature/coverage-register.md`. CI on the exact head is recorded on the pull request, not here. The unrelated UUID flake in `proj-handover-parties.rls.test.ts` is untouched.
+
 ### 2026-12-14 | Projects: the Tracker and a lighter interface, Phase 1 of the upgrade plan (branch `feat/projects-tracker-phase1` from `main` `ca41a15`; **a draft pull request; not merged; no SQL, no migration, no dependency; nothing applied or changed on the hosted database; Production not deployed from this branch**)
 
 The master roadmap is saved in `roadmap/enginious-os-upgrade-plan.md` (Phases 2 to 4 are a roadmap awaiting the owner's approval; none is started).

@@ -219,3 +219,6 @@ Phone order: what needs you first, then your tasks (`docs/os-my-day.md`).
 
 * Scheduling, client timelines and QA (2026-11-15; draft PR, not merged; see `modules/projects-scheduling-timelines-qa.md`): no new route. Calendar entries carry `?from=calendar` (the Projects calendar, `/projects/calendar`) or `?from=plan-calendar` (a project's Plan calendar); the project they open shows **Back to Calendar** beside "All projects", which returns to the remembered date, view, time zone and filters. The Projects list shows a work package count on projects that have work packages, linking to `/projects/[id]/work#work-packages`. Files & client plan gains the **Individual tasks** chooser.
 
+
+
+**Signature shell (Phase 1B S1, draft PR, not merged):** the signed-in shell (floating sidebar and top bar, workspace panel, Chat/JARVIS and record-panel positions, project band with tabs) is restyled; routes, menus and permissions are unchanged. See `modules/signature-design.md`.

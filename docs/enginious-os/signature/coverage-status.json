@@ -1,1 +1,107 @@
-{}
+{
+ "(app)/page.tsx": {
+  "desktop": "reviewed by agent (dark and light)",
+  "mobile": "reviewed by agent (light, phone)",
+  "light": "reviewed by agent",
+  "dark": "reviewed by agent",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell only)"
+ },
+ "(app)/sales/page.tsx": {
+  "desktop": "reviewed by agent (dark and light)",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "reviewed by agent",
+  "dark": "reviewed by agent",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell only)"
+ },
+ "(app)/projects/[id]/delivery/page.tsx": {
+  "desktop": "reviewed by agent (dark and light)",
+  "mobile": "reviewed by agent (dark and light; first-row target not met)",
+  "light": "reviewed by agent",
+  "dark": "reviewed by agent",
+  "functional": "project-tracker-flow 25/25 and signature-interaction 14/14 (local stack); owner Preview check pending",
+  "stage": "S1 (pilot)"
+ },
+ "(app)/projects/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/inventory/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/employees/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/approvals/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/alerts/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/operations/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/finance/project-budgets/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/people-access/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "(app)/admin/companies/page.tsx": {
+  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
+  "light": "captured; not visually reviewed",
+  "dark": "captured; not visually reviewed",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S1 (shell and tokens only)"
+ },
+ "login/page.tsx": {
+  "desktop": "unchanged (pixel-compared with baseline)",
+  "mobile": "unchanged (pixel-compared)",
+  "light": "unchanged",
+  "dark": "unchanged",
+  "functional": "not touched",
+  "stage": "excluded from S1",
+  "exceptions": "outside the signed-in density change"
+ }
+}

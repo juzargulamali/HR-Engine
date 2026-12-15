@@ -39,8 +39,8 @@ export function BrandMark({ compact }: { compact?: boolean }) {
         <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 26, width: "auto" }} className="flex-none" />
       ) : (
         <>
-          {/* Both lockups are in the page; the theme (a CSS rule) shows one. The unused one is not fetched until needed. */}
-          <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} priority style={{ height: 30, width: "auto" }} className="os-logo-dark flex-none" />
+          {/* Both lockups are in the page; the theme (a CSS rule) shows one. Both are lazy, so the hidden one is never fetched and the visible one loads at once (it is in view). */}
+          <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} loading="lazy" style={{ height: 30, width: "auto" }} className="os-logo-dark flex-none" />
           <Image src="/brand/enginious-os-lockup-light.png" alt="" width={772} height={124} loading="lazy" style={{ height: 30, width: "auto" }} className="os-logo-light flex-none" />
         </>
       )}
