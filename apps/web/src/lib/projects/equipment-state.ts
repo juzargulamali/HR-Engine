@@ -18,9 +18,17 @@ export async function loadEquipmentState(projectId: string): Promise<EquipmentSt
   const rows = reqs.data ?? [];
   const last = log.data?.[0] ?? null;
   const hasHandoverRequest = rows.some((r) => r.source === "sales_handover" && r.status !== "cancelled");
+  // How many lines each draft holds (one read, only when there is a draft), so a draft with nothing in it is never described as ready to submit. A failed count leaves it unknown.
+  const draftRows = rows.filter((r) => r.status === "draft");
+  const lineCounts = new Map<string, number>();
+  let linesKnown = false;
+  if (draftRows.length > 0) {
+    const ls = await db.from("inv_request_lines").select("request_id").in("request_id", draftRows.map((r) => r.id));
+    if (!ls.error) { linesKnown = true; for (const l of ls.data ?? []) lineCounts.set(l.request_id, (lineCounts.get(l.request_id) ?? 0) + 1); }
+  }
   return {
     status: "ok",
-    drafts: rows.filter((r) => r.status === "draft").map((r) => ({ id: r.id, code: r.code })),
+    drafts: draftRows.map((r) => ({ id: r.id, code: r.code, ...(linesKnown ? { lines: lineCounts.get(r.id) ?? 0 } : {}) })),
     waiting: rows.filter((r) => r.status === "submitted").map((r) => ({ id: r.id, code: r.code })),
     importFailed: last && last.outcome === "failed" && !hasHandoverRequest ? { at: last.created_at, detail: last.detail } : null,
     requests: rows.filter((r) => r.status !== "cancelled").length,

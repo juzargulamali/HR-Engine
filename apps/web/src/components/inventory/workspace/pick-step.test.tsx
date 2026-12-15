@@ -46,7 +46,7 @@ describe("Pick", () => {
 
   it("a scan ticks a reserved unit; a wrong code and a repeated scan are said beside the scan box and never added", () => {
     render(pick());
-    const box = screen.getByLabelText(/scan or type a code/i);
+    const box = screen.getByLabelText(/^scan or type a code/i);
     const add = () => fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
     fireEvent.change(box, { target: { value: "uae-e-00002" } }); add();
     expect((screen.getAllByRole("checkbox") as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, true, false]);

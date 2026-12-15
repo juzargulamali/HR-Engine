@@ -113,13 +113,13 @@ export function PlanSection({ plan, items, canEdit, projectId, siteTz, milestone
   return (
     <Panel
       title={PLAN_LABELS[plan]}
-      hint={plan === "delivery" ? `${SCHEDULE_PURPOSES.delivery} Internal task and requirement dates are planned once, in the Project Plan.` : SCHEDULE_PURPOSES.site}
+      hint={plan === "delivery" ? `${SCHEDULE_PURPOSES.delivery} Internal task and requirement dates are planned once, in the Tracker.` : SCHEDULE_PURPOSES.site}
       actions={canEdit ? <DialogButton label="Add item" title={`Add to the ${PLAN_LABELS[plan].toLowerCase()}`} variant="default"><PlanItemForm projectId={projectId} plan={plan} siteTimezone={siteTz} milestones={milestones} /></DialogButton> : null}
     >
       {items.length === 0 ? (
         <div className="space-y-4">
           <EmptyState dense title={`No ${PLAN_LABELS[plan].toLowerCase()} yet`}
-            description={plan === "delivery" && planHasWork ? (canEdit ? "The build is planned in the Project Plan. Add an item here only for a date the client should see." : "The Project Manager adds the dates the client will see.") : canEdit ? "Add the first item, or start from suggested stages." : "The Project Manager plans this."} />
+            description={plan === "delivery" && planHasWork ? (canEdit ? "The build is planned in the Tracker. Add an item here only for a date the client should see." : "The Project Manager adds the dates the client will see.") : canEdit ? "Add the first item, or start from suggested stages." : "The Project Manager plans this."} />
           {plan === "delivery" && planHasWork ? (
             <p className="text-sm" data-testid="plan-delivery-in-project-plan">The build&apos;s tasks and requirements are in the <Link href={`/projects/${projectId}/delivery?view=timeline`} className="font-medium underline underline-offset-2">Project Plan, Work schedule</Link>. Pick the milestones the client sees under <Link href={`/projects/${projectId}/documents#issue-preview`} className="font-medium underline underline-offset-2">Files &amp; client plan</Link>.</p>
           ) : canEdit ? (

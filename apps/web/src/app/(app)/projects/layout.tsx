@@ -37,5 +37,6 @@ export default async function ProjectsLayout({ children }: { children: React.Rea
       </OsScope>
     );
   }
-  return <OsScope className="space-y-5">{children}</OsScope>;
+  // `os-light`: the lighter surfaces of the interface pilot (flat cards, softer borders and status words), scoped to Projects & Tasks; see app/os-design.css.
+  return <OsScope className="os-light space-y-5">{children}</OsScope>;
 }

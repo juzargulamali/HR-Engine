@@ -20,7 +20,7 @@ export function ManageMenu({ projectId, projectName, items, editable, moves, cur
   }));
   return (
     <>
-      <MoreMenu items={menu} label="Manage project" />
+      <MoreMenu items={menu} label="Manage project" compact />
       {dialog === "edit" && editable ? <EditDetailsDialog p={editable} open onClose={close} /> : null}
       {dialog === "status" ? <StatusDialog projectId={projectId} projectName={projectName} moves={moves} currentLabel={currentStatusLabel} open onClose={close} /> : null}
       {dialog === "reopen" ? <ReopenDialog projectId={projectId} open onClose={close} /> : null}

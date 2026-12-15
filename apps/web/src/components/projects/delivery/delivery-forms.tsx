@@ -373,7 +373,7 @@ export function ReleaseDialog({ projectId, itemId, label, preview }: { projectId
   const nothing = preview.tasks + preview.equipment === 0;
   const external = preview.external ?? 0;
   return (
-    <FormDialog label={label} variant={itemId ? "outline" : "default"} title={itemId ? "Release this technology / activation" : "Release the plan"} testId={itemId ? undefined : "dp-release"}
+    <FormDialog label={label} variant="outline" title={itemId ? "Release this technology / activation" : "Release the plan"} testId={itemId ? undefined : "dp-release"}
       help="It can be repeated safely: a line that was already released is never created twice.">
       {(done) => (
         <ActionForm action={releaseDeliveryPlan} submitLabel={nothing ? "Nothing to release" : "Release"} pendingLabel="Releasing…" onDone={(s) => done(s as Done)} disabled={nothing}>

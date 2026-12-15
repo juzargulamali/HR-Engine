@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Calendar, ClipboardList, ListTree, MessageSquare, Package, Wallet } from "lucide-react";
+import { Calendar, ClipboardList, FolderOpen, ListTree, MessageSquare, Package, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { activeTabHref, type ProjectTabData } from "@/lib/projects/workspace-nav";
 
 export type ProjectTab = ProjectTabData;
 
-const ICONS: Record<string, typeof Calendar> = { Work: ClipboardList, Timeline: Calendar, "Project Plan": ListTree, Discussion: MessageSquare, Equipment: Package, Budget: Wallet };
+const ICONS: Record<string, typeof Calendar> = { Tracker: ListTree, Work: ClipboardList, Timeline: Calendar, Discussion: MessageSquare, Equipment: Package, Files: FolderOpen, Budget: Wallet };
 
 /**
- * The four primary sections of one project. The old overview address belongs to Work; the sections that were folded into the Plan page
+ * The visible sections of one project (Tracker, Work, Timeline, Equipment, Files, and Budget for the people who may open it). The old overview address belongs to Work; the sections that were folded into the Plan page
  * (shown as Timeline) keep their old addresses working. Pages reached from "Manage project" light up no tab. On a phone the four are an
  * equal-width row with an icon above each word, so none is ever scrolled out of sight.
  */
@@ -19,7 +19,7 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
   const pathname = usePathname();
   const active = activeTabHref(pathname, base);
   return (
-    <nav aria-label="Project sections" className={cn("grid border-b border-border sm:flex sm:gap-1", tabs.length > 5 ? "grid-cols-6" : tabs.length === 5 ? "grid-cols-5" : tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+    <nav aria-label="Project sections" className={cn("grid border-b border-border sm:flex sm:gap-1", tabs.length > 6 ? "grid-cols-7" : tabs.length === 6 ? "grid-cols-6" : tabs.length === 5 ? "grid-cols-5" : tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
       {tabs.map((t) => {
         const Icon = ICONS[t.label] ?? ClipboardList;
         const on = active === t.href;
@@ -29,7 +29,8 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
             href={t.href}
             aria-current={on ? "page" : undefined}
             className={cn(
-              "-mb-px flex min-h-[3.5rem] flex-col items-center justify-center gap-1 border-b-[3px] px-1 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
+              tabs.length > 5 && "max-sm:text-[12px]",
+              "-mb-px flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
               on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >

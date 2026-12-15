@@ -1,5 +1,5 @@
 /**
- * The project workspace has three primary sections (Work, Timeline, Equipment; the conversation is the project's group in Chat) and, for the people who may open it, a fifth (Budget); everything else is under "Manage project". Pure so the rule "what is offered
+ * The project workspace has five visible destinations (Tracker, Work, Timeline, Equipment, Files; the conversation is the project's group in Chat) and, for the people who may open it, a sixth (Budget); Team and Feedback & changes sit in the header; everything else is under "Manage project". Pure so the rule "what is offered
  * to whom" is tested. The database and the pages still enforce every one of these.
  */
 export interface ProjectTabData {
@@ -14,11 +14,12 @@ export interface ProjectTabData {
  */
 export function projectTabs(base: string, discussion: { unread: string | null } | null, budget = false): ProjectTabData[] {
   return [
+    { href: `${base}/delivery`, label: "Tracker" },
     { href: `${base}/work`, label: "Work" },
     { href: `${base}/plan`, label: "Timeline" },
-    { href: `${base}/delivery`, label: "Project Plan" },
     ...(discussion ? [{ href: `${base}/discussion`, label: "Discussion", badge: discussion.unread }] : []),
     { href: `${base}/equipment`, label: "Equipment" },
+    { href: `${base}/documents`, label: "Files" },
     // Project Budget & Expenses: offered only to the Project Manager and to people the module's own access rules let in (never inferred from Projects access).
     ...(budget ? [{ href: `${base}/budget`, label: "Budget" }] : []),
   ];
@@ -27,7 +28,7 @@ export function projectTabs(base: string, discussion: { unread: string | null } 
 /** Which tab a path belongs to. The old overview address belongs to Work (its content lives there now); the legacy section addresses light up their new home. */
 export function activeTabHref(pathname: string, base: string): string | null {
   if (pathname === base) return `${base}/work`;
-  const map: [string, string][] = [["/work", `${base}/work`], ["/plan", `${base}/plan`], ["/delivery", `${base}/delivery`], ["/timeline", `${base}/plan`], ["/calendar", `${base}/plan`], ["/discussion", `${base}/discussion`], ["/equipment", `${base}/equipment`], ["/budget", `${base}/budget`]];
+  const map: [string, string][] = [["/work", `${base}/work`], ["/plan", `${base}/plan`], ["/delivery", `${base}/delivery`], ["/timeline", `${base}/plan`], ["/calendar", `${base}/plan`], ["/discussion", `${base}/discussion`], ["/equipment", `${base}/equipment`], ["/documents", `${base}/documents`], ["/budget", `${base}/budget`]];
   for (const [seg, href] of map) if (pathname === `${base}${seg}` || pathname.startsWith(`${base}${seg}/`)) return href;
   return null;
 }
@@ -58,12 +59,8 @@ export function manageItems(i: ManageInput): ManageItemData[] {
   const items: ManageItemData[] = [];
   if (i.manager && i.live) items.push({ key: "edit", label: "Edit details", action: "edit" });
   if (i.manager && i.hasStatusMoves) items.push({ key: "status", label: "Change status", action: "status" });
-  items.push(
-    { key: "people", label: "People & access", href: `${i.base}/people`, separatorBefore: items.length > 0 },
-    { key: "changes", label: "Feedback & changes", href: `${i.base}/changes` },
-    { key: "documents", label: "Files & client plan", href: `${i.base}/documents` },
-    { key: "history", label: "History", href: `${i.base}/history` },
-  );
+  // People & access (Team) and Feedback & changes are in the header, and Files & client plan is the Files tab: this menu keeps the occasional ones.
+  items.push({ key: "history", label: "History", href: `${i.base}/history`, separatorBefore: items.length > 0 });
   // The internal closeout report can be drafted before the project is closed and written for a finished one, so it does not depend on `live`.
   if (i.manager) items.push({ key: "closeout", label: "Closeout report", href: `${i.base}/closeout`, hint: "Internal; you review and approve it", separatorBefore: true });
   if (i.manager && i.live) items.push({ key: "complete", label: "Complete project", href: `${i.base}/complete`, hint: "Needs the client's confirmation" });

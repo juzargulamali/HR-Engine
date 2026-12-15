@@ -18,7 +18,7 @@ import { loadEquipmentState } from "@/lib/projects/equipment-state";
 import { loadEquipmentReadiness } from "@/lib/projects/equipment-readiness";
 import { READINESS_LOAD_ERROR, stillOutAfterDelivery } from "@/lib/projects/equipment-readiness-model";
 import { StillOutNotice } from "@/components/projects/equipment-readiness";
-import { equipmentSummary, workAttention } from "@/lib/projects/work-attention";
+import { equipmentFact, workAttention } from "@/lib/projects/work-attention";
 import { OUTPUTS_AWAITING_APPROVAL, outputQueueItems, TASKS_IN_REVIEW } from "@/lib/projects/work-queues";
 import { describeChange } from "../history/change-log";
 import { QuickAddTask } from "@/components/projects/tasks/quick-add-task";
@@ -187,7 +187,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
     : "";
   // ---- Delivery summary (for whoever manages the project): next milestone, next site booking, the equipment decision. Existing records only.
   const nextMilestone = ms.filter((m) => m.due_date && ["planned", "in_progress", "ready_for_acceptance"].includes(m.status)).sort((a, b) => (a.due_date as string).localeCompare(b.due_date as string))[0] ?? null;
-  const eq = equipmentSummary(equipment, readinessRes);
+  const eq = equipmentFact(equipment, readinessRes);
   const summaryFacts: SummaryFact[] = [
     { label: "Next milestone", value: nextMilestone ? nextMilestone.title : ms.length === 0 ? "No milestone yet" : "No dated milestone open",
       detail: nextMilestone ? `${(nextMilestone.due_date as string) < today ? "Overdue · " : ""}${dateText(nextMilestone.due_date)}` : null, tone: nextMilestone && (nextMilestone.due_date as string) < today ? "amber" : "quiet",
@@ -195,7 +195,8 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
     { label: "Next site booking", value: nextBooking ? nextBooking.location : bookingRes.error ? "Could not load the site bookings" : "None booked", tone: bookingRes.error ? "red" : "quiet",
       detail: nextBooking ? `${bookingWhen} · ${view.nameOf(nextBooking.user_id)} · ${nextBooking.state === "confirmed" ? "Confirmed" : "Tentative"}` : null,
       href: `/projects/${id}/plan?plan=site`, linkText: nextBooking ? "Open the booking" : "Open site bookings" },
-    { label: "Equipment", value: eq.text, detail: eq.detail ?? null, tone: eq.tone, href: `/projects/${id}/equipment`, linkText: "Open Equipment" },
+    // Left out when "What needs doing" above already lists the draft, failed import or waiting request: the same item is never shown twice.
+    ...(eq ? [{ label: "Equipment", value: eq.text, detail: eq.detail ?? null, tone: eq.tone, href: `/projects/${id}/equipment`, linkText: "Open Equipment" }] : []),
   ];
 
   // ---- Recent activity preview: the newest change-log lines, each linked to where that record lives. Further down they are merged by time with the overview's output, review
@@ -227,7 +228,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
   const openDeps = (depRes.data ?? []).filter((d) => d.confirmation !== "confirmed");
   const shortcuts = [
     ...(outdatedRes.data === true ? [{ href: `/projects/${id}/documents`, label: "Files & client plan", note: "The issued client timeline is out of date." }] : view.project.kind === "client" ? [{ href: `/projects/${id}/documents`, label: "Files & client plan", hint: "Project files and the client-facing plan." }] : []),
-    { href: `/projects/${id}/delivery`, label: "Delivery plan", hint: "Deliverables by zone, their breakdown, and what has been released to the teams." },
+    { href: `/projects/${id}/delivery`, label: "Tracker", hint: "One row per activation by zone, what each needs, and what has been released to the teams." },
     { href: `/projects/${id}/plan`, label: "Timeline", ...(nextMilestone ? { note: `Next milestone: ${nextMilestone.title}, ${dateText(nextMilestone.due_date)}.` } : { hint: "Dates, activities and milestones." }) },
     ...(depRes.error ? [{ href: `/projects/${id}/plan?plan=site&mode=list`, label: "Dependencies", note: "Could not load the dependencies just now. Open the site plan to see them." }] : []),
     ...(openDeps.length > 0 ? [{ href: `/projects/${id}/plan?plan=site&mode=list`, label: "Dependencies", note: `${openDeps.length} not confirmed yet (waiting on another party).` }] : []),
@@ -386,8 +387,6 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
           {readinessRes.state === "error" ? <Alert variant="warning" role="status" data-testid="readiness-load-error">{READINESS_LOAD_ERROR}, so what is reserved, short or still out is not shown here. Open <Link href={`/projects/${id}/equipment`} className="font-medium underline">Equipment</Link> or reload.</Alert> : null}
           {/* A finished project whose equipment has not come back: completing a project does not return it. */}
           {equipmentStillOut ? <div className="space-y-1"><StillOutNotice out={equipmentStillOut} linkRequests={false} /><Link href={`/projects/${id}/equipment`} className="inline-block text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open Equipment</Link></div> : null}
-          <ProjectPlanEntry projectId={id} canManage={view.canManage && !readOnly} />
-          {view.canManage && !readOnly ? <DeliverySummary facts={summaryFacts} /> : null}
           <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3" aria-label="Where the work stands">
             <li><OsStatCard href={allHref} label={openTaskCount === 1 ? "Open task" : "Open tasks"} value={openTaskCount} icon={ListChecks} edge="cyan" active={showAll && !filtered} /></li>
             <li><OsStatCard href={withParams(basePath, current, { show: "attention" }, ["status", "tasks", "mine", "overdue", "blocked"])} label="Need attention" value={attentionCount} icon={AlertTriangle} edge="amber" active={filters.attention} /></li>
@@ -440,6 +439,9 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
               </ul>
             </Panel>
           ) : null}
+
+          <ProjectPlanEntry projectId={id} canManage={view.canManage && !readOnly} />
+          {view.canManage && !readOnly ? <DeliverySummary facts={summaryFacts} /> : null}
 
           <MilestoneStrip milestones={milestoneStrip} today={today} basis={progress?.basis ?? null} percent={progress?.percent ?? null} manageHref={`${basePath}?ms=1#milestone-list`} />
         </div>

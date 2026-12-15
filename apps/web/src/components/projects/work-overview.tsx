@@ -19,7 +19,7 @@ export function WorkOverviewAreas({ projectId, overview, hideNext = false, state
 
       <div className="os-card p-4" data-testid="overview-attention">
         <h2 className="mb-2 flex items-center gap-2 font-heading text-base font-semibold"><TriangleAlert className="h-4 w-4 text-[hsl(var(--os-amber))]" aria-hidden /> Needs attention{attention.length > 0 ? <span className="text-[13px] font-normal text-muted-foreground">({attention.length})</span> : null}</h2>
-        {attention.length === 0 ? <Muted>Nothing is waiting: no required output is missing, no review is waiting, the site plan has what it needs and no shipment conflicts.</Muted> : (
+        {attention.length === 0 ? <Muted>No missing output, waiting review, site-plan gap or shipment conflict is recorded. This does not cover tasks or equipment: they are in What needs doing.</Muted> : (
           <ul className="space-y-2">
             {shown.map((a, n) => (
               <li key={`${a.kind}-${a.task_id ?? a.activity_id ?? a.shipment_id}-${n}`} className="text-sm" data-testid={`attention-${a.kind}`}>

@@ -28,7 +28,7 @@ const ITEM = "flex w-full flex-col items-start rounded-md px-3 py-2 text-left te
  * row of buttons on every record. Items either go to a page or ask the page to open its own confirmation form; nothing here changes
  * data on its own.
  */
-export function MoreMenu({ items, label = "More", variant = "outline", align = "end" }: { items: readonly MoreItem[]; label?: string; variant?: "outline" | "ghost" | "secondary"; align?: "start" | "end" }) {
+export function MoreMenu({ items, label = "More", variant = "outline", align = "end", compact = false }: { items: readonly MoreItem[]; label?: string; variant?: "outline" | "ghost" | "secondary"; align?: "start" | "end"; /** Icon only on a phone (the accessible name is unchanged). */ compact?: boolean }) {
   const shown = items.filter(Boolean);
   if (shown.length === 0) return null;
   return (
@@ -37,7 +37,7 @@ export function MoreMenu({ items, label = "More", variant = "outline", align = "
       keyboardNav
       trigger={({ open, toggle }) => (
         <Button type="button" variant={variant} size="sm" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
-          <MoreHorizontal className="h-4 w-4" aria-hidden /> {label}
+          <MoreHorizontal className="h-4 w-4" aria-hidden /> {compact ? <><span className="max-sm:hidden">{label}</span><span className="sr-only sm:hidden">{label}</span></> : label}
         </Button>
       )}
     >

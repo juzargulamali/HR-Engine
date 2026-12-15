@@ -1,5 +1,5 @@
 import {
-  lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpMilestone, type SupplyRoute,
+  isClosed, isFulfilled, lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpMilestone, type SupplyRoute,
 } from "./model";
 
 /**
@@ -39,9 +39,9 @@ export function hardwareState(l: DpLine): { text: string; tone: Tone; needsActio
 }
 
 /** One thing that holds a line up, with where to look. `rank` orders the next-step summary: open blockers first, then missing owners, overdue dependencies, hardware to source, drafts to submit. */
-export interface Attention { kind: "blocker" | "no_owner" | "late_dependency" | "overdue" | "sourcing" | "draft_ready" | "task_pending" | "unread"; rank: number; text: string; itemId: string; itemKey: string; lineId: string; lineKey: string }
+export interface Attention { kind: "blocker" | "no_owner" | "late_dependency" | "overdue" | "item_overdue" | "sourcing" | "draft_ready" | "task_pending" | "unread"; rank: number; text: string; itemId: string; itemKey: string; lineId: string; lineKey: string }
 
-const RANK: Record<Attention["kind"], number> = { blocker: 1, no_owner: 2, late_dependency: 3, overdue: 4, sourcing: 5, draft_ready: 6, task_pending: 7, unread: 8 };
+const RANK: Record<Attention["kind"], number> = { blocker: 1, no_owner: 2, late_dependency: 3, overdue: 4, item_overdue: 4, sourcing: 5, draft_ready: 6, task_pending: 7, unread: 8 };
 const d = (v: string | null | undefined) => (v ? Date.parse(`${v.slice(0, 10)}T00:00:00Z`) : NaN);
 
 /** A predecessor that is not finished and ends after this line starts (or, with no start, after it is due): the impact of a late storyboard on its first draft. */
@@ -80,20 +80,36 @@ export function lineAttention(item: DpItem, l: DpLine, today: string): Attention
   return out;
 }
 
+/**
+ * An activation whose own ready-by date has passed while something it needs is not settled. It does not depend on any single line being overdue (a line can be on time, or
+ * undated, while the activation as a whole is late), so it is its own item, linked to the activation's row. An activation with every line fulfilled, or ended without being
+ * finished, is settled and never overdue; one with no requirement at all is not settled.
+ */
+export function itemAttention(item: DpItem, today: string): Attention[] {
+  if (!item.needed_by || d(item.needed_by) >= d(today)) return [];
+  const p = item.lines.map(lineProgress);
+  if (p.length > 0 && p.every((x) => isFulfilled(x) || isClosed(x))) return [];
+  return [{ kind: "item_overdue", rank: RANK.item_overdue, text: `${item.key} ${item.title} was due ${item.needed_by}`, itemId: item.id, itemKey: item.key, lineId: "", lineKey: item.key }];
+}
+
 export function planAttention(plan: DeliveryPlan, today: string): Attention[] {
-  return plan.items.flatMap((i) => i.lines.flatMap((l) => lineAttention(i, l, today))).sort((a, b) => a.rank - b.rank || a.lineKey.localeCompare(b.lineKey));
+  return plan.items.flatMap((i) => [...itemAttention(i, today), ...i.lines.flatMap((l) => lineAttention(i, l, today))]).sort((a, b) => a.rank - b.rank || a.lineKey.localeCompare(b.lineKey));
 }
 
 /** A short readiness sentence for one activation, from its lines: how many are done, what is held up. */
 export function activationReadiness(item: DpItem, today: string): { text: string; tone: Tone; blockers: number; attention: Attention[] } {
-  const attention = item.lines.flatMap((l) => lineAttention(item, l, today)).sort((a, b) => a.rank - b.rank);
-  const open = item.lines.filter((l) => !(l.task && FINISHED_TASK.has(l.task.status)));
-  const done = item.lines.length - open.length;
-  const blockers = attention.filter((a) => a.kind === "blocker" || a.kind === "late_dependency" || a.kind === "overdue").length;
-  if (item.lines.length === 0) return { text: "No requirements yet", tone: "quiet", blockers: 0, attention };
-  const bits = [`${done} of ${item.lines.length} lines done`];
+  const attention = [...itemAttention(item, today), ...item.lines.flatMap((l) => lineAttention(item, l, today))].sort((a, b) => a.rank - b.rank);
+  const p = item.lines.map(lineProgress);
+  const closed = p.filter(isClosed).length;
+  const done = p.filter(isFulfilled).length;
+  const live = item.lines.length - closed;
+  const blockers = attention.filter((a) => a.kind === "blocker" || a.kind === "late_dependency" || a.kind === "overdue" || a.kind === "item_overdue").length;
+  if (item.lines.length === 0) return { text: "No requirements yet", tone: "quiet", blockers, attention };
+  // Only what was really finished counts as done: a cancelled or deferred line and a part-sent order are not.
+  const bits = [live === 0 ? "Nothing left to do" : `${done} of ${live} lines done`];
+  if (closed > 0) bits.push(`${closed} cancelled or deferred`);
   if (attention.length > 0) bits.push(`${attention.length} need${attention.length === 1 ? "s" : ""} attention`);
-  return { text: bits.join(" · "), tone: blockers > 0 ? "red" : attention.length > 0 ? "amber" : done === item.lines.length ? "green" : "blue", blockers, attention };
+  return { text: bits.join(" · "), tone: blockers > 0 ? "red" : attention.length > 0 ? "amber" : live > 0 && done === live ? "green" : "blue", blockers, attention };
 }
 
 export interface PlanSummary {
@@ -107,6 +123,11 @@ export interface PlanSummary {
   released: number;
   unreleased: number;
   pendingScope: number;
+  /** Activations in the plan, counted apart from requirements: a plan can have four activations and no requirement at all. */
+  activations: number;
+  /** Activations with no requirement yet, and the first of them (its key opens its row). */
+  needRequirements: number;
+  firstNeedingRequirements: string | null;
 }
 
 /** The next-step summary at the top: the next recorded site date, what needs attention (most urgent first) and the one next action. */
@@ -118,16 +139,26 @@ export function planSummary(plan: DeliveryPlan, today: string): PlanSummary {
   if (sd?.event_end) dates.push({ date: sd.event_end, label: "Event ends" });
   const upcoming = dates.filter((x) => d(x.date) >= d(today)).sort((a, b) => a.date.localeCompare(b.date))[0] ?? null;
   const attention = planAttention(plan, today);
-  const counts = { blocker: 0, no_owner: 0, late_dependency: 0, overdue: 0, sourcing: 0, draft_ready: 0, task_pending: 0, unread: 0 } as Record<Attention["kind"], number>;
+  const counts = { blocker: 0, no_owner: 0, late_dependency: 0, overdue: 0, item_overdue: 0, sourcing: 0, draft_ready: 0, task_pending: 0, unread: 0 } as Record<Attention["kind"], number>;
   for (const a of attention) counts[a.kind] += 1;
   const lines = plan.items.reduce((n, i) => n + i.lines.length, 0);
   const released = plan.items.reduce((n, i) => n + i.lines.filter((l) => l.released_at).length, 0);
-  return { nextSite: upcoming, siteRecorded: dates.length > 0, attention, counts, next: attention[0] ?? null, lines, released, unreleased: lines - released, pendingScope: plan.scope?.pending?.length ?? 0 };
+  const bare = plan.items.filter((i) => i.lines.length === 0);
+  return {
+    nextSite: upcoming, siteRecorded: dates.length > 0, attention, counts, next: attention[0] ?? null, lines, released, unreleased: lines - released, pendingScope: plan.scope?.pending?.length ?? 0,
+    activations: plan.items.length, needRequirements: bare.length, firstNeedingRequirements: bare[0]?.key ?? null,
+  };
 }
 
 export const ATTENTION_LABELS: Record<Attention["kind"], string> = {
-  blocker: "Open blockers", no_owner: "Missing owners", late_dependency: "Late dependencies", overdue: "Overdue tasks", sourcing: "Hardware to source", draft_ready: "Equipment drafts to send", task_pending: "Task updates pending", unread: "Could not be read",
+  blocker: "Open blockers", no_owner: "Missing owners", late_dependency: "Late dependencies", overdue: "Overdue tasks", item_overdue: "Overdue activations", sourcing: "Hardware to source", draft_ready: "Equipment drafts to send", task_pending: "Task updates pending", unread: "Could not be read",
 };
+
+const ATTENTION_ONE: Record<Attention["kind"], string> = {
+  blocker: "Open blocker", no_owner: "Missing owner", late_dependency: "Late dependency", overdue: "Overdue task", item_overdue: "Overdue activation", sourcing: "Hardware to source", draft_ready: "Equipment draft to send", task_pending: "Task update pending", unread: "Could not be read",
+};
+/** The label for a count, in the right number: "Open blocker" for one, "Open blockers" for more. */
+export const attentionLabel = (kind: Attention["kind"], n: number): string => (n === 1 ? ATTENTION_ONE[kind] : ATTENTION_LABELS[kind]);
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Milestones

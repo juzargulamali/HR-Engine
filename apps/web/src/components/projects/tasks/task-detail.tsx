@@ -62,7 +62,7 @@ export function TaskDetailBody({ data, view, taskHref, focusVersionId }: { data:
 
       {data.planLink ? (
         <p className="text-sm" data-testid="task-plan-link">
-          From the Project Plan: <Link href={`/projects/${view.project.id}/delivery?open=${data.planLink.itemKey}#dp-${data.planLink.lineKey}`} className="font-medium underline underline-offset-2">{data.planLink.itemKey} {data.planLink.itemTitle}</Link>
+          From the Tracker: <Link href={`/projects/${view.project.id}/delivery?open=${data.planLink.itemKey}#dp-${data.planLink.lineKey}`} className="font-medium underline underline-offset-2">{data.planLink.itemKey} {data.planLink.itemTitle}</Link>
           <span className="text-muted-foreground"> · {data.planLink.lineKey}</span><InfoHint label="the plan link" className="ml-1">Status, owner and dates here are what the plan shows.</InfoHint>
         </p>
       ) : null}

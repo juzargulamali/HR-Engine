@@ -44,7 +44,7 @@ const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage:
 const closeDialog = async () => { await page.keyboard.press("Escape").catch(() => {}); await page.waitForTimeout(150); };
 const noOverflow = async () => { const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth); if (o > 1) throw new Error(`horizontal overflow of ${o}px`); };
 const card = (key) => page.getByTestId(`dp-activation-${key}`);
-const openCard = async (key) => { const c = card(key); if (!(await c.evaluate((e) => e.open))) await c.locator("summary").click(); return c; };
+const openCard = async (key) => { const c = card(key); if ((await c.getAttribute("data-open")) !== "true") await c.locator('[data-testid^="tracker-toggle-"]').click(); return c; };
 const row = (key) => page.getByTestId(`dp-line-${key}`);
 
 let PRJ = ""; let SUP = ""; let MS = "";
@@ -77,7 +77,7 @@ try {
 await step("the summary at the top is honest about an empty plan, and the brief is beside the plan", async () => {
   await go(`/projects/${PRJ}/delivery`);
   await expectText(/next site date/i);
-  await expectText(/Nothing in the plan yet/);
+  await expectText(/No activations yet|Bring the .* accepted technolog/);
   await expectText(/Next step: bring in the accepted technologies/i);
   await expectText(/2 technologies that are not in the plan yet: Photobooth × 2, Cartoon app × 1/);
   await page.getByTestId("dp-seed-help").hover();                                               // the long explanation is behind the ⓘ

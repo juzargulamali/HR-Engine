@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { equipmentSummary, workAttention, type AttentionInput, type AttentionTask, type EquipmentState } from "./work-attention";
+import { equipmentFact, equipmentSummary, workAttention, type AttentionInput, type AttentionTask, type EquipmentState } from "./work-attention";
 
 const t = (over: Partial<AttentionTask>): AttentionTask => ({ id: "t1", title: "Hang truss", status: "in_progress", due_date: null, assignee_id: "tech", blocked_at: null, blocked_reason: null, unblock_owner_id: null, unblock_action: null, ...over });
 const names: Record<string, string> = { tech: "Fictional Tom", pm: "Fictional Pia", head: "Fictional Hana" };
@@ -113,3 +113,28 @@ describe("equipment readiness on the Work page", () => {
     expect(equipmentSummary({ status: "unavailable" }, { state: "denied" }).text).toBe("Not available to you here");
   });
 });
+
+describe("the same equipment item is listed once", () => {
+  const draft = (lines?: number): EquipmentState => ({ status: "ok", drafts: [{ id: "r1", code: "EQ-1", ...(lines === undefined ? {} : { lines }) }], waiting: [], importFailed: null, requests: 1 });
+  it("a draft with no lines is not described as ready to submit, in the list or in the summary", () => {
+    const pm = workAttention(input({ equipment: draft(0), manager: true, userId: "pm" }));
+    expect(pm.needsYou[0]).toMatchObject({ label: "Equipment draft has no lines", href: "/eq?request=r1" });
+    expect(pm.needsYou[0]!.detail).toMatch(/nothing to send/);
+    expect(pm.needsYou[0]!.detail).not.toMatch(/Review the list and submit it/);
+    expect(equipmentSummary(draft(0)).text).toBe("Equipment draft has no lines yet");
+    // lines present, or not counted (a failed count): the earlier wording stays
+    expect(workAttention(input({ equipment: draft(2), manager: true, userId: "pm" })).needsYou[0]).toMatchObject({ label: "Equipment draft needs submission" });
+    expect(workAttention(input({ equipment: draft(), manager: true, userId: "pm" })).needsYou[0]).toMatchObject({ label: "Equipment draft needs submission" });
+  });
+  it("the delivery summary leaves out a draft, a failed import and a waiting request that What needs doing already lists", () => {
+    expect(equipmentFact(draft(2))).toBeNull();
+    expect(equipmentFact({ ...draft(2), drafts: [], waiting: [{ id: "w", code: "EQ-2" }] } as EquipmentState)).toBeNull();
+    expect(equipmentFact({ status: "ok", drafts: [], waiting: [], importFailed: { at: "x", detail: null }, requests: 0 })).toBeNull();
+  });
+  it("what the list does not carry stays in the summary: a failed read, and nothing-yet", () => {
+    expect(equipmentFact({ status: "error" })).toEqual({ text: "Could not load the equipment state", tone: "red" });
+    expect(equipmentFact(noEquipment)?.text).toBe("No equipment request yet");
+    expect(equipmentFact(draft(2), { state: "error" })).toMatchObject({ tone: "red" });          // a failed readiness read is still said, even beside a listed draft
+  });
+});
+
