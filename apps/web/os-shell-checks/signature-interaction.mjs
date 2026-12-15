@@ -187,7 +187,6 @@ for (const [w, h] of [[360, 800], [390, 844], [768, 1024], [1024, 768]]) {
   }, p);
   await c.close();
 }
-await browser.close();
 // ---------------------------------------------------------------------------------------------------------------------------- a COMPLETED project on a phone (this changes the throwaway database: reseed afterwards; WITH_COMPLETED=0 skips it)
 if (process.env.WITH_COMPLETED === "0") rec("SKIP", "completed project: the opened breakdown carries the history counts", "WITH_COMPLETED=0");
 else {
@@ -207,6 +206,7 @@ else {
     }
   } finally { psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
 }
+await browser.close();
 const n = (s) => results.filter((r) => r.status === s).length;
 console.log(`\n${n("PASS")} passed, ${n("FAIL")} failed, ${n("SKIP")} skipped`);
 if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, passed: n("PASS"), failed: n("FAIL"), skipped: n("SKIP"), results }, null, 1));

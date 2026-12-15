@@ -17,10 +17,10 @@
  },
  "(app)/projects/[id]/delivery/page.tsx": {
   "desktop": "reviewed by agent (dark and light)",
-  "mobile": "reviewed by agent (dark and light; first activation at 357px at 360 and 390, populated, empty and completed)",
+  "mobile": "reviewed by agent (dark and light; first activation at 357px populated, 335px without requirements, 359px completed, at 360 and 390)",
   "light": "reviewed by agent",
   "dark": "reviewed by agent",
-  "functional": "signature-interaction 25/25, signature-contrast 34/34, signature-visual (Tracker 144/144, completed 24/24) on the local stack; owner Preview check pending",
+  "functional": "signature-interaction 31/31, signature-contrast 102/102, project-tracker-flow 25/25, signature-visual 336/336 plus completed 24/24 on the local stack; owner Preview check pending",
   "stage": "S1 (pilot)"
  },
  "(app)/projects/page.tsx": {
@@ -72,7 +72,7 @@
   "stage": "S1 (shell and tokens only)"
  },
  "(app)/finance/project-budgets/page.tsx": {
-  "desktop": "captured 1024-2560, no overflow; not visually reviewed",
+  "desktop": "captured and run as the fictional local Finance person in both themes (PASS); not visually reviewed",
   "mobile": "captured 360/390/768, no overflow; not visually reviewed",
   "light": "captured; not visually reviewed",
   "dark": "captured; not visually reviewed",
