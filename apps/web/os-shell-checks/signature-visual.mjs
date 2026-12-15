@@ -1,6 +1,16 @@
-// ENGINIOUS Signature (Phase 1B) visual capture and measurement. LOCAL STACK ONLY, read-only: signs in, opens pages, takes screenshots and measurements.
+// ENGINIOUS Signature (Phase 1B) visual capture and measurement. LOCAL STACK ONLY, read-only: signs in, opens pages, takes screenshots and measures them.
 // Needs the isolated stack and `seed/project-tracker.sh`. Not part of CI and not part of the application bundle.
-//   LABEL=baseline|after  SHOTS_DIR=/path  PAGES=tracker,myday,...  node os-shell-checks/signature-visual.mjs
+//   LABEL=after  SHOTS_DIR=/path  PAGES=tracker,myday,...  VIEWPORTS=390x844,1366x900  THEMES=dark,light  node os-shell-checks/signature-visual.mjs
+//
+// Every capture is one of: PASS, FAIL (a threshold was violated or the page did not load), never silently "ok". A capture counts only if the page that was asked for really loaded: the final
+// address is the one requested, the app shell is present, and the page shows no error, no "could not load", no permission-denied or not-found state. The process exits 1 on any FAIL.
+// Thresholds checked (each is reported with the number that broke it):
+//   * page horizontal overflow (any width)
+//   * text under 12px on desktop and tablet widths (>= 768px), except the pages in KNOWN_UNDER_12 (named, with the reason; they existed before this work and are outside its scope)
+//   * a visible control whose box is cut off at the left or right edge of the window and is not inside a sideways scroller
+//   * a visible control in the first screen that is covered by another element (not clickable at its centre), and what covers it
+//   * tracker only: the first activation starts within 360 CSS px on a phone (390x844 and 360x800) and at least 6 activations are fully visible at 1366x900 (counted inside the usable window:
+//     below the sticky top bar and the sticky column header, above the phone bottom bar)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
 const LABEL = process.env.LABEL ?? "after";
@@ -9,56 +19,125 @@ mkdirSync(OUT, { recursive: true });
 const VIEWPORTS = [[360, 800], [390, 844], [768, 1024], [1024, 768], [1101, 800], [1152, 800], [1280, 800], [1366, 900], [1440, 900], [1536, 960], [1920, 1080], [2560, 1440]];
 const only = process.env.VIEWPORTS ? process.env.VIEWPORTS.split(",").map((s) => s.split("x").map(Number)) : VIEWPORTS;
 const THEMES = (process.env.THEMES ?? "dark,light").split(",");
-const EXPO = psql("select id from proj_projects where name like 'Fictional Heritage Expo%' limit 1");
-const KIOSK = psql("select id from proj_projects where name like 'Fictional Mall Kiosks%' limit 1");
+const id = (like) => psql(`select id from proj_projects where name like '${like}%' limit 1`);
+const EXPO = id("Fictional Heritage Expo"), KIOSK = id("Fictional Mall Kiosks");
+if (!EXPO || !KIOSK) { console.error("FAIL: the tracker fixtures are missing (run seed/project-tracker.sh, then `notify pgrst, 'reload schema'`)"); process.exit(1); }
 const PAGES = {
-  tracker: ["mgr", `/projects/${EXPO}/delivery`],
-  "tracker-empty": ["mgr", `/projects/${KIOSK}/delivery`],
-  myday: ["mgr", "/"],
-  projects: ["mgr", "/projects"],
-  sales: ["ceo", "/sales"],
-  inventory: ["ceo", "/inventory"],
-  employees: ["ceo", "/employees"],
-  approvals: ["ceo", "/approvals"],
-  alerts: ["ceo", "/alerts"],
-  operations: ["ceo", "/operations"],
-  finance: ["ceo", "/finance/project-budgets"],
-  access: ["ceo", "/people-access"],
-  admin: ["ceo", "/admin/companies"],
-  login: [null, "/login"],
+  tracker: ["mgr", `/projects/${EXPO}/delivery`, { text: /Activations|Needs attention/ }],
+  // A completed project: run it alone (PAGES=tracker-completed). The harness completes the Expo project in the throwaway database for the run and puts it back afterwards.
+  "tracker-completed": ["mgr", `/projects/${EXPO}/delivery`, { text: /History|finished|Closed/i }],
+  "tracker-empty": ["mgr", `/projects/${KIOSK}/delivery`, { text: /need requirements|add its requirements/i }],
+  myday: ["mgr", "/", {}],
+  projects: ["mgr", "/projects", {}],
+  sales: ["ceo", "/sales", {}],
+  inventory: ["ceo", "/inventory", {}],
+  employees: ["ceo", "/employees", {}],
+  approvals: ["ceo", "/approvals", {}],
+  alerts: ["ceo", "/alerts", {}],
+  operations: ["ceo", "/operations", {}],
+  finance: ["ceo", "/finance/project-budgets", {}],
+  access: ["ceo", "/people-access", {}],
+  admin: ["ceo", "/admin/companies", {}],
+  login: [null, "/login", { auth: true }],
 };
-const want = (process.env.PAGES ?? "tracker,tracker-empty,myday,projects,sales,inventory,employees,approvals,alerts,operations,finance,access,admin,login").split(",");
+// Pages with text under 12px that this work does not change (pre-existing; the 12px floor for them belongs to a later stage). Named so they cannot hide a new problem elsewhere.
+const KNOWN_UNDER_12 = { login: "sign-in page: outside the signed-in density change", operations: "Operations screens: text-size conversion is stage S3" };
+const BAD_TEXT = /Could not load|could not be loaded|Something went wrong|do not have access|not allowed to see|This page could not be found|Application error/i;
+const want = (process.env.PAGES ?? Object.keys(PAGES).filter((k) => k !== "tracker-completed").join(",")).split(",");
+if (want.includes("tracker-completed") && want.length > 1) { console.error("FAIL: run tracker-completed alone (PAGES=tracker-completed)"); process.exit(1); }
+if (want.includes("tracker-completed")) psql(`update proj_projects set status='completed', completed_at=now() where id='${EXPO}'`);
 const browser = await chromium.launch();
 const results = [];
+
+async function measure(page, name, w, h) {
+  return page.evaluate(({ name, w, h }) => {
+    const de = document.documentElement; const vw = innerWidth, vh = innerHeight;
+    const shown = (el) => { const cs = getComputedStyle(el); if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return null; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 ? r : null; };
+    // text under 12px
+    let small = 0; const sizes = {};
+    for (const el of document.querySelectorAll("body *")) {
+      let own = false; for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) own = true; if (!own) continue;
+      if (el.closest(".sr-only,[class*='sr-only'],#__next-build-watcher,nextjs-portal")) continue;
+      if (!shown(el)) continue; const fs = parseFloat(getComputedStyle(el).fontSize); if (fs < 12) { small++; sizes[fs.toFixed(1)] = (sizes[fs.toFixed(1)] ?? 0) + 1; }
+    }
+    // sideways scrollers
+    const inScroller = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if ((o === "auto" || o === "scroll") && p.scrollWidth > p.clientWidth + 1) return true; } return false; };
+    const barEl = document.querySelector("header.os-topbar"); const barB = barEl && getComputedStyle(barEl).position === "sticky" ? barEl.getBoundingClientRect().bottom : 0;
+    const navEl = document.querySelector(".os-bottomnav"); const navR = navEl && shown(navEl); const navT = navR && navR.top > vh / 2 ? navR.top : vh;
+    const controls = [...document.querySelectorAll("a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=tab],summary")].filter((e) => !e.closest("nextjs-portal,#__next-build-watcher,[inert],[aria-hidden=true]") && !e.matches(".sr-only,[class*='sr-only']"));
+    const clipped = [], covered = [];
+    for (const e of controls) {
+      const r = shown(e); if (!r) continue;
+      // inside a closed <details>, or the opened-row panels that are `hidden`, a control is not on screen
+      const d = e.closest("details:not([open])"); if (d && !(e.tagName === "SUMMARY" && e.parentElement === d)) continue; const label = (e.getAttribute("aria-label") || e.textContent || e.className || e.tagName).toString().replace(/\s+/g, " ").trim().slice(0, 40);
+      if ((r.left < -1 || r.right > vw + 1) && !inScroller(e)) clipped.push(`${label} [${Math.round(r.left)}..${Math.round(r.right)}]`);
+      // clickability in the first screen: the element (or a descendant) is what is at its centre
+      // (a control scrolled behind the sticky top bar or the phone bottom bar is not "covered": it is simply outside the usable window)
+      if (r.top >= barB && r.bottom <= navT && r.left >= 0 && r.right <= vw) {
+        const x = r.left + r.width / 2, y = r.top + r.height / 2; const top = document.elementFromPoint(x, y);
+        if (top && top !== e && !e.contains(top) && !top.contains(e)) covered.push(`${label} covered by ${(top.className || top.tagName).toString().slice(0, 40)}`);
+      }
+    }
+    // usable window for the tracker rows: below the sticky top bar and sticky column header, above the phone bottom bar
+    const rect = (s) => { const e = document.querySelector(s); const r = e && shown(e); return r ? r : null; };
+    const pos = (e) => getComputedStyle(e).position;
+    const bar = document.querySelector("header.os-topbar"); const barBottom = bar && pos(bar) === "sticky" ? bar.getBoundingClientRect().bottom : 0;
+    const head = document.querySelector(".os-tk-head"); const headBottom = head && shown(head) && pos(head) === "sticky" ? head.getBoundingClientRect().bottom : 0;
+    const nav = rect(".os-bottomnav"); const navTop = nav && nav.top < vh && nav.top > vh / 2 ? nav.top : vh;
+    const usableTop = Math.max(barBottom, headBottom), usableBottom = navTop;
+    const rows = [...document.querySelectorAll('[data-testid^="dp-activation-"]')].map((e) => e.getBoundingClientRect());
+    const visibleRows = rows.filter((r) => r.top >= usableTop - 1 && r.bottom <= usableBottom + 1).length;
+    const firstTop = rows[0] ? Math.round(rows[0].top) : null;
+    const text = document.body.innerText;
+    return {
+      path: location.pathname, hasShell: !!document.querySelector("#main-content"), hasH: !!document.querySelector("h1,h2"), bodyText: text.slice(0, 4000),
+      pageOverflowX: de.scrollWidth - de.clientWidth, htmlFont: getComputedStyle(de).fontSize, under12: small, under12Sizes: sizes,
+      clipped: clipped.slice(0, 8), clippedCount: clipped.length, covered: covered.slice(0, 8), coveredCount: covered.length, controls: controls.length,
+      rowsFullyVisible: visibleRows, firstRowTop: firstTop, usableTop: Math.round(usableTop), usableBottom: Math.round(usableBottom),
+    };
+  }, { name, w, h });
+}
+
 for (const theme of THEMES) for (const [w, h] of only) {
   let lastUser = "__none__", page = null;
   for (const name of want) {
-    const [user, path] = PAGES[name]; if (!path) continue;
+    const [user, path, expect] = PAGES[name]; if (!path) continue;
     if (user !== lastUser) { if (page) await page.context().close(); page = await newPage(browser, { width: w, height: h }, theme); if (user) await login(page, `${user}@e2e.local`); lastUser = user; }
     await page.setViewportSize({ width: w, height: h });
-    try { await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); } catch (e) { results.push({ name, theme, w, h, error: String(e.message).slice(0, 120) }); continue; }
-    await page.waitForTimeout(250);
-    const m = await page.evaluate(() => {
-      const de = document.documentElement;
-      let small = 0; const smalls = new Map();
-      for (const el of document.querySelectorAll("body *")) {
-        if (!el.childNodes.length) continue; let own = false; for (const n of el.childNodes) if (n.nodeType === 3 && n.textContent.trim()) own = true; if (!own) continue;
-        const cs = getComputedStyle(el); if (cs.display === "none" || cs.visibility === "hidden") continue; const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
-        if (el.closest(".sr-only,[class*='sr-only']")) continue;
-        const fs = parseFloat(cs.fontSize); if (fs < 12) { small++; const k = fs.toFixed(1); smalls.set(k, (smalls.get(k) ?? 0) + 1); }
-      }
-      const rows = [...document.querySelectorAll('[data-testid^="dp-activation-"]')].slice(0, 12).map((e) => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; });
-      return { pageOverflowX: de.scrollWidth - de.clientWidth, htmlFont: getComputedStyle(de).fontSize, under12: small, under12Sizes: Object.fromEntries(smalls), rowsFullyVisible: rows.filter(([t, b]) => t >= 0 && b <= innerHeight).length, firstRowBottom: rows[0] ? Math.round(rows[0][1]) : null, firstRowTop: rows[0] ? Math.round(rows[0][0]) : null };
-    });
-    const file = `${OUT}/${LABEL}-${name}-${theme}-${w}x${h}.png`;
-    await page.screenshot({ path: file });
-    results.push({ name, theme, w, h, ...m, consoleErrors: page.errors.length });
-    page.errors.length = 0;
+    const rec = { name, theme, w, h, fails: [] };
+    try { await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); } catch (e) { rec.fails.push(`navigation: ${String(e.message).slice(0, 100)}`); results.push(rec); continue; }
+    await page.waitForTimeout(300);
+    const m = await measure(page, name, w, h); Object.assign(rec, m); const errs = page.errors.filter((t) => !/WebSocket connection|_next\/hmr|Download the React DevTools/.test(t)); rec.consoleErrors = errs.length; rec.consoleErrorText = errs.slice(0, 3); page.errors.length = 0;
+    // 1. the page asked for really loaded
+    const wantPath = path.split("?")[0];
+    if (m.path !== wantPath) rec.fails.push(`loaded ${m.path}, not ${wantPath}`);
+    if (!expect.auth && !m.hasShell) rec.fails.push("the app shell is missing (redirect, login or error page)");
+    if (!m.hasH) rec.fails.push("no heading on the page");
+    const bad = m.bodyText.match(BAD_TEXT); if (bad) rec.fails.push(`error state on the page: "${bad[0]}"`);
+    if (expect.text && !expect.text.test(m.bodyText)) rec.fails.push(`expected content not found (${expect.text})`);
+    delete rec.bodyText;
+    // 2. thresholds
+    if (rec.pageOverflowX > 1) rec.fails.push(`page overflows sideways by ${rec.pageOverflowX}px`);
+    if (w >= 768 && rec.under12 > 0 && !KNOWN_UNDER_12[name]) rec.fails.push(`${rec.under12} text elements under 12px ${JSON.stringify(rec.under12Sizes)}`);
+    if (KNOWN_UNDER_12[name] && rec.under12 > 0) rec.known = `under 12px (${rec.under12}): ${KNOWN_UNDER_12[name]}`;
+    if (rec.clippedCount > 0) rec.fails.push(`${rec.clippedCount} control(s) cut off at the window edge: ${rec.clipped.join("; ")}`);
+    if (rec.coveredCount > 0) rec.fails.push(`${rec.coveredCount} control(s) covered in the first screen: ${rec.covered.join("; ")}`);
+    if (name === "tracker" || name === "tracker-completed") {
+      if (w <= 390 && !(rec.firstRowTop !== null && rec.firstRowTop <= 360)) rec.fails.push(`first activation starts at ${rec.firstRowTop}px (target 360)`);
+      if (w === 1366 && name === "tracker" && rec.rowsFullyVisible < 6) rec.fails.push(`only ${rec.rowsFullyVisible} activations fully visible at 1366x900 (target 6)`);
+    }
+    // 3. the page's own console errors are reported, not hidden
+    if (rec.consoleErrors > 0) rec.fails.push(`${rec.consoleErrors} console error(s): ${rec.consoleErrorText.join(" | ").slice(0, 160)}`);
+    await page.screenshot({ path: `${OUT}/${LABEL}-${name}-${theme}-${w}x${h}.png` });
+    rec.status = rec.fails.length ? "FAIL" : "PASS";
+    results.push(rec);
   }
   if (page) await page.context().close();
 }
 await browser.close();
-writeFileSync(`${OUT}/${LABEL}-metrics.json`, JSON.stringify(results, null, 1));
-const bad = results.filter((r) => r.error || r.pageOverflowX > 1);
-console.log(`${results.length} captures, ${bad.length} with page overflow or error`);
-for (const r of bad.slice(0, 20)) console.log(" ", r.name, r.theme, `${r.w}x${r.h}`, r.error ?? `overflowX ${r.pageOverflowX}`);
+if (want.includes("tracker-completed")) psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`);
+const failed = results.filter((r) => r.fails.length), known = results.filter((r) => r.known);
+writeFileSync(`${OUT}/${LABEL}-metrics.json`, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, total: results.length, passed: results.length - failed.length, failed: failed.length, knownExceptions: known.length, results }, null, 1));
+console.log(`${results.length} captures: ${results.length - failed.length} PASS, ${failed.length} FAIL, ${known.length} with a named pre-existing exception`);
+for (const r of failed.slice(0, 40)) console.log(`FAIL ${r.name} ${r.theme} ${r.w}x${r.h}: ${r.fails.join(" | ")}`);
+process.exit(failed.length ? 1 : 0);

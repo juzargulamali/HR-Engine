@@ -1,11 +1,15 @@
+"use client";
+
+import { useId, useState } from "react";
 import Link from "next/link";
-import { MessageSquareText, Users } from "lucide-react";
+import { ChevronDown, MessageSquareText, Users } from "lucide-react";
 import { OsAvatar } from "@/components/os/pills";
 import { cn } from "@/lib/utils";
 
 /**
- * The quiet project header (Projects pilot of the lighter interface): title, status, Project Manager and the dates that matter on the left, a compact action area on the right.
- * Team is the avatars (a link to People & access); Feedback & changes is one click away instead of inside a menu. Plain tokens, so both themes read the same way; no artwork.
+ * The project header (the Enginious band). Wide screens show the reference and company, the title with its status, Project Manager and dates, and the actions (Team avatars, Feedback & changes, Chat, Manage)
+ * as before. On a phone the band is one line (back, the title on one line, and a "Project details" control); the reference, company, status, people and the other actions open from that control, and
+ * the full title is repeated there so a long or Arabic name can always be read in full. It follows the theme (light and dark each have their own band); the artwork is a local CSS background, never a request per project.
  */
 export function ProjectHeader({ back, reference, title, company, meta, teamNames, teamHref, feedbackHref, tabs, children }: {
   /** The way back to the list (and, from a calendar entry, to that calendar), drawn on the same line as the reference so it costs no row of its own. */
@@ -13,22 +17,25 @@ export function ProjectHeader({ back, reference, title, company, meta, teamNames
   /** The project's sections, drawn at the foot of the band so the header and the tabs read as one piece. */
   tabs?: React.ReactNode; children?: React.ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const shown = (teamNames ?? []).slice(0, 3);
   const extra = (teamNames ?? []).length - shown.length;
-  const linkClass = "inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 max-sm:min-w-10 max-sm:justify-center text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  const linkClass = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9";
   return (
-    // The Enginious band: the shared header artwork behind the title (a CSS background on this element only, never an image request per project), a dark scrim in both themes so
-    // the words are always legible, and the project's sections at its foot. `os-chrome` gives the band the dark token set in either theme.
-    <header className="os-band os-chrome" data-testid="project-header">
-      <div className="os-band-inner">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[13px] text-muted-foreground">
-          {back}
-          <p className="min-w-0 break-words"><span className="font-mono">{reference}</span> · {company}</p>
+    <header className="os-band" data-testid="project-header" data-details={open ? "true" : "false"}>
+      <div className="os-band-inner" id={detailsId}>
+        <div className="os-band-crumb flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[13px] text-muted-foreground">
+          <span className="os-band-back flex flex-wrap items-center gap-x-4">{back}</span>
+          <p className="os-band-ref min-w-0 break-words"><span className="font-mono">{reference}</span> · {company}</p>
         </div>
-        <div className="mt-1 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0 lg:max-w-[62%]">
-            <h1 className="os-band-title break-words font-heading text-xl font-semibold leading-tight tracking-tight">{title}</h1>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">{meta}</div>
+        <div className="os-band-main mt-1 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+          <div className="os-band-titlewrap min-w-0 lg:max-w-[62%]">
+            <h1 className="os-band-title break-words font-heading text-xl font-semibold leading-tight tracking-tight" title={title}>{title}</h1>
+            <div className="os-band-meta mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+              {open ? <span className="os-band-fulltitle basis-full text-sm text-foreground sm:hidden" aria-hidden>{title}</span> : null}
+              {meta}
+            </div>
           </div>
           <div className="os-band-actions -mr-2 flex flex-wrap items-center gap-0.5">
             {teamHref ? (
@@ -39,13 +46,17 @@ export function ProjectHeader({ back, reference, title, company, meta, teamNames
                     {extra > 0 ? <span className="os-avatar" data-size="lg">+{extra}</span> : null}
                   </span>
                 ) : <Users className="h-4 w-4" aria-hidden />}
-                <span className="max-sm:sr-only">Team</span>
+                <span>Team</span>
               </Link>
             ) : null}
-            {feedbackHref ? <Link href={feedbackHref} className={linkClass} data-testid="project-feedback-link"><MessageSquareText className="h-4 w-4" aria-hidden /> <span className="max-sm:sr-only">Feedback</span><span className="sr-only"> and changes</span></Link> : null}
+            {feedbackHref ? <Link href={feedbackHref} className={linkClass} data-testid="project-feedback-link"><MessageSquareText className="h-4 w-4" aria-hidden /> <span>Feedback</span><span className="sr-only"> and changes</span></Link> : null}
             {children}
           </div>
         </div>
+        <button type="button" className="os-band-toggle sm:hidden" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((v) => !v)} data-testid="project-details-toggle">
+          <span className="text-[13px] font-medium">Details<span className="sr-only">{open ? ": hide project details" : ": show project details"}</span></span>
+          <ChevronDown className="h-5 w-5" aria-hidden />
+        </button>
       </div>
       {tabs ? <div className="os-band-tabs">{tabs}</div> : null}
     </header>

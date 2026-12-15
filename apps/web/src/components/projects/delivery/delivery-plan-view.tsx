@@ -245,7 +245,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   const VIEW_TITLES = { breakdown: "Tracker", timeline: "Work schedule", deliverables: "Deliverables" } as const;
 
   return (
-    <div className="space-y-3">
+    <div className="os-tkpage space-y-3">
       {view !== "breakdown" ? (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 items-center gap-3">
@@ -272,8 +272,8 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </p>
       ) : null}
 
-      <div className="space-y-4">
-        <div className="min-w-0 space-y-4">
+      <div className="os-tkpage space-y-4">
+        <div className="os-tkpage min-w-0 space-y-4">
           {!readOnly && proposed.length > 0 ? (
             <Panel title={`Proposed changes to released work (${proposed.length})`} description="Nothing that was released changes until the Project Manager approves it."
               hint="An approved owner, date or milestone change is applied to the task through the existing task rules; if the task cannot take it, the requirement shows Task update pending. Booked equipment is changed on the Equipment tab.">

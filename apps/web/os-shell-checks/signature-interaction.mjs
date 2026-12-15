@@ -1,81 +1,181 @@
-// ENGINIOUS Signature (Phase 1B) interaction checks. LOCAL STACK ONLY, read-only. Real Tab / Enter / Space / Escape, focus restoration, reduced motion,
-// floating-control overlap, sticky header, and a walkthrough video (VIDEO_DIR). Not part of CI.
-import { mkdirSync } from "node:fs";
+// ENGINIOUS Signature (Phase 1B) interaction checks. LOCAL STACK ONLY, read-only: it signs in and uses the pages, it writes nothing. Needs seed/project-tracker.sh (and the base seed's one enquiry).
+//   node os-shell-checks/signature-interaction.mjs          (RESULTS_JSON=/path/results.json to keep the machine-readable result)
+// Every test ends as PASS, FAIL or SKIP (with the reason). A skipped test is never counted as a pass, and the process exits 1 if any test FAILED.
+// Keyboard checks use real key presses (Tab, Shift+Tab, Enter, Space, Escape) and assert that document.activeElement IS the expected element, not that something merely has focus.
+import { writeFileSync } from "node:fs";
 import { chromium, login, BASE, psql } from "./lib.mjs";
 const EXPO = psql("select id from proj_projects where name like 'Fictional Heritage Expo%' limit 1");
-const VIDEO = process.env.VIDEO_DIR;
-let pass = 0, fail = 0;
-const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "PASS" : "FAIL"}  ${m}`); };
+const OPP = psql("select id from crm_opportunities limit 1");
+const results = [];
+const rec = (status, name, why = "") => { results.push({ status, name, why }); console.log(`${status}  ${name}${why ? `  (${why})` : ""}`); };
+const test = async (name, fn, page) => { try { await fn(); rec("PASS", name); } catch (e) { rec(e?.skip ? "SKIP" : "FAIL", name, String(e?.message ?? e).split("\n")[0].slice(0, 260)); if (!e?.skip) await page?.screenshot({ path: `/tmp/sig-interaction-fail-${results.length}.png` }).catch(() => {}); } };
+const skip = (why) => { const e = new Error(why); e.skip = true; throw e; };
+const must = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await chromium.launch();
-async function ctx(opts = {}, theme = "dark") {
+async function open(opts = {}, theme = "dark") {
   const c = await browser.newContext({ viewport: { width: 1366, height: 900 }, colorScheme: theme, ...opts });
-  await c.addInitScript((t) => { try { localStorage.setItem("theme", t); } catch {} }, theme);
-  return c;
+  await c.addInitScript((t) => { try { if (!localStorage.getItem("theme")) localStorage.setItem("theme", t); } catch {} }, theme);
+  const p = await c.newPage(); p.errors = []; p.on("pageerror", (e) => p.errors.push(e.message)); await login(p, "mgr@e2e.local"); return { c, p };
 }
-const active = (p) => p.evaluate(() => { const e = document.activeElement; return e ? `${e.tagName}|${e.getAttribute("aria-label") ?? e.textContent?.trim().slice(0, 30)}` : ""; });
+// Presses Tab until `match` is true for the focused element (at most `max` presses). Returns the number of presses, or throws.
+async function tabTo(p, match, max = 120, back = false) {
+  for (let i = 1; i <= max; i++) { await p.keyboard.press(back ? "Shift+Tab" : "Tab"); if (await p.evaluate(match)) return i; }
+  throw new Error(`Tab did not reach the control within ${max} presses`);
+}
+const same = async (p, locator) => p.evaluate((el) => document.activeElement === el, await locator.elementHandle());
+const gotoReady = async (p, path, readySel) => { await p.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); must(new URL(p.url()).pathname === path.split("?")[0], `landed on ${new URL(p.url()).pathname}, not ${path}`); await p.locator(readySel).first().waitFor({ timeout: 15000 }); await p.waitForTimeout(500); };
 
-// 1. keyboard + focus + floating controls, desktop dark
+// ---------------------------------------------------------------------------------------------------------------------------- desktop 1366x900, dark
 {
-  const c = await ctx(VIDEO ? { recordVideo: { dir: VIDEO, size: { width: 1366, height: 900 } } } : {});
-  const p = await c.newPage(); await login(p, "mgr@e2e.local");
-  await p.goto(`${BASE}/projects/${EXPO}/delivery`, { waitUntil: "networkidle" });
-  await p.keyboard.press("Tab"); ok((await active(p)).includes("Skip to main"), "first Tab lands on the skip link");
-  let reached = false; for (let i = 0; i < 40 && !reached; i++) { await p.keyboard.press("Tab"); reached = await p.evaluate(() => !!document.activeElement?.closest("nav[aria-label='Project sections']")); }
-  ok(reached, "Tab reaches the project tabs");
-  const ring = await p.evaluate(() => { const e = document.activeElement; const s = getComputedStyle(e); return { ow: parseFloat(s.outlineWidth), os: s.outlineStyle, bs: s.boxShadow }; });
-  ok((ring.os !== "none" && ring.ow >= 2) || ring.bs !== "none", `focused control shows a visible ring (${ring.os} ${ring.ow}px / shadow ${ring.bs.slice(0, 30)})`);
-  // row expand by real Enter and Space
-  const row = p.locator(".os-tk-row").first(); const toggle = row.locator("button, [role=button], summary").first();
-  await toggle.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(250);
-  const opened = await row.getAttribute("data-open"); ok(opened === "true" || opened === "", "Enter opens a Tracker row");
-  await p.keyboard.press("Space"); await p.waitForTimeout(250);
-  const closed = await row.getAttribute("data-open"); ok(closed !== "true" && closed !== "", "Space closes it again");
-  ok((await active(p)) === (await toggle.evaluate(() => `${document.activeElement.tagName}|${document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent?.trim().slice(0, 30)}`)), "focus stays on the row control");
-  // sticky header
-  await p.evaluate(() => window.scrollBy(0, 500)); await p.waitForTimeout(200);
-  const hb = await p.locator(".os-tk-head").boundingBox(); const tb = await p.locator("header.os-topbar").boundingBox();
-  ok(hb && tb && Math.abs(hb.y - (tb.y + tb.height)) <= 2, `Tracker column header sticks directly under the top bar (${hb?.y} vs ${tb && tb.y + tb.height})`);
-  // theme switch
-  const before = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await p.locator("button[aria-label^='Switch to']").first().click(); await p.waitForTimeout(500);
-  const after = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  ok(before !== after, "theme toggle changes the canvas colour"); await p.locator("button[aria-label^='Switch to']").first().click(); await p.waitForTimeout(400);
-  // floating controls do not overlap and stay inside the viewport
-  await p.goto(`${BASE}/`, { waitUntil: "networkidle" });
-  const fabs = await p.evaluate(() => [...document.querySelectorAll(".os-fab-chat,.os-fab-jarvis")].map((e) => { const r = e.getBoundingClientRect(); return { c: e.className.slice(0, 20), x: r.x, y: r.y, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight }; }));
-  console.log("   floating controls:", JSON.stringify(fabs));
-  ok(fabs.length >= 1 && fabs.every((f) => f.x >= 0 && f.y >= 0 && f.x + f.w <= f.vw && f.y + f.h <= f.vh), "floating controls sit inside the viewport");
-  for (let i = 0; i < fabs.length; i++) for (let j = i + 1; j < fabs.length; j++) { const a = fabs[i], b = fabs[j]; ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, "floating controls do not overlap"); }
-  // command palette: open with the button, Escape closes, focus returns
-  const trig = p.locator(".os-top-search").first(); await trig.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
-  ok(await p.getByRole("dialog").first().isVisible().catch(() => false), "palette opens with Enter");
-  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
-  ok(await trig.evaluate((e) => e === document.activeElement), "Escape closes the palette and focus returns to its button");
-  // side panel (Sales) open/Escape/restore
-  await p.goto(`${BASE}/sales/opportunities`, { waitUntil: "networkidle" });
-  const link = p.locator("main a[href*='open=']").first();
-  if (await link.count()) { await link.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(500);
-    const panel = p.locator("aside.os-sidepanel"); ok(await panel.isVisible().catch(() => false), "record panel opens from the keyboard");
-    const pb = await panel.boundingBox(); const t2 = await p.locator("header.os-topbar").boundingBox();
-    ok(pb && pb.y >= 0 && pb.x + pb.width <= 1366, `record panel stays inside the window (${JSON.stringify(pb)})`);
-    await p.keyboard.press("Escape"); await p.waitForTimeout(500);
-    ok(!(await panel.isVisible().catch(() => false)), "Escape closes the record panel");
-    console.log("   focus after panel close:", await active(p)); }
+  const { c, p } = await open();
+  await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]");
+  await test("first Tab lands on the skip link", async () => { await p.keyboard.press("Tab"); must(await p.evaluate(() => /skip to main/i.test(document.activeElement?.textContent ?? "")), "skip link not focused"); }, p);
+  await test("Tab reaches the project section tabs and the focused tab shows a ring", async () => {
+    await tabTo(p, () => !!document.activeElement?.closest("nav[aria-label='Project sections']"));
+    const ring = await p.evaluate(() => { const s = getComputedStyle(document.activeElement); return { os: s.outlineStyle, ow: parseFloat(s.outlineWidth), bs: s.boxShadow }; });
+    must((ring.os !== "none" && ring.ow >= 2) || ring.bs !== "none", `no visible focus ring (${JSON.stringify(ring)})`);
+  }, p);
+  await test("Tab reaches the first activation's expand control; Enter opens it, Space closes it, focus stays on that same control", async () => {
+    const toggle = p.locator("[data-testid^=tracker-toggle-]").first(); const row = p.locator(".os-tk-row").first();
+    await tabTo(p, () => !!document.activeElement?.matches("[data-testid^=tracker-toggle-]"), 160);
+    must(await same(p, toggle), "the focused control is not the first activation's expand control");
+    await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+    must((await row.getAttribute("data-open")) === "true" && (await toggle.getAttribute("aria-expanded")) === "true", "Enter did not open the row");
+    must(await same(p, toggle), "focus left the control after Enter");
+    await p.keyboard.press("Space"); await p.waitForTimeout(300);
+    must((await row.getAttribute("data-open")) === "false" && (await toggle.getAttribute("aria-expanded")) === "false", "Space did not close the row");
+    must(await same(p, toggle), "focus left the control after Space");
+  }, p);
+  await test("the priority strip opens and closes from the keyboard", async () => {
+    const sum = p.locator("[data-testid=summary-headline]"); await p.evaluate(() => window.scrollTo(0, 0));
+    await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(200);
+    must(await p.locator("[data-testid=plan-summary] details").getAttribute("open") !== null, "Enter did not open the breakdown");
+    await p.keyboard.press("Enter"); await p.waitForTimeout(200);
+    must(await p.locator("[data-testid=plan-summary] details").getAttribute("open") === null, "Enter did not close the breakdown");
+  }, p);
+  await test("the column header stays directly under the top bar while scrolling", async () => {
+    await p.evaluate(() => window.scrollBy(0, 600)); await p.waitForTimeout(250);
+    const hb = await p.locator(".os-tk-head").boundingBox(), tb = await p.locator("header.os-topbar").boundingBox();
+    must(hb && tb && Math.abs(hb.y - (tb.y + tb.height)) <= 2, `header at ${hb?.y}, top bar ends at ${tb && tb.y + tb.height}`);
+  }, p);
+  await test("the theme toggle works from the keyboard and changes the canvas", async () => {
+    const t = p.locator("button[aria-label^='Switch to']").first(); const before = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await t.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(500);
+    const after = await p.evaluate(() => getComputedStyle(document.body).backgroundColor); must(before !== after, "canvas colour did not change");
+    await p.keyboard.press("Enter"); await p.waitForTimeout(500);
+  }, p);
+  await test("the command palette opens with Enter, Escape closes it and focus returns to its button", async () => {
+    const trig = p.locator(".os-top-search").first(); await trig.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
+    must(await p.getByRole("dialog").first().isVisible(), "palette did not open"); await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+    must(await same(p, trig), "focus did not return to the palette button");
+  }, p);
+  await test("the Chat panel opens from the keyboard; title, close and the group list are inside the window; Escape closes it and focus returns", async () => {
+    await p.goto(`${BASE}/`, { waitUntil: "networkidle" }); await p.waitForTimeout(800);
+    const fab = p.locator("[data-testid=chat-launcher]"); must(await fab.count() === 1, "no Chat launcher"); await fab.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(500);
+    const g = await p.evaluate(() => { const e = document.querySelector("[data-testid=chat-panel]"); if (!e) return null; const r = (x) => { const b = x?.getBoundingClientRect(); return b && [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; }; return { panel: r(e), title: r(e.querySelector("h2")), close: r(e.querySelector("[aria-label='Close chat']")), vw: innerWidth, vh: innerHeight }; });
+    must(g, "panel not open"); const inside = (b) => b && b[0] >= 0 && b[1] >= 0 && b[2] <= g.vw && b[3] <= g.vh;
+    must(inside(g.panel) && inside(g.title) && inside(g.close), `panel/title/close outside the window ${JSON.stringify(g)}`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(300); must(await same(p, fab), "focus did not return to the Chat button");
+  }, p);
+  await test("floating controls exist, sit inside the window, never overlap, and do not cover the last control on a page", async () => {
+    await p.goto(`${BASE}/projects/${EXPO}/delivery`, { waitUntil: "networkidle" }); await p.waitForTimeout(600);
+    const fabs = await p.evaluate(() => [...document.querySelectorAll(".os-fab-chat,.os-fab-jarvis")].map((e) => { const r = e.getBoundingClientRect(); return { c: e.className.slice(0, 18), x: r.x, y: r.y, w: r.width, h: r.height }; }));
+    must(fabs.length >= 1, "no floating control found (an empty list is not a pass)");
+    for (const f of fabs) must(f.x >= 0 && f.y >= 0 && f.x + f.w <= 1366 && f.y + f.h <= 900, `${f.c} outside the window`);
+    for (let i = 0; i < fabs.length; i++) for (let j = i + 1; j < fabs.length; j++) { const a = fabs[i], b = fabs[j]; must(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, "two floating controls overlap"); }
+    await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await p.waitForTimeout(400);
+    const last = await p.evaluate(() => { const els = [...document.querySelectorAll("#main-content a[href],#main-content button")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(e).visibility !== "hidden" && !e.closest("[inert],[hidden],details:not([open])"); }); const e = els.at(-1); if (!e) return null; const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { ok: !!top && (top === e || e.contains(top) || top.contains(e)), covered: top?.className?.toString().slice(0, 40), label: (e.textContent || "").trim().slice(0, 30) }; });
+    must(last, "no control found at the end of the page"); must(last.ok, `the last control "${last.label}" is covered by ${last.covered}`);
+  }, p);
+  await test("the record panel opens from the keyboard (Sales enquiry), traps and releases focus, and Escape restores it", async () => {
+    if (!OPP) skip("no enquiry in the local database");
+    await gotoReady(p, "/sales/opportunities?status=all", "main"); const link = p.locator("main a[href*='open=']").first();
+    if (!(await link.count())) skip("the enquiry list shows no row link to open the record panel");
+    await tabTo(p, () => !!document.activeElement?.matches("main a[href*='open=']"), 200); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    const panel = p.locator("aside.os-sidepanel"); must(await panel.isVisible(), "record panel did not open"); const b = await panel.boundingBox();
+    must(b && b.y >= 0 && b.x + b.width <= 1366 && b.y + b.height <= 900, `panel outside the window ${JSON.stringify(b)}`);
+    const tb = await p.locator("header.os-topbar").boundingBox(); must(b.y >= tb.y + tb.height - 1, "the panel starts above the bottom edge of the top bar");
+    await p.keyboard.press("Tab"); must(await p.evaluate(() => !!document.activeElement?.closest("aside.os-sidepanel")), "Tab left the panel (focus is not kept inside it)");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await panel.isVisible().catch(() => false)), "Escape did not close the panel");
+    must(await p.evaluate(() => !!document.activeElement && document.activeElement !== document.body), "focus was lost when the panel closed");
+  }, p);
+  await test("JARVIS (local simulated fixture) and Chat open one at a time from the keyboard, stay inside the window, Escape restores focus, and neither floating button covers a Tracker control", async () => {
+    const j = p.getByTestId("jarvis-launcher"); if (!(await j.count())) skip("JARVIS is not enabled in this local fixture (start the app with the simulated provider and enable the pilot for mgr@)");
+    await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]");
+    const covered = await p.evaluate(() => { const fabs = [...document.querySelectorAll(".os-fab-chat,.os-fab-jarvis")].map((e) => e.getBoundingClientRect());
+      return [...document.querySelectorAll("[data-testid=tracker] a[href],[data-testid=tracker] button,[data-testid=tracker] input")].filter((e) => { if (e.closest("details:not([open]),[inert],[hidden],[aria-hidden=true]")) return false; const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && r.top >= 0 && r.bottom <= innerHeight && fabs.some((f) => r.left < f.right && r.right > f.left && r.top < f.bottom && r.bottom > f.top); }).map((e) => (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 30)); });
+    must(!covered.length, `a floating button covers Tracker controls: ${covered.join(", ")}`);
+    await tabTo(p, () => !!document.activeElement?.matches("[data-testid=jarvis-launcher]"), 250); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    const jp = p.getByTestId("jarvis-panel"); must(await jp.isVisible(), "the JARVIS panel did not open"); const b = await jp.boundingBox();
+    must(b.x >= 0 && b.y >= 0 && b.x + b.width <= 1366 && b.y + b.height <= 900, `the JARVIS panel is outside the window ${JSON.stringify(b)}`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await jp.isVisible().catch(() => false)), "Escape did not close JARVIS");
+    must(await same(p, j), "focus did not return to the JARVIS button");
+    const ch = p.locator(".os-fab-chat").first(); await ch.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    must(await p.locator(".os-chat-panel").isVisible(), "the Chat panel did not open next to JARVIS"); const cb = await p.locator(".os-chat-panel").boundingBox();
+    must(cb.y >= 0 && cb.x + cb.width <= 1366 && cb.y + cb.height <= 900, `the Chat panel is outside the window ${JSON.stringify(cb)}`);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await p.locator(".os-chat-panel").isVisible().catch(() => false)), "Escape did not close Chat"); must(await same(p, ch), "focus did not return to the Chat button");
+  }, p);
   await c.close();
 }
-// 2. reduced motion: no animation or transition longer than ~1ms on shell controls
-{
-  const c = await ctx({ reducedMotion: "reduce" }); const p = await c.newPage(); await login(p, "mgr@e2e.local");
-  await p.goto(`${BASE}/projects/${EXPO}/delivery`, { waitUntil: "networkidle" });
-  const r = await p.evaluate(() => { const sel = ".os-tk-row,.os-nav-link,.os-top-ctl,.os-tab,.os-sidebar,button"; const bad = []; document.querySelectorAll(sel).forEach((e) => { const s = getComputedStyle(e); const d = (v) => Math.max(...v.split(",").map((x) => parseFloat(x) * (x.includes("ms") ? 1 : 1000))); if (d(s.transitionDuration) > 10 || (s.animationName !== "none" && d(s.animationDuration) > 10)) bad.push(e.className.toString().slice(0, 40)); }); return bad.slice(0, 5); });
-  ok(r.length === 0, `reduced motion: no shell control animates (${r.join(" | ")})`); await c.close();
+// ---------------------------------------------------------------------------------------------------------------------------- phone and tablet: Details control, Chat panel placement
+for (const [w, h] of [[360, 800], [390, 844], [768, 1024], [1024, 768]]) {
+  const { c, p } = await open({ viewport: { width: w, height: h }, hasTouch: w < 800 }, "light");
+  await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]");
+  if (w < 640) {
+    await test(`${w}x${h}: the project Details control opens and closes from the keyboard and shows the full title, reference and actions`, async () => {
+      const tog = p.locator("[data-testid=project-details-toggle]"); await tog.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(250);
+      must((await tog.getAttribute("aria-expanded")) === "true", "not expanded"); must(await p.locator(".os-band-ref").isVisible(), "reference hidden"); must(await p.locator("[data-testid=project-team-link]").isVisible(), "Team hidden");
+      must(await p.locator(".os-band-fulltitle").isVisible(), "full title not shown"); await p.keyboard.press("Space"); await p.waitForTimeout(250);
+      must((await tog.getAttribute("aria-expanded")) === "false" && !(await p.locator(".os-band-ref").isVisible()), "did not close");
+    }, p);
+    await test(`${w}x${h}: all project tabs are reachable in the window and the first activation starts within 360px`, async () => {
+      const tabs = await p.evaluate(() => [...document.querySelectorAll(".os-band .os-tab")].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), Math.round(r.height)]; }));
+      must(tabs.length >= 5 && tabs.every(([l, r, hh]) => l >= 0 && r <= w && hh >= 40), `tabs not all inside the window at 40px+: ${JSON.stringify(tabs)}`);
+      const top = await p.evaluate(() => Math.round(document.querySelector(".os-tk-row").getBoundingClientRect().top)); must(top <= 360, `first activation at ${top}px`);
+    }, p);
+  }
+  await test(`${w}x${h}: the Chat panel is fully inside the window, with title, close and (after opening a group) the message box`, async () => {
+    await p.goto(`${BASE}/`, { waitUntil: "networkidle" }); await p.waitForTimeout(800); await p.locator("[data-testid=chat-launcher]").click(); await p.waitForTimeout(600);
+    const g = await p.evaluate(() => { const e = document.querySelector("[data-testid=chat-panel]"); if (!e) return null; const r = (x) => { const b = x?.getBoundingClientRect(); return b && [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; }; return { panel: r(e), title: r(e.querySelector("h2")), close: r(e.querySelector("[aria-label='Close chat']")), vw: innerWidth, vh: innerHeight }; });
+    must(g, "panel not open"); const inside = (b) => b && b[0] >= 0 && b[1] >= 0 && b[2] <= g.vw && b[3] <= g.vh;
+    must(inside(g.panel), `panel outside the window ${JSON.stringify(g)}`); must(inside(g.title) && inside(g.close), `title or close outside the window ${JSON.stringify(g)}`);
+    const grp = p.locator("[data-testid=chat-panel] [data-testid^=chat-group-]:not([data-testid=chat-group-search]):not([data-testid=chat-group-unread])").first();
+    if (await grp.count()) { await grp.click(); await p.waitForTimeout(700); const inp = p.locator("[data-testid=chat-panel] textarea, [data-testid=chat-panel] input[type=text]").first(); if (await inp.count()) { const b = await inp.boundingBox(); must(b && b.y >= 0 && b.y + b.height <= g.vh && b.x >= 0 && b.x + b.width <= g.vw, `message box outside the window ${JSON.stringify(b)}`); } }
+    await p.keyboard.press("Escape"); await p.waitForTimeout(300);
+    must(await p.evaluate(() => document.activeElement?.getAttribute("data-testid") === "chat-launcher"), "focus did not return to the Chat button");
+  }, p);
+  if (w < 1024) {
+    await test(`${w}x${h}: floating controls sit above the bottom bar, are at least 44px, and do not overlap`, async () => {
+      await p.goto(`${BASE}/`, { waitUntil: "networkidle" }); await p.waitForTimeout(500);
+      const g = await p.evaluate(() => { const rect = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width); return { nav: rect(".os-bottomnav")[0], fabs: rect(".os-fab-chat,.os-fab-jarvis") }; });
+      must(g.nav, "no bottom bar"); must(g.fabs.length >= 1, "no floating control (an empty list is not a pass)");
+      must(g.fabs.every((f) => f.bottom <= g.nav.top + 1 && f.width >= 44 && f.height >= 44), `floating controls too low or too small ${JSON.stringify(g.fabs.map((f) => [Math.round(f.bottom), Math.round(f.width)]))}`);
+    }, p);
+  }
+  await c.close();
 }
-// 3. phone: bottom nav and floating controls do not collide
+// ---------------------------------------------------------------------------------------------------------------------------- reduced motion: switching the theme and opening a drawer
 {
-  const c = await ctx({ viewport: { width: 390, height: 844 } }, "light"); const p = await c.newPage(); await login(p, "mgr@e2e.local");
-  await p.goto(`${BASE}/`, { waitUntil: "networkidle" });
-  const g = await p.evaluate(() => { const rect = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width); return { nav: rect("nav.os-bottomnav, .os-bottomnav"), fabs: rect(".os-fab-chat,.os-fab-jarvis") }; });
-  const n = g.nav[0]; ok(!!n && g.fabs.every((f) => f.bottom <= n.top + 1), `phone: floating controls sit above the bottom bar (${g.fabs.map((f) => Math.round(f.bottom))} <= ${n && Math.round(n.top)})`);
-  ok(g.fabs.every((f) => f.width >= 44 && f.height >= 44), "phone: floating controls are at least 44px"); await c.close();
+  const { c, p } = await open({ reducedMotion: "reduce", viewport: { width: 390, height: 844 } }, "light");
+  await gotoReady(p, `/projects/${EXPO}/delivery`, "[data-testid=tracker]");
+  await test("reduced motion: switching the theme adds no transition class and animates nothing", async () => {
+    const seen = await p.evaluate(async () => { const btn = document.querySelector("button[aria-label^='Switch to']"); let cls = false, dur = 0; const sample = () => { cls ||= document.documentElement.classList.contains("os-theme-switching"); for (const e of [document.body, document.querySelector(".os-topbar"), document.querySelector(".os-band")]) { if (!e) continue; const d = Math.max(...getComputedStyle(e).transitionDuration.split(",").map((x) => parseFloat(x) * (x.includes("ms") ? 1 : 1000))); dur = Math.max(dur, d); } }; btn.click(); for (let i = 0; i < 8; i++) { sample(); await new Promise((r) => setTimeout(r, 40)); } return { cls, dur }; });
+    must(!seen.cls, "the theme-switching class was added under reduced motion"); must(seen.dur <= 10, `a ${seen.dur}ms transition was active while switching`);
+  }, p);
+  await test("reduced motion: opening the menu drawer does not animate", async () => {
+    await p.locator("button[aria-label*='menu' i]").first().click(); await p.waitForTimeout(80);
+    const d = await p.evaluate(() => { const e = document.querySelector("[role=dialog][aria-label]"); if (!e) return null; const s = getComputedStyle(e); return Math.max(...s.transitionDuration.split(",").map((x) => parseFloat(x) * (x.includes("ms") ? 1 : 1000))) + Math.max(...s.animationDuration.split(",").map((x) => parseFloat(x) * (x.includes("ms") ? 1 : 1000))); });
+    must(d !== null, "drawer not found"); must(d <= 10, `drawer animates for ${d}ms under reduced motion`); await p.keyboard.press("Escape");
+  }, p);
+  await test("reduced motion: opening a Tracker row does not animate", async () => {
+    await p.locator("[data-testid^=tracker-toggle-]").first().click(); await p.waitForTimeout(60);
+    const d = await p.evaluate(() => { const e = document.querySelector(".os-tk-row[data-open=true] > [role=row]:last-child > [role=cell]"); if (!e) return null; const s = getComputedStyle(e); return Math.max(...s.animationDuration.split(",").map((x) => parseFloat(x) * (x.includes("ms") ? 1 : 1000))); });
+    must(d !== null, "opened row not found"); must(d <= 10, `row animates for ${d}ms`);
+  }, p);
+  await c.close();
 }
-await browser.close(); console.log(`\n${pass} passed, ${fail} failed`);
+await browser.close();
+const n = (s) => results.filter((r) => r.status === s).length;
+console.log(`\n${n("PASS")} passed, ${n("FAIL")} failed, ${n("SKIP")} skipped`);
+if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, passed: n("PASS"), failed: n("FAIL"), skipped: n("SKIP"), results }, null, 1));
+process.exit(n("FAIL") ? 1 : 0);

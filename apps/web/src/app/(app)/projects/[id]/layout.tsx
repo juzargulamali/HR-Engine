@@ -87,7 +87,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
       <ProjectHeader
         tabs={view.level === "summary" ? null : <ProjectTabs tabs={projectTabs(base, discussion, budgetAccess.can_open)} base={base} />}
         back={<>
-          <BackLink section="projects" fallback="/projects" className="min-h-8 text-[13px]">All projects</BackLink>
+          <BackLink section="projects" fallback="/projects" className="min-h-8 text-[13px] max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center" iconOnlyOnPhone>All projects</BackLink>
           {/* Shown only on a record opened from a calendar entry: returns to that calendar with its date, view and filters. */}
           <BackToCalendar projectId={id} />
         </>}

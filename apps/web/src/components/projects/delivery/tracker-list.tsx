@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, FileText, ImageIcon, Package, Search } from "lucide-react";
+import { ChevronRight, FileText, ImageIcon, ListChecks, Package, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { OsAvatar } from "@/components/os/pills";
@@ -172,7 +172,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         </div>
         {filtered ? <Button type="button" variant="ghost" size="sm" onClick={clear} data-testid="tracker-clear">Clear filters</Button> : null}
         <p className={cn("text-[13px] text-muted-foreground", !filtered && "sr-only")} role="status" data-testid="tracker-count">{filtered ? `Showing ${visible.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "activation" : "activations"}`}</p>
-        <span className="max-sm:order-3">{help}</span>
+        <span className="max-sm:order-2">{help}</span>
         {actions ? <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 max-sm:order-4 max-sm:basis-full sm:ml-auto" data-testid="tracker-actions">{actions}</div> : null}
         {menus ? <div className="flex items-center max-sm:order-2" data-testid="tracker-menus">{menus}</div> : null}
       </div>
@@ -185,12 +185,12 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         </div>
       ) : (
         <div role="table" aria-label="Activations" className="os-tk-table" style={{ "--cols": cols, "--cols-fit": colsFit, "--next": nextCol } as React.CSSProperties}>
-          <div role="rowgroup" className="os-tk-head hidden md:block">
-            <div role="row" className="grid gap-x-3 px-3 py-2 text-[12px] font-semibold text-muted-foreground md:[grid-template-columns:var(--cols-fit)] min-[80rem]:[grid-template-columns:var(--cols)]">
-              <span role="columnheader" className="md:[grid-column:1]">Activation</span>
-              <span role="columnheader" className="md:[grid-column:2]">Owner · ready by</span>
-              {columns.map((g, n) => <span key={g} role="columnheader" style={{ "--c": n + 3 } as React.CSSProperties} className="md:[grid-column:var(--c)]">{TRACKER_GROUP_LABELS[g]}</span>)}
-              <span role="columnheader" className="md:[grid-column:var(--next)]">Next action</span>
+          <div role="rowgroup" className="os-tk-head hidden min-[80rem]:block">
+            <div role="row" className="grid gap-x-3 px-3 py-2 text-[12px] font-semibold text-muted-foreground min-[80rem]:[grid-template-columns:var(--cols)]">
+              <span role="columnheader" className="min-[80rem]:[grid-column:1]">Activation</span>
+              <span role="columnheader" className="min-[80rem]:[grid-column:2]">Owner · ready by</span>
+              {columns.map((g, n) => <span key={g} role="columnheader" style={{ "--c": n + 3 } as React.CSSProperties} className="min-[80rem]:[grid-column:var(--c)]">{TRACKER_GROUP_LABELS[g]}</span>)}
+              <span role="columnheader" className="min-[80rem]:[grid-column:var(--next)]">Next action</span>
             </div>
           </div>
           {zones.map((z) => (
@@ -206,26 +206,27 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                 ) : <span className={cn("break-words text-[13px]", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
                 return (
                   <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="os-tk-row scroll-mt-24 border-b border-border/70 last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
-                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:var(--cols-fit)] min-[80rem]:[grid-template-columns:var(--cols)]">
+                    <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:minmax(0,1fr)_minmax(11rem,15rem)] min-[80rem]:[grid-template-columns:var(--cols)]">
                       <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:1]">
                         <button type="button" id={`dp-btn-${row.key}`} aria-expanded={isOpen} aria-controls={`dp-panel-${row.key}`} onClick={() => toggle(row.key)} data-testid={`tracker-toggle-${row.key}`}
                           className="flex w-full items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <ChevronRight className={cn("mt-0.5 h-4 w-4 flex-none text-muted-foreground transition-transform", isOpen && "rotate-90")} aria-hidden />
                           <span className="min-w-0">
-                            <span className="os-tk-title block break-words text-sm font-semibold md:line-clamp-1" title={row.title}><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>
+                            <span className="os-tk-title break-words text-sm font-semibold line-clamp-2 min-[80rem]:line-clamp-1" title={row.title}><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>
                             <span className="block text-[13px] text-muted-foreground line-clamp-1" title={row.progress} data-testid={`tracker-progress-${row.key}`}>{row.progress}</span>
                           </span>
                         </button>
                       </div>
-                      {!isOpen && (row.cells.hardware || row.cells.content) ? (
+                      {!isOpen && (row.cells.hardware || row.cells.content || row.cells.other) ? (
                         // A phone shows the two statuses people look for (the same calculated cells as the wide table) as one short line; the opened row shows every section in full.
-                        <div role="cell" className="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 pl-[1.375rem] md:hidden max-md:col-span-2" data-testid={`tracker-mobile-status-${row.key}`}>
+                        <div role="cell" className="col-span-2 flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 pl-[1.375rem] min-[80rem]:hidden" data-testid={`tracker-mobile-status-${row.key}`}>
                           {row.cells.hardware ? <MiniStatus icon={Package} label="Hardware" cell={row.cells.hardware} /> : null}
                           {row.cells.content ? <MiniStatus icon={FileText} label="Content" cell={row.cells.content} /> : null}
+                          {row.cells.other ? <span className="max-md:hidden"><MiniStatus icon={ListChecks} label="Other work" cell={row.cells.other} /></span> : null}
                         </div>
                       ) : null}
-                      <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:var(--next)] md:pr-11">
-                        {next.kind === "add_requirements" ? <><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</> : <div className="line-clamp-2"><span className="text-[12px] font-semibold text-muted-foreground md:hidden">Next: </span>{nextBody}</div>}
+                      <div role="cell" className="col-span-2 min-w-0 min-[80rem]:col-span-1 min-[80rem]:row-start-1 min-[80rem]:[grid-column:var(--next)] min-[80rem]:pr-11">
+                        {next.kind === "add_requirements" ? <><span className="text-[12px] font-semibold text-muted-foreground min-[80rem]:hidden">Next: </span>{nextBody}</> : <div className="line-clamp-2 md:line-clamp-3 min-[80rem]:line-clamp-2"><span className="text-[12px] font-semibold text-muted-foreground min-[80rem]:hidden">Next: </span>{nextBody}</div>}
                       </div>
                       <div role="cell" className="min-w-0 text-[13px] md:row-start-1 md:[grid-column:2]">
                         <span className="flex items-center gap-2 max-md:inline-flex">
@@ -240,7 +241,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                     <div role="row" hidden={!isOpen} id={`dp-panel-${row.key}`}>
                       <div role="cell" aria-labelledby={`dp-btn-${row.key}`} className="space-y-3 border-t border-border/70 py-3 pl-3 pr-3 max-md:pr-14 md:pl-9 md:pr-14">
                         <p className="os-tk-fulltitle text-sm font-semibold md:max-w-[70%]"><span className="font-mono text-[12px] font-normal text-muted-foreground">{row.key}</span> {row.title}</p>
-                        <dl className="grid gap-2 md:hidden" data-testid={`tracker-summary-${row.key}`}>
+                        <dl className="grid gap-2 min-[80rem]:hidden" data-testid={`tracker-summary-${row.key}`}>
                           {(["hardware", "content", "other"] as TrackerGroup[]).map((g) => row.cells[g] ? (
                             <div key={g}><dt className="text-[12px] font-semibold text-muted-foreground">{TRACKER_GROUP_LABELS[g]}</dt><dd><Status tone={row.cells[g]!.tone} text={row.cells[g]!.detail} fraction={row.cells[g]!.fraction} /></dd></div>
                           ) : null)}
@@ -272,7 +273,7 @@ function MiniStatus({ icon: Icon, label, cell }: { icon: typeof Package; label: 
 function GroupCell({ group, row, col }: { group: TrackerGroup; row: TrackerRow; col: number }) {
   const c = row.cells[group];
   return (
-    <div role="cell" style={{ "--c": col } as React.CSSProperties} className="hidden min-w-0 md:row-start-1 md:block md:[grid-column:var(--c)]" data-testid={`tracker-${group}-${row.key}`}>
+    <div role="cell" style={{ "--c": col } as React.CSSProperties} className="hidden min-w-0 min-[80rem]:row-start-1 min-[80rem]:block min-[80rem]:[grid-column:var(--c)]" data-testid={`tracker-${group}-${row.key}`}>
       {c ? <Status tone={c.tone} text={c.text} detail={c.detail} fraction={c.fraction} testId={`tracker-status-${group}-${row.key}`} /> : <span className="text-[13px] text-muted-foreground">None</span>}
     </div>
   );

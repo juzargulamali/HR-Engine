@@ -88,3 +88,56 @@ describe("Protected pages", () => {
     expect(code("components/nav/app-shell.tsx")).toContain("os-signature");
   });
 });
+
+describe("Project header (band) regression guards", () => {
+  const header = code("components/projects/project-header.tsx");
+  it("the band follows the theme: it is not a hard-dark token island, so nothing inside it keeps a dark token on a light page", () => {
+    expect(header).not.toContain("os-chrome");
+    expect(sig).not.toMatch(/\.os-band\.os-chrome/);
+    expect(sig).not.toMatch(/\.os-band[^{]*\{[^}]*--foreground:\s*inherit/);
+  });
+  it("band colours come from per-theme variables for both themes, and the artwork is a local file", () => {
+    expect(sig).toMatch(/html:not\(\[data-theme="light"\]\) \.os-signature \{[^}]*--os-band-base/s);
+    expect(sig).toMatch(/html\[data-theme="light"\] \.os-signature \{[^}]*--os-band-base/s);
+    expect(sig).toContain("/brand/os-band-dark.svg");
+    expect(sig).toContain("/brand/os-band-light.svg");
+    expect(sig).not.toMatch(/url\(["']?https?:/);
+    expect(sig).not.toMatch(/url\(["']?data:/);
+  });
+  it("the artwork is on its own faded layer, so text never sits on a line of the drawing, and the action links are not muted text on art", () => {
+    expect(sig).toMatch(/\.os-band::before \{[^}]*mask-image: linear-gradient/s);
+    expect(sig).toMatch(/\.os-band \.os-band-actions a, \.os-band \.os-band-actions button \{ color: hsl\(var\(--foreground\)/);
+  });
+  it("phone: the details control exists and is hidden from sm up", () => {
+    expect(header).toContain('data-testid="project-details-toggle"');
+    expect(header).toContain("aria-expanded");
+    expect(sig).toMatch(/\.os-band-toggle \{ display: none; \}/);
+  });
+  it("the project tabs carry the active mark once (the bar), not also a border colour", () => {
+    const tabs = code("components/projects/project-tabs.tsx");
+    expect(tabs).not.toMatch(/aria-current[^\n]*border-primary/);
+    expect(sig).toMatch(/\.os-tab::after/);
+  });
+});
+
+describe("Chat panel placement regression guards", () => {
+  it("the bottom and right offsets that clear the floating button apply only from lg up; below it the panel is a sheet that fits the window and the safe area", () => {
+    const panel = sig.match(/\.os-chat-panel \{[^}]*\}/)?.[0] ?? "";
+    expect(panel).toContain("env(safe-area-inset-top");
+    expect(panel).not.toMatch(/(^|[\s;{])(bottom|right)\s*:/);
+    expect(sig).toMatch(/@media \(min-width: 64rem\) \{[^@]*\.os-chat-panel \{[^}]*bottom: calc\(var\(--os-fab-bottom\)/s);
+  });
+});
+
+describe("Motion preferences during a theme change", () => {
+  it("the theme-switch transition rule only exists for people who have not asked for reduced motion, and the toggle checks it too", () => {
+    expect(sig).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{[^@]*html\.os-theme-switching/s);
+    expect(code("components/theme/theme-toggle.tsx")).toContain("prefers-reduced-motion: reduce");
+  });
+});
+
+describe("Tracker chips", () => {
+  it("the count chips do not set display in the unlayered file (it would beat the phone hiding utilities)", () => {
+    for (const m of sig.matchAll(/\.os-tk-pill[^{]*\{([^}]*)\}/g)) expect(m[1]).not.toMatch(/\bdisplay\s*:/);
+  });
+});
