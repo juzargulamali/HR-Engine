@@ -99,7 +99,7 @@ function SaveBox(p: { actionId: string; companyId: string; confirmation: Confirm
       <div className="space-y-2 rounded-lg border border-success/40 bg-success/10 p-3" data-testid="jarvis-result">
         <p className="font-medium text-success">{phase.summary}</p>
         {phase.replayed ? <p className="text-muted-foreground">This had already been saved; nothing was saved twice.</p> : null}
-        {phase.href ? <Link href={phase.href} className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link> : null}
+        {phase.href ? <Link href={phase.href} className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link> : null}
       </div>
     );
   }
@@ -501,8 +501,8 @@ function SalesSummaryView({ card, ...p }: { card: SalesSummaryCard } & ReadCardP
           {/* What the AI action sends is said BEFORE the button that sends it. */}
           {canExplain ? <p className="text-xs leading-snug text-muted-foreground break-words" data-testid="summary-ai-notice">Sends the company, reporting period, counts and breakdown labels, which may include recorded lost reasons, to Anthropic for suggestions. Enginious OS writes the factual summary.</p> : null}
           <div className="flex flex-wrap gap-2">
-            {!d.compare ? <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1" disabled={busy || p.companyStale} onClick={() => void run({ ...d, compare: true })}>Compare periods</Button> : null}
-            {canExplain ? <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1" disabled={busy || p.companyStale} onClick={() => void run({ ...d, narrative: true })}>Explain &amp; suggest</Button> : null}
+            {!d.compare ? <Button type="button" size="sm" variant="outline" className="h-auto min-h-10 whitespace-normal py-1" disabled={busy || p.companyStale} onClick={() => void run({ ...d, compare: true })}>Compare periods</Button> : null}
+            {canExplain ? <Button type="button" size="sm" variant="outline" className="h-auto min-h-10 whitespace-normal py-1" disabled={busy || p.companyStale} onClick={() => void run({ ...d, narrative: true })}>Explain &amp; suggest</Button> : null}
           </div>
         </div>
       ) : null}
@@ -558,7 +558,7 @@ function ReplyDraftView({ card, companyStale }: { card: ReplyDraftCard; companyS
       ) : <p className="rounded-md border border-border bg-secondary/40 p-2 text-xs" data-testid="reply-nothing-to-confirm">No unconfirmed price, date or availability was found in the draft. Read it before you send it: prices and availability are never confirmed by JARVIS.</p>}
       <div className="space-y-1">
         <label htmlFor={`${card.enquiry.id}-subject`} className="text-xs font-medium text-muted-foreground">Subject</label>
-        <input id={`${card.enquiry.id}-subject`} value={subject} maxLength={150} onChange={(e) => setSubject(e.target.value)} className="h-9 w-full rounded-md border border-border bg-field px-3 text-sm" />
+        <input id={`${card.enquiry.id}-subject`} value={subject} maxLength={150} onChange={(e) => setSubject(e.target.value)} className="h-10 w-full rounded-md border border-border bg-field px-3 text-sm" />
         <label htmlFor={`${card.enquiry.id}-body`} className="text-xs font-medium text-muted-foreground">Draft</label>
         <Textarea id={`${card.enquiry.id}-body`} ref={area} rows={10} value={body} maxLength={4000} onChange={(e) => setBody(e.target.value)} data-testid="reply-body" />
       </div>

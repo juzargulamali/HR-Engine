@@ -79,7 +79,7 @@ export function DetailTabs({ tabs, initial, syncAddress = false }: { tabs: Detai
   };
   return (
     <div>
-      <div ref={list} role="tablist" aria-label="Opportunity sections" className="-mx-1 flex gap-1 overflow-x-auto border-b border-border pb-px">
+      <div ref={list} role="tablist" aria-label="Opportunity sections" className="flex flex-wrap gap-x-1 border-b border-border pb-px" data-testid="detail-tablist">
         {tabs.map((t, i) => (
           <button
             key={t.id}
@@ -93,7 +93,7 @@ export function DetailTabs({ tabs, initial, syncAddress = false }: { tabs: Detai
             onClick={() => setActive(t.id)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              "whitespace-nowrap rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-10 whitespace-nowrap rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >

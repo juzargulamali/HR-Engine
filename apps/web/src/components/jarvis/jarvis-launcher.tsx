@@ -271,7 +271,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
                 <Badge variant="brand" className="mt-1" data-testid="jarvis-capability">Sales &amp; CRM</Badge>
                 {api.memory ? <button type="button" className="ml-2 text-xs text-muted-foreground underline underline-offset-2" onClick={() => void memory({ op: "list" })} disabled={busy} data-testid="jarvis-memory-open">What JARVIS remembers</button> : null}
               </div>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close JARVIS" className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close JARVIS" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <X className="h-4 w-4" aria-hidden />
               </button>
             </header>
@@ -280,7 +280,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Company</span>
                 {companies.length > 1 ? (
-                  <Select aria-label="Company for JARVIS" value={companyId} onChange={(e) => changeCompany(e.target.value)} className="h-8 w-auto max-w-[16rem] py-0 text-xs" disabled={busy}>
+                  <Select aria-label="Company for JARVIS" value={companyId} onChange={(e) => changeCompany(e.target.value)} className="h-10 w-auto max-w-[16rem] py-0 text-xs" disabled={busy}>
                     {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select>
                 ) : <span className="rounded-md border border-border bg-field px-2 py-1 font-medium" data-testid="jarvis-company">{nameOf(companyId)}</span>}
@@ -431,7 +431,7 @@ function MemoryView({ text, preferences, busy, onSet, onDelete }: { text: string
       {preferences.map((p) => (
         <div key={p.key} className="flex flex-wrap items-center gap-2" data-testid={`memory-${p.key}`}>
           <span className="min-w-[9rem] text-xs font-medium">{p.label}</span>
-          <Select aria-label={p.label} value={p.value} onChange={(e) => onSet(p.key, e.target.value)} disabled={busy} className="h-8 w-auto py-0 text-xs">
+          <Select aria-label={p.label} value={p.value} onChange={(e) => onSet(p.key, e.target.value)} disabled={busy} className="h-10 w-auto py-0 text-xs">
             {p.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(p.key)} aria-label={`Delete ${p.label}`}>Delete</Button>
@@ -441,7 +441,7 @@ function MemoryView({ text, preferences, busy, onSet, onDelete }: { text: string
         <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="memory-add">
           <span className="text-muted-foreground">Add:</span>
           {unset.map((k) => (
-            <Select key={k} aria-label={`Add ${PREFERENCES[k].label}`} value="" onChange={(e) => { if (e.target.value) onSet(k, e.target.value); }} disabled={busy} className="h-8 w-auto py-0 text-xs">
+            <Select key={k} aria-label={`Add ${PREFERENCES[k].label}`} value="" onChange={(e) => { if (e.target.value) onSet(k, e.target.value); }} disabled={busy} className="h-10 w-auto py-0 text-xs">
               <option value="">{PREFERENCES[k].label}…</option>
               {Object.entries(PREFERENCES[k].options).map(([v, o]) => <option key={v} value={v}>{o.label}</option>)}
             </Select>

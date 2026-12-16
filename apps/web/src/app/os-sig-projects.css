@@ -1,1 +1,75 @@
 /* Signature module rules: projects. Every rule is scoped under .os-signature. */
+
+/* ------------------------------------------------------------------ project workspace header (stage S5, V3.1.1 section 9)
+   Layers, back to front: the theme's base and glow, the S1 drawing (os-band-*.svg, in os-signature.css), then .os-band-art: a faint plan grid and rings whose centre moves a little
+   with the project reference (bandSeed in project-header.tsx). Everything is CSS or a local SVG: no project image, no request, no storage. On a phone the band stays one row. */
+.os-signature .os-band-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.os-signature .os-band-art::before, .os-signature .os-band-art::after { content: ""; position: absolute; inset: -4%; transition: transform 900ms var(--os-ease), opacity 400ms var(--os-ease); }
+html:not([data-theme="light"]) .os-signature { --os-band-grid: hsl(184 70% 62% / 0.075); --os-band-ring: hsl(184 75% 62% / 0.15); --os-band-edge: hsl(184 80% 80% / 0.16); }
+html[data-theme="light"] .os-signature { --os-band-grid: hsl(191 58% 27% / 0.07); --os-band-ring: hsl(191 58% 27% / 0.13); --os-band-edge: hsl(0 0% 100% / 0.9); }
+/* Plan grid: two sets of hairlines, shown only around the seeded centre. */
+.os-signature .os-band-art::before {
+  background: repeating-linear-gradient(0deg, var(--os-band-grid) 0 1px, transparent 1px 2.25rem), repeating-linear-gradient(90deg, var(--os-band-grid) 0 1px, transparent 1px 2.25rem);
+  -webkit-mask-image: radial-gradient(52% 150% at var(--os-band-ax, 80%) var(--os-band-ay, 10%), #000 0, transparent 74%);
+  mask-image: radial-gradient(52% 150% at var(--os-band-ax, 80%) var(--os-band-ay, 10%), #000 0, transparent 74%);
+}
+/* Rings: concentric, like an exhibition floor plan's reach circles. */
+.os-signature .os-band-art::after {
+  background: repeating-radial-gradient(circle at var(--os-band-ax, 80%) var(--os-band-ay, 10%), transparent 0 var(--os-band-step, 2.6rem), var(--os-band-ring) var(--os-band-step, 2.6rem) calc(var(--os-band-step, 2.6rem) + 1px));
+  -webkit-mask-image: radial-gradient(46% 140% at var(--os-band-ax, 80%) var(--os-band-ay, 10%), #000 0, transparent 70%);
+  mask-image: radial-gradient(46% 140% at var(--os-band-ax, 80%) var(--os-band-ay, 10%), #000 0, transparent 70%);
+}
+.os-signature .os-band { box-shadow: var(--os-sh-1), inset 0 1px 0 var(--os-band-edge); }
+.os-signature .os-band-tabs { box-shadow: inset 0 1px 0 var(--os-band-edge); }
+@media (prefers-reduced-motion: no-preference) {
+  .os-signature .os-band:hover .os-band-art::before { transform: translate3d(-0.6%, 0.8%, 0); }
+  .os-signature .os-band:hover .os-band-art::after { transform: translate3d(0.8%, -0.6%, 0) scale(1.015); }
+}
+
+/* Project mark: a brand tile with the title's initials (desktop and tablet; hidden on a phone so the band does not grow). */
+.os-signature .os-band-mark {
+  display: none; flex: none; align-items: center; justify-content: center; width: 3rem; height: 3rem; margin-top: 0.125rem; border-radius: var(--os-r-ctl);
+  background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-family: var(--font-heading, inherit); font-size: 1.0625rem; font-weight: 700; letter-spacing: 0.02em; line-height: 1;
+  box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.28), 0 0.5rem 1rem -0.4rem hsl(var(--primary) / 0.6); user-select: none;
+}
+@media (min-width: 40rem) {
+  .os-signature .os-band-titlewrap { display: flex; align-items: flex-start; gap: 0.875rem; }
+  .os-signature .os-band-mark { display: inline-flex; }
+}
+
+/* Tabs: a soft glow under the active mark and a calm hover and press. */
+.os-signature .os-band .os-tab { border-radius: var(--os-r-ctl) var(--os-r-ctl) 0 0; transition: color var(--os-dur-fast) var(--os-ease), background-color var(--os-dur-fast) var(--os-ease); }
+.os-signature .os-band .os-tab[aria-current="page"]::after { box-shadow: 0 0 0.75rem hsl(var(--primary) / 0.55); height: 3px; }
+.os-signature .os-band .os-tab:not([aria-current="page"]):hover { background: hsl(var(--foreground) / 0.05); }
+.os-signature .os-band .os-tab:active { background: hsl(var(--foreground) / 0.09); }
+.os-signature .os-band .os-tab:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+
+/* Actions in the band: press feedback. */
+.os-signature .os-band .os-band-actions :is(a, button) { transition: background-color var(--os-dur-fast) var(--os-ease), color var(--os-dur-fast) var(--os-ease), transform var(--os-dur-fast) var(--os-ease); }
+.os-signature .os-band .os-band-actions :is(a, button):active { background: hsl(var(--foreground) / 0.14); }
+.os-signature .os-band-toggle:active { background: hsl(var(--foreground) / 0.12); }
+.os-signature .os-band-toggle:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .os-signature .os-band .os-band-actions :is(a, button):active, .os-signature .os-band-toggle:active { transform: translateY(1px); }
+}
+
+/* Phone: the text wrapper must not create a box (the title, meta and toggle are grid items of the band), and the opened details ease in. */
+@media (max-width: 39.99rem) {
+  .os-signature .os-band-text { display: contents; }
+  .os-signature .os-band-art::before { opacity: 0.6; }
+}
+@media (max-width: 39.99rem) and (prefers-reduced-motion: no-preference) {
+  .os-signature .os-band[data-details="true"] :is(.os-band-ref, .os-band-meta, .os-band-actions) { animation: os-band-reveal var(--os-dur) var(--os-ease); }
+}
+@keyframes os-band-reveal { from { opacity: 0; transform: translateY(-0.25rem); } to { opacity: 1; transform: none; } }
+
+/* ------------------------------------------------------------------ layered surfaces on the project pages */
+.os-signature .os-tk-alert, .os-signature .os-tk-table { box-shadow: var(--os-sh-2); }
+.os-signature .os-tk-alert:hover { border-color: hsl(var(--primary) / 0.4); }
+.os-signature .os-tk-row:not([data-open="true"]):hover { box-shadow: inset 2px 0 0 hsl(var(--primary) / 0.55); }
+.os-signature .os-tk-row { transition: background-color var(--os-dur-fast) var(--os-ease), box-shadow var(--os-dur-fast) var(--os-ease); }
+
+/* Project transitions never move the layout and are off when the person asks for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .os-signature .os-band-art::before, .os-signature .os-band-art::after { transition: none; transform: none; }
+}
