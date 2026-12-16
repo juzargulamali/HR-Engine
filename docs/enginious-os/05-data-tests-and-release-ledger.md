@@ -44,6 +44,8 @@ RLS: access needs a `crm_company_grants` row for the company; founders see every
 
 **Phase 1B S2 to S7 (Signature rollout, stacked draft PRs, not merged):** no migration and no SQL; presentation and local UI state only. Per-stage deltas, measured results and named gaps: `modules/signature-design.md` section 10. The migration ledger is unchanged.
 
+**Phase 1B S7 correction round 1 (same draft PR #121, not merged):** no migration and no SQL. Launcher scope, side-panel focus containment, My Day document order, launcher clearances, save-confirmation message, Finance filter wrap and text-wrapping fixes, plus harness corrections; results with the tested tree on each (local stack, fictional data, production build; hosted database, signed-in Preview, real phone and Production `Unverified`): `modules/signature-design.md` section 11 and the evidence package.
+
 ### A.3 Projects & Tasks (`20261120000000` to `…0600`, plus `20261216000200/820/900`)
 
 Tables: `proj_projects` (`company_id`), `proj_project_details`, `proj_project_members`, `proj_teams`, `proj_tasks`, `proj_task_events` (append-only history), `proj_task_comments`, `proj_task_dependencies`, `proj_task_collaborators`, `proj_milestones`, `proj_deliverables`, `proj_handovers` (frozen update guard), `proj_sales_links`, `proj_scope_changes`, `proj_scope_change_commercial`, `proj_site_bookings`, `proj_plan_items`, `proj_issued_plans`, `proj_messages`, `proj_message_tombstones`, `proj_message_mentions`, `proj_feedback`, `proj_files`, `proj_upload_intents`, `proj_completions`, `proj_change_log`, `proj_external_dependencies`, `proj_read_state`.
