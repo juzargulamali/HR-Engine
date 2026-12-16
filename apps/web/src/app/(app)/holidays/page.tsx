@@ -105,8 +105,8 @@ export default async function HolidaysPage() {
             <TableBody>
               {(holidays ?? []).map((h) => (
                 <TableRow key={h.id}>
-                  <TableCell>{h.holiday_date}</TableCell>
-                  <TableCell>{h.name}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{h.holiday_date}</TableCell>
+                  <TableCell className="min-w-0 break-words">{h.name}</TableCell>
                   <TableCell>{countryName.get(h.country_code) ?? h.country_code}</TableCell>
                   <TableCell>{canManageHolidays(session.grants, h.country_code) ? <DeleteHolidayButton holidayId={h.id} /> : null}</TableCell>
                 </TableRow>

@@ -166,7 +166,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
             <TableBody>
               {(employees ?? []).map((e) => (
                 <ClickableRow key={e.id} href={`/employees/${e.id}`}>
-                  <TableCell className="font-medium">
+                  <TableCell className="min-w-0 break-words font-medium">
                     <Link href={`/employees/${e.id}`} className="hover:underline">
                       {e.first_name} {e.last_name}
                     </Link>
@@ -177,8 +177,8 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                       </Badge>
                     ) : null}
                   </TableCell>
-                  <TableCell>{e.job_title ?? "—"}</TableCell>
-                  <TableCell>{companyName.get(e.company_id) ?? "—"}</TableCell>
+                  <TableCell className="min-w-0 break-words">{e.job_title ?? "—"}</TableCell>
+                  <TableCell className="min-w-0 break-words">{companyName.get(e.company_id) ?? "—"}</TableCell>
                   <TableCell>
                     <EmploymentStatusBadge status={e.employment_status} />
                   </TableCell>
@@ -189,7 +189,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                           key={x.key}
                           href={x.href}
                           className={cn(
-                            "rounded-full border px-2.5 py-1 text-xs font-medium hover:underline",
+                            "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium hover:underline in-[.os-signature]:pointer-coarse:min-h-10",
                             x.tone === "attention" ? "border-warning/50 bg-warning/10 text-warning" : "border-border bg-secondary/60 text-muted-foreground",
                           )}
                         >

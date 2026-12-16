@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-16 | Phase 1B S6: Inventory, People, Administration, Finance and Budget (branch `claude/s6-inventory-people-finance` from S5; **draft pull request targeting the S5 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
+
+Numbers aligned and tabular, long names wrap, 40px touch targets across Inventory, People/HR, Audit, Companies and Budget. Class-level review only; named gaps in `modules/signature-design.md` section 10.
+
 ### 2026-12-16 | Phase 1B S5: Projects, Sales and CRM, Operations, Chat and JARVIS (branch `claude/s5-projects-sales-chat` from S4; **draft pull request targeting the S4 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
 
 Immersive project header (section 9), Projects directory search hint fix, enquiry tab strip fix at 390px, JARVIS panel no longer covers the top-bar clock and theme button, Chat and JARVIS safe areas and touch targets. Activation thumbnails not delivered (no authorised media in the view). Detail and gaps: `modules/signature-design.md` section 10.

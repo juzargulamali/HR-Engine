@@ -79,7 +79,7 @@ export default async function PerformanceCyclesPage() {
               {(cycles ?? []).map((c) => (
                 <TableRow key={c.id}>
                   <TableCell>{companyName.get(c.company_id) ?? "—"}</TableCell>
-                  <TableCell>{c.name}</TableCell>
+                  <TableCell className="min-w-0 break-words">{c.name}</TableCell>
                   <TableCell>
                     {c.period_start} – {c.period_end}
                   </TableCell>

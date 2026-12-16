@@ -130,9 +130,9 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
               <TableBody>
                 {(recoveryRes.data ?? []).map((r) => (
                   <TableRow key={r.id}>
-                    <TableCell>{r.work_date}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums">{r.work_date}</TableCell>
                     <TableCell>{EVENT_TYPE_LABELS[r.event_type] ?? r.event_type}</TableCell>
-                    <TableCell>{r.proposed_days}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums">{r.proposed_days}</TableCell>
                     <TableCell><StatusBadge status={r.status} /></TableCell>
                   </TableRow>
                 ))}
@@ -186,7 +186,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>
                     {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
                   </TableCell>
-                  <TableCell>{r.total_days}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{r.total_days}</TableCell>
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={r.status} />

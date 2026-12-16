@@ -80,7 +80,7 @@ export default async function ReimbursementsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
-                <TableHead>Amount</TableHead>
+                <TableHead className="md:text-right">Amount</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead />
               </TableRow>
@@ -89,7 +89,7 @@ export default async function ReimbursementsPage() {
               {(claims ?? []).map((c) => (
                 <ClickableRow key={c.id} href={`/reimbursements/${c.id}`}>
                   <TableCell>{c.claim_date}</TableCell>
-                  <TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums md:text-right">
                     <Link href={`/reimbursements/${c.id}`} className="hover:underline">
                       {c.currency} {c.total_amount}
                     </Link>
