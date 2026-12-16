@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Stage B of the employee private fields (migration 20270119000200_employee_private_audit_and_inactive_guard.sql), proved at the PAYLOAD boundary.
+// Stage B (20270119000200) and Stage B3 (20270119000260_hr_active_audit_and_edit.sql, audit_log_select_hr + employees_update_hr + employees_insert_hr require session_account_active())
+// of the employee private fields, proved at the PAYLOAD boundary. Stage B2 (20270119000250) also runs here (employees_dob_hr_only_guard), so a date-of-birth write is judged by ITS message first.
 //
 // audit_log.before_data / after_data hold the WHOLE employee row as JSON, so the proof is not "which ids come back" but "does the JSON text of the columns the caller can actually select contain the
 // distinctive private values". Nothing prints a value: every assertion is on a boolean or a count. All data is fictional.
@@ -12,15 +13,25 @@ const U = (n: number) => `00000000-0000-0000-0000-0000000e1${String(n).padStart(
 const HR = U(1), HR_DEACT = U(2), HR_REVOKED = U(3), HR_OTHER = U(4), HR_COUNTRY = U(5), SYSADMIN = U(6), EMP_SELF = U(7), HR_DEACT_WRITE = U(8);
 const E_TARGET = "00000000-0000-0000-0000-0000000e2001";
 const E_NEW = "00000000-0000-0000-0000-0000000e2002";
+const COMP_ID = "00000000-0000-0000-0000-0000000e3001";
+const CONTRACT_ID = "00000000-0000-0000-0000-0000000e3002";
+// real audited writes by the ACTIVE HR Admin: compensation (insert + update, marker in the allowances JSON: bank_* values are masked by the audit trigger) and a contract (insert); distinctive fictional markers
+const COMP = { before: "CompAllowanceMarkerOne", after: "CompAllowanceMarkerTwo" };
+const CONTRACT_MARK = "contracts/audit-marker-one.pdf";
+const LISTED = ["employees", "compensation_details", "employment_contracts", "leave_requests", "leave_ledger", "comp_day_ledger", "approvals", "reimbursement_claims", "timesheets", "payroll_export_runs", "generated_letters"] as const;
+const catMarker = (t: string) => `cat-marker-${t}`;
 
 const OLD = { personal_email: "audit.old.marker@example.invalid", phone: "+000 111 0001", date_of_birth: "1977-07-07" };
 const NEW = { personal_email: "audit.new.marker@example.invalid", phone: "+000 111 0002", date_of_birth: "1988-08-08" };
 const FIELDS = ["personal_email", "phone", "date_of_birth"] as const;
 type Field = (typeof FIELDS)[number];
 const GUARD_MESSAGE = /^This account is not active, so it cannot change protected employee fields\.$/;
+const DOB_UPDATE_MESSAGE = /^Only active HR can change a date of birth\.$/; // Stage B2 guard: employees_dob_hr_only_guard sorts before employees_private_fields_active_guard, so it answers first
+const DOB_INSERT_MESSAGE = /^Only active HR can set a date of birth\.$/;
+const RLS_INSERT_MESSAGE = /^new row violates row-level security policy for table "employees"$/;
 const ATTEMPT: Record<Field, string> = { personal_email: "attempt.edit@example.invalid", phone: "+000 111 7777", date_of_birth: "2002-02-02" };
 
-describe("Stage B: employee audit rows and private-field writes need an active account", () => {
+describe("Stages B and B3: audit rows (every listed category), HR employee edits and private-field writes need an active account", () => {
   const db = new RlsTestDatabase();
 
   const setActive = (uid: string, active: boolean) =>
@@ -45,6 +56,14 @@ describe("Stage B: employee audit rows and private-field writes need an active a
     await db.asUserCommit(HR, (q) => q(`update employees set job_title = 'Fixture Analyst' where id = '${E_TARGET}'`));
     // an audit row of ANOTHER audited table (not employees): written directly as a fixture so the "unaffected by Stage B" control does not depend on that table's own schema
     await db.seed(`insert into audit_log (table_name, record_id, action, company_id, before_data, after_data) values ('compensation_details', gen_random_uuid(), 'update', '${CO}', '{"ctrl":"before-ctrl-marker"}', '{"ctrl":"after-ctrl-marker"}')`);
+    // REAL audited writes through the audit triggers, by the active HR Admin (not fixtures): a compensation row (insert, then update) and an employment contract
+    await db.asUserCommit(HR, (q) => q(`insert into compensation_details (id, employee_id, effective_from, base_salary, currency, created_by, allowances) values ('${COMP_ID}', '${E_TARGET}', '2024-01-01', 4321.00, 'AED', '${HR}', '{"housing":"${COMP.before}"}'::jsonb)`));
+    await db.asUserCommit(HR, (q) => q(`update compensation_details set allowances = '{"housing":"${COMP.after}"}'::jsonb where id = '${COMP_ID}'`));
+    await db.asUserCommit(HR, (q) => q(`insert into employment_contracts (id, employee_id, contract_type, start_date, version_no, created_by, document_file_path) values ('${CONTRACT_ID}', '${E_TARGET}', 'permanent', '2024-01-01', 1, '${HR}', '${CONTRACT_MARK}')`));
+    // the other listed categories have no cheap audited writer here: one fixture audit row per category (the policy text test below proves the clause is the same single expression for all eleven)
+    for (const t of LISTED.filter((x) => !["employees", "compensation_details", "employment_contracts"].includes(x))) {
+      await db.seed(`insert into audit_log (table_name, record_id, action, company_id, before_data, after_data) values ('${t}', gen_random_uuid(), 'update', '${CO}', '{"m":"${catMarker(t)}"}', '{"m":"${catMarker(t)}-after"}')`);
+    }
   }, 120_000);
   afterAll(async () => { await db.teardown(); });
   beforeEach(async () => {
@@ -130,23 +149,61 @@ describe("Stage B: employee audit rows and private-field writes need an active a
     });
   }
 
-  it("control: the deactivated HR Admin STILL reads the audit rows of other audited tables (Stage B only adds the clause for table_name = 'employees')", async () => {
+  /** audit rows of every listed category except employees, as text, for the caller */
+  const readOtherCategories = (uid: string) =>
+    db.asUser(uid, (q) => q(`select table_name, coalesce(before_data::text, '') || ' ' || coalesce(after_data::text, '') as t from audit_log where table_name <> 'employees' order by table_name, occurred_at, id`)).then((r) => r.rows as { table_name: string; t: string }[]);
+  const allCategoryMarkers = [COMP.before, COMP.after, CONTRACT_MARK, "before-ctrl-marker", "after-ctrl-marker", ...LISTED.filter((t) => !["employees", "compensation_details", "employment_contracts"].includes(t)).map(catMarker)];
+
+  it("Stage B3: the SAME session (same uid) reads compensation, contract and every other listed category's audit rows while active, and ZERO rows and no marker after deactivation; history is kept; reactivation restores it", async () => {
+    const listedSql = `select count(*)::int as n from audit_log where table_name = any (array[${LISTED.map((t) => `'${t}'`).join(',')}])`; // profiles is audited too, so count the listed categories only
+    const totalBefore = (await db.seed(listedSql)).rows[0].n as number;
+    const active = await readOtherCategories(HR_DEACT);
+    const allActive = active.map((r) => r.t).join(" | ");
+    // the real audited compensation write: insert snapshot (after = first marker) and update (before = first marker, after = second marker)
+    const comp = active.filter((r) => r.table_name === "compensation_details");
+    expect(comp.length, "two real rows (insert, update) plus the fixture row").toBe(3);
+    expect(has(allActive, COMP.before)).toBe(true);
+    expect(has(allActive, COMP.after)).toBe(true);
+    expect(has(allActive, CONTRACT_MARK)).toBe(true);
+    for (const t of LISTED.filter((x) => x !== "employees")) expect(active.some((r) => r.table_name === t), `active HR reads category ${t}`).toBe(true);
+    expect((await readEmployeeAudit(HR_DEACT)).length).toBe(3);
+
     await setActive(HR_DEACT, false);
-    const r = await db.asUser(HR_DEACT, (q) => q(`select table_name, before_data::text as b, after_data::text as a from audit_log where table_name = 'compensation_details'`));
-    expect(r.rowCount).toBe(1);
-    expect((r.rows[0] as { b: string }).b).toContain("before-ctrl-marker");
-    const active = await db.asUser(HR, (q) => q(`select count(*)::int as n from audit_log where table_name = 'compensation_details'`));
-    expect((active.rows[0] as { n: number }).n).toBe(1);
+    const after = await readOtherCategories(HR_DEACT);
+    expect(after, "zero audit rows of the other categories after deactivation").toEqual([]);
+    expect(await readEmployeeAudit(HR_DEACT)).toEqual([]);
+    const everything = await readAllAuditText(HR_DEACT);
+    for (const m of allCategoryMarkers) expect(has(everything, m), `marker visible: ${m}`).toBe(false);
+    const countAll = await db.asUser(HR_DEACT, (q) => q(`select count(*)::int as n from audit_log`)).then((r) => r.rows[0].n as number);
+    expect(countAll, "no audit row of any table is visible to the deactivated HR").toBe(0);
+    // existing history preserved: the superuser count is unchanged by the toggle
+    expect((await db.seed(listedSql)).rows[0].n).toBe(totalBefore);
+
+    await setActive(HR_DEACT, true);
+    const back = await readOtherCategories(HR_DEACT);
+    expect(back.length).toBe(active.length);
+    expect(has(back.map((r) => r.t).join(" "), COMP.after)).toBe(true);
   });
 
-  it("policy definitions: audit_log_select_hr requires session_account_active() only for employees and keeps the same table list; audit_log_select_sysadmin is not touched by Stage B", async () => {
-    const r = await db.seed(`select policyname, cmd, qual from pg_policies where schemaname = 'public' and tablename = 'audit_log' order by policyname`);
-    const by = Object.fromEntries((r.rows as { policyname: string; qual: string }[]).map((x) => [x.policyname, x.qual]));
+  it("an ACTIVE HR Admin of another company and a revoked grant still read nothing of this company's other categories (B3 added a clause, it widened nothing)", async () => {
+    for (const uid of [HR_OTHER, HR_REVOKED]) {
+      expect(await readOtherCategories(uid)).toEqual([]);
+    }
+  });
+
+  it("policy definitions (Stage B3): audit_log_select_hr requires session_account_active() for EVERY listed category (no table_name <> 'employees' exception) and keeps the table list; employees_update_hr and employees_insert_hr require it; audit_log_select_sysadmin is not touched", async () => {
+    const r = await db.seed(`select tablename, policyname, cmd, coalesce(qual, '') || ' ' || coalesce(with_check, '') as txt from pg_policies where schemaname = 'public' and tablename in ('audit_log', 'employees') order by tablename, policyname`);
+    const by = Object.fromEntries((r.rows as { policyname: string; txt: string }[]).map((x) => [x.policyname, x.txt]));
     const hr = by["audit_log_select_hr"]!;
     expect(hr).toContain("session_account_active()");
-    expect(hr).toMatch(/table_name\s*<>\s*'employees'/);
-    for (const t of ["employees", "compensation_details", "employment_contracts", "leave_requests", "leave_ledger", "comp_day_ledger", "approvals", "reimbursement_claims", "timesheets", "payroll_export_runs", "generated_letters"]) expect(hr, t).toContain(`'${t}'`);
+    expect(hr).not.toContain("<> 'employees'");
+    expect(hr).not.toMatch(/table_name\s*<>/);
+    for (const t of LISTED) expect(hr, t).toContain(`'${t}'`);
     expect(hr).toContain("has_role('hr_admin'");
+    expect(by["employees_update_hr"]).toContain("session_account_active()");
+    expect(by["employees_update_hr"]).toContain("has_role('hr_admin'");
+    expect(by["employees_insert_hr"]).toContain("session_account_active()");
+    expect(by["employees_insert_hr"]).toContain("has_role('hr_admin'");
     const sys = by["audit_log_select_sysadmin"]!;
     expect(sys).not.toContain("session_account_active");
     expect(sys).toContain("has_role('sys_admin'");
@@ -164,40 +221,55 @@ describe("Stage B: employee audit rows and private-field writes need an active a
     } finally { await restoreTarget(); }
   });
 
-  it("pinned current behaviour: a deactivated HR Admin changing a field OUTSIDE the three private ones (job title) is not stopped by Stage B (RLS and the self guard still allow it) and the audit row is still written, but they cannot read it back", async () => {
+  it("Stage B3: a deactivated HR Admin changing a field OUTSIDE the three private ones (job title) affects ROWCOUNT 0 (row level security, no error); the committed read-back is unchanged and no audit row is appended", async () => {
     await setActive(HR_DEACT_WRITE, false);
     const n = await auditCount();
+    const before = await stored();
     try {
-      expect(await attempt(HR_DEACT_WRITE, `update employees set job_title = 'Inactive Edit' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 1 });
-      expect((await stored()).job_title).toBe("Inactive Edit");
+      expect(await attempt(HR_DEACT_WRITE, `update employees set job_title = 'Inactive Edit' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 0 });
+      expect(await stored()).toEqual(before);
+      expect((await stored()).job_title).toBe("Fixture Analyst");
+      expect(await auditCount()).toBe(n);
+    } finally { await restoreTarget(); }
+  });
+
+  it("Stage B3 controls: the ACTIVE HR Admin still edits job_title (rowCount 1, one audit row appended); a trusted background write with no JWT session (superuser) still writes an audit row and is not blocked", async () => {
+    const n = await auditCount();
+    try {
+      expect(await attempt(HR, `update employees set job_title = 'Active Edit' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 1 });
+      expect((await stored()).job_title).toBe("Active Edit");
       expect(await auditCount()).toBe(n + 1);
-      expect(await readEmployeeAudit(HR_DEACT_WRITE)).toEqual([]);
+      // background job: no request.jwt.claims, so auth.uid() is null and neither policy nor guard constrains it
+      const bg = await db.seed(`update employees set job_title = 'Background Edit', phone = '+000 111 5555' where id = '${E_TARGET}'`);
+      expect(bg.rowCount).toBe(1);
+      expect(await auditCount()).toBe(n + 2);
+      expect((await stored()).job_title).toBe("Background Edit");
+      // the background row is real history for the active HR Admin
+      expect((await readEmployeeAudit(HR)).length).toBe(n + 2);
     } finally { await restoreTarget(); }
   });
 
   for (const field of FIELDS) {
-    it(`a deactivated HR Admin is refused (42501, exact guard message) changing ${field} alone; the committed row and the audit trail are unchanged`, async () => {
+    it(`Stage B3: a deactivated HR Admin changing ${field} alone affects rowCount 0 (the row is filtered by employees_update_hr before any trigger runs); the committed row and the audit trail are unchanged`, async () => {
       await setActive(HR_DEACT, false);
       const before = await stored(); const n = await auditCount();
       let out; let after; let auditAfter = 0;
       try { out = await attempt(HR_DEACT, `update employees set ${field} = '${ATTEMPT[field]}' where id = '${E_TARGET}'`); after = await stored(); auditAfter = await auditCount(); } finally { await restoreTarget(); }
-      if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
-      expect(out.code).toBe("42501");
-      expect(out.message).toMatch(GUARD_MESSAGE);
+      expect(out).toEqual({ ok: true, rowCount: 0 });
       expect(after).toEqual(before);
       expect(auditAfter).toBe(n);
     });
   }
 
   for (const field of FIELDS) {
-    it(`a deactivated employee (the row's own user) is refused (42501, exact guard message) changing own ${field}; the committed row is unchanged`, async () => {
+    it(`a deactivated employee (the row's own user) is refused (42501, ${field === "date_of_birth" ? "the Stage B2 HR-only message, which fires first" : "the Stage B guard message"}) changing own ${field}; the committed row is unchanged`, async () => {
       await setActive(EMP_SELF, false);
       const before = await stored();
       let out; let after;
       try { out = await attempt(EMP_SELF, `update employees set ${field} = '${ATTEMPT[field]}' where id = '${E_TARGET}'`); after = await stored(); } finally { await restoreTarget(); }
       if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
       expect(out.code).toBe("42501");
-      expect(out.message).toMatch(GUARD_MESSAGE);
+      expect(out.message).toMatch(field === "date_of_birth" ? DOB_UPDATE_MESSAGE : GUARD_MESSAGE);
       expect(after).toEqual(before);
     });
   }
@@ -218,14 +290,14 @@ describe("Stage B: employee audit rows and private-field writes need an active a
     });
   }
 
-  it("INSERT: a deactivated HR Admin cannot create an employee carrying a private value (42501, exact guard message); an active HR Admin can (control)", async () => {
+  it("INSERT: a deactivated HR Admin cannot create an employee carrying a private value (42501: Stage B guard message, or the Stage B2 message for a date of birth); an active HR Admin can (control)", async () => {
     const insertSql = (n: string, extra: string) => `insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date, ${extra.split("=")[0]}) values ('${E_NEW}', '${n}', '${CO}', 'AE', 'New', 'Fict', '2024-02-01', ${extra.split("=")[1]})`;
     await setActive(HR_DEACT, false);
     for (const [col, val] of [["personal_email", "'insert.attempt@example.invalid'"], ["phone", "'+000 111 8888'"], ["date_of_birth", "'1999-09-09'"]]) {
       const out = await attempt(HR_DEACT, insertSql("AU-02", `${col}=${val}`));
       if (out.ok) throw new Error(`UNEXPECTED SUCCESS inserting ${col}`);
       expect(out.code, col).toBe("42501");
-      expect(out.message, col).toMatch(GUARD_MESSAGE);
+      expect(out.message, col).toMatch(col === "date_of_birth" ? DOB_INSERT_MESSAGE : GUARD_MESSAGE);
     }
     expect((await db.seed(`select count(*)::int as n from employees where id = '${E_NEW}'`)).rows[0].n).toBe(0);
     try {
@@ -233,5 +305,42 @@ describe("Stage B: employee audit rows and private-field writes need an active a
       expect(ok).toEqual({ ok: true, rowCount: 1 });
       expect((await db.seed(`select personal_email from employees where id = '${E_NEW}'`)).rows[0].personal_email).toBe("insert.ok@example.invalid");
     } finally { await db.seed(`delete from employees where id = '${E_NEW}'`); }
+  });
+
+  it("Stage B3 INSERT: a deactivated HR Admin cannot create an employee even with NO private value: 42501 'new row violates row-level security policy for table \"employees\"' (employees_insert_hr); the active HR Admin can (control); nothing is committed", async () => {
+    const plain = `insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${E_NEW}', 'AU-03', '${CO}', 'AE', 'Plain', 'Fict', '2024-02-01')`;
+    await setActive(HR_DEACT, false);
+    const out = await attempt(HR_DEACT, plain);
+    if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
+    expect(out.code).toBe("42501");
+    expect(out.message).toMatch(RLS_INSERT_MESSAGE);
+    expect((await db.seed(`select count(*)::int as n from employees where id = '${E_NEW}'`)).rows[0].n).toBe(0);
+    try {
+      expect(await attempt(HR, plain)).toEqual({ ok: true, rowCount: 1 });
+      expect((await db.seed(`select count(*)::int as n from employees where id = '${E_NEW}'`)).rows[0].n).toBe(1);
+    } finally { await db.seed(`delete from employees where id = '${E_NEW}'`); }
+  });
+
+  it("reactivation restores everything: the same HR Admin edits job_title (rowCount 1) and reads the audit rows again", async () => {
+    await setActive(HR_DEACT, false);
+    expect(await attempt(HR_DEACT, `update employees set job_title = 'While Inactive' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 0 });
+    await setActive(HR_DEACT, true);
+    try {
+      expect(await attempt(HR_DEACT, `update employees set job_title = 'After Reactivation' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 1 });
+      expect((await readEmployeeAudit(HR_DEACT)).length).toBeGreaterThanOrEqual(3);
+    } finally { await restoreTarget(); }
+  });
+
+  it("self-service by an ACTIVE employee still works (own phone and e-mail); by a deactivated employee it is refused (see the per-field tests above) and the committed row is unchanged", async () => {
+    try {
+      expect(await attempt(EMP_SELF, `update employees set phone = '+000 111 4444' where id = '${E_TARGET}'`)).toEqual({ ok: true, rowCount: 1 });
+      await setActive(EMP_SELF, false);
+      const before = await stored();
+      const out = await attempt(EMP_SELF, `update employees set phone = '+000 111 3333' where id = '${E_TARGET}'`);
+      if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
+      expect(out.code).toBe("42501");
+      expect(out.message).toMatch(GUARD_MESSAGE);
+      expect(await stored()).toEqual(before);
+    } finally { await restoreTarget(); }
   });
 });
