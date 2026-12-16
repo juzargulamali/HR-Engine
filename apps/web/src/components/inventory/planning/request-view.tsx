@@ -106,7 +106,7 @@ export function RequestEditor({ model, can, locations, technologies, hideHeading
       ) : (
         // Once the request is with the warehouse the lines are what people work with; the eight dates stay one click away.
         <details className="rounded-md border border-border" aria-label="Planning dates">
-          <summary className="cursor-pointer select-none rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Dates and site runs <span className="font-normal text-muted-foreground">(local time in {r.timezone})</span></summary>
+          <summary className="cursor-pointer select-none in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:flex in-[.os-signature]:pointer-coarse:items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Dates and site runs <span className="font-normal text-muted-foreground">(local time in {r.timezone})</span></summary>
           <div className="border-t border-border p-3">
             <PlanForm requestId={r.id} version={r.version} status={r.status} timezone={r.timezone} plan={r.plan} projectId={projectId} editable={can.edit && editable} hasReservations={hasActiveReservations} runs={runs} />
           </div>
@@ -143,11 +143,11 @@ export function RequestLines({ model, can, locations, technologies, showProgress
         {can.edit && editable ? (
           <div className="space-y-3">
             <details className="rounded-md border border-border">
-              <summary className="cursor-pointer select-none rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Add an item</summary>
+              <summary className="cursor-pointer select-none in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:flex in-[.os-signature]:pointer-coarse:items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Add an item</summary>
               <div className="border-t border-border p-3"><AddLineForm requestId={r.id} companyId={r.company_id} projectId={projectId} /></div>
             </details>
             <details className="rounded-md border border-border">
-              <summary className="cursor-pointer select-none rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Add from a technology template</summary>
+              <summary className="cursor-pointer select-none in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:flex in-[.os-signature]:pointer-coarse:items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Add from a technology template</summary>
               <div className="border-t border-border p-3"><TechnologyForm requestId={r.id} technologies={technologies} projectId={projectId} /></div>
             </details>
           </div>

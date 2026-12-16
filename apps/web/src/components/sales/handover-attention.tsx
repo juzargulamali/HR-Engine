@@ -30,7 +30,7 @@ export function HandoverAttention({ check }: { check: HandoverCheck }) {
           {check.rows.map((r: HandoverRow) => (
             <li key={`${r.kind}-${r.opportunityId}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
               <div className="min-w-0">
-                <Link href={`/sales/opportunities/${r.opportunityId}/handover`} className="break-words font-medium underline-offset-2 hover:underline">{r.title}</Link>
+                <Link href={`/sales/opportunities/${r.opportunityId}/handover`} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{r.title}</Link>
                 <span className="text-muted-foreground"> · {r.reference}</span>
                 <p className="text-os-ui text-muted-foreground">{r.detail}</p>
               </div>

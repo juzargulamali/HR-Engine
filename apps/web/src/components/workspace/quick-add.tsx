@@ -41,7 +41,7 @@ export function QuickAdd({ label, title, description, help, children, size = "de
 export function MoreDetails({ children, label = "Add more details" }: { children: React.ReactNode; label?: string }) {
   return (
     <details className="group rounded-md border border-border">
-      <summary className="cursor-pointer select-none rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</summary>
+      <summary className="cursor-pointer select-none in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:flex in-[.os-signature]:pointer-coarse:items-center rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{label}</summary>
       <div className="space-y-4 border-t border-border p-3">{children}</div>
     </details>
   );

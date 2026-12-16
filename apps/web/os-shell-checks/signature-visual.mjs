@@ -14,6 +14,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
 import { launcherOverlaps } from "./launcher-overlap.mjs";
+import { proveExemptions } from "./exemption-proof.mjs";
 const LABEL = process.env.LABEL ?? "after";
 const OUT = process.env.SHOTS_DIR ?? "/tmp/signature-shots";
 mkdirSync(OUT, { recursive: true });
@@ -225,6 +226,9 @@ for (const theme of THEMES) for (const [w, h] of only) {
         const msg = `${o.label} under ${o.launcher} (${o.areaPx}px, ${o.areaPct}%) ${stage}`; if (y > 0 && y < 1e6) { (rec.launcherPassOver ??= []).push(msg); continue; } seen.set(`${o.label}|${o.launcher}|${stage}`, msg); }
       }
       await page.evaluate(() => scrollTo(0, 0)); rec.launcherOverlaps = [...seen.values()];
+      // Round 2: a width >= 200 or at-the-fold overlap is NOT waived by its size or position alone. Each exempted overlap must prove: label readable (no text under the launcher shape), a usable 24x24 hit area reachable by tap, the centre tap not taken by a launcher, a visible keyboard focus ring and that normal scrolling clears it. Transient overlaps while the page moves (the 240px stop) need only the settled checks. Persistent obstruction fails.
+      const proof = await proveExemptions(page, w, h, name); rec.exemptionProof = { checked: proof.length, pass: proof.filter((r) => r.verdict === "PASS").length, fail: proof.filter((r) => r.verdict !== "PASS").map((r) => `${r.label.slice(0, 40)} / ${r.launcher} [${r.kind}/${r.stage}] ${r.why.join(" | ")}`), warnings: proof.filter((r) => r.warn?.length).length };
+      if (rec.exemptionProof.fail.length) rec.fails.push(`${rec.exemptionProof.fail.length} exempted launcher overlap(s) failed the proof: ${rec.exemptionProof.fail.slice(0, 3).join("; ")}`);
       if (seen.size) rec.fails.push(`${seen.size} control(s) covered by a floating launcher: ${[...seen.values()].slice(0, 4).join("; ")}`);
     }
     if (expect.board) await boardChecks(page, rec, name, theme, w, h);

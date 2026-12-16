@@ -225,7 +225,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
             </TableBody>
           </Table>
 
-          <div className="flex items-center justify-between text-sm text-muted-foreground max-lg:pe-14">
+          <div className="flex items-center justify-between text-sm text-muted-foreground pe-14">
             <span>
               Page {page} of {totalPages}
             </span>

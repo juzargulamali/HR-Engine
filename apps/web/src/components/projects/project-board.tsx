@@ -58,7 +58,7 @@ export function ProjectBoard({ projects }: { projects: BoardProject[] }) {
           <p className="text-sm text-muted-foreground">{p.dates}</p>
           {p.next ? (
             <div className="text-sm" data-testid={`project-next-${p.id}`}>
-              {p.next.href ? <Link href={p.next.href} className="break-words font-medium underline-offset-2 hover:underline">{p.next.needsAction ? "⚠ " : ""}{p.next.text}</Link> : <span className="text-muted-foreground">{p.next.text}</span>}
+              {p.next.href ? <Link href={p.next.href} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{p.next.needsAction ? "⚠ " : ""}{p.next.text}</Link> : <span className="text-muted-foreground">{p.next.text}</span>}
               {p.next.detail ? <span className="block break-words text-os-ui text-muted-foreground">{p.next.detail}</span> : null}
             </div>
           ) : null}

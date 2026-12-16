@@ -76,7 +76,7 @@ export function RegisterTable({
                 <TableCell className="font-medium">
                   <button
                     type="button"
-                    className="break-words text-left hover:underline disabled:no-underline in-[.os-signature]:pointer-coarse:min-h-10"
+                    className="break-words text-left hover:underline disabled:no-underline in-[.os-signature]:pointer-coarse:min-h-[40px]"
                     aria-expanded={expanded}
                     aria-controls={`detail-${r.employeeId}`}
                     onClick={() => setOpen(expanded ? null : r.employeeId)}

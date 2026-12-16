@@ -251,7 +251,7 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
                 return (
                   <ClickableRow key={p.id} href={detailsHref(p.id, details)} panel={!details} selected={openRow?.id === p.id} className="align-top">
                     <TableCell className="min-w-[12rem]">
-                      <Name href={detailsHref(p.id, details)} className="break-words font-medium underline-offset-2 hover:underline">{p.name}</Name>
+                      <Name href={detailsHref(p.id, details)} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{p.name}</Name>
                       {unreadBy.get(p.id) ? <span className="ml-2 rounded-full bg-accent px-1.5 text-os-ui font-semibold text-accent-foreground">{unreadBy.get(p.id)} unread</span> : null}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><span>{p.reference}</span><KindBadge kind={p.kind} ongoing={p.is_ongoing} /></div>
                       {editionBy.get(p.id) ? <div className="mt-0.5 break-words text-sm text-muted-foreground" data-testid="project-edition">Event edition: {editionBy.get(p.id)!.label}</div> : null}

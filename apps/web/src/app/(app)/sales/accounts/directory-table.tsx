@@ -46,7 +46,7 @@ export function RelationshipBadge({ value }: { value: Relationship | null }) {
 }
 
 export function QuickFilters({ active, counts, available, hrefFor }: { active: "" | Relationship; counts: Record<Relationship, number> | null; available: boolean; hrefFor: (rel: "" | Relationship) => string }) {
-  const chip = "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors";
+  const chip = "inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors";
   const total = counts ? RELATIONSHIPS.reduce((n, r) => n + counts[r], 0) : null;
   return (
     <nav aria-label="Relationship quick filters">
@@ -79,7 +79,7 @@ function SortHead({ sortKey, label, sort, hrefFor, note, help }: { sortKey: Sort
   return (
     <TableHead aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
       <span className="inline-flex items-center gap-0.5">
-        <Link href={hrefFor(sortKey)} className="inline-flex min-h-10 items-center gap-1 underline-offset-2 hover:underline" title={note ? `${label}: ${ENQUIRIES_NOTE}` : `Sort by ${label}`}>
+        <Link href={hrefFor(sortKey)} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1 underline-offset-2 hover:underline" title={note ? `${label}: ${ENQUIRIES_NOTE}` : `Sort by ${label}`}>
           {label}
           <Arrow className={cn("h-3.5 w-3.5", !active && "opacity-50")} aria-hidden />
         </Link>
@@ -98,7 +98,7 @@ export function PhoneSort({ sort, hrefFor }: { sort: DirectorySort; hrefFor: (ke
     <nav aria-label="Sort accounts" className="flex flex-wrap items-center gap-1.5 text-sm md:hidden">
       <span className="font-medium">Sort by</span>
       {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
-        <Link key={k} href={hrefFor(k)} aria-current={sort.key === k ? "true" : undefined} className={cn("inline-flex min-h-10 items-center gap-1 rounded-md border px-2.5", sort.key === k ? "border-foreground font-semibold" : "border-border")}>
+        <Link key={k} href={hrefFor(k)} aria-current={sort.key === k ? "true" : undefined} className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1 rounded-md border px-2.5", sort.key === k ? "border-foreground font-semibold" : "border-border")}>
           {SORT_LABELS[k]}{sort.key === k ? (sort.dir === "asc" ? <ArrowUp className="h-3.5 w-3.5" aria-hidden /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden />) : null}
           {sort.key === k ? <span className="sr-only">{sort.dir === "asc" ? "ascending" : "descending"}</span> : null}
         </Link>
@@ -124,7 +124,7 @@ export function DirectoryTable({ rows, sort, hrefFor, accountHref, canSelect, ow
           <TableHead aria-sort={sort.key === "name" ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
             <span className="flex items-center gap-2">
               {canSelect ? <SelectAllBox shown={shown} /> : null}
-              <Link href={hrefFor("name")} className="inline-flex min-h-10 items-center gap-1 underline-offset-2 hover:underline" title="Sort by Name">
+              <Link href={hrefFor("name")} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1 underline-offset-2 hover:underline" title="Sort by Name">
                 Name{sort.key === "name" ? (sort.dir === "asc" ? <ArrowUp className="h-3.5 w-3.5" aria-hidden /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden />) : <ChevronsUpDown className="h-3.5 w-3.5 opacity-50" aria-hidden />}
               </Link>
             </span>

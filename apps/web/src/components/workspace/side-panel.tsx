@@ -111,11 +111,11 @@ export function SidePanel({ title, subtitle, closeHref, fullPageHref, children }
         </div>
         <div className="flex flex-none items-center gap-1">
           {fullPageHref ? (
-            <Link href={fullPageHref} onClick={(e) => { if (!confirmDiscard()) e.preventDefault(); }} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Link href={fullPageHref} onClick={(e) => { if (!confirmDiscard()) e.preventDefault(); }} className="inline-flex h-8 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <ExternalLink className="h-3.5 w-3.5" aria-hidden /> Full page
             </Link>
           ) : null}
-          <button type="button" onClick={close} aria-label="Close details" className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <button type="button" onClick={close} aria-label="Close details" className="flex h-8 w-8 in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px] items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>

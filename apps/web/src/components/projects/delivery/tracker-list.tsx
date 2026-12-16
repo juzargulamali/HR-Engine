@@ -176,7 +176,7 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
         <div role="group" aria-label="Show" className="os-tk-filters flex flex-wrap items-center gap-1 max-sm:order-3">
           {TRACKER_FILTERS.map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => changeFilter(f)} data-testid={`tracker-filter-${f}`}
-              className={cn("os-tk-chip inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "text-foreground" : "text-muted-foreground hover:text-foreground")} data-on={filter === f ? "true" : "false"}>
+              className={cn("os-tk-chip inline-flex min-h-9 in-[.os-signature]:pointer-coarse:min-h-[40px]! items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "text-foreground" : "text-muted-foreground hover:text-foreground")} data-on={filter === f ? "true" : "false"}>
               {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-os-ui font-normal">{counts[f]}</span>
             </button>
           ))}

@@ -8,6 +8,7 @@
 //             the server data behind previews, hidden controls and the client payload), and a failed read must say it could not load rather than show empty or "no access".
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
+import { judge, DENIAL } from "./boundary-judge.mjs";
 
 const LABEL = process.env.LABEL ?? "before";
 const TREE = process.env.TREE ?? "243c63d1";
@@ -17,6 +18,8 @@ const RESULTS = process.env.RESULTS_DIR ?? "/tmp/c1/work/D";
 mkdirSync(OUT, { recursive: true });
 const VIEWPORTS = (process.env.VIEWPORTS ?? "390x844,768x1024,1366x900").split(",").map((s) => s.split("x").map(Number));
 const THEMES = (process.env.THEMES ?? "light").split(",");
+// Phones and the tablet are exercised as TOUCH devices (the coarse-pointer media query must match for the touch minimums to apply); desktop widths are a mouse device. The two are reported separately.
+const TOUCH = { hasTouch: true, isMobile: true };
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : null;
 
 // ---- the fictional records the seeds built (looked up, never guessed; a missing one makes its screens "not reachable" with the reason)
@@ -33,7 +36,7 @@ const ID = {
   proposal: one(`select p.id from crm_proposals p join crm_opportunities o on o.id=p.opportunity_id where o.title like 'Fictional estimate sent hotel%' limit 1`),
   task: one(`select t.id from proj_tasks t join proj_projects p on p.id=t.project_id where p.name like 'Fictional Heritage Expo%' limit 1`),
   ts: fid(101), tsOther: fid(105), claim: fid(201), claimLeo: fid(206),
-  longEmp: fid(6001), pola: one(`select id from employees where first_name='Pola' limit 1`),
+  noboss: fid(7001), eveLeaveStart: one(`select start_date from leave_requests where id::text like '%d0008001'`), longEmp: fid(6001), pola: one(`select id from employees where first_name='Pola' limit 1`),
   run: fid(9301), appraisal: fid(9101), cycle: fid(9001),
   policy: one(`select id from policy_versions where country_code='AE' and policy_type='overtime_rules' and status='active' limit 1`),
   request: one(`select id from inv_requests where title like 'Fictional gallery kit%' limit 1`),
@@ -180,7 +183,8 @@ async function runScreens(browser) {
       if (sc.note) rec.notes.push(sc.note);
       if (!sc.path) { rec.status = "NOT-REACHABLE"; rec.why = sc.why; results.push(rec); continue; }
       let page = pages.get(sc.user);
-      if (!page) { page = await newPage(browser, { width: w, height: h }, theme); await login(page, `${sc.user}@e2e.local`); pages.set(sc.user, page); }
+      if (!page) { page = await newPage(browser, { width: w, height: h }, theme, w <= 768 ? TOUCH : {}); await login(page, `${sc.user}@e2e.local`); pages.set(sc.user, page); }
+      rec.pointer = await page.evaluate(() => ({ coarse: matchMedia("(pointer: coarse)").matches, hoverNone: matchMedia("(hover: none)").matches })); /* recorded, never assumed: the touch rules only apply when the coarse-pointer query matches */
       rec.path = sc.path;
       try { await page.goto(`${BASE}${sc.path}`, { waitUntil: "networkidle", timeout: 45000 }); } catch (e) { rec.fails.push(`navigation: ${String(e.message).slice(0, 100)}`); rec.status = "FAIL"; results.push(rec); continue; }
       await page.waitForTimeout(350);
@@ -204,25 +208,36 @@ async function runScreens(browser) {
       rec.shot = `${file}.png`;
       // the enquiry panel: each of its tabs, in the window, checked for fit and keyboard reach
       if (sc.tabs) {
-        const tabs = page.locator("aside[role=dialog] [role=tab]"); const n = await tabs.count(); rec.tabs = [];
+        const tabs = page.locator("aside[role=dialog]").first().locator("[role=tablist]").first().locator("[role=tab]"); const n = await tabs.count(); rec.tabs = [];
         for (let i = 0; i < n; i++) {
           const t = tabs.nth(i); const name = (await t.innerText()).replace(/\s+/g, " ").trim();
-          await t.scrollIntoViewIfNeeded().catch(() => {}); await t.click({ timeout: 5000 }).catch(() => {}); await page.waitForTimeout(250);
+          await t.scrollIntoViewIfNeeded(); let clickErr = null; try { await t.click({ timeout: 5000 }); } catch (e) { clickErr = String(e.message).slice(0, 80); rec.fails.push(`tab "${name}": the click failed (${clickErr})`); } await page.waitForTimeout(250);
+          // the click must have selected THIS tab, shown exactly one matching tabpanel and left the tab in view
+          const sel = await page.evaluate((idx) => { const aside = document.querySelector("aside[role=dialog]"); const all = [...aside.querySelector("[role=tablist]").querySelectorAll("[role=tab]")]; const panels = [...aside.querySelectorAll("[role=tabpanel]")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; }); const t = all[idx]; const pid = t?.getAttribute("aria-controls"); return { thisSelected: t?.getAttribute("aria-selected") === "true", othersSelected: all.filter((x, j) => j !== idx && x.getAttribute("aria-selected") === "true").length, visiblePanels: panels.length, panelMatches: !!pid && panels.some((e) => e.id === pid), heading: (panels[0]?.querySelector("h2,h3,h4")?.textContent ?? "").trim().slice(0, 30) }; }, i);
+          if (!clickErr && (!sel.thisSelected || sel.othersSelected)) rec.fails.push(`tab "${name}": not the only selected tab after the click`);
+          if (!clickErr && (sel.visiblePanels !== 1 || !sel.panelMatches)) rec.fails.push(`tab "${name}": ${sel.visiblePanels} tab panel(s) visible, matching panel ${sel.panelMatches}`);
           const box = await t.boundingBox(); const tm = await measure(page);
           const inWin = !!box && box.x >= -1 && box.x + box.width <= w + 1;
           const tabsRow = await page.evaluate(() => { const e = document.querySelector("aside[role=dialog] [role=tablist]"); return e ? { w: e.clientWidth, sw: e.scrollWidth, rows: new Set([...e.querySelectorAll("[role=tab]")].map((x) => Math.round(x.getBoundingClientRect().top))).size } : null; });
-          rec.tabs.push({ name, selected: await t.getAttribute("aria-selected"), inWindow: inWin, box: box && { x: Math.round(box.x), w: Math.round(box.width), h: Math.round(box.height) }, tablist: tabsRow, overflowX: tm.overflowX, under12: tm.under12 });
+          if (!inWin) rec.fails.push(`tab "${name}" is not fully in the window`); rec.tabs.push({ name, selected: await t.getAttribute("aria-selected"), panel: sel, inWindow: inWin, box: box && { x: Math.round(box.x), w: Math.round(box.width), h: Math.round(box.height) }, tablist: tabsRow, overflowX: tm.overflowX, under12: tm.under12 });
           await page.screenshot({ path: `${file}__tab${i + 1}-${name.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 20)}.png`, fullPage: false });
           if (tm.overflowX > 0) rec.fails.push(`tab "${name}": page overflows by ${tm.overflowX}px`);
         }
         if (n < 5) rec.fails.push(`the enquiry panel shows ${n} tabs, expected five`);
-        // keyboard reach: ArrowRight / End reaches the last tab
-        if (n > 0) { await tabs.first().focus(); await page.keyboard.press("End"); const last = await page.evaluate(() => document.activeElement?.getAttribute("role")); rec.tabsKeyboard = last === "tab" ? "End reaches the last tab" : `End left focus on ${last}`; if (last !== "tab") rec.fails.push("keyboard: End does not reach the last tab"); }
+        // keyboard reach by element identity (a role=tab check alone passes when focus never moved): End focuses the LAST tab, Home the FIRST
+        if (n > 0) {
+          const idOf = (i) => tabs.nth(i).evaluate((e) => (e.id || e.textContent || "").trim());
+          await tabs.first().focus(); await page.keyboard.press("End"); const endOk = await tabs.nth(n - 1).evaluate((e) => document.activeElement === e);
+          await page.keyboard.press("Home"); const homeOk = await tabs.first().evaluate((e) => document.activeElement === e);
+          rec.tabsKeyboard = { endFocusesLast: endOk, homeFocusesFirst: homeOk, last: await idOf(n - 1), first: await idOf(0) };
+          if (!endOk) rec.fails.push("keyboard: End did not focus the last tab"); if (!homeOk) rec.fails.push("keyboard: Home did not focus the first tab");
+        }
       }
       // the Sales board: lanes and cards actually rendered, the last lane reachable by keyboard
       if (sc.boardLanes) {
         rec.board = await page.evaluate(() => ({ lanes: document.querySelectorAll("[data-board-col]").length, cards: document.querySelectorAll("li[data-clickable]").length, laneNames: [...document.querySelectorAll("[data-board-col]")].map((e) => (e.getAttribute("data-board-col") || "").slice(0, 20)) }));
         if (rec.board.lanes < 5 || rec.board.cards < 5) rec.fails.push(`board shows ${rec.board.lanes} lanes and ${rec.board.cards} cards`);
+        rec.board.boardViewConfirmed = (await page.locator("a[aria-current=page]").filter({ hasText: /^\s*Board\s*$/ }).count()) > 0; if (!rec.board.boardViewConfirmed) rec.fails.push("the Board view is not the selected view (Board link is not current)");
         const lastLane = page.locator("[data-board-col]").last(); const lb = await lastLane.boundingBox().catch(() => null);
         rec.board.lastLaneReachable = lb ? `last lane x=${Math.round(lb.x)}..${Math.round(lb.x + lb.width)} of window ${w}` : "no box";
       }
@@ -239,77 +254,104 @@ const bres = [];
 async function runBoundaries(browser) {
   const pages = new Map();
   const as = async (user) => { let p = pages.get(user); if (!p) { p = await newPage(browser, { width: 1280, height: 900 }, "light"); await login(p, `${user}@e2e.local`); pages.set(user, p); } return p; };
-  const grab = async (user, path) => {
-    const p = await as(user); let html = "", status = 0, rendered = "", finalPath = "";
-    try { const r = await p.request.get(`${BASE}${path}`, { timeout: 45000 }); status = r.status(); html = await r.text(); } catch (e) { html = `FETCH-ERROR ${e.message}`; }
-    try { await p.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: 45000 }); rendered = await p.locator("body").innerText(); finalPath = new URL(p.url()).pathname; } catch (e) { rendered = `NAV-ERROR ${e.message}`; }
-    return { html, status, rendered, finalPath };
-  };
-  const has = (txt, list) => list.filter((s) => txt.includes(s));
-  // check(label, user, path, { allow: {see: [..] | any-of lists}, deny: [values that must be absent everywhere], says: regex the rendered page must match })
-  const check = async (label, user, path, { see, absent = [], says, notSays }) => {
-    const g = await grab(user, path); const fails = []; const out = { label, user, path, status: g.status, finalPath: g.finalPath };
-    if (see) { const hit = see.some((s) => g.rendered.includes(s)); if (!hit) fails.push(`allowed value not rendered (${see[0]}...)`); }
-    for (const a of absent) { const lst = Array.isArray(a) ? a : [a]; const r = has(g.rendered, lst), h = has(g.html, lst); if (r.length) fails.push(`LEAK in rendered text: ${r[0]}`); if (h.length) fails.push(`LEAK in raw HTML/payload: ${h[0]}`); }
-    if (says && !says.test(g.rendered)) fails.push(`page does not say ${says}`);
-    if (notSays && notSays.test(g.rendered)) fails.push(`page says ${notSays}`);
-    out.result = fails.length ? "FAIL" : "PASS"; out.fails = fails; out.heading = (g.rendered.match(/^.*$/m) ?? [""])[0].slice(0, 50); out.excerpt = g.rendered.replace(/\s+/g, " ").slice(0, 160);
-    bres.push(out); console.log(`${out.result.padEnd(4)} [${user}] ${label}${fails.length ? "  <- " + fails.join(" | ") : ""}`);
+  // Both the raw response (what the server sent: HTML and the client payload) and the rendered page are read, each with its own error state: a failed fetch or navigation is never turned into an empty string that could satisfy an "absent" check.
+  const grab = async (user, path, { fresh } = {}) => {
+    const p = fresh ?? (await as(user)); const g = { fetchError: null, navError: null, rawStatus: 0, html: "", rendered: "", main: "", finalPath: "", finalSearch: "", hasShell: false };
+    try { const r = await p.request.get(`${BASE}${path}`, { timeout: 45000 }); g.rawStatus = r.status(); g.html = await r.text(); } catch (e) { g.fetchError = String(e.message).slice(0, 80); }
+    try {
+      const resp = await p.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: 45000 });
+      if (!resp) throw new Error("no response");
+      g.rendered = await p.locator("body").innerText(); const u = new URL(p.url()); g.finalPath = u.pathname; g.finalSearch = u.search.replace(/^\?/, "");
+      g.hasShell = (await p.locator("#main-content").count()) > 0; g.main = g.hasShell ? await p.locator("#main-content").innerText() : g.rendered;
+    } catch (e) { g.navError = String(e.message).slice(0, 80); }
     return g;
   };
-  const NOACC = /do not have access|not allowed|restricted to|don.t have access|No .* access|can.t see|not available to you|couldn.t find|not found|could not be found/i;
+  // check(label, user, path, spec): spec = { see | seeAny: [authorised formatting alternatives], seeAll: [markers all required], absent: [values (or lists of alternatives) that must not appear in the rendered text OR the raw response],
+  //   outcome: "allowed" | "denied" | "safe-empty" | "failed-read" (default: allowed when see is given, otherwise denied), denial: RegExp the MAIN region must match for a non-allowed outcome, expectPath, query, expectStatus }
+  const check = async (label, user, path, spec = {}) => {
+    const full = { ...spec, user, path }; if (full.see && !full.seeAny) full.seeAny = full.see; if (!full.outcome) full.outcome = full.seeAny || full.seeAll || full.seeRaw ? "allowed" : "denied";
+    if (/undefined|null/.test(path)) full.blocked = `the record id this path needs is missing from the local database (${path})`;
+    const g = full.blocked ? { fetchError: null, navError: null } : await grab(user, path); const j = judge(g, full);
+    const out = { label, user, path, outcome: full.outcome, status: g.rawStatus, finalPath: g.finalPath, finalSearch: g.finalSearch, result: j.result, fails: j.fails, expected: { seeAny: full.seeAny, seeAll: full.seeAll, denial: full.denial && String(full.denial), absent: full.absent ? "restricted markers (not stored)" : undefined }, main: (g.main ?? "").replace(/\s+/g, " ").slice(0, 160) };
+    bres.push(out); console.log(`${out.result.padEnd(7)} [${user}] ${label}${j.fails.length ? "  <- " + j.fails.join(" | ") : ""}${process.env.DISCOVER ? `\n          main: ${out.main}` : ""}`);
+    return g;
+  };
   // -- Inventory cost: seen by the founder with the cost right, absent for the warehouse operator
-  await check("Inventory costs shown to a founder (stock list)", "ceo", "/inventory/stock", { see: SENT.invCost });
-  if (ID.laptopItem) await check("Inventory costs shown to a founder (item panel)", "ceo", `/inventory/stock?open=${ID.laptopItem}`, { see: SENT.invCost });
-  await check("Inventory costs absent for the warehouse operator (stock list, rendered and raw)", "hr1", "/inventory/stock", { absent: [SENT.invCost], says: /Stock/ });
-  if (ID.laptopItem) await check("Inventory costs absent for the warehouse operator (item panel)", "hr1", `/inventory/stock?open=${ID.laptopItem}`, { absent: [SENT.invCost] });
-  await check("Inventory costs absent for the warehouse operator (labels)", "hr1", "/inventory/labels", { absent: [SENT.invCost] });
-  await check("Inventory costs absent for a person who only requests equipment (stock)", "lead", "/inventory/stock", { absent: [SENT.invCost] });
-  await check("Inventory costs absent for an ordinary employee (my equipment)", "emp", "/inventory/mine", { absent: [SENT.invCost], says: /Equipment assigned to me/ });
-  // -- Pay: HR Admin sees it, employee-only, line manager, project lead, other company, sys admin do not
-  await check("Pay shown to an HR Admin (employee detail, compensation)", "hr1", `/employees/${ID.longEmp}?tab=compensation`, { see: SENT.salaryLong });
-  for (const u of ["emp", "lead", "pol.worker", "admin"]) await check(`Pay absent for ${u} (employee detail)`, u, `/employees/${ID.longEmp}?tab=compensation`, { absent: [SENT.salaryLong, "Bilingual-Longname"] });
-  await check("Pay absent for the line manager of that employee (detail)", "mgr", `/employees/${ID.longEmp}?tab=compensation`, { absent: [SENT.salaryLong] });
+  const NF = DENIAL.notFound, NA = DENIAL.noAccess;
+  const hidden = { outcome: "denied", denial: /couldn.t find that|does not exist, or you do not have access/i, notSays: undefined };
+  const PAGE = (txt) => ({ outcome: "allowed", seeAll: [txt] }); // the allowed page rendered (marker), with the restricted value separately absent
+  // -- Inventory cost. Documented: the unit cost is shown in the item panel (founders / Inventory managers); the stock LIST has no cost column (the first round-1 "failure" expected it there).
+  // Original failure 1 was a wrong path: "Latest cost" is an opt-in column (lib/inventory/stock-list.ts; stock/page.tsx withCosts only when cols has "cost"). Test the path that can show it, and keep the default list as its own check.
+  const COSTCOLS = "/inventory/stock?cols=item,usable,warehouse,out,cost";
+  await check("Inventory costs shown to a founder (stock list, cost column chosen)", "ceo", COSTCOLS, { see: SENT.invCost, query: { cols: "item,usable,warehouse,out,cost" } });
+  await check("Inventory costs absent for the warehouse operator (stock list, cost column chosen)", "hr1", COSTCOLS, { ...PAGE("Scan a label"), absent: [SENT.invCost, "Latest cost"] });
+  await check("Inventory costs: the founder's default stock list has no cost column (cost is opt-in)", "ceo", "/inventory/stock", { outcome: "allowed", seeAll: ["Scan a label"], absent: [SENT.invCost] });
+  if (ID.laptopItem) await check("Inventory costs shown to a founder (item panel)", "ceo", `/inventory/stock?open=${ID.laptopItem}`, { see: SENT.invCost, query: { open: ID.laptopItem } });
+  await check("Inventory costs absent for the warehouse operator (stock list, rendered and raw)", "hr1", "/inventory/stock", { ...PAGE("Scan a label"), absent: [SENT.invCost] });
+  if (ID.laptopItem) await check("Inventory costs absent for the warehouse operator (item panel)", "hr1", `/inventory/stock?open=${ID.laptopItem}`, { ...PAGE("Scan a label"), absent: [SENT.invCost] });
+  await check("Inventory costs absent for the warehouse operator (labels)", "hr1", "/inventory/labels", { ...PAGE("Print labels"), absent: [SENT.invCost] });
+  await check("Inventory costs absent for a person who only requests equipment (stock)", "lead", "/inventory/stock", { ...PAGE("Scan a label"), absent: [SENT.invCost] });
+  await check("Inventory costs absent for an ordinary employee (my equipment)", "emp", "/inventory/mine", { ...PAGE("Equipment assigned to me"), absent: [SENT.invCost] });
+  // -- Pay
+  await check("Pay shown to an HR Admin (employee detail, compensation)", "hr1", `/employees/${ID.longEmp}?tab=compensation`, { see: SENT.salaryLong, query: { tab: "compensation" } });
+  for (const u of ["emp", "lead", "pol.worker"]) await check(`Pay absent for ${u} (employee detail is not found for them)`, u, `/employees/${ID.longEmp}?tab=compensation`, { ...hidden, absent: [SENT.salaryLong, "Bilingual-Longname"] });
+  // The round-1 check listed the employee NAME next to pay for the system administrator. The documented read-only employee metadata (name, title) is allowed; only pay is forbidden.
+  const PROT = [SENT.salaryLong, "FICT-IBAN-6001", "FICT-PASS-7771", "LONG-GOAL-6001", "LONG-LEAVE-6001", "LONG-APPRAISAL-6001"];
+  // Original failure 2: allowed read-only metadata (name, title) was listed with pay. Separated; positive control on the SAME populated record.
+  await check("Pay and bank shown to an HR Admin on the same record (positive control)", "hr1", `/employees/${ID.longEmp}?tab=compensation`, { seeAll: ["Bilingual-Longname", "FICT-IBAN-6001"], seeAny: SENT.salaryLong });
+  for (const u of ["admin", "sysadmin.unlinked"]) await check(`Protected HR content absent for system administrator ${u} (name/title metadata allowed)`, u, `/employees/${ID.longEmp}?tab=compensation`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: PROT });
+  await check("Protected HR content absent for an unrelated employee (record not found, name absent too)", "emp.unrelated", `/employees/${ID.longEmp}?tab=compensation`, { ...hidden, absent: [...PROT, "Bilingual-Longname"] });
+  // Private contact/birth data: OWNER DECISION 1 (not pass/fail of a rule). Recorded as an observation row, see docs: system administrator is "read-only metadata"; contact/DoB are not listed either way.
+  await check("OBSERVATION (owner decision): contact and date of birth visible to system administrator on Overview", "sysadmin.unlinked", `/employees/${ID.longEmp}`, { outcome: "allowed", seeAll: ["long.private.6001@example.invalid"], observation: true });
+  await check("Pay and bank absent for the line manager of that employee (detail)", "mgr", `/employees/${ID.longEmp}?tab=compensation`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: PROT.filter((m) => !/GOAL|LEAVE|APPRAISAL/.test(m)) });
+  await check("Appraisal text shown to HR on the appraisal page (positive control)", "hr1", "/performance/appraisals/00000000-0000-4000-8000-0000d0007101", { seeRaw: ["LONG-APPRAISAL-6001"] });
+  for (const u of ["sysadmin.unlinked", "admin", "emp.unrelated"]) await check(`Appraisal text absent for ${u}`, u, "/performance/appraisals/00000000-0000-4000-8000-0000d0007101", { outcome: "denied", denial: /couldn.t find that|do not have|not (?:allowed|available)|restricted|could not load/i, absent: ["LONG-APPRAISAL-6001"] });
+  // Managerless employee: unlinked login must not gain manager data (page.tsx manager_id === session.employeeId is null === null). Data is checked; displayed tabs are a separate observation.
+  const NOB = ["NOBOSS-GOAL-7001", "NOBOSS-LEAVE-7001", "NOBOSS-APPRAISAL-7001", "66,666.66", "FICT-IBAN-7001", "FICT-PASS-7001"];
+  for (const tab of ["employment", "leave", "performance", "compensation"]) await check(`Managerless employee: no protected data for the unlinked system administrator (${tab} tab)`, "sysadmin.unlinked", `/employees/${ID.noboss}?tab=${tab}`, { outcome: "allowed", seeAll: ["Noor"], absent: NOB });
+  await check("Managerless employee: HR sees pay, bank and passport (positive control)", "hr1", `/employees/${ID.noboss}?tab=compensation`, { seeAll: ["Noor", "FICT-IBAN-7001"] });
   await check("Payroll run shown to HR / Finance people", "hr1", `/payroll/${ID.run}`, { see: SENT.salaryLong });
-  for (const u of ["emp", "mgr", "lead", "pol.worker"]) await check(`Payroll run absent for ${u}`, u, `/payroll/${ID.run}`, { absent: [SENT.salaryLong, SENT.salaryEve] });
-  for (const u of ["emp", "mgr", "pol.worker"]) await check(`Payroll list absent for ${u}`, u, "/payroll", { absent: [SENT.salaryLong, SENT.salaryEve] });
-  await check("Other-company pay absent for the UAE founder (Polish employee)", "ceo", `/employees/${ID.pola}`, { absent: [SENT.salaryPol] });
-  await check("Other-company pay absent for a UAE HR-only login's employee list", "emp", "/employees", { absent: [SENT.salaryPol, SENT.salaryLong, "Bilingual-Longname", "Pracownik"] });
-  // -- HR data for an employee-only login
-  for (const p of ["/employees", "/payroll", "/performance/cycles", "/audit-log", "/people-access", "/admin/companies"]) await check(`Employee-only login: ${p} is refused or empty of other people's data`, "emp", p, { absent: [SENT.salaryLong, SENT.salaryEve, "Bilingual-Longname", "Fictional shader"] });
-  await check("Employee-only login sees own leave only", "emp", "/leave", { see: ["Fictional family trip"], absent: [SENT.title.leoLeave] });
-  await check("Employee-only login: approvals queue holds nobody else's request", "emp", "/approvals", { absent: [SENT.title.leoClaim, SENT.title.leoLeave, SENT.title.maxSheet] });
-  await check("Manager sees the waiting approvals of the people reporting to them", "mgr", "/approvals", { see: ["Eve", "Leo"] });
-  await check("Employee cannot open a colleague's timesheet", "emp", `/timesheets/${ID.tsOther}`, { absent: [SENT.title.maxSheet] });
-  await check("Employee cannot open a colleague's claim", "emp", `/reimbursements/${ID.claimLeo}`, { absent: [SENT.title.leoClaim] });
+  for (const u of ["emp", "mgr", "lead", "pol.worker"]) await check(`Payroll run absent for ${u}`, u, `/payroll/${ID.run}`, { ...hidden, absent: [SENT.salaryLong, SENT.salaryEve] });
+  for (const u of ["emp", "mgr", "pol.worker"]) await check(`Payroll list absent for ${u}`, u, "/payroll", { outcome: "denied", denial: /Payroll export is restricted to HR Admin, Finance, CEO, and CTO/i, absent: [SENT.salaryLong, SENT.salaryEve] });
+  await check("Other-company pay absent for the UAE founder (Polish employee)", "ceo", `/employees/${ID.pola}`, { ...hidden, absent: [SENT.salaryPol] });
+  await check("Other-company pay absent for an employee's own list (scoped list, no Polish or other people's rows)", "emp", "/employees", { outcome: "safe-empty", denial: /You and the people who report to you/i, absent: [SENT.salaryPol, SENT.salaryLong, "Bilingual-Longname", "Pracownik"] });
+  const EMPONLY = { "/employees": ["safe-empty", /You and the people who report to you/i], "/payroll": ["denied", /Payroll export is restricted/i], "/performance/cycles": ["denied", /Performance cycles are managed by HR Admin/i], "/audit-log": ["denied", /audit log is restricted to HR Admin and System Administrator/i], "/people-access": ["denied", /You cannot manage people or access/i], "/admin/companies": ["denied", /need the System Administrator role/i] };
+  for (const [p, [outcome, denial]] of Object.entries(EMPONLY)) await check(`Employee-only login: ${p} is ${outcome === "denied" ? "refused" : "scoped to their own team"}`, "emp", p, { outcome, denial, absent: [SENT.salaryLong, SENT.salaryEve, "Bilingual-Longname", "Fictional shader"] });
+  // The leave list shows balances, dates and type (not the free-text reason): the round-1 marker "Fictional family trip" was the wrong thing to expect.
+  await check("Employee-only login sees own leave request (dates and status; reason text is approver-only)", "emp", "/leave", { seeAll: ["Your leave balances and requests", ID.eveLeaveStart ?? "2027-01-05"], absent: [SENT.title.leoLeave, "Fictional family trip"] });
+  await check("Approver sees the reason text of the request (positive control)", "mgr", "/approvals", { seeAll: ["Fictional family trip"] });
+  await check("Employee-only login: approvals queue holds nobody else's request", "emp", "/approvals", { outcome: "safe-empty", denial: /Nothing waiting on you right now/i, absent: [SENT.title.leoClaim, SENT.title.leoLeave, SENT.title.maxSheet] });
+  await check("Manager sees the waiting approvals of the people reporting to them", "mgr", "/approvals", { seeAll: ["Eve", "Leo"] });
+  await check("Employee cannot open a colleague's timesheet", "emp", `/timesheets/${ID.tsOther}`, { ...hidden, absent: [SENT.title.maxSheet] });
+  await check("Employee cannot open a colleague's claim", "emp", `/reimbursements/${ID.claimLeo}`, { ...hidden, absent: [SENT.title.leoClaim] });
   await check("Employee sees own timesheet hours", "emp", `/timesheets/${ID.ts}`, { see: ["Fictional installation planning"] });
-  // -- Finance amounts
+  // -- Finance
   await check("Finance amounts shown to a Finance person (budget detail)", "hr1", `/finance/project-budgets/${ID.expo}`, { see: SENT.budget });
   await check("Finance amounts shown read-only to the view-only founder", "ceo", `/finance/project-budgets/${ID.expo}`, { see: SENT.budget });
   for (const u of ["emp", "lead", "pol.worker"]) {
-    await check(`Finance amounts absent for ${u} (list)`, u, "/finance/project-budgets", { absent: [SENT.budget] });
-    await check(`Finance amounts absent for ${u} (budget detail)`, u, `/finance/project-budgets/${ID.expo}`, { absent: [SENT.budget] });
+    await check(`Finance amounts absent for ${u} (list)`, u, "/finance/project-budgets", { outcome: "denied", denial: /do not have access to project budgets/i, absent: [SENT.budget] });
+    await check(`Finance amounts absent for ${u} (budget detail)`, u, `/finance/project-budgets/${ID.expo}`, { outcome: "denied", denial: /do not have access to this budget/i, absent: [SENT.budget] });
   }
-  await check("Finance amounts absent for a project member without budget access (project budget tab)", "hr", `/projects/${ID.expo}/budget`, { absent: [SENT.budget] });
-  // -- other company: a Polish employee reaches nothing of the UAE company
-  await check("Other company: Sales enquiry hidden", "pol.worker", `/sales/opportunities/${ID.oppNew}`, { absent: [SENT.title.enquiry] });
-  await check("Other company: Sales list hidden", "pol.worker", "/sales/opportunities?status=all", { absent: [SENT.title.enquiry] });
-  await check("Other company: project hidden", "pol.worker", `/projects/${ID.expo}`, { absent: [SENT.title.expo] });
-  await check("Other company: projects list hidden", "pol.worker", "/projects", { absent: [SENT.title.expo] });
-  await check("Other company: inventory request hidden", "pol.worker", `/inventory/requests/${ID.request}`, { absent: ["Fictional gallery kit"] });
-  await check("Other company: timesheet hidden", "pol.worker", `/timesheets/${ID.ts}`, { absent: [SENT.title.eveSheet, "Fictional installation planning"] });
-  await check("Other company: employee detail hidden", "pol.worker", `/employees/${ID.longEmp}`, { absent: [SENT.title.longEmp] });
-  await check("Other company: Polish founder cannot open UAE budget", "pol.exec", `/finance/project-budgets/${ID.sup}`, { absent: ["Fictional truck"] });
-  // -- Sales and Projects: a person without the grant
-  await check("Sales without a Sales grant is a calm no-access card", "admin", "/sales/opportunities", { absent: [SENT.title.enquiry], says: /do not have Sales access|not.*access/i });
-  await check("Inventory without a grant is a calm no-access card", "admin", "/inventory/stock", { absent: [SENT.invCost, "Laptop 14 inch"] });
+  await check("Finance amounts absent for a project member without budget access (project budget tab)", "hr", `/projects/${ID.expo}/budget`, { outcome: "allowed", seeAll: ["Fictional Heritage Expo"], absent: [SENT.budget] });
+  // -- Other company
+  for (const [lbl, path, mk] of [["Sales enquiry", `/sales/opportunities/${ID.oppNew}`, SENT.title.enquiry], ["Sales list", "/sales/opportunities?status=all", SENT.title.enquiry]]) await check(`Other company: ${lbl} hidden`, "pol.worker", path, { outcome: "denied", denial: /do not have Sales access/i, absent: [mk], expectPath: path.split("?")[0] });
+  for (const [lbl, path] of [["project", `/projects/${ID.expo}`], ["projects list", "/projects"]]) await check(`Other company: ${lbl} hidden`, "pol.worker", path, { outcome: "denied", denial: /do not have Projects access/i, absent: [SENT.title.expo] });
+  await check("Other company: inventory request hidden", "pol.worker", `/inventory/requests/${ID.request}`, { outcome: "denied", denial: /does not exist, or you do not have access to it/i, absent: ["Fictional gallery kit"] });
+  await check("Other company: timesheet hidden", "pol.worker", `/timesheets/${ID.ts}`, { ...hidden, absent: [SENT.title.eveSheet, "Fictional installation planning"] });
+  await check("Other company: employee detail hidden", "pol.worker", `/employees/${ID.longEmp}`, { ...hidden, absent: [SENT.title.longEmp] });
+  // The Polish executive holds a DELIBERATE UAE Budget finance grant (seed/budget.sh). B1 verified the grant rows; the grant-independent denial is proved with the UNGRANTED executive.
+  await check("Polish executive WITH a deliberate UAE Finance grant reads the UAE budget (positive control)", "pol.exec", `/finance/project-budgets/${ID.sup}`, { seeAll: ["Fictional truck"] });
+  for (const u of ["pol.exec.nogrant", "pol.worker"]) {
+    await check(`Same-role Polish executive WITHOUT the grant (${u}): UAE budget detail denied`, u, `/finance/project-budgets/${ID.sup}`, { outcome: "denied", denial: /do not have access to this budget/i, absent: ["Fictional truck", "Fictional specialist crane", "2,750,000"] });
+    await check(`${u}: UAE budget list denied`, u, "/finance/project-budgets", { outcome: "denied", denial: /do not have access to project budgets/i, absent: ["Fictional truck", "2,750,000"] });
+  }
+  // -- No grant
+  await check("Sales without a Sales grant is a calm no-access card", "admin", "/sales/opportunities", { outcome: "denied", denial: /do not have Sales access/i, absent: [SENT.title.enquiry] });
+  await check("Inventory without a grant is a calm no-access card", "admin", "/inventory/stock", { outcome: "denied", denial: /do not have Inventory access/i, absent: [SENT.invCost, "Laptop 14 inch"] });
   // -- a failed read says it could not load (a malformed record id makes the server read fail): never "empty", never "no access"
   for (const [label, user, path] of [["employee", "hr1", "/employees/not-a-uuid"], ["project", "mgr", "/projects/not-a-uuid"], ["inventory request", "ceo", "/inventory/requests/not-a-uuid"], ["payroll run", "hr1", "/payroll/not-a-uuid"], ["timesheet", "emp", "/timesheets/not-a-uuid"], ["reimbursement", "emp", "/reimbursements/not-a-uuid"], ["sales enquiry", "ceo", "/sales/opportunities/not-a-uuid"], ["finance budget", "hr1", "/finance/project-budgets/not-a-uuid"]]) {
-    const g = await grab(user, path); const t = g.rendered.replace(/\s+/g, " ");
-    const out = { label: `Malformed ${label} id: the page says what happened`, user, path, status: g.status, excerpt: t.slice(0, 200) };
-    const saysCould = /could not load|couldn.t load|could not be loaded/i.test(t); const saysNotFound = /not found|couldn.t find|could not be found|doesn.t exist/i.test(t); const saysNoAccess = /do not have access|not allowed/i.test(t);
-    out.result = saysCould || saysNotFound ? "PASS" : "FAIL"; out.fails = out.result === "FAIL" ? [`neither "could not load" nor "not found": ${saysNoAccess ? "says no access" : "silent or empty"}`] : [];
-    out.kind = saysCould ? "could-not-load" : saysNotFound ? "not-found" : saysNoAccess ? "no-access" : "unlabelled"; bres.push(out); console.log(`${out.result.padEnd(4)} [${user}] ${out.label} -> ${out.kind}`);
+    // a malformed id makes the server read fail: the page must SAY so ("could not load", or "not found" when the route resolves the id itself); never an empty page, never "no access"
+    await check(`Malformed ${label} id: the page says what happened`, user, path, { outcome: "failed-read", denial: new RegExp(`${DENIAL.couldNotLoad.source}|${DENIAL.notFound.source}`, "i"), expectPath: path.split("?")[0], notSays: DENIAL.noAccess });
   }
   for (const p of pages.values()) await p.context().close();
 }

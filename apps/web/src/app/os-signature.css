@@ -336,3 +336,9 @@ html[data-theme="light"] .os-tk-pill[data-tone="amber"] { color: hsl(30 95% 18%)
 .os-signature :is(.os-table th, th.text-os-ui) { font-size: max(12px, 13px * var(--os-scale)); }
 /* The phone hero avatar initials were 0.625rem (9px): hold them at the 12px floor inside the same 24px circle. */
 @media (max-width: 639px) { .os-signature .os-hero .os-avatar[data-size="lg"] { font-size: 12px; } }
+
+/* Touch (round 2): on a coarse pointer every tab, top-bar control and Tracker chip keeps a 40 CSS px target. Pixel-based on purpose: the rem-based utility is 38px on a touch tablet and 36px on a touch laptop because the signature root is scaled (S1 ratios unchanged). Desktop mouse density is untouched (media query). */
+@media (pointer: coarse) {
+  .os-signature .os-tab { min-height: 40px; display: inline-flex; align-items: center; }
+  .os-signature .os-top-ctl, .os-signature .os-tk-chip { min-height: 40px; }
+}

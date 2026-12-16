@@ -79,7 +79,7 @@ export function BackLink({ section, fallback, children, className, iconOnlyOnPho
     <Link
       href={href}
       onClick={() => write(key(section, "restore"), "1")}
-      className={cn("inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+      className={cn("inline-flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] rounded-md text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
     >
       <ArrowLeft className={cn("h-3.5 w-3.5", iconOnlyOnPhone && "max-sm:h-5 max-sm:w-5")} aria-hidden /> {iconOnlyOnPhone ? <span className="max-sm:sr-only">{children}</span> : children}
     </Link>

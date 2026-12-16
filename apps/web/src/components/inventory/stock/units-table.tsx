@@ -58,7 +58,7 @@ export function UnitsTable({ units, showWhere, showCost, truncated }: { units: r
               {showCost ? <TableCell data-label="Cost" className="whitespace-nowrap tabular-nums lg:text-right">{u.cost ?? "—"}</TableCell> : null}
               <TableCell data-label="Label">
                 <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                  <label className="inline-flex items-center gap-1.5 text-sm"><input type="checkbox" checked={picked.has(u.id)} onChange={() => toggle(u.id)} aria-label={`Select ${u.code} to print its label`} className="h-4 w-4" /> Select</label>
+                  <label className="inline-flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm"><input type="checkbox" checked={picked.has(u.id)} onChange={() => toggle(u.id)} aria-label={`Select ${u.code} to print its label`} className="h-4 w-4" /> Select</label>
                   <Link href={labelHref([u.code])} className="whitespace-nowrap text-sm font-medium underline-offset-2 hover:underline" aria-label={`Print the label for ${u.code}`}>Print label</Link>
                 </span>
               </TableCell>

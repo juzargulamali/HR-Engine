@@ -21,7 +21,7 @@ export default async function CloseOpportunityPage({ params, searchParams }: { p
   if (result.kind === "not_found") notFound();
   const heading = <h1 className="text-2xl font-semibold">Close this opportunity</h1>;
   const backTo = (
-    <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to the enquiry
     </Link>
   );
@@ -40,7 +40,7 @@ export default async function CloseOpportunityPage({ params, searchParams }: { p
   const view = buildOppView(ctx, detail, result.failed);
   const { opp } = view;
   const back = (
-    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to {opp.reference}
     </Link>
   );

@@ -46,7 +46,7 @@ export function SegmentedControl<T extends string>({
             title={opt.label}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "max-w-[16rem] shrink-0 truncate rounded-[5px] px-3 py-1.5 in-[.os-signature]:pointer-coarse:min-h-10 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "max-w-[16rem] shrink-0 truncate rounded-[5px] px-3 py-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >

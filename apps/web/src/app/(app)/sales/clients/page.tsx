@@ -96,7 +96,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
     const qs = p.toString();
     return qs ? `/sales/clients?${qs}` : "/sales/clients";
   };
-  const pagerLink = "inline-flex min-h-10 items-center gap-1 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60";
+  const pagerLink = "inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60";
   const pager = win.pages > 1 ? (
     <nav aria-label="Pages of organisations" className="flex flex-wrap items-center gap-2" data-testid="clients-pager">
       {win.page > 1 ? <Link href={address({ page: win.page > 2 ? String(win.page - 1) : null })} className={pagerLink} rel="prev"><ChevronLeft className="h-4 w-4" aria-hidden /> Previous page</Link> : null}

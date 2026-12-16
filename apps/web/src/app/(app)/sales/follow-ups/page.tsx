@@ -386,7 +386,7 @@ function NeedsAttention({ items, open, who, moreHref }: { items: AttentionItem[]
           {items.slice(0, MAX_ATTENTION).map((a, i) => (
             <li key={`${a.kind}-${a.opportunityId}-${i}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1.5 text-sm">
               <div className="min-w-0">
-                <PanelLink href={open(a.opportunityId)} className="break-words font-medium underline-offset-2 hover:underline">{a.title}</PanelLink>
+                <PanelLink href={open(a.opportunityId)} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{a.title}</PanelLink>
                 <span className="text-muted-foreground"> · {a.reference}</span>
               </div>
               <span className="whitespace-nowrap font-medium text-[hsl(var(--os-amber))]">{ATTENTION_LABEL[a.kind] ?? a.detail}{a.kind === "hold_review" && a.at ? ` · ${formatDate(a.at)}` : ""}</span>

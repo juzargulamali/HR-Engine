@@ -54,7 +54,7 @@ export function TimelineList({ items, initial = "all" }: { items: TimelineItem[]
   const list = view === "people" ? people : view === "system" ? system : items;
   const tab = (id: TimelineFilter, label: string, n: number) => (
     <button type="button" role="tab" aria-selected={view === id} onClick={() => { setView(id); setShown(PAGE); }}
-      className={cn("inline-flex min-h-10 items-center gap-1.5 rounded px-3 text-sm font-medium", view === id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
+      className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded px-3 text-sm font-medium", view === id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
       {label} <span className="tabular-nums">{n}</span>
     </button>
   );

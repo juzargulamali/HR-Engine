@@ -39,7 +39,7 @@ export function ProjectHeader({ back, reference, title, company, meta, teamNames
   const seed = bandSeed(reference);
   const mark = bandMonogram(title);
   const artStyle = { "--os-band-ax": `${seed.x}%`, "--os-band-ay": `${seed.y}%`, "--os-band-step": `${seed.step}rem` } as React.CSSProperties;
-  const linkClass = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9";
+  const linkClass = "inline-flex min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9";
   return (
     <header className="os-band" data-testid="project-header" data-details={open ? "true" : "false"} style={artStyle}>
       {/* Abstract artwork only (a plan grid and rings placed from the reference). It carries no project image, client or event and makes no request. */}

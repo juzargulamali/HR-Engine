@@ -36,7 +36,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
   if (result.kind !== "ok") {
     return (
       <div className="space-y-5">
-        <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to the enquiry
         </Link>
         <h1 className="text-2xl font-semibold">Handover package</h1>
@@ -51,7 +51,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
   const { opp, canEdit } = view;
   const retry = `/sales/opportunities/${opp.id}/handover`;
   const back = (
-    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to {opp.reference}
     </Link>
   );

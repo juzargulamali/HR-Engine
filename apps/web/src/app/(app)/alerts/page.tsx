@@ -97,7 +97,7 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
           const n = v === "all" ? scoped.length : counts[v];
           return (
             <Link key={v} href={here({ view: v === "all" ? null : v })} aria-current={view === v ? "page" : undefined}
-              className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 text-sm font-medium", view === v ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+              className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded-md border px-3 text-sm font-medium", view === v ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
               {v === "all" ? "All" : STATE_LABEL[v]} <span className="text-os-ui">{read ? n : "—"}</span>
             </Link>
           );

@@ -185,6 +185,13 @@ node os-shell-checks/project-main-compat-flow.mjs        # compatibility smoke t
 `projects-flow.mjs` was repaired on 2026-11-15 against the current screens: project teams and work packages (renamed controls), suggested stages behind their disclosure, "All site timeline items" on the Site schedule, and the project's Chat group in place of the Discussion tab. It also drives individual tasks on the client timeline (choice, preview, issue, PDF with planted secret strings, member and summary-only refusals). It takes about 15 minutes; `STEP_TIMEOUT=12000` shortens waits while repairing a step.
 
 # Correction round 1 (Signature): local stack only, fictional data, read-only unless stated
+# node os-shell-checks/boundary-selftest.mjs         # 17 simulated failed loads / wrong pages / leaks must each be judged correctly (pure, no browser)
+# node os-shell-checks/boundary-selftest-live.mjs    # signed-out visit, aborted request, HTTP 500 and a missing denial text through the real browser path (local stack)
+# bash os-shell-checks/seed/boundary-fixtures.sh     # after populated-modules.sh: private-data markers, unlinked system administrator, unrelated employee, managerless employee, ungranted Polish executive (local-only guard)
+# node os-shell-checks/touch-audit.mjs               # touch emulation (coarse pointer) at 360/390/768 over 55 screens; MODE=desktop keeps the mouse widths separate; OUT=dir
+# node os-shell-checks/sales-checks.mjs              # five enquiry tabs (click, selected, panel, in view, End/Home by element identity) and the 390px Board last-lane keyboard reach
+# node os-shell-checks/panel-escape.mjs              # nested Escape (menu, dialog), unsaved-edit prompt (cancel/confirm), pointer access to the visible list
+# node os-shell-checks/exemption-proof.mjs           # proof for each launcher-overlap exemption (also called by signature-visual.mjs)
 # node os-shell-checks/launcher-cases.mjs            # Board switch, employee Open links and Tracker Excel menu against the floating launchers (hit tests, touch tap on Board's edge)
 # node os-shell-checks/panel-clearance.mjs           # JARVIS and Chat panels against the top bar (desktop, short laptop, phones): hit tests, theme toggle with the panel open, Escape focus return
 # node os-shell-checks/my-day-focus-order.mjs        # Tab and Shift+Tab through My Day at 390, 768 and 1363: card order, contiguity, nothing under fixed elements

@@ -44,6 +44,8 @@ RLS: access needs a `crm_company_grants` row for the company; founders see every
 
 **Phase 1B S2 to S7 (Signature rollout, stacked draft PRs, not merged):** no migration and no SQL; presentation and local UI state only. Per-stage deltas, measured results and named gaps: `modules/signature-design.md` section 10. The migration ledger is unchanged.
 
+**Phase 1B S7 correction round 2 (same draft PR #121, not merged):** no migration, SQL, permission or RLS change. Boundary tests rebuilt around a verdict function (PASS, FAIL, BLOCKED), five round-1 failures classified, touch targets measured on touch emulation and fixed where reproduced, launcher exemptions proved; results and open owner decisions in `modules/signature-design.md` section 12. Local stack only: hosted database, signed-in Preview by a person and Production remain unverified.
+
 **Phase 1B S7 correction round 1 (same draft PR #121, not merged):** no migration and no SQL. Launcher scope, side-panel focus containment, My Day document order, launcher clearances, save-confirmation message, Finance filter wrap and text-wrapping fixes, plus harness corrections; results with the tested tree on each (local stack, fictional data, production build; hosted database, signed-in Preview, real phone and Production `Unverified`): `modules/signature-design.md` section 11 and the evidence package.
 
 ### A.3 Projects & Tasks (`20261120000000` to `…0600`, plus `20261216000200/820/900`)
