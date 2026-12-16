@@ -1,0 +1,23 @@
+/* Signature module rules: my-day. Every rule is scoped under .os-signature. */
+
+/* Rows that link to the work: a comfortable target, a quiet hover, a visible keyboard focus. Presentation only. */
+.os-signature .os-myday .os-myday-row { min-height: 2.75rem; }
+.os-signature .os-myday .os-myday-row:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; box-shadow: none; }
+
+/* An overdue or due-today item carries a thin edge in the alert colour; the words still say why. */
+.os-signature .os-myday [data-urgent="true"] > .os-myday-row { box-shadow: inset 2px 0 0 hsl(var(--destructive)); border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
+
+/* Small text links in a card header: 40px tall on touch screens. */
+@media (pointer: coarse) {
+  .os-signature .os-myday .os-myday-link { display: inline-flex; align-items: center; min-height: 2.5rem; }
+}
+
+/* The hero's quick actions share the row on a phone and stay 40px tall. */
+@media (max-width: 639px) {
+  .os-signature .os-myday .os-hero-actions { width: 100%; }
+  .os-signature .os-myday .os-hero-actions > a { flex: 1 1 auto; justify-content: center; min-height: 2.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .os-signature .os-myday .os-myday-row, .os-signature .os-myday .os-myday-row * { transition: none !important; }
+}
