@@ -14,9 +14,9 @@ export function NextActions({ exceptions }: { exceptions: readonly Exception[] }
       <CardContent>
         <ul className="space-y-2">
           {exceptions.map((x) => (
-            <li key={x.key} className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid={`next-action-${x.key}`}>
+            <li key={x.key} className="flex flex-wrap items-center justify-between gap-2 pe-10 text-sm" data-testid={`next-action-${x.key}`}>
               <span className={cn("font-medium", x.tone === "attention" ? "text-warning" : "text-foreground")}>{x.label}</span>
-              <Link href={x.href} className="text-accent hover:underline">
+              <Link href={x.href} className="inline-flex items-center justify-center text-accent hover:underline in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
                 Open
               </Link>
             </li>

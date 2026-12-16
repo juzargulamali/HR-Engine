@@ -37,18 +37,18 @@ export function MyWorkToday({ work }: { work: WorkToday | "error" }) {
             if (rows.length === 0) return null;
             return (
               <div key={g}>
-                <h3 className="mb-0.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{GROUP_TITLE[g]}</h3>
+                <h3 className="mb-0.5 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{GROUP_TITLE[g]}</h3>
                 <ul className="-mx-2 divide-y divide-border/60">
                   {rows.map((r) => (
                     <li key={r.id}>
-                      <Link href={r.href} className="group flex items-start gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Link href={r.href} className="os-myday-row group flex items-start gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <span className="min-w-0 flex-1">
                           <span className="block break-words font-medium">{r.title}</span>
-                          <span className="block break-words text-[13px] text-muted-foreground">
+                          <span className="block break-words text-os-ui text-muted-foreground">
                             {r.project} · <span className={r.overdue ? "font-medium text-destructive" : undefined}>{r.dueText}</span>
                           </span>
                           {r.blocked ? (
-                            <span className="mt-0.5 block break-words text-[13px] text-[hsl(var(--os-amber))]">
+                            <span className="mt-0.5 block break-words text-os-ui text-[hsl(var(--os-amber))]">
                               Blocked: {r.blocked.reason}
                               {r.blocked.unblockBy ? ` · ${r.blocked.unblockBy} can unblock it` : ""}
                             </span>

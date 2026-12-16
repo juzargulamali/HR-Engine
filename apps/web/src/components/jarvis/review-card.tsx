@@ -100,14 +100,14 @@ export function ReviewCard({ state, companyStale, api, onState, onRegisterOrg }:
     </div>
   );
   const fromBrief = (f: string) => card.fromBrief.includes(f);
-  const tag = (f: string) => (fromBrief(f) ? <span className="ml-1 rounded bg-secondary px-1 text-[10px] font-normal text-muted-foreground">from your brief</span> : null);
+  const tag = (f: string) => (fromBrief(f) ? <span className="ml-1 rounded bg-secondary px-1 text-os-fine font-normal text-muted-foreground">from your brief</span> : null);
 
   if (phase.kind === "done") {
     return (
       <section aria-label="Enquiry created" className="space-y-2 rounded-lg border border-success/40 bg-success/10 p-3 text-sm" data-testid="jarvis-result">
         <p className="font-medium text-success">Enquiry {phase.reference} was created.</p>
         <p className="text-muted-foreground">{phase.replayed ? "This had already been saved; nothing was created twice. " : ""}JARVIS added it to {card.company.name} with you as the owner, and recorded that you approved it.</p>
-        <Link href={phase.href} className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link>
+        <Link href={phase.href} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link>
       </section>
     );
   }
@@ -237,7 +237,7 @@ export function ReviewCard({ state, companyStale, api, onState, onRegisterOrg }:
         <Button type="button" size="sm" onClick={() => void create()} disabled={!canCreate} aria-disabled={!canCreate} data-testid="create-enquiry">{phase.kind === "saving" ? "Creating…" : "Create enquiry"}</Button>
         {dirty ? <span className="text-xs text-muted-foreground">You changed something: review the changes first.</span> : null}
       </div>
-      {confirmation && card.valid && !dirty ? <p className="text-[11px] text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
+      {confirmation && card.valid && !dirty ? <p className="text-os-fine text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { claimAmount } from "@/lib/format/claim-amount";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -535,7 +536,7 @@ export default async function ApprovalsPage() {
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-xs truncate text-muted-foreground">{request.reason ?? "—"}</TableCell>
+                      <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{request.reason ?? "—"}</TableCell>
                       <TableCell>
                         <div className="space-y-0.5">
                           <StatusBadge status="pending_approval" />
@@ -585,7 +586,7 @@ export default async function ApprovalsPage() {
                       </TableCell>
                       <TableCell>{claim.claim_date}</TableCell>
                       <TableCell>
-                        {claim.currency} {claim.total_amount}
+                        {claim.currency} {claimAmount(claim.total_amount)}
                       </TableCell>
                       <TableCell>
                         <div className="space-y-0.5">

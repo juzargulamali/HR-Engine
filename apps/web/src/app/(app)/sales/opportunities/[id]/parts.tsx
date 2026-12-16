@@ -32,4 +32,4 @@ export function Fact({ label, hint, children, className }: { label: string; hint
 
 export const Muted = ({ children, className }: { children: React.ReactNode; className?: string }) => <p className={cn("text-sm text-muted-foreground", className)}>{children}</p>;
 
-export const SubHeading = ({ children }: { children: React.ReactNode }) => <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
+export const SubHeading = ({ children }: { children: React.ReactNode }) => <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;

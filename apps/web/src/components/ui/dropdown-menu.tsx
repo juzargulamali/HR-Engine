@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -26,6 +26,19 @@ export function DropdownMenu({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // The control that really opened the list (the pressed element, or the focused one for a keyboard open). The focus goes back to it, not to the
+  // first button found in the wrapper, so a trigger with several controls, or two menus with the same label, return to the right one.
+  const opener = useRef<HTMLElement | null>(null);
+  const restoreFocus = useCallback(() => {
+    const el = opener.current;
+    if (el && el.isConnected && !menuRef.current?.contains(el)) el.focus();
+  }, []);
+  // For an item that shuts the list after it is chosen: the list becomes inert, so a focus that was inside it goes back to the opener.
+  const [closeFromItem] = useState(() => () => {
+    const inside = !!menuRef.current?.contains(document.activeElement);
+    setOpen(false);
+    if (inside) restoreFocus();
+  });
   // Where the list really goes. It starts where the page asked for it and is nudged on opening so that it never runs outside the
   // screen or outside the panel or table it sits in (which would cut it off).
   const [place, setPlace] = useState<{ x: number; flipUp: boolean }>({ x: 0, flipUp: false });
@@ -44,7 +57,7 @@ export function DropdownMenu({
       // the page. It returns to the button that opened the list (the first control in this wrapper). A mouse user's focus is left where it is.
       const inside = !!menuRef.current?.contains(document.activeElement);
       setOpen(false);
-      if (inside) Array.from(ref.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? []).find((el) => !menuRef.current?.contains(el))?.focus();
+      if (inside) restoreFocus();
     }
     document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKey);
@@ -52,7 +65,7 @@ export function DropdownMenu({
       document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, restoreFocus]);
 
   useEffect(() => {
     if (!open || !keyboardNav) return;
@@ -83,7 +96,13 @@ export function DropdownMenu({
       ref={ref}
       className="relative"
       // Measured just before the list is shown (it is always in the page, only hidden), from the press that opens it.
-      onClickCapture={() => { if (!open && ref.current && menuRef.current) setPlace(placeMenu(ref.current, menuRef.current, align, side)); }}
+      onClickCapture={(e) => {
+        if (open || !ref.current || !menuRef.current) return;
+        const target = e.target instanceof Element ? e.target : null;
+        const control = target?.closest<HTMLElement>("button, a[href], [role=button], [tabindex]");
+        opener.current = control && !menuRef.current.contains(control) ? control : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setPlace(placeMenu(ref.current, menuRef.current, align, side));
+      }}
     >
       {trigger({ open, toggle })}
       <div
@@ -93,13 +112,13 @@ export function DropdownMenu({
         onKeyDown={onMenuKey}
         inert={!open}
         className={cn(
-          "absolute z-50 min-w-[15rem] rounded-lg border border-border bg-raised p-1.5 shadow-[var(--shadow-pop)] transition-all duration-150",
+          "absolute z-50 min-w-[min(15rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)] break-words rounded-lg border border-border bg-raised p-1.5 shadow-[var(--shadow-pop)] transition-all duration-150",
           (side === "bottom") !== place.flipUp ? "top-full mt-2" : "bottom-full mb-2",
           align === "end" ? "right-0" : "left-0",
           open ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0",
         )}
       >
-        {typeof children === "function" ? children({ close: () => setOpen(false) }) : children}
+        {typeof children === "function" ? children({ close: closeFromItem }) : children}
       </div>
     </div>
   );

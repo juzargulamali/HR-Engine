@@ -54,7 +54,7 @@ export function ActivityDialog({ projectId, activity, members, tz, label, trigge
               <Field label="To" htmlFor="sa-to"><Input id="sa-to" name="endTime" type="time" defaultValue={a?.ends_at ? timeIn(a.ends_at, atz) : ""} /></Field>
               <Field label="Time zone of this activity" htmlFor="sa-tz" help="For travel or overseas work. Without one, the project zone is used."><Select id="sa-tz" name="tz" defaultValue={atz ?? ""}>{zones(atz).map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}</Select></Field>
             </div>
-          ) : <p className="text-[13px] text-muted-foreground">Without a time window the activity is a date with its time still to confirm.</p>}
+          ) : <p className="text-os-ui text-muted-foreground">Without a time window the activity is a date with its time still to confirm.</p>}
           <Field label="State" htmlFor="sa-state"><Select id="sa-state" name="state" value={state} onChange={(e) => setState(e.target.value as "tentative" | "confirmed")}><option value="tentative">Tentative</option><option value="confirmed">Confirmed</option></Select></Field>
           {a?.state === "confirmed" ? <Field label="Why is a date or time changing? (required if it does)" htmlFor="sa-reason" help="A confirmed activity does not change silently. The reason is kept in the history."><Input id="sa-reason" name="reason" maxLength={300} /></Field> : null}
           <Field label="Notes (optional)" htmlFor="sa-notes"><Textarea id="sa-notes" name="notes" rows={2} maxLength={2000} defaultValue={a?.notes ?? ""} /></Field>
@@ -142,7 +142,7 @@ export function CrewDialog({ projectId, activity, members, label }: { projectId:
                 <Field label="Call time" htmlFor={`cw-call-${r.id}`} help={`In the activity's zone${activity.tz ? ` (${activity.tz})` : ""}. Not set means the person is told it is still to come.`}>
                   <div className="space-y-1">
                     <Input id={`cw-call-${r.id}`} name="crewCall" type="datetime-local" value={r.call} onChange={(e) => set(r.id, { call: e.target.value })} />
-                    {activityStart ? <Button type="button" variant="ghost" size="sm" data-testid={`crew-use-start-${n}`} onClick={() => set(r.id, { call: activityStart })}>Use the activity start</Button> : <span className="text-[13px] text-muted-foreground">Add a start time to the activity to use it here.</span>}
+                    {activityStart ? <Button type="button" variant="ghost" size="sm" data-testid={`crew-use-start-${n}`} onClick={() => set(r.id, { call: activityStart })}>Use the activity start</Button> : <span className="text-os-ui text-muted-foreground">Add a start time to the activity to use it here.</span>}
                   </div>
                 </Field>
                 <Field label="Instructions for this person (optional)" htmlFor={`cw-note-${r.id}`}><Input id={`cw-note-${r.id}`} name="crewNote" maxLength={1000} value={r.note} onChange={(e) => set(r.id, { note: e.target.value })} placeholder="Where to meet, what to bring" /></Field>
@@ -323,14 +323,14 @@ export function PreviewBriefingDialog({ projectId, activity, members, tz }: { pr
           {shown && !shown.error && !a ? <Alert role="note">This person is no longer assigned to the activity.</Alert> : null}
           {a ? (
             <div className="mx-auto w-[22.5rem] max-w-full space-y-2" data-testid="site-preview-frame">
-              <p className="text-center text-[13px] font-medium text-muted-foreground" data-testid="site-preview-label">As {name} sees it</p>
+              <p className="text-center text-os-ui font-medium text-muted-foreground" data-testid="site-preview-label">As {name} sees it</p>
               <div className="rounded-[1.75rem] border-4 border-border bg-background p-2.5 shadow-inner">
                 <SiteAssignmentList rows={[a]} />
               </div>
             </div>
           ) : null}
           {a && missing.length > 0 ? (
-            <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-[13px]" data-testid="site-preview-missing">
+            <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 text-os-ui" data-testid="site-preview-missing">
               <p className="font-medium text-[hsl(var(--os-amber))]">⚠ {name} would see these as still to come</p>
               <div className="flex flex-wrap items-center gap-2">
                 {missing.includes("date") ? <ActivityDialog projectId={projectId} activity={activity} members={members} tz={tz} label="Add the date" triggerVariant="ghost" /> : null}

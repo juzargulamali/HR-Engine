@@ -14,7 +14,7 @@ const HEALTH_STYLE: Record<Health, { icon: typeof CircleCheck; tone: string }> =
 };
 export function HealthBadge({ health, className }: { health: Health; className?: string }) {
   const { icon: Icon, tone } = HEALTH_STYLE[health];
-  return <span data-health={health} className={cn("inline-flex flex-none items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[12px] font-medium", tone, className)}><Icon className="h-3.5 w-3.5" aria-hidden />{HEALTH_WORDS[health]}</span>;
+  return <span data-health={health} className={cn("inline-flex flex-none items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-os-fine font-medium", tone, className)}><Icon className="h-3.5 w-3.5" aria-hidden />{HEALTH_WORDS[health]}</span>;
 }
 
 const KIND_STYLE: Record<TimelineKind, { icon: typeof Hammer; tone: string }> = {
@@ -26,7 +26,7 @@ const KIND_STYLE: Record<TimelineKind, { icon: typeof Hammer; tone: string }> = 
 /** Installation, show and dismantling each have their own icon, tint and word. */
 export function KindMark({ kind, className }: { kind: TimelineKind; className?: string }) {
   const { icon: Icon, tone } = KIND_STYLE[kind];
-  return <span data-kind={kind} className={cn("inline-flex flex-none items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[12px] font-medium", tone, className)}><Icon className="h-3.5 w-3.5" aria-hidden />{TIMELINE_WORDS[kind]}</span>;
+  return <span data-kind={kind} className={cn("inline-flex flex-none items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-os-fine font-medium", tone, className)}><Icon className="h-3.5 w-3.5" aria-hidden />{TIMELINE_WORDS[kind]}</span>;
 }
 
 /** "5 of 6 lines ready" with a small bar. Drawn only with a real denominator; the caller passes null otherwise and nothing is drawn. */
@@ -35,7 +35,7 @@ export function ReadinessBar({ value, unit = "equipment lines ready", className 
   const pct = Math.max(0, Math.min(100, Math.round((value.ready / value.total) * 100)));
   const full = value.ready >= value.total;
   return (
-    <span className={cn("flex min-w-0 items-center gap-2 text-[12.5px]", className)} data-testid="ops-readiness">
+    <span className={cn("flex min-w-0 items-center gap-2 text-os-ui-sm", className)} data-testid="ops-readiness">
       <span className="h-1.5 w-16 flex-none overflow-hidden rounded-full bg-muted" aria-hidden><span className={cn("block h-full rounded-full", full ? "bg-[hsl(var(--os-green))]" : "bg-[hsl(var(--os-amber))]")} style={{ width: `${pct}%` }} /></span>
       <span className="text-muted-foreground"><span className="font-medium text-foreground tabular-nums">{value.ready} of {value.total}</span> {unit}</span>
     </span>

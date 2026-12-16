@@ -154,7 +154,7 @@ export function QrScanner({ onRead, onClose, deps, autoStart = false }: { onRead
         }}
       >
         <div className="min-w-[12rem] flex-1">
-          <label htmlFor={`${id}-code`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Or type the code on the label</label>
+          <label htmlFor={`${id}-code`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Or type the code on the label</label>
           <Input id={`${id}-code`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. UAE-E-00042" autoCapitalize="characters" autoComplete="off" spellCheck={false} />
         </div>
         <Button type="submit" variant="secondary" disabled={!typed.trim()}>Look up</Button>

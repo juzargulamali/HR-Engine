@@ -121,8 +121,8 @@ export default async function EventsPage({ searchParams }: { searchParams: Promi
           hrefFor={(id) => withParams(BASE, sp, { company: id, scope: null })}
           all={scope.canChooseAll ? { href: withParams(BASE, sp, { scope: "all", company: null }), active: scope.all } : undefined} />
         <nav aria-label="View" className="inline-flex rounded-md border border-border p-0.5">
-          <Link href={listHref} aria-current={calendar ? undefined : "page"} className={cn("inline-flex min-h-10 items-center gap-1.5 rounded px-3 text-sm font-medium", calendar ? "text-muted-foreground hover:text-foreground" : "bg-secondary text-foreground")}><ListIcon className="h-4 w-4" aria-hidden /> List</Link>
-          <Link href={calendarHref(sp.view === "calendar" && typeof sp.month === "string" && isMonth(sp.month) ? month : undefined)} aria-current={calendar ? "page" : undefined} className={cn("inline-flex min-h-10 items-center gap-1.5 rounded px-3 text-sm font-medium", calendar ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}><CalendarDays className="h-4 w-4" aria-hidden /> Calendar</Link>
+          <Link href={listHref} aria-current={calendar ? undefined : "page"} className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded px-3 text-sm font-medium", calendar ? "text-muted-foreground hover:text-foreground" : "bg-secondary text-foreground")}><ListIcon className="h-4 w-4" aria-hidden /> List</Link>
+          <Link href={calendarHref(sp.view === "calendar" && typeof sp.month === "string" && isMonth(sp.month) ? month : undefined)} aria-current={calendar ? "page" : undefined} className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded px-3 text-sm font-medium", calendar ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}><CalendarDays className="h-4 w-4" aria-hidden /> Calendar</Link>
         </nav>
       </div>
 

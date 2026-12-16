@@ -32,9 +32,9 @@ const overlaps = (a, b) => !!a && !!b && a.x < b.r && b.x < a.r && a.y < b.b && 
 // below it is simply scrolled, so what matters is that the first row is above it and that the end of the page can be scrolled clear of it.
 const coveredByFloating = async () => page.evaluate(() => {
   const fixed = [...document.querySelectorAll('[data-testid="chat-launcher"]')].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getBoundingClientRect());
-  const hit = [];
+  const hit = []; const gone = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === 'none' || c.visibility === 'hidden') return true; if ((c.overflowX === 'hidden' || c.overflowY === 'hidden' || c.clip !== 'auto') && (a.clientWidth <= 2 || a.clientHeight <= 2)) return true; } return false; }; /* computed rendered visibility, not class names: max-sm:sr-only is visible on a desktop */ 
   for (const e of document.querySelectorAll("main a, main button, main summary, main input")) {
-    if (e.closest("[class*='sr-only']")) continue;
+    if (gone(e)) continue;
     const d = e.closest("details"); if (d && !d.open && !e.closest("summary")) continue;       // a closed disclosure's contents are not drawn
     const r = e.getBoundingClientRect(); if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > innerHeight) continue;
     for (const f of fixed) if (r.left < f.right && f.left < r.right && r.top < f.bottom && f.top < r.bottom) hit.push(`${e.tagName.toLowerCase()} "${(e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
@@ -45,7 +45,7 @@ const coveredByFloating = async () => page.evaluate(() => {
 const noOverflow = async (what) => {
   const r = await page.evaluate(() => {
     const page = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const bad = [...document.querySelectorAll("main *")].filter((e) => { if (e.closest("[class*='sr-only']")) return false; const s = getComputedStyle(e); return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
+    const gone = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === 'none' || c.visibility === 'hidden') return true; if ((c.overflowX === 'hidden' || c.overflowY === 'hidden' || c.clip !== 'auto') && (a.clientWidth <= 2 || a.clientHeight <= 2)) return true; } return false; }; /* computed rendered visibility, not class names: max-sm:sr-only is visible on a desktop */ const bad = [...document.querySelectorAll("main *")].filter((e) => { if (gone(e)) return false; const s = getComputedStyle(e); /* Signature S1: ONLY the two one-line phone strip elements (next step, history) at phone width are deliberately ellipsised; the opened breakdown shows them in full (checked by signature-interaction.mjs). Nothing else is exempt. */ if (innerWidth <= 639 && s.textOverflow === "ellipsis" && e.matches("[data-testid=plan-summary] summary [data-testid=summary-next], [data-testid=plan-summary] summary [data-testid=summary-history]")) return false; return e.scrollWidth > e.clientWidth + 1 && /(auto|scroll|hidden)/.test(s.overflowX) && e.clientWidth > 0; })
       .slice(0, 3).map((e) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 40)} ${e.scrollWidth}>${e.clientWidth}`);
     return { page, bad };
   });
@@ -225,7 +225,7 @@ await step("assert: the first activation is fully inside the first 390 x 844 scr
   if (row.b > nav.y) throw new Error(`the first row ends at ${Math.round(row.b)} but the navigation starts at ${Math.round(nav.y)}`);
   const hit = await coveredByFloating(); if (hit.length) throw new Error(`under the floating Chat button: ${hit.join(", ")}`);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await page.waitForTimeout(200);
-  const last = await page.evaluate(() => { const all = [...document.querySelectorAll("main a, main button, main summary")].filter((e) => !e.closest(".sr-only") && e.getBoundingClientRect().height > 0); const e = all[all.length - 1]; const r = e.getBoundingClientRect(); return { b: r.bottom, t: (e.textContent || "").trim().slice(0, 30) }; });
+  const last = await page.evaluate(() => { const gone = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const c = getComputedStyle(a); if (c.display === 'none' || c.visibility === 'hidden') return true; if ((c.overflowX === 'hidden' || c.overflowY === 'hidden' || c.clip !== 'auto') && (a.clientWidth <= 2 || a.clientHeight <= 2)) return true; } return false; }; /* computed rendered visibility, not class names: max-sm:sr-only is visible on a desktop */ const all = [...document.querySelectorAll("main a, main button, main summary")].filter((e) => !gone(e) && e.getBoundingClientRect().height > 0); const e = all[all.length - 1]; const r = e.getBoundingClientRect(); return { b: r.bottom, t: (e.textContent || "").trim().slice(0, 30) }; });
   const nav2 = await rect('nav[aria-label="Primary"]');
   if (last.b > nav2.y) throw new Error(`the last control "${last.t}" is under the bottom navigation when scrolled to the end`);
   await page.evaluate(() => window.scrollTo(0, 0));

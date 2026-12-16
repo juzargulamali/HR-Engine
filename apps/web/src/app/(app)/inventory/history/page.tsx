@@ -137,7 +137,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
                   <ClickableRow key={m.id} href={here({ open: m.id })} panel selected={openId === m.id} className="align-top" aria-selected={openId === m.id || undefined}>
                     <TableCell className="min-w-[9rem]">
                       <PanelLink href={here({ open: m.id })} className="font-medium underline-offset-2 hover:underline">{movementWhen(m.occurred_at, zone)}</PanelLink>
-                      <div className="mt-0.5 font-mono text-[13px] text-muted-foreground">{m.code}</div>
+                      <div className="mt-0.5 font-mono text-os-ui text-muted-foreground">{m.code}</div>
                     </TableCell>
                     <TableCell data-label="What" className="min-w-[10rem] break-words"><span className="font-medium">{movementKindWord(m.kind)}</span><span className="block text-sm text-muted-foreground">{movementWhat(m, itemName)}</span></TableCell>
                     <TableCell data-label="Quantity" className="text-right tabular-nums">{movementQuantity(m, itemName)}</TableCell>

@@ -17,7 +17,7 @@ export function WorkSummary({ projectId, milestones, milestonesHref, outputs, ou
   addMilestone?: React.ReactNode;
 }) {
   const reg = `/projects/${projectId}/delivery?view=deliverables`;
-  const chip = "rounded-md border border-border px-2 py-1 text-[13px] underline-offset-2 hover:underline";
+  const chip = "rounded-md border border-border px-2 py-1 text-os-ui underline-offset-2 hover:underline";
   const pct = milestones.total === 0 ? 0 : Math.round((milestones.accepted / milestones.total) * 100);
   return (
     <section aria-label="Milestones and task outputs" className="grid items-start gap-3 lg:grid-cols-2" data-testid="work-summary">
@@ -37,7 +37,7 @@ export function WorkSummary({ projectId, milestones, milestonesHref, outputs, ou
             <div className="h-1.5 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${milestones.accepted} of ${milestones.total} milestones accepted`}>
               <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
             </div>
-            {milestones.next ? <p className="break-words text-[13px] text-muted-foreground">Next: <Link href={milestonesHref} className="underline-offset-2 hover:underline">{milestones.next.title}</Link>{milestones.next.due ? `, due ${dateText(milestones.next.due)}` : ", no due date"}</p> : <p className="text-[13px] text-muted-foreground">Every milestone is accepted.</p>}
+            {milestones.next ? <p className="break-words text-os-ui text-muted-foreground">Next: <Link href={milestonesHref} className="underline-offset-2 hover:underline">{milestones.next.title}</Link>{milestones.next.due ? `, due ${dateText(milestones.next.due)}` : ", no due date"}</p> : <p className="text-os-ui text-muted-foreground">Every milestone is accepted.</p>}
           </>
         )}
       </div>
@@ -55,7 +55,7 @@ export function WorkSummary({ projectId, milestones, milestonesHref, outputs, ou
                 </li>
               ))}
             </ul>
-            <p className="text-[13px]"><Link href={reg} className="font-medium underline-offset-4 hover:underline">{outputsMore > 0 ? `${outputsMore} more, ` : ""}all {outputs.total} {outputs.total === 1 ? "output" : "outputs"}</Link></p>
+            <p className="text-os-ui"><Link href={reg} className="font-medium underline-offset-4 hover:underline">{outputsMore > 0 ? `${outputsMore} more, ` : ""}all {outputs.total} {outputs.total === 1 ? "output" : "outputs"}</Link></p>
             {/* "Outputs awaiting approval" is not repeated here: the Work page shows that count once, in "Where the work stands", linked to the same filter. */}
             <p className="flex flex-wrap gap-1.5" data-testid="summary-output-counts">
               <Link href={`${reg}&f=missing`} className={chip}>Missing {outputs.counts.missing}</Link>

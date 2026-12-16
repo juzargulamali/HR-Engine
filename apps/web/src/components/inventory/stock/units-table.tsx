@@ -44,7 +44,7 @@ export function UnitsTable({ units, showWhere, showCost, truncated }: { units: r
             <TableHead scope="col">Serial</TableHead>
             <TableHead scope="col">Condition</TableHead>
             {showWhere ? <TableHead scope="col">Where</TableHead> : null}
-            {showCost ? <TableHead scope="col">Cost</TableHead> : null}
+            {showCost ? <TableHead scope="col" className="lg:text-right">Cost</TableHead> : null}
             <TableHead scope="col">Label</TableHead>
           </TableRow>
         </TableHeader>
@@ -53,12 +53,12 @@ export function UnitsTable({ units, showWhere, showCost, truncated }: { units: r
             <TableRow key={u.id} className="align-top">
               <TableCell className="whitespace-nowrap"><PanelLink href={u.href} className="font-mono font-medium underline-offset-2 hover:underline">{u.code}</PanelLink></TableCell>
               <TableCell data-label="Serial" className="whitespace-nowrap">{u.serial ?? <span className="text-muted-foreground">—</span>}</TableCell>
-              <TableCell data-label="Condition">{u.condition}{u.lifecycle ? <span className="block text-[13px] text-muted-foreground">{u.lifecycle}</span> : null}</TableCell>
-              {showWhere ? <TableCell data-label="Where" className="break-words">{u.where ?? "—"}{u.ownedBy ? <span className="block text-[13px] text-muted-foreground">{u.ownedBy}</span> : null}</TableCell> : null}
-              {showCost ? <TableCell data-label="Cost" className="whitespace-nowrap">{u.cost ?? "—"}</TableCell> : null}
+              <TableCell data-label="Condition">{u.condition}{u.lifecycle ? <span className="block text-os-ui text-muted-foreground">{u.lifecycle}</span> : null}</TableCell>
+              {showWhere ? <TableCell data-label="Where" className="break-words">{u.where ?? "—"}{u.ownedBy ? <span className="block text-os-ui text-muted-foreground">{u.ownedBy}</span> : null}</TableCell> : null}
+              {showCost ? <TableCell data-label="Cost" className="whitespace-nowrap tabular-nums lg:text-right">{u.cost ?? "—"}</TableCell> : null}
               <TableCell data-label="Label">
                 <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                  <label className="inline-flex items-center gap-1.5 text-sm"><input type="checkbox" checked={picked.has(u.id)} onChange={() => toggle(u.id)} aria-label={`Select ${u.code} to print its label`} className="h-4 w-4" /> Select</label>
+                  <label className="inline-flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm"><input type="checkbox" checked={picked.has(u.id)} onChange={() => toggle(u.id)} aria-label={`Select ${u.code} to print its label`} className="h-4 w-4" /> Select</label>
                   <Link href={labelHref([u.code])} className="whitespace-nowrap text-sm font-medium underline-offset-2 hover:underline" aria-label={`Print the label for ${u.code}`}>Print label</Link>
                 </span>
               </TableCell>

@@ -38,7 +38,11 @@ export function BrandMark({ compact }: { compact?: boolean }) {
       {compact ? (
         <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 26, width: "auto" }} className="flex-none" />
       ) : (
-        <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} priority style={{ height: 30, width: "auto" }} className="flex-none" />
+        <>
+          {/* Both lockups are in the page; the theme (a CSS rule) shows one. Both are lazy, so the hidden one is never fetched and the visible one loads at once (it is in view). */}
+          <Image src="/brand/enginious-os-lockup-dark.png" alt="" width={772} height={124} loading="lazy" style={{ height: 30, width: "auto" }} className="os-logo-dark flex-none" />
+          <Image src="/brand/enginious-os-lockup-light.png" alt="" width={772} height={124} loading="lazy" style={{ height: 30, width: "auto" }} className="os-logo-light flex-none" />
+        </>
       )}
     </Link>
   );
@@ -83,10 +87,10 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
         const link = (
           <Link href={m.href} onClick={onNavigate} aria-haspopup={collapsed && hasSub ? "true" : undefined} data-active={isActive ? "true" : undefined} aria-current={isActive && (!hasSub || (!open && sub === m.href)) ? "page" : undefined} className={rowClass}>
             <Icon className="h-[1.15rem] w-[1.15rem] flex-none" aria-hidden />
-            {collapsed ? <span className="sr-only">{m.label}</span> : <span className="truncate">{m.label}</span>}
+            {collapsed ? <span className="sr-only">{m.label}</span> : <span className="line-clamp-2 min-w-0 break-words leading-tight" title={m.label}>{m.label}</span>}
             {m.waiting ? (
               collapsed ? <span className="sr-only">, {m.waiting} waiting for your decision</span> : (
-                <span className="ml-auto flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-primary px-1.5 text-[12px] font-semibold leading-none text-primary-foreground">
+                <span className="os-nav-badge ml-auto flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-primary px-1.5 text-os-fine font-semibold leading-none text-primary-foreground">
                   <span aria-hidden>{m.waiting > 99 ? "99+" : m.waiting}</span>
                   <span className="sr-only">{m.waiting} waiting for your decision</span>
                 </span>
@@ -112,7 +116,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
                   onClick={() => setOverrides((o) => ({ ...o, [m.id]: !open }))}
                   aria-expanded={open}
                   aria-label={`${open ? "Hide" : "Show"} ${m.label} pages`}
-                  className="flex h-8 w-8 flex-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="flex h-8 w-8 in-[.os-signature]:pointer-coarse:h-[40px] in-[.os-signature]:pointer-coarse:w-[40px] flex-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <ChevronDown className={cn("h-4 w-4 transition-transform", !open && "-rotate-90")} aria-hidden />
                 </button>
@@ -122,7 +126,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
               <div className="mb-1.5 ml-[1.6rem] mt-1 flex flex-col gap-0.5 border-l border-border pl-3">
                 {m.sections.map((s) => (
                   <div key={s.label} className="flex flex-col gap-px">
-                    {m.sections.length > 1 && s.label !== m.label ? <p className="px-2.5 pb-0.5 pt-2 text-[13px] font-semibold uppercase tracking-[0.08em] text-subtle">{s.label}</p> : null}
+                    {m.sections.length > 1 && s.label !== m.label ? <p className="px-2.5 pb-0.5 pt-2 text-os-ui font-semibold uppercase tracking-[0.08em] text-subtle">{s.label}</p> : null}
                     {s.links.filter((l) => !l.secondary).map((l) => {
                       if (l.comingSoon) {
                         return (
@@ -208,9 +212,9 @@ export function DesktopSidebar({
       aria-label="ENGINIOUS OS modules"
       data-collapsed={collapsed ? "true" : "false"}
       className={cn(
-        "os-chrome os-sidebar sticky top-0 hidden h-screen flex-none flex-col lg:flex",
+        "os-shell-surface os-sidebar hidden flex-none flex-col lg:flex",
         animate ? "transition-[width] duration-200" : "",
-        collapsed ? "w-[4.5rem]" : "w-[16rem]",
+        collapsed ? "w-[var(--os-rail-w)]" : "w-[var(--os-sidebar-w)]",
       )}
     >
       <BrandMark compact={collapsed} />
@@ -223,7 +227,7 @@ export function DesktopSidebar({
         onClick={toggleCollapsed}
         aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         aria-pressed={collapsed}
-        className="flex items-center justify-center gap-2 border-t border-border py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        className="flex items-center justify-center gap-2 border-t border-border py-2.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
       >
         {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden /> : <PanelLeftClose className="h-4 w-4" aria-hidden />}
         {collapsed ? null : "Collapse"}

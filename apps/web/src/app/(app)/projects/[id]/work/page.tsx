@@ -386,7 +386,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
           {equipment.status === "error" && !readOnly ? <Alert variant="warning" role="status">Could not load this project&apos;s equipment state, so an equipment decision may be missing above. Open <Link href={`/projects/${id}/equipment`} className="font-medium underline">Equipment</Link> or reload.</Alert> : null}
           {readinessRes.state === "error" ? <Alert variant="warning" role="status" data-testid="readiness-load-error">{READINESS_LOAD_ERROR}, so what is reserved, short or still out is not shown here. Open <Link href={`/projects/${id}/equipment`} className="font-medium underline">Equipment</Link> or reload.</Alert> : null}
           {/* A finished project whose equipment has not come back: completing a project does not return it. */}
-          {equipmentStillOut ? <div className="space-y-1"><StillOutNotice out={equipmentStillOut} linkRequests={false} /><Link href={`/projects/${id}/equipment`} className="inline-block text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open Equipment</Link></div> : null}
+          {equipmentStillOut ? <div className="space-y-1"><StillOutNotice out={equipmentStillOut} linkRequests={false} /><Link href={`/projects/${id}/equipment`} className="inline-block text-os-ui font-medium text-accent underline-offset-4 hover:underline">Open Equipment</Link></div> : null}
           <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3" aria-label="Where the work stands">
             <li><OsStatCard href={allHref} label={openTaskCount === 1 ? "Open task" : "Open tasks"} value={openTaskCount} icon={ListChecks} edge="cyan" active={showAll && !filtered} /></li>
             <li><OsStatCard href={withParams(basePath, current, { show: "attention" }, ["status", "tasks", "mine", "overdue", "blocked"])} label="Need attention" value={attentionCount} icon={AlertTriangle} edge="amber" active={filters.attention} /></li>
@@ -546,7 +546,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
               <div className="space-y-5">
                 {groupDeliverables(ms, dls).map((g) => (
                   <section key={g.milestone?.id ?? "none"} aria-label={g.milestone ? `Work packages for ${g.milestone.title}` : "Work packages not linked to a milestone"}>
-                    <h3 className="mb-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{g.milestone ? g.milestone.title : "Not linked to a milestone"}</h3>
+                    <h3 className="mb-1 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{g.milestone ? g.milestone.title : "Not linked to a milestone"}</h3>
                     <ul className="divide-y divide-border rounded-md border border-border">
                       {g.deliverables.map((d) => {
                         const team = view.teams.find((t) => t.id === d.team_id) ?? null;
@@ -633,7 +633,7 @@ function GroupBlock({ group, by, milestone, deliverables, counts, teams, childre
       <div className="space-y-3 border-t border-border p-3">
         {by === "milestone" && deliverables.length > 0 ? (
           <div>
-            <h3 className="mb-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Work packages</h3>
+            <h3 className="mb-1 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Work packages</h3>
             <ul className="space-y-1 text-sm">
               {deliverables.map((d) => {
                 const c = counts.get(d.id) ?? { open: 0, total: 0 };

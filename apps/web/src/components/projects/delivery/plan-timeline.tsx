@@ -54,7 +54,7 @@ function Bar({ row, scale, today, describedBy, onShow, onHide, onToggle }: {
   onShow: (key: string, el: HTMLElement) => void; onHide: (key: string) => void; onToggle: (key: string, el: HTMLElement) => void;
 }) {
   const pos = barPosition(scale, row.start, row.due);
-  if (!pos) return <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-muted-foreground" data-testid={`tl-nodates-${row.key}`}>No dates</span>;
+  if (!pos) return <span className="absolute left-2 top-1/2 -translate-y-1/2 text-os-fine text-muted-foreground" data-testid={`tl-nodates-${row.key}`}>No dates</span>;
   const marker = row.shape === "due" || row.shape === "start";                    // only one date recorded: an outlined one-day marker, not a range
   return (
     <button
@@ -168,7 +168,7 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
 
   const modeButton = (m: TimelineMode, label: string) => (
     <button type="button" aria-pressed={scale?.mode === m} data-testid={`tl-mode-${m}`} onClick={() => setUserMode(m)}
-      className={cn("inline-flex h-10 min-w-16 items-center justify-center rounded px-3 text-sm font-medium transition-colors sm:h-7 sm:min-w-14 sm:text-[13px]", scale?.mode === m ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
+      className={cn("inline-flex h-10 min-w-16 items-center justify-center rounded px-3 text-sm font-medium transition-colors sm:h-7 sm:min-w-14 sm:text-os-ui", scale?.mode === m ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
   );
 
   return (
@@ -192,11 +192,11 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
           ref={attachScroller} data-testid="tl-scroll" role="region" aria-label="Work schedule chart. Scroll sideways with a swipe, the trackpad or the arrow keys." tabIndex={0} onKeyDown={onKeyDown}
           className="max-h-[75vh] max-w-full overflow-auto overscroll-x-contain rounded-md border border-border outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <div className="min-w-[calc(9rem+var(--tl-chart))] sm:min-w-[calc(12rem+var(--tl-chart))]" style={{ "--tl-chart": `${scale?.widthPx ?? 392}px` } as React.CSSProperties}>
-            <div className={cn("sticky top-0 z-30 grid border-b border-border bg-muted text-[12px] font-semibold text-muted-foreground", cols)}>
+            <div className={cn("sticky top-0 z-30 grid border-b border-border bg-muted text-os-fine font-semibold text-muted-foreground", cols)}>
               <div data-testid="tl-corner" className="sticky left-0 z-20 border-r border-border bg-muted px-2 py-2 sm:px-3">Activation / requirement, with its dates</div>
               <div className="relative h-[4.5rem]" data-testid="tl-header">
                 {scale && todayIdx >= 0 ? (
-                  <span data-testid="tl-today-marker" title={`Today, ${full(today)}`} className="absolute top-0 z-10 -translate-x-1/2 rounded-b bg-[hsl(var(--os-red))] px-1.5 text-[11px] font-semibold leading-4 text-white"
+                  <span data-testid="tl-today-marker" title={`Today, ${full(today)}`} className="absolute top-0 z-10 -translate-x-1/2 rounded-b bg-[hsl(var(--os-red))] px-1.5 text-os-fine font-semibold leading-4 text-white"
                     style={{ left: `${((todayIdx + 0.5) / n) * 100}%` }}>Today</span>
                 ) : null}
                 <div className="absolute inset-x-0 bottom-0 top-4">
@@ -210,11 +210,11 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
                         {dayMode ? (
                           <>
                             <span className="text-xs font-normal">{weekday(l.date)}</span>
-                            <span className="text-[13px] text-foreground">{dayNum(l.date)}</span>
+                            <span className="text-os-ui text-foreground">{dayNum(l.date)}</span>
                             <span className="text-xs font-normal">{first ? monthOf(l.date) : " "}</span>
                           </>
                         ) : (
-                          <span className="text-[12px] text-foreground">{dayNum(l.date)} {monthOf(l.date)}{l.index === 0 || (l.date.slice(5, 7) === "01" && dayNum(l.date) <= 7) ? ` ${l.date.slice(0, 4)}` : ""}</span>
+                          <span className="text-os-fine text-foreground">{dayNum(l.date)} {monthOf(l.date)}{l.index === 0 || (l.date.slice(5, 7) === "01" && dayNum(l.date) <= 7) ? ` ${l.date.slice(0, 4)}` : ""}</span>
                         )}
                       </span>
                     );
@@ -227,8 +227,8 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
                 <li key={r.key} className={cn("group grid border-b border-border/70 transition-colors last:border-b-0 hover:bg-muted/30 focus-within:bg-muted/30", cols, r.kind === "activation" && "bg-muted/40")} data-testid={`tl-row-${r.kind}`}>
                   <div className={cn("sticky left-0 z-10 min-w-0 border-r border-border px-2 py-2 transition-colors sm:px-3 group-hover:bg-muted group-focus-within:bg-muted", r.kind === "activation" ? "bg-muted" : "bg-card", r.kind === "line" && "pl-3.5 sm:pl-7")}>
                     <Link href={`/projects/${projectId}/delivery?open=${r.itemKey}#${r.anchor}`} className={cn("block break-words text-sm underline-offset-2 hover:underline", r.kind === "activation" ? "font-semibold" : "")}>{r.label}</Link>
-                    <p className="break-words text-[13px] text-muted-foreground sm:text-[12px]">{r.sub}</p>
-                    <p className="mt-0.5 break-words text-sm font-medium sm:text-[13px]" data-testid={`tl-dates-${r.key}`}>
+                    <p className="break-words text-os-ui text-muted-foreground sm:text-os-fine">{r.sub}</p>
+                    <p className="mt-0.5 break-words text-sm font-medium sm:text-os-ui" data-testid={`tl-dates-${r.key}`}>
                       {formatSpan(r.start, r.due, today)}
                       {r.inherited ? <span className="font-normal text-muted-foreground"> (the activation&apos;s date)</span> : null}
                     </p>
@@ -239,7 +239,7 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
                   </div>
                   <div className="relative min-h-[3.5rem]" style={scale ? gridStyle(scale) : undefined}>
                     {scale && todayIdx >= 0 ? <span className="absolute inset-y-0 border-l-2 border-[hsl(var(--os-red))] bg-[hsl(var(--os-red)/0.10)]" style={{ left: `${(todayIdx / n) * 100}%`, width: `${100 / n}%` }} aria-hidden /> : null}
-                    {scale ? <Bar row={r} scale={scale} today={today} describedBy={tip?.key === r.key ? tipId : undefined} onShow={show} onHide={hide} onToggle={toggle} /> : <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-muted-foreground">No dates</span>}
+                    {scale ? <Bar row={r} scale={scale} today={today} describedBy={tip?.key === r.key ? tipId : undefined} onShow={show} onHide={hide} onToggle={toggle} /> : <span className="absolute left-2 top-1/2 -translate-y-1/2 text-os-fine text-muted-foreground">No dates</span>}
                   </div>
                 </li>
               ))}
@@ -258,22 +258,22 @@ export function PlanTimeline({ projectId, model, today }: { projectId: string; m
         ) : null}
         {tip && active ? (
           <div id={tipId} role="tooltip" data-testid="tl-tooltip" data-placement={tip.above ? "above" : "below"}
-            className={cn("absolute z-50 space-y-1 rounded-md border border-border bg-popover p-2.5 text-[13px] text-popover-foreground shadow-lg", tip.pinned ? "pointer-events-auto" : "pointer-events-none")}
+            className={cn("absolute z-50 space-y-1 rounded-md border border-border bg-popover p-2.5 text-os-ui text-popover-foreground shadow-lg", tip.pinned ? "pointer-events-auto" : "pointer-events-none")}
             style={{ left: tip.left, top: tip.top, width: tip.width, transform: tip.above ? "translateY(-100%)" : undefined }}>
             <p className="break-words text-sm font-semibold">{active.label}</p>
-            <p className="break-words text-[12px] text-muted-foreground">{active.sub}</p>
+            <p className="break-words text-os-fine text-muted-foreground">{active.sub}</p>
             <p><span className="text-muted-foreground">Owner: </span>{active.owner ?? "No owner yet"}</p>
             <p><span className="text-muted-foreground">Status: </span>{active.status}{active.late ? `. Late: ${active.late}` : ""}</p>
             <p className="break-words"><span className="text-muted-foreground">Dates: </span>{exactDates(active.start, active.due)}{active.inherited ? " (the activation's date)" : ""}</p>
-            <p className="text-[12px] text-muted-foreground">Read only. Change a date on the task or in the Breakdown; it follows the task&apos;s own approval rules.</p>
-            {tip.pinned ? <Link href={`/projects/${projectId}/delivery?open=${active.itemKey}#${active.anchor}`} className="inline-block text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open this {active.kind === "activation" ? "technology" : "requirement"}</Link> : null}
+            <p className="text-os-fine text-muted-foreground">Read only. Change a date on the task or in the Breakdown; it follows the task&apos;s own approval rules.</p>
+            {tip.pinned ? <Link href={`/projects/${projectId}/delivery?open=${active.itemKey}#${active.anchor}`} className="inline-block text-os-ui font-medium text-accent underline-offset-4 hover:underline">Open this {active.kind === "activation" ? "technology" : "requirement"}</Link> : null}
           </div>
         ) : null}
       </div>
       {model.unscheduled.length > 0 ? (
         <section aria-label="Unscheduled work" data-testid="tl-unscheduled" className="rounded-md border border-dashed border-border p-3">
           <h3 className="text-sm font-semibold">Unscheduled ({model.unscheduled.length})</h3>
-          <p className="text-[13px] text-muted-foreground">No start or due date. Give each a date in the Breakdown.</p>
+          <p className="text-os-ui text-muted-foreground">No start or due date. Give each a date in the Breakdown.</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm">
             {model.unscheduled.map((r) => <li key={r.key}><Link href={`/projects/${projectId}/delivery?open=${r.itemKey}#${r.anchor}`} className="underline-offset-2 hover:underline">{r.label}</Link> <span className="text-muted-foreground">{r.sub}</span></li>)}
           </ul>

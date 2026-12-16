@@ -5,7 +5,6 @@ import {
   canCreateEmployee,
   canViewCompanyOverview,
   canViewHrAlerts,
-  isBirthdayToday,
   getBusinessDateString,
   getBusinessHour,
   formatBusinessDateLong,
@@ -47,6 +46,8 @@ import type { LiveSummary } from "@/lib/my-day/live";
 import { cn } from "@/lib/utils";
 import { logServerError } from "@/lib/log";
 import { BirthdaysSection } from "./birthdays-section";
+import { BirthdaysToday } from "./birthdays-today";
+import { loadBirthdayNotices } from "@/lib/birthdays/load";
 import { getCompanySnapshot } from "./dashboard-data";
 import { CompanyComparisonTable } from "./company-comparison-table";
 import { attendanceSentence, CALENDAR_NOTE } from "./attendance-summary";
@@ -145,26 +146,26 @@ export default async function DashboardPage() {
   // A failed read is "error", never 0: the tile shows "—" and the greeting says the approvals could not be loaded.
   const myPendingApprovals: number | "error" = approvalsRead.status === "fulfilled" ? approvalsRead.value.length : "error";
 
-  let isMyBirthdayToday = false;
   // Also drives the employee-only dashboard header's own timezone/location
   // below — a null country_code (no linked employee, or the lookup failed)
   // falls back to Dubai via resolveCountryTimeZone/COUNTRY_LOCATION_LABELS.
   let myCountryCode: string | null = null;
   if (session.employeeId) {
     try {
-      const { data: me, error } = await supabase.from("employees").select("date_of_birth, country_code").eq("id", session.employeeId).maybeSingle();
+      const { data: me, error } = await supabase.from("employees").select("country_code").eq("id", session.employeeId).maybeSingle();
       if (error) throw error;
       myCountryCode = me?.country_code ?? null;
-      // The employee's OWN business-local date, not the Dubai-anchored
-      // `today` above — a UAE employee's birthday should show as "Today"
-      // exactly at their own local midnight, not Dubai's (which happens to
-      // be the same for AE, but must not be assumed for SA/PL).
-      const myToday = getBusinessDateString(resolveCountryTimeZone(myCountryCode), now);
-      isMyBirthdayToday = !!me?.date_of_birth && isBirthdayToday(me.date_of_birth, myToday);
     } catch (error) {
-      logServerError({ route: ROUTE, operation: "check own birthday" }, error);
+      logServerError({ route: ROUTE, operation: "read own country" }, error);
     }
   }
+
+  // "Birthdays today": a notice permission of its own (display names only), outside the HR-only section and not tied to canViewHrAlerts. The audience, the viewer's own birthday and the clock
+  // are decided by the database operation birthdays_today() (lib/birthdays). A failed read shows "Could not load birthdays today" and omits the personal birthday line, nothing else.
+  const birthdays = await loadBirthdayNotices(supabase, session);
+  const birthdayNotices = birthdays.notices;
+  const isMyBirthdayToday = !!birthdays.self;
+  const greetingName = birthdays.self?.givenName ?? firstName;
 
   let snapshots: Awaited<ReturnType<typeof getCompanySnapshot>>[] = [];
   // The HR queue, read by the same loader as the Alerts page and the profile, so a count here is exactly what Alerts lists.
@@ -399,17 +400,20 @@ export default async function DashboardPage() {
     stats.push(<OsStatCard key="equipment" href="/inventory/requests" label="Live equipment requests" value="—" icon={PackageCheck} edge="cyan" hint="Could not be loaded" />);
   }
   const hasLeft = hasProjects || salesToday.status !== "none";
+  const hasStrip = stats.length > 0 || Boolean(opsDay);
   const statCols = ({ 1: "xl:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" } as Record<number, string>)[Math.min(4, stats.length)];
   // What is open but not an action (and so not counted in the headline): unread discussion, recent budget decisions, a handover the PM accepted.
   const alsoOpen = [...quietProjectItems, ...budgetQuietItems.filter((i) => i.count > 0), ...(salesToday.status === "ok" ? handoverNotice(salesToday.data.handover) : [])];
 
   return (
-    <OsScope className="space-y-4">
+    <OsScope className="os-myday flex flex-col gap-4">
       {isMyBirthdayToday ? (
         <Alert variant="success">
-          <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{firstName ? `, ${firstName}` : ""}!</span>
+          <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{greetingName ? `, ${greetingName}` : ""}!</span>
         </Alert>
       ) : null}
+
+      <BirthdaysToday notices={birthdayNotices} failed={birthdays.failed} />
 
       <OsHero
         title={`Good ${greetingPeriod(getBusinessHour(dashboardTimeZone, now))}${firstName ? `, ${firstName}` : ""}`}
@@ -437,33 +441,40 @@ export default async function DashboardPage() {
         </Alert>
       ) : null}
 
-      {stats.length > 0 ? (
-        <ul className={cn("grid grid-cols-2 gap-3", statCols)} aria-label="Today at a glance">
-          {stats.map((card, n) => <li key={n} className={stats.length % 2 === 1 && n === stats.length - 1 ? "col-span-2 xl:col-span-1" : undefined}>{card}</li>)}
-        </ul>
-      ) : null}
+      {/* One reading order for the keyboard, a screen reader and the eye: the DOM is the priority sequence and nothing is reordered with CSS `order`.
+          Phone and tablet (one column): what needs you, your work due, the clock, your site calls, who is in today and the next dispatch, then the counts, operations, the week and the pipeline.
+          Wide screen (xl): the counts strip sits on top across both columns; below it the left column (week, pipeline) and the right column (what waits on you) are placed by grid area only.
+          Tab order at xl follows the DOM: the right column top to bottom, then the counts strip, then the left column top to bottom (one jump back up to the strip, then down the left column). */}
+      <div className={cn("flex flex-col gap-4 xl:items-start", hasLeft ? "xl:grid xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)] xl:gap-4" : "xl:grid xl:grid-cols-1 xl:gap-4")}>
+        <div data-myday-region="right" className={cn("flex min-w-0 flex-col gap-4 xl:w-full", hasLeft ? "xl:col-start-2" : "xl:grid xl:grid-cols-3 xl:items-start", hasStrip ? "xl:row-start-2" : "xl:row-start-1")}>
+          <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} /></div>
+          {hasProjects && myWork !== null ? <div className="min-w-0"><MyWorkToday work={myWork} /></div> : null}
+          {session.employeeId ? <div className="min-w-0"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
+          <div className="min-w-0 empty:hidden"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
+          {showHrView && live !== null ? <div className="min-w-0"><PeopleToday live={live} /></div> : null}
+          {equipment !== null ? <div className="min-w-0"><NextDispatch equipment={equipment} /></div> : null}
+        </div>
 
-      {opsDay ? <OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /> : null}
+        {hasStrip ? (
+          <div data-myday-region="strip" className="flex min-w-0 flex-col gap-4 xl:col-span-full xl:row-start-1 xl:w-full">
+            {stats.length > 0 ? (
+              <ul className={cn("grid grid-cols-2 gap-3", statCols)} aria-label="Today at a glance">
+                {stats.map((card, n) => <li key={n} className={stats.length % 2 === 1 && n === stats.length - 1 ? "col-span-2 xl:col-span-1" : undefined}>{card}</li>)}
+              </ul>
+            ) : null}
+            {opsDay ? <div className="min-w-0"><OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /></div> : null}
+          </div>
+        ) : null}
 
-      {/* On a phone the order is what needs you first, then the clock; on a wide screen the left column is the week and the pipeline, the right one what waits on you. */}
-      <div className={cn("flex flex-col gap-4 xl:items-start", hasLeft ? "xl:grid xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)]" : "xl:grid xl:grid-cols-1")}>
-        <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
-          {hasProjects ? <div className="order-5 min-w-0 xl:order-none"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
-          {hasProjects || salesToday.status !== "none" ? (
-            <div className={cn("order-6 grid min-w-0 gap-4 xl:order-none", hasProjects && salesToday.status !== "none" && "md:grid-cols-2")}>
+        {hasLeft ? (
+          <div data-myday-region="left" className={cn("flex min-w-0 flex-col gap-4 xl:col-start-1 xl:w-full", hasStrip ? "xl:row-start-2" : "xl:row-start-1")}>
+            {hasProjects ? <div className="min-w-0"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
+            <div className={cn("grid min-w-0 gap-4", hasProjects && salesToday.status !== "none" && "md:grid-cols-2")}>
               {salesToday.status !== "none" ? <SalesPipeline result={salesToday} /> : null}
               {hasProjects ? <ProjectHealth portfolio={portfolio ?? "error"} /> : null}
             </div>
-          ) : null}
-        </div>
-        <div className={cn("contents xl:min-w-0", hasLeft ? "xl:flex xl:flex-col xl:gap-4" : "xl:grid xl:grid-cols-3 xl:items-start xl:gap-4")}>
-          <div className="order-1 min-w-0 xl:order-none"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} /></div>
-          {hasProjects && myWork !== null ? <div className="order-2 min-w-0 xl:order-none"><MyWorkToday work={myWork} /></div> : null}
-          <div className="order-2 min-w-0 empty:hidden xl:order-none"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
-          {session.employeeId ? <div className="order-3 min-w-0 xl:order-none"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
-          {showHrView && live !== null ? <div className="order-4 min-w-0 xl:order-none"><PeopleToday live={live} /></div> : null}
-          {equipment !== null ? <div className="order-7 min-w-0 xl:order-none"><NextDispatch equipment={equipment} /></div> : null}
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {showHrView ? (

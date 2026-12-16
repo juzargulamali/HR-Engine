@@ -87,7 +87,7 @@ export function PlanForm({ requestId, version, status, timezone, plan, projectId
 
         {runs ? (
           <fieldset className="space-y-2 rounded-md border border-border p-3" data-testid="runs-served">
-            <legend className="flex items-center gap-1 px-1 text-sm font-medium">Site runs this request serves
+            <legend className="flex items-center gap-1 ps-1 pe-3 text-sm font-medium">Site runs this request serves
               <InfoHint label="site runs this request serves">Tick every site run this equipment is needed for. When the same equipment stays on site between two runs, tick both: it is sent once and comes back once. The warehouse and Operations then see the status of this request under each run.</InfoHint>
             </legend>
             <input type="hidden" name="runsIncluded" value="1" />
@@ -123,7 +123,7 @@ export function PlanForm({ requestId, version, status, timezone, plan, projectId
         {runs && served.length === 0 && runs.options.length > 0 ? <p className="text-sm text-muted-foreground">No site run is ticked, so the status of this request is not shown under any run.</p> : null}
 
         <details className="rounded-md border border-border">
-          <summary className="cursor-pointer select-none rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">More dates <span className="font-normal text-muted-foreground">(preparation, installation, show, dismantling, inspection; time zone)</span></summary>
+          <summary className="cursor-pointer select-none in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:flex in-[.os-signature]:pointer-coarse:items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">More dates <span className="font-normal text-muted-foreground">(preparation, installation, show, dismantling, inspection; time zone)</span></summary>
           <div className="space-y-3 border-t border-border p-3">
             <div className="grid gap-3 sm:grid-cols-2">
               {other.map((f) => (

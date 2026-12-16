@@ -52,17 +52,17 @@ export function ProjectBoard({ projects }: { projects: BoardProject[] }) {
       card: (
         <div className="space-y-1">
           <Name href={p.href} className="break-words text-sm font-medium leading-snug underline-offset-2 hover:underline">{p.name}</Name>
-          {p.unread > 0 ? <span className="ml-2 rounded-full bg-accent px-1.5 text-[13px] font-semibold text-accent-foreground">{p.unread} unread</span> : null}
+          {p.unread > 0 ? <span className="ml-2 rounded-full bg-accent px-1.5 text-os-ui font-semibold text-accent-foreground">{p.unread} unread</span> : null}
           <p className="text-sm text-muted-foreground">{p.reference}</p>
           <p className="text-sm">Project Manager {p.pmName}</p>
           <p className="text-sm text-muted-foreground">{p.dates}</p>
           {p.next ? (
             <div className="text-sm" data-testid={`project-next-${p.id}`}>
-              {p.next.href ? <Link href={p.next.href} className="break-words font-medium underline-offset-2 hover:underline">{p.next.needsAction ? "⚠ " : ""}{p.next.text}</Link> : <span className="text-muted-foreground">{p.next.text}</span>}
-              {p.next.detail ? <span className="block break-words text-[13px] text-muted-foreground">{p.next.detail}</span> : null}
+              {p.next.href ? <Link href={p.next.href} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{p.next.needsAction ? "⚠ " : ""}{p.next.text}</Link> : <span className="text-muted-foreground">{p.next.text}</span>}
+              {p.next.detail ? <span className="block break-words text-os-ui text-muted-foreground">{p.next.detail}</span> : null}
             </div>
           ) : null}
-          {p.workPackages ? <p className="text-[13px]"><Link href={p.workPackages.href} title={p.workPackages.long} aria-label={p.workPackages.long} className={p.workPackages.attention ? "text-[hsl(var(--os-amber))] underline-offset-2 hover:underline" : "text-muted-foreground underline-offset-2 hover:underline"}>{p.workPackages.short}{p.workPackages.attention ? " · review" : ""}</Link></p> : null}
+          {p.workPackages ? <p className="text-os-ui"><Link href={p.workPackages.href} title={p.workPackages.long} aria-label={p.workPackages.long} className={p.workPackages.attention ? "text-[hsl(var(--os-amber))] underline-offset-2 hover:underline" : "text-muted-foreground underline-offset-2 hover:underline"}>{p.workPackages.short}{p.workPackages.attention ? " · review" : ""}</Link></p> : null}
           {p.team ? <p className="text-sm"><span className="text-[hsl(var(--os-amber))]">⚠ {p.team.label}</span> <Link href={p.team.manageHref} className="font-medium underline underline-offset-2">Manage team</Link></p> : null}
           <KindBadge kind={p.kind} ongoing={p.isOngoing} />
         </div>

@@ -245,8 +245,8 @@ export function DiscussionClient({ projectId, me, canModerate, readOnly, initial
         <div className="rounded-md bg-secondary/40 px-3 py-2">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
             <span className="font-medium">{authorName(m)}</span>
-            <time dateTime={m.created_at} className="text-[13px] text-muted-foreground">{formatDateTime(m.created_at)}</time>
-            {m.edited_at && !deleted ? <Badge variant="outline" className="text-[12px] text-muted-foreground">edited</Badge> : null}
+            <time dateTime={m.created_at} className="text-os-ui text-muted-foreground">{formatDateTime(m.created_at)}</time>
+            {m.edited_at && !deleted ? <Badge variant="outline" className="text-os-fine text-muted-foreground">edited</Badge> : null}
           </div>
           {deleted ? (
             <p className="mt-1 text-sm italic text-muted-foreground">Message deleted</p>

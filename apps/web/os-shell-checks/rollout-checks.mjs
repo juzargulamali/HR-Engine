@@ -58,16 +58,17 @@ async function sales() {
 
 async function inventory() {
   const page = await newPage(browser, { width: 1440, height: 900 }); await login(page, "ceo@e2e.local");
-  await page.goto(`${BASE}/inventory`, { waitUntil: "networkidle" });
+  // /inventory is now Today (a work queue, no item table); the item rows live on Stock (/inventory/stock), populated by seed/populated-modules.sh.
+  await page.goto(`${BASE}/inventory/stock`, { waitUntil: "networkidle" });
   const rows = page.locator("main tbody tr[data-clickable]");
-  ok((await rows.count()) >= 5, `Inventory: ${await rows.count()} item rows are clickable`);
-  await rows.nth(1).locator("td").nth(2).click(edge); ok(await waitPath(page, /open=/), "Inventory: clicking the empty part of an item row opens its panel");
+  ok((await rows.count()) >= 5, `Inventory Stock: ${await rows.count()} item rows are clickable`);
+  await rows.nth(1).locator("td").nth(2).click(edge); ok(await waitPath(page, /open=/), "Inventory Stock: clicking the empty part of an item row opens its panel");
   await page.goto(`${BASE}/inventory/requests`, { waitUntil: "networkidle" });
   const rr = page.locator("main tbody tr[data-clickable]").first();
   if ((await rr.count()) === 0) ok(false, "Inventory requests: no row to test"); else { await rr.locator("td").nth(3).click(edge); ok(await waitPath(page, /open=/), "Inventory requests: clicking a row opens the request"); }
-  await page.goto(`${BASE}/inventory/movements`, { waitUntil: "networkidle" });
+  await page.goto(`${BASE}/inventory/history`, { waitUntil: "networkidle" });
   const mr = page.locator("main tbody tr[data-clickable]").first();
-  if ((await mr.count()) > 0) { await mr.locator("td").nth(4).click(edge); ok(await waitPath(page, /open=/), "Inventory movements: clicking a row opens the entry"); } else console.log("  (no movements in this data)");
+  if ((await mr.count()) > 0) { await mr.locator("td").nth(4).click(edge); ok(await waitPath(page, /open=/), "Inventory history: clicking a row opens the entry"); } else console.log("  (no movements in this data)");
   await page.context().close();
   // My equipment: summary cards are figures, not links
   const emp = await newPage(browser, { width: 1440, height: 800 }); await login(emp, "emp@e2e.local");

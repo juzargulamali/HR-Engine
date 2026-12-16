@@ -9,7 +9,7 @@ import { dateRangeText, dateText } from "@/lib/projects/format";
 import { cn } from "@/lib/utils";
 
 function Fact({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <div className={cn("min-w-0", className)}><dt className="text-[11.5px] uppercase tracking-wide text-muted-foreground">{label}</dt><dd className="break-words text-sm">{children}</dd></div>;
+  return <div className={cn("min-w-0", className)}><dt className="text-os-fine uppercase tracking-wide text-muted-foreground">{label}</dt><dd className="break-words text-sm">{children}</dd></div>;
 }
 
 /**
@@ -31,8 +31,8 @@ export function UpcomingCard({ r, people }: { r: UpcomingRow; people: { id: stri
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-64">
           <h2 className="break-words font-heading text-base font-semibold leading-snug">{ev.event}</h2>
-          <p className="text-[13px] text-muted-foreground">{ev.venue ?? "Venue not recorded"} · <span className="font-mono">{r.reference}</span>{ev.event !== r.title ? ` · ${r.title}` : ""}</p>
-          {pending ? <p className="mt-1 text-[13px]" data-testid={`ops-handover-line-${r.reference}`}><span className="font-medium">With {next.who}{next.person ? ` (${next.person})` : ""}</span> <span className="text-muted-foreground">·</span> Next: {next.what}</p> : null}
+          <p className="text-os-ui text-muted-foreground">{ev.venue ?? "Venue not recorded"} · <span className="font-mono">{r.reference}</span>{ev.event !== r.title ? ` · ${r.title}` : ""}</p>
+          {pending ? <p className="mt-1 text-os-ui" data-testid={`ops-handover-line-${r.reference}`}><span className="font-medium">With {next.who}{next.person ? ` (${next.person})` : ""}</span> <span className="text-muted-foreground">·</span> Next: {next.what}</p> : null}
           <p className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Badge variant="outline">{STAGE_WORDS[r.stage] ?? r.stage}</Badge>
             <Badge variant="outline" className={cn(dates.tentative ? "border-dashed border-[hsl(var(--os-amber)/0.6)] text-[hsl(var(--os-amber))]" : "border-[hsl(var(--os-green)/0.45)] text-[hsl(var(--os-green))]")}>{dates.tentative ? "Tentative dates" : r.won ? "Confirmed (won)" : "Dates confirmed, not won"}</Badge>
@@ -56,12 +56,12 @@ export function UpcomingCard({ r, people }: { r: UpcomingRow; people: { id: stri
           </ul>
         </Fact>
         <Fact label="Expected decision">{r.decision_date ? dateText(r.decision_date) : <Unknown />}</Fact>
-        <Fact label={r.handover?.pm ? "Project Manager" : "Provisional Project Manager"}>{r.handover?.pm ?? (p?.provisional_pm ? <>{p.provisional_pm}<span className="block text-[12.5px] text-muted-foreground">Provisional: nothing is booked</span></> : <Unknown>Nobody yet</Unknown>)}</Fact>
-        <Fact label="Next unresolved item"><span className="font-medium">{next.what}</span><span className="block text-[12.5px] text-muted-foreground">With {next.who}{next.person ? ` (${next.person})` : ""}</span>{waitingAnswer ? <span className="mt-0.5 block text-[12.5px] text-[hsl(var(--os-amber))]">Your question to Sales is not answered yet</span> : null}</Fact>
+        <Fact label={r.handover?.pm ? "Project Manager" : "Provisional Project Manager"}>{r.handover?.pm ?? (p?.provisional_pm ? <>{p.provisional_pm}<span className="block text-os-ui-sm text-muted-foreground">Provisional: nothing is booked</span></> : <Unknown>Nobody yet</Unknown>)}</Fact>
+        <Fact label="Next unresolved item"><span className="font-medium">{next.what}</span><span className="block text-os-ui-sm text-muted-foreground">With {next.who}{next.person ? ` (${next.person})` : ""}</span>{waitingAnswer ? <span className="mt-0.5 block text-os-ui-sm text-[hsl(var(--os-amber))]">Your question to Sales is not answered yet</span> : null}</Fact>
       </dl>
 
       <details className="mt-3 border-t pt-2">
-        <summary className="cursor-pointer text-[13px] font-medium text-accent">More details</summary>
+        <summary className="cursor-pointer text-os-ui font-medium text-accent">More details</summary>
         <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
           <Fact label="Sales owner">{r.owner}</Fact>
           <Fact label="Event edition">{r.edition?.label ?? <Unknown>Not linked to an event</Unknown>}</Fact>

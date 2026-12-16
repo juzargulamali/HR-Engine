@@ -36,19 +36,19 @@ export async function CrossCompanySection({ locationId, here }: { locationId: st
             <TableBody>
               {counted.map((c, i) => (
                 <TableRow key={`counted-${i}-${c.itemId}-${c.condition}-${c.binId ?? ""}-${c.transferId ?? ""}-${c.rented ? "r" : "o"}`} className="align-top" aria-label={xCountedText(c)}>
-                  <TableCell><span className="font-medium"><span className="tabular-nums">{formatQty(c.qty, c.uom)}</span> {"\u00d7"} {c.itemName}</span>{c.category ? <span className="block text-[13px] text-muted-foreground">{c.category}</span> : null}{c.binCode ? <span className="block text-[13px] text-muted-foreground">Bin {c.binCode}</span> : null}</TableCell>
+                  <TableCell><span className="font-medium"><span className="tabular-nums">{formatQty(c.qty, c.uom)}</span> {"\u00d7"} {c.itemName}</span>{c.category ? <span className="block text-os-ui text-muted-foreground">{c.category}</span> : null}{c.binCode ? <span className="block text-os-ui text-muted-foreground">Bin {c.binCode}</span> : null}</TableCell>
                   <TableCell data-label="Serial">{"\u2014"}</TableCell>
                   <TableCell data-label="Condition"><ConditionBadge condition={c.condition} />{c.rented ? <Badge variant="outline" className="ml-1">Rented</Badge> : null}</TableCell>
-                  <TableCell data-label="Status">{c.custody === "transit" ? `On the way to ${c.locationName}${c.transferCode ? ` (${c.transferCode})` : ""}` : `At ${c.locationName}`}{c.transferId ? <Link href={`/inventory/transfers/${c.transferId}`} className="ml-1 underline underline-offset-2">trace</Link> : null}{c.sharingRevoked ? <span className="block text-[13px] font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
+                  <TableCell data-label="Status">{c.custody === "transit" ? `On the way to ${c.locationName}${c.transferCode ? ` (${c.transferCode})` : ""}` : `At ${c.locationName}`}{c.transferId ? <Link href={`/inventory/transfers/${c.transferId}`} className="ml-1 underline underline-offset-2">trace</Link> : null}{c.sharingRevoked ? <span className="block text-os-ui font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
                   <TableCell data-label="Owner">{ownedByText(c.ownerName)}</TableCell>
                 </TableRow>
               ))}
               {units.map((u) => (
                 <TableRow key={u.unitId} className="align-top">
-                  <TableCell><Link href={here({ unit: u.code, open: null, action: null })} scroll={false} className="font-medium underline-offset-2 hover:underline">{u.itemName}</Link><span className="block font-mono text-[13px] text-muted-foreground">{u.code}</span>{u.category ? <span className="block text-[13px] text-muted-foreground">{u.category}</span> : null}</TableCell>
+                  <TableCell><Link href={here({ unit: u.code, open: null, action: null })} scroll={false} className="font-medium underline-offset-2 hover:underline">{u.itemName}</Link><span className="block font-mono text-os-ui text-muted-foreground">{u.code}</span>{u.category ? <span className="block text-os-ui text-muted-foreground">{u.category}</span> : null}</TableCell>
                   <TableCell data-label="Serial">{u.serial ?? "—"}</TableCell>
                   <TableCell data-label="Condition"><ConditionBadge condition={u.condition} />{u.rented ? <Badge variant="outline" className="ml-1">Rented</Badge> : null}</TableCell>
-                  <TableCell data-label="Status">{xUnitStatus(u)}{u.transferId ? <Link href={`/inventory/transfers/${u.transferId}`} className="ml-1 underline underline-offset-2">trace</Link> : null}{u.sharingRevoked ? <span className="block text-[13px] font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
+                  <TableCell data-label="Status">{xUnitStatus(u)}{u.transferId ? <Link href={`/inventory/transfers/${u.transferId}`} className="ml-1 underline underline-offset-2">trace</Link> : null}{u.sharingRevoked ? <span className="block text-os-ui font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
                   <TableCell data-label="Owner">{ownedByText(u.ownerName)}</TableCell>
                 </TableRow>
               ))}
@@ -67,7 +67,7 @@ export async function CrossCompanySection({ locationId, here }: { locationId: st
                   <TableCell><Link href={`/inventory/transfers/${t.transferId}`} className="font-medium underline-offset-2 hover:underline">{t.code}</Link></TableCell>
                   <TableCell data-label="From">{t.fromName} · {t.senderName}</TableCell>
                   <TableCell data-label="To">{t.toName} · {t.toCompanyName}</TableCell>
-                  <TableCell data-label="Status">{t.status === "received" ? <Badge variant="success">Received</Badge> : t.status === "in_transit" ? <Badge variant="warning">In transit</Badge> : <Badge variant="outline">Cancelled</Badge>}{t.sharingRevoked && t.status === "in_transit" ? <span className="block text-[13px] font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
+                  <TableCell data-label="Status">{t.status === "received" ? <Badge variant="success">Received</Badge> : t.status === "in_transit" ? <Badge variant="warning">In transit</Badge> : <Badge variant="outline">Cancelled</Badge>}{t.sharingRevoked && t.status === "in_transit" ? <span className="block text-os-ui font-medium text-warning">{SHARING_REVOKED_TEXT}</span> : null}</TableCell>
                   <TableCell data-label="Sent">{formatDateTime(t.dispatchedAt)}</TableCell>
                 </TableRow>
               ))}

@@ -17,6 +17,9 @@ begin
   end if;
 end $$;
 
+-- employees: migration 20270119000300 (Stage C) withdraws the three private employee columns from the API roles. The blanket grant above would silently undo that, so the HARNESS re-applies that migration
+-- file itself right after this file (packages/rls-tests/src/harness.ts: setup()). No column list is duplicated here, and a column added later stays private.
+
 -- jarvis_*: migration 20261223000100 takes every table privilege back (the proof key table included: not even RLS is the only wall there) from the API roles and gives signed-in users SELECT on their own ledger rows only (row level
 -- security is the second wall). The blanket grant above would silently undo that in the test database, which production does not do, so re-apply it here.
 do $$

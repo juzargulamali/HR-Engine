@@ -97,7 +97,7 @@ export default async function PayrollPage() {
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[r.status] ?? "outline"}>{r.status.replace(/_/g, " ")}</Badge>
                   </TableCell>
-                  <TableCell>{r.sent_at ? new Date(r.sent_at).toLocaleDateString() : "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{r.sent_at ? new Date(r.sent_at).toLocaleDateString() : "—"}</TableCell>
                 </ClickableRow>
               ))}
               {(runs ?? []).length === 0 ? (

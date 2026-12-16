@@ -64,6 +64,54 @@ html:not([data-theme="light"]):has(.os-v2) {
   --os-warm: 34 36% 13.5%;
   --os-cool: 178 36% 13%;
 }
+/* ENGINIOUS Signature palette (Phase 1B): the V3.1.1 colours, applied only while the signed-in shell (.os-signature) is on screen. The sign-in pages keep the values above. */
+html:not([data-theme="light"]):has(.os-signature) {
+  --background: 198 38% 5.1%;
+  --chrome: 195 33% 7.1%;
+  --card: 197 31% 11.4%;
+  --raised: 199 26% 14.3%;
+  --field: 200 38% 6.3%;
+  --ctl-border: 198 17% 30%;
+  --fill-teal: 184 69% 50%;
+  --fill-blue: 213 92% 66%;
+  --fill-amber: 38 94% 58%;
+  --fill-red: 6 84% 66%;
+  --fill-green: 152 55% 52%;
+  --foreground: 192 26% 96.3%;
+  --card-foreground: 192 26% 96.3%;
+  --muted-foreground: 199 17% 74.1%;
+  --subtle: 198 14% 64.3%;
+  --primary: 184 69% 50%;
+  --primary-foreground: 194 64% 7.6%;
+  --secondary: 198 29% 13.3%;
+  --secondary-foreground: 192 22% 93%;
+  --muted: 198 29% 13.3%;
+  --accent: 183 76% 66.1%;
+  --accent-foreground: 194 64% 7.6%;
+  --destructive: 10 100% 75.9%;
+  --destructive-foreground: 10 60% 10%;
+  --success: 150 59% 69.2%;
+  --success-foreground: 152 60% 8%;
+  --warning: 36 87% 70.2%;
+  --warning-foreground: 40 80% 8%;
+  --border: 198 18% 22.5%;
+  --input: 196 14% 46%;
+  --ring: 180 83% 66.3%;
+  --brand-deep: 186 66% 44%;
+  --brand-glow: 184 69% 52%;
+  --os-info: 213 92% 72%;
+  --os-amber: 38 94% 62%;
+  --os-red: 6 88% 72%;
+  --os-green: 152 55% 58%;
+  --os-purple: 268 80% 80%;
+  --os-card-bg: linear-gradient(180deg, hsl(195 40% 13%), hsl(195 42% 10.5%));
+  --os-card-shadow: inset 0 1px 0 hsl(180 50% 90% / 0.05), 0 8px 24px -14px hsl(195 80% 2% / 0.8);
+  --os-warm: 34 36% 13.5%;
+  --os-cool: 178 36% 13%;
+  --work: 198 29% 8.8%;
+  --brand-accent: 192 58% 35.1%;
+  --sel: 186 60% 15.7%;
+}
 html[data-theme="light"]:has(.os-v2) {
   --background: 195 26% 91%;
   --chrome: 200 16% 88%;
@@ -108,7 +156,55 @@ html[data-theme="light"]:has(.os-v2) {
   --os-warm: 38 92% 94%;
   --os-cool: 168 50% 93%;
 }
+html[data-theme="light"]:has(.os-signature) {
+  --background: 200 40% 94.1%;
+  --chrome: 198 42% 95.3%;
+  --card: 0 0% 100%;
+  --raised: 200 40% 99.2%;
+  --field: 200 33% 94.7%;
+  --ctl-border: 202 17% 62%;
+  --fill-teal: 191 58% 26.9%;
+  --fill-blue: 213 80% 46%;
+  --fill-amber: 33 94% 40%;
+  --fill-red: 355 70% 46%;
+  --fill-green: 152 62% 32%;
+  --foreground: 208 52% 10.6%;
+  --card-foreground: 208 52% 10.6%;
+  --muted-foreground: 206 21% 34.7%;
+  --subtle: 205 17% 40.8%;
+  --primary: 191 58% 26.9%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 193 39% 95.5%;
+  --secondary-foreground: 208 45% 14%;
+  --muted: 193 39% 95.5%;
+  --accent: 190 72% 23.7%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 6 63% 40.8%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 158 69% 23.1%;
+  --success-foreground: 0 0% 100%;
+  --warning: 37 94% 25.9%;
+  --warning-foreground: 0 0% 100%;
+  --border: 199 26% 85.7%;
+  --input: 202 17% 48%;
+  --ring: 187 100% 23.3%;
+  --brand-deep: 191 60% 25%;
+  --brand-glow: 189 62% 31%;
+  --os-info: 213 80% 40%;
+  --os-amber: 30 95% 24%;
+  --os-red: 355 68% 40%;
+  --os-green: 152 62% 26%;
+  --os-purple: 268 55% 32%;
+  --os-card-bg: linear-gradient(180deg, hsl(195 32% 98.8%), hsl(195 28% 97%));
+  --os-card-shadow: 0 1px 2px hsl(200 40% 20% / 0.06), 0 6px 18px -10px hsl(200 40% 20% / 0.18);
+  --os-warm: 38 92% 94%;
+  --os-cool: 168 50% 93%;
+  --work: 200 33% 98.2%;
+  --brand-accent: 184 69% 40.8%;
+  --sel: 175 52% 90.2%;
+}
 /* A faint teal glow at the top of a migrated page in the dark theme: depth, not decoration on content. */
+/* A faint teal glow at the top of a migrated page in the dark theme: depth, not decoration on content. (The Signature shell replaces it with one fixed layer in os-signature.css.) */
 html:not([data-theme="light"]):has(.os-v2) body {
   background-image: radial-gradient(60% 420px at 70% 0%, hsl(183 70% 30% / 0.06), transparent 70%);
   background-repeat: no-repeat;
@@ -116,37 +212,38 @@ html:not([data-theme="light"]):has(.os-v2) body {
 
 /* ------------------------------------------------------------------ the shell: dark in both themes */
 .os-chrome {
-  --chrome: 195 44% 7%;
-  --foreground: 180 25% 95%;
-  --muted-foreground: 190 18% 78%;
-  --subtle: 190 14% 66%;
-  --border: 195 28% 20%;
-  --secondary: 195 26% 19%;
-  --secondary-foreground: 180 16% 92%;
-  --raised: 195 30% 17%;
-  --field: 195 40% 10.5%;
-  --input: 192 18% 52%;
-  --primary: 176 68% 46%;
-  --primary-foreground: 195 60% 6%;
-  --accent: 180 72% 62%;
-  --ring: 184 85% 66%;
-  --card: 195 32% 13%;
-  --card-foreground: 180 25% 95%;
-  --destructive: 355 85% 72%;
-  --warning: 40 92% 60%;
-  --success: 152 55% 58%;
+  --chrome: 195 33% 7.1%;
+  --foreground: 192 26% 96.3%;
+  --muted-foreground: 199 17% 74.1%;
+  --subtle: 198 14% 64.3%;
+  --border: 198 18% 22.5%;
+  --secondary: 198 29% 13.3%;
+  --secondary-foreground: 192 22% 93%;
+  --raised: 199 26% 14.3%;
+  --field: 200 38% 6.3%;
+  --input: 196 14% 46%;
+  --primary: 184 69% 50%;
+  --primary-foreground: 194 64% 7.6%;
+  --accent: 183 76% 66.1%;
+  --ring: 180 83% 66.3%;
+  --card: 197 31% 11.4%;
+  --card-foreground: 192 26% 96.3%;
+  --destructive: 10 100% 75.9%;
+  --warning: 36 87% 70.2%;
+  --success: 150 59% 69.2%;
   --os-info: 213 92% 72%;
   --os-amber: 38 94% 62%;
   --os-red: 6 88% 72%;
   --os-green: 152 55% 58%;
   --os-purple: 268 80% 80%;
-  --brand-deep: 176 66% 42%;
-  --brand-glow: 178 70% 50%;
-  background: hsl(195 46% 7.5%);
+  --brand-deep: 186 66% 44%;
+  --brand-glow: 184 69% 52%;
+  background: hsl(var(--chrome));
   color: hsl(var(--foreground));
+  --sel: 186 60% 15.7%;
 }
-.os-topbar { background: hsl(195 46% 7.5%); border-bottom: 1px solid hsl(195 30% 15%); }
-.os-sidebar { border-right: 1px solid hsl(195 30% 13%); }
+.os-topbar { border-bottom: 1px solid hsl(var(--border)); }
+
 .os-chrome :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 
 /* ------------------------------------------------------------------ surfaces */
@@ -208,7 +305,7 @@ html[data-theme="light"] .os-card.os-cool { background: linear-gradient(180deg, 
   .os-badge {
     display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%;
     min-height: 1.5rem; padding: 0.1rem 0.65rem; border-radius: 999px;
-    font-size: 0.8125rem; font-weight: 600; line-height: 1.2; white-space: nowrap;
+    font-size: max(12px, 0.8125rem); font-weight: 600; line-height: 1.2; white-space: nowrap;
     background: hsl(var(--foreground) / 0.09); color: hsl(var(--foreground));
   }
   .os-badge[data-tone="cyan"] { background: hsl(var(--accent) / 0.16); color: hsl(var(--accent)); }
@@ -242,7 +339,7 @@ html[data-theme="light"] .os-card.os-cool { background: linear-gradient(180deg, 
   /* A status pill: a coloured dot and the words, never colour alone. It is also a button where the value can be changed in place. */
   .os-pill {
     display: inline-flex; align-items: center; gap: 0.45rem; min-height: 1.75rem; padding: 0.15rem 0.7rem; border-radius: 999px; border: 1px solid transparent;
-    font-size: 0.8125rem; font-weight: 600; white-space: nowrap; max-width: 100%;
+    font-size: max(12px, 0.8125rem); font-weight: 600; white-space: nowrap; max-width: 100%;
     background: hsl(var(--secondary)); color: hsl(var(--foreground));
   }
   .os-pill[data-tone="blue"] { background: hsl(var(--os-info) / 0.2); color: hsl(var(--os-info)); }
@@ -259,12 +356,12 @@ html[data-theme="light"] .os-card.os-cool { background: linear-gradient(180deg, 
 
   .os-avatar {
     display: inline-flex; align-items: center; justify-content: center; flex: none; width: 1.75rem; height: 1.75rem; border-radius: 999px;
-    font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.02em; background: hsl(197 22% 32%); color: #f2fbfc;
+    font-size: max(12px, 0.6875rem); font-weight: 700; letter-spacing: 0.02em; background: hsl(197 22% 32%); color: #f2fbfc;
   }
-  .os-avatar[data-tone="teal"] { background: hsl(176 62% 30%); }
+  .os-avatar[data-tone="teal"] { background: hsl(184 60% 28%); }
   .os-avatar[data-tone="blue"] { background: hsl(212 62% 40%); }
-  .os-avatar[data-size="lg"] { width: 2.25rem; height: 2.25rem; font-size: 0.8125rem; }
-  .os-avatar[data-size="sm"] { width: 1.5rem; height: 1.5rem; font-size: 0.625rem; }
+  .os-avatar[data-size="lg"] { width: 2.25rem; height: 2.25rem; font-size: max(12px, 0.8125rem); }
+  .os-avatar[data-size="sm"] { width: 1.75rem; height: 1.75rem; font-size: max(12px, 0.6875rem); }
 
   /* Navigation (the shell is dark in both themes) */
   .os-nav-link {
@@ -322,9 +419,8 @@ html[data-theme="light"] .os-card.os-cool { background: linear-gradient(180deg, 
 }
 
 /* Panels slide in briefly; reduced motion removes it (globals.css shortens every animation for that setting). */
-@keyframes os-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
-.os-v2 aside[role="dialog"] { animation: os-in 160ms ease-out; }
-@media (min-width: 1024px) { .os-v2 aside[role="dialog"] { top: 64px; } }
+/* (os-in is defined in os-signature.css; the record panel's position uses the shared header-height token there) */
+.os-v2 aside[role="dialog"] { animation: os-in var(--os-dur-slow, 180ms) var(--os-ease, ease-out); }
 .os-mention { color: hsl(var(--accent)); font-weight: 600; }
 
 /* A migrated page uses the full width the render shows and starts close under the top bar; other pages keep their existing width. */
@@ -407,6 +503,11 @@ html[data-theme="light"] .os-pill[data-tone="green"] { color: hsl(152 70% 18%); 
 .os-v2 .os-click-card[data-clickable]:hover { background-color: hsl(var(--primary) / 0.075); }
 .os-v2 .os-click-card[data-clickable]:focus-within { background-color: hsl(var(--primary) / 0.05); }
 .os-v2 .os-click-card[data-selected="true"] { background: linear-gradient(90deg, hsl(var(--primary) / 0.2), hsl(var(--primary) / 0.07) 70%); box-shadow: inset 4px 0 0 hsl(var(--primary)); }
+
+/* Inside a dark band or the shell the tinted words keep the dark token colours, in the light theme too. */
+html[data-theme="light"] .os-chrome .os-badge[data-tone="amber"], html[data-theme="light"] .os-chrome .os-pill[data-tone="amber"] { color: hsl(var(--os-amber)); }
+html[data-theme="light"] .os-chrome .os-badge[data-tone="red"], html[data-theme="light"] .os-chrome .os-pill[data-tone="red"] { color: hsl(var(--os-red)); }
+html[data-theme="light"] .os-chrome .os-badge[data-tone="blue"], html[data-theme="light"] .os-chrome .os-pill[data-tone="blue"] { color: hsl(var(--os-info)); }
 
 /* The shell is dark in both themes: its badges keep the shell's own colours in the light theme too. */
 html[data-theme="light"] .os-chrome .os-badge[data-tone="cyan"] { color: hsl(var(--accent)); }

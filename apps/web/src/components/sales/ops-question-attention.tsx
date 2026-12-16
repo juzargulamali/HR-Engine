@@ -30,9 +30,9 @@ export function OpsQuestionAttention({ check }: { check: OpsQuestionCheck }) {
           {check.rows.map((r) => (
             <li key={r.opportunityId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
               <div className="min-w-0">
-                <Link href={opsQuestionHref(r.opportunityId)} className="break-words font-medium underline-offset-2 hover:underline" data-testid="ops-question-link">{r.title ?? r.reference}</Link>
+                <Link href={opsQuestionHref(r.opportunityId)} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]" data-testid="ops-question-link">{r.title ?? r.reference}</Link>
                 {r.title ? <span className="text-muted-foreground"> · {r.reference}</span> : null}
-                <p className="text-[13px] text-muted-foreground">Operations asked a question on {formatDateTime(r.at)}. Open it to read and answer; Operations is told when you answer.</p>
+                <p className="text-os-ui text-muted-foreground">Operations asked a question on {formatDateTime(r.at)}. Open it to read and answer; Operations is told when you answer.</p>
               </div>
               <span className="flex flex-wrap items-center gap-x-2">
                 <span className="whitespace-nowrap font-medium text-[hsl(var(--os-amber))]">Waiting for your answer</span>

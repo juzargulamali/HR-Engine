@@ -95,7 +95,7 @@ function EnquiryPanelBody({ view, picker }: { view: OppView; picker: ContactPick
       {isOpen && !view.canEdit ? <Alert role="status">Only the owner ({view.ownerName}) or a founder can move, edit or close this. You can add updates, files and follow-ups.</Alert> : null}
 
       <section aria-label="Next action" className="rounded-lg border border-border bg-card p-4">
-        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Next action</h3>
+        <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Next action</h3>
         {next ? (
           <>
             <p className="mt-1 break-words text-base font-semibold">{next.title}</p>

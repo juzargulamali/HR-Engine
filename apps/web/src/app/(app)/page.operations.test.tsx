@@ -73,8 +73,8 @@ describe("My Day: Operations", () => {
     const page = await render();
     const card = page.querySelector('[aria-label="Operations summary"]')!;
     expect(card).toBeTruthy();
-    // above the list of what needs the person
-    expect(card.compareDocumentPosition(page.querySelector('[data-attention-key]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // after the person's own queue (priority order: what needs the person comes first, in reading, Tab and visual order)
+    expect(card.compareDocumentPosition(page.querySelector('[data-attention-key]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     const decisions = card.querySelector('[data-testid="my-day-ops-decisions"]')!;
     expect(decisions.textContent).toContain("2");
     expect(decisions.getAttribute("href")).toBe("/operations?company=c1#decisions");

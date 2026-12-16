@@ -8,7 +8,7 @@ function Row({ item }: { item: ActionItem }) {
   if (item.error) {
     return (
       <li>
-        <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <TriangleAlert className="h-4 w-4 flex-none" aria-hidden />
           <span className="min-w-0 flex-1 break-words">{item.label}. Open it to try again.</span>
           <span className="text-sm font-semibold tabular-nums" aria-label="Could not be loaded">—</span>
@@ -18,11 +18,11 @@ function Row({ item }: { item: ActionItem }) {
   }
   return (
     <li>
-      <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <item.icon className="h-4 w-4 flex-none text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 break-words">
           {item.label}
-          {item.detail ? <span className="block text-[13px] text-muted-foreground">{item.detail}</span> : null}
+          {item.detail ? <span className="block text-os-ui text-muted-foreground">{item.detail}</span> : null}
         </span>
         <span className="text-sm font-semibold tabular-nums text-muted-foreground">{item.count}</span>
         <ArrowRight className="h-4 w-4 flex-none text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -35,14 +35,14 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   const urgent = item.tier === 0;
   const meta = [item.what, item.context].filter(Boolean).join(" · ");
   return (
-    <li data-attention-key={item.key}>
-      <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <li data-attention-key={item.key} data-urgent={urgent ? "true" : undefined}>
+      <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <item.icon className={urgent ? "h-4 w-4 flex-none text-destructive" : "h-4 w-4 flex-none text-[hsl(var(--os-amber))]"} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block break-words font-medium">{item.title}</span>
-          <span className="block break-words text-[13px] text-muted-foreground">{meta}</span>
-          {item.when ? <span className={urgent ? "block break-words text-[13px] font-medium text-destructive" : "block break-words text-[13px] text-muted-foreground"}>{item.when}</span> : null}
-          {item.also.length > 0 ? <span className="block break-words text-[13px] text-muted-foreground">Also: {item.also.join("; ")}</span> : null}
+          <span className="block break-words text-os-ui text-muted-foreground">{meta}</span>
+          {item.when ? <span className={urgent ? "block break-words text-os-ui font-medium text-destructive" : "block break-words text-os-ui text-muted-foreground"}>{item.when}</span> : null}
+          {item.also.length > 0 ? <span className="block break-words text-os-ui text-muted-foreground">Also: {item.also.join("; ")}</span> : null}
         </span>
         {item.records !== undefined ? <span className="os-badge" data-tone="amber" aria-label={`${item.records} records`}>{item.records}</span> : null}
         <ArrowRight className="h-4 w-4 flex-none text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
@@ -55,7 +55,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
 function ErrorRow({ error }: { error: AttentionError }) {
   return (
     <li>
-      <Link href="/" className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Link href="/" className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <TriangleAlert className="h-4 w-4 flex-none" aria-hidden />
         <span className="min-w-0 flex-1 break-words">{error.label} could not be loaded. Reload to try again.</span>
         <span className="text-sm font-semibold tabular-nums" aria-label="Could not be loaded">—</span>
@@ -86,13 +86,13 @@ export function DecisionsCard({ attention, other = [], waiting = [] }: { attenti
       )}
       {other.length > 0 ? (
         <div className="mt-3 border-t border-border/60 pt-2">
-          <h3 className="mb-0.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Also open</h3>
+          <h3 className="mb-0.5 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Also open</h3>
           <ul className="-mx-2 divide-y divide-border/60">{other.map((i) => <Row key={i.key} item={i} />)}</ul>
         </div>
       ) : null}
       {waiting.length > 0 ? (
         <div className={empty && other.length === 0 ? "mt-3" : "mt-3 border-t border-border/60 pt-2"}>
-          <h3 className="mb-0.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Waiting on others</h3>
+          <h3 className="mb-0.5 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Waiting on others</h3>
           <ul className="-mx-2 divide-y divide-border/60">{waiting.map((i) => <Row key={i.key} item={i} />)}</ul>
         </div>
       ) : null}

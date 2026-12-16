@@ -14,5 +14,5 @@ const TONE: Record<Variant, string> = {
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> { variant?: Variant | null }
 
 export function Badge({ className, variant, ...props }: BadgeProps) {
-  return <span className={cn("os-badge border border-transparent", variant === "outline" && "border-border bg-transparent", className)} data-tone={TONE[variant ?? "default"]} {...props} />;
+  return <span className={cn("os-badge max-w-full whitespace-normal border border-transparent [overflow-wrap:anywhere]", variant === "outline" && "border-border bg-transparent", className)} data-tone={TONE[variant ?? "default"]} {...props} />;
 }

@@ -34,10 +34,10 @@ export function ClientTimelineTaskPicker({ projectId, rows, canEdit }: { project
               onChange={(e) => setTicked((t) => ({ ...t, [r.id]: e.target.checked }))} />
             <label htmlFor={`ct-task-${r.id}`} className="min-w-0 flex-1 basis-56 text-sm">
               <span className="block break-words font-medium">{r.title}</span>
-              <span className="block text-[13px] text-muted-foreground">{r.when} · {r.statusLabel}</span>
+              <span className="block text-os-ui text-muted-foreground">{r.when} · {r.statusLabel}</span>
             </label>
             {ticked[r.id] ? (
-              <label className="w-full space-y-1 text-[13px] sm:w-72">
+              <label className="w-full space-y-1 text-os-ui sm:w-72">
                 <span className="block font-medium">Title the client sees</span>
                 <Input name={`tasktitle_${r.id}`} defaultValue={r.clientTitle ?? r.title} maxLength={200} required disabled={!canEdit} data-testid={`ct-task-title-${r.id}`} />
               </label>

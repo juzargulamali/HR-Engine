@@ -8,6 +8,8 @@ import {
   hasRoleAnyScope,
   canDeleteOrRestoreEmployee,
   canEditEmployeeCore,
+  canViewPrivateEmployeeFields,
+  isDirectManagerOf,
   canManageAssets,
   canManageAttendance,
   canManageContracts,
@@ -40,6 +42,7 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
 import { RestoreOrRemoveEmployeeButton } from "./restore-or-remove-employee-button";
 import { ProfileTabs, type ProfileTab } from "./profile-tabs";
+import type { PrivateFields } from "./edit-employee-form";
 import { OverviewSection } from "./overview-section";
 import { EmploymentSection } from "./employment-section";
 import { CompensationTab } from "./compensation-tab";
@@ -75,7 +78,7 @@ export default async function EmployeeDetailPage({
   const { data: employee, error: employeeError } = await supabase
     .from("employees")
     .select(
-      "id, first_name, last_name, job_title, employment_status, company_id, country_code, manager_id, department_id, hire_date, date_of_birth, termination_date, deleted_at, personal_email, phone, user_id, recognised_prior_service_years, is_first_ever_employment",
+      "id, first_name, last_name, job_title, employment_status, company_id, country_code, manager_id, department_id, hire_date, termination_date, deleted_at, user_id, recognised_prior_service_years, is_first_ever_employment",
     )
     .eq("id", id)
     .maybeSingle();
@@ -88,7 +91,8 @@ export default async function EmployeeDetailPage({
   // Direct-report approximation only — see the note in
   // packages/domain/src/permissions/employees.ts on why the real
   // manager-chain check (is_manager_of) can't be mirrored client-side.
-  const isManager = employee.manager_id === session.employeeId;
+  // A genuine match needs a linked viewer AND an assigned manager: an unlinked login looking at a managerless employee is null === null and must not count (is_manager_of() in the database is false there too).
+  const isManager = isDirectManagerOf(session.employeeId, employee.manager_id);
 
   // Only ever needed for the page header (company name) — cheap, single
   // row, kept eager. Everything else that used to load unconditionally here
@@ -108,6 +112,8 @@ export default async function EmployeeDetailPage({
     : { data: null };
 
   const canEditCore = canEditEmployeeCore(session.grants, employee.company_id);
+  // Private profile fields (personal email, personal phone, full date of birth): the employee and HR Admin within the employee's company and country only.
+  const canSeePrivate = canViewPrivateEmployeeFields(session.grants, employee.company_id, employee.country_code, isSelf);
   const canSeeContracts = canViewContracts(session.grants, employee.company_id, { isSelf, isManager });
   const canEditContracts = canManageContracts(session.grants, employee.company_id);
   const canSeeComp = canViewCompensation(session.grants, employee.company_id, isSelf);
@@ -162,6 +168,15 @@ export default async function EmployeeDetailPage({
   // Never render or fetch a tab the viewer can't reach, even if the URL
   // asks for it directly — falls back to the always-visible Overview tab.
   const activeTab = tabs.some((t) => t.value === requestedTab) ? requestedTab! : "overview";
+  // Read in a SEPARATE query that is made for nobody else (and only for the Overview, which is also where a denied tab falls back to), so another viewer's server-rendered payload never contains these values.
+  // Hiding a label after sending the value would not be protection. A failed read says so instead of showing "—".
+  let privateFields: { personal_email: string | null; phone: string | null; date_of_birth: string | null } | null = null;
+  let privateFailed = false;
+  if (canSeePrivate && activeTab === "overview") {
+    // The one checked reader (migration 20270119000100): it answers only for the employee themself and an HR Admin whose grant covers this company AND country, and returns no row for anyone else.
+    const { data: priv, error: privError } = await supabase.rpc("employee_private_fields", { p_employee_id: employee.id });
+    if (privError) privateFailed = true; else { privateFields = (priv as PrivateFields[] | null)?.[0] ?? null; if (!privateFields) privateFailed = true; }
+  }
 
   // The same queue the Alerts page reads, narrowed to this person, for the viewers who may see it (HR Admin, CEO, CTO). Fixing a record here removes it from both on the next load.
   const queueData = activeTab === "overview" && canViewHrAlerts(session.grants)
@@ -214,6 +229,9 @@ export default async function EmployeeDetailPage({
       {activeTab === "overview" ? (
         <OverviewSection
           employee={employee}
+          privateFields={privateFields}
+          privateFailed={privateFailed}
+          showPrivate={canSeePrivate}
           companyName={companyName}
           departmentName={department?.name ?? null}
           canEditCore={canEditCore}

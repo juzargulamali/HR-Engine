@@ -138,7 +138,7 @@ export default async function LettersPage() {
               <TableBody>
                 {(templates ?? []).map((t) => (
                   <TableRow key={t.id}>
-                    <TableCell>{t.name}</TableCell>
+                    <TableCell className="min-w-0 break-words">{t.name}</TableCell>
                     <TableCell className="capitalize">{t.template_type.replace(/_/g, " ")}</TableCell>
                     <TableCell>{t.requires_approval ? "Yes" : "No"}</TableCell>
                     <TableCell>
@@ -177,9 +177,9 @@ export default async function LettersPage() {
             <TableBody>
               {(letters ?? []).map((l) => (
                 <TableRow key={l.id}>
-                  {canManage ? <TableCell>{employeeName.get(l.employee_id) ?? "—"}</TableCell> : null}
+                  {canManage ? <TableCell className="min-w-0 break-words">{employeeName.get(l.employee_id) ?? "—"}</TableCell> : null}
                   <TableCell>{templateNameById.get(l.template_id) ?? "—"}</TableCell>
-                  <TableCell>{new Date(l.generated_at).toLocaleDateString()}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{new Date(l.generated_at).toLocaleDateString()}</TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[l.status] ?? "outline"}>{l.status.replace(/_/g, " ")}</Badge>
                   </TableCell>

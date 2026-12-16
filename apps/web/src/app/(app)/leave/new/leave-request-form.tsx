@@ -73,11 +73,11 @@ export function LeaveRequestForm({ versions, leaveTypesByVersion, today }: Leave
       )}
 
       <div className="flex gap-6">
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
           <input type="checkbox" name="halfDayStart" value="true" className="size-4 rounded border-input" />
           Half-day (start)
         </label>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
           <input type="checkbox" name="halfDayEnd" value="true" className="size-4 rounded border-input" />
           Half-day (end)
         </label>

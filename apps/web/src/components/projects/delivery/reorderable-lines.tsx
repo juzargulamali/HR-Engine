@@ -102,7 +102,7 @@ export function ReorderableLines({ projectId, itemId, rows, enabled, sectionLabe
         })}
       </ul>
       <p className="sr-only" aria-live="polite" data-testid="reorder-announce">{announce}</p>
-      <p className={`mt-1 text-[12px] ${status.kind === "error" ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground"}`} role={status.kind === "error" ? "alert" : "status"} data-testid="reorder-status">
+      <p className={`mt-1 text-os-fine ${status.kind === "error" ? "font-medium text-[hsl(var(--os-red))]" : "text-muted-foreground"}`} role={status.kind === "error" ? "alert" : "status"} data-testid="reorder-status">
         {status.kind === "saving" ? "Saving the order…" : status.kind === "saved" ? status.text : status.kind === "error" ? status.text : "Drag the grip, or use the arrows, to change the order. It is saved as you go."}
       </p>
     </div>

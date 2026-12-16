@@ -245,7 +245,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={openPanel}
-        className={`jarvis-launcher group fixed z-40 flex items-center gap-2 border border-border bg-card px-2.5 py-2.5 text-sm font-medium text-foreground shadow-[var(--shadow-pop)] transition-all hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:bottom-24 max-lg:right-3 max-lg:rounded-full lg:right-0 lg:top-1/2 lg:-translate-y-1/2 lg:rounded-l-xl lg:border-r-0 ${pulse ? "jarvis-pulse" : ""}`}
+        className={`jarvis-launcher os-fab-jarvis group fixed z-40 flex items-center gap-2 border border-border bg-card px-2.5 py-2.5 text-sm font-medium text-foreground shadow-[var(--shadow-pop)] transition-all hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:rounded-full lg:right-0 lg:top-1/2 lg:-translate-y-1/2 lg:rounded-l-xl lg:border-r-0 ${pulse ? "jarvis-pulse" : ""}`}
         data-testid="jarvis-launcher"
       >
         <JarvisMark size={22} />
@@ -261,7 +261,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
             aria-modal={phone ? true : undefined}
             aria-labelledby={titleId}
             data-testid="jarvis-panel"
-            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] lg:inset-x-auto lg:bottom-auto lg:right-0 lg:top-0 lg:h-dvh lg:w-[27rem] lg:rounded-none lg:border-y-0 lg:border-r-0"
+            className="fixed inset-x-0 bottom-0 z-[60] flex h-[92dvh] flex-col rounded-t-2xl border border-border bg-card text-foreground shadow-[var(--shadow-pop)] lg:inset-x-auto lg:bottom-auto lg:right-[var(--os-gap)] lg:top-[var(--os-gap)] lg:h-[calc(100dvh-2*var(--os-gap))] lg:w-[27rem] lg:rounded-[var(--os-r-panel)]"
           >
             <header className="flex items-start gap-3 border-b border-border px-4 py-3">
               <JarvisMark size={26} />
@@ -271,7 +271,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
                 <Badge variant="brand" className="mt-1" data-testid="jarvis-capability">Sales &amp; CRM</Badge>
                 {api.memory ? <button type="button" className="ml-2 text-xs text-muted-foreground underline underline-offset-2" onClick={() => void memory({ op: "list" })} disabled={busy} data-testid="jarvis-memory-open">What JARVIS remembers</button> : null}
               </div>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close JARVIS" className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close JARVIS" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <X className="h-4 w-4" aria-hidden />
               </button>
             </header>
@@ -280,7 +280,7 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">Company</span>
                 {companies.length > 1 ? (
-                  <Select aria-label="Company for JARVIS" value={companyId} onChange={(e) => changeCompany(e.target.value)} className="h-8 w-auto max-w-[16rem] py-0 text-xs" disabled={busy}>
+                  <Select aria-label="Company for JARVIS" value={companyId} onChange={(e) => changeCompany(e.target.value)} className="h-10 w-auto max-w-[16rem] py-0 text-xs" disabled={busy}>
                     {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select>
                 ) : <span className="rounded-md border border-border bg-field px-2 py-1 font-medium" data-testid="jarvis-company">{nameOf(companyId)}</span>}
@@ -379,13 +379,13 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
                 data-testid="jarvis-composer"
               />
               <div className="flex items-center justify-between gap-2">
-                <p className={`text-[11px] ${text.length > maxInputChars ? "text-destructive" : "text-muted-foreground"}`}>{text.length > 0 ? `${text.length} / ${maxInputChars}` : "Ctrl+Enter sends."}</p>
+                <p className={`text-os-fine ${text.length > maxInputChars ? "text-destructive" : "text-muted-foreground"}`}>{text.length > 0 ? `${text.length} / ${maxInputChars}` : "Ctrl+Enter sends."}</p>
                 <div className="flex shrink-0 gap-2">
                   {messages.length > 0 ? <Button type="button" size="sm" variant="ghost" aria-label="Clear conversation" onClick={() => { setMessages([]); setNotice(null); turnsRef.current = []; lookupRef.current = null; queryRef.current = null; }} disabled={busy}>Clear</Button> : null}
                   <Button type="submit" size="sm" disabled={busy || text.trim() === ""}>Send</Button>
                 </div>
               </div>
-              <details className="text-[11px] text-muted-foreground" data-testid="jarvis-shared">
+              <details className="text-os-fine text-muted-foreground" data-testid="jarvis-shared">
                 <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                   <span data-testid="jarvis-anthropic-notice">AI drafts and suggestions use Anthropic. Lookups stay in Enginious OS.</span>{" "}
                   <span className="font-medium text-foreground underline underline-offset-2">What gets shared</span>
@@ -431,7 +431,7 @@ function MemoryView({ text, preferences, busy, onSet, onDelete }: { text: string
       {preferences.map((p) => (
         <div key={p.key} className="flex flex-wrap items-center gap-2" data-testid={`memory-${p.key}`}>
           <span className="min-w-[9rem] text-xs font-medium">{p.label}</span>
-          <Select aria-label={p.label} value={p.value} onChange={(e) => onSet(p.key, e.target.value)} disabled={busy} className="h-8 w-auto py-0 text-xs">
+          <Select aria-label={p.label} value={p.value} onChange={(e) => onSet(p.key, e.target.value)} disabled={busy} className="h-10 w-auto py-0 text-xs">
             {p.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onDelete(p.key)} aria-label={`Delete ${p.label}`}>Delete</Button>
@@ -441,14 +441,14 @@ function MemoryView({ text, preferences, busy, onSet, onDelete }: { text: string
         <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="memory-add">
           <span className="text-muted-foreground">Add:</span>
           {unset.map((k) => (
-            <Select key={k} aria-label={`Add ${PREFERENCES[k].label}`} value="" onChange={(e) => { if (e.target.value) onSet(k, e.target.value); }} disabled={busy} className="h-8 w-auto py-0 text-xs">
+            <Select key={k} aria-label={`Add ${PREFERENCES[k].label}`} value="" onChange={(e) => { if (e.target.value) onSet(k, e.target.value); }} disabled={busy} className="h-10 w-auto py-0 text-xs">
               <option value="">{PREFERENCES[k].label}…</option>
               {Object.entries(PREFERENCES[k].options).map(([v, o]) => <option key={v} value={v}>{o.label}</option>)}
             </Select>
           ))}
         </div>
       ) : null}
-      <p className="text-[11px] text-muted-foreground">Only these writing preferences are kept. JARVIS does not remember conversations, business records, passwords or personal details.</p>
+      <p className="text-os-fine text-muted-foreground">Only these writing preferences are kept. JARVIS does not remember conversations, business records, passwords or personal details.</p>
     </section>
   );
 }

@@ -27,7 +27,7 @@ export function PeopleToday({ live }: { live: LiveSummary | "error" }) {
               {live.byMode.map((m) => <li key={m.mode} className="os-pill" data-tone="cyan"><span className="os-dot" data-tone="cyan" aria-hidden />{modeWords(m.mode)} <span className="font-bold tabular-nums">{m.count}</span></li>)}
             </ul>
           ) : null}
-          <p className="text-[13px] text-muted-foreground">Live clock status for the people you can see. Recorded attendance is under People &amp; HR below.</p>
+          <p className="text-os-ui text-muted-foreground">Live clock status for the people you can see. Recorded attendance is under People &amp; HR below.</p>
         </div>
       )}
     </MyDayCard>

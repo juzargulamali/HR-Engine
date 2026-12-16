@@ -105,22 +105,22 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
     return (
       <div id={`dp-${l.key}`} className="scroll-mt-24 py-2 md:grid md:grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_auto] md:items-start md:gap-x-3" data-testid={`dp-line-${l.key}`}>
         <div className="min-w-0" data-testid={`dp-name-${l.key}`}>
-          <p className="break-words text-sm"><span className="font-mono text-[12px] text-muted-foreground">{l.key}</span> <span className="font-medium">{l.description}</span>{l.qty !== null ? <span className="text-muted-foreground"> × {l.qty}</span> : null}</p>
-          {detail ? <p className="break-words text-[13px]">{detail}</p> : null}
-          {l.notes ? <p className="break-words text-[13px] text-muted-foreground">{l.notes}</p> : null}
+          <p className="break-words text-sm"><span className="font-mono text-os-fine text-muted-foreground">{l.key}</span> <span className="font-medium">{l.description}</span>{l.qty !== null ? <span className="text-muted-foreground"> × {l.qty}</span> : null}</p>
+          {detail ? <p className="break-words text-os-ui">{detail}</p> : null}
+          {l.notes ? <p className="break-words text-os-ui text-muted-foreground">{l.notes}</p> : null}
         </div>
-        <p className="mt-0.5 min-w-0 break-words text-[13px] md:mt-0" data-testid={`dp-who-${l.key}`}>
+        <p className="mt-0.5 min-w-0 break-words text-os-ui md:mt-0" data-testid={`dp-who-${l.key}`}>
           <span className="text-muted-foreground md:hidden">{l.section === "hardware" ? "Supply: " : "Owner: "}</span>
           {route ? <span className="text-muted-foreground">{SUPPLY_ROUTE_LABELS[route]} · </span> : null}{target}
           {l.section === "hardware" && route === "inventory" && l.assignee_name ? <span className="block">Owner: {l.assignee_name}</span> : null}
         </p>
-        <p className="min-w-0 break-words text-[13px] text-muted-foreground" data-testid={`dp-when-${l.key}`}><span className="md:hidden">Dates: </span>{when}{l.milestone_id && milestoneName.get(l.milestone_id) ? ` · for ${milestoneName.get(l.milestone_id)}` : ""}</p>
+        <p className="min-w-0 break-words text-os-ui text-muted-foreground" data-testid={`dp-when-${l.key}`}><span className="md:hidden">Dates: </span>{when}{l.milestone_id && milestoneName.get(l.milestone_id) ? ` · for ${milestoneName.get(l.milestone_id)}` : ""}</p>
         <div className="mt-1 flex flex-wrap items-start gap-1 md:mt-0" data-testid={`dp-status-${l.key}`}>
           <OsBadge tone={hs && !readOnly ? hs.tone : readOnly ? "quiet" : p.tone} className="whitespace-normal! text-left">{hs && !readOnly ? hs.text : p.text}</OsBadge>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1 md:mt-0 md:justify-end">
-          {l.task ? <Link href={`${base}/work?task=${l.task.id}`} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open task</Link> : null}
-          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">{draftRequest && !readOnly ? "Review and send to Warehouse" : draftRequest ? "Open equipment request (draft, never sent)" : "Open equipment request"}</Link> : null}
+          {l.task ? <Link href={`${base}/work?task=${l.task.id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">Open task</Link> : null}
+          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{draftRequest && !readOnly ? "Review and send to Warehouse" : draftRequest ? "Open equipment request (draft, never sent)" : "Open equipment request"}</Link> : null}
           {editable(l.section) ? (
             <LineDialog projectId={id} itemId={item.id} sections={[l.section]} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others(l.id)}
               triggerLabel={l.section === "hardware" && route === "inventory" && !l.inv_item_id && !l.released_at ? "Match to stock" : undefined}
@@ -138,12 +138,12 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
                   const live = a.kind === "blocker" ? a.text.replace(/^.*? is blocked: /, "Blocked: ") : a.kind === "late_dependency" ? `Late: ${late}` : a.kind === "no_owner" ? "No owner: name who does this" : a.kind === "overdue" ? `Overdue: ${a.text.replace(/^.* was due /, "was due ")}` : `Task update pending: ${l.task_pending?.reason ?? "the task could not take it"}`;
                   // On a finished project these are what was recorded when it closed, in the quiet colour and with no instruction.
                   const past = a.kind === "blocker" ? a.text.replace(/^.*? is blocked: /, "Was blocked: ") : a.kind === "late_dependency" ? `Was late: ${late}` : a.kind === "no_owner" ? "No owner was recorded" : a.kind === "overdue" ? `Was overdue: ${a.text.replace(/^.* was due /, "due ")}` : "A task update was pending";
-                  return <li key={`${a.kind}-${n}`} className={readOnly ? "break-words text-[13px] text-muted-foreground" : "break-words text-[13px] font-medium text-[hsl(var(--os-red))]"}>{readOnly ? past : live}</li>;
+                  return <li key={`${a.kind}-${n}`} className={readOnly ? "break-words text-os-ui text-muted-foreground" : "break-words text-os-ui font-medium text-[hsl(var(--os-red))]"}>{readOnly ? past : live}</li>;
                 })}
               </ul>
             ) : null}
             {l.task_pending ? (
-              <p className="mt-0.5 text-[13px]" data-testid={`dp-pending-${l.key}`}>
+              <p className="mt-0.5 text-os-ui" data-testid={`dp-pending-${l.key}`}>
                 <span className="text-muted-foreground">The plan says {Object.entries(l.task_pending.fields).map(([k, v]) => `${k === "assignee_id" ? "owner" : k === "due_date" ? "due date" : k === "start_date" ? "start date" : "milestone"} ${v === null || v === undefined ? "cleared" : nameOf(k === "assignee_id" ? "assignee_id" : k === "milestone_id" ? "milestone_id" : "needed_by", String(v))}`).join(", ")}; the task still has {l.task?.assignee_name ?? "its owner"}{l.task?.start_date ? `, start ${dateText(l.task.start_date)}` : ""}{l.task?.due_date ? `, due ${dateText(l.task.due_date)}` : ""}{l.task?.milestone_id && milestoneName.get(l.task.milestone_id) ? `, milestone ${milestoneName.get(l.task.milestone_id)}` : ""}. </span>
                 {manage ? <ReconcileDialog projectId={id} lineId={l.id} reason={l.task_pending.reason} /> : readOnly ? null : <span className="text-muted-foreground">The Project Manager can resolve it.</span>}
               </p>
@@ -182,8 +182,8 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
             const reorder = editable(s) && lines.length > 1;
             return (
               <div key={s} data-testid={`dp-section-${item.key}-${s}`}>
-                <h4 className="text-[13px] font-semibold text-muted-foreground">{DP_SECTION_LABELS[s]}{plan.delegations.find((d) => sectionFamily(d.section) === sectionFamily(s)) ? <span className="font-normal"> · defined by {plan.delegations.find((d) => sectionFamily(d.section) === sectionFamily(s))!.name}</span> : null}</h4>
-                <div className={`mt-1 hidden border-b border-border pb-1 text-[12px] font-semibold text-muted-foreground md:grid md:grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_auto] md:gap-x-3 ${reorder ? "md:ml-16" : ""}`} aria-hidden>
+                <h4 className="text-os-ui font-semibold text-muted-foreground">{DP_SECTION_LABELS[s]}{plan.delegations.find((d) => sectionFamily(d.section) === sectionFamily(s)) ? <span className="font-normal"> · defined by {plan.delegations.find((d) => sectionFamily(d.section) === sectionFamily(s))!.name}</span> : null}</h4>
+                <div className={`mt-1 hidden border-b border-border pb-1 text-os-fine font-semibold text-muted-foreground md:grid md:grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_auto] md:gap-x-3 ${reorder ? "md:ml-16" : ""}`} aria-hidden>
                   <span>Requirement</span><span>{s === "hardware" ? "Supply / owner" : "Owner"}</span><span>Dates</span><span>Status</span><span className="md:w-[9.5rem] md:text-right">Actions</span>
                 </div>
                 <ReorderableLines projectId={id} itemId={item.id} sectionLabel={DP_SECTION_LABELS[s]} enabled={reorder} rows={lines.map((l) => ({ id: l.id, label: l.key, node: lineRow(item, l) }))} />
@@ -202,11 +202,11 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   const menuItem = "flex min-h-9 flex-col justify-center rounded px-2.5 py-1 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none";
   const viewItem = (v: "breakdown" | "timeline" | "deliverables", label: string, purpose: string) => (
     <Link key={v} href={v === "breakdown" ? `${base}/delivery` : `${base}/delivery?view=${v}`} aria-current={view === v ? "page" : undefined} data-testid={`dp-view-${v}`} className={cn(menuItem, view === v && "bg-primary/10 font-medium")}>
-      {label}<span className="text-[12px] font-normal text-muted-foreground">{purpose}</span>
+      {label}<span className="text-os-fine font-normal text-muted-foreground">{purpose}</span>
     </Link>
   );
   const otherItem = (href: string, label: string, purpose: string, testId?: string) => (
-    <Link key={href} href={href} data-testid={testId} className={menuItem}>{label}<span className="text-[12px] font-normal text-muted-foreground">{purpose}</span></Link>
+    <Link key={href} href={href} data-testid={testId} className={menuItem}>{label}<span className="text-os-fine font-normal text-muted-foreground">{purpose}</span></Link>
   );
   // Every other way of seeing the same plan is one menu, each with what it is for, instead of a row of links and a sentence about them.
   const viewsMenu = (
@@ -245,7 +245,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   const VIEW_TITLES = { breakdown: "Tracker", timeline: "Work schedule", deliverables: "Deliverables" } as const;
 
   return (
-    <div className="space-y-3">
+    <div className="os-tkpage space-y-3">
       {view !== "breakdown" ? (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 items-center gap-3">
@@ -267,13 +267,13 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
 
       <PlanSummaryStrip projectId={id} summary={summary} manage={manage} canAdd={mySections.length > 0} readOnly={readOnly} releaseHint={releaseHint} activationsNeedingAttention={needAttention} history={history} />
       {readOnly ? (
-        <p className="text-[13px] text-muted-foreground" data-testid="dp-closed">
+        <p className="text-os-ui text-muted-foreground" data-testid="dp-closed">
           This project is {statusWord}: a read-only record. <Link href={`${base}/work`} className="font-medium text-foreground underline underline-offset-2">Completion and work</Link> · <Link href={`${base}/history`} className="font-medium text-foreground underline underline-offset-2">History</Link> · <Link href={`${base}/documents`} className="font-medium text-foreground underline underline-offset-2">Files</Link>
         </p>
       ) : null}
 
-      <div className="space-y-4">
-        <div className="min-w-0 space-y-4">
+      <div className="os-tkpage space-y-4">
+        <div className="os-tkpage min-w-0 space-y-4">
           {!readOnly && proposed.length > 0 ? (
             <Panel title={`Proposed changes to released work (${proposed.length})`} description="Nothing that was released changes until the Project Manager approves it."
               hint="An approved owner, date or milestone change is applied to the task through the existing task rules; if the task cannot take it, the requirement shows Task update pending. Booked equipment is changed on the Equipment tab.">
@@ -282,7 +282,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
                   <li key={c.id} className="space-y-2 py-3">
                     <p className="break-words text-sm font-medium">{changeTarget(c)}</p>
                     <ul className="list-disc pl-5 text-sm">{describeChange(c, nameOf).map((t) => <li key={t} className="break-words">{t}</li>)}</ul>
-                    <p className="text-[13px] text-muted-foreground">Proposed by {c.proposed_by_name} · {formatDateTime(c.proposed_at)}{c.source === "excel" ? " · from an Excel import" : ""}{c.reason ? ` · Reason: ${c.reason}` : ""}</p>
+                    <p className="text-os-ui text-muted-foreground">Proposed by {c.proposed_by_name} · {formatDateTime(c.proposed_at)}{c.source === "excel" ? " · from an Excel import" : ""}{c.reason ? ` · Reason: ${c.reason}` : ""}</p>
                     {manage ? <DecideChange projectId={id} changeId={c.id} canDecide /> : c.proposed_by === userId && !readOnly ? <DecideChange projectId={id} changeId={c.id} canDecide={false} /> : <Muted>Waiting for the Project Manager&apos;s decision.</Muted>}
                   </li>
                 ))}
@@ -297,7 +297,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
                   <li key={c.id} className="space-y-2 py-3">
                     <p className="break-words text-sm font-medium">{c.target_label}</p>
                     <p className="whitespace-pre-wrap break-words text-sm">{c.body}</p>
-                    <p className="text-[13px] text-muted-foreground">Raised by {c.raised_by_name} · {formatDateTime(c.raised_at)} · sent to {c.routed_to_name ?? "the Project Manager"}</p>
+                    <p className="text-os-ui text-muted-foreground">Raised by {c.raised_by_name} · {formatDateTime(c.raised_at)} · sent to {c.routed_to_name ?? "the Project Manager"}</p>
                     {!readOnly && (plan.can_manage || c.routed_to === userId) ? <DecideCorrection projectId={id} correctionId={c.id} /> : <Muted>Waiting for {c.routed_to_name ?? "the Project Manager"}.</Muted>}
                   </li>
                 ))}
@@ -347,13 +347,13 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
             {decidedCorrections.map((c) => (
               <li key={c.id} className="py-2.5 text-sm">
                 <p className="break-words"><span className="font-medium">Correction {c.status}</span> · {c.target_label}</p>
-                <p className="break-words text-[13px] text-muted-foreground">“{c.body}” · raised by {c.raised_by_name} · decided by {c.decided_by_name ?? "not recorded"}{c.decided_at ? `, ${formatDateTime(c.decided_at)}` : ""}{c.decision_note ? ` · ${c.decision_note}` : ""}</p>
+                <p className="break-words text-os-ui text-muted-foreground">“{c.body}” · raised by {c.raised_by_name} · decided by {c.decided_by_name ?? "not recorded"}{c.decided_at ? `, ${formatDateTime(c.decided_at)}` : ""}{c.decision_note ? ` · ${c.decision_note}` : ""}</p>
               </li>
             ))}
             {decidedChanges.map((c) => (
               <li key={c.id} className="py-2.5 text-sm">
                 <p className="break-words"><span className="font-medium">Change {c.status}</span> · {changeTarget(c)}</p>
-                <p className="break-words text-[13px] text-muted-foreground">{describeChange(c, nameOf).join("; ")} · proposed by {c.proposed_by_name}{c.decided_by_name ? ` · decided by ${c.decided_by_name}${c.decided_at ? `, ${formatDateTime(c.decided_at)}` : ""}` : ""}{c.decision_note ? ` · ${c.decision_note}` : ""}</p>
+                <p className="break-words text-os-ui text-muted-foreground">{describeChange(c, nameOf).join("; ")} · proposed by {c.proposed_by_name}{c.decided_by_name ? ` · decided by ${c.decided_by_name}${c.decided_at ? `, ${formatDateTime(c.decided_at)}` : ""}` : ""}{c.decision_note ? ` · ${c.decision_note}` : ""}</p>
               </li>
             ))}
           </ul>

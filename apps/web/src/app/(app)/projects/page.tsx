@@ -192,13 +192,13 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
       {!salesOnly && needs.length > 0 ? (
         <section aria-label="Needs you" className="os-card os-warm flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-3 text-sm">
           <span className="font-semibold">Needs you</span>
-          {needs.map((n) => <Link key={n.label} href={n.href} className="font-medium underline underline-offset-2 hover:text-foreground">{n.label}</Link>)}
+          {needs.map((n) => <Link key={n.label} href={n.href} className="inline-flex items-center in-[.os-signature]:pointer-coarse:min-h-[40px] font-medium underline underline-offset-2 hover:text-foreground">{n.label}</Link>)}
         </section>
       ) : null}
 
       <div className="os-card p-3 sm:p-4">
       <ListToolbar
-        search={{ value: q, placeholder: "Search by name, reference or Project Manager", label: "Search projects" }}
+        search={{ value: q, placeholder: "Search projects", label: "Search projects by name, reference or Project Manager" }}
         clearHref={href({}, ["q", "company", "kind", "status", "edition"])}
         filters={[
           { name: "show", label: "Show", value: finished ? "finished" : "", options: [{ value: "", label: `Ongoing (${liveCount})` }, { value: "finished", label: `Completed and archived (${finishedCount})` }] },
@@ -251,8 +251,8 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
                 return (
                   <ClickableRow key={p.id} href={detailsHref(p.id, details)} panel={!details} selected={openRow?.id === p.id} className="align-top">
                     <TableCell className="min-w-[12rem]">
-                      <Name href={detailsHref(p.id, details)} className="break-words font-medium underline-offset-2 hover:underline">{p.name}</Name>
-                      {unreadBy.get(p.id) ? <span className="ml-2 rounded-full bg-accent px-1.5 text-[13px] font-semibold text-accent-foreground">{unreadBy.get(p.id)} unread</span> : null}
+                      <Name href={detailsHref(p.id, details)} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{p.name}</Name>
+                      {unreadBy.get(p.id) ? <span className="ml-2 rounded-full bg-accent px-1.5 text-os-ui font-semibold text-accent-foreground">{unreadBy.get(p.id)} unread</span> : null}
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><span>{p.reference}</span><KindBadge kind={p.kind} ongoing={p.is_ongoing} /></div>
                       {editionBy.get(p.id) ? <div className="mt-0.5 break-words text-sm text-muted-foreground" data-testid="project-edition">Event edition: {editionBy.get(p.id)!.label}</div> : null}
                       {details && teamCounts.get(p.id) && teamStanding(teamCounts.get(p.id)!.leads, teamCounts.get(p.id)!.members).label ? (
@@ -266,14 +266,14 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
                         return (
                           <div className="mt-0.5 text-sm" data-testid={`project-wp-${p.id}`}>
                             <Link href={`/projects/${p.id}/work#work-packages`} title={w.long} aria-label={w.long}
-                              className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[13px] underline-offset-2 hover:underline", w.attention ? "border-[hsl(var(--os-amber)/0.5)] text-[hsl(var(--os-amber))]" : "border-border text-muted-foreground")}>
+                              className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-os-ui underline-offset-2 hover:underline", w.attention ? "border-[hsl(var(--os-amber)/0.5)] text-[hsl(var(--os-amber))]" : "border-border text-muted-foreground")}>
                               {w.short}{w.attention ? <span aria-hidden> · review</span> : null}
                             </Link>
                           </div>
                         );
                       })() : null}
                       {details && previews.get(p.id) ? (
-                        <div className="mt-1 space-y-0.5 text-[13px] text-muted-foreground" data-testid={`project-activity-${p.id}`}>
+                        <div className="mt-1 space-y-0.5 text-os-ui text-muted-foreground" data-testid={`project-activity-${p.id}`}>
                           {previews.get(p.id)!.lines.map((l) => <p key={l.key} className="break-words">{l.text}</p>)}
                           <p><Link href={`/projects/${p.id}/history`} className="font-medium underline underline-offset-2">History{previews.get(p.id)!.more > 0 ? ` (${previews.get(p.id)!.more} more)` : ""}</Link></p>
                         </div>
@@ -296,10 +296,10 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
                           return c ? (
                             <>
                               <Link href={c.href} className={cn("break-words underline-offset-2 hover:underline", c.needsAction && "font-medium")}>{c.needsAction ? "⚠ " : ""}{c.text}</Link>
-                              {c.detail ? <span className="block break-words text-[13px] text-muted-foreground">{c.detail}</span> : null}
+                              {c.detail ? <span className="block break-words text-os-ui text-muted-foreground">{c.detail}</span> : null}
                             </>
                           ) : (
-                            <><span className="text-muted-foreground">{siteError || milestoneError ? "Not available just now" : none.text}</span>{siteError || milestoneError ? null : <span className="block break-words text-[13px] text-muted-foreground">{none.detail}</span>}</>
+                            <><span className="text-muted-foreground">{siteError || milestoneError ? "Not available just now" : none.text}</span>{siteError || milestoneError ? null : <span className="block break-words text-os-ui text-muted-foreground">{none.detail}</span>}</>
                           );
                         })()}
                       </TableCell>

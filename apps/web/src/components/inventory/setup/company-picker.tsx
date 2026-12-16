@@ -12,7 +12,7 @@ export function CompanyPicker({ companies, value }: { companies: readonly { id: 
   if (companies.length < 2) return null;
   return (
     <div className="max-w-xs">
-      <label htmlFor="inv-company" className="mb-1 block text-[13px] font-medium text-muted-foreground">Company</label>
+      <label htmlFor="inv-company" className="mb-1 block text-os-ui font-medium text-muted-foreground">Company</label>
       <Select id="inv-company" value={value} onChange={(e) => router.replace(withParams(pathname, sp, { company: e.target.value }, ["count", "tech", "add"]), { scroll: false })}>
         {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </Select>

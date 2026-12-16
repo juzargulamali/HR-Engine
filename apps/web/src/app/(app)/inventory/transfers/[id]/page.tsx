@@ -45,7 +45,7 @@ export default async function TransferPage({ params }: { params: Promise<{ id: s
     return (
       <div className="space-y-4">
         <PageHeader title="Transfer not found" />
-        <Alert role="status">No transfer with that address was found, or you do not have access to it. <Link href="/inventory" className="underline underline-offset-2">Back to Today</Link></Alert>
+        <Alert role="status">No transfer with that address was found, or you do not have access to it. <Link href="/inventory" className="inline-flex items-center underline underline-offset-2 in-[.os-signature]:pointer-coarse:min-h-[40px]">Back to Today</Link></Alert>
       </div>
     );
   }
@@ -68,7 +68,7 @@ export default async function TransferPage({ params }: { params: Promise<{ id: s
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {t.status === "received" ? <Badge variant="success">Received</Badge> : t.status === "in_transit" ? <Badge variant="warning">{p.received > 0 ? "Partly received" : "In transit"}</Badge> : <Badge variant="outline">Cancelled</Badge>}
         {t.crossCompany ? <Badge variant="outline">Between companies</Badge> : null}
-        <Link href="/inventory" className="underline underline-offset-2">Back to Today</Link>
+        <Link href="/inventory" className="inline-flex items-center underline underline-offset-2 in-[.os-signature]:pointer-coarse:min-h-[40px]">Back to Today</Link>
       </div>
 
       <section aria-label="Where this transfer stands" className="space-y-3 rounded-lg border border-border bg-card p-4">
@@ -87,7 +87,7 @@ export default async function TransferPage({ params }: { params: Promise<{ id: s
       <Section title="The transfer">
         <dl className="divide-y divide-border rounded-md border border-border text-sm">
           {facts.map(([label, value]) => (
-            <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
+            <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
           ))}
         </dl>
       </Section>
@@ -100,7 +100,7 @@ export default async function TransferPage({ params }: { params: Promise<{ id: s
             <TableBody>
               {t.units.map((u) => (
                 <TableRow key={u.unitId} className="align-top" data-state={u.state}>
-                  <TableCell><span className="font-medium">{u.itemName}</span><span className="block font-mono text-[13px] text-muted-foreground">{u.code}</span></TableCell>
+                  <TableCell><span className="font-medium">{u.itemName}</span><span className="block font-mono text-os-ui text-muted-foreground">{u.code}</span></TableCell>
                   <TableCell data-label="Serial">{u.serial ?? "—"}</TableCell>
                   <TableCell data-label="Owner">{ownerNote(u, t) ?? u.ownerName}{u.rented ? " (rented)" : ""}</TableCell>
                   <TableCell data-label="Now">{UNIT_STATE[u.state]}{u.state === "received" ? ` at ${t.to.name}` : ""}{u.condition ? <> · <ConditionBadge condition={u.condition} /></> : null}</TableCell>

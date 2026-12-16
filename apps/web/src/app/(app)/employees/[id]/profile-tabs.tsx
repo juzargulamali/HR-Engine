@@ -24,7 +24,7 @@ export function ProfileTabs({ tabs, active, basePath }: { tabs: ProfileTab[]; ac
             href={`${basePath}?tab=${t.value}`}
             role="tab"
             aria-selected={isActive}
-            className={`flex-none whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`flex-none whitespace-nowrap border-b-2 px-3 py-2 in-[.os-signature]:pointer-coarse:min-h-[40px] inline-flex items-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               isActive
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"

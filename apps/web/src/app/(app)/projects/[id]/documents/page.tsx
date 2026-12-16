@@ -100,7 +100,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
                   <TableRow key={f.id}>
                     <TableCell className="min-w-48">
                       <p className="break-words font-medium">{name}</p>
-                      <p className="text-[13px] text-muted-foreground">{f.kind === "link" ? "Link" : [f.original_name, formatFileSize(f.size_bytes)].filter(Boolean).join(" · ")}</p>
+                      <p className="text-os-ui text-muted-foreground">{f.kind === "link" ? "Link" : [f.original_name, formatFileSize(f.size_bytes)].filter(Boolean).join(" · ")}</p>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">

@@ -76,7 +76,7 @@ export function RegisterTable({
                 <TableCell className="font-medium">
                   <button
                     type="button"
-                    className="text-left hover:underline disabled:no-underline"
+                    className="break-words text-left hover:underline disabled:no-underline in-[.os-signature]:pointer-coarse:min-h-[40px]"
                     aria-expanded={expanded}
                     aria-controls={`detail-${r.employeeId}`}
                     onClick={() => setOpen(expanded ? null : r.employeeId)}
@@ -107,9 +107,9 @@ export function RegisterTable({
                   </div>
                 </TableCell>
                 <TableCell>{r.workModes.length > 0 ? r.workModes.map(workModeLabel).join(", ") : "—"}</TableCell>
-                <TableCell>{fmtTime(r.firstClockIn, r.timeZone)}</TableCell>
-                <TableCell>{r.clockStatus === "clocked_in" ? "—" : fmtTime(r.lastClockOut, r.timeZone)}</TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">{fmtTime(r.firstClockIn, r.timeZone)}</TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">{r.clockStatus === "clocked_in" ? "—" : fmtTime(r.lastClockOut, r.timeZone)}</TableCell>
+                <TableCell className="tabular-nums">
                   {r.sessionCount === 0 ? (
                     "—"
                   ) : (

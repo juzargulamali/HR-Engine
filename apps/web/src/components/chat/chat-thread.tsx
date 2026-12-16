@@ -242,7 +242,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
                 {heading ? <p className="my-2 text-center text-xs font-medium text-muted-foreground">{heading}</p> : null}
                 {m.seq === dividerSeq ? <div ref={dividerRef} className="my-2 flex items-center gap-2 text-xs font-medium text-primary" data-testid="chat-new-divider"><span className="h-px flex-1 bg-primary/40" />New messages<span className="h-px flex-1 bg-primary/40" /></div> : null}
                 <div className={cn("flex gap-2", mine && "flex-row-reverse")} data-testid="chat-message">
-                  <span aria-hidden className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">{initials(m.senderName)}</span>
+                  <span aria-hidden className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-os-fine font-semibold">{initials(m.senderName)}</span>
                   <div className={cn("max-w-[82%] rounded-2xl px-3 py-2", mine ? "bg-primary/15" : "bg-secondary/60")}>
                     <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">{mine ? "You" : m.senderName}</span> · {clockTime(m.createdAt)}</p>
                     <Body m={m} meId={meId} />
@@ -280,7 +280,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
         {share ? (
           <div className="mb-2 flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-2 py-1 text-sm" data-testid="chat-share-chip">
             <Paperclip className="h-4 w-4 shrink-0" aria-hidden /><span className="min-w-0 flex-1 truncate">Sharing: {share.label}</span>
-            <button type="button" onClick={() => setShare(null)} aria-label="Remove shared item" className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-secondary"><X className="h-4 w-4" aria-hidden /></button>
+            <button type="button" onClick={() => setShare(null)} aria-label="Remove shared item" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md hover:bg-secondary"><X className="h-4 w-4" aria-hidden /></button>
           </div>
         ) : null}
         <div className="relative">
@@ -289,7 +289,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
               {suggestions.map((m, i) => (
                 <li key={m.userId} role="option" aria-selected={i === mentionIdx} onMouseDown={(e) => e.preventDefault()} onClick={() => pickMention(m)}
                   className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm", i === mentionIdx && "bg-secondary")}>
-                  <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-[10px] font-semibold">{initials(m.name)}</span>{m.name}
+                  <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-os-fine font-semibold">{initials(m.name)}</span>{m.name}
                 </li>
               ))}
             </ul>
@@ -350,10 +350,10 @@ function SharePicker({ onPick, onClose }: { onPick: (s: NonNullable<Pending["sha
     <div className="mb-2 space-y-2 rounded-lg border border-border bg-card p-2" data-testid="chat-share-picker">
       <div className="flex items-center gap-2">
         <label htmlFor="chat-share-type" className="text-xs font-medium">Share a</label>
-        <Select id="chat-share-type" value={type} onChange={(e) => { setType(e.target.value as ShareType); setValue(""); }} className="h-9 flex-1 py-0 text-sm">
+        <Select id="chat-share-type" value={type} onChange={(e) => { setType(e.target.value as ShareType); setValue(""); }} className="h-10 flex-1 py-0 text-sm">
           {SHARE_TYPES.map((s) => <option key={s.type} value={s.type}>{s.label}</option>)}
         </Select>
-        <button type="button" onClick={onClose} aria-label="Close share" className="flex h-9 w-9 items-center justify-center rounded-md hover:bg-secondary"><X className="h-4 w-4" aria-hidden /></button>
+        <button type="button" onClick={onClose} aria-label="Close share" className="flex h-10 w-10 items-center justify-center rounded-md hover:bg-secondary"><X className="h-4 w-4" aria-hidden /></button>
       </div>
       <SearchCombobox
         key={type} id="chat-share-search" label="Search" hint={busy ? "Searching…" : hint} options={options} value={value} placeholder={hint}

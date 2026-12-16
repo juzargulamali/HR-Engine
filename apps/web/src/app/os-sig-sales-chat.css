@@ -1,0 +1,25 @@
+/* Signature module rules: sales-chat. Every rule is scoped under .os-signature. */
+
+/* Desktop: the open JARVIS panel ends below the top bar so the clock, alerts and theme button stay reachable. */
+@media (min-width: 64rem) {
+  .os-signature [data-testid="jarvis-panel"] {
+    top: calc(var(--os-header-h) + var(--os-gap) * 0.5);
+    height: calc(100dvh - var(--os-header-h) - var(--os-gap) * 1.5);
+  }
+}
+
+/* Desktop: the floating Chat panel keeps clear of the top bar however short the window is (it stands above the Chat button, so the room is the height minus the bar and the button's offset). */
+@media (min-width: 64rem) {
+  .os-signature [data-testid="chat-panel"] {
+    height: min(40rem, calc(100dvh - var(--os-header-h) - var(--os-gap) - var(--os-fab-bottom) - var(--os-fab) - 0.75rem));
+    max-height: none;
+  }
+}
+
+/* Phone: the JARVIS sheet keeps its composer clear of the home indicator and ends inside the top safe area (the Chat sheet already does this in os-signature.css). */
+@media (max-width: 63.99rem) {
+  .os-signature [data-testid="jarvis-panel"] {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 0.5rem);
+  }
+}

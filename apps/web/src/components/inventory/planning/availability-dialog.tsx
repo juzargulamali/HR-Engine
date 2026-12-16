@@ -119,7 +119,7 @@ function Lines({ title, note, lines }: { title: string; note?: string; lines: Av
       <dl className="divide-y divide-border">
         {lines.map((l) => (
           <div key={l.label} className="flex flex-wrap items-baseline justify-between gap-x-4 px-3 py-1.5 text-sm">
-            <dt className="min-w-0">{l.label}{l.note ? <span className="block text-[13px] text-muted-foreground">{l.note}</span> : null}</dt>
+            <dt className="min-w-0">{l.label}{l.note ? <span className="block text-os-ui text-muted-foreground">{l.note}</span> : null}</dt>
             <dd className={`font-medium tabular-nums ${TONE_TEXT[l.tone]}`}>{l.value}</dd>
           </div>
         ))}
@@ -173,7 +173,7 @@ export function TechnologyResult({ result }: { result: unknown }) {
         <ul className="divide-y divide-border rounded-lg border border-border">
           {w.rows.map((row) => (
             <li key={row.item} className="flex flex-wrap items-baseline justify-between gap-x-4 px-3 py-1.5 text-sm">
-              <span className="min-w-0 break-words font-medium">{row.item}{row.note ? <span className="block text-[13px] font-normal text-muted-foreground">{row.note}</span> : null}</span>
+              <span className="min-w-0 break-words font-medium">{row.item}{row.note ? <span className="block text-os-ui font-normal text-muted-foreground">{row.note}</span> : null}</span>
               <span className={TONE_TEXT[row.tone]}>needs {row.needed}, {row.free} free: {row.status}</span>
             </li>
           ))}

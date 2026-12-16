@@ -4,6 +4,12 @@
 @custom-variant dark (&:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *));
 
 @theme inline {
+  /* Signature S3: semantic text sizes that replace the literal text-[Npx] classes. Each keeps the size that was drawn (13px and 12.5px stay as they were); the compact 10, 11 and 11.5px labels are lifted to the 12px floor. px values, so they are not scaled twice by the density root. */
+  --text-os-fine: 12px;
+  --text-os-ui-sm: 12.5px;
+  --text-os-ui: 13px;
+  --text-os-body: 0.9375rem;
+  --text-os-display: 1.7rem;
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));

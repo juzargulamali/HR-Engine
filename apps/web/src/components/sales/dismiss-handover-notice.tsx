@@ -17,7 +17,7 @@ export function DismissHandoverNotice({ noticeId, title, what = "handover accept
         onClick={() => start(async () => { const r = await dismissHandoverNotice(noticeId); setFailed(!r.ok); })}>
         {pending ? "Saving…" : "Dismiss"}
       </Button>
-      {failed ? <span role="status" className="text-[13px] text-destructive">Could not dismiss it. Try again.</span> : null}
+      {failed ? <span role="status" className="text-os-ui text-destructive">Could not dismiss it. Try again.</span> : null}
     </>
   );
 }

@@ -103,7 +103,7 @@ export function ListToolbar({ search, filters, clearHref, resetKeys, children }:
     <ToggleFilter key={f.name} f={f} apply={(on) => go({ [f.name]: on ? "1" : null })} />
   ) : (
     <div key={f.name} className="min-w-[8.5rem]">
-      <label htmlFor={`lt-${f.name}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">{f.label}</label>
+      <label htmlFor={`lt-${f.name}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">{f.label}</label>
       {f.kind === "text" || f.kind === "date" ? <TypedFilter f={f} apply={(v) => go({ [f.name]: v || null })} /> : (
         <Select id={`lt-${f.name}`} value={f.value} onChange={(e) => go({ [f.name]: e.target.value || null })}>
           {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -131,7 +131,7 @@ export function ListToolbar({ search, filters, clearHref, resetKeys, children }:
           className="os-btn-outline inline-flex h-10 items-center gap-2 rounded-lg border border-input px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ListFilter className="h-4 w-4" aria-hidden /> More filters
-          {secondaryActive ? <span className="rounded-full bg-primary px-1.5 text-[12px] font-bold leading-5 text-primary-foreground" aria-label={`${secondaryOn.length} in use`}>{secondaryOn.length}</span> : null}
+          {secondaryActive ? <span className="rounded-full bg-primary px-1.5 text-os-fine font-bold leading-5 text-primary-foreground" aria-label={`${secondaryOn.length} in use`}>{secondaryOn.length}</span> : null}
         </button>
       ) : null}
       {active && clearHref ? <Link href={clearHref} scroll={false} className="pb-2 text-sm font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">Clear</Link> : null}
@@ -142,7 +142,7 @@ export function ListToolbar({ search, filters, clearHref, resetKeys, children }:
       {secondaryActive ? (
         <ul className="flex basis-full flex-wrap items-center gap-2" aria-label="Filters in use">
           {secondaryOn.map((f) => (
-            <li key={f.name} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-[13px] font-medium">
+            <li key={f.name} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-os-ui font-medium">
               <span className="truncate">{chipText(f)}</span>
               <button type="button" aria-label={`Remove filter: ${f.label}`} onClick={() => go({ [f.name]: null })} className="rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3 w-3" aria-hidden /></button>
             </li>

@@ -20,7 +20,7 @@ function Project({ r, section }: { r: PbxInboxBase; section: string }) {
   return (
     <TableCell className="font-medium">
       <Link href={`/finance/project-budgets/${r.project_id}?section=${section}`} className="hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{r.name}</Link>
-      <span className="block text-[13px] font-normal text-muted-foreground">{r.reference} · {r.company_name}</span>
+      <span className="block text-os-ui font-normal text-muted-foreground">{r.reference} · {r.company_name}</span>
     </TableCell>
   );
 }
@@ -42,7 +42,7 @@ function BudgetTable({ rows }: { rows: PbxInboxBudget[] }) {
             <TableCell>{r.pm_name ?? "—"}</TableCell>
             <TableCell>{r.kind === "addition" ? "Additional budget" : "Budget"}</TableCell>
             <TableCell className="text-right tabular-nums">{money(r.total, r.currency)}</TableCell>
-            <TableCell className="text-[13px]">{stamp(r.submitted_at, r.site_timezone)}<span className="block text-muted-foreground">by {r.submitted_by_name ?? "—"}</span></TableCell>
+            <TableCell className="text-os-ui">{stamp(r.submitted_at, r.site_timezone)}<span className="block text-muted-foreground">by {r.submitted_by_name ?? "—"}</span></TableCell>
             <TableCell><Decision canDecide={r.i_can_decide} onHold={r.on_hold} route={r.approval_route} /></TableCell>
           </ClickableRow>
         ))}
@@ -62,8 +62,8 @@ function ActualsTable({ rows }: { rows: PbxInboxActuals[] }) {
             <TableCell>{r.pm_name ?? "—"}</TableCell>
             <TableCell className="text-right tabular-nums">{money(r.total_approved_budget, r.currency)}</TableCell>
             <TableCell className="text-right tabular-nums">{money(r.total_actual, r.currency)}</TableCell>
-            <TableCell className="text-[13px]">{varianceLabel(r.total_actual, r.total_approved_budget, r.currency)}</TableCell>
-            <TableCell className="text-[13px]">{stamp(r.submitted_at, r.site_timezone)}<span className="block text-muted-foreground">by {r.submitted_by_name ?? "—"}</span></TableCell>
+            <TableCell className="text-os-ui">{varianceLabel(r.total_actual, r.total_approved_budget, r.currency)}</TableCell>
+            <TableCell className="text-os-ui">{stamp(r.submitted_at, r.site_timezone)}<span className="block text-muted-foreground">by {r.submitted_by_name ?? "—"}</span></TableCell>
             <TableCell><Decision canDecide={r.i_can_decide} onHold={r.on_hold} route={r.approval_route} /></TableCell>
           </ClickableRow>
         ))}
@@ -82,10 +82,10 @@ function SettlementTable({ rows }: { rows: PbxInboxSettlement[] }) {
             <Project r={r} section="settlement" />
             <TableCell>{r.pm_name ?? "—"}</TableCell>
             <TableCell className="text-right tabular-nums">{r.has_approved_actuals ? money(num(r.approved_actual_total), r.currency) : "Not approved"}</TableCell>
-            <TableCell className="text-right tabular-nums" title={r.has_approved_actuals ? undefined : TO_RETURN_HINT}>{advanceToReturnText(r.has_approved_actuals, num(r.advance_to_return), r.currency)}{r.has_approved_actuals ? null : <span className="block text-[11px] font-normal text-muted-foreground">{TO_RETURN_HINT}</span>}</TableCell>
+            <TableCell className="text-right tabular-nums" title={r.has_approved_actuals ? undefined : TO_RETURN_HINT}>{advanceToReturnText(r.has_approved_actuals, num(r.advance_to_return), r.currency)}{r.has_approved_actuals ? null : <span className="block text-os-fine font-normal text-muted-foreground">{TO_RETURN_HINT}</span>}</TableCell>
             <TableCell className="text-right tabular-nums">{money(num(r.reimbursement_outstanding), r.currency)}</TableCell>
             <TableCell>{RECEIPT_LABELS[r.receipts_status]}</TableCell>
-            <TableCell className="text-[13px]">
+            <TableCell className="text-os-ui">
               {r.next}
               {r.settlement_route === "executive" ? <span className="block text-muted-foreground">{r.i_can_close || r.i_can_confirm_receipts ? "Needs you: the CEO / CTO approver confirms and authorises closure" : "Closed by the CEO or CTO approver (Finance submitted the expenses)"}</span> : null}
             </TableCell>
@@ -125,7 +125,6 @@ export function InboxList({ inbox, initialFilter }: { inbox: PbxInbox; initialFi
             { value: "actuals", label: `Final expenses (${actuals.length})` },
             { value: "settlement", label: `Outstanding settlement (${settle.length})` },
           ]}
-          className="max-w-full overflow-x-auto"
         />
         {inbox.companies.length > 1 ? (
           <Select aria-label="Company" value={company} onChange={(e) => setCompany(e.target.value)} className="w-auto min-w-[12rem]">

@@ -36,7 +36,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
   if (result.kind !== "ok") {
     return (
       <div className="space-y-5">
-        <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <Link href={`/sales/opportunities/${id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to the enquiry
         </Link>
         <h1 className="text-2xl font-semibold">Handover package</h1>
@@ -51,7 +51,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
   const { opp, canEdit } = view;
   const retry = `/sales/opportunities/${opp.id}/handover`;
   const back = (
-    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link href={`/sales/opportunities/${opp.id}`} className="inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to {opp.reference}
     </Link>
   );
@@ -246,7 +246,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
       <div className="grid gap-6 md:grid-cols-2">
         <Panel title="Accepted scope">
           {pkg.scope ? <p className="whitespace-pre-wrap break-words text-sm">{pkg.scope}</p> : <Muted>Not written down.</Muted>}
-          <h3 className="mb-1 mt-4 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Exclusions</h3>
+          <h3 className="mb-1 mt-4 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Exclusions</h3>
           {pkg.exclusions ? <p className="whitespace-pre-wrap break-words text-sm">{pkg.exclusions}</p> : <Muted>None recorded.</Muted>}
         </Panel>
         <Panel title="Accepted proposal">

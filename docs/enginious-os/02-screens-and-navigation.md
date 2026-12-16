@@ -10,7 +10,7 @@ Verified at `551f615` (2026-11-04). Route list from `apps/web/src/app/(app)/**/p
 
 | Path | Shows | Reach / guard |
 |---|---|---|
-| `/` | My Day (section 4) | Everyone; widgets by access (Own + RLS) |
+| `/` | My Day (section 4) | Everyone; widgets by access (Own + RLS) | Reading, Tab and visual order are the same (correction round 1, `signature-design.md` section 11): Needs me, My work today, Attendance clock, Site assignments, Who is in today, Next dispatch, counts, Operations, Delivery week, Pipeline, Health, People & HR; from `xl` two columns by grid placement (Tab goes down the right column, then the full-width counts strip, then the left column).
 | `/approvals` | Decisions waiting on the person; empty page if none | No page gate; RLS `approvals_select` (spec 4.3.1) |
 | `/account/security` | Own sign-in info, change password | Everyone (`auth.getUser()`) |
 | `/login`, `/set-password`, `/forgot-password`, `/reset-password` | Sign-in flow | Public (`apps/web/src/proxy.ts` PUBLIC_PATHS) |
@@ -219,3 +219,6 @@ Phone order: what needs you first, then your tasks (`docs/os-my-day.md`).
 
 * Scheduling, client timelines and QA (2026-11-15; draft PR, not merged; see `modules/projects-scheduling-timelines-qa.md`): no new route. Calendar entries carry `?from=calendar` (the Projects calendar, `/projects/calendar`) or `?from=plan-calendar` (a project's Plan calendar); the project they open shows **Back to Calendar** beside "All projects", which returns to the remembered date, view, time zone and filters. The Projects list shows a work package count on projects that have work packages, linking to `/projects/[id]/work#work-packages`. Files & client plan gains the **Individual tasks** chooser.
 
+
+
+**Signature shell (Phase 1B S1, draft PR, not merged):** the signed-in shell (floating sidebar and top bar, workspace panel, Chat/JARVIS and record-panel positions, project band with tabs) is restyled; routes, menus and permissions are unchanged. See `modules/signature-design.md`.

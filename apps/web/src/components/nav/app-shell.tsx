@@ -56,7 +56,7 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen lg:flex">
+    <div className="os-signature min-h-screen lg:flex">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[70] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
@@ -80,8 +80,8 @@ export function AppShell({
           signOutSlot={signOutSlot}
         />
         {/* The bottom padding keeps the last line of every page clear of the mobile bottom bar. */}
-        <main id="main-content" tabIndex={-1} className="flex-1 px-4 pb-28 pt-6 outline-none sm:px-6 lg:px-8 lg:pb-12">
-          <div className="mx-auto max-w-6xl">{children}</div>
+        <main id="main-content" tabIndex={-1} className="os-main flex-1 px-4 pb-28 pt-6 outline-none sm:px-6 lg:p-0">
+          <div className="os-workspace mx-auto max-w-6xl lg:max-w-none">{children}</div>
         </main>
       </div>
     </div>

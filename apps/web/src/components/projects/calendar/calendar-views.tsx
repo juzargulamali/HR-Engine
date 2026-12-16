@@ -75,7 +75,7 @@ export function CalendarToolbar(p: CalendarProps) {
             <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <legend className="mb-1 text-sm font-medium">Show only</legend>
               {p.kindOptions.map((k) => (
-                <label key={k.id} className="flex items-center gap-1.5 text-sm">
+                <label key={k.id} className="flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
                   <input type="checkbox" name="kind" value={k.id} defaultChecked={p.params.kinds.includes(k.id)} /> {k.label}
                 </label>
               ))}
@@ -127,7 +127,7 @@ export function AgendaView({ entries, from, to, viewTz, showProject, today, empt
     <ol className="divide-y divide-border rounded-lg border border-border bg-card" data-testid="calendar-agenda">
       {days.map((day) => (
         <li key={day} className="grid gap-2 p-3 sm:grid-cols-[11rem_1fr]">
-          <h3 className="text-sm font-semibold">{dayLabel(day)}{day === today ? <span className="ml-2 rounded-full bg-accent px-2 text-[13px] text-accent-foreground">Today</span> : null}</h3>
+          <h3 className="text-sm font-semibold">{dayLabel(day)}{day === today ? <span className="ml-2 rounded-full bg-accent px-2 text-os-ui text-accent-foreground">Today</span> : null}</h3>
           <ul className="space-y-2">
             {(byDay.get(day) as DisplayEntry[]).map((e) => <li key={`${e.id}-${day}`}><EntryLine e={e} viewTz={viewTz} showProject={showProject} /></li>)}
           </ul>
@@ -143,7 +143,7 @@ function MonthGrid(p: CalendarProps) {
   return (
     <div className="hidden overflow-hidden rounded-lg border border-border md:block" role="table" aria-label={`Calendar for ${rangeTitle("month", p.params.date)}`}>
       <div role="row" className="grid grid-cols-7 border-b border-border bg-secondary/60">
-        {WEEKDAYS.map((w) => <div key={w} role="columnheader" className="px-2 py-1.5 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{w}</div>)}
+        {WEEKDAYS.map((w) => <div key={w} role="columnheader" className="px-2 py-1.5 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{w}</div>)}
       </div>
       {weeks.map((week, wi) => (
         <div key={wi} role="row" className="grid grid-cols-7 border-b border-border last:border-0">
@@ -177,7 +177,7 @@ function WeekGrid(p: CalendarProps) {
         const items = byDay.get(day) ?? [];
         return (
           <li key={day} className="min-w-0 rounded-lg border border-border bg-card p-2">
-            <h3 className="mb-1.5 text-sm font-semibold">{WEEKDAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]} {Number(day.slice(8))}{day === p.today ? <span className="ml-1.5 text-[13px] font-normal text-muted-foreground">(today)</span> : null}</h3>
+            <h3 className="mb-1.5 text-sm font-semibold">{WEEKDAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]} {Number(day.slice(8))}{day === p.today ? <span className="ml-1.5 text-os-ui font-normal text-muted-foreground">(today)</span> : null}</h3>
             {items.length === 0 ? <p className="text-sm text-muted-foreground">Nothing</p> : (
               <ul className="space-y-2">{items.map((e) => <li key={`${e.id}-${day}`}><EntryLine e={e} viewTz={p.params.tz} showProject={p.showProject} /></li>)}</ul>
             )}

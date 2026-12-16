@@ -30,7 +30,7 @@ export function DetailsMenu({ label, icon, testId, panelLabel, width = "w-56", c
       <summary className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "min-h-9 cursor-pointer list-none text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden")} aria-label={label}>
         {icon}<span className={labelOnWide ? "max-sm:sr-only" : undefined}>{label}</span><ChevronDown className="h-3.5 w-3.5" aria-hidden />
       </summary>
-      <div className={cn("absolute right-0 z-20 mt-1 flex max-w-[calc(100vw-2rem)] flex-col rounded-md border border-border bg-raised p-1 shadow-lg", width)} role="group" aria-label={panelLabel}
+      <div className={cn("absolute right-0 z-20 mt-1 flex lg:right-8 max-w-[calc(100vw-2rem)] flex-col rounded-md border border-border bg-raised p-1 shadow-lg", width)} role="group" aria-label={panelLabel}
         onClick={(e) => { if ((e.target as HTMLElement).closest("a")) ref.current && (ref.current.open = false); }}>
         {children}
       </div>

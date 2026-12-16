@@ -28,6 +28,13 @@ node os-shell-checks/estimate-sent-record-flow.mjs          # "Record as sent" w
                                                              # sent (no stage move offered, the stage and version stay, the row shows the sent date, when it was recorded and by whom); Estimate sent is offered nowhere;
                                                              # the database refuses a move into it and the earlier app's `p_move = true` call records only; an enquiry left at the retired stage still opens, has its own
                                                              # lane and Reports row, is moved out by its owner (mgr@ cannot act, ceo@ can record on a colleague's enquiry); the migration's own move and its second run
+node os-shell-checks/signature-visual.mjs                   # Signature S1: 12 viewports x 2 themes per page; asserts the right page loaded, no overflow, clipped or covered controls, console errors, Tracker targets. PASS/FAIL/SKIP, exit 1 on a failure. Env: LABEL, SHOTS_DIR, PAGES, VIEWPORTS, THEMES. tracker-completed must run alone (it completes the Expo project and cancels its open requirements: reseed afterwards).
+node os-shell-checks/signature-interaction.mjs              # Signature S1: real Tab/Enter/Space/Escape, focus return, Chat/JARVIS/record panels, phone Details control, floating controls, reduced motion. Needs the production build. JARVIS test SKIPs unless the simulated pilot is enabled for mgr@.
+node os-shell-checks/signature-contrast.mjs                 # Signature S1: rendered contrast (real pixels behind every text run) of the project header, tabs, strip, toolbar and sidebar at 360/390/639/640/768/1024/1366 in both themes. Exit 1 on a failure.
+# my-day-checks.mjs needs `bash os-shell-checks/seed/my-day.sh` and `notify pgrst, 'reload schema'` first (without them it reports missing Delivery week data and Sales follow-ups, which is a fixture gap, not a defect)
+# signature-visual.mjs also has S7 'x-*' pages (enquiries, enquiry board, inventory stock, operations upcoming/office board, timesheets, reimbursements, attendance, leave, audit log, project work); PAGES=x-timesheets runs one
+node os-shell-checks/signature-states.mjs                   # Signature S1: evidence captures (details open, expanded activation proved by signature-evidence.mjs, Chat, JARVIS, record panel) at 390/768/1366 in both themes.
+node os-shell-checks/signature-walkthrough.mjs              # Signature S1: slow captioned WEBM walkthrough (desktop and phone) for review.
 node os-shell-checks/jarvis-flow.mjs                        # JARVIS part 1 (the assistant) on the isolated stack with the SIMULATED provider (no AI provider is called; needs `seed/jarvis.sh`, reseed before each run; writes to the database it drives; fictional data; SHOTS_DIR, desktop 1440x900 and phone 390x844, light and dark):
                                                              # default OFF = no launcher and ordinary Sales works; the owner's documented SQL switches the pilot on; the launcher only for pilot people with a Sales grant; open, Escape, focus return, keyboard;
                                                              # "what can you do?"; a fictional agency brief -> review card -> a clarification answered -> a field edited -> explicit confirmation with a double click -> the real reference and the enquiry page (timeline says created through JARVIS);
@@ -177,3 +184,32 @@ node os-shell-checks/project-main-compat-flow.mjs        # compatibility smoke t
 
 `projects-flow.mjs` was repaired on 2026-11-15 against the current screens: project teams and work packages (renamed controls), suggested stages behind their disclosure, "All site timeline items" on the Site schedule, and the project's Chat group in place of the Discussion tab. It also drives individual tasks on the client timeline (choice, preview, issue, PDF with planted secret strings, member and summary-only refusals). It takes about 15 minutes; `STEP_TIMEOUT=12000` shortens waits while repairing a step.
 
+# Correction round 1 (Signature): local stack only, fictional data, read-only unless stated
+# node os-shell-checks/boundary-selftest.mjs         # 17 simulated failed loads / wrong pages / leaks must each be judged correctly (pure, no browser)
+# node os-shell-checks/boundary-selftest-live.mjs    # signed-out visit, aborted request, HTTP 500 and a missing denial text through the real browser path (local stack)
+# bash os-shell-checks/seed/boundary-fixtures.sh     # after populated-modules.sh: private-data markers, unlinked system administrator, unrelated employee, managerless employee, ungranted Polish executive (local-only guard)
+# node os-shell-checks/touch-audit.mjs               # touch emulation (coarse pointer) at 360/390/768 over 55 screens; MODE=desktop keeps the mouse widths separate; OUT=dir
+# node os-shell-checks/sales-checks.mjs              # five enquiry tabs (click, selected, panel, in view, End/Home by element identity) and the 390px Board last-lane keyboard reach
+# node os-shell-checks/panel-escape.mjs              # nested Escape (menu, dialog), unsaved-edit prompt (cancel/confirm), pointer access to the visible list
+# node os-shell-checks/exemption-proof.mjs           # proof for each launcher-overlap exemption (also called by signature-visual.mjs)
+# node os-shell-checks/launcher-cases.mjs            # Board switch, employee Open links and Tracker Excel menu against the floating launchers (hit tests, touch tap on Board's edge)
+# node os-shell-checks/panel-clearance.mjs           # JARVIS and Chat panels against the top bar (desktop, short laptop, phones): hit tests, theme toggle with the panel open, Escape focus return
+# node os-shell-checks/my-day-focus-order.mjs        # Tab and Shift+Tab through My Day at 390, 768 and 1363: card order, contiguity, nothing under fixed elements
+# ONLY=panel-focus node os-shell-checks/signature-interaction.mjs   # side-panel keyboard containment only
+# bash os-shell-checks/seed/populated-modules.sh && node os-shell-checks/module-checks.mjs   # populated Finance/hours/claims/Inventory/HR/Sales records, role and boundary checks (MODE=screens|boundaries|all); reseed afterwards (/tmp/reseed.sh style clean reset)
+# LABEL=before node os-shell-checks/load-compare.mjs  # requests, JS/CSS bytes and load time for My Day, the Tracker and a dense list
+# signature-visual.mjs also checks: the query is kept, the Sales board lanes and cards, the Finance inbox filters, launcher overlap (launcher-overlap.mjs); FAIL_AFTER_SETUP=1 proves fixture cleanup.
+
+# Round 3 (S7): birthdays and boundary evidence
+bash os-shell-checks/seed/birthdays.sh   # local fictional birthdays relative to today (Eve, Una, Leo, Pola, Piotr Prezes-Nogrant today; Noor tomorrow; Max yesterday; a terminated employee today). Run after seed/boundary-fixtures.sh; guarded to the local stack; idempotent
+MODE=boundaries LABEL=r3 TREE=<sha> RESULTS_DIR=<dir> node os-shell-checks/module-checks.mjs   # acceptance and observation totals are reported apart; exits non-zero on a failed or blocked acceptance check
+node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-selftest-live.mjs   # the verdict function and live failure cases (nav status, redirect, load failure)
+
+
+# Round 4 (privacy and birthdays; local stack, fictional data)
+# bash os-shell-checks/seed/birthdays.sh            # after populated-modules.sh and boundary-fixtures.sh: adds Saudi, second-company, leap-year, terminated and executive personas (sa.worker, cto.sa, other.co, lonely, ceo.global, ceo.revoked) and VERIFIES the rows it made (exit 1 on any missing one)
+# node os-shell-checks/privacy-api-checks.mjs       # through the gateway with real tokens, no app: direct/wildcard reads of personal_email, phone, date_of_birth refused (42501) for every non-owner persona, checked reader, birthday response keys; prints booleans only, exit 1 on any failure
+# node os-shell-checks/dob-api-checks.mjs           # HR-only date of birth through the gateway with real tokens: self direct change, removal and combined edit refused (403, 42501) with read-back, authorised HR control, employee_set_date_of_birth per persona ('denied' for non-HR), stale-form conflict, anonymous refused; restores the data; exit 1 on any failure
+# node os-shell-checks/dob-form-flow.mjs            # real browser: populated HR form (correct the date, older prefilled form keeps the newer date, outdated explicit edit refused, removal checkbox) and the self-service form (own date visible, no date input, phone saved); restores the data
+# node os-shell-checks/privbd-gate-check.mjs <url> [<url>...]   # Stage C gate: asks each deployment for /api/release-capability; a 404 or a missing flag prints HOLD / GATE CLOSED (exit 1)
+# Finance-only login (PR #122 follow-up): seed/boundary-fixtures.sh adds fin.only@e2e.local (Fiona, Finance grant on the UAE company, no HR/executive/manager/admin role); the gateway and browser checks cover it per private field with a populated metadata control.

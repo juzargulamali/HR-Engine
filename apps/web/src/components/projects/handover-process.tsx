@@ -20,8 +20,8 @@ export function HandoverProcess({ status, className }: { status: string | null |
                   <span className="text-muted-foreground">{i + 1}. </span>{s.label}
                   <span className="sr-only">{s.state === "done" ? " (done)" : s.state === "current" ? " (waiting now)" : " (not yet)"}</span>
                 </p>
-                <p className="break-words text-[13px] text-muted-foreground">{s.who}</p>
-                {s.note ? <p className="mt-0.5 break-words text-[13px] font-medium">{s.note}</p> : null}
+                <p className="break-words text-os-ui text-muted-foreground">{s.who}</p>
+                {s.note ? <p className="mt-0.5 break-words text-os-ui font-medium">{s.note}</p> : null}
               </div>
             </div>
             {i < steps.length - 1 ? <ArrowRight className="hidden h-4 w-4 flex-none self-center text-muted-foreground lg:block" aria-hidden /> : null}

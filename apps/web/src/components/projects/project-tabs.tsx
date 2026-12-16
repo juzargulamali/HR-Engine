@@ -2,26 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Calendar, ClipboardList, FolderOpen, ListTree, MessageSquare, Package, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { activeTabHref, type ProjectTabData } from "@/lib/projects/workspace-nav";
 
 export type ProjectTab = ProjectTabData;
 
-const ICONS: Record<string, typeof Calendar> = { Tracker: ListTree, Work: ClipboardList, Timeline: Calendar, Discussion: MessageSquare, Equipment: Package, Files: FolderOpen, Budget: Wallet };
-
 /**
  * The visible sections of one project (Tracker, Work, Timeline, Equipment, Files, and Budget for the people who may open it). The old overview address belongs to Work; the sections that were folded into the Plan page
- * (shown as Timeline) keep their old addresses working. Pages reached from "Manage project" light up no tab. On a phone the four are an
- * equal-width row with an icon above each word, so none is ever scrolled out of sight.
+ * (shown as Timeline) keep their old addresses working. Pages reached from "Manage project" light up no tab. On a phone they are one row of words that share the width
+ * (and scroll sideways if the window is narrower than the words), so none needs a second line.
  */
 export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }) {
   const pathname = usePathname();
   const active = activeTabHref(pathname, base);
   return (
-    <nav aria-label="Project sections" className={cn("grid border-b border-border sm:flex sm:gap-1", tabs.length > 6 ? "grid-cols-7" : tabs.length === 6 ? "grid-cols-6" : tabs.length === 5 ? "grid-cols-5" : tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+    <nav aria-label="Project sections" className="os-tabs flex gap-0 overflow-x-auto border-b border-border max-sm:[scrollbar-width:none] sm:gap-1">
       {tabs.map((t) => {
-        const Icon = ICONS[t.label] ?? ClipboardList;
         const on = active === t.href;
         return (
           <Link
@@ -29,18 +25,13 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
             href={t.href}
             aria-current={on ? "page" : undefined}
             className={cn(
-              tabs.length > 5 && "max-sm:text-[12px]",
-              "-mb-px flex min-h-[3.25rem] flex-col items-center justify-center gap-0.5 border-b-[3px] px-0.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex sm:min-h-10 sm:flex-row sm:gap-2 sm:border-b-2 sm:px-4 sm:text-[0.9375rem] sm:font-medium",
-              on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+              // The active mark is the one animated bar drawn by `.os-tab::after`; the border only keeps the strip's height.
+              "os-tab -mb-px inline-flex min-h-11 flex-none items-center justify-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:px-1 max-sm:text-os-ui sm:min-h-10 sm:flex-none sm:px-4 sm:text-os-body sm:font-medium",
+              on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <span>{t.label}</span>
-            {t.badge ? <span className="hidden rounded-full bg-[hsl(var(--os-info)/0.16)] px-1.5 text-[12px] font-semibold text-foreground sm:inline">{t.badge}</span> : null}
-            {t.badge ? <span className="sr-only sm:hidden">{t.badge} unread</span> : null}
-            <span className="relative order-first sm:hidden" aria-hidden>
-              <Icon className="h-5 w-5" />
-              {t.badge ? <span className="absolute -right-3.5 -top-2 min-w-[1.1rem] rounded-full bg-[hsl(var(--foreground)/0.14)] px-1 text-center text-[11px] font-bold leading-[1.1rem] text-foreground">{t.badge}</span> : null}
-            </span>
+            {t.badge ? <span className="rounded-full bg-[hsl(var(--os-info)/0.16)] px-1.5 text-os-fine font-semibold text-foreground">{t.badge}<span className="sr-only"> unread</span></span> : null}
           </Link>
         );
       })}

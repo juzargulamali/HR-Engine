@@ -72,16 +72,16 @@ export function RememberList({ section }: { section: string }) {
 }
 
 /** "Back to ..." on a record: returns to the list as the person left it. */
-export function BackLink({ section, fallback, children, className }: { section: string; fallback: string; children: React.ReactNode; className?: string }) {
+export function BackLink({ section, fallback, children, className, iconOnlyOnPhone = false }: { section: string; fallback: string; children: React.ReactNode; className?: string; /** On a phone the arrow stands alone and the words stay for screen readers. */ iconOnlyOnPhone?: boolean }) {
   // The remembered address is browser-only: the server and the first client render both use the plain list, then it switches over.
   const href = useSyncExternalStore(() => () => {}, () => safeListHref(read(key(section, "href")), fallback), () => fallback);
   return (
     <Link
       href={href}
       onClick={() => write(key(section, "restore"), "1")}
-      className={cn("inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+      className={cn("inline-flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] rounded-md text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
     >
-      <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> {children}
+      <ArrowLeft className={cn("h-3.5 w-3.5", iconOnlyOnPhone && "max-sm:h-5 max-sm:w-5")} aria-hidden /> {iconOnlyOnPhone ? <span className="max-sm:sr-only">{children}</span> : children}
     </Link>
   );
 }

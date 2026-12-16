@@ -134,7 +134,7 @@ export function OpenFileButton({ fileId }: { fileId: string }) {
         if (res.error || !res.url) return setError(res.error ?? "The file could not be opened.");
         window.open(res.url, "_blank", "noopener,noreferrer");
       }}>{busy ? "Opening…" : "Open"}</Button>
-      {error ? <span role="alert" className="text-[13px] text-destructive">{error}</span> : null}
+      {error ? <span role="alert" className="text-os-ui text-destructive">{error}</span> : null}
     </span>
   );
 }
@@ -158,7 +158,7 @@ export function RemoveFileButton({ fileId, label }: { fileId: string; label: str
         }}>{busy ? "Removing…" : "Confirm remove"}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>Keep</Button>
       </span>
-      {error ? <span role="alert" className="text-[13px] text-destructive">{error}</span> : null}
+      {error ? <span role="alert" className="text-os-ui text-destructive">{error}</span> : null}
     </span>
   );
 }
