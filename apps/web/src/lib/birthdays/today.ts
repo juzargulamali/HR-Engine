@@ -1,60 +1,43 @@
-import { getBusinessDateString, hasRoleAnyScope, isBirthdayToday, resolveCountryTimeZone, type RoleGrant } from "@enginious-hr/domain";
+import { hasRoleAnyScope, type RoleGrant } from "@enginious-hr/domain";
 
 /**
- * "Birthdays today": who may be told that a colleague has a birthday TODAY. This is a notice permission, separate from every profile permission:
- * it carries only a display name and (for executives) a region label. Never a date of birth, birth year, age, contact detail or profile link.
+ * "Birthdays today": who may be told that a colleague has a birthday TODAY. This is a notice permission, separate from every profile permission: it carries only a display
+ * name and (for executives) a region label. Never a date of birth, birth year, age, contact detail, identifier or profile link.
  *
- * Audience, derived from the signed-in viewer only (never from a filter, the browser's location or travel):
- *  - an active CEO or CTO (the actual role grant, never a job title; any company or country scope) sees today's notices for every region;
- *  - everybody else sees colleagues of their OWN assigned company AND country together;
- *  - a viewer with no linked employee record (no verified membership) sees nobody: it never falls back to all regions.
- * The viewer's own birthday is excluded here because the personal greeting already says it, once.
+ * WHO IS ON THE LIST is decided in the database, by `birthdays_today()` (migration 20270119000100): the viewer, their active grants, their company and country and the clock
+ * all come from the database session, never from this code, the browser or a filter. In short: an active CEO or CTO (by role, any scope, no employee link needed) gets
+ * every region; everybody else gets colleagues of their OWN company AND country; nobody with no verified membership gets anything; celebrants are judged on their own local
+ * date, 29 February included; deleted, terminated, past-termination and missing-birth-date people never appear. What is left here is presentation: the region label.
  */
-export interface BirthdayCandidate {
-  id: string;
-  first_name: string;
-  last_name: string;
-  date_of_birth: string | null;
-  company_id: string;
+export interface BirthdayRow {
+  kind: "self" | "colleague";
+  display_name: string;
+  given_name: string | null;
   country_code: string;
-  employment_status: string;
-  deleted_at: string | null;
-  termination_date: string | null;
-}
-export interface BirthdayViewer {
-  employeeId: string | null;
-  companyId: string | null;
-  countryCode: string | null;
-  grants: readonly RoleGrant[];
 }
 export interface BirthdayNotice {
-  id: string;
   name: string;
   /** Present only for an executive viewer, to tell regional entries apart. */
   regionLabel: string | null;
 }
+export interface BirthdayToday {
+  /** The viewer's own birthday today (the personal greeting says it once); the verified given name when there is one. */
+  self: { givenName: string | null } | null;
+  notices: BirthdayNotice[];
+}
 
 const REGION_LABELS: Record<string, string> = { AE: "UAE", SA: "Saudi Arabia", PL: "Poland" };
 
-/** An active CEO or CTO grant, whatever its company or country scope. Revoked grants are never in session.grants. */
+/** An active CEO or CTO grant, whatever its company or country scope. Revoked grants are never in session.grants. Used only to decide whether region labels are shown. */
 export function isExecutiveViewer(grants: readonly RoleGrant[]): boolean {
   return hasRoleAnyScope(grants, "ceo") || hasRoleAnyScope(grants, "cto");
 }
 
-export function selectBirthdayNotices(viewer: BirthdayViewer, candidates: readonly BirthdayCandidate[], now: Date): BirthdayNotice[] {
-  const executive = isExecutiveViewer(viewer.grants);
-  const hasMembership = !!viewer.employeeId && !!viewer.companyId && !!viewer.countryCode;
-  if (!executive && !hasMembership) return [];
-  const out: BirthdayNotice[] = [];
-  for (const c of candidates) {
-    if (!c.date_of_birth || c.deleted_at || c.employment_status === "terminated") continue;
-    if (c.id === viewer.employeeId) continue;
-    // The celebrant's own business-local date (a Warsaw birthday starts at Warsaw midnight, not Dubai's).
-    const localToday = getBusinessDateString(resolveCountryTimeZone(c.country_code), now);
-    if (c.termination_date && c.termination_date <= localToday) continue;
-    if (!isBirthdayToday(c.date_of_birth, localToday)) continue;
-    if (!executive && (c.company_id !== viewer.companyId || c.country_code !== viewer.countryCode)) continue;
-    out.push({ id: c.id, name: `${c.first_name} ${c.last_name}`.trim(), regionLabel: executive ? REGION_LABELS[c.country_code] ?? c.country_code : null });
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+export function presentBirthdays(rows: readonly BirthdayRow[], executive: boolean): BirthdayToday {
+  const me = rows.find((r) => r.kind === "self");
+  const notices = rows
+    .filter((r) => r.kind === "colleague")
+    .map((r) => ({ name: r.display_name, regionLabel: executive ? REGION_LABELS[r.country_code] ?? r.country_code : null }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { self: me ? { givenName: me.given_name?.trim() || null } : null, notices };
 }

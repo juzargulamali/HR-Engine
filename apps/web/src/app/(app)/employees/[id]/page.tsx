@@ -42,6 +42,7 @@ import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
 import { RestoreOrRemoveEmployeeButton } from "./restore-or-remove-employee-button";
 import { ProfileTabs, type ProfileTab } from "./profile-tabs";
+import type { PrivateFields } from "./edit-employee-form";
 import { OverviewSection } from "./overview-section";
 import { EmploymentSection } from "./employment-section";
 import { CompensationTab } from "./compensation-tab";
@@ -112,7 +113,7 @@ export default async function EmployeeDetailPage({
 
   const canEditCore = canEditEmployeeCore(session.grants, employee.company_id);
   // Private profile fields (personal email, personal phone, full date of birth): the employee and HR Admin within the employee's company and country only.
-  const canSeePrivate = canViewPrivateEmployeeFields(session.grants, employee.company_id, employee.country_code, isSelf) || canEditCore;
+  const canSeePrivate = canViewPrivateEmployeeFields(session.grants, employee.company_id, employee.country_code, isSelf);
   const canSeeContracts = canViewContracts(session.grants, employee.company_id, { isSelf, isManager });
   const canEditContracts = canManageContracts(session.grants, employee.company_id);
   const canSeeComp = canViewCompensation(session.grants, employee.company_id, isSelf);
@@ -172,8 +173,9 @@ export default async function EmployeeDetailPage({
   let privateFields: { personal_email: string | null; phone: string | null; date_of_birth: string | null } | null = null;
   let privateFailed = false;
   if (canSeePrivate && activeTab === "overview") {
-    const { data: priv, error: privError } = await supabase.from("employees").select("personal_email, phone, date_of_birth").eq("id", employee.id).maybeSingle();
-    if (privError) privateFailed = true; else privateFields = priv ?? null;
+    // The one checked reader (migration 20270119000100): it answers only for the employee themself and an HR Admin whose grant covers this company AND country, and returns no row for anyone else.
+    const { data: priv, error: privError } = await supabase.rpc("employee_private_fields", { p_employee_id: employee.id });
+    if (privError) privateFailed = true; else { privateFields = (priv as PrivateFields[] | null)?.[0] ?? null; if (!privateFields) privateFailed = true; }
   }
 
   // The same queue the Alerts page reads, narrowed to this person, for the viewers who may see it (HR Admin, CEO, CTO). Fixing a record here removes it from both on the next load.

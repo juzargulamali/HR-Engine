@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool, type QueryResult } from "pg";
@@ -9,6 +9,12 @@ const MIGRATIONS_DIR = path.join(REPO_ROOT, "supabase", "migrations");
 const STUB_AUTH_SCHEMA = path.join(REPO_ROOT, "supabase", "tests", "stub-auth-schema.sql");
 const STUB_STORAGE_SCHEMA = path.join(REPO_ROOT, "supabase", "tests", "stub-storage-schema.sql");
 const GRANT_AUTHENTICATED_ACCESS = path.join(REPO_ROOT, "supabase", "tests", "grant-authenticated-access.sql");
+
+/** Stage C of the employee private fields: withdraws column privileges the test stub grants back. */
+const STAGE_C_FILE = "20270119000300_employee_private_columns_restrict.sql";
+/** Gated stage files live OUTSIDE supabase/migrations so a plain migration run stops before them; the harness applies them on purpose. */
+const GATED_DIR = path.join(REPO_ROOT, "supabase", "gated");
+const GATE_ACK = "set privbd.confirm_stage_c = 'yes';\n";
 
 const ADMIN_URL = process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 
@@ -47,6 +53,8 @@ export class RlsTestDatabase {
       await this.runSqlFile(file);
     }
     await this.runSqlFile(GRANT_AUTHENTICATED_ACCESS);
+    // The blanket test grant above would undo migrations that deliberately withdraw privileges. Re-apply the migration FILE itself (idempotent, explicit column list), not a copy of it.
+    await this.runSqlFile(path.join(GATED_DIR, STAGE_C_FILE), GATE_ACK);
   }
 
   /**
@@ -60,7 +68,7 @@ export class RlsTestDatabase {
    * creates later, which setup()'s all-at-once application can't exercise
    * (a fresh database has no pre-existing rows for a backfill to touch).
    */
-  async setupBefore(cutoffFilename: string): Promise<void> {
+  async setupBefore(cutoffFilename: string, options: { supabaseDefaults?: boolean } = {}): Promise<void> {
     await this.adminPool.query(`CREATE DATABASE ${this.dbName}`);
     const dbUrl = new URL(ADMIN_URL);
     dbUrl.pathname = `/${this.dbName}`;
@@ -68,6 +76,11 @@ export class RlsTestDatabase {
 
     await this.runSqlFile(STUB_AUTH_SCHEMA);
     await this.runSqlFile(STUB_STORAGE_SCHEMA);
+    // A real Supabase project grants every API privilege on each new table at creation (default privileges). Set that BEFORE the migrations create tables, so a test of a
+    // migration's own privilege changes runs against what a real project has, not against the harness's later blanket grant.
+    if (options.supabaseDefaults) {
+      await this.requirePool().query("alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated; alter default privileges in schema public grant execute on functions to anon, authenticated;");
+    }
     for (const file of this.migrationFiles()) {
       if (path.basename(file) >= cutoffFilename) break;
       await this.runSqlFile(file);
@@ -76,7 +89,20 @@ export class RlsTestDatabase {
 
   /** Applies exactly one migration file by basename — see setupBefore(). */
   async applyMigration(filename: string): Promise<void> {
-    await this.runSqlFile(path.join(MIGRATIONS_DIR, filename));
+    if (existsSync(path.join(MIGRATIONS_DIR, filename))) await this.runSqlFile(path.join(MIGRATIONS_DIR, filename));
+    else await this.runSqlFile(path.join(GATED_DIR, filename), GATE_ACK);
+  }
+
+  /** Applies a gated stage file WITHOUT the acknowledgement, to prove it refuses. */
+  async applyGatedWithoutAck(filename: string): Promise<void> {
+    const client = await this.requirePool().connect();
+    try {
+      await client.query("reset privbd.confirm_stage_c");
+      await client.query(readFileSync(path.join(GATED_DIR, filename), "utf8"));
+    } finally {
+      await client.query("rollback").catch(() => undefined);
+      client.release();
+    }
   }
 
   async teardown(): Promise<void> {
@@ -92,8 +118,8 @@ export class RlsTestDatabase {
       .map((f) => path.join(MIGRATIONS_DIR, f));
   }
 
-  private async runSqlFile(filePath: string): Promise<void> {
-    const sql = readFileSync(filePath, "utf8");
+  private async runSqlFile(filePath: string, prefix = ""): Promise<void> {
+    const sql = prefix + readFileSync(filePath, "utf8");
     await this.requirePool().query(sql);
   }
 

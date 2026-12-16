@@ -39,7 +39,7 @@ const ID = {
   eve: one(`select id from employees where first_name='Eve' and last_name='Employee' limit 1`), eveDob: one(`select date_of_birth::text from employees where first_name='Eve' and last_name='Employee' limit 1`),
   longLeaveStart: one(`select start_date::text from leave_requests where id::text like '%d0007601'`), leoLeaveStart: one(`select start_date::text from leave_requests where id::text like '%d0008004'`),
   noboss: fid(7001), eveLeaveStart: one(`select start_date from leave_requests where id::text like '%d0008001'`), longEmp: fid(6001), pola: one(`select id from employees where first_name='Pola' limit 1`),
-  run: fid(9301), appraisal: fid(9101), cycle: fid(9001),
+  unrel: fid(7002), run: fid(9301), appraisal: fid(9101), cycle: fid(9001),
   policy: one(`select id from policy_versions where country_code='AE' and policy_type='overtime_rules' and status='active' limit 1`),
   request: one(`select id from inv_requests where title like 'Fictional gallery kit%' limit 1`),
   transfer: one(`select id from inv_transfers limit 1`),
@@ -265,7 +265,7 @@ async function runBoundaries(browser) {
       if (!resp) throw new Error("no response");
       g.navStatus = resp.status(); g.redirected = !!resp.request().redirectedFrom();
       g.rendered = await p.locator("body").innerText(); const u = new URL(p.url()); g.finalPath = u.pathname; g.finalSearch = u.search.replace(/^\?/, "");
-      g.notice = (await p.locator('[data-testid="birthdays-today"]').count()) ? await p.locator('[data-testid="birthdays-today"]').first().innerText() : ""; g.hasShell = (await p.locator("#main-content").count()) > 0; g.main = g.hasShell ? await p.locator("#main-content").innerText() : g.rendered;
+      const nl = p.locator('[data-testid="birthdays-today"]'), ul = p.locator('[data-testid="birthdays-upcoming"]'); g.notice = (await nl.count()) ? await nl.first().innerText() : ""; g.upcoming = (await ul.count()) ? await ul.first().innerText() : ""; g.noticeLinks = (await nl.count()) ? await nl.first().locator("a, button, input, [href]").count() : 0; g.hasShell = (await p.locator("#main-content").count()) > 0; g.main = g.hasShell ? await p.locator("#main-content").innerText() : g.rendered;
     } catch (e) { g.navError = String(e.message).slice(0, 80); }
     return g;
   };
@@ -315,12 +315,12 @@ async function runBoundaries(browser) {
   const EVE = ID.eve, EVE_DOB = ID.eveDob;
   const PRIV = [["personal email", "eve.private.5001@example.invalid"], ["personal phone", "+971 50 000 5001"], ["date of birth (full date)", EVE_DOB], ["birth year", EVE_DOB ? EVE_DOB.slice(0, 4) : null]];
   const PRIVATE_OK = [["emp", "the employee themself"], ["hr1", "HR Admin in scope"]];
-  const PRIVATE_NO = [["mgr", "the reporting manager"], ["admin", "a linked System Administrator"], ["sysadmin.unlinked", "an unlinked System Administrator"], ["ceo", "the CEO (a title alone)"], ["pol.exec", "a group CEO of another company"]];
+  const PRIVATE_NO = [["fin.only", "a Finance-only login (legitimate employee metadata access)"], ["mgr", "the reporting manager"], ["admin", "a linked System Administrator"], ["sysadmin.unlinked", "an unlinked System Administrator"], ["ceo", "the CEO (a title alone)"], ["pol.exec", "a group CEO of another company"], ["ceo.global", "an unscoped executive with no employee record"], ["cto.sa", "a CTO scoped to another country"]];
   for (const [what, marker] of PRIV) {
     for (const [u, who] of PRIVATE_OK) if (what !== "birth year") await check(`Private ${what} shown to ${who}`, u, `/employees/${EVE}`, marker ? { seeAll: [marker], blocked: undefined } : { blocked: "Eve's birth date fixture is missing (run seed/birthdays.sh)" });
-    for (const [u, who] of PRIVATE_NO) await check(`Private ${what} absent for ${who}`, u, `/employees/${EVE}`, marker ? (u === "pol.exec" ? { ...hidden, absent: [marker] } : { outcome: "allowed", seeAll: ["Eve"], absent: [marker] }) : { blocked: "Eve's birth date fixture is missing (run seed/birthdays.sh)" });
+    for (const [u, who] of PRIVATE_NO) await check(`Private ${what} absent for ${who}`, u, `/employees/${EVE}`, marker ? (["pol.exec", "cto.sa"].includes(u) ? { ...hidden, absent: [marker] } : { outcome: "allowed", seeAll: ["Eve"], absent: [marker] }) : { blocked: "Eve's birth date fixture is missing (run seed/birthdays.sh)" });
   }
-  for (const u of ["admin", "sysadmin.unlinked", "ceo", "mgr"]) await check(`Private fields absent on the denied-tab fallback for ${u} (tab=compensation falls back to Overview)`, u, `/employees/${EVE}?tab=compensation`, { outcome: "allowed", seeAll: ["Eve"], absent: PRIV.map((x) => x[1]).filter(Boolean) });
+  for (const u of ["admin", "sysadmin.unlinked", "ceo", "mgr", "fin.only"]) await check(`Private fields absent on the denied-tab fallback for ${u} (tab=compensation falls back to Overview)`, u, `/employees/${EVE}?tab=compensation`, { outcome: "allowed", seeAll: ["Eve"], absent: PRIV.map((x) => x[1]).filter(Boolean) });
   await check("An unrelated employee cannot open the record at all (no private field, no name)", "emp.unrelated", `/employees/${EVE}`, { ...hidden, absent: PRIV.map((x) => x[1]).filter(Boolean) });
   // -- Managerless employee: an unlinked login gains no manager tab, no direct tab request works and no manager-only content (null === null is not a match)
   const NOB = ["NOBOSS-GOAL-7001", "NOBOSS-LEAVE-7001", "NOBOSS-APPRAISAL-7001", "66,666.66", "FICT-IBAN-7001", "FICT-PASS-7001", "noboss.private.7001@example.invalid", "2027-02-04"];
@@ -328,26 +328,51 @@ async function runBoundaries(browser) {
   for (const tab of ["employment", "leave", "attendance", "assets", "performance", "compensation"]) await check(`Managerless employee: direct request for the ${tab} tab by the unlinked System Administrator shows no protected data and no manager action`, "sysadmin.unlinked", `/employees/${ID.noboss}?tab=${tab}`, { outcome: "allowed", seeAll: ["Noor"], absent: [...NOB, "Start appraisal", "Record an exceptional overnight extension", "No goals yet", "No leave requests yet"] });
   await check("Managerless employee: HR sees pay, bank and the leave tab (positive control)", "hr1", `/employees/${ID.noboss}?tab=compensation`, { seeAll: ["Noor", "FICT-IBAN-7001", "66,666.66"], query: { tab: "compensation" } });
   await check("A real reporting manager keeps the manager tabs (Eve's manager sees Leave and Performance)", "mgr", `/employees/${EVE}`, { seeAll: ["Leave", "Performance"] });
-  // -- Birthdays today (My Day). Acceptance = what the audience rule AND the viewer's own data access can deliver today; observations = the policy the owner confirmed where delivery is blocked by the open data-layer gap.
+  // -- Birthdays today (My Day): EVERY policy case is an acceptance check (the five Round 3 "observations" were promoted when the notice moved to the database operation birthdays_today()).
+  // A required fixture that is missing BLOCKS the run (never a silent pass). The notice and the "Upcoming birthdays" card are asserted separately, each within its own section: a name elsewhere on My Day proves nothing.
   const DOBS = [EVE_DOB, EVE_DOB ? EVE_DOB.replace(/^\d{4}/, "1985") : null].filter(Boolean);
   const NOHR = ["People & HR today"];
   const N = (spec) => ({ scope: "notice", ...spec });
-  await check("My Day: the employee's own birthday greeting appears exactly once and their name is not repeated in a notice", "emp", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1, "Eve Employee": 0 }, absent: [...DOBS, ...NOHR] });
-  await check("OBSERVATION (open gap): an ordinary UAE employee should see UAE colleagues celebrating today (Una Unrelated)", "emp", "/", { seeAll: ["Una Unrelated"], observation: true });
-  await check("My Day notice: HR Admin sees today's local colleagues once each; not the terminated, yesterday's or the Polish ones", "hr1", "/", N({ seeAll: ["Birthdays today", "Una Unrelated", "Leo Lead", "Eve Employee"], count: { "Una Unrelated": 1, "Leo Lead": 1 }, absent: ["Tom Gone", "Max Manager", "Pola Pracownik"] }));
-  await check("My Day: HR Admin's page carries no full birth date or birth year", "hr1", "/", { seeAll: ["Birthdays today"], absent: DOBS });
-  await check("My Day: HR Admin's advance view still shows tomorrow's birthday (Noor Noboss) without repeating today's names", "hr1", "/", { seeAll: ["Upcoming birthdays", "Noor Noboss"], count: { "Noor Noboss": 1 } });
-  await check("My Day notice: a UAE CEO sees the UAE colleagues and not the terminated or yesterday's", "ceo", "/", N({ seeAll: ["Birthdays today", "Una Unrelated", "Leo Lead"], absent: ["Tom Gone", "Max Manager"] }));
-  await check("My Day: a UAE CEO's page carries no full birth date or birth year", "ceo", "/", { seeAll: ["Birthdays today"], absent: DOBS });
-  await check("OBSERVATION (open gap): a UAE-only CEO should also see today's Polish birthday (Pola Pracownik) with a region label", "ceo", "/", N({ seeAll: ["Pola Pracownik"], observation: true }));
-  await check("My Day: a Poland-scoped CEO has their own greeting once and no private value", "pol.exec.nogrant", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1 }, absent: DOBS });
-  await check("OBSERVATION (open gap): a Poland-scoped CEO should see today's Polish colleague (Pola Pracownik)", "pol.exec.nogrant", "/", N({ seeAll: ["Pola Pracownik"], observation: true }));
-  await check("OBSERVATION (open gap): a Poland-scoped CEO should also see today's UAE birthdays (Una Unrelated) with a region label", "pol.exec.nogrant", "/", N({ seeAll: ["Una Unrelated"], observation: true }));
-  await check("My Day notice: a linked System Administrator gets the local notice only", "admin", "/", N({ seeAll: ["Birthdays today", "Una Unrelated"], absent: ["Pola Pracownik", "Tom Gone"] }));
-  await check("My Day: a linked System Administrator has no HR widget, advance view or private value", "admin", "/", { seeAll: ["Birthdays today"], absent: [...DOBS, ...NOHR, "Upcoming birthdays"] });
-  await check("My Day: an unlinked System Administrator has no verified membership, so no birthday notice and no HR widget", "sysadmin.unlinked", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: ["Birthdays today", "Una Unrelated", ...DOBS, ...NOHR] });
-  await check("My Day: a reporting manager is shown no future birthday and no private value", "mgr", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: [...DOBS, "Upcoming birthdays", "Noor Noboss", "Tom Gone"] });
-  await check("OBSERVATION (open gap): a UAE manager should see all UAE colleagues celebrating today, not only the people they can already open (Una Unrelated)", "mgr", "/", { seeAll: ["Una Unrelated"], observation: true });
+  const CARD = (spec) => ({ scope: "upcoming", ...spec });
+  const BD_NEED = [["Sami", "Saudi"], ["Salma", "Saudi"], ["Cyrus", "Cto"], ["Olga", "Other"], ["Otto", "Other"], ["Lena", "Lonely"], ["Rhea", "Revoked"], ["Tom", "Gone"], ["Tia", "Gone"], ["Una", "Unrelated"], ["Pola", "Pracownik"], ["Noor", "Noboss"]];
+  const bdMissing = BD_NEED.filter(([f, l]) => one(`select id from employees where first_name='${f}' and last_name='${l}' limit 1`) === null).map((x) => x.join(" "));
+  const BD_BLOCK = bdMissing.length ? `required birthday fixtures are missing (${bdMissing.join(", ")}): run seed/birthdays.sh` : undefined;
+  const bd = (label, user, path, spec) => check(label, user, path, { ...spec, ...(BD_BLOCK ? { blocked: BD_BLOCK } : {}) });
+  const LOCAL = ["Eve Employee", "Una Unrelated", "Leo Lead"]; // today, UAE company A
+  const NEVER = ["Tom Gone", "Tia Gone", "Max Manager", "Noor Noboss", "Lea Leap", "Luca Leap", "Lena Lonely"]; // former, yesterday, tomorrow, not today
+  const absentFrom = (...keep) => ["Eve Employee", "Una Unrelated", "Leo Lead", "Olga Other", "Sami Saudi", "Pola Pracownik", "Piotr Prezes-Nogrant", ...NEVER].filter((n) => !keep.includes(n));
+  // 1. the celebrant: the greeting once, with the verified given name, and not repeated in the team list; the others stay visible
+  await bd("My Day: the employee's own birthday greeting appears exactly once, with the verified given name", "emp", "/", { seeAll: ["Happy Birthday, Eve"], count: { "Happy Birthday": 1 }, absent: [...DOBS, ...NOHR] });
+  await bd("My Day notice: the celebrant is not repeated in the team list and sees the other local celebrants (outside their normal employee-row scope)", "emp", "/", N({ seeAll: ["Birthdays today", "Una Unrelated", "Leo Lead"], count: { "Una Unrelated": 1, "Leo Lead": 1 }, absent: absentFrom("Una Unrelated", "Leo Lead") }));
+  await bd("My Day: a second celebrant (Una Unrelated) is greeted once and Eve and Leo stay in the list", "emp.unrelated", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1 } });
+  await bd("My Day notice (Una Unrelated): the other local celebrants, not herself", "emp.unrelated", "/", N({ seeAll: ["Eve Employee", "Leo Lead"], absent: absentFrom("Eve Employee", "Leo Lead") }));
+  // 2. non-executives: own company AND country; manager, HR, Finance, sysadmin get no title exception
+  await bd("My Day notice: a UAE manager sees all local celebrants, outside their reports", "mgr", "/", N({ seeAll: ["Birthdays today", ...LOCAL], absent: absentFrom(...LOCAL) }));
+  await bd("My Day notice: HR Admin sees the local celebrants once each (and no executive-style region labels)", "hr1", "/", N({ seeAll: ["Birthdays today", ...LOCAL], count: { "Una Unrelated": 1, "Leo Lead": 1, "Eve Employee": 1 }, absent: [...absentFrom(...LOCAL), "(UAE)", "(Poland)"] }));
+  await bd("My Day notice: a linked System Administrator gets the local notice only", "admin", "/", N({ seeAll: ["Birthdays today", ...LOCAL], absent: absentFrom(...LOCAL) }));
+  await bd("My Day notice: an unlinked System Administrator has no verified membership, so no notice", "sysadmin.unlinked", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: ["Birthdays today", ...LOCAL.slice(1), "Sami Saudi", "Pola Pracownik", ...DOBS, ...NOHR] });
+  await bd("My Day notice: a Saudi colleague of the same company and country is delivered to the Saudi employee, and nobody else", "sa.worker", "/", N({ seeAll: ["Birthdays today", "Sami Saudi"], absent: absentFrom("Sami Saudi") }));
+  await bd("My Day notice: same country but a DIFFERENT company: the other company's celebrant (Olga Other) is not shown to Eve's company, and Otto sees only Olga", "other.co", "/", N({ seeAll: ["Birthdays today", "Olga Other"], absent: absentFrom("Olga Other") }));
+  await bd("My Day notice: nobody else in that company and country celebrates, so there is no notice (and My Day still loads)", "lonely", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: ["Birthdays today", ...LOCAL, "Olga Other", "Sami Saudi", "Pola Pracownik"] });
+  // 3. executives: every region with the right label, by the actual active role, whatever the scope
+  const ALL7 = ["Eve Employee (UAE)", "Una Unrelated (UAE)", "Leo Lead (UAE)", "Olga Other (UAE)", "Sami Saudi (Saudi Arabia)", "Pola Pracownik (Poland)", "Piotr Prezes-Nogrant (Poland)"];
+  const allBut = (who) => ALL7.filter((n) => !n.startsWith(who));
+  const EXEC_NEVER = [...NEVER];
+  await bd("My Day notice: the UAE CEO also sees today's Polish and Saudi birthdays with region labels, and no former employee", "ceo", "/", N({ seeAll: ["Birthdays today", ...ALL7], absent: EXEC_NEVER }));
+  await bd("My Day notice: a Poland-only CEO sees every region (UAE, Saudi Arabia, Poland) but not themself, and has their own greeting once", "pol.exec.nogrant", "/", N({ seeAll: ["Birthdays today", ...allBut("Piotr")], absent: ["Piotr Prezes-Nogrant", ...EXEC_NEVER] }));
+  await bd("My Day: the Poland-only CEO's own birthday greeting appears exactly once, with no private value", "pol.exec.nogrant", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1 }, absent: DOBS });
+  await bd("My Day notice: a CTO scoped to Saudi Arabia sees every region", "cto.sa", "/", N({ seeAll: ["Birthdays today", ...ALL7], absent: EXEC_NEVER }));
+  await bd("My Day notice: an executive with NO employee link is served by the verified active role alone", "ceo.global", "/", N({ seeAll: ["Birthdays today", ...ALL7], absent: EXEC_NEVER }));
+  await bd("My Day notice: an executive whose CEO role was revoked is served only as the ordinary employee they are (the worldwide exception is gone)", "ceo.revoked", "/", N({ seeAll: ["Birthdays today", ...LOCAL], absent: [...absentFrom(...LOCAL), "(UAE)"] }));
+  // 4. no private value, no profile link and no extra access arrives with the notice
+  for (const u of ["emp", "ceo", "pol.exec.nogrant", "cto.sa", "ceo.global", "sa.worker"]) await bd(`My Day: no birth date or year reaches ${u}`, u, "/", { seeAll: ["Birthdays today"], absent: DOBS });
+  await bd("My Day notice carries no profile link or contact (a link inside the notice would be a finding)", "ceo", "/", { outcome: "allowed", seeAll: ["Birthdays today"], noLinkIn: '[data-testid="birthdays-today"]' });
+  // 5. the older card: Upcoming birthdays is days 1 to 3 only, same authorised audience (HR Admin, CEO, CTO of the company), now without the date of birth
+  await bd("Upcoming birthdays card: HR Admin sees tomorrow's birthday (Noor Noboss) once; nobody celebrating today and no former employee is in the card", "hr1", "/", CARD({ seeAll: ["Upcoming birthdays", "Noor Noboss"], count: { "Noor Noboss": 1 }, absent: ["Tom Gone", "Tia Gone", "Eve Employee", "Una Unrelated", "Leo Lead", "Olga Other", "Sami Saudi", "Pola Pracownik", "Today"] }));
+  await bd("Upcoming birthdays card: the UAE CEO (company authority) sees the same advance notice", "ceo", "/", CARD({ seeAll: ["Upcoming birthdays", "Noor Noboss"], absent: ["Tom Gone", "Tia Gone", "Eve Employee", "Una Unrelated", "Leo Lead", "Today"] }));
+  for (const u of ["pol.exec.nogrant", "cto.sa", "emp", "mgr", "admin", "sa.worker", "ceo.revoked"]) await bd(`Upcoming birthdays card: absent for ${u} (a country-scoped executive or an ordinary role gets no advance view; nothing was broadened)`, u, "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: ["Upcoming birthdays", "Noor Noboss"] });
+  // 6. unrelated profile access stays denied, whatever the notice shows
+  await bd("An ordinary employee still cannot open a celebrating colleague's profile (the notice grants no profile access)", "emp", `/employees/${ID.unrel}`, { ...hidden, absent: ["Una Unrelated", "unrelated.private.7002@example.invalid", "+971 50 000 7002"] });
   await check("Payroll run shown to HR / Finance people", "hr1", `/payroll/${ID.run}`, { see: SENT.salaryLong });
   for (const u of ["emp", "mgr", "lead", "pol.worker"]) await check(`Payroll run absent for ${u}`, u, `/payroll/${ID.run}`, { ...hidden, absent: [SENT.salaryLong, SENT.salaryEve] });
   for (const u of ["emp", "mgr", "pol.worker"]) await check(`Payroll list absent for ${u}`, u, "/payroll", { outcome: "denied", denial: /Payroll export is restricted to HR Admin, Finance, CEO, and CTO/i, absent: [SENT.salaryLong, SENT.salaryEve] });

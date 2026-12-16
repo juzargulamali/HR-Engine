@@ -126,10 +126,20 @@ export function EditEmployeeForm({
                 ))}
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="dateOfBirth">Date of birth</Label>
-              <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields?.date_of_birth ?? ""} />
-            </div>
+            {showPrivate && privateFields ? (
+              <div className="space-y-1.5">
+                <input type="hidden" name="dobIncluded" value="1" />
+                {/* the stored value this form was built from: lets the database refuse an outdated explicit edit or removal */}
+                <input type="hidden" name="dobExpected" value={privateFields.date_of_birth ?? ""} />
+                <Label htmlFor="dateOfBirth">Date of birth</Label>
+                <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields.date_of_birth ?? ""} />
+                {privateFields.date_of_birth ? (
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <input type="checkbox" name="dobClear" value="1" className="h-4 w-4" /> Remove the stored date of birth
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="recognisedPriorServiceYears">
                 Recognised prior service (years)

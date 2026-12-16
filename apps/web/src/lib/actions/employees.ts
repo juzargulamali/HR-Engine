@@ -11,6 +11,7 @@ import { employeeNumberErrorMessage } from "@/lib/hr/employee-number";
 import type { ActionState } from "./companies";
 import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 import { applyPolandTerminationLeaveTrueUp } from "./polandTermination";
+import { isRealCalendarDate } from "@/lib/calendar-date";
 
 /** createEmployee moved to employeeOnboarding.ts (company-first, retry-safe create). */
 
@@ -20,6 +21,12 @@ const updateEmployeeSchema = z.object({
   employmentStatus: z.enum(["active", "on_leave", "suspended", "terminated"]),
   managerId: z.string().uuid().optional().or(z.literal("")),
   dateOfBirth: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  // Present only when the form really showed the birth date (an HR Admin whose scope covers the employee's company AND country). Without it the birth date is never written, so a form that could not load it cannot blank it.
+  dobIncluded: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
+  // The stored date the form was BUILT from ("" when none). Lets the database refuse an outdated explicit edit or removal instead of silently replacing a newer correction.
+  dobExpected: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  // Explicit request to remove the stored birth date. A blank date alone never does (a form that could not load the value, or a stale form, submits a blank).
+  dobClear: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
   terminationDate: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Optional HR reference data only — NOT used by
   // computeAnnualLeaveEntitlementToDate. Enginious grants every Poland
@@ -37,6 +44,42 @@ const updateEmployeeSchema = z.object({
   // any employee outside Poland.
   isFirstEverEmployment: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).optional()),
 });
+
+
+type DobRequest = { error: string } | { change: null } | { change: { expected: string | null; next: string | null } };
+
+/**
+ * What the form asks for, decided BEFORE any side effect (no database call here). A blank is "no change"; a value equal to the one the form was built from is "no change" (the HR form is
+ * prefilled, so an unrelated job edit posts the old date back and must not overwrite a newer correction); removal needs the explicit dobClear box; an explicit edit or removal must say which
+ * stored value it was built from (dobExpected), so an outdated one is refused by the database as a conflict rather than silently replacing a newer date.
+ */
+function dobRequest(d: { dobIncluded?: "1"; dobClear?: "1"; dateOfBirth?: string; dobExpected?: string }, expectedPresent: boolean): DobRequest {
+  if (!d.dobIncluded) return { change: null };
+  const value = d.dateOfBirth?.trim() ?? "";
+  const expected = d.dobExpected?.trim() ?? "";
+  if (value !== "" && !isRealCalendarDate(value)) return { error: "Enter the date of birth as a real calendar date." };
+  if (expected !== "" && !isRealCalendarDate(expected)) return { error: "The date of birth this form was built from is not a valid date. Reload the page and try again." };
+  const next = d.dobClear === "1" ? null : value === "" ? undefined : value;
+  if (next === undefined) return { change: null };
+  if (next === (expected === "" ? null : expected)) return { change: null };
+  // an explicit change from a form that did not say which stored value it was built from (an older or partial form) is refused
+  if (!expectedPresent) return { error: "This form is out of date. Reload the page and try again; nothing was saved." };
+  return { change: { expected: expected === "" ? null : expected, next } };
+}
+
+async function saveDateOfBirth(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  employeeId: string,
+  change: { expected: string | null; next: string | null },
+): Promise<{ error: string } | { error: null }> {
+  const { data, error } = await supabase.rpc("employee_set_date_of_birth", { p_employee_id: employeeId, p_expected: change.expected, p_new: change.next });
+  if (error) return { error: "Could not save the date of birth, so nothing was saved." };
+  if (data === "updated" || data === "unchanged") return { error: null };
+  if (data === "conflict") return { error: "The date of birth was changed by someone else after you opened this page. Reload and try again; nothing was saved." };
+  return { error: "Only active HR can change a date of birth, so nothing was saved." };
+}
+
+const DOB_SAVED_NOTE = "The date of birth was saved, but the rest of the edit was not: ";
 
 /**
  * HR Admin editing an employee's core record — see employees_update_hr.
@@ -57,6 +100,19 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
 
   const supabase = await createClient();
 
+  // Validated before any side effect; then the birth date (if it really changes) is written FIRST through the database's compare-and-set operation, which also decides the permission
+  // (active HR with the edit right). A refusal therefore stops the whole save, including a termination, before anything else is written. The save is still TWO steps (birth date, then the
+  // rest): if a later step fails the error says the date was already saved. This is not a transaction.
+  const dob = dobRequest(d, formData.has("dobExpected"));
+  if ("error" in dob) return { error: dob.error };
+  let dobSaved = false;
+  if (dob.change) {
+    const saved = await saveDateOfBirth(supabase, d.employeeId, dob.change);
+    if (saved.error) return { error: saved.error };
+    dobSaved = true;
+  }
+  const later = (message: string) => (dobSaved ? DOB_SAVED_NOTE + message : message);
+
   if (d.employmentStatus === "terminated") {
     // Needed for the Poland leave true-up below, and to pin the exact same
     // termination date into both terminate_employee() and this system's
@@ -72,7 +128,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       .eq("id", d.employeeId)
       .single();
     if (employeeLookupError || !employeeForTermination) {
-      return { error: employeeLookupError?.message ?? "Could not look up this employee before termination." };
+      return { error: later(employeeLookupError?.message ?? "Could not look up this employee before termination.") };
     }
     // This employee's own business-local date when HR leaves the
     // termination date blank — the recorded date (and everything the
@@ -84,7 +140,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       p_employee_id: d.employeeId,
       p_termination_date: terminationDate,
     });
-    if (error) return { error: error.message };
+    if (error) return { error: later(error.message) };
 
     // job_title/manager_id/date_of_birth aren't part of terminate_employee()
     // (a termination shouldn't silently also change unrelated fields) — a
@@ -95,12 +151,11 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       .update({
         job_title: d.jobTitle || null,
         manager_id: d.managerId || null,
-        date_of_birth: d.dateOfBirth || null,
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })
       .eq("id", d.employeeId);
-    if (fieldsError) return { error: fieldsError.message };
+    if (fieldsError) return { error: later(fieldsError.message) };
 
     // Poland only — see polandTermination.ts's own header for why this runs
     // as a separate, deliberately non-blocking step: it never fails the
@@ -120,12 +175,11 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
         job_title: d.jobTitle || null,
         employment_status: d.employmentStatus,
         manager_id: d.managerId || null,
-        date_of_birth: d.dateOfBirth || null,
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })
       .eq("id", d.employeeId);
-    if (error) return { error: error.message };
+    if (error) return { error: later(error.message) };
   }
 
   revalidatePath(`/employees/${d.employeeId}`);
@@ -272,7 +326,11 @@ export async function updateOwnContactInfo(_prevState: ActionState, formData: Fo
   // either check, it just reports whatever Postgres decides.
   const { error } = await supabase
     .from("employees")
-    .update({ personal_email: d.personalEmail || null, phone: d.phone || null })
+    .update({
+      // A field that was not submitted at all (a stale or partial form) is left alone; a submitted blank is the person clearing it.
+      ...(formData.has("personalEmail") ? { personal_email: d.personalEmail || null } : {}),
+      ...(formData.has("phone") ? { phone: d.phone || null } : {}),
+    })
     .eq("id", d.employeeId);
 
   if (error) return { error: error.message };

@@ -573,12 +573,12 @@ describe("Phase 1 row-level security: contracts, compensation, identity document
 
   describe("employee self-service contact info edit", () => {
     it("lets an employee update their own personal_email and phone", async () => {
-      const { rows } = await db.asUser(USER_REPORT, (query) =>
-        query(
-          "update employees set personal_email = $1, phone = $2 where id = $3 returning personal_email, phone",
-          ["ravi.personal@example.com", "+971500000000", EMPLOYEE_REPORT],
-        ),
-      );
+      // Migration 20270119000100: the private columns have no direct SELECT privilege, so the update cannot RETURN them (the application never asks it to); the stored values are read back through the one checked reader.
+      const { rows } = await db.asUser(USER_REPORT, async (query) => {
+        const upd = await query("update employees set personal_email = $1, phone = $2 where id = $3", ["ravi.personal@example.com", "+971500000000", EMPLOYEE_REPORT]);
+        expect(upd.rowCount).toBe(1);
+        return query("select personal_email, phone from employee_private_fields($1)", [EMPLOYEE_REPORT]);
+      });
       expect(rows).toEqual([{ personal_email: "ravi.personal@example.com", phone: "+971500000000" }]);
     });
 

@@ -876,7 +876,7 @@ describe("Project Budget & Expenses", () => {
       const req = id();
       const first = await call<string>(U.pmFin, pay(s.b.budget, U.pmFin, 200, "BT-1", req));
       expect(await call<string>(U.pmFin, pay(s.b.budget, U.pmFin, 200, "BT-1", req))).toBe(first);                           // double click
-      await failsCommit(U.pmFin, pay(s.b.budget, U.pmFin, 100, "BT-1", id()).replace("100", "200"), /identical payment is already recorded/);     // a duplicate with a new request id
+      await failsCommit(U.pmFin, pay(s.b.budget, U.pmFin, 200, "BT-1", id()), /identical payment is already recorded/);     // a duplicate with a new request id
       await call(U.pmFin, pay(s.b.budget, U.pmFin, 160, "BT-2"));
       await failsCommit(U.pmFin, pay(s.b.budget, U.pmFin, 1, "BT-3"), /more than the reimbursement still owed/);                // no overpayment
       await commit(U.ceo, `select pbx_confirm_receipts('${s.b.budget}')`);
