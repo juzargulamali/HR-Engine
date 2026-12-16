@@ -43,8 +43,11 @@ export function InfoHint({ label, children, className, testId }: { label: string
   const pop = useRef<HTMLDivElement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const last = useRef<Pointer>("mouse");
+  const quiet = useRef(false);
+  // Where the popover is drawn: inside the dialog that holds the icon (a modal dialog sits in the top layer, above anything in <body>), else the page.
+  const [host, setHost] = useState<Element | null>(null);
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
-  const show = useCallback(() => { clear(); setOpen(true); }, []);
+  const show = useCallback(() => { clear(); setHost(anchor.current?.closest("dialog") ?? document.body); setOpen(true); }, []);
   const hide = useCallback((delay = 140) => { clear(); timer.current = setTimeout(() => setOpen(false), delay); }, []);
   const close = useCallback(() => { clear(); setOpen(false); }, []);
   useEffect(() => clear, []);
@@ -54,7 +57,13 @@ export function InfoHint({ label, children, className, testId }: { label: string
   useEffect(() => {
     if (!open) return undefined;
     const update = () => place(pop.current, anchor.current);
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); anchor.current?.focus(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Focus goes back to the icon only when it was inside the popover; refocusing it must not reopen the popover through onFocus.
+      const inside = !!pop.current?.contains(document.activeElement);
+      close();
+      if (inside) { quiet.current = true; anchor.current?.focus(); quiet.current = false; }
+    };
     const onDown = (e: Event) => {
       const t = e.target as Node | null;
       if (t && (anchor.current?.contains(t) || pop.current?.contains(t))) return;
@@ -69,26 +78,26 @@ export function InfoHint({ label, children, className, testId }: { label: string
     <span className={cn("inline-flex align-middle", className)}>
       <button
         ref={anchor} type="button" data-testid={testId ?? `info-hint-${slug(label)}`} data-help-for={label} aria-label={`More information about ${label}`} aria-expanded={open} aria-describedby={open ? id : undefined}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors before:absolute before:-inset-2.5 before:content-[''] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onPointerDown={(e) => { last.current = e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"; }}
         onKeyDown={() => { last.current = "key"; }}
         onPointerEnter={(e) => { if (e.pointerType === "mouse") show(); }}
         onPointerLeave={(e) => { if (e.pointerType === "mouse") hide(); }}
         // Keyboard focus opens it; the focus that a tap causes does not (the tap's own click decides, so a tap never opens and closes in one go).
-        onFocus={() => { if (last.current !== "touch") show(); }}
+        onFocus={() => { if (last.current !== "touch" && !quiet.current) show(); }}
         onBlur={(e) => { if (!pop.current?.contains(e.relatedTarget as Node | null)) hide(60); }}
-        onClick={() => { if (last.current === "touch") setOpen((o) => !o); else show(); }}
+        onClick={() => { if (last.current === "touch") { setHost(anchor.current?.closest("dialog") ?? document.body); setOpen((o) => !o); } else show(); }}
       >
         <CircleAlert className="h-3.5 w-3.5" aria-hidden />
       </button>
-      {open && typeof document !== "undefined" ? createPortal(
+      {open && host ? createPortal(
         <div
           ref={setPop} id={id} role="tooltip" data-testid="info-hint-popover"
           className="fixed z-[60] max-h-[70vh] overflow-y-auto rounded-md border border-border bg-card p-3 text-left text-[13px] font-normal normal-case leading-snug tracking-normal text-foreground shadow-lg"
           onPointerEnter={show} onPointerLeave={() => hide()}
         >
           {children}
-        </div>, document.body) : null}
+        </div>, host) : null}
     </span>
   );
 }
