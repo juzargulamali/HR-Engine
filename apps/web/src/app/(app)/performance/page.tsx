@@ -114,8 +114,8 @@ export default async function PerformancePage() {
                       {g.status.replace(/_/g, " ")}
                     </Badge>
                   </TableCell>
-                  <TableCell>{g.weight_percent ? `${g.weight_percent}%` : "—"}</TableCell>
-                  <TableCell>{g.target_date ?? "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{g.weight_percent ? `${g.weight_percent}%` : "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{g.target_date ?? "—"}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     Self: {g.self_rating ?? "—"} · Manager: {g.manager_rating ?? "—"}
                   </TableCell>
@@ -163,7 +163,7 @@ export default async function PerformancePage() {
               {(appraisals ?? []).map((a) => (
                 <ClickableRow key={a.id} href={`/performance/appraisals/${a.id}`}>
                   <TableCell>{cycleName.get(a.cycle_id) ?? (cyclesError ? "Could not load" : "—")}</TableCell>
-                  <TableCell>{a.overall_rating ?? "—"}</TableCell>
+                  <TableCell className="tabular-nums">{a.overall_rating ?? "—"}</TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[a.status] ?? "outline"}>{a.status.replace(/_/g, " ")}</Badge>
                   </TableCell>

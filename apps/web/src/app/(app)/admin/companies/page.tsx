@@ -53,7 +53,7 @@ export default async function CompaniesPage() {
             <TableBody>
               {(companies ?? []).map((c) => (
                 <TableRow key={c.id}>
-                  <TableCell className="font-medium">{c.legal_name}</TableCell>
+                  <TableCell className="min-w-0 break-words font-medium">{c.legal_name}</TableCell>
                   <TableCell>{c.country_code}</TableCell>
                   <TableCell>{c.default_currency}</TableCell>
                   <TableCell>{c.deleted_at ? "Deactivated" : "Active"}</TableCell>

@@ -85,7 +85,7 @@ export default async function TimesheetsPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Period</TableHead>
-                <TableHead>Hours</TableHead>
+                <TableHead className="md:text-right">Hours</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -97,7 +97,7 @@ export default async function TimesheetsPage() {
                       {t.period_start} – {t.period_end}
                     </Link>
                   </TableCell>
-                  <TableCell>{entriesError ? "Could not load" : (hoursByTimesheet.get(t.id) ?? 0)}</TableCell>
+                  <TableCell className="tabular-nums md:text-right">{entriesError ? "Could not load" : (hoursByTimesheet.get(t.id) ?? 0)}</TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[t.status] ?? "outline"}>{t.status.replace(/_/g, " ")}</Badge>
                   </TableCell>

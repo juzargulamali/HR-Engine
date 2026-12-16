@@ -100,8 +100,8 @@ export default async function AssetsPage() {
                     <TableCell>
                       <Badge variant={STATUS_VARIANT[a.status] ?? "outline"}>{a.status.replace(/_/g, " ")}</Badge>
                     </TableCell>
-                    <TableCell>{holderId ? holderName.get(holderId) ?? "—" : "—"}</TableCell>
-                    <TableCell>{a.value ?? "—"}</TableCell>
+                    <TableCell className="min-w-0 break-words">{holderId ? holderName.get(holderId) ?? "—" : "—"}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums">{a.value ?? "—"}</TableCell>
                     <TableCell>
                       {canManageThisOne && a.status !== "retired" ? <RetireAssetButton assetId={a.id} /> : null}
                     </TableCell>

@@ -198,11 +198,11 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
             <TableBody>
               {(rows ?? []).map((r) => (
                 <TableRow key={r.id}>
-                  <TableCell>{new Date(r.occurred_at).toLocaleString()}</TableCell>
-                  <TableCell className="font-mono text-sm">{r.table_name}</TableCell>
+                  <TableCell className="tabular-nums md:whitespace-nowrap">{new Date(r.occurred_at).toLocaleString()}</TableCell>
+                  <TableCell className="break-all font-mono text-sm">{r.table_name}</TableCell>
                   <TableCell className="font-mono text-sm">{r.record_id ? `${r.record_id.slice(0, 8)}…` : "—"}</TableCell>
                   <TableCell className="capitalize">{r.action}</TableCell>
-                  <TableCell>{r.actor_id ? (actorLabel.get(r.actor_id) ?? r.actor_id) : "System"}</TableCell>
+                  <TableCell className="min-w-0 break-words">{r.actor_id ? (actorLabel.get(r.actor_id) ?? r.actor_id) : "System"}</TableCell>
                   <TableCell>
                     {r.actor_roles && r.actor_roles.length > 0
                       ? r.actor_roles.map((role) => ROLE_LABELS[role]).join(", ")
