@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { claimAmount } from "@/lib/format/claim-amount";
 import { notFound } from "next/navigation";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
@@ -53,7 +54,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">
-            Claim — {claim.currency} {claim.total_amount}
+            Claim — {claim.currency} {claimAmount(claim.total_amount)}
           </h1>
           <p className="text-muted-foreground">{claim.claim_date}</p>
         </div>
@@ -86,7 +87,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
                   <TableCell>{line.expense_date}</TableCell>
                   <TableCell className="capitalize">{line.category}</TableCell>
                   <TableCell>{line.amount}</TableCell>
-                  <TableCell className="max-w-xs truncate text-muted-foreground">{line.description ?? "—"}</TableCell>
+                  <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{line.description ?? "—"}</TableCell>
                   <TableCell>
                     {line.receiptUrl ? (
                       <a href={line.receiptUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">

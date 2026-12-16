@@ -7,14 +7,22 @@ const page = readFileSync(join(root, "app/(app)/page.tsx"), "utf8");
 const css = readFileSync(join(root, "app/os-sig-my-day.css"), "utf8");
 
 describe("My Day layout source guards", () => {
-  it("on a phone the card that needs a decision comes before the counts and the week; on a wide screen the order is the page's own", () => {
-    const order = (needle: string) => Number(new RegExp(`order-(\\d)[^"]*"[^>]*>(?:<[A-Za-z]+ [^>]*>)*\\s*${needle}`).exec(page)?.[1] ?? NaN);
-    expect(order("<DecisionsCard")).toBe(1);
-    expect(order("<MyWorkToday")).toBe(2);
-    expect(order("<AttendanceClockCard")).toBe(3);
-    expect(page).toMatch(/order-4 grid grid-cols-2 gap-3 xl:order-none/);
+  it("the DOM is the priority sequence: no CSS order, no contents wrappers, no positive tabindex, no duplicated cards", () => {
+    expect(page).not.toMatch(/\border-(\d|last|first|none)\b|xl:order-|\bcontents\b|tabIndex=\{[1-9]/);
+    const at = (needle: string) => page.indexOf(needle, page.indexOf("One reading order"));
+    const seq = ["<DecisionsCard", "<MyWorkToday", "<AttendanceClockCard", "<SiteAssignmentsCard", "<PeopleToday", "<NextDispatch", 'aria-label="Today at a glance"', "<OperationsSummary", "<DeliveryWeekCard", "<SalesPipeline", "<ProjectHealth"].map(at);
+    expect(seq.every((n) => n > 0)).toBe(true);
+    expect([...seq].sort((a, b) => a - b)).toEqual(seq);
+    for (const c of ["<DecisionsCard", "<MyWorkToday", "<AttendanceClockCard", "<SiteAssignmentsCard", "<PeopleToday", "<NextDispatch", "<OperationsSummary", "<DeliveryWeekCard", "<SalesPipeline", "<ProjectHealth"]) expect(page.split(c).length - 1).toBe(1);
+    // the People & HR section stays last in the DOM
+    expect(page.indexOf('aria-labelledby="hr-today"')).toBeGreaterThan(at("<ProjectHealth"));
+  });
+  it("the wide screen keeps the 68/32 columns and the counts strip across both, placed by grid area only", () => {
     expect(page).toContain("xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)]");
-    expect(page).toMatch(/aria-labelledby="hr-today" className="order-last/);
+    expect(page).toContain("xl:col-start-2");
+    expect(page).toContain("xl:col-start-1");
+    expect(page).toContain("xl:col-span-full xl:row-start-1");
+    expect(page).toMatch(/hasStrip \? "xl:row-start-2" : "xl:row-start-1"/);
   });
   it("every stylesheet rule is scoped under .os-signature and no text is set below 12px", () => {
     const rules = css.replace(/\/\*[\s\S]*?\*\//g, "").split("}").map((r) => r.trim()).filter(Boolean);

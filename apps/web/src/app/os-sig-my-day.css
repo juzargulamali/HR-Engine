@@ -21,3 +21,9 @@
 @media (prefers-reduced-motion: reduce) {
   .os-signature .os-myday .os-myday-row, .os-signature .os-myday .os-myday-row * { transition: none !important; }
 }
+
+/* Keyboard focus never lands under the sticky top bar or the phone bottom bar: the browser keeps this much clear when it scrolls a focused control into view (WCAG 2.4.11). */
+.os-signature .os-myday :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-top: calc(var(--os-header-h) + 1rem); scroll-margin-bottom: 1rem; }
+@media (max-width: 1023px) {
+  .os-signature .os-myday :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom) + 1rem); }
+}

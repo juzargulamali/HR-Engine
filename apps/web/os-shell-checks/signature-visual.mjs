@@ -13,6 +13,7 @@
 //     below the sticky top bar and the sticky column header, above the phone bottom bar)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
+import { launcherOverlaps } from "./launcher-overlap.mjs";
 const LABEL = process.env.LABEL ?? "after";
 const OUT = process.env.SHOTS_DIR ?? "/tmp/signature-shots";
 mkdirSync(OUT, { recursive: true });
@@ -210,6 +211,17 @@ for (const theme of THEMES) for (const [w, h] of only) {
     if (name === "tracker" || name === "tracker-completed") {
       if (w <= 390 && !(rec.firstRowTop !== null && rec.firstRowTop <= 360)) rec.fails.push(`first activation starts at ${rec.firstRowTop}px (target 360)`);
       if (w === 1366 && name === "tracker" && rec.rowsFullyVisible < 6) rec.fails.push(`only ${rec.rowsFullyVisible} activations fully visible at 1366x900 (target 6)`);
+    }
+    // floating Chat / JARVIS launchers: meaningful overlap with a visible control at rest, after a small scroll and at the end of the page (centre-only sampling cannot see an edge collision). Phone, tablet and the standard laptop widths; auth has no launchers.
+    if (!expect.auth && (w <= 768 || w === 1366)) {
+      const seen = new Map();
+      for (const [stage, y] of [["rest", 0], ["after a small scroll", 240], ["end of page", 1e6]]) {
+        if (y) { await page.evaluate((yy) => scrollTo(0, yy), y); await page.waitForTimeout(150); }
+        // A broad card or row link (200px+ wide) that a launcher passes over while the page scrolls keeps a large tappable body and its text is not under the button at rest: it is listed as information (rec.launcherPassOver) and not failed. Narrow controls (links, switches, menu items) must clear the launchers.
+        for (const o of await launcherOverlaps(page)) { const wide = o.rect[2] - o.rect[0] >= 200; if (wide) { (rec.launcherPassOver ??= []).push(`${o.label} / ${o.launcher} ${stage}`); continue; } seen.set(`${o.label}|${o.launcher}|${stage}`, `${o.label} under ${o.launcher} (${o.areaPx}px, ${o.areaPct}%) ${stage}`); }
+      }
+      await page.evaluate(() => scrollTo(0, 0)); rec.launcherOverlaps = [...seen.values()];
+      if (seen.size) rec.fails.push(`${seen.size} control(s) covered by a floating launcher: ${[...seen.values()].slice(0, 4).join("; ")}`);
     }
     if (expect.board) await boardChecks(page, rec, name, theme, w, h);
     if (name === "finance") await financeFilterChecks(page, rec, w);

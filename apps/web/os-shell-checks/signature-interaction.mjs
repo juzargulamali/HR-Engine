@@ -12,6 +12,14 @@ const rec = (status, name, why = "") => { results.push({ status, name, why }); c
 const test = async (name, fn, page) => { try { await fn(); rec("PASS", name); } catch (e) { rec(e?.skip ? "SKIP" : "FAIL", name, String(e?.message ?? e).split("\n")[0].slice(0, 260)); if (!e?.skip) await page?.screenshot({ path: `/tmp/sig-interaction-fail-${results.length}.png` }).catch(() => {}); } };
 const skip = (why) => { const e = new Error(why); e.skip = true; throw e; };
 const must = (cond, msg) => { if (!cond) throw new Error(msg); };
+// ONLY=panel-focus runs just the side-panel keyboard-containment tests (fast, read-only). Unset runs everything.
+const ONLY = process.env.ONLY ?? "";
+function finish() {
+  const n = (s) => results.filter((r) => r.status === s).length;
+  console.log(`\n${n("PASS")} passed, ${n("FAIL")} failed, ${n("SKIP")} skipped`);
+  if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, passed: n("PASS"), failed: n("FAIL"), skipped: n("SKIP"), results }, null, 1));
+  process.exit(n("FAIL") ? 1 : 0);
+}
 const browser = await chromium.launch();
 async function open(opts = {}, theme = "dark") {
   const c = await browser.newContext({ viewport: { width: 1366, height: 900 }, colorScheme: theme, ...opts });
@@ -26,6 +34,61 @@ async function tabTo(p, match, max = 120, back = false) {
 const same = async (p, locator) => p.evaluate((el) => document.activeElement === el, await locator.elementHandle());
 const gotoReady = async (p, path, readySel) => { await p.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); must(new URL(p.url()).pathname === path.split("?")[0], `landed on ${new URL(p.url()).pathname}, not ${path}`); await p.locator(readySel).first().waitFor({ timeout: 15000 }); await p.waitForTimeout(500); };
 
+// ---------------------------------------------------------------------------------------------------------------------------- side panel: keyboard containment (Sales > Enquiries > Table). Read-only.
+// A focus stop is recorded with its position and size. It FAILS if focus is ever outside the panel, or on anything the panel rectangle covers (the reported defect: Shift+Tab from the heading focused a link hidden behind the floating panel).
+if (!ONLY || ONLY === "panel-focus") {
+  const { c, p } = await open();
+  const PANEL = "aside.os-sidepanel";
+  const LINKS = "main a[href*='open=']";
+  const stop = () => p.evaluate((sel) => {
+    const el = document.activeElement; const pan = document.querySelector(sel); const r = el.getBoundingClientRect(); const pr = pan?.getBoundingClientRect();
+    const inPanel = !!pan && pan.contains(el); const cx = r.left + r.width / 2, cy = r.top + r.height / 2; const top = document.elementFromPoint(cx, cy);
+    const overlaps = !!pr && !inPanel && r.left < pr.right && r.right > pr.left && r.top < pr.bottom && r.bottom > pr.top;
+    return { tag: el.tagName, text: (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 28), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), inPanel, hiddenByPanel: overlaps, topIsSelf: !!top && (top === el || el.contains(top) || top.contains(el)) };
+  }, PANEL);
+  // Opens the panel from the keyboard on the nth record link (0-based); tags the opener. Returns the opener's identity.
+  async function openPanel(nth) {
+    await gotoReady(p, "/sales/opportunities?status=all", "main");
+    const n = await p.locator(LINKS).count(); if (!n) skip("the enquiry list shows no row link to open the record panel"); if (nth >= n) skip(`only ${n} record link(s)`);
+    const inv = await p.evaluate(([sel, nth]) => { const el = document.querySelectorAll(sel)[nth]; el.setAttribute("data-qa-opener", "1"); el.focus(); const same = [...document.querySelectorAll("main a")].filter((x) => x.getAttribute("href") === el.getAttribute("href")); return { href: el.getAttribute("href"), sameHref: same.length, index: same.indexOf(el) }; }, [LINKS, nth]);
+    await p.keyboard.press("Enter"); await p.waitForSelector(PANEL, { timeout: 10000 }); await p.waitForTimeout(500);
+    must(await p.evaluate(() => document.activeElement?.tagName === "H2" && !!document.activeElement.closest("aside.os-sidepanel")), "the panel heading did not take focus on open");
+    return inv;
+  }
+  const walk = async (key, count) => { const stops = []; for (let i = 0; i < count; i++) { await p.keyboard.press(key); const s = await stop(); stops.push(s); } return stops; };
+  const verify = (stops, what) => {
+    console.log(`    ${what}: ${stops.map((s) => `${s.tag}"${s.text}"@${s.x},${s.y} ${s.w}x${s.h}`).join(" | ")}`);
+    const bad = stops.findIndex((s) => !s.inPanel || s.hiddenByPanel || !s.topIsSelf);
+    must(bad < 0, `${what}: press ${bad + 1} put focus on ${JSON.stringify(stops[bad])} (${!stops[bad]?.inPanel ? "outside the panel" : "hidden"}${stops[bad]?.hiddenByPanel ? ", covered by the panel rectangle" : ""})`);
+    must(new Set(stops.map((s) => `${s.x},${s.y},${s.text}`)).size >= 2, `${what}: focus never moved`);
+  };
+  await test("side panel traps keyboard focus backward: Shift+Tab from the heading, then 12 presses, never leave the panel or land on a control it covers (both boundaries wrap)", async () => {
+    await openPanel(0); const stops = await walk("Shift+Tab", 12); verify(stops, "backward");
+    must(stops[0].inPanel && /Close|Full|Save|\w/.test(stops[0].text), "the first Shift+Tab from the heading did not wrap to a panel control");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  }, p);
+  await test("side panel traps keyboard focus forward: Tab from the heading, then 12 presses, wraps from the last control to the first and never leaves the panel or lands on a covered control", async () => {
+    await openPanel(0); const stops = await walk("Tab", 12); verify(stops, "forward");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(400);
+  }, p);
+  await test("side panel: Tab, Shift+Tab then Tab again (reverse and forward mixed) stays in the panel, and Escape returns focus to the exact element that opened it", async () => {
+    const inv = await openPanel(0); const stops = [...(await walk("Shift+Tab", 3)), ...(await walk("Tab", 5)), ...(await walk("Shift+Tab", 4))]; verify(stops, "mixed");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(500); must(!(await p.locator(PANEL).isVisible().catch(() => false)), "Escape did not close the panel");
+    const back = await p.evaluate(() => ({ tagged: document.activeElement?.getAttribute("data-qa-opener") === "1", tag: document.activeElement?.tagName }));
+    must(back.tagged, `Escape did not return focus to the opener (focus is on ${JSON.stringify(back)}; ${inv.sameHref} link(s) share its href)`);
+  }, p);
+  await test("side panel opened from the SECOND of two links with the same address: containment holds and Escape returns focus to that second link, not the first", async () => {
+    await gotoReady(p, "/sales/opportunities?status=all", "main");
+    const dup = await p.evaluate((sel) => { const links = [...document.querySelectorAll(sel)]; for (const l of links) { const same = links.filter((x) => x.getAttribute("href") === l.getAttribute("href")); if (same.length > 1) return links.indexOf(same[1]); } return -1; }, LINKS);
+    if (dup < 0) skip("no two record links share an address in the local data (the unit test in side-panel.test.tsx covers duplicate hrefs)");
+    const inv = await openPanel(dup); must(inv.index === 1, `opened from link #${inv.index}, expected the second`);
+    verify(await walk("Shift+Tab", 4), "duplicate-href backward");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(500);
+    must(await p.evaluate(() => document.activeElement?.getAttribute("data-qa-opener") === "1"), "focus did not return to the second link that opened the panel");
+  }, p);
+  await c.close();
+  if (ONLY) { await browser.close(); finish(); }
+}
 // ---------------------------------------------------------------------------------------------------------------------------- desktop 1366x900, dark
 {
   const { c, p } = await open();
@@ -219,7 +282,4 @@ else {
   } finally { psql(`update proj_projects set status='planning', completed_at=null where id='${EXPO}'`); }
 }
 await browser.close();
-const n = (s) => results.filter((r) => r.status === s).length;
-console.log(`\n${n("PASS")} passed, ${n("FAIL")} failed, ${n("SKIP")} skipped`);
-if (process.env.RESULTS_JSON) writeFileSync(process.env.RESULTS_JSON, JSON.stringify({ generatedAt: new Date().toISOString(), base: BASE, passed: n("PASS"), failed: n("FAIL"), skipped: n("SKIP"), results }, null, 1));
-process.exit(n("FAIL") ? 1 : 0);
+finish();

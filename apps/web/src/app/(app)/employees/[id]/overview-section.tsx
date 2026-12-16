@@ -144,7 +144,7 @@ export async function OverviewSection({
       {viewer.canOpenAccess ? (
         <Card data-testid="people-access-card">
           <CardHeader>
-            <CardTitle className="flex items-center gap-1 text-base">
+            <CardTitle className="flex flex-wrap items-center gap-1 break-words text-base">
               Account, HR roles and module access
               <InfoHint label="Account and access">
                 <p>Invitations, HR roles and module access are managed in People & Access, one place for every module. Saving this employee&apos;s employment details never changes an invitation or an access grant, and changing access there never edits employment details.</p>

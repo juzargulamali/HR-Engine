@@ -1,4 +1,5 @@
 import { LoadError } from "@/components/workspace/states";
+import { claimAmount } from "@/lib/format/claim-amount";
 import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
@@ -91,7 +92,7 @@ export default async function ReimbursementsPage() {
                   <TableCell>{c.claim_date}</TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums md:text-right">
                     <Link href={`/reimbursements/${c.id}`} className="hover:underline">
-                      {c.currency} {c.total_amount}
+                      {c.currency} {claimAmount(c.total_amount)}
                     </Link>
                   </TableCell>
                   <TableCell>
