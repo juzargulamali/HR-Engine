@@ -87,7 +87,7 @@ export function PlanForm({ requestId, version, status, timezone, plan, projectId
 
         {runs ? (
           <fieldset className="space-y-2 rounded-md border border-border p-3" data-testid="runs-served">
-            <legend className="flex items-center gap-1 px-1 text-sm font-medium">Site runs this request serves
+            <legend className="flex items-center gap-1 ps-1 pe-3 text-sm font-medium">Site runs this request serves
               <InfoHint label="site runs this request serves">Tick every site run this equipment is needed for. When the same equipment stays on site between two runs, tick both: it is sent once and comes back once. The warehouse and Operations then see the status of this request under each run.</InfoHint>
             </legend>
             <input type="hidden" name="runsIncluded" value="1" />
