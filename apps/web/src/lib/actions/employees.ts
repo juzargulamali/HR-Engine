@@ -20,6 +20,8 @@ const updateEmployeeSchema = z.object({
   employmentStatus: z.enum(["active", "on_leave", "suspended", "terminated"]),
   managerId: z.string().uuid().optional().or(z.literal("")),
   dateOfBirth: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  // Present only when the form really showed the birth date (an HR Admin whose scope covers the employee's company AND country). Without it the birth date is never written, so a form that could not load it cannot blank it.
+  dobIncluded: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
   terminationDate: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Optional HR reference data only — NOT used by
   // computeAnnualLeaveEntitlementToDate. Enginious grants every Poland
@@ -95,7 +97,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       .update({
         job_title: d.jobTitle || null,
         manager_id: d.managerId || null,
-        date_of_birth: d.dateOfBirth || null,
+        ...(d.dobIncluded ? { date_of_birth: d.dateOfBirth || null } : {}),
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })
@@ -120,7 +122,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
         job_title: d.jobTitle || null,
         employment_status: d.employmentStatus,
         manager_id: d.managerId || null,
-        date_of_birth: d.dateOfBirth || null,
+        ...(d.dobIncluded ? { date_of_birth: d.dateOfBirth || null } : {}),
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })

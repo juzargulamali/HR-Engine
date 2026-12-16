@@ -24,6 +24,14 @@ const cases = [
   ["denied outcome that names no denial text", { rendered: "hr1@e2e.local" }, { user: "hr1", path: "/inventory/stock", outcome: "denied", absent: ["x"] }, "FAIL"],
   ["allowed outcome that names no marker", { rendered: "ceo@e2e.local" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed" }, "FAIL"],
   ["two separately required markers, only one shown", { rendered: "ceo@e2e.local Eve" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", seeAll: ["Eve", "Leo"] }, "FAIL"],
+  // scoped claims (round 4): a name elsewhere on the page proves nothing about the notice or the card
+  ["notice scope: the name is in the notice", { rendered: "ceo@e2e.local Una Unrelated", notice: "Birthdays today Una Unrelated (UAE)" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", scope: "notice", seeAll: ["Una Unrelated (UAE)"] }, "PASS"],
+  ["notice scope: the name is elsewhere on the page but not in the notice", { rendered: "ceo@e2e.local Una Unrelated", notice: "Birthdays today Leo Lead" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", scope: "notice", seeAll: ["Una Unrelated"] }, "FAIL"],
+  ["notice scope: no notice rendered at all fails a positive claim", { rendered: "ceo@e2e.local Una Unrelated", notice: "" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", scope: "notice", seeAll: ["Una Unrelated"] }, "FAIL"],
+  ["notice scope: a forbidden name inside the notice fails", { rendered: "ceo@e2e.local", notice: "Birthdays today Una Unrelated Tom Gone" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", scope: "notice", seeAll: ["Una Unrelated"], absent: ["Tom Gone"] }, "FAIL"],
+  ["upcoming scope: the card is read apart from the notice", { rendered: "ceo@e2e.local", notice: "Birthdays today Tom Gone", upcoming: "Upcoming birthdays Noor Noboss" }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", scope: "upcoming", seeAll: ["Noor Noboss"], absent: ["Tom Gone"] }, "PASS"],
+  ["a link inside the notice fails the no-link claim", { rendered: "ceo@e2e.local Birthdays today", noticeLinks: 1 }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", seeAll: ["Birthdays today"], noLinkIn: "x" }, "FAIL"],
+  ["no link inside the notice passes the no-link claim", { rendered: "ceo@e2e.local Birthdays today", noticeLinks: 0 }, { user: "ceo", path: "/inventory/stock", outcome: "allowed", seeAll: ["Birthdays today"], noLinkIn: "x" }, "PASS"],
 ];
 let bad = 0;
 for (const [name, over, sp, want] of cases) { const got = judge({ ...base, ...over }, sp).result; const ok = got === want; if (!ok) bad++; console.log(`${ok ? "PASS" : "FAIL"}  ${name}: judged ${got}${ok ? "" : `, expected ${want}`}`); }

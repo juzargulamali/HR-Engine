@@ -5,7 +5,6 @@ import {
   canCreateEmployee,
   canViewCompanyOverview,
   canViewHrAlerts,
-  isBirthdayToday,
   getBusinessDateString,
   getBusinessHour,
   formatBusinessDateLong,
@@ -49,7 +48,6 @@ import { logServerError } from "@/lib/log";
 import { BirthdaysSection } from "./birthdays-section";
 import { BirthdaysToday } from "./birthdays-today";
 import { loadBirthdayNotices } from "@/lib/birthdays/load";
-import { isExecutiveViewer } from "@/lib/birthdays/today";
 import { getCompanySnapshot } from "./dashboard-data";
 import { CompanyComparisonTable } from "./company-comparison-table";
 import { attendanceSentence, CALENDAR_NOTE } from "./attendance-summary";
@@ -148,31 +146,26 @@ export default async function DashboardPage() {
   // A failed read is "error", never 0: the tile shows "—" and the greeting says the approvals could not be loaded.
   const myPendingApprovals: number | "error" = approvalsRead.status === "fulfilled" ? approvalsRead.value.length : "error";
 
-  let isMyBirthdayToday = false;
   // Also drives the employee-only dashboard header's own timezone/location
   // below — a null country_code (no linked employee, or the lookup failed)
   // falls back to Dubai via resolveCountryTimeZone/COUNTRY_LOCATION_LABELS.
   let myCountryCode: string | null = null;
   if (session.employeeId) {
     try {
-      const { data: me, error } = await supabase.from("employees").select("date_of_birth, country_code").eq("id", session.employeeId).maybeSingle();
+      const { data: me, error } = await supabase.from("employees").select("country_code").eq("id", session.employeeId).maybeSingle();
       if (error) throw error;
       myCountryCode = me?.country_code ?? null;
-      // The employee's OWN business-local date, not the Dubai-anchored
-      // `today` above — a UAE employee's birthday should show as "Today"
-      // exactly at their own local midnight, not Dubai's (which happens to
-      // be the same for AE, but must not be assumed for SA/PL).
-      const myToday = getBusinessDateString(resolveCountryTimeZone(myCountryCode), now);
-      isMyBirthdayToday = !!me?.date_of_birth && isBirthdayToday(me.date_of_birth, myToday);
     } catch (error) {
-      logServerError({ route: ROUTE, operation: "check own birthday" }, error);
+      logServerError({ route: ROUTE, operation: "read own country" }, error);
     }
   }
 
-  // "Birthdays today": a notice permission of its own (display names only), outside the HR-only section and not tied to canViewHrAlerts. Audience rules and the open delivery gap: lib/birthdays/today.ts and load.ts.
-  // A failed read omits the notice and nothing else.
-  const birthdayNotices = session.employeeId || isExecutiveViewer(session.grants) ? (await loadBirthdayNotices(supabase, session, now)).notices : [];
-  const birthdayTodayIds = [...birthdayNotices.map((n) => n.id), ...(session.employeeId ? [session.employeeId] : [])];
+  // "Birthdays today": a notice permission of its own (display names only), outside the HR-only section and not tied to canViewHrAlerts. The audience, the viewer's own birthday and the clock
+  // are decided by the database operation birthdays_today() (lib/birthdays). A failed read shows "Could not load birthdays today" and omits the personal birthday line, nothing else.
+  const birthdays = await loadBirthdayNotices(supabase, session);
+  const birthdayNotices = birthdays.notices;
+  const isMyBirthdayToday = !!birthdays.self;
+  const greetingName = birthdays.self?.givenName ?? firstName;
 
   let snapshots: Awaited<ReturnType<typeof getCompanySnapshot>>[] = [];
   // The HR queue, read by the same loader as the Alerts page and the profile, so a count here is exactly what Alerts lists.
@@ -416,11 +409,11 @@ export default async function DashboardPage() {
     <OsScope className="os-myday flex flex-col gap-4">
       {isMyBirthdayToday ? (
         <Alert variant="success">
-          <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{firstName ? `, ${firstName}` : ""}!</span>
+          <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{greetingName ? `, ${greetingName}` : ""}!</span>
         </Alert>
       ) : null}
 
-      <BirthdaysToday notices={birthdayNotices} />
+      <BirthdaysToday notices={birthdayNotices} failed={birthdays.failed} />
 
       <OsHero
         title={`Good ${greetingPeriod(getBusinessHour(dashboardTimeZone, now))}${firstName ? `, ${firstName}` : ""}`}
@@ -509,7 +502,7 @@ export default async function DashboardPage() {
                 canAssignByCompany={Object.fromEntries(overviewCompanies.map((c) => [c.id, canCreateEmployee(session.grants, c.id)]))}
               />
               <UpcomingSection holidays={upcomingHolidays} onLeaveToday={onLeaveToday} />
-              <BirthdaysSection excludeTodayIds={birthdayTodayIds} />
+              <BirthdaysSection />
             </div>
             <div className="min-w-0 space-y-4">
               <TeamDistribution byCountry={snapshots.filter((snap) => !snap.error).map((snap) => ({ countryCode: snap.countryCode, employees: snap.totalEmployees }))} />

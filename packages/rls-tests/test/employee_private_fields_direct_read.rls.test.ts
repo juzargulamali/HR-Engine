@@ -1,61 +1,186 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Round 3, "Protect employee details". The application (apps/web employees/[id]/page.tsx) now reads personal email, personal phone and date of birth in a separate
-// query made only for the employee and in-scope HR Admin. This file characterises what the DATABASE itself returns to a direct read (the supported local data-access test):
-// each of the three fields is tested separately, for each audience.
+// Employee private fields at the data source (migration 20270119000100_employee_private_fields_and_birthdays.sql).
 //
-// KNOWN OPEN DATA-LAYER GAP (docs/enginious-os/modules/birthdays-today.md, section "Open data-layer gap"): employees_select lets a System Administrator, Finance, CEO, CTO and the
-// line manager read the WHOLE row, so these three columns are readable by a direct API call even though the application no longer sends them. The `GAP:` tests assert today's
-// behaviour so that a later column-level change must update them deliberately; they are not a statement that the behaviour is desired. No policy, grant or schema is changed here.
+// POLICY (owner-confirmed). Personal e-mail, personal phone and full date of birth (and so birth year and age) are readable only by the linked employee and by an active HR Admin
+// whose grant covers the employee's company AND country. A title gives nothing: System Administrator, Finance, manager, CEO and CTO are all refused. A separately held HR Admin
+// grant, or a self match, still applies. Each field is proved on its own, for every audience, through BOTH doors: a direct read of the column and the one checked reader.
+//
+// HISTORY. This file used to assert the opposite for five roles (the "GAP:" tests of Round 3, which recorded that sys_admin, Finance, CEO, CTO and the line manager could read
+// all three fields directly). That result is preserved in the evidence package (historical-before.log, run at 1aa5b00b on the schema without the migration). The assertions below replace it.
+//
+// A denial is never a broken query: every denied case is paired with a positive control on the SAME row by the SAME user (the permitted metadata columns read fine, so the row is
+// visible and the login works) and the denial must be PostgreSQL's "permission denied" (42501) for the column, not any other error.
 
 const CO_A = "00000000-0000-0000-0000-0000000f0a01";
 const CO_B = "00000000-0000-0000-0000-0000000f0b01";
 const U = (n: number) => `00000000-0000-0000-0000-0000000f1${String(n).padStart(3, "0")}`;
 const E = (n: number) => `00000000-0000-0000-0000-0000000f2${String(n).padStart(3, "0")}`;
-const [U_SELF, U_HR_A, U_HR_B, U_SYSADMIN, U_FIN, U_CEO, U_CTO, U_MGR, U_PEER, U_CEO_OTHER] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(U) as [string, string, string, string, string, string, string, string, string, string];
-const [E_TARGET, E_MGR, E_PEER] = [1, 8, 9].map(E) as [string, string, string];
-const FIELDS = ["personal_email", "phone", "date_of_birth"] as const;
 
-describe("private employee fields: what a direct database read returns", () => {
+// the people
+const SELF = U(1), HR_A = U(2), HR_B = U(3), SYSADMIN = U(4), FIN = U(5), CEO = U(6), CTO = U(7), MGR = U(8), PEER = U(9), CEO_B = U(10);
+const HR_A_SA_ONLY = U(11); // HR Admin of company A scoped to country SA (the target is AE): right company, wrong country
+const HR_A_AE_ONLY = U(12); // HR Admin of company A scoped to country AE (the target is AE): right company, right country
+const SYSADMIN_UNLINKED = U(13); // System Administrator with no employee record
+const MULTI_HR_B_CEO_A = U(14); // HR Admin of B plus CEO of A: no HR scope over A
+const MULTI_SYS_HR_A = U(15); // System Administrator plus HR Admin of A: the HR grant applies
+const HR_A_REVOKED = U(16); // HR Admin of A, revoked
+const HR_A_INACTIVE = U(17); // HR Admin of A on a deactivated account
+const SELF_DELETED = U(18); // an employee whose own record is deleted
+const E_TARGET = E(1), E_MGR = E(8), E_PEER = E(9), E_GHOST = E(18);
+const FIELDS = ["personal_email", "phone", "date_of_birth"] as const;
+const VALUES: Record<(typeof FIELDS)[number], string> = { personal_email: "target.private@example.invalid", phone: "+000 000 0001", date_of_birth: "1990-05-17" };
+
+type Allowed = [string, string][];
+const ALLOWED: Allowed = [[SELF, "the employee themself"], [HR_A, "HR Admin of the company"], [HR_A_AE_ONLY, "HR Admin of the company scoped to the employee's country"], [MULTI_SYS_HR_A, "a System Administrator who also holds the HR Admin grant"]];
+const DENIED: Allowed = [
+  [SYSADMIN, "a System Administrator"], [FIN, "Finance"], [CEO, "the CEO"], [CTO, "the CTO"], [MGR, "the line manager"],
+  [HR_B, "HR Admin of another company"], [CEO_B, "the CEO of another company"], [PEER, "an unrelated employee"],
+  [HR_A_SA_ONLY, "HR Admin of the same company but another country"], [SYSADMIN_UNLINKED, "an unlinked System Administrator"],
+  [MULTI_HR_B_CEO_A, "a person with HR Admin of B and CEO of A"], [HR_A_REVOKED, "an HR Admin whose grant was revoked"], [HR_A_INACTIVE, "an HR Admin on a deactivated account"],
+];
+
+describe("private employee fields are enforced by the database", () => {
   const db = new RlsTestDatabase();
   beforeAll(async () => {
     await db.setup();
+    const users = [SELF, HR_A, HR_B, SYSADMIN, FIN, CEO, CTO, MGR, PEER, CEO_B, HR_A_SA_ONLY, HR_A_AE_ONLY, SYSADMIN_UNLINKED, MULTI_HR_B_CEO_A, MULTI_SYS_HR_A, HR_A_REVOKED, HR_A_INACTIVE, SELF_DELETED];
     await db.seed(`
-      insert into countries (code, name, default_currency) values ('ZZ', 'Zedland', 'ZZD') on conflict do nothing;
-      insert into companies (id, legal_name, country_code, default_currency) values ('${CO_A}', 'Priv A', 'ZZ', 'ZZD'), ('${CO_B}', 'Priv B', 'ZZ', 'ZZD');
-      insert into auth.users (id, email) values ${[U_SELF, U_HR_A, U_HR_B, U_SYSADMIN, U_FIN, U_CEO, U_CTO, U_MGR, U_PEER, U_CEO_OTHER].map((u, i) => `('${u}', 'priv${i}@example.invalid')`).join(",")};
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO_A}', 'Priv A', 'AE', 'AED'), ('${CO_B}', 'Priv B', 'AE', 'AED');
+      insert into auth.users (id, email) values ${users.map((u, i) => `('${u}', 'priv${i}@example.invalid')`).join(",")};
+      update profiles set is_active = false, account_status = 'deactivated' where id = '${HR_A_INACTIVE}';
       insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, manager_id, personal_email, phone, date_of_birth) values
-        ('${E_MGR}', '${U_MGR}', 'PR-08', '${CO_A}', 'ZZ', 'Manager', 'Fict', '2024-01-01', null, null, null, null),
-        ('${E_TARGET}', '${U_SELF}', 'PR-01', '${CO_A}', 'ZZ', 'Target', 'Fict', '2024-01-01', '${E_MGR}', 'target.private@example.invalid', '+000 000 0001', '1990-05-17'),
-        ('${E_PEER}', '${U_PEER}', 'PR-09', '${CO_A}', 'ZZ', 'Peer', 'Fict', '2024-01-01', null, null, null, null);
-      insert into user_roles (user_id, role, company_id) values
-        ('${U_HR_A}', 'hr_admin', '${CO_A}'), ('${U_HR_B}', 'hr_admin', '${CO_B}'), ('${U_SYSADMIN}', 'sys_admin', null),
-        ('${U_FIN}', 'finance', '${CO_A}'), ('${U_CEO}', 'ceo', '${CO_A}'), ('${U_CTO}', 'cto', '${CO_A}'), ('${U_CEO_OTHER}', 'ceo', '${CO_B}');
+        ('${E_MGR}', '${MGR}', 'PR-08', '${CO_A}', 'AE', 'Manager', 'Fict', '2024-01-01', null, null, null, null),
+        ('${E_TARGET}', '${SELF}', 'PR-01', '${CO_A}', 'AE', 'Target', 'Fict', '2024-01-01', '${E_MGR}', '${VALUES.personal_email}', '${VALUES.phone}', '${VALUES.date_of_birth}'),
+        ('${E_PEER}', '${PEER}', 'PR-09', '${CO_A}', 'AE', 'Peer', 'Fict', '2024-01-01', null, null, null, null);
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, personal_email, phone, date_of_birth, deleted_at) values
+        ('${E_GHOST}', '${SELF_DELETED}', 'PR-18', '${CO_A}', 'AE', 'Ghost', 'Fict', '2024-01-01', 'ghost@example.invalid', '+000 000 0018', '1980-01-01', now());
+      insert into user_roles (user_id, role, company_id, country_code, revoked_at) values
+        ('${HR_A}', 'hr_admin', '${CO_A}', null, null), ('${HR_B}', 'hr_admin', '${CO_B}', null, null), ('${SYSADMIN}', 'sys_admin', null, null, null),
+        ('${FIN}', 'finance', '${CO_A}', null, null), ('${CEO}', 'ceo', '${CO_A}', null, null), ('${CTO}', 'cto', '${CO_A}', null, null), ('${CEO_B}', 'ceo', '${CO_B}', null, null),
+        ('${HR_A_SA_ONLY}', 'hr_admin', '${CO_A}', 'SA', null), ('${HR_A_AE_ONLY}', 'hr_admin', '${CO_A}', 'AE', null), ('${SYSADMIN_UNLINKED}', 'sys_admin', null, null, null),
+        ('${MULTI_HR_B_CEO_A}', 'hr_admin', '${CO_B}', null, null), ('${MULTI_HR_B_CEO_A}', 'ceo', '${CO_A}', null, null),
+        ('${MULTI_SYS_HR_A}', 'sys_admin', null, null, null), ('${MULTI_SYS_HR_A}', 'hr_admin', '${CO_A}', null, null),
+        ('${HR_A_REVOKED}', 'hr_admin', '${CO_A}', null, now()), ('${HR_A_INACTIVE}', 'hr_admin', '${CO_A}', null, null);
     `);
-  }, 60_000);
+  }, 90_000);
   afterAll(async () => { await db.teardown(); });
 
-  const read = (user: string, field: (typeof FIELDS)[number]) =>
-    db.asUser(user, (query) => query(`select ${field} as v from employees where id = '${E_TARGET}'`)).then((r) => r.rows.map((x: { v: string | null }) => x.v));
+  // ----- door 1: a direct read of the column through the normal authenticated interface ----------------------------------------------------------------------------------------
+  const direct = async (user: string, field: string) => {
+    try {
+      const r = await db.asUser(user, (q) => q(`select ${field} as v from employees where id = '${E_TARGET}'`));
+      return { ok: true as const, rows: r.rows.map((x: { v: string | null }) => x.v) };
+    } catch (e) { return { ok: false as const, code: (e as { code?: string }).code, message: String((e as Error).message) }; }
+  };
+  // positive control: the SAME user can read permitted metadata of the SAME row (when row-level security shows it to them) so a denial is not a dead login or a broken query
+  const metadata = (user: string) => db.asUser(user, (q) => q(`select first_name, last_name, job_title from employees where id = '${E_TARGET}'`)).then((r) => r.rows);
 
   for (const field of FIELDS) {
-    describe(field, () => {
-      it("the employee and HR Admin of the company can read it", async () => {
-        for (const u of [U_SELF, U_HR_A]) expect((await read(u, field)).length).toBe(1);
-        for (const u of [U_SELF, U_HR_A]) expect((await read(u, field))[0]).not.toBeNull();
+    describe(`${field}: direct column read`, () => {
+      for (const [user, who] of [...ALLOWED, ...DENIED]) {
+        it(`refused for ${who} (the column privilege is not granted to any signed-in role, so not even the employee reads it directly)`, async () => {
+          const r = await direct(user, field);
+          expect(r.ok, "the query must be refused, not answered").toBe(false);
+          if (!r.ok) expect(r.code, `must be permission denied (42501), got: ${r.message}`).toBe("42501");
+        });
+      }
+      it("a wildcard read of employees is refused (nothing in the app uses one)", async () => {
+        const r = await db.asUser(SELF, (q) => q(`select * from employees where id = '${E_TARGET}'`)).then(() => "answered", (e: { code?: string }) => e.code);
+        expect(r).toBe("42501");
       });
-      it("an unrelated employee, another company's HR Admin and another company's CEO get no row at all", async () => {
-        for (const u of [U_PEER, U_HR_B, U_CEO_OTHER]) expect(await read(u, field)).toEqual([]);
-      });
-      it("GAP: System Administrator, Finance, CEO, CTO and the line manager can still read it directly (open data-layer gap, not changed here)", async () => {
-        for (const u of [U_SYSADMIN, U_FIN, U_CEO, U_CTO, U_MGR]) { const v = await read(u, field); expect(v.length).toBe(1); expect(v[0]).not.toBeNull(); }
+      it("anonymous visitors read nothing at all", async () => {
+        const r = await db.asUser(null, (q) => q(`select ${field} from employees limit 1`)).then(() => "answered", (e: { code?: string }) => e.code);
+        expect(r).toBe("42501");
       });
     });
   }
 
-  it("GAP (birthday notice): a plain employee cannot read a colleague's row, so the 'everyone in my company and country' birthday audience needs the separate database function proposed in docs", async () => {
-    const rows = await db.asUser(U_PEER, (query) => query(`select id from employees where id = '${E_TARGET}'`));
-    expect(rows.rowCount).toBe(0);
+  it("positive control: the permitted employee metadata is still readable by the audiences who could always see the row", async () => {
+    for (const u of [SELF, HR_A, SYSADMIN, FIN, CEO, CTO, MGR, MULTI_SYS_HR_A]) {
+      const rows = await metadata(u);
+      expect(rows.length, `row visible to ${u}`).toBe(1);
+      expect(rows[0].first_name).toBe("Target");
+    }
+    // row visibility itself is unchanged: an unrelated employee, another company's HR Admin and another company's CEO still see no row
+    // (a country-scoped HR Admin grant is not matched by the company-only row policy, so those two see no row; the checked reader below does apply company AND country)
+    for (const u of [PEER, HR_B, CEO_B, HR_A_SA_ONLY, HR_A_AE_ONLY]) expect((await metadata(u)).length).toBe(0);
+  });
+
+  // ----- door 2: the one checked reader --------------------------------------------------------------------------------------------------------------------------------------------
+  const checked = (user: string, target = E_TARGET) => db.asUser(user, (q) => q(`select personal_email, phone, date_of_birth::text as date_of_birth from employee_private_fields('${target}')`)).then((r) => r.rows as Record<string, string | null>[]);
+  for (const field of FIELDS) {
+    describe(`${field}: checked reader`, () => {
+      for (const [user, who] of ALLOWED) it(`returns the stored value to ${who}`, async () => {
+        const rows = await checked(user);
+        expect(rows.length).toBe(1);
+        expect(rows[0]![field]).toBe(VALUES[field]);
+      });
+      for (const [user, who] of DENIED) it(`returns no row to ${who}`, async () => {
+        expect(await checked(user)).toEqual([]);
+        // and the user is a working login, not a dead one: the function answers (an empty set), and the SELF control above shows the same call works
+      });
+    });
+  }
+  it("a person whose own record is deleted gets nothing; an HR Admin can still read a deleted record", async () => {
+    expect(await checked(SELF_DELETED, E_GHOST)).toEqual([]);
+    expect((await checked(HR_A, E_GHOST)).length).toBe(1);
+  });
+  it("an unknown employee id and an anonymous caller return nothing; nobody can execute the internal functions", async () => {
+    expect(await checked(HR_A, "00000000-0000-0000-0000-00000000dead")).toEqual([]);
+    for (const fn of ["_birthdays_today_for(null, now())", "_birthdays_upcoming_for(null, now())", "_birthday_viewer_ok(null)", "_birthday_falls_on(null, null)"]) {
+      const code = await db.asUser(HR_A, (q) => q(`select * from ${fn}`)).then(() => "answered", (e: { code?: string }) => e.code);
+      expect(code, fn).toBe("42501");
+    }
+    const anon = await db.asUser(null, (q) => q("select * from employee_private_fields('" + E_TARGET + "')")).then(() => "answered", (e: { code?: string }) => e.code);
+    expect(anon).toBe("42501");
+  });
+  it("the functions are SECURITY DEFINER with a pinned search path and are not executable by anon or PUBLIC", async () => {
+    const r = await db.seed(`select proname, prosecdef, proconfig::text as cfg, has_function_privilege('anon', oid, 'execute') as anon_x, has_function_privilege('authenticated', oid, 'execute') as auth_x
+      from pg_proc where pronamespace = 'public'::regnamespace and proname in ('employee_private_fields', 'birthdays_today', 'birthdays_upcoming', '_birthdays_today_for', '_birthdays_upcoming_for') order by 1`);
+    const by = Object.fromEntries(r.rows.map((x: { proname: string }) => [x.proname, x]));
+    for (const f of ["employee_private_fields", "birthdays_today", "birthdays_upcoming"]) { expect(by[f].prosecdef).toBe(true); expect(by[f].cfg).toContain("search_path=public, pg_temp"); expect(by[f].anon_x).toBe(false); expect(by[f].auth_x).toBe(true); }
+    for (const f of ["_birthdays_today_for", "_birthdays_upcoming_for"]) { expect(by[f].prosecdef).toBe(true); expect(by[f].cfg).toContain("search_path=public, pg_temp"); expect(by[f].anon_x).toBe(false); expect(by[f].auth_x).toBe(false); }
+  });
+
+  // ----- edit rights are unchanged; a denied edit leaves the record unchanged --------------------------------------------------------------------------------------------------
+  const stored = () => db.seed(`select personal_email, phone, date_of_birth::text as date_of_birth, job_title from employees where id = '${E_TARGET}'`).then((r) => r.rows[0] as Record<string, string | null>);
+  it("the employee can change their own e-mail and phone (writing a column needs no read privilege); a denied edit leaves every field unchanged", async () => {
+    const before = await stored();
+    await db.asUserCommit(SELF, (q) => q(`update employees set personal_email = 'changed@example.invalid', phone = '+000 000 9999' where id = '${E_TARGET}'`));
+    const mid = await stored();
+    expect(mid.personal_email).toBe("changed@example.invalid"); expect(mid.phone).toBe("+000 000 9999"); expect(mid.date_of_birth).toBe(before.date_of_birth);
+    // edit attempts by everybody who must not change these fields leave every field unchanged
+    const outcomes: Record<string, string> = {};
+    for (const [u, who] of DENIED) {
+      const r = await db.asUser(u, (q) => q(`update employees set phone = '+000 000 7777', date_of_birth = '2001-01-01' where id = '${E_TARGET}'`)).then((x) => `rows:${x.rowCount}`, (e: { code?: string }) => `refused:${e.code}`);
+      outcomes[who] = r;
+    }
+    console.log("EDIT OUTCOMES (denied audiences)", JSON.stringify(outcomes));
+    expect(await stored()).toEqual(mid);
+    await db.asUserCommit(SELF, (q) => q(`update employees set personal_email = '${VALUES.personal_email}', phone = '${VALUES.phone}' where id = '${E_TARGET}'`));
+  });
+  it("HR Admin of the company can edit the birth date and every field; the new value is then readable through the checked reader", async () => {
+    await db.asUserCommit(HR_A, (q) => q(`update employees set date_of_birth = '1991-02-03' where id = '${E_TARGET}'`));
+    expect((await checked(HR_A))[0]!.date_of_birth).toBe("1991-02-03");
+    await db.asUserCommit(HR_A, (q) => q(`update employees set date_of_birth = '${VALUES.date_of_birth}' where id = '${E_TARGET}'`));
+    expect((await checked(HR_A))[0]!.date_of_birth).toBe(VALUES.date_of_birth);
+  });
+
+  // ----- audit: who can read an employee audit row (and so its JSON payload). Inventoried as a possible second path; not changed ------------------------------------------------------
+  it("the audit rows of an employee change (their JSON payload holds the row) are readable only by company-wide HR Admin grants (an audience already in scope for every country of the company); no title and no country-scoped grant reads them", async () => {
+    await db.asUserCommit(HR_A, (q) => q(`update employees set job_title = 'Analyst' where id = '${E_TARGET}'`));
+    const readers: string[] = [];
+    for (const [u, who] of [...ALLOWED, ...DENIED]) {
+      const r = await db.asUser(u, (q) => q(`select id from audit_log where table_name = 'employees' and record_id = '${E_TARGET}'`)).then((x) => x.rowCount ?? 0, () => -1);
+      if (r > 0) readers.push(who);
+    }
+    // HR Admin of the company (company-wide) and the System Administrator who also holds that grant: both are authorised for the private fields too.
+    // The deactivated HR account is listed because has_role() does not look at the account status (sign-in is blocked by the ban; see the "Open sessions last until token expiry" limit in
+    // docs/enginious-os/03-roles-access-and-approvals.md). The new checked reader DOES refuse that account (tested above), so the private fields never reach it through the new door.
+    expect(readers.sort()).toEqual(["HR Admin of the company", "a System Administrator who also holds the HR Admin grant", "an HR Admin on a deactivated account"].sort());
+    // a country-scoped HR Admin grant does not match the audit policy, so they read none of it; sys_admin, Finance, CEO, CTO and the manager read none of it
+    for (const u of [HR_A_SA_ONLY, HR_A_AE_ONLY, SYSADMIN, FIN, CEO, CTO, MGR, PEER]) expect((await db.asUser(u, (q) => q(`select id from audit_log where table_name = 'employees' and record_id = '${E_TARGET}'`))).rowCount).toBe(0);
   });
 });

@@ -205,3 +205,7 @@ bash os-shell-checks/seed/birthdays.sh   # local fictional birthdays relative to
 MODE=boundaries LABEL=r3 TREE=<sha> RESULTS_DIR=<dir> node os-shell-checks/module-checks.mjs   # acceptance and observation totals are reported apart; exits non-zero on a failed or blocked acceptance check
 node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-selftest-live.mjs   # the verdict function and live failure cases (nav status, redirect, load failure)
 
+
+# Round 4 (privacy and birthdays; local stack, fictional data)
+# bash os-shell-checks/seed/birthdays.sh            # after populated-modules.sh and boundary-fixtures.sh: adds Saudi, second-company, leap-year, terminated and executive personas (sa.worker, cto.sa, other.co, lonely, ceo.global, ceo.revoked) and VERIFIES the rows it made (exit 1 on any missing one)
+# node os-shell-checks/privacy-api-checks.mjs       # through the gateway with real tokens, no app: direct/wildcard reads of personal_email, phone, date_of_birth refused (42501) for every non-owner persona, checked reader, birthday response keys; prints booleans only, exit 1 on any failure

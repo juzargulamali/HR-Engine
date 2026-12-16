@@ -35,8 +35,9 @@ export function judge(g, spec) {
     if (!g.hasShell) fails.push("the signed-in app shell is missing");
     if (spec.user && !g.rendered.includes(`${spec.user}@e2e.local`)) fails.push(`the page does not show the signed-in identity ${spec.user}@e2e.local`);
   }
-  // spec.scope "notice": the claim is about the Birthdays today notice itself, so see / count / absent read only its text (an empty string when the notice is absent).
-  if (spec.scope === "notice") g = { ...g, rendered: g.notice ?? "", html: g.notice ?? "", main: g.notice ?? "" };
+  // spec.scope "notice" | "upcoming": the claim is about the Birthdays today notice itself, so see / count / absent read only its text (an empty string when the notice is absent).
+  if (spec.scope === "notice" || spec.scope === "upcoming") { const t = spec.scope === "notice" ? g.notice : g.upcoming; g = { ...g, rendered: t ?? "", html: t ?? "", main: t ?? "" }; }
+  if (spec.noLinkIn && (g.noticeLinks ?? -1) !== 0) fails.push(`the notice contains ${g.noticeLinks} link(s) or control(s); it must contain none`);
   const bad = present(g.rendered, [UNEXPECTED]); if (bad.length && !spec.allowUnexpected) fails.push(`unexpected error state on the page: "${bad[0]}"`);
   // the claim itself
   const outcome = spec.outcome ?? "allowed";

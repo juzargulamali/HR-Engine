@@ -126,10 +126,13 @@ export function EditEmployeeForm({
                 ))}
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="dateOfBirth">Date of birth</Label>
-              <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields?.date_of_birth ?? ""} />
-            </div>
+            {showPrivate && privateFields ? (
+              <div className="space-y-1.5">
+                <input type="hidden" name="dobIncluded" value="1" />
+                <Label htmlFor="dateOfBirth">Date of birth</Label>
+                <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields.date_of_birth ?? ""} />
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="recognisedPriorServiceYears">
                 Recognised prior service (years)

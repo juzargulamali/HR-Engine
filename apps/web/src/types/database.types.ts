@@ -1847,6 +1847,9 @@ export interface Database {
       inv_project_note_status: { Row: InvProjectNoteStatusRow; Relationships: [] };
     };
     Functions: {
+      employee_private_fields: { Args: { p_employee_id: string }; Returns: { personal_email: string | null; phone: string | null; date_of_birth: string | null }[] };
+      birthdays_today: { Args: Record<string, never>; Returns: { kind: string; display_name: string; given_name: string | null; country_code: string }[] };
+      birthdays_upcoming: { Args: Record<string, never>; Returns: { employee_id: string; display_name: string; country_code: string; days_until: number }[] };
       crm_has_access: { Args: { p_company_id: string }; Returns: boolean };
       crm_has_capability: { Args: { p_company_id: string; p_capability: string }; Returns: boolean };
       crm_grant_access: { Args: { p_user_id: string; p_company_id: string; p_capabilities?: string[]; p_note?: string | null }; Returns: string };
