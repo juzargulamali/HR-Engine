@@ -145,7 +145,7 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
                 {notice ? (
                   <div className="mx-4 mt-3 flex items-start gap-2 rounded-md border border-border bg-secondary/50 px-3 py-2 text-sm" role="status" data-testid="chat-notice">
                     <span className="flex-1">{notice}</span>
-                    <button type="button" onClick={() => setNotice(null)} className="text-muted-foreground underline underline-offset-2">Dismiss</button>
+                    <button type="button" onClick={() => setNotice(null)} className="min-h-10 px-2 text-muted-foreground underline underline-offset-2">Dismiss</button>
                   </div>
                 ) : null}
                 <p className="px-4 pt-3 text-xs text-muted-foreground">Groups you belong to. A Sales group follows your Sales access for that company; a project group is for the people on that project.</p>

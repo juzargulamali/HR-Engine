@@ -198,7 +198,7 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
 
       <div className="os-card p-3 sm:p-4">
       <ListToolbar
-        search={{ value: q, placeholder: "Search by name, reference or Project Manager", label: "Search projects" }}
+        search={{ value: q, placeholder: "Search projects", label: "Search projects by name, reference or Project Manager" }}
         clearHref={href({}, ["q", "company", "kind", "status", "edition"])}
         filters={[
           { name: "show", label: "Show", value: finished ? "finished" : "", options: [{ value: "", label: `Ongoing (${liveCount})` }, { value: "finished", label: `Completed and archived (${finishedCount})` }] },

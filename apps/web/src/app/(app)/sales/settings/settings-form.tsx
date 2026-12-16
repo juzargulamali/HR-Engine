@@ -154,7 +154,7 @@ export function SettingsForm({
         {saved && sent.from === section ? <Alert variant="success" role="status" data-testid="settings-saved">{savedMessage(companyName, sent.sections, sent.first)}</Alert> : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {/* The label names the company, so it can be longer than a phone is wide: it wraps instead of pushing the page sideways. */}
-          <Button type="submit" data-section={section} disabled={pending} className="h-auto min-h-9 max-w-full whitespace-normal text-left">{pending && sent?.from === section ? "Saving…" : exists ? `Save ${lower(section)} for ${companyName}` : `Set up Sales for ${companyName}`}</Button>
+          <Button type="submit" data-section={section} disabled={pending} className="h-auto min-h-10 max-w-full whitespace-normal text-left">{pending && sent?.from === section ? "Saving…" : exists ? `Save ${lower(section)} for ${companyName}` : `Set up Sales for ${companyName}`}</Button>
           {dirty.includes(section) ? <span className="flex items-center gap-1.5 text-sm text-[hsl(var(--os-amber))]"><span className="os-dot" data-tone="amber" aria-hidden />Changes not saved yet</span> : null}
           {others.length > 0 ? <span className="text-sm text-muted-foreground">Also saves your changes under {listOf(others.map((s) => SECTION_NAME[s]))}.</span> : null}
           {!exists ? <span className="text-sm text-muted-foreground">The first save writes every section of this page together.</span> : null}
@@ -181,7 +181,7 @@ export function SettingsForm({
             <p id={id("days-label")} className="text-sm font-medium">Working days</p>
             <div role="group" aria-labelledby={id("days-label")} className="flex flex-wrap gap-x-4 gap-y-2">
               {WEEKDAYS.map((d) => (
-                <label key={d.value} className="flex min-h-9 items-center gap-1.5 text-sm">
+                <label key={d.value} className="flex min-h-10 items-center gap-1.5 text-sm">
                   <input type="checkbox" name="workdays" value={d.value} defaultChecked={initial.workdays.includes(d.value)} /> {d.label}
                 </label>
               ))}

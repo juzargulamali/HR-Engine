@@ -54,3 +54,13 @@ describe("the open tab and the address agree", () => {
     expect(address()).toBe("/sales/opportunities/o1?from=follow-ups");
   });
 });
+
+describe("the tab strip never hides a tab", () => {
+  it("wraps instead of scrolling sideways, and every tab keeps a 40px hit area", () => {
+    render(<DetailTabs tabs={tabs} initial="overview" />);
+    const list = screen.getByRole("tablist");
+    expect(list.className).toContain("flex-wrap");
+    expect(list.className).not.toContain("overflow-x-auto");
+    for (const t of screen.getAllByRole("tab")) expect(t.className).toContain("min-h-10");
+  });
+});
