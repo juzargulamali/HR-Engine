@@ -90,17 +90,17 @@ export async function MovementSidePanel({ openId, closeHref, locations }: { open
         {canCorrect ? <CorrectEntry companyId={m.company_id} movementId={m.id} code={m.code} lines={correctLines} /> : null}
       </div>
       <dl className="divide-y divide-border rounded-md border border-border text-sm">
-        {rows.map(([label, value]) => <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}
+        {rows.map(([label, value]) => <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>)}
       </dl>
       <section className="space-y-2">
-        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Lines</h3>
+        <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Lines</h3>
         <Table className={cn("min-w-[28rem]", listTable)}>
           <caption className="sr-only">What this entry moved</caption>
           <TableHeader><TableRow><TableHead scope="col">What</TableHead><TableHead scope="col" className="text-right">Quantity</TableHead><TableHead scope="col">From</TableHead><TableHead scope="col">To</TableHead><TableHead scope="col">Condition</TableHead></TableRow></TableHeader>
           <TableBody>
             {m.lines.map((l) => (
               <TableRow key={l.id} className="align-top">
-                <TableCell className="break-words font-medium">{d.items.get(l.item_id) ?? "Item"}{l.unit_id && d.unitCodes.get(l.unit_id) ? <span className="block font-mono text-[13px] font-normal text-muted-foreground">{d.unitCodes.get(l.unit_id)}</span> : null}{l.exception_note ? <span className="block text-[13px] font-normal text-muted-foreground">{l.exception_note}</span> : null}</TableCell>
+                <TableCell className="break-words font-medium">{d.items.get(l.item_id) ?? "Item"}{l.unit_id && d.unitCodes.get(l.unit_id) ? <span className="block font-mono text-os-ui font-normal text-muted-foreground">{d.unitCodes.get(l.unit_id)}</span> : null}{l.exception_note ? <span className="block text-os-ui font-normal text-muted-foreground">{l.exception_note}</span> : null}</TableCell>
                 <TableCell data-label="Quantity" className="whitespace-nowrap text-right tabular-nums">{formatQty(l.qty)}</TableCell>
                 <TableCell data-label="From" className="break-words">{lineFrom(l, resolver)}</TableCell>
                 <TableCell data-label="To" className="break-words">{lineTo(l, resolver)}</TableCell>

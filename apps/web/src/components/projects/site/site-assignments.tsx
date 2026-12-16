@@ -33,7 +33,7 @@ export function SiteAssignmentList({ rows, highlightId, changes }: { rows: SiteA
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="break-words font-medium">{a.title}{a.run_label ? <span className="font-normal text-muted-foreground"> · {a.run_label}</span> : null}</p>
-                <p className="break-words text-[13px] text-muted-foreground">{a.kind ? ACTIVITY_KIND_LABELS[a.kind] : "Activity"} · {a.project_name}</p>
+                <p className="break-words text-os-ui text-muted-foreground">{a.kind ? ACTIVITY_KIND_LABELS[a.kind] : "Activity"} · {a.project_name}</p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <OsBadge tone="blue">{CREW_ROLE_LABELS[a.role]}</OsBadge>
@@ -48,25 +48,25 @@ export function SiteAssignmentList({ rows, highlightId, changes }: { rows: SiteA
             {a.phase ? (
               <div className="space-y-0.5 text-sm" data-testid="sa-status">
                 <p className={`break-words font-medium ${TONE_TEXT[state.tone]}`} data-testid="sa-phase">{state.label}</p>
-                {reporting.text ? <p className={`break-words text-[13px] ${reporting.complete ? "text-muted-foreground" : "font-medium text-[hsl(var(--os-amber))]"}`} data-testid="sa-reporting">{reporting.complete ? "" : "⚠ "}{reporting.text}</p> : null}
-                {needsProvisionalNote(a) ? <p className="break-words text-[13px] font-medium" role="status" data-testid="sa-provisional">{provisionalPassedText(a.contact?.name)}</p> : null}
+                {reporting.text ? <p className={`break-words text-os-ui ${reporting.complete ? "text-muted-foreground" : "font-medium text-[hsl(var(--os-amber))]"}`} data-testid="sa-reporting">{reporting.complete ? "" : "⚠ "}{reporting.text}</p> : null}
+                {needsProvisionalNote(a) ? <p className="break-words text-os-ui font-medium" role="status" data-testid="sa-provisional">{provisionalPassedText(a.contact?.name)}</p> : null}
               </div>
             ) : null}
             <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-              <div><dt className="text-[13px] text-muted-foreground">Your call time</dt><dd className="break-words font-medium" data-testid="sa-call">{callWord(a)}</dd></div>
-              <div><dt className="text-[13px] text-muted-foreground">Venue</dt><dd className="break-words" data-testid="sa-venue">{venueWord(a)}</dd></div>
-              <div><dt className="text-[13px] text-muted-foreground">When</dt><dd className="break-words font-medium" data-testid="sa-when">{assignmentWhen(a)}</dd></div>
-              {contact ? <div><dt className="text-[13px] text-muted-foreground">Who to ask</dt><dd className="break-words" data-testid="sa-contact">{contact}</dd></div> : null}
+              <div><dt className="text-os-ui text-muted-foreground">Your call time</dt><dd className="break-words font-medium" data-testid="sa-call">{callWord(a)}</dd></div>
+              <div><dt className="text-os-ui text-muted-foreground">Venue</dt><dd className="break-words" data-testid="sa-venue">{venueWord(a)}</dd></div>
+              <div><dt className="text-os-ui text-muted-foreground">When</dt><dd className="break-words font-medium" data-testid="sa-when">{assignmentWhen(a)}</dd></div>
+              {contact ? <div><dt className="text-os-ui text-muted-foreground">Who to ask</dt><dd className="break-words" data-testid="sa-contact">{contact}</dd></div> : null}
             </dl>
             {a.instructions || a.crew_instructions ? (
               <div className="space-y-1 text-sm" data-testid="sa-instructions">
-                <p className="text-[13px] text-muted-foreground">Instructions</p>
+                <p className="text-os-ui text-muted-foreground">Instructions</p>
                 {a.instructions ? <p className="whitespace-pre-wrap break-words">{a.instructions}</p> : null}
                 {a.crew_instructions ? <p className="whitespace-pre-wrap break-words">{a.crew_instructions}</p> : null}
               </div>
             ) : null}
             <div className="space-y-1" data-testid="sa-ready">
-              <p className="text-[13px] text-muted-foreground">Ready for this run</p>
+              <p className="text-os-ui text-muted-foreground">Ready for this run</p>
               {(() => {
                 const r = readinessOf(a);
                 const project = projectReadyText(a.ready_effective);
@@ -77,17 +77,17 @@ export function SiteAssignmentList({ rows, highlightId, changes }: { rows: SiteA
                         <span key={k} title={effectiveReadyText(r[k])}><OsBadge tone={effectiveTone(r[k].state)}>{k === "app" ? "App" : k === "hardware" ? "Hardware" : "Content"}: {EFFECTIVE_LABELS[r[k].state].toLowerCase()}</OsBadge></span>
                       ))}
                     </p>
-                    <ul className="text-[13px] text-muted-foreground" data-testid="sa-ready-detail">
+                    <ul className="text-os-ui text-muted-foreground" data-testid="sa-ready-detail">
                       {(["hardware", "content", "app"] as const).filter((k) => r[k].detail || r[k].source === "plan" || r[k].source === "run").map((k) => <li key={k}>{k === "app" ? "App" : k === "hardware" ? "Hardware" : "Content"}: {effectiveReadyText(r[k])}</li>)}
                     </ul>
-                    {hardwareStateWord(a.hardware_state) ? <p className="text-[13px] text-muted-foreground">Equipment, from the warehouse: {hardwareStateWord(a.hardware_state)}</p> : null}
+                    {hardwareStateWord(a.hardware_state) ? <p className="text-os-ui text-muted-foreground">Equipment, from the warehouse: {hardwareStateWord(a.hardware_state)}</p> : null}
                     {r.note ? <p className="break-words text-sm">{r.note}</p> : null}
-                    {project ? <p className="break-words text-[13px] text-muted-foreground" data-testid="sa-project-ready">{project}</p> : null}
+                    {project ? <p className="break-words text-os-ui text-muted-foreground" data-testid="sa-project-ready">{project}</p> : null}
                   </>
                 );
               })()}
             </div>
-            {a.site_only ? <p className="text-[13px] text-muted-foreground" data-testid="sa-site-only">You are assigned to this activity only. The project&apos;s chat, tasks, files and reviews are not part of it.</p> : null}
+            {a.site_only ? <p className="text-os-ui text-muted-foreground" data-testid="sa-site-only">You are assigned to this activity only. The project&apos;s chat, tasks, files and reviews are not part of it.</p> : null}
           </li>
         );
       })}

@@ -25,14 +25,14 @@ export function ProjectHeader({ back, reference, title, company, meta, teamNames
   return (
     <header className="os-band" data-testid="project-header" data-details={open ? "true" : "false"}>
       <div className="os-band-inner" id={detailsId}>
-        <div className="os-band-crumb flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[13px] text-muted-foreground">
+        <div className="os-band-crumb flex flex-wrap items-center gap-x-4 gap-y-0.5 text-os-ui text-muted-foreground">
           <span className="os-band-back flex flex-wrap items-center gap-x-4">{back}</span>
           <p className="os-band-ref min-w-0 break-words"><span className="font-mono">{reference}</span> · {company}</p>
         </div>
         <div className="os-band-main mt-1 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
           <div className="os-band-titlewrap min-w-0 lg:max-w-[62%]">
             <h1 className="os-band-title break-words font-heading text-xl font-semibold leading-tight tracking-tight" title={title}>{title}</h1>
-            <div className="os-band-meta mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+            <div className="os-band-meta mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-os-ui text-muted-foreground">
               {open ? <span className="os-band-fulltitle basis-full text-sm text-foreground sm:hidden" aria-hidden>{title}</span> : null}
               {meta}
             </div>
@@ -54,7 +54,7 @@ export function ProjectHeader({ back, reference, title, company, meta, teamNames
           </div>
         </div>
         <button type="button" className="os-band-toggle sm:hidden" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((v) => !v)} data-testid="project-details-toggle">
-          <span className="text-[13px] font-medium">Details<span className="sr-only">{open ? ": hide project details" : ": show project details"}</span></span>
+          <span className="text-os-ui font-medium">Details<span className="sr-only">{open ? ": hide project details" : ": show project details"}</span></span>
           <ChevronDown className="h-5 w-5" aria-hidden />
         </button>
       </div>

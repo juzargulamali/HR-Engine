@@ -192,7 +192,7 @@ export default async function EnquiriesPage({ searchParams }: { searchParams: Pr
         <div className="flex flex-wrap items-center gap-2">
           <ul className="flex flex-wrap items-center gap-2" aria-label="Filters in use">
             {chips.map((c) => (
-              <li key={c.id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-[13px] font-medium">
+              <li key={c.id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-os-ui font-medium">
                 <span className="max-w-[16rem] truncate" title={c.label}>{c.label}</span>
                 <Link href={here(cleared(c.clear))} scroll={false} aria-label={`Remove filter: ${c.label}`} className="rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3 w-3" aria-hidden /></Link>
               </li>

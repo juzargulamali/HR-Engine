@@ -50,13 +50,13 @@ export function CloseoutWorkspace({ projectId, items, team, missing, defaultIncl
               <li key={r.id} className="rounded-md border p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">Version {r.versionNo}</span>
-                  <span className="text-[13px] text-muted-foreground">approved {r.approvedAt ? formatDateTime(r.approvedAt) : ""}{r.approvedBy ? ` by ${r.approvedBy}` : ""}; evidence taken {formatDateTime(r.snapshotAt)}</span>
+                  <span className="text-os-ui text-muted-foreground">approved {r.approvedAt ? formatDateTime(r.approvedAt) : ""}{r.approvedBy ? ` by ${r.approvedBy}` : ""}; evidence taken {formatDateTime(r.snapshotAt)}</span>
                   <a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "ml-auto")} href={`/projects/${projectId}/closeout/${r.id}/pdf`} target="_blank" rel="noreferrer">
                     <Download className="mr-1 h-4 w-4" aria-hidden /> Download PDF
                   </a>
                 </div>
                 <details className="mt-2">
-                  <summary className="cursor-pointer text-[13px] text-accent">Read version {r.versionNo}</summary>
+                  <summary className="cursor-pointer text-os-ui text-accent">Read version {r.versionNo}</summary>
                   <div className="mt-3"><ReportBody projectId={projectId} report={r} /></div>
                 </details>
               </li>
@@ -83,14 +83,14 @@ function Review({ projectId, items, team, missing, initial, hasDraft, provider, 
         {missing.length > 0 ? <Alert variant="destructive" role="alert" data-testid="closeout-missing"><strong>Some records could not be read.</strong> The report will say so where it matters: {missing.join("; ")}.</Alert> : null}
         <section>
           <h3 className="text-sm font-semibold">Source categories</h3>
-          <ul className="mt-2 grid gap-1 text-[13px] sm:grid-cols-2" data-testid="closeout-categories">
+          <ul className="mt-2 grid gap-1 text-os-ui sm:grid-cols-2" data-testid="closeout-categories">
             {summary.categories.map((c) => <li key={c.category}>{c.label} <span className="text-muted-foreground">({c.lines} line{c.lines === 1 ? "" : "s"})</span></li>)}
           </ul>
           <Muted className="mt-2">Never included: prices, costs, margins, budgets, payroll, project chat, task comments, files and attachments, contact details.</Muted>
         </section>
         <section>
           <h3 className="text-sm font-semibold">Team members named<InfoHint label="team members named" className="ml-1">Names and project roles only, with what the records show each person owned. No contact or employee details, and no judgement of effort or performance.</InfoHint></h3>
-          <p className="mt-1 text-[13px]" data-testid="closeout-team">{summary.teamNames.length > 0 ? summary.teamNames.join(", ") : "Nobody"}</p>
+          <p className="mt-1 text-os-ui" data-testid="closeout-team">{summary.teamNames.length > 0 ? summary.teamNames.join(", ") : "Nobody"}</p>
         </section>
         <section>
           <h3 className="text-sm font-semibold">Optional text ({summary.optional.filter((o) => o.selected).length} of {summary.optional.length} included)<InfoHint label="optional text" className="ml-1">Text that people wrote: scope wording, exclusions, reasons for decisions, written effects on dates, the client&apos;s words, our response and notes. The recorded facts (who, when, status, dates and counts) are included without it.</InfoHint></h3>
@@ -99,7 +99,7 @@ function Review({ projectId, items, team, missing, initial, hasDraft, provider, 
             <ul className="mt-2 space-y-2" data-testid="closeout-optional">
               {summary.optional.map((o) => (
                 <li key={o.key} className="rounded-md border p-2">
-                  <label className="flex items-start gap-2 text-[13px]">
+                  <label className="flex items-start gap-2 text-os-ui">
                     <input type="checkbox" className="mt-1" checked={o.selected} onChange={() => toggle(o.key)} data-testid={`closeout-opt-${o.key}`} />
                     <span><span className="font-medium">{o.label}</span><span className="mt-0.5 block whitespace-pre-wrap text-muted-foreground">{o.text}</span></span>
                   </label>
@@ -116,11 +116,11 @@ function Review({ projectId, items, team, missing, initial, hasDraft, provider, 
         ) : null}
         {summary.dropped.length > 0 ? <Alert role="status">This project has more records than one report can take. {summary.dropped.length} line{summary.dropped.length === 1 ? " is" : "s are"} left out to keep the size bounded (optional text and the longest lists first). The status, sign-off and equipment lines are always kept.</Alert> : null}
         <details>
-          <summary className="cursor-pointer text-[13px] font-medium text-accent" data-testid="closeout-exact-toggle">Show the exact evidence that would be sent ({summary.lines} lines, {summary.chars.toLocaleString("en-GB")} characters)</summary>
-          <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md border p-2 text-[12px]" data-testid="closeout-lines">{summary.text}</pre>
+          <summary className="cursor-pointer text-os-ui font-medium text-accent" data-testid="closeout-exact-toggle">Show the exact evidence that would be sent ({summary.lines} lines, {summary.chars.toLocaleString("en-GB")} characters)</summary>
+          <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md border p-2 text-os-fine" data-testid="closeout-lines">{summary.text}</pre>
         </details>
         {hasDraft ? <Alert role="status">⚠ Writing the draft again replaces the current draft, including your edits. Approved versions are not affected.</Alert> : null}
-        <div className="rounded-md border border-[hsl(var(--os-amber)/0.5)] bg-[hsl(var(--os-amber)/0.08)] p-3 text-[13px]" data-testid="closeout-anthropic-note">
+        <div className="rounded-md border border-[hsl(var(--os-amber)/0.5)] bg-[hsl(var(--os-amber)/0.08)] p-3 text-os-ui" data-testid="closeout-anthropic-note">
           <strong>Generating sends the reviewed content above to Anthropic</strong>, the AI provider Enginious OS uses, to write the narrative. Nothing else is sent. The result is an internal draft
           for you to edit: nothing is sent to the client, the project is not completed, and no work or stock changes.
         </div>
@@ -146,7 +146,7 @@ function KeyFacts({ report }: { report: ReportView }) {
     <div data-testid="closeout-facts">
       <h3 className="text-sm font-semibold">Recorded facts<InfoHint label="recorded facts" className="ml-1">Completion, client sign-off and equipment return are stated here from the records only. They are not written by the AI model and cannot be edited. Where the narrative below differs, these stand.</InfoHint></h3>
       <Muted>From the project&apos;s records as they were on {formatDateTime(report.snapshotAt)}.</Muted>
-      <dl className="mt-2 grid gap-x-6 gap-y-1 text-[13px] sm:grid-cols-2">
+      <dl className="mt-2 grid gap-x-6 gap-y-1 text-os-ui sm:grid-cols-2">
         {report.facts.map((f) => (
           <div key={f.label} className="flex gap-2">
             <dt className="w-40 shrink-0 text-muted-foreground">{f.label}</dt>
@@ -165,7 +165,7 @@ function Sources({ projectId, report, cited }: { projectId: string; report: Repo
   return (
     <section data-testid="closeout-sources">
       <h3 className="text-sm font-semibold">Sources</h3>
-      <ul className="mt-2 space-y-1 text-[12px]">
+      <ul className="mt-2 space-y-1 text-os-fine">
         {rows.map((r) => (
           <li key={r.ref} id={`src-${report.id}-${r.ref}`}>
             <span className="font-mono text-muted-foreground">[{r.ref}]</span>{" "}
@@ -187,7 +187,7 @@ function ReportBody({ projectId, report }: { projectId: string; report: ReportVi
         <section key={s.id}>
           <h3 className="text-sm font-semibold">{s.title}</h3>
           {s.paragraphs.length === 0 ? <Muted>Nothing written.</Muted> : s.paragraphs.map((p, i) => (
-            <p key={i} className="mt-1 whitespace-pre-wrap text-[13px]">{p.text} {p.refs.map((r) => <a key={r} href={`#src-${report.id}-${r}`} className="font-mono text-[11px] text-accent">[{r}]</a>)}</p>
+            <p key={i} className="mt-1 whitespace-pre-wrap text-os-ui">{p.text} {p.refs.map((r) => <a key={r} href={`#src-${report.id}-${r}`} className="font-mono text-os-fine text-accent">[{r}]</a>)}</p>
           ))}
         </section>
       ))}
@@ -225,15 +225,15 @@ function DraftEditor({ projectId, draft, onNotice, onReview }: { projectId: stri
                   <label className="sr-only" htmlFor={`co-${s.id}-${i}`}>{s.title}, paragraph {i + 1}</label>
                   <Textarea id={`co-${s.id}-${i}`} rows={Math.min(8, Math.max(2, Math.ceil(p.text.length / 110)))} maxLength={MAX_PARAGRAPH_CHARS} value={p.text}
                     onChange={(e) => change(s.id, (ps) => ps.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)))} />
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-os-fine">
                     <label htmlFor={`co-${s.id}-${i}-refs`} className="text-muted-foreground">Sources</label>
-                    <Input id={`co-${s.id}-${i}-refs`} className="h-7 w-48 text-[12px]" value={p.refs.join(", ")} placeholder="for example S4, S12"
+                    <Input id={`co-${s.id}-${i}-refs`} className="h-7 w-48 text-os-fine" value={p.refs.join(", ")} placeholder="for example S4, S12"
                       onChange={(e) => change(s.id, (ps) => ps.map((x, k) => (k === i ? { ...x, refs: e.target.value.split(/[\s,]+/).map((r) => r.trim().toUpperCase()).filter(Boolean) } : x)))} />
                     {p.refs.filter((r) => !known.has(r)).length > 0 ? <span className="text-destructive">Not a source of this report: {p.refs.filter((r) => !known.has(r)).join(", ")}</span> : null}
                     <Button type="button" variant="ghost" size="sm" className="ml-auto h-7" onClick={() => change(s.id, (ps) => ps.filter((_, k) => k !== i))}>Remove paragraph</Button>
                   </div>
                   {p.flags.length > 0 ? (
-                    <ul className="mt-1 space-y-0.5 text-[12px]" data-testid="closeout-flags">
+                    <ul className="mt-1 space-y-0.5 text-os-fine" data-testid="closeout-flags">
                       {p.flags.map((f) => <li key={f} className={BLOCKING_FLAGS.includes(f) ? "text-destructive" : "text-[hsl(var(--os-amber))]"}>{FLAG_WORDS[f]}</li>)}
                     </ul>
                   ) : null}
@@ -245,8 +245,8 @@ function DraftEditor({ projectId, draft, onNotice, onReview }: { projectId: stri
         ))}
         <Sources projectId={projectId} report={draft} cited={cited} />
         <details>
-          <summary className="cursor-pointer text-[13px] text-accent">All {draft.refs.length} source lines of this draft</summary>
-          <ol className="mt-2 space-y-1 text-[12px]">{draft.refs.map((r) => <li key={r.ref}><span className="font-mono text-muted-foreground">[{r.ref}]</span> {r.text}</li>)}</ol>
+          <summary className="cursor-pointer text-os-ui text-accent">All {draft.refs.length} source lines of this draft</summary>
+          <ol className="mt-2 space-y-1 text-os-fine">{draft.refs.map((r) => <li key={r.ref}><span className="font-mono text-muted-foreground">[{r.ref}]</span> {r.text}</li>)}</ol>
         </details>
         <div className="flex flex-wrap items-start gap-3 border-t pt-4">
           <ActionForm action={saveCloseoutEdits} submitLabel="Save edits" disabled={!dirty} onDone={(s) => { setDirty(false); onNotice((s as Done).notice ?? null); }}>
@@ -254,7 +254,7 @@ function DraftEditor({ projectId, draft, onNotice, onReview }: { projectId: stri
           </ActionForm>
           <ActionForm action={approveCloseout} submitLabel={`Approve version ${draft.versionNo}`} disabled={dirty || blocking > 0 || empty} onDone={(s) => onNotice((s as Done).notice ?? null)}>
             <input type="hidden" name="reportId" value={draft.id} /><input type="hidden" name="expectedVersion" value={draft.version} />
-            {toCheck > 0 ? <label className="flex items-start gap-2 text-[13px]"><input type="checkbox" name="checked" className="mt-1" data-testid="closeout-checked" /> I have checked the {toCheck} statement{toCheck === 1 ? "" : "s"} marked to check.</label> : null}
+            {toCheck > 0 ? <label className="flex items-start gap-2 text-os-ui"><input type="checkbox" name="checked" className="mt-1" data-testid="closeout-checked" /> I have checked the {toCheck} statement{toCheck === 1 ? "" : "s"} marked to check.</label> : null}
             <Muted>{dirty ? "Save your edits before approving." : "Approving fixes this version so it can be downloaded. It sends nothing to anyone and does not complete the project."}</Muted>
           </ActionForm>
           <Button type="button" variant="outline" onClick={onReview}>Review data and write again</Button>

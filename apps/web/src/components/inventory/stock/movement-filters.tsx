@@ -15,11 +15,11 @@ export function DateRangeFilter({ from, to }: { from: string; to: string }) {
   return (
     <div className="flex flex-wrap items-end gap-3">
       <div>
-        <label htmlFor="mv-from" className="mb-1 block text-[13px] font-medium text-muted-foreground">From</label>
+        <label htmlFor="mv-from" className="mb-1 block text-os-ui font-medium text-muted-foreground">From</label>
         <Input id="mv-from" type="date" value={from} max={to || undefined} onChange={(e) => go({ from: e.target.value || null })} className="w-[10.5rem]" />
       </div>
       <div>
-        <label htmlFor="mv-to" className="mb-1 block text-[13px] font-medium text-muted-foreground">To</label>
+        <label htmlFor="mv-to" className="mb-1 block text-os-ui font-medium text-muted-foreground">To</label>
         <Input id="mv-to" type="date" value={to} min={from || undefined} onChange={(e) => go({ to: e.target.value || null })} className="w-[10.5rem]" />
       </div>
     </div>

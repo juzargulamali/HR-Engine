@@ -238,7 +238,7 @@ function OrgRegisterView(p: ActionCardProps & { card: OrgRegisterCard; confirmat
         </div>
       ) : null}
       <SaveBox actionId={p.actionId} companyId={p.companyId} confirmation={confirmation} values={card.values} acknowledgements={{ matchIds: ack ? binding.map((m) => m.id) : [] }} canSave={canSave} label="Register organisation" busyLabel="Registering…" api={p.api} testId="register-organisation" onSettled={setSaved} />
-      {confirmation && card.valid && !dirty && !saved ? <p className="text-[11px] text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
+      {confirmation && card.valid && !dirty && !saved ? <p className="text-os-fine text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
     </section>
   );
 }
@@ -458,7 +458,7 @@ function SalesSummaryView({ card, ...p }: { card: SalesSummaryCard } & ReadCardP
         <dl className="flex flex-wrap gap-1.5" data-testid="summary-metrics">
           {card.metrics.map((m) => (
             <div key={m.label} className="min-w-0 rounded-md border border-border px-2 py-1">
-              <dt className="text-[11px] text-muted-foreground">{m.label}</dt>
+              <dt className="text-os-fine text-muted-foreground">{m.label}</dt>
               <dd><span className="font-semibold" data-testid="metric-value">{m.value}</span>{typeof m.previous === "number" ? <span className="text-xs text-muted-foreground"> · before: {m.previous} ({m.value === m.previous ? "no change" : `${m.value > m.previous ? "+" : ""}${m.value - m.previous}`})</span> : null}</dd>
             </div>
           ))}
@@ -585,7 +585,7 @@ function UpdateView(p: ActionCardProps & { card: EnquiryUpdateCard; confirmation
   const set = <K extends keyof UpdateForm>(k: K, v: UpdateForm[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const err = (f: string) => card.problems.find((x) => x.field === f)?.message;
   const key = card.enquiry.id.slice(0, 8);
-  const now = (label: string, v: string) => (card.changes.some((c) => c.label === label) ? <p className="text-[11px] text-muted-foreground">Now: {v}</p> : null);
+  const now = (label: string, v: string) => (card.changes.some((c) => c.label === label) ? <p className="text-os-fine text-muted-foreground">Now: {v}</p> : null);
   const cur = card.current;
   const line = (id: string, label: string, control: React.ReactNode, problem?: string) => (
     <div className="space-y-1">
@@ -647,7 +647,7 @@ function UpdateView(p: ActionCardProps & { card: EnquiryUpdateCard; confirmation
         </div>
       ) : null}
       <SaveBox actionId={p.actionId} companyId={p.companyId} confirmation={confirmation} values={card.values} canSave={canSave} label="Save changes" busyLabel="Saving…" api={p.api} testId="save-update" onSettled={setSaved} />
-      {confirmation && card.valid && !dirty && !saved ? <p className="text-[11px] text-muted-foreground">This review is for version {card.enquiry.version} of the enquiry. If anyone changes it first you will be asked to review again. Valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
+      {confirmation && card.valid && !dirty && !saved ? <p className="text-os-fine text-muted-foreground">This review is for version {card.enquiry.version} of the enquiry. If anyone changes it first you will be asked to review again. Valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
     </section>
   );
 }
@@ -703,10 +703,10 @@ function StageView(p: ActionCardProps & { card: EnquiryStageCard; confirmation: 
       ) : null}
       {card.problems.length > 0 ? <p className="text-xs text-muted-foreground" data-testid="card-missing">{card.problems.map((x) => x.message).join(" ")}</p> : null}
       <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground" data-testid="stage-effects">{card.effects.map((x) => <li key={x}>{x}</li>)}</ul>
-      <p className="text-[11px] text-muted-foreground">Won, Lost, On hold, reopening and handover are not available through JARVIS: use the buttons on the enquiry page.</p>
+      <p className="text-os-fine text-muted-foreground">Won, Lost, On hold, reopening and handover are not available through JARVIS: use the buttons on the enquiry page.</p>
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       <SaveBox actionId={p.actionId} companyId={p.companyId} confirmation={confirmation} values={card.values} canSave={canSave} label={card.toLabel ? `Move to ${card.toLabel}` : "Move"} busyLabel="Moving…" api={p.api} testId="save-stage" onSettled={setSaved} />
-      {confirmation && card.valid && !saved ? <p className="text-[11px] text-muted-foreground">This review is for version {card.enquiry.version}. If anyone changes the enquiry first you will be asked to review again.</p> : null}
+      {confirmation && card.valid && !saved ? <p className="text-os-fine text-muted-foreground">This review is for version {card.enquiry.version}. If anyone changes the enquiry first you will be asked to review again.</p> : null}
     </section>
   );
 }

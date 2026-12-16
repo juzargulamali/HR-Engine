@@ -329,10 +329,10 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
           {transfer?.sharingRevoked ? <p className="text-sm font-medium text-warning" role="status">{SHARING_REVOKED_TEXT}</p> : null}
           {transfer ? (
             <dl className="divide-y divide-border rounded-md border border-border text-sm" data-testid="transfer-context">
-              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">Sent from</dt><dd className="break-words">{transfer.fromName}</dd></div>
-              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">Receiving at</dt><dd className="break-words font-medium">{transfer.toName}</dd></div>
-              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">Sent</dt><dd className="break-words">{formatInZone(transfer.dispatchedAt, tz)}{transfer.expectedAt ? `, expected ${formatInZone(transfer.expectedAt, tz)}` : ""}{transfer.carrier ? ` · ${transfer.carrier}` : ""}{transfer.reference ? ` · ref ${transfer.reference}` : ""}</dd></div>
-              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">So far</dt><dd className="break-words tabular-nums">{typeof transfer.sentLines === "number" ? `${transfer.sentLines} line${transfer.sentLines === 1 ? "" : "s"} sent · ${Math.max(0, transfer.sentLines - transfer.held.length)} already received · ` : ""}{transfer.held.length} still in transit</dd></div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">Sent from</dt><dd className="break-words">{transfer.fromName}</dd></div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">Receiving at</dt><dd className="break-words font-medium">{transfer.toName}</dd></div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">Sent</dt><dd className="break-words">{formatInZone(transfer.dispatchedAt, tz)}{transfer.expectedAt ? `, expected ${formatInZone(transfer.expectedAt, tz)}` : ""}{transfer.carrier ? ` · ${transfer.carrier}` : ""}{transfer.reference ? ` · ref ${transfer.reference}` : ""}</dd></div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[8rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">So far</dt><dd className="break-words tabular-nums">{typeof transfer.sentLines === "number" ? `${transfer.sentLines} line${transfer.sentLines === 1 ? "" : "s"} sent · ${Math.max(0, transfer.sentLines - transfer.held.length)} already received · ` : ""}{transfer.held.length} still in transit</dd></div>
             </dl>
           ) : null}
           {transfer ? <p className="text-sm text-muted-foreground">Nothing is available at {transfer.toName} until you confirm it here.</p> : null}
@@ -351,7 +351,7 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
               {context.locations.map((l) => <option key={l.id} value={l.id}>{l.name}{multiCompany || isTransferKind ? ` · ${l.companyName}` : ""}</option>)}
             </Select>
           )}
-          {location && context.locations.length > 1 ? <p className="text-[13px] text-muted-foreground" data-testid="location-company">{location.companyName} · {location.name}</p> : null}
+          {location && context.locations.length > 1 ? <p className="text-os-ui text-muted-foreground" data-testid="location-company">{location.companyName} · {location.name}</p> : null}
         </div>
       ) : null}
 

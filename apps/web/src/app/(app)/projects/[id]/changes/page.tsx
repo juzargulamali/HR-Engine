@@ -117,7 +117,7 @@ export default async function ChangesPage({ params }: { params: Promise<{ id: st
       >
         <div className="grid gap-4 lg:grid-cols-2">
           <div>
-            <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Original agreed scope</h3>
+            <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Original agreed scope</h3>
             {project.kind === "client" ? (
               handover.data ? (
                 <>
@@ -128,7 +128,7 @@ export default async function ChangesPage({ params }: { params: Promise<{ id: st
             ) : <Muted className="mt-1">An internal project has no handover. Its scope is edited directly and every edit is kept in the history.</Muted>}
           </div>
           <div>
-            <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Current scope</h3>
+            <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Current scope</h3>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm">{view.details?.scope ?? "No scope written."}</p>
           </div>
         </div>

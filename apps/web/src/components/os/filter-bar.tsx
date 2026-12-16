@@ -63,7 +63,7 @@ export function OsFilterBar({ search, filters, clearHref, resetKeys, children }:
           className="os-btn-outline inline-flex h-9 items-center gap-2 rounded-lg border border-input px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ListFilter className="h-4 w-4" aria-hidden /> Filters
-          {active.length > 0 ? <span className="rounded-full bg-primary px-1.5 text-[12px] font-bold leading-5 text-primary-foreground" aria-label={`${active.length} in use`}>{active.length}</span> : null}
+          {active.length > 0 ? <span className="rounded-full bg-primary px-1.5 text-os-fine font-bold leading-5 text-primary-foreground" aria-label={`${active.length} in use`}>{active.length}</span> : null}
         </button>
       </div>
 
@@ -71,7 +71,7 @@ export function OsFilterBar({ search, filters, clearHref, resetKeys, children }:
         <div id={panelId} className="grid gap-3 rounded-xl border border-border bg-secondary/30 p-3 sm:grid-cols-2 lg:grid-cols-3">
           {filters.map((f) => (
             <div key={f.name} className="min-w-0">
-              <label htmlFor={`ob-${f.name}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">{f.label}</label>
+              <label htmlFor={`ob-${f.name}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">{f.label}</label>
               <Select id={`ob-${f.name}`} value={f.value} onChange={(e) => go({ [f.name]: e.target.value || null })}>
                 {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
@@ -95,7 +95,7 @@ export function OsFilterBar({ search, filters, clearHref, resetKeys, children }:
 
 function Chip({ label, remove, what }: { label: string; remove: string; what: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-[13px] font-medium">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[hsl(var(--primary)/0.45)] bg-[hsl(var(--primary)/0.14)] py-0.5 pl-2.5 pr-1 text-os-ui font-medium">
       <span className="truncate">{label}</span>
       <Link href={remove} scroll={false} aria-label={`Remove filter: ${what}`} className="rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <X className="h-3 w-3" aria-hidden />

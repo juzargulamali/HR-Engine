@@ -28,19 +28,19 @@ export function AccountsMenu({ importHref, exportFilteredHref, exportAllHref, fi
           <li role="none">
             <Link href={importHref} prefetch={false} role="menuitem" onClick={close} className={ITEM} data-testid="accounts-import">
               <Upload className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>Import from Excel<span className="block text-[13px] text-muted-foreground">Upload, check the preview, then confirm.</span></span>
+              <span>Import from Excel<span className="block text-os-ui text-muted-foreground">Upload, check the preview, then confirm.</span></span>
             </Link>
           </li>
           <li role="none">
             <a href={exportFilteredHref} role="menuitem" onClick={close} className={ITEM} data-testid="accounts-export-filtered">
               <Download className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>Export filtered results<span className="block text-[13px] text-muted-foreground">{filtered ? "Only the accounts that match the search and filters in use." : "No filter is in use, so this is every account."}</span></span>
+              <span>Export filtered results<span className="block text-os-ui text-muted-foreground">{filtered ? "Only the accounts that match the search and filters in use." : "No filter is in use, so this is every account."}</span></span>
             </a>
           </li>
           <li role="none">
             <a href={exportAllHref} role="menuitem" onClick={close} className={ITEM} data-testid="accounts-export-all">
               <Download className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>Export all accounts<span className="block text-[13px] text-muted-foreground">Every account, whatever is filtered on screen.</span></span>
+              <span>Export all accounts<span className="block text-os-ui text-muted-foreground">Every account, whatever is filtered on screen.</span></span>
             </a>
           </li>
         </ul>

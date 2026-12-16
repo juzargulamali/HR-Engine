@@ -156,7 +156,7 @@ export async function UnitSidePanel({ unitRef, closeHref, here }: { unitRef: str
     ["Item", <PanelLink key="i" href={here({ open: item.id, unit: null })} className="font-medium underline underline-offset-2">{item.name}</PanelLink>],
     ["Serial number", u.serial_number ?? "—"],
     ["Where it is", u.where || "—"],
-    ...(u.ownedByNote ? [["Owned by", <span key="o">{u.ownedByNote.replace(/^Owned by /, "")}<span className="block text-[13px] text-muted-foreground">Moving equipment between warehouses never changes who owns it.</span></span>] as [string, React.ReactNode]] : []),
+    ...(u.ownedByNote ? [["Owned by", <span key="o">{u.ownedByNote.replace(/^Owned by /, "")}<span className="block text-os-ui text-muted-foreground">Moving equipment between warehouses never changes who owns it.</span></span>] as [string, React.ReactNode]] : []),
     ...(u.expected_return_at && ["employee", "project", "transit", "repair"].includes(u.custody_kind) ? [["Expected back", <span key="e" className={overdue ? "font-medium text-destructive" : undefined}>{formatDateTime(u.expected_return_at)}{overdue ? " (overdue)" : ""}</span>] as [string, React.ReactNode]] : []),
     ...(u.in_kit_id ? [["Packed in kit", <PanelLink key="k" href={here({ unit: u.in_kit_id })} className="font-mono underline underline-offset-2">{d.inKitCode ?? "a kit"}</PanelLink>] as [string, React.ReactNode]] : []),
     ["Ownership", u.ownership === "rental" ? `Rented${d.rental ? ` from ${d.rental.supplier_name}, reference ${d.rental.external_reference}, back by ${formatDate(d.rental.return_deadline)}` : ""}` : "Owned"],
@@ -184,7 +184,7 @@ export async function UnitSidePanel({ unitRef, closeHref, here }: { unitRef: str
 
       <dl className="divide-y divide-border rounded-lg border border-border bg-card text-sm" aria-label="Where it is, who has it, and whether it is available" data-available={answers.available ? "yes" : "no"}>
         {([["Where is it now", answers.where], ["Who has it", answers.who], ["Is it available", answers.availability], ...(answers.next ? [["What to do next", answers.next]] : [])] as [string, string][]).map(([label, value]) => (
-          <div key={label} className="grid gap-0.5 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">{label}</dt><dd className={cn("break-words", label === "Is it available" && (answers.available ? "font-medium text-success" : "font-medium text-[hsl(var(--os-amber))]"))}>{value}</dd></div>
+          <div key={label} className="grid gap-0.5 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">{label}</dt><dd className={cn("break-words", label === "Is it available" && (answers.available ? "font-medium text-success" : "font-medium text-[hsl(var(--os-amber))]"))}>{value}</dd></div>
         ))}
       </dl>
 
@@ -196,7 +196,7 @@ export async function UnitSidePanel({ unitRef, closeHref, here }: { unitRef: str
       <Section title="About this unit">
         <dl className="divide-y divide-border rounded-md border border-border text-sm">
           {detailRows.map(([label, value]) => (
-            <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
+            <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
           ))}
         </dl>
       </Section>
@@ -210,7 +210,7 @@ export async function UnitSidePanel({ unitRef, closeHref, here }: { unitRef: str
               <TableBody>
                 {d.kit.map((k) => (
                   <TableRow key={k.id} className="align-top">
-                    <TableCell className="font-medium">{k.itemName}{!k.is_required ? <span className="block text-[13px] font-normal text-muted-foreground">Optional</span> : null}{k.note ? <span className="block text-[13px] font-normal text-muted-foreground">{k.note}</span> : null}</TableCell>
+                    <TableCell className="font-medium">{k.itemName}{!k.is_required ? <span className="block text-os-ui font-normal text-muted-foreground">Optional</span> : null}{k.note ? <span className="block text-os-ui font-normal text-muted-foreground">{k.note}</span> : null}</TableCell>
                     <TableCell data-label="Needed" className="tabular-nums">{formatQty(k.expected_qty, k.itemUom)}</TableCell>
                     <TableCell data-label="In the kit">{k.contentCode ? <PanelLink href={here({ unit: k.content_unit_id })} className="font-mono underline underline-offset-2">{k.contentCode}</PanelLink> : Number(k.present_qty) > 0 ? formatQty(k.present_qty, k.itemUom) : "—"}</TableCell>
                     <TableCell data-label="State">{k.status === "present" ? <Badge variant="success">Present</Badge> : k.status === "substituted" ? <Badge variant="warning">Substituted by {k.substituteName}</Badge> : <Badge variant={k.is_required ? "destructive" : "secondary"}>Missing</Badge>}</TableCell>

@@ -242,7 +242,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
                 {heading ? <p className="my-2 text-center text-xs font-medium text-muted-foreground">{heading}</p> : null}
                 {m.seq === dividerSeq ? <div ref={dividerRef} className="my-2 flex items-center gap-2 text-xs font-medium text-primary" data-testid="chat-new-divider"><span className="h-px flex-1 bg-primary/40" />New messages<span className="h-px flex-1 bg-primary/40" /></div> : null}
                 <div className={cn("flex gap-2", mine && "flex-row-reverse")} data-testid="chat-message">
-                  <span aria-hidden className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">{initials(m.senderName)}</span>
+                  <span aria-hidden className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-os-fine font-semibold">{initials(m.senderName)}</span>
                   <div className={cn("max-w-[82%] rounded-2xl px-3 py-2", mine ? "bg-primary/15" : "bg-secondary/60")}>
                     <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">{mine ? "You" : m.senderName}</span> · {clockTime(m.createdAt)}</p>
                     <Body m={m} meId={meId} />
@@ -289,7 +289,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
               {suggestions.map((m, i) => (
                 <li key={m.userId} role="option" aria-selected={i === mentionIdx} onMouseDown={(e) => e.preventDefault()} onClick={() => pickMention(m)}
                   className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm", i === mentionIdx && "bg-secondary")}>
-                  <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-[10px] font-semibold">{initials(m.name)}</span>{m.name}
+                  <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-os-fine font-semibold">{initials(m.name)}</span>{m.name}
                 </li>
               ))}
             </ul>

@@ -37,7 +37,7 @@ export function ColumnsMenu({ columns, selected, defaults }: { columns: readonly
       )}
     >
       <fieldset className="space-y-0.5 p-1">
-        <legend className="px-2 pb-1 text-[13px] font-semibold text-muted-foreground">Show columns</legend>
+        <legend className="px-2 pb-1 text-os-ui font-semibold text-muted-foreground">Show columns</legend>
         {columns.map((c) => (
           <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-secondary/70">
             <input type="checkbox" checked={shown.includes(c.id)} disabled={c.required} onChange={() => toggle(c.id)} className="h-4 w-4" />

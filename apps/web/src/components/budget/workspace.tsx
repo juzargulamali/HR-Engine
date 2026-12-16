@@ -150,7 +150,7 @@ export function BudgetWorkspace({ view, claims, claimsFailed = false, claimsRetr
             tabIndex={tab === t ? 0 : -1}
             onClick={() => choose(t)}
             onKeyDown={(e) => onKey(e, i)}
-            className={cn("-mb-px min-h-12 border-b-2 px-1 text-center text-[13px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-11 sm:whitespace-nowrap sm:px-4 sm:text-[0.9375rem]", tab === t ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
+            className={cn("-mb-px min-h-12 border-b-2 px-1 text-center text-os-ui font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-11 sm:whitespace-nowrap sm:px-4 sm:text-os-body", tab === t ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
           >
             {LABELS[t]}
           </button>

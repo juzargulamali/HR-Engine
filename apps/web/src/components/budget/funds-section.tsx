@@ -112,14 +112,14 @@ export function FundsSection({ view }: { view: PbxBudgetView }) {
       {s ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="os-card px-3.5 py-2.5">
-            <div className="text-[13px] text-muted-foreground">Cash and bank advances held by people</div>
+            <div className="text-os-ui text-muted-foreground">Cash and bank advances held by people</div>
             <div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(s.advances_provided, currency)}</div>
-            <div className="mt-0.5 text-[12px] text-muted-foreground">Money a person must account for and return if unspent.</div>
+            <div className="mt-0.5 text-os-fine text-muted-foreground">Money a person must account for and return if unspent.</div>
           </div>
           <div className="os-card px-3.5 py-2.5">
-            <div className="text-[13px] text-muted-foreground">Company card and Pluto allocations</div>
+            <div className="text-os-ui text-muted-foreground">Company card and Pluto allocations</div>
             <div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(s.card_allocations, currency)}</div>
-            <div className="mt-0.5 text-[12px] text-muted-foreground">Spending power only. Not an advance and never owed back.</div>
+            <div className="mt-0.5 text-os-fine text-muted-foreground">Spending power only. Not an advance and never owed back.</div>
           </div>
         </div>
       ) : null}
@@ -143,15 +143,15 @@ export function FundsSection({ view }: { view: PbxBudgetView }) {
                 <TableRow key={f.id} className={f.status === "reversed" ? "opacity-70" : undefined}>
                   <TableCell className="font-medium">
                     {f.recipient_name}
-                    {f.reference || f.note ? <span className="block text-[13px] font-normal text-muted-foreground">{[f.reference, f.note].filter(Boolean).join(" · ")}</span> : null}
+                    {f.reference || f.note ? <span className="block text-os-ui font-normal text-muted-foreground">{[f.reference, f.note].filter(Boolean).join(" · ")}</span> : null}
                   </TableCell>
                   <TableCell>{day(f.funded_on)}</TableCell>
                   <TableCell>
                     {FUNDING_METHOD_LABELS[f.method]}
-                    <span className="block text-[13px] text-muted-foreground">{f.is_advance ? "Advance held" : "Not an advance"}</span>
+                    <span className="block text-os-ui text-muted-foreground">{f.is_advance ? "Advance held" : "Not an advance"}</span>
                   </TableCell>
                   <TableCell className={`text-right tabular-nums ${f.status === "reversed" ? "line-through" : ""}`}>{money(f.amount, currency)}</TableCell>
-                  <TableCell className="text-[13px] text-muted-foreground">
+                  <TableCell className="text-os-ui text-muted-foreground">
                     {f.status === "reversed" ? <OsBadge tone="neutral">Reversed</OsBadge> : null}
                     {f.self_declared ? <OsBadge tone="amber">Declared by the person it involves</OsBadge> : null}
                     <span className="block">By {f.recorded_by_name ?? "Finance"}, {stamp(f.recorded_at, tz)}</span>

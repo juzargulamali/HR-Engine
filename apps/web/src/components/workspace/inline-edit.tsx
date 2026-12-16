@@ -31,7 +31,7 @@ export function InlineSelect({ value, options, label, onSave, disabled, classNam
         disabled={disabled || pending}
         aria-busy={pending}
         aria-invalid={error ? true : undefined}
-        className="h-8 min-w-[7.5rem] py-0 text-[13px]"
+        className="h-8 min-w-[7.5rem] py-0 text-os-ui"
         onChange={(e) => {
           const next = e.target.value;
           setShown(next);
@@ -45,8 +45,8 @@ export function InlineSelect({ value, options, label, onSave, disabled, classNam
       >
         {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
       </Select>
-      {pending ? <p className="mt-0.5 text-[13px] text-muted-foreground" role="status">Saving…</p> : null}
-      {error ? <p role="alert" className="mt-0.5 text-[13px] text-destructive">{error}</p> : null}
+      {pending ? <p className="mt-0.5 text-os-ui text-muted-foreground" role="status">Saving…</p> : null}
+      {error ? <p role="alert" className="mt-0.5 text-os-ui text-destructive">{error}</p> : null}
     </div>
   );
 }
@@ -82,7 +82,7 @@ export function InlineDate({ value, label, onSave, disabled, min, className }: {
         min={min}
         disabled={disabled || pending}
         aria-invalid={error ? true : undefined}
-        className="h-8 w-[9.5rem] px-2 text-[13px]"
+        className="h-8 w-[9.5rem] px-2 text-os-ui"
         onChange={(e) => setShown(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -90,8 +90,8 @@ export function InlineDate({ value, label, onSave, disabled, min, className }: {
           else if (e.key === "Escape") { setShown(value ?? ""); setError(null); }
         }}
       />
-      {pending ? <p className="mt-0.5 text-[13px] text-muted-foreground" role="status">Saving…</p> : null}
-      {error ? <p role="alert" className="mt-0.5 text-[13px] text-destructive">{error}</p> : null}
+      {pending ? <p className="mt-0.5 text-os-ui text-muted-foreground" role="status">Saving…</p> : null}
+      {error ? <p role="alert" className="mt-0.5 text-os-ui text-destructive">{error}</p> : null}
     </div>
   );
 }

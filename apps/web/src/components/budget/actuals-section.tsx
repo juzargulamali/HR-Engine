@@ -81,10 +81,10 @@ export function ActualsTable({ rows, currency, approvedTotal, actualTotal }: { r
                 <TableCell>{r.category_label}</TableCell>
                 <TableCell className="font-medium">
                   {r.description}
-                  {r.unplanned ? <span className="ml-2 text-[13px] font-normal text-[hsl(var(--os-amber))]">Not in the budget</span> : null}
-                  {r.line_no > 1 ? <span className="ml-2 text-[13px] font-normal text-muted-foreground">Part {r.line_no}</span> : null}
+                  {r.unplanned ? <span className="ml-2 text-os-ui font-normal text-[hsl(var(--os-amber))]">Not in the budget</span> : null}
+                  {r.line_no > 1 ? <span className="ml-2 text-os-ui font-normal text-muted-foreground">Part {r.line_no}</span> : null}
                   {r.actual_amount !== null && r.actual_amount > 0 ? (
-                    <span className="block text-[13px] font-normal text-muted-foreground">
+                    <span className="block text-os-ui font-normal text-muted-foreground">
                       {r.paid_via ? PAID_VIA_LABELS[r.paid_via] : "How paid: not said"}{r.paid_by_name ? ` — ${r.paid_by_name}` : ""}{r.foreign_currency ? ` · Paid in another currency: ${r.foreign_note}` : ""}{r.note ? ` · ${r.note}` : ""}
                     </span>
                   ) : null}
@@ -213,23 +213,23 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
             <li key={l.key} className="rounded-lg border border-border p-3">
               <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_auto_minmax(0,11rem)_minmax(0,10rem)] sm:items-end">
                 <div className="min-w-0">
-                  <div className="text-[13px] text-muted-foreground">{l.category_label}{l.line_no > 1 ? ` · part ${l.line_no}` : ""}</div>
+                  <div className="text-os-ui text-muted-foreground">{l.category_label}{l.line_no > 1 ? ` · part ${l.line_no}` : ""}</div>
                   {l.unplanned ? (
                     <Input aria-label="Describe the unplanned expense" placeholder="What was this expense?" value={l.description} maxLength={300} disabled={busy} onChange={(e) => update(l.key, { description: e.target.value })} />
                   ) : (
                     <div className="text-sm font-medium">{l.description}</div>
                   )}
-                  {l.unplanned ? <div className="mt-0.5 text-[13px] text-[hsl(var(--os-amber))]">Not in the approved budget</div> : null}
+                  {l.unplanned ? <div className="mt-0.5 text-os-ui text-[hsl(var(--os-amber))]">Not in the approved budget</div> : null}
                 </div>
                 <div className="text-sm sm:text-right">
-                  <div className="text-[13px] text-muted-foreground">Approved</div>
+                  <div className="text-os-ui text-muted-foreground">Approved</div>
                   <div className="tabular-nums">{l.line_no === 1 ? money(l.approved, currency) : "—"}</div>
                 </div>
                 <Field label={`Actual (${currency})`} htmlFor={`${base}-amt`}>
                   <Input id={`${base}-amt`} inputMode="decimal" placeholder="Not entered" value={l.actual} disabled={busy} onChange={(e) => update(l.key, { actual: cleanDecimal(e.target.value) })} />
                 </Field>
                 <div className="text-sm sm:text-right">
-                  <div className="text-[13px] text-muted-foreground">Difference</div>
+                  <div className="text-os-ui text-muted-foreground">Difference</div>
                   <div className={`tabular-nums ${l.budget_row_id && l.line_no === 1 && sum !== undefined ? differenceTone(sum, l.approved, currency) : ""}`}>
                     {l.budget_row_id ? (l.line_no === 1 && sum !== undefined ? differenceText(sum, l.approved, currency) : "—") : val === null || val === undefined ? "—" : differenceText(val, 0, currency)}
                   </div>
@@ -317,8 +317,8 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
         <div className="min-w-0 text-sm">
           <div>Approved budget <strong className="tabular-nums">{money(approvedTotal, currency)}</strong></div>
           <div>Actual expenses <strong className="tabular-nums">{money(actualTotal, currency)}</strong> · <span className={differenceTone(actualTotal, approvedTotal, currency)}>{varianceLabel(actualTotal, approvedTotal, currency)}</span></div>
-          {blank > 0 ? <div className="text-[13px] text-[hsl(var(--os-amber))]">{blank} line{blank === 1 ? " is" : "s are"} not entered yet. An empty line is not counted as zero.</div> : null}
-          {dirty ? <div className="text-[13px] text-muted-foreground">Unsaved changes</div> : null}
+          {blank > 0 ? <div className="text-os-ui text-[hsl(var(--os-amber))]">{blank} line{blank === 1 ? " is" : "s are"} not entered yet. An empty line is not counted as zero.</div> : null}
+          {dirty ? <div className="text-os-ui text-muted-foreground">Unsaved changes</div> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={doSave} disabled={busy}>{save.pending ? "Saving…" : "Save draft"}</Button>
@@ -354,7 +354,7 @@ function ActualsDecision({ view, s }: { view: PbxBudgetView; s: PbxActuals }) {
           <Button type="button" variant="outline" disabled={a.pending} onClick={() => setAsking(true)}>Return for correction</Button>
         </div>
       )}
-      <p className="text-[13px] text-muted-foreground">Nobody can approve expenses they entered or submitted. Receipts are confirmed separately by Finance, on the Settlement tab.</p>
+      <p className="text-os-ui text-muted-foreground">Nobody can approve expenses they entered or submitted. Receipts are confirmed separately by Finance, on the Settlement tab.</p>
       <ActionMessage error={a.error} />
     </div>
   );
@@ -368,7 +368,7 @@ function ReturnApproved({ view, s }: { view: PbxBudgetView; s: PbxActuals }) {
   return (
     <div className="space-y-2 rounded-md border border-border p-3">
       <Field label="Why do these approved expenses need correcting?" htmlFor="pbx-ra"><Textarea id="pbx-ra" rows={2} value={reason} maxLength={1000} autoFocus onChange={(e) => setReason(e.target.value)} /></Field>
-      <p className="text-[13px] text-muted-foreground">The approved version stays on record; the Project Manager corrects a new draft and Finance approves it again. Settlement figures follow the newly approved version.</p>
+      <p className="text-os-ui text-muted-foreground">The approved version stays on record; the Project Manager corrects a new draft and Finance approves it again. Settlement figures follow the newly approved version.</p>
       <div className="flex gap-2">
         <Button type="button" size="sm" disabled={a.pending || reason.trim() === ""} onClick={() => a.run(() => returnApprovedActuals({ projectId: view.project.id, submissionId: s.id, reason }), () => setAsking(false))}>Return to the Project Manager</Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>Cancel</Button>

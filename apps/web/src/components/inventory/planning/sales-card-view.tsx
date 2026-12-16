@@ -30,7 +30,7 @@ export function AvailabilityCardView({ view, opportunityId, locations, canAsk, c
   return (
     <section aria-label="Warehouse stock check" className="rounded-lg border border-border bg-card p-4">
       {/* Not "Equipment availability": that is the name of Sales' own manual confirmation lower on the same panel, and two things with one name contradict each other. */}
-      <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Warehouse stock check</h3>
+      <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Warehouse stock check</h3>
 
       <div className="mt-3" aria-label="Last recorded check">
         <div className="flex flex-wrap items-center justify-between gap-2">

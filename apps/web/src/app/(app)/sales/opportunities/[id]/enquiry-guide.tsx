@@ -22,7 +22,7 @@ const EDGE: Record<GuideTone, string> = {
 const BADGE: Record<GuideTone, "red" | "amber" | "blue" | "green" | "quiet"> = { red: "red", amber: "amber", blue: "blue", green: "green", neutral: "quiet" };
 const BLOCKER_TEXT = { red: "text-[hsl(var(--os-red))]", amber: "text-[hsl(var(--os-amber))]", neutral: "text-muted-foreground" } as const;
 const EVIDENCE = { purchase_order: "purchase order", authorised_email: "authorised email" } as const;
-const label = "text-[13px] font-semibold uppercase tracking-wide text-muted-foreground";
+const label = "text-os-ui font-semibold uppercase tracking-wide text-muted-foreground";
 const textLink = "font-medium underline underline-offset-2 hover:text-foreground";
 
 /**
@@ -108,7 +108,7 @@ export async function EnquiryGuide({ view }: { view: OppView }) {
         </div>
         <div className="flex min-w-0 flex-col items-start gap-1.5 sm:items-end">
           <SummaryActions {...actions} />
-          {primary ? <p className="max-w-xs text-[13px] text-muted-foreground sm:text-right">{primary.why}</p> : null}
+          {primary ? <p className="max-w-xs text-os-ui text-muted-foreground sm:text-right">{primary.why}</p> : null}
         </div>
       </div>
 

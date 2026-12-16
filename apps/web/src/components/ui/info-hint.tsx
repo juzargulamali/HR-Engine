@@ -93,7 +93,7 @@ export function InfoHint({ label, children, className, testId }: { label: string
       {open && host ? createPortal(
         <div
           ref={setPop} id={id} role="tooltip" data-testid="info-hint-popover"
-          className="fixed z-[60] max-h-[70vh] overflow-y-auto rounded-md border border-border bg-card p-3 text-left text-[13px] font-normal normal-case leading-snug tracking-normal text-foreground shadow-lg"
+          className="fixed z-[60] max-h-[70vh] overflow-y-auto rounded-md border border-border bg-card p-3 text-left text-os-ui font-normal normal-case leading-snug tracking-normal text-foreground shadow-lg"
           onPointerEnter={show} onPointerLeave={() => hide()}
         >
           {children}

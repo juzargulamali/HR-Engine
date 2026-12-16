@@ -48,12 +48,12 @@ export function MoreMenu({ items, label = "More", variant = "outline", align = "
               {it.href && !it.disabled ? (
                 <Link href={it.href} role="menuitem" onClick={close} className={cn(ITEM, it.danger && "text-destructive")}>
                   {it.label}
-                  {it.hint ? <span className="text-[13px] font-normal text-muted-foreground">{it.hint}</span> : null}
+                  {it.hint ? <span className="text-os-ui font-normal text-muted-foreground">{it.hint}</span> : null}
                 </Link>
               ) : (
                 <button type="button" role="menuitem" disabled={it.disabled} onClick={() => { close(); it.onSelect?.(it.key); }} className={cn(ITEM, it.danger && "text-destructive")}>
                   {it.label}
-                  {it.hint ? <span className="text-[13px] font-normal text-muted-foreground">{it.hint}</span> : null}
+                  {it.hint ? <span className="text-os-ui font-normal text-muted-foreground">{it.hint}</span> : null}
                 </button>
               )}
             </li>

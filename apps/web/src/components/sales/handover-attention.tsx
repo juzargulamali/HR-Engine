@@ -32,7 +32,7 @@ export function HandoverAttention({ check }: { check: HandoverCheck }) {
               <div className="min-w-0">
                 <Link href={`/sales/opportunities/${r.opportunityId}/handover`} className="break-words font-medium underline-offset-2 hover:underline">{r.title}</Link>
                 <span className="text-muted-foreground"> · {r.reference}</span>
-                <p className="text-[13px] text-muted-foreground">{r.detail}</p>
+                <p className="text-os-ui text-muted-foreground">{r.detail}</p>
               </div>
               <span className="flex flex-wrap items-center gap-x-2">
                 <span className={r.kind === "handover_accepted" ? "whitespace-nowrap font-medium text-[hsl(var(--os-green))]" : "whitespace-nowrap font-medium text-[hsl(var(--os-amber))]"}>{HANDOVER_KIND_LABEL[r.kind]}{r.scope === "company" ? " · other owner" : ""}</span>

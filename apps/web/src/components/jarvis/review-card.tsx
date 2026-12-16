@@ -100,7 +100,7 @@ export function ReviewCard({ state, companyStale, api, onState, onRegisterOrg }:
     </div>
   );
   const fromBrief = (f: string) => card.fromBrief.includes(f);
-  const tag = (f: string) => (fromBrief(f) ? <span className="ml-1 rounded bg-secondary px-1 text-[10px] font-normal text-muted-foreground">from your brief</span> : null);
+  const tag = (f: string) => (fromBrief(f) ? <span className="ml-1 rounded bg-secondary px-1 text-os-fine font-normal text-muted-foreground">from your brief</span> : null);
 
   if (phase.kind === "done") {
     return (
@@ -237,7 +237,7 @@ export function ReviewCard({ state, companyStale, api, onState, onRegisterOrg }:
         <Button type="button" size="sm" onClick={() => void create()} disabled={!canCreate} aria-disabled={!canCreate} data-testid="create-enquiry">{phase.kind === "saving" ? "Creating…" : "Create enquiry"}</Button>
         {dirty ? <span className="text-xs text-muted-foreground">You changed something: review the changes first.</span> : null}
       </div>
-      {confirmation && card.valid && !dirty ? <p className="text-[11px] text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
+      {confirmation && card.valid && !dirty ? <p className="text-os-fine text-muted-foreground">This review is valid until {new Date(confirmation.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</p> : null}
     </section>
   );
 }

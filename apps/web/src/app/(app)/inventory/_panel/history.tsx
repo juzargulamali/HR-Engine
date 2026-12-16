@@ -37,10 +37,10 @@ export function HistoryList({ rows, names, resolver, itemName, locations, fallba
           <li key={m.id} className="space-y-0.5 px-3 py-2 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="font-medium">{movementKindWord(m.kind)}</span>
-              <span className="text-[13px] text-muted-foreground">{movementWhen(m.occurred_at, z)}</span>
+              <span className="text-os-ui text-muted-foreground">{movementWhen(m.occurred_at, z)}</span>
             </div>
             <p className="break-words text-muted-foreground">{movementQuantity(m, itemName)}: {from} → {to}</p>
-            <p className="text-[13px] text-muted-foreground">
+            <p className="text-os-ui text-muted-foreground">
               By {names.user(m.performed_by)}
               {m.project_id ? ` · project ${names.project(m.project_id)}` : ""}
               {m.employee_id ? ` · ${names.employee(m.employee_id)}` : ""}

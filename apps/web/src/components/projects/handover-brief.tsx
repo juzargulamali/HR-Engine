@@ -9,7 +9,7 @@ type Brief = Pick<ProjHandoverRow, "client_name" | "location" | "site_timezone" 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="min-w-0 rounded-md border border-border p-3" aria-label={title}>
-      <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
       <div className="mt-1 space-y-1 text-sm">{children}</div>
     </section>
   );
@@ -44,13 +44,13 @@ export function HandoverBrief({ h, clarification, salesHref, parties }: {
       {clarification ? (
         <Block title={clarification.answered ? "Your earlier question to Sales" : "Current clarification"}>
           <p className="whitespace-pre-wrap break-words">“{clarification.note}”</p>
-          <p className="text-[13px] text-muted-foreground">{clarification.at ? `Asked ${dateTimeText(clarification.at)}. ` : ""}{clarification.answered ? "Sales resubmitted the brief after this question." : "Sales has not resubmitted yet."}</p>
+          <p className="text-os-ui text-muted-foreground">{clarification.at ? `Asked ${dateTimeText(clarification.at)}. ` : ""}{clarification.answered ? "Sales resubmitted the brief after this question." : "Sales has not resubmitted yet."}</p>
         </Block>
       ) : null}
       <div className="grid gap-3 lg:grid-cols-2">
         <Block title="Agreed scope">
           {h.scope ? <p className="whitespace-pre-wrap break-words">{h.scope}</p> : <Muted>Not written down.</Muted>}
-          <p className="text-[13px] text-muted-foreground">Exclusions: {h.exclusions ? <span className="whitespace-pre-wrap break-words text-foreground">{h.exclusions}</span> : "none recorded"}</p>
+          <p className="text-os-ui text-muted-foreground">Exclusions: {h.exclusions ? <span className="whitespace-pre-wrap break-words text-foreground">{h.exclusions}</span> : "none recorded"}</p>
         </Block>
         <Block title="Site and dates">
           <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
@@ -69,7 +69,7 @@ export function HandoverBrief({ h, clarification, salesHref, parties }: {
           {h.technologies.length === 0 ? <Muted>None listed.</Muted> : (
             <ul className="space-y-1">{h.technologies.map((t, i) => <li key={`${i}-${t.name}`} className="flex justify-between gap-3"><span className="min-w-0 break-words">{t.name}</span><span className="tabular-nums">× {t.qty}</span></li>)}</ul>
           )}
-          <p className="text-[13px] text-muted-foreground">After acceptance these become a draft equipment request on the project, which you review and submit.</p>
+          <p className="text-os-ui text-muted-foreground">After acceptance these become a draft equipment request on the project, which you review and submit.</p>
         </Block>
         <Block title="Dependencies and risks">
           {risks.length === 0 ? <Muted>None recorded.</Muted> : <ul className="list-disc space-y-0.5 pl-5">{risks.map((r, i) => <li key={`${i}-${r}`} className="break-words">{r}</li>)}</ul>}
@@ -77,14 +77,14 @@ export function HandoverBrief({ h, clarification, salesHref, parties }: {
       </div>
       {parties ? (
         <div data-testid="brief-site-contact">
-          <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Site contact</h3>
+          <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Site contact</h3>
           {parties === "error" ? <p role="alert" className="mt-1 text-sm text-destructive">Could not load the site contact. It is not empty: reload to try again.</p>
             : parties.siteContact ? <p className="mt-1 text-sm"><SiteContactLines contact={parties.siteContact} /></p>
             : <Muted>{noContactWords(parties)}.</Muted>}
         </div>
       ) : null}
       <div>
-        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Notes for the Project Manager</h3>
+        <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Notes for the Project Manager</h3>
         {h.notes ? <p className="mt-1 whitespace-pre-wrap break-words text-sm">{h.notes}</p> : <Muted>None.</Muted>}
       </div>
     </div>

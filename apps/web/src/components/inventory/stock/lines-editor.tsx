@@ -254,7 +254,7 @@ function CandidateText({ c }: { c: Candidate }) {
       <p className="break-words text-sm font-medium">
         {c.itemName}{c.detail ? <span className="font-normal text-muted-foreground"> · {c.detail}</span> : null}
       </p>
-      <p className="break-words text-[13px] text-muted-foreground">
+      <p className="break-words text-os-ui text-muted-foreground">
         {c.code ? <span className="font-mono">{c.code}</span> : null}{c.code && (c.serial || c.where) ? " · " : ""}{c.serial ? `serial ${c.serial}` : ""}{c.serial && c.where ? " · " : ""}{c.where}
         {c.type === "counted" && c.qty !== null ? ` · ${formatQty(c.qty, c.uom)} ${c.uom === "each" ? "" : ""}${c.condition !== "good" ? `(${BALANCE_CONDITION_WORDS[c.condition as keyof typeof BALANCE_CONDITION_WORDS] ?? c.condition})` : ""}`.trimEnd() : ""}
       </p>
@@ -302,8 +302,8 @@ function DraftRow({ d, kind, bins, canSeeCosts, error, patch, remove, taking }: 
     <li className="space-y-2 rounded-md border border-border p-3" aria-label={label}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="break-words text-sm font-medium">{d.itemName}{d.code ? <span className="ml-2 font-mono text-[13px] font-normal text-muted-foreground">{d.code}</span> : null}</p>
-          {d.where ? <p className="break-words text-[13px] text-muted-foreground">{d.where}</p> : null}
+          <p className="break-words text-sm font-medium">{d.itemName}{d.code ? <span className="ml-2 font-mono text-os-ui font-normal text-muted-foreground">{d.code}</span> : null}</p>
+          {d.where ? <p className="break-words text-os-ui text-muted-foreground">{d.where}</p> : null}
         </div>
         <Button type="button" variant="ghost" size="sm" onClick={() => remove(d.id)} aria-label={`Remove ${label} from the list`}><Trash2 className="h-3.5 w-3.5" aria-hidden /> Remove</Button>
       </div>
@@ -312,7 +312,7 @@ function DraftRow({ d, kind, bins, canSeeCosts, error, patch, remove, taking }: 
           <div className="space-y-1.5">
             <label htmlFor={`${uid}-q`} className="text-sm font-medium leading-none">{receivingUnits ? "How many arrived" : `Quantity${d.uom !== "each" ? ` (${d.uom})` : ""}`}</label>
             <Input id={`${uid}-q`} inputMode={d.scale > 0 && !receivingUnits ? "decimal" : "numeric"} value={d.qty} onChange={(e) => patch(d.id, { qty: e.target.value })} aria-invalid={!!error || undefined} aria-label={`Quantity of ${label}`} autoComplete="off" />
-            {d.maxQty !== null ? <p className="text-[13px] text-muted-foreground">{formatQty(d.maxQty, d.uom)} {kind === "return" || kind === "project_transfer" ? "held" : kind === "receive_transfer" ? "on the way" : "on the shelf"}. Type the amount you are handling.</p> : null}
+            {d.maxQty !== null ? <p className="text-os-ui text-muted-foreground">{formatQty(d.maxQty, d.uom)} {kind === "return" || kind === "project_transfer" ? "held" : kind === "receive_transfer" ? "on the way" : "on the shelf"}. Type the amount you are handling.</p> : null}
           </div>
         ) : null}
         {showBin && !(isUnit && !UNIT_BIN_KINDS.includes(kind)) ? (

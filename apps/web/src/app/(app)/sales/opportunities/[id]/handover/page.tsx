@@ -246,7 +246,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
       <div className="grid gap-6 md:grid-cols-2">
         <Panel title="Accepted scope">
           {pkg.scope ? <p className="whitespace-pre-wrap break-words text-sm">{pkg.scope}</p> : <Muted>Not written down.</Muted>}
-          <h3 className="mb-1 mt-4 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Exclusions</h3>
+          <h3 className="mb-1 mt-4 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Exclusions</h3>
           {pkg.exclusions ? <p className="whitespace-pre-wrap break-words text-sm">{pkg.exclusions}</p> : <Muted>None recorded.</Muted>}
         </Panel>
         <Panel title="Accepted proposal">

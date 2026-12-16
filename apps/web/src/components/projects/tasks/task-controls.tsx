@@ -92,7 +92,7 @@ export function TaskDueControl({ row }: { row: ControlRow }) {
           </button>
         ) : null}
       </div>
-      {notice ? <Alert variant="warning" role="status" className="mt-1 px-2 py-1 text-[13px]">{notice}</Alert> : null}
+      {notice ? <Alert variant="warning" role="status" className="mt-1 px-2 py-1 text-os-ui">{notice}</Alert> : null}
       <Modal open={open} onClose={() => setOpen(false)} title="Change due date" description={row.title}>
         <DueDateForm projectId={row.projectId} taskId={row.id} version={row.version} currentDue={row.dueDate} startDate={row.startDate ?? null} onDone={(w) => { setNotice(w); setOpen(false); }} />
       </Modal>

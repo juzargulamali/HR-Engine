@@ -379,13 +379,13 @@ export function JarvisLauncher({ companies, writes, maxInputChars, enabledAction
                 data-testid="jarvis-composer"
               />
               <div className="flex items-center justify-between gap-2">
-                <p className={`text-[11px] ${text.length > maxInputChars ? "text-destructive" : "text-muted-foreground"}`}>{text.length > 0 ? `${text.length} / ${maxInputChars}` : "Ctrl+Enter sends."}</p>
+                <p className={`text-os-fine ${text.length > maxInputChars ? "text-destructive" : "text-muted-foreground"}`}>{text.length > 0 ? `${text.length} / ${maxInputChars}` : "Ctrl+Enter sends."}</p>
                 <div className="flex shrink-0 gap-2">
                   {messages.length > 0 ? <Button type="button" size="sm" variant="ghost" aria-label="Clear conversation" onClick={() => { setMessages([]); setNotice(null); turnsRef.current = []; lookupRef.current = null; queryRef.current = null; }} disabled={busy}>Clear</Button> : null}
                   <Button type="submit" size="sm" disabled={busy || text.trim() === ""}>Send</Button>
                 </div>
               </div>
-              <details className="text-[11px] text-muted-foreground" data-testid="jarvis-shared">
+              <details className="text-os-fine text-muted-foreground" data-testid="jarvis-shared">
                 <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
                   <span data-testid="jarvis-anthropic-notice">AI drafts and suggestions use Anthropic. Lookups stay in Enginious OS.</span>{" "}
                   <span className="font-medium text-foreground underline underline-offset-2">What gets shared</span>
@@ -448,7 +448,7 @@ function MemoryView({ text, preferences, busy, onSet, onDelete }: { text: string
           ))}
         </div>
       ) : null}
-      <p className="text-[11px] text-muted-foreground">Only these writing preferences are kept. JARVIS does not remember conversations, business records, passwords or personal details.</p>
+      <p className="text-os-fine text-muted-foreground">Only these writing preferences are kept. JARVIS does not remember conversations, business records, passwords or personal details.</p>
     </section>
   );
 }

@@ -16,8 +16,8 @@ export function OsStatCard({ href, label, value, hint, icon: Icon, edge = "cyan"
       <Icon className={cn("hidden h-6 w-6 flex-none sm:block", ICON_TONE[edge])} aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="block font-heading text-2xl font-semibold leading-none tabular-nums">{value}</span>
-        <span className="mt-1 block text-[13px] leading-tight text-muted-foreground sm:text-sm">{label}</span>
-        {hint ? <span className="mt-0.5 block text-[12px] leading-tight text-muted-foreground">{hint}</span> : null}
+        <span className="mt-1 block text-os-ui leading-tight text-muted-foreground sm:text-sm">{label}</span>
+        {hint ? <span className="mt-0.5 block text-os-fine leading-tight text-muted-foreground">{hint}</span> : null}
       </span>
       {href ? <ChevronRight className="hidden h-4 w-4 flex-none text-muted-foreground sm:block" aria-hidden /> : null}
     </>

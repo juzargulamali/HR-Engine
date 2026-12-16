@@ -33,7 +33,7 @@ export function MilestoneStrip({ milestones, today, basis, percent, manageHref, 
         </span>
         <div className="min-w-0 flex-1 basis-48">
           <p className="truncate text-sm font-semibold" title={m.title}><span className="font-normal text-muted-foreground">Milestone · </span>{m.title}</p>
-          <p className={cn("text-[13px]", state === "late" ? "font-medium text-[hsl(var(--os-amber))]" : "text-muted-foreground")}>
+          <p className={cn("text-os-ui", state === "late" ? "font-medium text-[hsl(var(--os-amber))]" : "text-muted-foreground")}>
             {state === "late" ? "Overdue · " : ""}{m.dueDate ? dateText(m.dueDate) : "No date"} · {STATUS_WORDS[m.status] ?? m.status}{m.isRequired ? "" : " · optional"}{basis ? ` · ${basis}` : ""}
           </p>
         </div>
@@ -67,10 +67,10 @@ export function MilestoneStrip({ milestones, today, basis, percent, manageHref, 
             </div>
             <div className="min-w-0 pr-3">
               <p className="truncate text-sm font-semibold" title={m.title}>{m.title}</p>
-              <p className={cn("text-[13px]", state === "late" ? "font-medium text-[hsl(var(--os-amber))]" : "text-muted-foreground")}>
+              <p className={cn("text-os-ui", state === "late" ? "font-medium text-[hsl(var(--os-amber))]" : "text-muted-foreground")}>
                 {state === "late" ? "Overdue · " : ""}{m.dueDate ? dateText(m.dueDate) : "No date"}
               </p>
-              <p className="text-[13px] text-muted-foreground">{STATUS_WORDS[m.status] ?? m.status}{m.isRequired ? "" : " · optional"}</p>
+              <p className="text-os-ui text-muted-foreground">{STATUS_WORDS[m.status] ?? m.status}{m.isRequired ? "" : " · optional"}</p>
             </div>
           </li>
         ))}
@@ -93,10 +93,10 @@ function AttentionRow({ a, recovery }: { a: AttentionItem; recovery?: React.Reac
           <span className="text-muted-foreground"> · </span>
           <Link href={a.href} scroll={false} className="font-medium underline-offset-4 hover:underline">{a.title}</Link>
         </p>
-        <p className="break-words text-[13px] text-muted-foreground">Owner: {a.owner} · {a.due ? `Due ${dateText(a.due)}` : "No due date recorded"}</p>
-        {a.expected ? <p className="break-words text-[13px] text-muted-foreground">Expected output: {a.expected}</p> : null}
-        {a.detail ? <p className="break-words text-[13px] text-muted-foreground">{a.detail}</p> : null}
-        {a.next ? <p className="break-words text-[13px]" data-testid="attention-next">Next: {a.next}</p> : null}
+        <p className="break-words text-os-ui text-muted-foreground">Owner: {a.owner} · {a.due ? `Due ${dateText(a.due)}` : "No due date recorded"}</p>
+        {a.expected ? <p className="break-words text-os-ui text-muted-foreground">Expected output: {a.expected}</p> : null}
+        {a.detail ? <p className="break-words text-os-ui text-muted-foreground">{a.detail}</p> : null}
+        {a.next ? <p className="break-words text-os-ui" data-testid="attention-next">Next: {a.next}</p> : null}
         {recovery ? <div className="mt-1.5">{recovery}</div> : null}
       </div>
     </li>
@@ -119,13 +119,13 @@ export function WorkAttention({ needsYou, waiting, importRecovery, nextOnSite, m
   }
   const group = (title: string, items: readonly AttentionItem[], testid: string, empty: string) => (
     <div className="min-w-0" data-testid={testid}>
-      <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{title} <span className="tabular-nums">({items.length})</span></h3>
+      <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{title} <span className="tabular-nums">({items.length})</span></h3>
       {items.length === 0 ? <p className="py-2 text-sm text-muted-foreground">{empty}</p> : (
         <ul className="divide-y divide-border/70">
           {items.slice(0, max).map((a) => <AttentionRow key={a.key} a={a} recovery={a.recovery === "import" ? importRecovery : undefined} />)}
         </ul>
       )}
-      {items.length > max ? <p className="pt-1 text-[13px] text-muted-foreground">Showing {max} of {items.length}. The task list and Deliverables have the rest.</p> : null}
+      {items.length > max ? <p className="pt-1 text-os-ui text-muted-foreground">Showing {max} of {items.length}. The task list and Deliverables have the rest.</p> : null}
     </div>
   );
   return (
@@ -150,11 +150,11 @@ export function DeliverySummary({ facts }: { facts: readonly SummaryFact[] }) {
       <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
         {facts.map((f) => (
           <div key={f.label} className="min-w-0">
-            <dt className="text-[13px] text-muted-foreground">{f.label}</dt>
+            <dt className="text-os-ui text-muted-foreground">{f.label}</dt>
             <dd className="break-words text-sm">
               <span className={cn("block font-medium", f.tone === "red" ? TONE_TEXT.red : f.tone === "amber" ? TONE_TEXT.amber : undefined)}>{f.value}</span>
-              {f.detail ? <span className="block text-[13px] text-muted-foreground">{f.detail}</span> : null}
-              <Link href={f.href} className="mt-0.5 block w-fit text-[13px] font-medium text-accent underline-offset-4 hover:underline">{f.linkText}</Link>
+              {f.detail ? <span className="block text-os-ui text-muted-foreground">{f.detail}</span> : null}
+              <Link href={f.href} className="mt-0.5 block w-fit text-os-ui font-medium text-accent underline-offset-4 hover:underline">{f.linkText}</Link>
             </dd>
           </div>
         ))}
@@ -198,7 +198,7 @@ export function RecentActivity({ lines, failed, historyHref }: { lines: readonly
     <section aria-label="Recent activity" className="os-card p-4" data-testid="recent-activity">
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <h2 className="font-heading text-base font-semibold">Recent activity<InfoHint label="recent activity" className="ml-1">The latest changes to dates, status and people, new output versions, review decisions and site schedule changes, newest first. Chat messages and task comments are not listed here. History has the full record.</InfoHint></h2>
-        <Link href={historyHref} className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">Full history</Link>
+        <Link href={historyHref} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline">Full history</Link>
       </div>
       {failed.map((what) => <p key={what} className="mb-2 text-sm text-destructive" role="alert" data-testid="recent-activity-failed">Could not load {what}. Reload to try again; the full record is on History.</p>)}
       {lines.length === 0 ? (failed.length === 0 ? <p className="text-sm text-muted-foreground">No change to dates, status or people, and no output version, review decision or site change, is recorded yet.</p> : null) : (
@@ -206,8 +206,8 @@ export function RecentActivity({ lines, failed, historyHref }: { lines: readonly
           {lines.map((l) => (
             <li key={l.key} className="text-sm">
               {l.href ? <Link href={l.href} className="block break-words font-medium underline-offset-4 hover:underline">{l.subject}</Link> : <p className="break-words font-medium">{l.subject}</p>}
-              {l.sentence ? <p className="break-words text-[13px] text-muted-foreground">{l.sentence}</p> : null}
-              <p className="text-[13px] text-muted-foreground">{l.who ? `${l.who} · ` : ""}{l.when}</p>
+              {l.sentence ? <p className="break-words text-os-ui text-muted-foreground">{l.sentence}</p> : null}
+              <p className="text-os-ui text-muted-foreground">{l.who ? `${l.who} · ` : ""}{l.when}</p>
             </li>
           ))}
         </ul>
@@ -228,7 +228,7 @@ export function WorkShortcuts({ items }: { items: readonly { href: string; label
           <li key={i.href} className="text-sm">
             <Link href={i.href} className="font-medium text-accent underline-offset-4 hover:underline">{i.label}</Link>
             {i.hint ? <InfoHint label={i.label} className="ml-1">{i.hint}</InfoHint> : null}
-            {i.note ? <span className="block text-[13px] text-muted-foreground">{i.note}</span> : null}
+            {i.note ? <span className="block text-os-ui text-muted-foreground">{i.note}</span> : null}
           </li>
         ))}
       </ul>
@@ -248,11 +248,11 @@ export function NextOnSiteCard({ booking, count, href, when }: { booking: SiteBo
         <MapPin className="mt-0.5 h-4 w-4 flex-none text-accent" aria-hidden />
         <div className="min-w-0">
           <p className="break-words font-medium">{booking.location}</p>
-          <p className="text-[13px] text-muted-foreground">{when}</p>
-          <p className="text-[13px] text-muted-foreground">{booking.who} · {booking.state === "confirmed" ? "Confirmed" : "Tentative"}</p>
+          <p className="text-os-ui text-muted-foreground">{when}</p>
+          <p className="text-os-ui text-muted-foreground">{booking.who} · {booking.state === "confirmed" ? "Confirmed" : "Tentative"}</p>
         </div>
       </div>
-      <Link href={href} className="mt-2.5 inline-block text-[13px] font-medium text-accent underline-offset-4 hover:underline">{count > 1 ? `View all ${count} site bookings` : "Open site plan"}</Link>
+      <Link href={href} className="mt-2.5 inline-block text-os-ui font-medium text-accent underline-offset-4 hover:underline">{count > 1 ? `View all ${count} site bookings` : "Open site plan"}</Link>
     </section>
   );
 }

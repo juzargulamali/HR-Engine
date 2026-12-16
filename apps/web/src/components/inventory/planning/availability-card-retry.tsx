@@ -14,7 +14,7 @@ export function AvailabilityCardRetry() {
   const [pending, start] = useTransition();
   return (
     <section aria-label="Warehouse stock check" className="rounded-lg border border-border bg-card p-4">
-      <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Warehouse stock check</h3>
+      <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Warehouse stock check</h3>
       <Alert variant="warning" role="alert" className="mt-3">
         <p>Could not load—retry</p>
         <p className="mt-1 text-sm">The stock check for this enquiry did not load. Nothing is wrong with the enquiry itself.</p>

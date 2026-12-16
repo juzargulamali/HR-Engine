@@ -141,13 +141,13 @@ export function Board({ columns, items, onMove, ariaLabel, emptyColumnText = "No
                             {targets.length > 0 ? (
                               <>
                                 <label htmlFor={`${liveId}-mv-${item.id}`} className="sr-only">Move {item.title} to</label>
-                                <Select id={`${liveId}-mv-${item.id}`} value={item.columnId} disabled={busy || pendingId !== null} onChange={(e) => request(item, e.target.value)} className="h-8 text-[13px]">
+                                <Select id={`${liveId}-mv-${item.id}`} value={item.columnId} disabled={busy || pendingId !== null} onChange={(e) => request(item, e.target.value)} className="h-8 text-os-ui">
                                   <option value={item.columnId}>{busy ? "Saving…" : `Move to… (now ${col.label})`}</option>
                                   {targets.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                                 </Select>
                               </>
                             ) : item.lockedReason ? (
-                              <p className="text-[13px] text-muted-foreground">{item.lockedReason}</p>
+                              <p className="text-os-ui text-muted-foreground">{item.lockedReason}</p>
                             ) : null}
                             {errors[item.id] ? <p role="alert" className="mt-1.5 text-sm text-destructive">{errors[item.id]}</p> : null}
                           </div>

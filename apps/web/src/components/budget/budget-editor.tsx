@@ -176,8 +176,8 @@ export function BudgetEditor({ view, version }: { view: PbxBudgetView; version: 
         <div className="min-w-0">
           <div className="text-sm text-muted-foreground">{isAddition ? "Requested additional budget" : "Total budget"}</div>
           <div className="font-heading text-xl font-semibold tabular-nums">{money(grand, currency)}</div>
-          {incomplete > 0 ? <div className="text-[13px] text-[hsl(var(--os-amber))]">{incomplete} line{incomplete === 1 ? "" : "s"} still need a number (not counted yet).</div> : null}
-          {dirty ? <div className="text-[13px] text-muted-foreground">Unsaved changes</div> : null}
+          {incomplete > 0 ? <div className="text-os-ui text-[hsl(var(--os-amber))]">{incomplete} line{incomplete === 1 ? "" : "s"} still need a number (not counted yet).</div> : null}
+          {dirty ? <div className="text-os-ui text-muted-foreground">Unsaved changes</div> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="ghost" onClick={() => { if (window.confirm("Discard this draft? Nothing here will be kept.")) discard.run(() => discardDraft({ projectId: view.project.id, versionId: version.id })); }} disabled={busy}>Discard draft</Button>
@@ -239,7 +239,7 @@ function RowFields({ row, currency, total, petrol, meal, disabled, onChange, onR
         })}
         <div className="flex items-center justify-between gap-3 lg:justify-end">
           <div className="text-right">
-            <div className="text-[13px] text-muted-foreground">Line total</div>
+            <div className="text-os-ui text-muted-foreground">Line total</div>
             <div className="font-semibold tabular-nums" data-testid="line-total">{total === null ? "—" : money(total, currency)}</div>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={onDuplicate} disabled={disabled} aria-label={`Duplicate the line ${row.description || "without a description"}`}><Copy className="h-4 w-4" aria-hidden /></Button>
@@ -247,15 +247,15 @@ function RowFields({ row, currency, total, petrol, meal, disabled, onChange, onR
         </div>
       </div>
       {fields.includes("days") && span !== null && row.days === "" ? (
-        <p className="text-[13px] text-muted-foreground">These dates cover {span} day{span === 1 ? "" : "s"}. <button type="button" className="font-medium underline underline-offset-2" onClick={() => onChange({ days: String(span) })}>Use {span}</button></p>
+        <p className="text-os-ui text-muted-foreground">These dates cover {span} day{span === 1 ? "" : "s"}. <button type="button" className="font-medium underline underline-offset-2" onClick={() => onChange({ days: String(span) })}>Use {span}</button></p>
       ) : null}
       {sug && rateKey && row.rate === "" ? (
-        <p className="text-[13px] text-muted-foreground">
+        <p className="text-os-ui text-muted-foreground">
           {sug.confirmed ? `Company rate: ${RATE_LABELS_BY_KEY[rateKey]} ${moneyText(sug.value, currency)}.` : `Suggested ${RATE_LABELS_BY_KEY[rateKey].toLowerCase()} ${moneyText(sug.value, currency)} — not yet confirmed by Finance.`}{" "}
           <button type="button" className="font-medium underline underline-offset-2" onClick={() => onChange({ rate: String(sug.value), rate_key: sug.confirmed ? rateKey : "" })}>Use {sug.value}</button>
         </p>
       ) : null}
-      {differs ? <p className="text-[13px] text-[hsl(var(--os-amber))]">Differs from the company rate ({moneyText(configured!, currency)}). The approver will see both.</p> : null}
+      {differs ? <p className="text-os-ui text-[hsl(var(--os-amber))]">Differs from the company rate ({moneyText(configured!, currency)}). The approver will see both.</p> : null}
     </div>
   );
 }

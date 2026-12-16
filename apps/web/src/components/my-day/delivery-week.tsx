@@ -36,7 +36,7 @@ export function DeliveryWeekCard({ week }: { week: DeliveryWeek | "error" }) {
       {/* Wide screens: the week grid. */}
       <div className="hidden md:block" aria-hidden>
         <div className="overflow-hidden rounded-xl border border-border bg-[hsl(var(--field))]">
-          <div className="grid grid-cols-[minmax(9rem,12rem)_1fr] border-b border-border bg-[hsl(var(--secondary)/0.55)] text-[13px] font-semibold text-muted-foreground">
+          <div className="grid grid-cols-[minmax(9rem,12rem)_1fr] border-b border-border bg-[hsl(var(--secondary)/0.55)] text-os-ui font-semibold text-muted-foreground">
             <div className="px-3 py-2">Project</div>
             <div className="grid grid-cols-7">
               {week.days.map((d) => (
@@ -61,7 +61,7 @@ export function DeliveryWeekCard({ week }: { week: DeliveryWeek | "error" }) {
           </li>
         ))}
       </ul>
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] text-muted-foreground" aria-label="Key">
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-os-ui text-muted-foreground" aria-label="Key">
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-5 rounded-full bg-[hsl(var(--fill-teal))]" aria-hidden />In progress</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-5 rounded-full border border-[hsl(var(--fill-blue)/0.6)] bg-[hsl(var(--fill-blue)/0.22)]" aria-hidden />Planned</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-5 rounded-full border border-border bg-[hsl(var(--foreground)/0.08)]" aria-hidden />Done</span>
@@ -78,12 +78,12 @@ function GridRow({ row, todayCol }: { row: DeliveryRow; todayCol: number | null 
     <div className="grid grid-cols-[minmax(9rem,12rem)_1fr] border-b border-border/70 last:border-b-0">
       <div className="min-w-0 px-3 py-2.5">
         <p className="truncate text-sm font-semibold" title={row.project.name}>{row.project.name}</p>
-        <p className="truncate text-[12.5px] text-muted-foreground">{row.project.reference}{row.project.pmName ? ` · ${row.project.pmName}` : ""}</p>
+        <p className="truncate text-os-ui-sm text-muted-foreground">{row.project.reference}{row.project.pmName ? ` · ${row.project.pmName}` : ""}</p>
       </div>
       <div className="relative grid grid-cols-7 content-center gap-y-1 py-2" style={{ gridTemplateRows: `repeat(${row.lanes + (row.marks.length > 0 ? 1 : 0)}, 1.5rem)` }}>
         {Array.from({ length: 7 }, (_, c) => <div key={c} className={cn("pointer-events-none border-l border-border/50 first:border-l-0", c === todayCol && "bg-[hsl(var(--fill-teal)/0.10)]")} style={{ gridColumn: c + 1, gridRow: `1 / span ${row.lanes + (row.marks.length > 0 ? 1 : 0)}` }} />)}
         {row.bars.map((b) => (
-          <div key={b.id} title={`${b.title} (${BAR_WORDS[b.status]})`} className={cn("z-[5] mx-0.5 flex min-w-0 items-center border px-2 text-[12.5px] font-medium", BAR_STYLE[b.status], b.cutStart ? "rounded-l-none" : "rounded-l-full", b.cutEnd ? "rounded-r-none" : "rounded-r-full")} style={{ gridColumn: `${b.col + 1} / span ${b.span}`, gridRow: b.lane + 1 }}>
+          <div key={b.id} title={`${b.title} (${BAR_WORDS[b.status]})`} className={cn("z-[5] mx-0.5 flex min-w-0 items-center border px-2 text-os-ui-sm font-medium", BAR_STYLE[b.status], b.cutStart ? "rounded-l-none" : "rounded-l-full", b.cutEnd ? "rounded-r-none" : "rounded-r-full")} style={{ gridColumn: `${b.col + 1} / span ${b.span}`, gridRow: b.lane + 1 }}>
             <span className="truncate">{b.title}</span>
           </div>
         ))}
@@ -91,7 +91,7 @@ function GridRow({ row, todayCol }: { row: DeliveryRow; todayCol: number | null 
           const next = row.marks[i + 1];
           const span = next && next.col <= m.col + 1 ? 1 : Math.min(2, 7 - m.col);
           return (
-            <div key={m.id} title={`${m.title}: milestone ${MARK_WORDS[m.state]}`} className="z-[5] flex min-w-0 items-center gap-1.5 pl-1 text-[12.5px]" style={{ gridColumn: `${m.col + 1} / span ${span}`, gridRow: markLane + 1 }}>
+            <div key={m.id} title={`${m.title}: milestone ${MARK_WORDS[m.state]}`} className="z-[5] flex min-w-0 items-center gap-1.5 pl-1 text-os-ui-sm" style={{ gridColumn: `${m.col + 1} / span ${span}`, gridRow: markLane + 1 }}>
               <span className={cn("h-2.5 w-2.5 flex-none rotate-45", MARK_STYLE[m.state])} />
               <span className="truncate">{m.title}</span>
             </div>

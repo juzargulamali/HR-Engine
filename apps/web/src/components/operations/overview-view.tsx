@@ -103,13 +103,13 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
                 <li key={p.id} className="grid gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto]" data-testid={`ops-install-${p.reference}`}>
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-1"><Link href={`/projects/${p.id}/work`} className="min-w-0 break-words text-sm font-medium text-accent underline-offset-4 hover:underline">{p.reference} {p.name}</Link><HealthBadge health={h.health} /></p>
-                    <p className="mt-0.5 text-[13px] text-muted-foreground">{p.pm_id ? p.pm : "No Project Manager"}{p.venue ? ` · ${p.venue}` : ""}</p>
-                    {p.edition ? <p className="text-[12.5px] text-muted-foreground" data-testid="ops-edition">{p.edition}</p> : null}
-                    {h.health !== "on_track" ? <p className="mt-0.5 text-[13px]"><Link href={h.evidence[0]!.href} className="underline-offset-4 hover:underline">{h.evidence[0]!.text}</Link>{h.evidence.length > 1 ? <span className="text-muted-foreground"> · {h.evidence.length - 1} more below</span> : null}</p> : null}
+                    <p className="mt-0.5 text-os-ui text-muted-foreground">{p.pm_id ? p.pm : "No Project Manager"}{p.venue ? ` · ${p.venue}` : ""}</p>
+                    {p.edition ? <p className="text-os-ui-sm text-muted-foreground" data-testid="ops-edition">{p.edition}</p> : null}
+                    {h.health !== "on_track" ? <p className="mt-0.5 text-os-ui"><Link href={h.evidence[0]!.href} className="underline-offset-4 hover:underline">{h.evidence[0]!.text}</Link>{h.evidence.length > 1 ? <span className="text-muted-foreground"> · {h.evidence.length - 1} more below</span> : null}</p> : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-col sm:items-end sm:justify-center">
                     <span className="text-sm"><KindMark kind={p.by} /> <span className="font-medium">{dateText(p.start)}</span> <span className="text-muted-foreground">({inDays(p.in_days)} · project header)</span></span>
-                    {r ? <ReadinessBar value={r} /> : <span className="text-[12.5px] text-muted-foreground">{p.equipment.length === 0 ? "No equipment request recorded" : "No equipment lines waiting to be reserved"}</span>}
+                    {r ? <ReadinessBar value={r} /> : <span className="text-os-ui-sm text-muted-foreground">{p.equipment.length === 0 ? "No equipment request recorded" : "No equipment lines waiting to be reserved"}</span>}
                   </div>
                 </li>
               ); })}
@@ -119,14 +119,14 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
 
         <Panel className="xl:col-start-2 xl:row-start-1" title={`Delivery timeline, next ${TIMELINE_DAYS} days`}
           hint={<><p>The rest of the next {TIMELINE_DAYS} days, in date order, with installation, show and dismantling of one project run or one enquiry under one row. Each site activity links to its row on the Site schedule.</p><p className="mt-1.5">Enquiries without a project yet carry Sales dates and are tentative until Sales confirms them or wins the enquiry. An enquiry that already has a project is listed only through the project.</p></>}>
-          {up.state !== "ok" ? <p role="status" className="mb-2 text-[13px] text-[hsl(var(--os-amber))]">⚠ {up.state === "error" ? "Enquiry dates could not be loaded, so only project dates are shown." : "Enquiry dates are not shown."}</p> : null}
+          {up.state !== "ok" ? <p role="status" className="mb-2 text-os-ui text-[hsl(var(--os-amber))]">⚠ {up.state === "error" ? "Enquiry dates could not be loaded, so only project dates are shown." : "Enquiry dates are not shown."}</p> : null}
           {groups.length === 0 ? <Muted>No further dated activity, project date or Sales date falls in the next {TIMELINE_DAYS} days.</Muted> : (
             <ol className="space-y-3" data-testid="ops-timeline">
               {groups.map((g) => (
                 <li key={g.key} className="rounded-md border p-2.5" data-testid={`ops-group-${g.key}`}>
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-os-ui">
                     <Link href={g.href} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{g.title}</Link>
-                    {g.source === "sales" ? <span className="rounded border border-dashed px-1 py-0.5 text-[11.5px] text-muted-foreground">{g.tentative ? "Tentative" : "Sales dates"}</span> : null}
+                    {g.source === "sales" ? <span className="rounded border border-dashed px-1 py-0.5 text-os-fine text-muted-foreground">{g.tentative ? "Tentative" : "Sales dates"}</span> : null}
                   </p>
                   <ul className="mt-1 space-y-1">{g.entries.map((e) => <SiteRow key={e.key} e={e} compact />)}</ul>
                 </li>
@@ -143,12 +143,12 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
               {weeks.map((w) => (
                 <li key={w.key} data-testid={`ops-week-${w.key}`}>
                   <div className="flex items-center gap-3">
-                    <span className="w-28 flex-none text-[13px] font-medium sm:w-36">{w.from && w.to && w.key !== "passed" ? <>{w.label.startsWith("Week of") ? dateText(w.from) : w.label}<span className="block text-[11.5px] font-normal text-muted-foreground">{dateRangeText(w.from, w.to)}</span></> : w.label}</span>
+                    <span className="w-28 flex-none text-os-ui font-medium sm:w-36">{w.from && w.to && w.key !== "passed" ? <>{w.label.startsWith("Week of") ? dateText(w.from) : w.label}<span className="block text-os-fine font-normal text-muted-foreground">{dateRangeText(w.from, w.to)}</span></> : w.label}</span>
                     <CountBar count={w.projects.length} max={maxWeek} />
                     <span className="w-6 flex-none text-right text-sm font-semibold tabular-nums">{w.projects.length}</span>
                   </div>
                   {w.projects.length > 0 ? (
-                    <ul className="mt-1 space-y-0.5 border-l pl-3 text-[13px] sm:ml-[9.75rem] sm:border-l-0 sm:pl-0">
+                    <ul className="mt-1 space-y-0.5 border-l pl-3 text-os-ui sm:ml-[9.75rem] sm:border-l-0 sm:pl-0">
                       {w.projects.slice(0, WEEK_LIST).map((p) => <li key={p.id} className="flex flex-wrap items-baseline gap-x-2"><Link href={`/projects/${p.id}/work`} className="min-w-0 break-words underline-offset-4 hover:underline">{p.reference} {p.name}</Link><span className="text-muted-foreground">{p.install_start ?? p.event_start ? dateText((p.install_start ?? p.event_start)!) : "no date"} · {p.pm_id ? p.pm : "no Project Manager"}</span></li>)}
                       {w.projects.length > WEEK_LIST ? <li className="text-muted-foreground">and {w.projects.length - WEEK_LIST} more, listed under Project health below</li> : null}
                     </ul>
@@ -165,9 +165,9 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
             <ul className="divide-y" data-testid="ops-equipment">
               {issues.map((x) => (
                 <li key={x.key} className="py-2.5 first:pt-0 last:pb-0" data-testid={`ops-equipment-${x.kind}`}>
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"><Badge variant="outline" className={cn(x.kind === "shortage" || x.kind === "release_failed" || x.kind === "overdue_return" ? "border-[hsl(var(--os-red)/0.55)] text-[hsl(var(--os-red))]" : "border-[hsl(var(--os-amber)/0.5)] text-[hsl(var(--os-amber))]")}>{EQUIPMENT_ISSUE_WORDS[x.kind]}</Badge><Link href={x.href} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{x.project}</Link>{x.code ? <Link href={x.href} className="font-mono text-[12.5px] text-accent underline-offset-4 hover:underline" data-testid={`ops-request-${x.code}`}>{x.code}</Link> : null}</p>
-                  <p className="mt-0.5 text-[13px] text-muted-foreground">{x.text} · <span className="text-foreground">With {x.owner}</span></p>
-                  <p className="text-[13px]" data-testid={`ops-next-${x.key}`}><span className="text-muted-foreground">Next:</span> {x.next}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm"><Badge variant="outline" className={cn(x.kind === "shortage" || x.kind === "release_failed" || x.kind === "overdue_return" ? "border-[hsl(var(--os-red)/0.55)] text-[hsl(var(--os-red))]" : "border-[hsl(var(--os-amber)/0.5)] text-[hsl(var(--os-amber))]")}>{EQUIPMENT_ISSUE_WORDS[x.kind]}</Badge><Link href={x.href} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{x.project}</Link>{x.code ? <Link href={x.href} className="font-mono text-os-ui-sm text-accent underline-offset-4 hover:underline" data-testid={`ops-request-${x.code}`}>{x.code}</Link> : null}</p>
+                  <p className="mt-0.5 text-os-ui text-muted-foreground">{x.text} · <span className="text-foreground">With {x.owner}</span></p>
+                  <p className="text-os-ui" data-testid={`ops-next-${x.key}`}><span className="text-muted-foreground">Next:</span> {x.next}</p>
                 </li>
               ))}
             </ul>
@@ -216,9 +216,9 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
             <ul className="divide-y" data-testid="ops-coming">
               {up.data.slice(0, 5).map((r) => { const dates = datesWord(r); const ev = eventLine(r); return (
                 <li key={r.id} className="py-2.5 text-sm first:pt-0 last:pb-0">
-                  <p className="flex flex-wrap items-baseline gap-x-2"><Link href={`${upcomingHref}&q=${encodeURIComponent(r.reference)}`} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{ev.event}</Link><span className="font-mono text-[12.5px] text-muted-foreground">{r.reference}</span></p>
-                  <p className="text-[13px] text-muted-foreground">{r.install_start || r.event_start ? dateText((r.install_start ?? r.event_start)!) : "No date recorded"} · {dates.tentative ? "Tentative" : r.won ? "Won" : "Dates confirmed"}{ev.venue ? ` · ${ev.venue}` : ""}</p>
-                  <p className="text-[13px]">Next: {nextUnresolved(r)}</p>
+                  <p className="flex flex-wrap items-baseline gap-x-2"><Link href={`${upcomingHref}&q=${encodeURIComponent(r.reference)}`} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{ev.event}</Link><span className="font-mono text-os-ui-sm text-muted-foreground">{r.reference}</span></p>
+                  <p className="text-os-ui text-muted-foreground">{r.install_start || r.event_start ? dateText((r.install_start ?? r.event_start)!) : "No date recorded"} · {dates.tentative ? "Tentative" : r.won ? "Won" : "Dates confirmed"}{ev.venue ? ` · ${ev.venue}` : ""}</p>
+                  <p className="text-os-ui">Next: {nextUnresolved(r)}</p>
                 </li>
               ); })}
             </ul>
@@ -228,10 +228,10 @@ export function OverviewView({ header, companies, company, ov, up, sites, crew, 
 
         <Panel title={`Team pressure (${overlaps.length})`}
           hint={<><p>People on two projects whose dates overlap, a crew member on two confirmed site assignments that overlap, and reviews past the task&apos;s date. Each overlap names the person and lists both assignments with their dates or times and a link to each. Only what is recorded; it is not a capacity figure.</p><p className="mt-1.5">Times are local time at each site. An assignment in a company you are not an Operations Manager of is shown as a time window only, with no project name and no link.</p></>}>
-          {crew && crew.state === "error" ? <p className="mb-2 text-[13px] text-[hsl(var(--os-amber))]" role="status" data-testid="ops-crew-overlaps-error">Who is booked twice could not be loaded. Overlapping crewed activities are listed without names; check the Site schedule.</p> : null}
-          {crewRead?.truncated ? <p className="mb-2 text-[13px] text-muted-foreground" data-testid="ops-crew-overlaps-more">Showing the first {crewRead.overlaps.length} of {crewRead.total} overlapping assignments.</p> : null}
+          {crew && crew.state === "error" ? <p className="mb-2 text-os-ui text-[hsl(var(--os-amber))]" role="status" data-testid="ops-crew-overlaps-error">Who is booked twice could not be loaded. Overlapping crewed activities are listed without names; check the Site schedule.</p> : null}
+          {crewRead?.truncated ? <p className="mb-2 text-os-ui text-muted-foreground" data-testid="ops-crew-overlaps-more">Showing the first {crewRead.overlaps.length} of {crewRead.total} overlapping assignments.</p> : null}
           {overlaps.length === 0 ? <Muted>{crew && crew.state === "error" ? "Nothing else is recorded." : "Nothing recorded."}</Muted> : (
-            <ul className="space-y-2.5 text-[13px]" data-testid="ops-pressure">
+            <ul className="space-y-2.5 text-os-ui" data-testid="ops-pressure">
               {overlaps.map((x) => (
                 <li key={x.key} data-testid={x.commitments ? "ops-pressure-pair" : undefined} data-kind={x.kind}>
                   {x.kind === "crew_overlap" && x.who ? <p><span className="font-medium" data-testid="ops-overlap-person">{x.who}</span> is on two confirmed assignments that overlap.</p> : <Link href={x.href} className="underline-offset-4 hover:underline">{x.text}</Link>}
@@ -262,17 +262,17 @@ function HealthCard({ p, health, chatHref }: { p: OverviewProject; health: Retur
         <Link href={`/projects/${p.id}/work`} className="min-w-0 break-words text-sm font-medium text-accent underline-offset-4 hover:underline">{p.reference} {p.name}</Link>
         <HealthBadge health={health.health} />
       </div>
-      <p className="mt-1 text-[13px] text-muted-foreground">
+      <p className="mt-1 text-os-ui text-muted-foreground">
         {p.pm_id ? p.pm : "No Project Manager"} · {p.install_start ? `Installation ${dateText(p.install_start)}` : p.event_start ? `Show ${dateRangeText(p.event_start, p.event_end)}` : "No date recorded"}{isFinished(p.status) ? " · Delivery complete" : ""}
       </p>
-      {p.edition ? <p className="text-[12.5px] text-muted-foreground" data-testid="ops-edition">{p.edition}</p> : null}
-      <ul className="mt-2 space-y-0.5 text-[13px]" aria-label="Evidence">
+      {p.edition ? <p className="text-os-ui-sm text-muted-foreground" data-testid="ops-edition">{p.edition}</p> : null}
+      <ul className="mt-2 space-y-0.5 text-os-ui" aria-label="Evidence">
         {shown.map((e, i) => <li key={i} className="flex gap-1.5"><span aria-hidden className="text-muted-foreground">›</span><Link href={e.href} className="min-w-0 break-words underline-offset-4 hover:underline">{e.text}</Link></li>)}
         {health.evidence.length > shown.length ? <li className="text-muted-foreground">and {health.evidence.length - shown.length} more on the project</li> : null}
       </ul>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        {r ? <ReadinessBar value={r} /> : <span className="text-[12.5px] text-muted-foreground">{p.equipment.length === 0 ? <Unknown>No equipment request recorded</Unknown> : `${p.tasks_open} open task${p.tasks_open === 1 ? "" : "s"}`}</span>}
-        {chatHref ? <Link href={chatHref} className="text-[13px] text-accent underline-offset-4 hover:underline">Project chat</Link> : null}
+        {r ? <ReadinessBar value={r} /> : <span className="text-os-ui-sm text-muted-foreground">{p.equipment.length === 0 ? <Unknown>No equipment request recorded</Unknown> : `${p.tasks_open} open task${p.tasks_open === 1 ? "" : "s"}`}</span>}
+        {chatHref ? <Link href={chatHref} className="text-os-ui text-accent underline-offset-4 hover:underline">Project chat</Link> : null}
       </div>
     </li>
   );
@@ -287,8 +287,8 @@ function DecisionRow({ d }: { d: DecisionItem }) {
           <Badge variant="outline" className={cn(d.kind === "pm_unassigned" || d.kind === "at_risk_installation" ? "border-[hsl(var(--os-red)/0.55)] text-[hsl(var(--os-red))]" : "border-[hsl(var(--os-amber)/0.5)] text-[hsl(var(--os-amber))]")}>{DECISION_WORDS[d.kind]}</Badge>
           <span className="min-w-0 break-words font-medium">{d.title}</span>
         </p>
-        <p className="mt-1 text-[13px] text-muted-foreground">{d.detail}</p>
-        <p className="mt-1 text-[13px]"><span className="text-muted-foreground">{d.mine ? "Assigned to you" : "With"}</span>{d.mine ? null : <> <span className="font-medium">{d.owner}</span></>}{d.date ? <> <span className="text-muted-foreground">· since</span> {dateText(d.date)}</> : null}</p>
+        <p className="mt-1 text-os-ui text-muted-foreground">{d.detail}</p>
+        <p className="mt-1 text-os-ui"><span className="text-muted-foreground">{d.mine ? "Assigned to you" : "With"}</span>{d.mine ? null : <> <span className="font-medium">{d.owner}</span></>}{d.date ? <> <span className="text-muted-foreground">· since</span> {dateText(d.date)}</> : null}</p>
       </div>
       <Link href={d.href} className={cn(buttonVariants({ variant: d.kind === "pm_unassigned" || d.mine ? "default" : "outline", size: "sm" }), "flex-none")}>{d.action}</Link>
     </li>
@@ -297,8 +297,8 @@ function DecisionRow({ d }: { d: DecisionItem }) {
 
 /** Why the site activity read is not the source of the dates below (not installed, failed, or cut at its limit). A failed read is never drawn as "nothing scheduled". */
 function SitesNote({ sites }: { sites: OpsResult<SiteActivityRead[]> }) {
-  if (sites.state === "ok") return sites.data.length >= SITE_ACTIVITY_LIMIT ? <p role="status" className="mb-2 text-[13px] text-[hsl(var(--os-amber))]">⚠ Only the first {SITE_ACTIVITY_LIMIT} dated activities are read. Open a project&apos;s Site schedule for the rest.</p> : null;
-  return <p role="status" className="mb-2 text-[13px] text-[hsl(var(--os-amber))]" data-testid="ops-sites-fallback">⚠ {sites.state === "error" ? "Site activities could not be loaded" : sites.state === "denied" ? "Site activities are not shown to you" : "Site activities are not installed here yet"}, so the dates below come from the project headers and say so.</p>;
+  if (sites.state === "ok") return sites.data.length >= SITE_ACTIVITY_LIMIT ? <p role="status" className="mb-2 text-os-ui text-[hsl(var(--os-amber))]">⚠ Only the first {SITE_ACTIVITY_LIMIT} dated activities are read. Open a project&apos;s Site schedule for the rest.</p> : null;
+  return <p role="status" className="mb-2 text-os-ui text-[hsl(var(--os-amber))]" data-testid="ops-sites-fallback">⚠ {sites.state === "error" ? "Site activities could not be loaded" : sites.state === "denied" ? "Site activities are not shown to you" : "Site activities are not installed here yet"}, so the dates below come from the project headers and say so.</p>;
 }
 
 /** One dated entry (a site activity, a labelled project-header fallback, or a Sales date): kind, state in words, title, when, venue, who, and the exact link. A passed date says what is needed, never "started". */
@@ -306,7 +306,7 @@ function SiteRow({ e, compact = false }: { e: TimelineEntry; compact?: boolean }
   const testId = e.activityId ? `ops-activity-${e.activityId}` : `ops-entry-${e.key}`;
   const when = e.when ?? `${dateText(e.date)}${e.until && e.until !== e.date ? ` to ${dateText(e.until)}` : ""}`;
   return (
-    <li className={cn("min-w-0 text-[13px]", !compact && "py-2.5 first:pt-0 last:pb-0")} data-testid={testId} data-source={e.source} data-passed={e.passed ? "1" : undefined}>
+    <li className={cn("min-w-0 text-os-ui", !compact && "py-2.5 first:pt-0 last:pb-0")} data-testid={testId} data-source={e.source} data-passed={e.passed ? "1" : undefined}>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <KindMark kind={e.kind} />
         <Link href={e.href} className="min-w-0 break-words font-medium underline-offset-4 hover:underline">{compact ? (e.activityTitle ?? e.statusLabel) : `${e.activityTitle ?? e.title}${e.activityTitle ? ` · ${e.title}` : ""}`}</Link>

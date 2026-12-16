@@ -97,7 +97,7 @@ export function Field({ label, htmlFor, hint, help, children, className }: { lab
     <div className={cn("min-w-0 space-y-1", className)}>
       <span className="flex items-center gap-1"><Label htmlFor={htmlFor} className="text-sm">{label}</Label>{help ? <InfoHint label={label}>{help}</InfoHint> : null}</span>
       {children}
-      {hint ? <p className="text-[13px] text-muted-foreground">{hint}</p> : null}
+      {hint ? <p className="text-os-ui text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }
@@ -106,9 +106,9 @@ export function Field({ label, htmlFor, hint, help, children, className }: { lab
 export function Figure({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "over" | "under" | null }) {
   return (
     <div className="os-card min-w-0 px-3.5 py-2.5">
-      <div className="text-[13px] leading-tight text-muted-foreground">{label}</div>
+      <div className="text-os-ui leading-tight text-muted-foreground">{label}</div>
       <div className={cn("mt-1 font-heading text-xl font-semibold leading-tight tabular-nums", tone === "over" && "text-[hsl(var(--os-red))]", tone === "under" && "text-[hsl(var(--os-green))]")}>{value}</div>
-      {hint ? <div className="mt-0.5 text-[12px] leading-tight text-muted-foreground">{hint}</div> : null}
+      {hint ? <div className="mt-0.5 text-os-fine leading-tight text-muted-foreground">{hint}</div> : null}
     </div>
   );
 }

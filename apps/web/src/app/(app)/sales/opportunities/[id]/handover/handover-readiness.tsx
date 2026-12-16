@@ -29,7 +29,7 @@ export function HandoverReadiness({ readiness, phase }: { readiness: Readiness; 
       {phase === "preparing" ? <p className="mt-1 text-sm text-muted-foreground">{ready ? "The scope of work is written, so the brief can be submitted. Check the two lists first." : "One thing stops the submission. It is first under Needs attention."}</p> : null}
       <div className="mt-3 grid gap-x-8 gap-y-4 lg:grid-cols-2">
         <div className="min-w-0" data-testid="handover-transfers">
-          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">What transfers to the project</h4>
+          <h4 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">What transfers to the project</h4>
           <dl className="mt-1 divide-y divide-border/70 text-sm">
             {transfers.map((t) => (
               <div key={t.key} className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] gap-x-3 py-1.5">
@@ -40,7 +40,7 @@ export function HandoverReadiness({ readiness, phase }: { readiness: Readiness; 
           </dl>
         </div>
         <div className="min-w-0" data-testid="handover-attention-list">
-          <h4 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{phase === "accepted" ? "What was not copied" : "Needs attention, before or after"}</h4>
+          <h4 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{phase === "accepted" ? "What was not copied" : "Needs attention, before or after"}</h4>
           <ul className="mt-1 divide-y divide-border/70 text-sm">
             {attention.map((a) => {
               const Icon = KIND_ICON[a.kind];

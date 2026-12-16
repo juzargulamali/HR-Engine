@@ -48,7 +48,7 @@ export function TaskDetailBody({ data, view, taskHref, focusVersionId }: { data:
           <span className={cn("text-sm", row.due.overdue ? "font-medium text-destructive" : "text-muted-foreground")}>{task.due_date ? `Due ${row.due.text}` : "No due date recorded"}</span>
         </div>
         <p className="mt-2 text-sm font-medium" data-testid="task-next-step-text">{step.text}</p>
-        {task.blocked_at ? <p className="mt-0.5 text-[13px] text-muted-foreground">Blocked since {formatDateTime(task.blocked_at)}.{data.canUnblock ? " You can clear the blocker under More." : ""}</p> : null}
+        {task.blocked_at ? <p className="mt-0.5 text-os-ui text-muted-foreground">Blocked since {formatDateTime(task.blocked_at)}.{data.canUnblock ? " You can clear the blocker under More." : ""}</p> : null}
         {main.length > 0 ? <div className="mt-2.5"><TaskPrimaryAction row={control} moves={main} /></div> : null}
       </section>
 
@@ -103,7 +103,7 @@ export function TaskDetailBody({ data, view, taskHref, focusVersionId }: { data:
             {data.comments.map((c) => (
               <li key={c.id} className="rounded-md border border-border p-3">
                 <p className="whitespace-pre-wrap text-sm">{c.body}</p>
-                <p className="mt-1 text-[13px] text-muted-foreground">{view.nameOf(c.author_id)} · {formatDateTime(c.created_at)}{c.edited_at ? " · edited" : ""}</p>
+                <p className="mt-1 text-os-ui text-muted-foreground">{view.nameOf(c.author_id)} · {formatDateTime(c.created_at)}{c.edited_at ? " · edited" : ""}</p>
               </li>
             ))}
           </ul>
@@ -144,7 +144,7 @@ export function TaskDetailBody({ data, view, taskHref, focusVersionId }: { data:
             {data.events.map((e) => (
               <li key={e.id} className="border-l-2 border-border pl-3">
                 <p className="text-sm">{describeTaskEvent(e, fmtDay)}</p>
-                <p className="text-[13px] text-muted-foreground">{formatDateTime(e.created_at)} · {e.actor_id ? view.nameOf(e.actor_id) : "System"}</p>
+                <p className="text-os-ui text-muted-foreground">{formatDateTime(e.created_at)} · {e.actor_id ? view.nameOf(e.actor_id) : "System"}</p>
               </li>
             ))}
           </ol>
@@ -159,7 +159,7 @@ function DependencyList({ heading, ids, tasksById, empty, link }: {
 }) {
   return (
     <div>
-      <h3 className="mb-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{heading}</h3>
+      <h3 className="mb-1 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{heading}</h3>
       {ids.length === 0 ? <Muted>{empty}</Muted> : (
         <ul className="space-y-1.5">
           {ids.map((tid) => {

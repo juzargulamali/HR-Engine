@@ -12,7 +12,7 @@ export function OsHero({ eyebrow, title, sub, meta, children }: { eyebrow?: Reac
           {eyebrow ? <p className="os-hero-sub flex min-h-[26px] items-center text-sm sm:hidden">{eyebrow}</p> : null}
           <h1 className="break-words font-heading text-xl font-semibold leading-tight tracking-tight text-white sm:text-3xl">{title}</h1>
           {sub ? <p className="os-hero-sub mt-0.5 text-sm sm:mt-1 sm:text-base">{sub}</p> : null}
-          {meta ? <div className="os-hero-sub mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] sm:mt-3 sm:gap-x-4 sm:gap-y-2 sm:text-sm">{meta}</div> : null}
+          {meta ? <div className="os-hero-sub mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-os-ui sm:mt-3 sm:gap-x-4 sm:gap-y-2 sm:text-sm">{meta}</div> : null}
         </div>
         {children ? <div className="os-hero-actions flex flex-wrap items-center gap-2.5 sm:gap-3">{children}</div> : null}
       </div>

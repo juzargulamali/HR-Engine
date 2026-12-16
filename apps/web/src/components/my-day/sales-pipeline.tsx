@@ -16,9 +16,9 @@ function FollowUpRow({ item }: { item: AttentionItem }) {
     <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 py-2 text-sm">
       <div className="min-w-0">
         <Link href={item.account ? `/sales/accounts/${item.account.id}?company=${item.account.companyId}` : `/sales/opportunities/${item.opportunityId}`} className="break-words font-medium underline-offset-2 hover:underline">{item.title}</Link>
-        <p className="text-[13px] text-muted-foreground">{item.reference} · {item.detail}</p>
+        <p className="text-os-ui text-muted-foreground">{item.reference} · {item.detail}</p>
       </div>
-      <div className="text-right text-[13px]">
+      <div className="text-right text-os-ui">
         {isFollowUp && item.at ? <DueText dueAt={item.at} zone={item.timeZone ?? CRM_TIME_ZONE} /> : <span className="whitespace-nowrap font-medium text-warning">{KIND_LABEL[item.kind]}{item.kind === "hold_review" && item.at ? ` · ${formatDate(item.at)}` : ""}</span>}
       </div>
     </li>
@@ -74,7 +74,7 @@ export function SalesPipeline({ result }: { result: SalesTodayResult }) {
         <div className="mt-3 border-t border-border/70 pt-1">
           <h3 className="sr-only">Your next follow-ups</h3>
           <ul className="divide-y divide-border/60">{attention.slice(0, MAX_ITEMS).map((a, i) => <FollowUpRow key={`${a.kind}-${a.opportunityId}-${i}`} item={a} />)}</ul>
-          {attention.length > MAX_ITEMS ? <p className="pt-1 text-[13px] text-muted-foreground">Showing {MAX_ITEMS} of {attention.length}. <Link href="/sales/follow-ups" className={cardLink}>Open follow-ups</Link></p> : null}
+          {attention.length > MAX_ITEMS ? <p className="pt-1 text-os-ui text-muted-foreground">Showing {MAX_ITEMS} of {attention.length}. <Link href="/sales/follow-ups" className={cardLink}>Open follow-ups</Link></p> : null}
         </div>
       ) : null}
     </MyDayCard>

@@ -227,7 +227,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
               ) : null}
               {others.length > 0 ? (
                 <fieldset className="space-y-1">
-                  <legend className="flex items-center gap-1 text-[13px] font-medium text-muted-foreground">Waits for<InfoHint label="Waits for">Becomes a task dependency at release. A late predecessor shows against this line.</InfoHint></legend>
+                  <legend className="flex items-center gap-1 text-os-ui font-medium text-muted-foreground">Waits for<InfoHint label="Waits for">Becomes a task dependency at release. A late predecessor shows against this line.</InfoHint></legend>
                   <input type="hidden" name="dependsOnPresent" value="1" />
                   <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border p-2">
                     {others.map((o) => (
@@ -278,32 +278,32 @@ export function SequenceDialog({ projectId, itemId, section, members, milestones
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="itemId" value={itemId} />
           <input type="hidden" name="section" value={section} />
-          <p className="text-[13px] text-muted-foreground" data-testid="seq-hint">Add only requirements that are not tasks yet: work that already exists as a task is tracked on the Work page. Empty steps are ignored.</p>
+          <p className="text-os-ui text-muted-foreground" data-testid="seq-hint">Add only requirements that are not tasks yet: work that already exists as a task is tracked on the Work page. Empty steps are ignored.</p>
           <ol className="space-y-3">
             {steps.map((st, n) => (
               <li key={st.id} className="space-y-3 rounded-md border border-border p-3" data-testid={`seq-step-${n}`}>
                 <div>
                   <div className="mb-1 flex items-center justify-between gap-2">
-                    <label htmlFor={`seq-name-${st.id}`} className="text-[13px] font-medium text-muted-foreground">Step {n + 1}</label>
+                    <label htmlFor={`seq-name-${st.id}`} className="text-os-ui font-medium text-muted-foreground">Step {n + 1}</label>
                     <Button type="button" variant="ghost" size="sm" onClick={() => setSteps((all) => all.filter((x) => x.id !== st.id))} aria-label={`Remove step ${n + 1}`}>Remove</Button>
                   </div>
                   <Input id={`seq-name-${st.id}`} name="stepDescription" aria-label={`Step ${n + 1} name`} placeholder="Name this step" value={st.name} onChange={(e) => set(st.id, { name: e.target.value })} maxLength={300} className="w-full" />
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
                   <div className="min-w-0">
-                    <label htmlFor={`seq-owner-${st.id}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Owner</label>
+                    <label htmlFor={`seq-owner-${st.id}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Owner</label>
                     <Select id={`seq-owner-${st.id}`} name="stepOwner" aria-label={`Step ${n + 1} owner`} value={st.owner} onChange={(e) => set(st.id, { owner: e.target.value })} className="w-full min-w-0">
                       <option value="">{defaultOwner}</option>
                       {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </Select>
-                    {st.owner ? <p className="mt-1 break-words text-[13px]" data-testid={`seq-owner-name-${n}`}>Assigned to {memberName.get(st.owner) ?? "the person chosen"}</p> : null}
+                    {st.owner ? <p className="mt-1 break-words text-os-ui" data-testid={`seq-owner-name-${n}`}>Assigned to {memberName.get(st.owner) ?? "the person chosen"}</p> : null}
                   </div>
                   <div className="min-w-0">
-                    <label htmlFor={`seq-start-${st.id}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Start date</label>
+                    <label htmlFor={`seq-start-${st.id}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Start date</label>
                     <Input id={`seq-start-${st.id}`} name="stepStart" type="date" aria-label={`Step ${n + 1} start`} value={st.start} onChange={(e) => set(st.id, { start: e.target.value })} className="w-full" />
                   </div>
                   <div className="min-w-0">
-                    <label htmlFor={`seq-due-${st.id}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Due date</label>
+                    <label htmlFor={`seq-due-${st.id}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Due date</label>
                     <Input id={`seq-due-${st.id}`} name="stepDue" type="date" aria-label={`Step ${n + 1} due`} value={st.due} onChange={(e) => set(st.id, { due: e.target.value })} className="w-full" />
                   </div>
                 </div>
@@ -391,7 +391,7 @@ export function ReleaseDialog({ projectId, itemId, label, preview }: { projectId
                 {preview.waiting.map((w) => (
                   <li key={w.key} data-testid={`dp-release-wait-${w.key}`}>
                     <Link href={`/projects/${projectId}/delivery#dp-${w.key}`} className="font-medium underline underline-offset-2">{w.label ?? w.key}</Link>
-                    <span className="block text-[13px] text-muted-foreground">{w.reason.charAt(0).toUpperCase() + w.reason.slice(1)}. {w.fix ?? ""}</span>
+                    <span className="block text-os-ui text-muted-foreground">{w.reason.charAt(0).toUpperCase() + w.reason.slice(1)}. {w.fix ?? ""}</span>
                   </li>
                 ))}
               </ul>
@@ -409,7 +409,7 @@ export function DelegateForm({ projectId, section, current, members }: { project
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="section" value={section} />
       <div className="min-w-[12rem] flex-1">
-        <label htmlFor={`dg-${section}`} className="mb-1 block text-[13px] font-medium text-muted-foreground">{DP_SECTION_LABELS[section]}</label>
+        <label htmlFor={`dg-${section}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">{DP_SECTION_LABELS[section]}</label>
         <Select id={`dg-${section}`} name="userId" defaultValue={current ?? ""}>
           <option value="">Project Manager only</option>
           {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}

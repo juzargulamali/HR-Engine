@@ -87,7 +87,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
       <ProjectHeader
         tabs={view.level === "summary" ? null : <ProjectTabs tabs={projectTabs(base, discussion, budgetAccess.can_open)} base={base} />}
         back={<>
-          <BackLink section="projects" fallback="/projects" className="min-h-8 text-[13px] max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center" iconOnlyOnPhone>All projects</BackLink>
+          <BackLink section="projects" fallback="/projects" className="min-h-8 text-os-ui max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center" iconOnlyOnPhone>All projects</BackLink>
           {/* Shown only on a record opened from a calendar entry: returns to that calendar with its date, view and filters. */}
           <BackToCalendar projectId={id} />
         </>}
@@ -120,7 +120,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
         </Alert>
       ) : (
         <>
-          {chat.state === "not_member" && view.level === "details" ? <p className="text-[13px] text-muted-foreground" data-testid="project-chat-no-access">Project chat is open to the people on this project and to the company&apos;s Operations Managers. You can open this project but are not on its team, so its chat is not shown to you.</p> : null}
+          {chat.state === "not_member" && view.level === "details" ? <p className="text-os-ui text-muted-foreground" data-testid="project-chat-no-access">Project chat is open to the people on this project and to the company&apos;s Operations Managers. You can open this project but are not on its team, so its chat is not shown to you.</p> : null}
           {chat.state === "error" ? <Alert variant="warning" role="status">Could not check this project&apos;s chat, so its Chat button is missing here. The Chat button at the corner of the page still lists your groups. Reload to try again.</Alert> : null}
           {"loadFailed" in budgetAccess && budgetAccess.loadFailed ? <Alert variant="warning" role="status">Could not check budget access, so the Budget tab may be missing. Reload to try again.</Alert> : null}
         </>

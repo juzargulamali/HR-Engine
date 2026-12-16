@@ -20,7 +20,7 @@ export function ForeignUnitPanel({ unit: u, closeHref, here, canOperate }: { uni
     ["Item", u.itemName],
     ...(u.category ? [["Category", u.category] as [string, React.ReactNode]] : []),
     ["Serial number", u.serial ?? "—"],
-    ["Owned by", <span key="o">{u.ownerName}<span className="block text-[13px] text-muted-foreground">Moving equipment between warehouses never changes who owns it.</span></span>],
+    ["Owned by", <span key="o">{u.ownerName}<span className="block text-os-ui text-muted-foreground">Moving equipment between warehouses never changes who owns it.</span></span>],
     ["Where it is", `${u.locationName} · ${u.locationCompanyId === u.ownerCompanyId ? u.ownerName : "your company"}`],
     ["Status", xUnitStatus(u)],
     ...(u.binCode ? [["Bin", u.binCode] as [string, React.ReactNode]] : []),
@@ -50,7 +50,7 @@ export function ForeignUnitPanel({ unit: u, closeHref, here, canOperate }: { uni
         <Section title="About this unit">
           <dl className="divide-y divide-border rounded-md border border-border text-sm">
             {rows.map(([label, value]) => (
-              <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-[13px] font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
+              <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className="text-os-ui font-medium text-muted-foreground">{label}</dt><dd className="break-words">{value}</dd></div>
             ))}
           </dl>
         </Section>

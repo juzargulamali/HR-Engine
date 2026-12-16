@@ -43,10 +43,10 @@ export function ProjectHealth({ portfolio }: { portfolio: Portfolio | "error" })
             { key: "at_risk", label: "At risk", value: health.at_risk, color: "hsl(var(--fill-amber))" },
             { key: "blocked", label: "Blocked", value: health.blocked, color: "hsl(var(--fill-red))" },
           ]}
-          center={needLook === 0 ? <span className="px-3 text-sm font-semibold leading-tight">All on track</span> : <><span className="font-heading text-3xl font-semibold leading-none tabular-nums">{needLook}</span><span className="mt-0.5 text-[13px] text-muted-foreground">need a look</span></>}
+          center={needLook === 0 ? <span className="px-3 text-sm font-semibold leading-tight">All on track</span> : <><span className="font-heading text-3xl font-semibold leading-none tabular-nums">{needLook}</span><span className="mt-0.5 text-os-ui text-muted-foreground">need a look</span></>}
         />
       )}
-      <p className="mt-3 text-[12.5px] leading-snug text-muted-foreground">
+      <p className="mt-3 text-os-ui-sm leading-snug text-muted-foreground">
         Blocked: a task is marked blocked. At risk: a task or milestone is past its due date. Otherwise on track.
         {summaryOnlyCount > 0 ? ` ${summaryOnlyCount} project${summaryOnlyCount === 1 ? "" : "s"} you see only as a summary ${summaryOnlyCount === 1 ? "is" : "are"} not grouped.` : ""}
       </p>

@@ -90,7 +90,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
             {collapsed ? <span className="sr-only">{m.label}</span> : <span className="line-clamp-2 min-w-0 break-words leading-tight" title={m.label}>{m.label}</span>}
             {m.waiting ? (
               collapsed ? <span className="sr-only">, {m.waiting} waiting for your decision</span> : (
-                <span className="os-nav-badge ml-auto flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-primary px-1.5 text-[12px] font-semibold leading-none text-primary-foreground">
+                <span className="os-nav-badge ml-auto flex h-5 min-w-5 flex-none items-center justify-center rounded-full bg-primary px-1.5 text-os-fine font-semibold leading-none text-primary-foreground">
                   <span aria-hidden>{m.waiting > 99 ? "99+" : m.waiting}</span>
                   <span className="sr-only">{m.waiting} waiting for your decision</span>
                 </span>
@@ -126,7 +126,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
               <div className="mb-1.5 ml-[1.6rem] mt-1 flex flex-col gap-0.5 border-l border-border pl-3">
                 {m.sections.map((s) => (
                   <div key={s.label} className="flex flex-col gap-px">
-                    {m.sections.length > 1 && s.label !== m.label ? <p className="px-2.5 pb-0.5 pt-2 text-[13px] font-semibold uppercase tracking-[0.08em] text-subtle">{s.label}</p> : null}
+                    {m.sections.length > 1 && s.label !== m.label ? <p className="px-2.5 pb-0.5 pt-2 text-os-ui font-semibold uppercase tracking-[0.08em] text-subtle">{s.label}</p> : null}
                     {s.links.filter((l) => !l.secondary).map((l) => {
                       if (l.comingSoon) {
                         return (
