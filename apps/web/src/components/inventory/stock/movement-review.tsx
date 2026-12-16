@@ -29,7 +29,7 @@ export function ReviewPanel({ flow, rows, confirmLabel, onConfirm }: { flow: Flo
       <dl className="divide-y divide-border rounded-md border border-border text-sm">
         {rows.map((r) => (
           <div key={r.label} className="grid gap-1 px-3 py-2 sm:grid-cols-[9rem_minmax(0,1fr)]">
-            <dt className="text-[13px] font-medium text-muted-foreground">{r.label}</dt>
+            <dt className="text-os-ui font-medium text-muted-foreground">{r.label}</dt>
             <dd className="whitespace-pre-line break-words">{r.value}</dd>
           </div>
         ))}

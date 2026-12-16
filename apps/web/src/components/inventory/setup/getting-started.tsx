@@ -32,7 +32,7 @@ export function GettingStarted({ checklist }: { checklist: Checklist }) {
               </p>
               <p className="text-sm text-muted-foreground">{s.detail}</p>
             </div>
-            <span className="flex-none text-[13px] text-muted-foreground">{STATE_WORDS[s.state]}</span>
+            <span className="flex-none text-os-ui text-muted-foreground">{STATE_WORDS[s.state]}</span>
           </li>
         ))}
       </ol>

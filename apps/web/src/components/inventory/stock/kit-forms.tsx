@@ -148,7 +148,7 @@ export function KitPackForm({ services, kit, rows, bins, onClose }: {
             <li key={r.itemId} className="space-y-2 rounded-md border border-border p-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-sm font-medium">{r.itemName} <span className="font-normal text-muted-foreground">× {formatQty(r.expectedQty, r.uom)}{r.required ? "" : " (optional)"}</span></p>
-                <p className="text-[13px] text-muted-foreground">{r.status === "present" ? `In the kit${r.packedText ? `: ${r.packedText}` : ""}` : r.status === "substituted" ? `Substituted${r.packedText ? `: ${r.packedText}` : ""}` : "Not in the kit"}</p>
+                <p className="text-os-ui text-muted-foreground">{r.status === "present" ? `In the kit${r.packedText ? `: ${r.packedText}` : ""}` : r.status === "substituted" ? `Substituted${r.packedText ? `: ${r.packedText}` : ""}` : "Not in the kit"}</p>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
@@ -243,7 +243,7 @@ function Substitute({ services, kit, value, qty, disabled, onPick, onQty }: {
       {busy ? <p className="text-sm text-muted-foreground" role="status">Searching…</p> : null}
       {results.length > 0 ? (
         <ul className="max-h-48 divide-y divide-border overflow-y-auto rounded-md border border-border" aria-label="Substitutes">
-          {results.map((c) => <li key={c.key}><button type="button" className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-secondary/70" onClick={() => { onPick(c); setResults([]); }}><span className="font-medium">{c.itemName}</span><span className="text-[13px] text-muted-foreground">{c.code ?? ""} {c.where}</span></button></li>)}
+          {results.map((c) => <li key={c.key}><button type="button" className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-secondary/70" onClick={() => { onPick(c); setResults([]); }}><span className="font-medium">{c.itemName}</span><span className="text-os-ui text-muted-foreground">{c.code ?? ""} {c.where}</span></button></li>)}
         </ul>
       ) : null}
     </div>

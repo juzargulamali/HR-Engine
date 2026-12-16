@@ -32,8 +32,8 @@ function ConfirmReceipts({ view }: { view: PbxBudgetView }) {
           <ActionMessage error={a.error} notice={a.notice} />
         </div>
       ) : b.receipts_status === "received" || b.receipts_status === "exception" ? (
-        <p className="text-[13px] text-muted-foreground">Waiting for a CEO or CTO approver of this company who did not prepare, submit or record these.</p>
-      ) : <p className="text-[13px] text-muted-foreground">Finance records the delivery first.</p>}
+        <p className="text-os-ui text-muted-foreground">Waiting for a CEO or CTO approver of this company who did not prepare, submit or record these.</p>
+      ) : <p className="text-os-ui text-muted-foreground">Finance records the delivery first.</p>}
     </div>
   );
 }
@@ -137,7 +137,7 @@ function RecordPayment({ view }: { view: PbxBudgetView }) {
         <Field label="Reference (optional)" htmlFor="pbx-pr"><Input id="pbx-pr" value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} /></Field>
         <Field label="Note (optional)" htmlFor="pbx-pn" className="sm:col-span-2"><Input id="pbx-pn" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
-      <p className="text-[13px] text-muted-foreground">This only records that money moved. Nothing is paid, deducted from payroll or sent to a bank from here.</p>
+      <p className="text-os-ui text-muted-foreground">This only records that money moved. Nothing is paid, deducted from payroll or sent to a bank from here.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={a.pending || !chosen || !amount}>{a.pending ? "Recording…" : "Record"}</Button>
         <ActionMessage error={a.error} notice={a.notice} />
@@ -184,7 +184,7 @@ function CloseControls({ view }: { view: PbxBudgetView }) {
           <Button type="button" disabled={a.pending || !ready} onClick={() => a.run(() => closeSettlement({ projectId: view.project.id, budgetId: b.id, note: note || null }))}>{a.pending ? "Closing…" : b.settlement_route === "executive" ? "Authorise closure and close" : "Confirm reconciliation and close"}</Button>
         </div>
       ) : view.viewer.is_finance && b.settlement_route === "executive" ? (
-        <p className="text-[13px] text-muted-foreground">Closing is for an independent CEO or CTO approver of this company.</p>
+        <p className="text-os-ui text-muted-foreground">Closing is for an independent CEO or CTO approver of this company.</p>
       ) : null}
       <ActionMessage error={a.error} />
     </div>
@@ -201,7 +201,7 @@ export function SettlementSection({ view }: { view: PbxBudgetView }) {
   const approvedActual = s.has_approved_actuals ? s.approved_actual_total : null;
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-muted-foreground">Project expenses only, not revenue or margin.</p>
+      <p className="text-os-ui text-muted-foreground">Project expenses only, not revenue or margin.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Figure label="Approved budget" value={money(s.approved_budget, currency)} />
         <Figure label="Approved final expenses" value={approvedActual === null ? "Not approved yet" : money(approvedActual, currency)} hint={approvedActual === null ? "Settlement starts once Finance approves the final expenses." : undefined} />
@@ -238,7 +238,7 @@ export function SettlementSection({ view }: { view: PbxBudgetView }) {
               ))}
             </TableBody>
           </Table>
-          {s.has_approved_actuals ? null : <p className="mt-2 text-[12px] text-muted-foreground">Still to return: {TO_RETURN_HINT.toLowerCase()}.</p>}
+          {s.has_approved_actuals ? null : <p className="mt-2 text-os-fine text-muted-foreground">Still to return: {TO_RETURN_HINT.toLowerCase()}.</p>}
         </Panel>
       ) : null}
 
@@ -259,11 +259,11 @@ export function SettlementSection({ view }: { view: PbxBudgetView }) {
             <TableBody>
               {view.payments.map((p) => (
                 <TableRow key={p.id} className={p.status === "reversed" ? "opacity-70" : undefined}>
-                  <TableCell className="font-medium">{PAYMENT_KIND_LABELS[p.kind]}<span className="block text-[13px] font-normal text-muted-foreground">{[FUNDING_METHOD_LABELS[p.method as FundingMethod] ?? p.method, p.reference, p.note].filter(Boolean).join(" · ")}</span></TableCell>
+                  <TableCell className="font-medium">{PAYMENT_KIND_LABELS[p.kind]}<span className="block text-os-ui font-normal text-muted-foreground">{[FUNDING_METHOD_LABELS[p.method as FundingMethod] ?? p.method, p.reference, p.note].filter(Boolean).join(" · ")}</span></TableCell>
                   <TableCell>{p.person_name}</TableCell>
                   <TableCell>{day(p.paid_on)}</TableCell>
                   <TableCell className={`text-right tabular-nums ${p.status === "reversed" ? "line-through" : ""}`}>{money(p.amount, currency)}</TableCell>
-                  <TableCell className="text-[13px] text-muted-foreground">
+                  <TableCell className="text-os-ui text-muted-foreground">
                     {p.status === "reversed" ? <OsBadge tone="neutral">Reversed</OsBadge> : null}
                     {p.self_declared ? <OsBadge tone="amber">Declared by the person it involves</OsBadge> : null}
                     <span className="block">By {p.recorded_by_name ?? "Finance"}, {stamp(p.recorded_at, view.project.site_timezone)}</span>

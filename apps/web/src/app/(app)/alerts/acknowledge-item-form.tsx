@@ -29,7 +29,7 @@ export function AcknowledgeItemForm({ kind, sourceId, sourceDate, employeeId }: 
       <Button type="submit" size="sm" variant="outline" disabled={pending}>
         {pending ? "Saving…" : "Mark as seen"}
       </Button>
-      <p className="text-[13px] text-muted-foreground">Only records that you saw it. It stays listed until the record is fixed.</p>
+      <p className="text-os-ui text-muted-foreground">Only records that you saw it. It stays listed until the record is fixed.</p>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </form>
   );

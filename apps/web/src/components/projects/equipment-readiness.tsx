@@ -32,9 +32,9 @@ export function EquipmentReviewPanel({ reviews, projectId, canReview }: { review
         {reviews.map((v) => (
           <li key={v.id} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
             <p className="break-words"><span className="font-mono font-medium">{v.requestCode}</span> <span className="text-muted-foreground">·</span> <span className="font-medium">{REVIEW_FIELD_LABEL[v.field]}</span> <span className="text-muted-foreground">·</span> {reviewChangeText(v)}</p>
-            <p className="text-[13px] text-muted-foreground">{reviewByText(v)}</p>
+            <p className="text-os-ui text-muted-foreground">{reviewByText(v)}</p>
             <p><Link href={requestHref(v.requestId)} className="font-medium text-accent underline-offset-4 hover:underline">Open request {v.requestCode} to change its dates</Link></p>
-            {canReview ? <EquipmentReviewForm reviewId={v.id} projectId={projectId} /> : <p className="text-[13px] text-muted-foreground">The Project Manager or the warehouse marks this as reviewed.</p>}
+            {canReview ? <EquipmentReviewForm reviewId={v.id} projectId={projectId} /> : <p className="text-os-ui text-muted-foreground">The Project Manager or the warehouse marks this as reviewed.</p>}
           </li>
         ))}
       </ul>

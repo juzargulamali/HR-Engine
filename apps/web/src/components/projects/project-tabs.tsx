@@ -26,12 +26,12 @@ export function ProjectTabs({ tabs, base }: { tabs: ProjectTab[]; base: string }
             aria-current={on ? "page" : undefined}
             className={cn(
               // The active mark is the one animated bar drawn by `.os-tab::after`; the border only keeps the strip's height.
-              "os-tab -mb-px inline-flex min-h-11 flex-none items-center justify-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:px-1 max-sm:text-[13px] sm:min-h-10 sm:flex-none sm:px-4 sm:text-[0.9375rem] sm:font-medium",
+              "os-tab -mb-px inline-flex min-h-11 flex-none items-center justify-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:flex-1 max-sm:px-1 max-sm:text-os-ui sm:min-h-10 sm:flex-none sm:px-4 sm:text-os-body sm:font-medium",
               on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <span>{t.label}</span>
-            {t.badge ? <span className="rounded-full bg-[hsl(var(--os-info)/0.16)] px-1.5 text-[12px] font-semibold text-foreground">{t.badge}<span className="sr-only"> unread</span></span> : null}
+            {t.badge ? <span className="rounded-full bg-[hsl(var(--os-info)/0.16)] px-1.5 text-os-fine font-semibold text-foreground">{t.badge}<span className="sr-only"> unread</span></span> : null}
           </Link>
         );
       })}

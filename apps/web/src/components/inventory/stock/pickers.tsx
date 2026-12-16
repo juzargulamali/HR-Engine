@@ -67,7 +67,7 @@ export function EmployeePicker({ label, companyId, value, onChange, lookup, disa
             <li key={p.employeeId}>
               <button type="button" onClick={() => { onChange({ id: p.employeeId, name: p.name }); setPeople([]); }} className="flex w-full flex-col items-start px-3 py-2 text-left text-sm hover:bg-secondary/70 focus-visible:bg-secondary/70 focus-visible:outline-none">
                 <span className="font-medium">{p.name}</span>
-                <span className="text-[13px] text-muted-foreground">{p.number}{p.department ? ` · ${p.department}` : ""}</span>
+                <span className="text-os-ui text-muted-foreground">{p.number}{p.department ? ` · ${p.department}` : ""}</span>
               </button>
             </li>
           ))}

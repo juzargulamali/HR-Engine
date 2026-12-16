@@ -35,12 +35,12 @@ export function CheckTransaction({ companies }: { companies: { id: string; name:
       <div className="flex flex-wrap items-end gap-3">
         {companies.length > 1 ? (
           <div className="min-w-[10rem]">
-            <label htmlFor={`${uid}-co`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Company</label>
+            <label htmlFor={`${uid}-co`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Company</label>
             <Select id={`${uid}-co`} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
           </div>
         ) : null}
         <div className="min-w-[16rem] flex-1">
-          <label htmlFor={`${uid}-key`} className="mb-1 block text-[13px] font-medium text-muted-foreground">Transaction key</label>
+          <label htmlFor={`${uid}-key`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Transaction key</label>
           <Input id={`${uid}-key`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="For example issue-3f2a…" autoComplete="off" spellCheck={false} maxLength={120} />
         </div>
         <Button type="submit" variant="outline" disabled={busy || key.trim().length < 8}>{busy ? "Checking…" : "Check"}</Button>

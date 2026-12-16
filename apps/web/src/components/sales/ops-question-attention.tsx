@@ -32,7 +32,7 @@ export function OpsQuestionAttention({ check }: { check: OpsQuestionCheck }) {
               <div className="min-w-0">
                 <Link href={opsQuestionHref(r.opportunityId)} className="break-words font-medium underline-offset-2 hover:underline" data-testid="ops-question-link">{r.title ?? r.reference}</Link>
                 {r.title ? <span className="text-muted-foreground"> · {r.reference}</span> : null}
-                <p className="text-[13px] text-muted-foreground">Operations asked a question on {formatDateTime(r.at)}. Open it to read and answer; Operations is told when you answer.</p>
+                <p className="text-os-ui text-muted-foreground">Operations asked a question on {formatDateTime(r.at)}. Open it to read and answer; Operations is told when you answer.</p>
               </div>
               <span className="flex flex-wrap items-center gap-x-2">
                 <span className="whitespace-nowrap font-medium text-[hsl(var(--os-amber))]">Waiting for your answer</span>

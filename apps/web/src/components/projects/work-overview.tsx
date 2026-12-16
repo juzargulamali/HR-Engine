@@ -18,17 +18,17 @@ export function WorkOverviewAreas({ projectId, overview, hideNext = false, state
       {hideNext ? null : <NextOnSite projectId={projectId} next={next} tz={overview.tz} stateLabel={stateLabel} />}
 
       <div className="os-card p-4" data-testid="overview-attention">
-        <h2 className="mb-2 flex items-center gap-2 font-heading text-base font-semibold"><TriangleAlert className="h-4 w-4 text-[hsl(var(--os-amber))]" aria-hidden /> Needs attention{attention.length > 0 ? <span className="text-[13px] font-normal text-muted-foreground">({attention.length})</span> : null}</h2>
+        <h2 className="mb-2 flex items-center gap-2 font-heading text-base font-semibold"><TriangleAlert className="h-4 w-4 text-[hsl(var(--os-amber))]" aria-hidden /> Needs attention{attention.length > 0 ? <span className="text-os-ui font-normal text-muted-foreground">({attention.length})</span> : null}</h2>
         {attention.length === 0 ? <Muted>No missing output, waiting review, site-plan gap or shipment conflict is recorded. This does not cover tasks or equipment: they are in What needs doing.</Muted> : (
           <ul className="space-y-2">
             {shown.map((a, n) => (
               <li key={`${a.kind}-${a.task_id ?? a.activity_id ?? a.shipment_id}-${n}`} className="text-sm" data-testid={`attention-${a.kind}`}>
-                <p className="break-words"><Link href={attentionHref(projectId, a)} className="font-medium underline-offset-4 hover:underline">{a.title}</Link> <span className="text-[13px] text-muted-foreground">· {ATTENTION_KIND_LABELS[a.kind]}</span></p>
-                <p className="break-words text-[13px]">{a.detail}</p>
-                {a.who.length > 0 ? <p className="break-words text-[13px] text-muted-foreground">Who can act: {a.who.join(", ")}</p> : null}
+                <p className="break-words"><Link href={attentionHref(projectId, a)} className="font-medium underline-offset-4 hover:underline">{a.title}</Link> <span className="text-os-ui text-muted-foreground">· {ATTENTION_KIND_LABELS[a.kind]}</span></p>
+                <p className="break-words text-os-ui">{a.detail}</p>
+                {a.who.length > 0 ? <p className="break-words text-os-ui text-muted-foreground">Who can act: {a.who.join(", ")}</p> : null}
               </li>
             ))}
-            {more > 0 ? <li className="text-[13px] text-muted-foreground">And {more} more: open the Deliverables view or the site schedule.</li> : null}
+            {more > 0 ? <li className="text-os-ui text-muted-foreground">And {more} more: open the Deliverables view or the site schedule.</li> : null}
           </ul>
         )}
       </div>
@@ -48,10 +48,10 @@ export function NextOnSite({ projectId, next, tz, stateLabel, className = "os-ca
       {next ? (
         <div className="space-y-0.5 text-sm">
           <p className="break-words font-medium">{next.title}{next.run_label ? <span className="font-normal text-muted-foreground"> · {next.run_label}</span> : null}</p>
-          <p className="break-words text-[13px]" data-testid="overview-next-when">{activityWhen(next, tz)}</p>
-          <p className="break-words text-[13px] text-muted-foreground">{next.kind ? ACTIVITY_KIND_LABELS[next.kind] : "Activity"} · {next.location ?? "No location"} · Owner {next.owner_name ?? "not named"}</p>
+          <p className="break-words text-os-ui" data-testid="overview-next-when">{activityWhen(next, tz)}</p>
+          <p className="break-words text-os-ui text-muted-foreground">{next.kind ? ACTIVITY_KIND_LABELS[next.kind] : "Activity"} · {next.location ?? "No location"} · Owner {next.owner_name ?? "not named"}</p>
           <p className="pt-1"><OsBadge tone={next.state === "confirmed" ? "green" : "amber"}>{(stateLabel ? stateLabel(next) : null) ?? (next.state === "confirmed" ? "Confirmed" : "Tentative")}</OsBadge></p>
-          <Link href={`/projects/${projectId}/plan?plan=site&mode=list#site-${next.id}`} className="inline-block pt-1 text-[13px] font-medium text-accent underline-offset-4 hover:underline">Open the site schedule</Link>
+          <Link href={`/projects/${projectId}/plan?plan=site&mode=list#site-${next.id}`} className="inline-block pt-1 text-os-ui font-medium text-accent underline-offset-4 hover:underline">Open the site schedule</Link>
         </div>
       ) : <Muted>Nothing is recorded on the site schedule yet. <Link href={`/projects/${projectId}/plan?plan=site&mode=list`} className="underline underline-offset-2">Open the site schedule</Link>.</Muted>}
     </div>

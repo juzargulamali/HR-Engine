@@ -52,7 +52,7 @@ export async function RequestSidePanel({ openId, closeHref, retryHref }: { openI
   return shell(
     r.title ?? `Request ${r.code}`,
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm"><RequestStatusBadge status={r.status} /><span className="font-mono text-muted-foreground">{r.code}</span>{r.source === "sales_handover" ? <span className="rounded-full border border-border px-2.5 py-0.5 text-[13px] font-medium">Imported from the Sales handover</span> : null}</div>
+      <div className="flex flex-wrap items-center gap-2 text-sm"><RequestStatusBadge status={r.status} /><span className="font-mono text-muted-foreground">{r.code}</span>{r.source === "sales_handover" ? <span className="rounded-full border border-border px-2.5 py-0.5 text-os-ui font-medium">Imported from the Sales handover</span> : null}</div>
       <RequestEditor model={model} can={can} locations={locations} technologies={technologies} hideHeading returns={returns} runs={runs} />
     </div>,
     `${r.code} · ${model.forLabel}`,

@@ -217,7 +217,7 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
                 <li key={n.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-2.5 text-sm">
                   <div className="min-w-0">
                     {v.href ? <Link href={v.href} className="break-words underline-offset-2 hover:underline">{v.text}</Link> : <span className="break-words">{v.text}</span>}
-                    {!n.read_at ? <span className="ml-2 rounded-full bg-accent px-1.5 text-[13px] font-semibold text-accent-foreground">New</span> : null}
+                    {!n.read_at ? <span className="ml-2 rounded-full bg-accent px-1.5 text-os-ui font-semibold text-accent-foreground">New</span> : null}
                   </div>
                   <span className="whitespace-nowrap text-muted-foreground">{formatDateTime(n.created_at)}</span>
                 </li>

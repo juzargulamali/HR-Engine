@@ -119,7 +119,7 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
       >
         <MessageCircle className="h-6 w-6" aria-hidden />
         {total > 0 ? (
-          <span className={cn("absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold text-white", mentionTotal > 0 ? "bg-destructive" : "bg-accent")} data-testid="chat-total-unread">{badgeText(total)}</span>
+          <span className={cn("absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-os-fine font-semibold text-white", mentionTotal > 0 ? "bg-destructive" : "bg-accent")} data-testid="chat-total-unread">{badgeText(total)}</span>
         ) : null}
       </button>
 
@@ -165,14 +165,14 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
                   <section key={section.title} aria-label={`${section.title} groups`}>
                     {section.archived ? (
                       <button type="button" onClick={() => setArchivedOpen((o) => !o)} aria-expanded={shown} data-testid="chat-archived-toggle"
-                        className="flex min-h-11 w-full items-center gap-2 px-4 pb-1 pt-3 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        className="flex min-h-11 w-full items-center gap-2 px-4 pb-1 pt-3 text-left text-os-fine font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         {shown ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
                         <span className="flex-1">{archivedHeading(section.groups.length)}</span>
                         {!shown && mentioned ? <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-destructive text-white" title="You were mentioned" data-testid="chat-archived-mention"><AtSign className="h-3 w-3" aria-hidden /></span> : null}
-                        {!shown && unread > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[11px] font-semibold normal-case text-white" data-testid="chat-archived-unread" aria-label={`${unread} unread`}>{badgeText(unread)}</span> : null}
+                        {!shown && unread > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-os-fine font-semibold normal-case text-white" data-testid="chat-archived-unread" aria-label={`${unread} unread`}>{badgeText(unread)}</span> : null}
                       </button>
                     ) : (
-                      <h3 className="px-4 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title}</h3>
+                      <h3 className="px-4 pb-1 pt-3 text-os-fine font-semibold uppercase tracking-wide text-muted-foreground">{section.title}</h3>
                     )}
                     {shown ? (
                     <ul className="divide-y divide-border">
@@ -183,12 +183,12 @@ export function ChatLauncher({ userId, initialGroups }: { userId: string; initia
                             <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary">{g.kind === "project" ? <FolderKanban className="h-5 w-5" /> : <Users className="h-5 w-5" />}</span>
                             <span className="min-w-0 flex-1">
                               <span className="flex items-center gap-2"><span className="truncate text-sm font-semibold">{g.name}</span>
-                                {g.viaOperations ? <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground" data-testid="chat-group-operations">Operations</span> : null}
+                                {g.viaOperations ? <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-os-fine font-medium text-muted-foreground" data-testid="chat-group-operations">Operations</span> : null}
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">{shortAgo(g.lastAt)}</span></span>
                               <span className="block truncate text-xs text-muted-foreground">{g.lastPreview ? `${g.lastSender ?? ""}: ${g.lastPreview}` : "No messages yet"}</span>
                             </span>
                             {g.mentions > 0 ? <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-destructive text-white" title="You were mentioned" data-testid="chat-group-mention"><AtSign className="h-3 w-3" aria-hidden /></span> : null}
-                            {g.unread > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-[11px] font-semibold text-white" data-testid="chat-group-unread" aria-label={`${g.unread} unread`}>{badgeText(g.unread)}</span> : null}
+                            {g.unread > 0 ? <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1 text-os-fine font-semibold text-white" data-testid="chat-group-unread" aria-label={`${g.unread} unread`}>{badgeText(g.unread)}</span> : null}
                           </button>
                         </li>
                       ))}

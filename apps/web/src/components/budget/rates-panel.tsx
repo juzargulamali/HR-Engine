@@ -22,7 +22,7 @@ function RateRow({ view, rateKey }: { view: PbxBudgetView; rateKey: RateKey }) {
     >
       <div className="text-sm">
         <div className="font-medium">{RATE_LABELS_BY_KEY[rateKey]} ({currency})</div>
-        <div className="text-[13px] text-muted-foreground">
+        <div className="text-os-ui text-muted-foreground">
           {current !== null ? `Confirmed: ${moneyText(current, currency)}` : suggestion !== null ? `Not confirmed yet. Project Managers are only offered ${moneyText(suggestion, currency)} as a suggestion.` : `No rate set for ${currency}. Project Managers type their own figure.`}
         </div>
       </div>

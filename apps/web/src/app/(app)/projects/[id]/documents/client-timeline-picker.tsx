@@ -22,7 +22,7 @@ export function ClientTimelinePicker({ projectId, rows, canEdit }: { projectId: 
       </p>
       {groups.map((g) => (
         <fieldset key={g} className="space-y-1">
-          <legend className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{g}</legend>
+          <legend className="mb-1 text-os-fine font-semibold uppercase tracking-wide text-muted-foreground">{g}</legend>
           <ul className="divide-y divide-border rounded-md border border-border">
             {rows.filter((r) => r.group === g).map((r) => (
               <li key={`${r.kind}-${r.id}`} className="flex items-start gap-3 px-3 py-2">
@@ -31,7 +31,7 @@ export function ClientTimelinePicker({ projectId, rows, canEdit }: { projectId: 
                 <input id={`ct-${r.kind}-${r.id}`} type="checkbox" name={`${r.kind}_${r.id}`} defaultChecked={r.clientFacing} disabled={!canEdit} className="mt-1 h-4 w-4 shrink-0" data-testid={`ct-pick-${r.id}`} />
                 <label htmlFor={`ct-${r.kind}-${r.id}`} className="min-w-0 flex-1 text-sm">
                   <span className="block break-words font-medium">{r.title}</span>
-                  <span className="block text-[13px] text-muted-foreground">{r.when}</span>
+                  <span className="block text-os-ui text-muted-foreground">{r.when}</span>
                 </label>
               </li>
             ))}

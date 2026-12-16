@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-16 | Phase 1B S3: typography, spacing and density (branch `claude/s3-typography-density` from S2; **draft pull request targeting the S2 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
+
+533 literal text sizes in 130 files moved to semantic tokens (`text-os-fine/-ui-sm/-ui/-body/-display`); 38 compact labels lifted to the 12px floor; recount and generator corrected; table headers and phone hero avatar held at 12px; S2 touch minimums scoped to the signed-in shell so authentication is unchanged. Detail: `modules/signature-design.md` section 10.
+
 ### 2026-12-16 | Phase 1B S2: shared components and interaction (branch `claude/s2-shared-components` from S1 head `5cec0faa`; **draft pull request targeting the S1 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
 
 Focus returns to the actual opener in Modal, DropdownMenu and SidePanel (tested with duplicate triggers); long values wrap or truncate; 40px touch hit areas; SegmentedControl keyboard model; InfoHint inside dialogs; TableLabels after a body swap; OsChoiceMenu save failure message. Detail and carried gaps: `modules/signature-design.md` section 10.

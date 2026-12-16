@@ -27,14 +27,14 @@ export function MyProjects({ items }: { items: readonly MyProjectItem[] }) {
             <div className="min-w-0">
               <Link href={`/projects/${p.id}`} className="break-words text-sm font-medium underline-offset-2 hover:underline">{p.name}</Link>
               <p className="text-sm text-muted-foreground">
-                <span className="font-mono text-[13px]">{p.reference}</span>
+                <span className="font-mono text-os-ui">{p.reference}</span>
                 {" · "}
                 {p.nextMilestone ? <>Next milestone: <span className="text-foreground">{p.nextMilestone.title}</span>, {dateText(p.nextMilestone.due)}</> : "No dated milestone open"}
               </p>
             </div>
             <Link href={`/projects/${p.id}/discussion`} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Chat
-              {p.unread > 0 ? <span className="rounded-full bg-accent px-1.5 text-[12px] font-semibold text-accent-foreground">{p.unread} new</span> : null}
+              {p.unread > 0 ? <span className="rounded-full bg-accent px-1.5 text-os-fine font-semibold text-accent-foreground">{p.unread} new</span> : null}
             </Link>
           </li>
         ))}

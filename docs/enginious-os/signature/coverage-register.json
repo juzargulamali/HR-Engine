@@ -12,16 +12,15 @@
   "tvPages": 1,
   "productPagesSignedIn": 94,
   "moduleGroups": 14,
-  "textPxClasses": 531,
+  "textPxClasses": 10,
+  "textRemClasses": 1,
+  "textTokenClasses": 529,
   "textPxDistinct": {
-   "text-[13px]": 424,
-   "text-[12px]": 54,
-   "text-[11px]": 29,
-   "text-[12.5px]": 15,
-   "text-[10px]": 6,
-   "text-[11.5px]": 3
+   "text-[11px]": 6,
+   "text-[10px]": 3,
+   "text-[13px]": 1
   },
-  "arbitraryPxClasses": 549
+  "arbitraryPxClasses": 28
  },
  "byGroup": [
   {

@@ -11,7 +11,7 @@ export function EquipmentReviewForm({ reviewId, projectId }: { reviewId: string;
       <input type="hidden" name="reviewId" value={reviewId} />
       <input type="hidden" name="projectId" value={projectId} />
       <div className="space-y-1">
-        <label htmlFor={`review-note-${reviewId}`} className="text-[13px] text-muted-foreground">Note (optional)</label>
+        <label htmlFor={`review-note-${reviewId}`} className="text-os-ui text-muted-foreground">Note (optional)</label>
         <Input id={`review-note-${reviewId}`} name="note" maxLength={500} placeholder="What was decided, for example: the warehouse moved the booking" />
       </div>
     </InvForm>

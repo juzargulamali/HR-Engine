@@ -72,10 +72,13 @@ const rows = FILES.map((f) => {
 
 // ----- counts and reconciliation
 const countOf = (k) => rows.filter((r) => r.kind === k).length;
-const textPx = []; const arbPx = [];
+const textPx = []; const arbPx = []; const textRem = []; const textTokens = [];
 for (const f of walk(SRC).filter((f) => /\.(tsx|ts|css)$/.test(f) && !/\.test\./.test(f))) {
-  const t = readFileSync(f, "utf8");
+  // comments are not class usage: strip /* */ blocks (CSS and TS) before counting, so a sentence that quotes a class is not a "use"
+  const t = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   for (const m of t.matchAll(/text-\[\d+(\.\d+)?px\]/g)) textPx.push(m[0]);
+  for (const m of t.matchAll(/text-\[\d+(\.\d+)?rem\]/g)) textRem.push(m[0]);
+  for (const m of t.matchAll(/text-os-(?:fine|ui-sm|ui|body|display)(?![\w-])/g)) textTokens.push(m[0]);
   for (const m of t.matchAll(/(?<![\w-])(?:[a-z-]+:)*[a-z-]+-\[-?\d+(\.\d+)?px\]/g)) arbPx.push(m[0]);
 }
 const pages = rows.filter((r) => r.kind === "page");
@@ -84,7 +87,7 @@ const summary = {
   generatedFrom: "apps/web/src/app (read only)", pages: countOf("page"), layouts: countOf("layout"), routeHandlers: countOf("route handler"), loading: countOf("loading"), errorFiles: countOf("error") + rows.filter((r) => /global-error/.test(r.file)).length,
   redirectPages: pages.filter((r) => r.redirect).length, authPages: pages.filter((r) => r.groupKey === "auth").length, previewPages: pages.filter((r) => r.groupKey === "preview").length, tvPages: pages.filter((r) => r.groupKey === "tv").length,
   productPagesSignedIn: pages.filter((r) => !["auth", "tv", "preview"].includes(r.groupKey)).length,
-  moduleGroups: Object.keys(GROUPS).length, textPxClasses: textPx.length, textPxDistinct: Object.fromEntries([...textPx.reduce((m, c) => m.set(c, (m.get(c) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).slice(0, 8)), arbitraryPxClasses: arbPx.length,
+  moduleGroups: Object.keys(GROUPS).length, textPxClasses: textPx.length, textRemClasses: textRem.length, textTokenClasses: textTokens.length, textPxDistinct: Object.fromEntries([...textPx.reduce((m, c) => m.set(c, (m.get(c) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).slice(0, 8)), arbitraryPxClasses: arbPx.length,
 };
 
 const outJson = JSON.stringify({ summary, byGroup, rows }, null, 1) + "\n";
@@ -96,7 +99,7 @@ md.push(`| Layouts | 10 | ${summary.layouts} | root layout, (app) layout and mod
 md.push(`| Route handlers (\`route.ts\`) | 20 | ${summary.routeHandlers} | 20 \`route.ts\` (the plan's 20) plus ${summary.routeHandlers - 20} \`route.tsx\` PDF endpoints; non-visual, no design work |`);
 md.push(`| Authentication pages | 4 and 6 (two figures in the plan) | ${summary.authPages} | login, forgot-password, reset-password, set-password. The plan's 6 also counted \`account/security\` and \`profile\`, which are signed-in pages. |`);
 md.push(`| Module groups | 14 | ${summary.moduleGroups} | the plan's 14 counted Chat and JARVIS (floating panels, no route) and not os-preview or Platform; they are treated in S1 as floating controls. |`);
-md.push(`| \`text-[Npx]\` classes | 529 | ${summary.textPxClasses} | 529 at \`28a121c\`; S1 added one (the opened Tracker row's title). All arbitrary-pixel classes of any property: ${summary.arbitraryPxClasses}. Most common: ${Object.entries(summary.textPxDistinct).map(([k, v]) => `${k} ×${v}`).join(", ")} |`);
+md.push(`| literal \`text-[Npx]\` classes | 529 | ${summary.textPxClasses} | The plan's 529 was a raw grep at \`28a121c\`. The S1 scanner reported 531 because it also counted a quoted class name inside a CSS comment (it matched px sizes only, so the three rem sizes were not counted either). This scanner now ignores comments and reports the literal px classes still present (${summary.textPxClasses}), literal rem sizes (${summary.textRemClasses}) and the semantic tokens that replaced them in S3 (${summary.textTokenClasses} uses of text-os-fine, -ui-sm, -ui, -body, -display; test files excluded). Remaining literals are the justified exceptions listed in modules/signature-design.md section 10 (S3). All arbitrary-pixel classes of any property: ${summary.arbitraryPxClasses}. |`);
 md.push(`| Redirect-only pages (heuristic) | not counted | ${summary.redirectPages} | |`, "");
 md.push("## By module group", "", "| Group | Stage | Pages | Other files (layouts, loading, error, route handlers) |", "|---|---|---|---|");
 for (const g of byGroup) md.push(`| ${g.label} | ${g.stage} | ${g.pages} | ${g.other} |`);

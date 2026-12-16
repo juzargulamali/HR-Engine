@@ -6,9 +6,9 @@ import type { InvCondition, InvLifecycle, InvTracking } from "@/types/inventory"
 export function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="rounded-md border border-border bg-card px-3 py-2">
-      <dt className="text-[13px] text-muted-foreground">{label}</dt>
+      <dt className="text-os-ui text-muted-foreground">{label}</dt>
       <dd className="text-lg font-semibold tabular-nums">{value}</dd>
-      {hint ? <dd className="text-[13px] text-muted-foreground">{hint}</dd> : null}
+      {hint ? <dd className="text-os-ui text-muted-foreground">{hint}</dd> : null}
     </div>
   );
 }
@@ -17,7 +17,7 @@ export function Section({ title, children, aside }: { title: string; children: R
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+        <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
         {aside}
       </div>
       {children}

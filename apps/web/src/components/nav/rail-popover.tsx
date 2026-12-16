@@ -97,7 +97,7 @@ export function RailFlyout({ m, sub, onNavigate, children }: { m: NavModuleData;
             else if (e.key === "End") { e.preventDefault(); els[els.length - 1]?.focus(); }
             else if (e.key === "Escape" || e.key === "ArrowLeft" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); back(); }
           }}>
-          <p className="px-2.5 pb-1 pt-1 text-[13px] font-semibold">{m.label}</p>
+          <p className="px-2.5 pb-1 pt-1 text-os-ui font-semibold">{m.label}</p>
           <div className="flex flex-col gap-px">
             {links.map((l) => l.comingSoon ? (
               <div key={l.label} aria-disabled="true" className="rounded-md px-2.5 py-1.5 text-subtle"><span className="block text-sm">{l.label}</span><span className="block text-sm">Coming soon</span></div>

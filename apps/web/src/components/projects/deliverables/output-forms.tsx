@@ -157,11 +157,11 @@ export function DecideDialog({ projectId, versionId, versionNo, label }: { proje
 /** Open or download a file (a short-lived link issued only to someone the file's own row security lets see it), or follow a link. */
 export function OpenOutputButton({ fileId, kind, url, label = "Open" }: { fileId: string; kind: "file" | "link"; url?: string | null; label?: string }) {
   const [error, setError] = useState<string | null>(null);
-  if (kind === "link" && url) return <a href={url} target="_blank" rel="noopener noreferrer" className="text-[13px] font-medium text-accent underline-offset-4 hover:underline">{label} link</a>;
+  if (kind === "link" && url) return <a href={url} target="_blank" rel="noopener noreferrer" className="text-os-ui font-medium text-accent underline-offset-4 hover:underline">{label} link</a>;
   return (
     <span className="inline-flex items-center gap-2">
-      <button type="button" className="text-[13px] font-medium text-accent underline-offset-4 hover:underline" onClick={async () => { setError(null); const r = await getProjectFileUrl(fileId); if (r.url) window.open(r.url, "_blank", "noopener"); else setError(r.error ?? "The file could not be opened."); }}>{kind === "file" ? "Download" : label}</button>
-      {error ? <span role="alert" className="text-[13px] text-destructive">{error}</span> : null}
+      <button type="button" className="text-os-ui font-medium text-accent underline-offset-4 hover:underline" onClick={async () => { setError(null); const r = await getProjectFileUrl(fileId); if (r.url) window.open(r.url, "_blank", "noopener"); else setError(r.error ?? "The file could not be opened."); }}>{kind === "file" ? "Download" : label}</button>
+      {error ? <span role="alert" className="text-os-ui text-destructive">{error}</span> : null}
     </span>
   );
 }
@@ -191,7 +191,7 @@ export function RerouteDialog({ projectId, versionId, versionNo, restricted }: {
       {(done) => (
         <ActionForm action={rerouteOutputReview} submitLabel="Send to Operations" onDone={(s) => done(s as Done)}>
           <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="versionId" value={versionId} />
-          {restricted ? <p className="text-[13px] text-[hsl(var(--os-amber))]" data-testid="output-reroute-restricted">⚠ The file is restricted and Operations cannot open restricted files. Make it unrestricted in Files &amp; client plan first, then send it.</p> : null}
+          {restricted ? <p className="text-os-ui text-[hsl(var(--os-amber))]" data-testid="output-reroute-restricted">⚠ The file is restricted and Operations cannot open restricted files. Make it unrestricted in Files &amp; client plan first, then send it.</p> : null}
         </ActionForm>
       )}
     </FormDialog>
@@ -213,7 +213,7 @@ export function AssignReviewerDialog({ projectId, versionId, versionNo, current,
               {eligible.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
             </Select>
           </Field>
-          {eligible.length === 0 ? <p className="text-[13px] text-[hsl(var(--os-amber))]">⚠ Nobody is eligible yet. Someone with access to People &amp; Access can give the Operations role to another person.</p> : null}
+          {eligible.length === 0 ? <p className="text-os-ui text-[hsl(var(--os-amber))]">⚠ Nobody is eligible yet. Someone with access to People &amp; Access can give the Operations role to another person.</p> : null}
         </ActionForm>
       )}
     </FormDialog>

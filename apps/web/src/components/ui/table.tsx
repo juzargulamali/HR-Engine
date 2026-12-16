@@ -31,7 +31,7 @@ export function TableRow({ className, ...props }: React.HTMLAttributes<HTMLTable
 export function TableHead({ className, ...props }: React.ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
-      className={cn("h-10 px-4 text-left align-middle text-[13px] font-semibold uppercase tracking-wide text-muted-foreground", className)}
+      className={cn("h-10 px-4 text-left align-middle text-os-ui font-semibold uppercase tracking-wide text-muted-foreground", className)}
       {...props}
     />
   );

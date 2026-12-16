@@ -74,7 +74,7 @@ export function TaskTable({ rows, columns, sort, basePath, current, showProject,
             {showProject ? (
               <TableCell data-label="Project" className="px-3 py-2.5 text-sm">
                 <span className="block break-words">{r.projectName}</span>
-                <span className="font-mono text-[13px] text-muted-foreground">{r.projectReference}</span>
+                <span className="font-mono text-os-ui text-muted-foreground">{r.projectReference}</span>
               </TableCell>
             ) : null}
             <TableCell data-label="Assignee" className="px-3 py-2.5 text-sm"><TaskAssigneeControl row={toControlRow(r)} /></TableCell>

@@ -40,7 +40,7 @@ export function RowsTable({ rows, currency }: { rows: PbxBudgetRow[]; currency: 
                   <TableRow key={r.id}>
                     <TableCell className="font-medium">
                       {r.description}
-                      <span className="block text-[13px] font-normal text-muted-foreground">{ACTIVITY_LABELS[r.activity]}</span>
+                      <span className="block text-os-ui font-normal text-muted-foreground">{ACTIVITY_LABELS[r.activity]}</span>
                     </TableCell>
                     <TableCell>{r.date_from ? (r.date_to && r.date_to !== r.date_from ? `${day(r.date_from)} – ${day(r.date_to)}` : day(r.date_from)) : "—"}</TableCell>
                     <TableCell>{calcText(r, currency)}</TableCell>
@@ -114,7 +114,7 @@ function ApproverDecision({ view, version }: { view: PbxBudgetView; version: Pbx
           <Button type="button" variant="outline" disabled={a.pending} onClick={() => setAsking("reject")}>Reject</Button>
         </div>
       )}
-      <p className="text-[13px] text-muted-foreground">One decision is final for this version. Nobody can approve their own submission.</p>
+      <p className="text-os-ui text-muted-foreground">One decision is final for this version. Nobody can approve their own submission.</p>
       <ActionMessage error={a.error} />
     </div>
   );
@@ -156,7 +156,7 @@ function VersionCard({ view, version, versions, defaultOpen }: { view: PbxBudget
           {canRevise ? (
             <div className="space-y-1">
               <Button type="button" disabled={a.pending} onClick={() => a.run(() => reviseBudget({ projectId: view.project.id, versionId: version.id }))}>{a.pending ? "Preparing…" : "Make a new draft from this version"}</Button>
-              <p className="text-[13px] text-muted-foreground">This version stays on record exactly as it was; the draft is a copy you can change.</p>
+              <p className="text-os-ui text-muted-foreground">This version stays on record exactly as it was; the draft is a copy you can change.</p>
               <ActionMessage error={a.error} />
             </div>
           ) : null}
@@ -186,9 +186,9 @@ export function BudgetSection({ view }: { view: PbxBudgetView }) {
     <div className="space-y-4">
       {approvedOriginal ? (
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="os-card px-3.5 py-2.5"><div className="text-[13px] text-muted-foreground">Original approved budget</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(approvedOriginal.total, currency)}</div></div>
-          <div className="os-card px-3.5 py-2.5"><div className="text-[13px] text-muted-foreground">Approved additions</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(additionsTotal, currency)}</div></div>
-          <div className="os-card px-3.5 py-2.5"><div className="text-[13px] text-muted-foreground">Revised approved budget</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(view.baseline, currency)}</div></div>
+          <div className="os-card px-3.5 py-2.5"><div className="text-os-ui text-muted-foreground">Original approved budget</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(approvedOriginal.total, currency)}</div></div>
+          <div className="os-card px-3.5 py-2.5"><div className="text-os-ui text-muted-foreground">Approved additions</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(additionsTotal, currency)}</div></div>
+          <div className="os-card px-3.5 py-2.5"><div className="text-os-ui text-muted-foreground">Revised approved budget</div><div className="mt-1 font-heading text-xl font-semibold tabular-nums">{money(view.baseline, currency)}</div></div>
         </div>
       ) : null}
 
@@ -203,7 +203,7 @@ export function BudgetSection({ view }: { view: PbxBudgetView }) {
       {canAdd ? (
         <div className="space-y-1">
           <Button type="button" variant="outline" disabled={add.pending} onClick={() => add.run(() => requestAddition({ projectId: view.project.id, budgetId: view.budget!.id }))}>{add.pending ? "Starting…" : "Request additional budget"}</Button>
-          <p className="text-[13px] text-muted-foreground">The approved budget stays as it is until the approver decides.</p>
+          <p className="text-os-ui text-muted-foreground">The approved budget stays as it is until the approver decides.</p>
           <ActionMessage error={add.error} />
         </div>
       ) : null}

@@ -18,7 +18,7 @@ function Section({ title, description, children }: { title: string; description?
   return (
     <section className="space-y-3" aria-label={title}>
       <div>
-        <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+        <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
         {description ? <p className="mt-0.5 text-sm text-muted-foreground">{description}</p> : null}
       </div>
       {children}
@@ -66,7 +66,7 @@ export function RequestEditor({ model, can, locations, technologies, hideHeading
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
             <RequestStatusBadge status={r.status} />
             <span className="font-mono text-muted-foreground">{r.code}</span>
-            {r.source === "sales_handover" ? <span className="rounded-full border border-border px-2.5 py-0.5 text-[13px] font-medium">Imported from the Sales handover</span> : null}
+            {r.source === "sales_handover" ? <span className="rounded-full border border-border px-2.5 py-0.5 text-os-ui font-medium">Imported from the Sales handover</span> : null}
           </div>
           {r.title ? <p className="break-words text-base font-semibold">{r.title}</p> : null}
         </div>

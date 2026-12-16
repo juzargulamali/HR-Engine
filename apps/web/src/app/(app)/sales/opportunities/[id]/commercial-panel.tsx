@@ -120,7 +120,7 @@ function ApprovalSection({ view }: { view: OppView }) {
         ) : null}
         {policy === "required" && detail.approvals.length > 0 ? (
           <div className="border-t border-border/70 pt-3">
-            <h3 className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Requests so far</h3>
+            <h3 className="mb-2 text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Requests so far</h3>
             <ul className="space-y-2">
               {detail.approvals.map((a) => (
                 <li key={a.id} className="text-sm">

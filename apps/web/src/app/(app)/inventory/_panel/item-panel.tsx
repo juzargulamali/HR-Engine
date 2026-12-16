@@ -172,7 +172,7 @@ export async function ItemSidePanel({ openId, closeHref, here, binCode, workingL
               <TableBody>
                 {inWarehouse.map((b) => (
                   <TableRow key={b.id} className={cn("align-top", binCode && b.label_code === binCode && "bg-secondary/60")} aria-current={binCode && b.label_code === binCode ? "true" : undefined}>
-                    <TableCell>{b.locationName ?? "—"}{b.binLabel ? `, bin ${b.binLabel}` : ""}{b.rental_id ? <span className="block text-[13px] text-muted-foreground">Rented, not owned</span> : null}</TableCell>
+                    <TableCell>{b.locationName ?? "—"}{b.binLabel ? `, bin ${b.binLabel}` : ""}{b.rental_id ? <span className="block text-os-ui text-muted-foreground">Rented, not owned</span> : null}</TableCell>
                     <TableCell data-label="Condition"><ConditionBadge condition={b.condition} /></TableCell>
                     <TableCell data-label="Quantity" className="whitespace-nowrap text-right tabular-nums">{formatQty(b.qty, item.unit_of_measure)}</TableCell>
                     <TableCell data-label="Bin label">{b.label_code ? <span className="inline-flex flex-wrap items-center gap-x-3"><span className="font-mono">{b.label_code}</span><Link href={`/inventory/labels?codes=${encodeURIComponent(b.label_code)}`} className="text-sm font-medium underline-offset-2 hover:underline" aria-label={`Print the label for bin label ${b.label_code}`}>Print label</Link></span> : <span className="text-muted-foreground">No label yet</span>}</TableCell>

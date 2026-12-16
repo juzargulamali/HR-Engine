@@ -99,7 +99,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
               {attentionRows > 0 && critical.length === 0 ? <span className="text-muted-foreground sm:hidden">{attentionRows} to review</span> : null}
             </span>
           ) : <span className="text-sm text-muted-foreground">{noActivations ? "No activations yet" : "Nothing flagged"}</span>}
-          <span className="os-tk-allitems ml-auto hidden items-center gap-1 text-[13px] font-medium text-muted-foreground sm:inline-flex" aria-hidden>All items<ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" /></span>
+          <span className="os-tk-allitems ml-auto hidden items-center gap-1 text-os-ui font-medium text-muted-foreground sm:inline-flex" aria-hidden>All items<ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" /></span>
           <span className="relative min-w-0 basis-64 flex-1 text-sm max-sm:basis-0 max-sm:truncate sm:basis-full" data-testid="summary-next"><span className="font-semibold text-muted-foreground">Next: </span>{nextBody}</span>
         </summary>
         <div className="grid gap-x-6 gap-y-3 px-3 pb-3 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -110,14 +110,14 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
           </div>
           {readOnly ? null : (
             <div data-testid="summary-site">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">Next site date</h2>
+              <h2 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">Next site date</h2>
               {summary.nextSite ? <p className="mt-1 text-sm"><span className="font-medium">{dateText(summary.nextSite.date)}</span> <span className="text-muted-foreground">· {summary.nextSite.label}</span></p>
                 : summary.siteRecorded ? <p className="mt-1 text-sm text-muted-foreground">The recorded site dates have passed. This plan cannot tell whether the work started: <Link href={`/projects/${projectId}/plan?plan=site`} className="font-medium underline underline-offset-2">check the Site schedule</Link>.</p>
                 : <p className="mt-1 text-sm text-muted-foreground">No site date recorded yet.</p>}
             </div>
           )}
           <div data-testid="summary-attention" className={readOnly ? "md:col-span-2" : undefined}>
-            <h2 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{readOnly ? "Equipment still out" : "All items, most urgent first"}</h2>
+            <h2 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{readOnly ? "Equipment still out" : "All items, most urgent first"}</h2>
             {readOnly ? (
               history && history.stillOutActivations.length > 0 ? (
                 <ul className="mt-1 space-y-0.5 text-sm" data-testid="summary-list">
@@ -162,7 +162,7 @@ export function MilestonePanel({ projectId, milestones }: { projectId: string; m
                 {m.status !== "planned" && !p.confirmed ? <OsBadge tone="quiet">{m.status.replace(/_/g, " ")}</OsBadge> : null}
               </div>
             </div>
-            {p.atRisk ? <p className="text-[13px] text-[hsl(var(--os-red))]">At risk: {p.atRisk}.</p> : null}
+            {p.atRisk ? <p className="text-os-ui text-[hsl(var(--os-red))]">At risk: {p.atRisk}.</p> : null}
             {p.outstanding.length > 0 ? (
               <ul className="list-disc space-y-0.5 pl-5 text-sm">
                 {p.outstanding.map((o) => (
