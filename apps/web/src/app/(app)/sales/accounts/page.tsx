@@ -106,7 +106,7 @@ export default async function ClientsAgenciesPage({ searchParams }: { searchPara
   const clearHref = withParams("/sales/accounts", sp, { company: company.id, q: null, role: null, priority: null, owner: null, country: null, source: null, exhibition: null, rel: null, page: null });
   // Changing the company, a filter, the search, the sort or the page starts an empty selection (see outreach-select.tsx): only rows on screen can be ticked.
   const viewKey = JSON.stringify([company.id, effective, sort, win.page]);
-  const pagerLink = "inline-flex min-h-10 items-center gap-1 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60";
+  const pagerLink = "inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60";
   const pager = win.pages > 1 ? (
     <nav aria-label="Pages of accounts" className="flex flex-wrap items-center gap-2" data-testid="accounts-pager">
       {win.page > 1 ? <Link href={linkWith({ page: win.page - 1 })} className={pagerLink} rel="prev"><ChevronLeft className="h-4 w-4" aria-hidden /> Previous page</Link> : <span className={cn(pagerLink, "cursor-not-allowed opacity-50")} aria-disabled="true"><ChevronLeft className="h-4 w-4" aria-hidden /> Previous page</span>}

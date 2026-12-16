@@ -164,7 +164,7 @@ export default async function ProposalsPage({ searchParams }: { searchParams: Pr
                     <TableCell className="min-w-0 max-w-xs">
                       {r.opportunity ? (
                         <>
-                          <Link href={enquiryHref(r.opportunity.opp.id, r.estimate)} title={r.opportunity.opp.title} className="break-words font-medium underline-offset-2 hover:underline">{r.opportunity.opp.title}</Link>
+                          <Link href={enquiryHref(r.opportunity.opp.id, r.estimate)} title={r.opportunity.opp.title} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{r.opportunity.opp.title}</Link>
                           <p className="text-sm text-muted-foreground">{r.opportunity.opp.reference}{showCompany ? ` · ${r.opportunity.companyName}` : ""}</p>
                         </>
                       ) : <span className="text-muted-foreground">Enquiry not available</span>}

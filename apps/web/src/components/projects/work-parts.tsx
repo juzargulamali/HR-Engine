@@ -154,7 +154,7 @@ export function DeliverySummary({ facts }: { facts: readonly SummaryFact[] }) {
             <dd className="break-words text-sm">
               <span className={cn("block font-medium", f.tone === "red" ? TONE_TEXT.red : f.tone === "amber" ? TONE_TEXT.amber : undefined)}>{f.value}</span>
               {f.detail ? <span className="block text-os-ui text-muted-foreground">{f.detail}</span> : null}
-              <Link href={f.href} className="mt-0.5 block w-fit text-os-ui font-medium text-accent underline-offset-4 hover:underline">{f.linkText}</Link>
+              <Link href={f.href} className="mt-0.5 block w-fit in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px] text-os-ui font-medium text-accent underline-offset-4 hover:underline">{f.linkText}</Link>
             </dd>
           </div>
         ))}
@@ -171,7 +171,7 @@ export function ProjectPlanEntry({ projectId, canManage }: { projectId: string; 
         <h2 className="font-heading text-base font-semibold">Tracker<InfoHint label="the Tracker" className="ml-1">{canManage ? "Break each technology into what it needs, assign and schedule it, release it, and see what holds up delivery." : "See what each technology needs, who does it and by when."} Tasks you update here show in the plan, and the other way round.</InfoHint></h2>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Link href={`/projects/${projectId}/delivery`} className="inline-flex min-h-10 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Open the Tracker</Link>
+        <Link href={`/projects/${projectId}/delivery`} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Open the Tracker</Link>
         <Link href={`/projects/${projectId}/delivery?view=timeline`} className="text-sm font-medium text-accent underline-offset-4 hover:underline">Work schedule</Link>
       </div>
     </section>

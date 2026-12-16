@@ -189,7 +189,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                           key={x.key}
                           href={x.href}
                           className={cn(
-                            "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium hover:underline in-[.os-signature]:pointer-coarse:min-h-10",
+                            "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium hover:underline in-[.os-signature]:pointer-coarse:min-h-[40px]",
                             x.tone === "attention" ? "border-warning/50 bg-warning/10 text-warning" : "border-border bg-secondary/60 text-muted-foreground",
                           )}
                         >
@@ -215,7 +215,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
             </TableBody>
           </Table>
 
-          <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <div className="flex items-center justify-between text-sm text-muted-foreground pe-14">
             <span>
               Page {page} of {totalPages}
             </span>

@@ -132,7 +132,7 @@ export function BudgetEditor({ view, version }: { view: PbxBudgetView; version: 
             <legend className="text-sm font-medium">People this budget covers</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1.5 rounded-md border border-border p-2.5">
               {view.people.map((p) => (
-                <label key={p.id} className="flex min-h-8 items-center gap-2 text-sm">
+                <label key={p.id} className="flex min-h-8 items-center gap-2 in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px] text-sm">
                   <input type="checkbox" className="h-4 w-4" checked={people.includes(p.id)} onChange={(e) => { setPeople((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((x) => x !== p.id))); touch(); }} />
                   {p.name}{p.role === "pm" ? " (Project Manager)" : ""}
                 </label>

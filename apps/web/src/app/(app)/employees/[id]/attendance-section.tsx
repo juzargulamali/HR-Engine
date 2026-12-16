@@ -53,7 +53,7 @@ export async function AttendanceSection({ employeeId, canManage, companyId, coun
           <CardContent>
             <ul className="divide-y divide-border">
               {exceptions.map((x) => (
-                <li key={x.key} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <li key={x.key} className="flex flex-wrap items-center justify-between gap-2 py-2 pe-10 text-sm">
                   <span><span className="font-medium">{formatDate(x.date)}</span> · {x.text}</span>
                   <Link href={attendanceHref(companyId, x.date, employeeId)} className="font-medium text-accent hover:underline">Open this day in the register</Link>
                 </li>

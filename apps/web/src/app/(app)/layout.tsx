@@ -127,9 +127,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {children}
       </OsScope>
     </AppShell>
+    {/* The floating panels render beside AppShell, so they sit outside its .os-signature root. This wrapper (display: contents, so it adds no box, no stacking context and no transform) gives them the same signed-in scope: the module rules in os-sig-sales-chat.css and the scoped touch minimums reach them. Auth and /tv never render it. */}
+    <div className="os-signature contents">
     {/* Drawn (as a button) only while the person has a group; mounted whenever Chat could be read, so a link that opens one group works for someone whose first group is a project's. */}
     {chat.state === "ok" ? <Suspense fallback={null}><ChatLauncher userId={session.userId} initialGroups={chat.groups} /></Suspense> : null}
     {jarvis.available ? <JarvisLauncher companies={jarvis.companies} writes={jarvis.writes} maxInputChars={jarvis.maxInputChars} enabledActionIds={jarvis.enabledActionIds} /> : null}
+    </div>
     </>
   );
 }

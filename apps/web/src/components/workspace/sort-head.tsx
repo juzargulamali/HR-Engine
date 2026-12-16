@@ -8,7 +8,7 @@ import type { SortDir } from "./url-state";
 export function SortHead({ label, href, active, dir, className }: { label: string; href: string; active: boolean; dir: SortDir; className?: string }) {
   return (
     <TableHead scope="col" aria-sort={active ? (dir === "asc" ? "ascending" : "descending") : "none"} className={className}>
-      <Link href={href} scroll={false} className={cn("inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active && "text-foreground")}>
+      <Link href={href} scroll={false} className={cn("inline-flex items-center gap-1 in-[.os-signature]:pointer-coarse:min-h-[40px] rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active && "text-foreground")}>
         {label}
         {active ? (dir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />) : null}
       </Link>

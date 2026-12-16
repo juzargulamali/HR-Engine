@@ -9,7 +9,7 @@ export function Panel({ title, description, hint, actions, children, className, 
     <Card className={cn("min-w-0", className)} id={id}>
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold">{title}{hint ? <InfoHint label={title} className="ml-1">{hint}</InfoHint> : null}</h2>
+          <h2 className="break-words pe-2.5 text-sm font-semibold">{title}{hint ? <InfoHint label={title} className="ml-1">{hint}</InfoHint> : null}</h2>
           {description ? <p className="mt-0.5 text-sm text-muted-foreground">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

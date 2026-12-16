@@ -90,7 +90,7 @@ export default async function TimesheetDetailPage({ params }: { params: Promise<
                 <TableRow key={entry.id}>
                   <TableCell>{entry.work_date}</TableCell>
                   <TableCell>{entry.project_id ? (projectName.get(entry.project_id) ?? (projectsError ? "Could not load" : "—")) : "—"}</TableCell>
-                  <TableCell className="max-w-xs truncate text-muted-foreground">{entry.task_description ?? "—"}</TableCell>
+                  <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{entry.task_description ?? "—"}</TableCell>
                   <TableCell>{entry.hours}</TableCell>
                   <TableCell>{entry.is_billable ? "Yes" : "No"}</TableCell>
                   <TableCell>{isOwner && isDraft ? <DeleteEntryButton entryId={entry.id} timesheetId={timesheet.id} /> : null}</TableCell>

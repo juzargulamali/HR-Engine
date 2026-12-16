@@ -22,7 +22,7 @@ export function TodayRow({ row, canOperate, checkLocations }: { row: QueueRow; c
     <li className="group relative grid gap-3 px-4 py-3.5 transition-colors focus-within:bg-secondary/40 hover:bg-secondary/40 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" data-kind={row.kind}>
       <div className="flex min-w-0 items-start gap-3">
         <span className={cn("mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-md", row.late ? "bg-destructive/10 text-destructive" : "bg-secondary text-muted-foreground")}><Icon className="h-4 w-4" aria-hidden /></span>
-        <div className="min-w-0">
+        <div className="min-w-0 max-sm:pe-10">
           {row.href ? <Link href={row.href} className={cn(titleCls, "break-words")}>{row.title}</Link> : <p className="break-words font-medium">{row.title}</p>}
           <p className="break-words text-sm text-muted-foreground">{row.forWhom}</p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">

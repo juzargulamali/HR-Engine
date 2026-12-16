@@ -119,8 +119,8 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           <OsBadge tone={hs && !readOnly ? hs.tone : readOnly ? "quiet" : p.tone} className="whitespace-normal! text-left">{hs && !readOnly ? hs.text : p.text}</OsBadge>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1 md:mt-0 md:justify-end">
-          {l.task ? <Link href={`${base}/work?task=${l.task.id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline">Open task</Link> : null}
-          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline">{draftRequest && !readOnly ? "Review and send to Warehouse" : draftRequest ? "Open equipment request (draft, never sent)" : "Open equipment request"}</Link> : null}
+          {l.task ? <Link href={`${base}/work?task=${l.task.id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">Open task</Link> : null}
+          {l.equipment?.request_id ? <Link href={`${base}/equipment?request=${l.equipment.request_id}`} className="text-os-ui font-medium text-accent underline-offset-4 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{draftRequest && !readOnly ? "Review and send to Warehouse" : draftRequest ? "Open equipment request (draft, never sent)" : "Open equipment request"}</Link> : null}
           {editable(l.section) ? (
             <LineDialog projectId={id} itemId={item.id} sections={[l.section]} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others(l.id)}
               triggerLabel={l.section === "hardware" && route === "inventory" && !l.inv_item_id && !l.released_at ? "Match to stock" : undefined}

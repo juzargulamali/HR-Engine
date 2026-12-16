@@ -27,12 +27,13 @@ export function SegmentedControl<T extends string>({
     if (i < 0) return;
     e.preventDefault();
     const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + tabs.length) % tabs.length;
-    tabs[next]?.focus();
+    tabs[next]?.focus({ preventScroll: true });
+    tabs[next]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     const opt = options[next];
     if (opt) onChange(opt.value);
   };
   return (
-    <div ref={list} role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown} className={cn("inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-border bg-secondary/50 p-0.5", className)}>
+    <div ref={list} role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown} className={cn("inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-border bg-secondary/50 p-0.5", className)}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (
@@ -42,9 +43,10 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             tabIndex={opt.value === stop ? 0 : -1}
+            title={opt.label}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "max-w-[16rem] shrink-0 truncate rounded-[5px] px-3 py-1.5 in-[.os-signature]:pointer-coarse:min-h-10 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "max-w-[16rem] shrink-0 truncate rounded-[5px] px-3 py-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >

@@ -116,7 +116,7 @@ export function ModuleNavigation({ modules, collapsed, onNavigate }: { modules: 
                   onClick={() => setOverrides((o) => ({ ...o, [m.id]: !open }))}
                   aria-expanded={open}
                   aria-label={`${open ? "Hide" : "Show"} ${m.label} pages`}
-                  className="flex h-8 w-8 flex-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="flex h-8 w-8 in-[.os-signature]:pointer-coarse:h-[40px] in-[.os-signature]:pointer-coarse:w-[40px] flex-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <ChevronDown className={cn("h-4 w-4 transition-transform", !open && "-rotate-90")} aria-hidden />
                 </button>
@@ -227,7 +227,7 @@ export function DesktopSidebar({
         onClick={toggleCollapsed}
         aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         aria-pressed={collapsed}
-        className="flex items-center justify-center gap-2 border-t border-border py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        className="flex items-center justify-center gap-2 border-t border-border py-2.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
       >
         {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden /> : <PanelLeftClose className="h-4 w-4" aria-hidden />}
         {collapsed ? null : "Collapse"}

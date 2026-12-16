@@ -107,7 +107,7 @@ export function ReviewCard({ state, companyStale, api, onState, onRegisterOrg }:
       <section aria-label="Enquiry created" className="space-y-2 rounded-lg border border-success/40 bg-success/10 p-3 text-sm" data-testid="jarvis-result">
         <p className="font-medium text-success">Enquiry {phase.reference} was created.</p>
         <p className="text-muted-foreground">{phase.replayed ? "This had already been saved; nothing was created twice. " : ""}JARVIS added it to {card.company.name} with you as the owner, and recorded that you approved it.</p>
-        <Link href={phase.href} className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link>
+        <Link href={phase.href} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link>
       </section>
     );
   }

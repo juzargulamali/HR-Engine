@@ -138,7 +138,7 @@ export default async function EnquiriesPage({ searchParams }: { searchParams: Pr
   const showAllHref = here({ ...cleared(FILTER_KEYS), status: "all", company: multiCompany ? "all" : null });
   // "My open enquiries" is exactly: mine, open, any stage, no other quick filter. It is shown as chosen only then, and choosing it sets exactly that.
   const myOpen = owner === "me" && status === "open" && !handoverView && !need && !(view === "table" && stage);
-  const chip = "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 text-sm font-medium";
+  const chip = "inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded-full border px-3 text-sm font-medium";
   const on = "border-primary bg-primary/10 text-foreground";
   const off = "border-border text-muted-foreground hover:text-foreground";
   const quick = (
@@ -385,7 +385,7 @@ function Cell({ column, item: i, href }: { column: EnquiryColumn; item: EnquiryL
     case "enquiry":
       return (
         <>
-          <PanelLink href={href} className="break-words font-medium underline-offset-2 hover:underline">{i.opp.title}</PanelLink>
+          <PanelLink href={href} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{i.opp.title}</PanelLink>
           <div className="mt-0.5 font-mono text-sm text-muted-foreground">{i.opp.reference}</div>
         </>
       );

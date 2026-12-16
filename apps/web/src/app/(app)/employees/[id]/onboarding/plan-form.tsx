@@ -76,7 +76,7 @@ export function OnboardingPlanForm({ employeeId, companies, modules, roles, plan
               {roles.map((r) => {
                 const key = `${r.value}:${c.id}`;
                 return (
-                  <label key={key} className="flex min-h-9 items-center gap-2 text-sm">
+                  <label key={key} className="flex min-h-9 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-2 text-sm">
                     <input type="checkbox" checked={chosenRoles.has(key)} onChange={() => toggleRole(key)} className="h-4 w-4" />
                     {r.label}
                     {r.privileged ? <span className="text-xs text-muted-foreground">(wide access)</span> : null}

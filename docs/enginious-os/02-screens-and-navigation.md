@@ -10,7 +10,7 @@ Verified at `551f615` (2026-11-04). Route list from `apps/web/src/app/(app)/**/p
 
 | Path | Shows | Reach / guard |
 |---|---|---|
-| `/` | My Day (section 4) | Everyone; widgets by access (Own + RLS) |
+| `/` | My Day (section 4) | Everyone; widgets by access (Own + RLS) | Reading, Tab and visual order are the same (correction round 1, `signature-design.md` section 11): Needs me, My work today, Attendance clock, Site assignments, Who is in today, Next dispatch, counts, Operations, Delivery week, Pipeline, Health, People & HR; from `xl` two columns by grid placement (Tab goes down the right column, then the full-width counts strip, then the left column).
 | `/approvals` | Decisions waiting on the person; empty page if none | No page gate; RLS `approvals_select` (spec 4.3.1) |
 | `/account/security` | Own sign-in info, change password | Everyone (`auth.getUser()`) |
 | `/login`, `/set-password`, `/forgot-password`, `/reset-password` | Sign-in flow | Public (`apps/web/src/proxy.ts` PUBLIC_PATHS) |

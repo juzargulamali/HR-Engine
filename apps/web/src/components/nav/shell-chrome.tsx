@@ -70,11 +70,11 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
           type="button"
           aria-label="Open menu"
           onClick={() => setDrawer(true)}
-          className="os-top-ctl flex h-9 w-9 flex-none rounded-md lg:hidden"
+          className="os-top-ctl flex h-9 w-9 flex-none rounded-md lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]!"
         >
           <Menu className="h-5 w-5" aria-hidden />
         </button>
-        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="flex-none rounded-md lg:hidden">
+        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="flex flex-none items-center justify-center rounded-md lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
           <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 24, width: "auto" }} />
         </Link>
         <div className="min-w-0 flex-1 lg:flex-none lg:basis-52">
@@ -86,11 +86,11 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         <div className="ml-auto flex items-center gap-1.5">
           {isEmployee ? <ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /> : null}
           {showAlertsLink ? (
-            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 px-0 lg:inline-flex")}>
+            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 in-[.os-signature]:pointer-coarse:w-[40px] px-0 lg:inline-flex")}>
               <BellRing className="h-4 w-4" aria-hidden />
             </Link>
           ) : null}
-          <ThemeToggle className="os-top-ctl" />
+          <ThemeToggle className="os-top-ctl in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]!" />
         </div>
       </header>
 

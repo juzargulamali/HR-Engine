@@ -125,7 +125,6 @@ export function InboxList({ inbox, initialFilter }: { inbox: PbxInbox; initialFi
             { value: "actuals", label: `Final expenses (${actuals.length})` },
             { value: "settlement", label: `Outstanding settlement (${settle.length})` },
           ]}
-          className="max-w-full overflow-x-auto"
         />
         {inbox.companies.length > 1 ? (
           <Select aria-label="Company" value={company} onChange={(e) => setCompany(e.target.value)} className="w-auto min-w-[12rem]">

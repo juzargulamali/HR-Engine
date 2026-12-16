@@ -17,6 +17,8 @@ import {
   canViewInsurance,
   canViewLoans,
   canViewPayCorrections,
+  canViewPrivateEmployeeFields,
+  isDirectManagerOf,
 } from "../../src/permissions/employees";
 import type { RoleGrant } from "../../src/types";
 
@@ -173,5 +175,44 @@ describe("correcting a pay record", () => {
     expect(canViewPayCorrections(hrAdminA, COMPANY_B)).toBe(false);
     expect(canViewPayCorrections(employeeOnly, COMPANY_A)).toBe(false);
     expect(canViewPayCorrections(ceoA, COMPANY_A)).toBe(false);
+  });
+});
+
+describe("private profile fields (personal email, personal phone, date of birth)", () => {
+  const AE = "AE", PL = "PL";
+  const hrPolandCountry: RoleGrant[] = [{ role: "hr_admin", companyId: null, countryCode: PL }];
+  const hrGroup: RoleGrant[] = [{ role: "hr_admin", companyId: null, countryCode: null }];
+  const cto: RoleGrant[] = [{ role: "cto", companyId: null, countryCode: null }];
+  it("is allowed to the employee themself and to HR Admin whose grant covers the company and country", () => {
+    expect(canViewPrivateEmployeeFields(employeeOnly, COMPANY_A, AE, true)).toBe(true);
+    expect(canViewPrivateEmployeeFields(hrAdminA, COMPANY_A, AE, false)).toBe(true);
+    expect(canViewPrivateEmployeeFields(hrGroup, COMPANY_B, PL, false)).toBe(true);
+    expect(canViewPrivateEmployeeFields(hrPolandCountry, COMPANY_B, PL, false)).toBe(true);
+  });
+  it("is refused to HR Admin outside the company or country", () => {
+    expect(canViewPrivateEmployeeFields(hrAdminA, COMPANY_B, AE, false)).toBe(false);
+    expect(canViewPrivateEmployeeFields(hrPolandCountry, COMPANY_B, AE, false)).toBe(false);
+  });
+  it("is never given by a title alone: System Administrator, line manager, Finance, CEO, CTO", () => {
+    for (const g of [sysAdmin, managerA, financeA, ceoA, cto, employeeOnly, []]) expect(canViewPrivateEmployeeFields(g, COMPANY_A, AE, false)).toBe(false);
+  });
+  it("a separately held HR Admin grant on a System Administrator is evaluated in its own scope", () => {
+    const both: RoleGrant[] = [...sysAdmin, ...hrAdminA];
+    expect(canViewPrivateEmployeeFields(both, COMPANY_A, AE, false)).toBe(true);
+    expect(canViewPrivateEmployeeFields(both, COMPANY_B, AE, false)).toBe(false);
+  });
+});
+
+describe("isDirectManagerOf", () => {
+  it("needs a linked viewer and an assigned manager and an equal id", () => {
+    expect(isDirectManagerOf("m1", "m1")).toBe(true);
+    expect(isDirectManagerOf("m1", "m2")).toBe(false);
+    expect(isDirectManagerOf("m1", null)).toBe(false);
+    expect(isDirectManagerOf(null, "m1")).toBe(false);
+  });
+  it("null equals null is NOT a match (unlinked login, managerless employee)", () => {
+    expect(isDirectManagerOf(null, null)).toBe(false);
+    expect(isDirectManagerOf(undefined, undefined)).toBe(false);
+    expect(isDirectManagerOf("", "")).toBe(false);
   });
 });

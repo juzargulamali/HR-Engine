@@ -31,6 +31,8 @@ node os-shell-checks/estimate-sent-record-flow.mjs          # "Record as sent" w
 node os-shell-checks/signature-visual.mjs                   # Signature S1: 12 viewports x 2 themes per page; asserts the right page loaded, no overflow, clipped or covered controls, console errors, Tracker targets. PASS/FAIL/SKIP, exit 1 on a failure. Env: LABEL, SHOTS_DIR, PAGES, VIEWPORTS, THEMES. tracker-completed must run alone (it completes the Expo project and cancels its open requirements: reseed afterwards).
 node os-shell-checks/signature-interaction.mjs              # Signature S1: real Tab/Enter/Space/Escape, focus return, Chat/JARVIS/record panels, phone Details control, floating controls, reduced motion. Needs the production build. JARVIS test SKIPs unless the simulated pilot is enabled for mgr@.
 node os-shell-checks/signature-contrast.mjs                 # Signature S1: rendered contrast (real pixels behind every text run) of the project header, tabs, strip, toolbar and sidebar at 360/390/639/640/768/1024/1366 in both themes. Exit 1 on a failure.
+# my-day-checks.mjs needs `bash os-shell-checks/seed/my-day.sh` and `notify pgrst, 'reload schema'` first (without them it reports missing Delivery week data and Sales follow-ups, which is a fixture gap, not a defect)
+# signature-visual.mjs also has S7 'x-*' pages (enquiries, enquiry board, inventory stock, operations upcoming/office board, timesheets, reimbursements, attendance, leave, audit log, project work); PAGES=x-timesheets runs one
 node os-shell-checks/signature-states.mjs                   # Signature S1: evidence captures (details open, expanded activation proved by signature-evidence.mjs, Chat, JARVIS, record panel) at 390/768/1366 in both themes.
 node os-shell-checks/signature-walkthrough.mjs              # Signature S1: slow captioned WEBM walkthrough (desktop and phone) for review.
 node os-shell-checks/jarvis-flow.mjs                        # JARVIS part 1 (the assistant) on the isolated stack with the SIMULATED provider (no AI provider is called; needs `seed/jarvis.sh`, reseed before each run; writes to the database it drives; fictional data; SHOTS_DIR, desktop 1440x900 and phone 390x844, light and dark):
@@ -181,4 +183,25 @@ node os-shell-checks/project-phase2-queues-flow.mjs         # Finish Phase 2 que
 node os-shell-checks/project-main-compat-flow.mjs        # compatibility smoke test of a PREVIOUSLY DEPLOYED build (for example main in a separate checkout) against a database built from ALL current migrations (needs `seed/project-plan.sh` from this checkout, reseed before each run; writes to the database it drives; fictional data): pages open, an ordinary project edit that fires the new crew-notice trigger saves, what the crew would see on that build
 
 `projects-flow.mjs` was repaired on 2026-11-15 against the current screens: project teams and work packages (renamed controls), suggested stages behind their disclosure, "All site timeline items" on the Site schedule, and the project's Chat group in place of the Discussion tab. It also drives individual tasks on the client timeline (choice, preview, issue, PDF with planted secret strings, member and summary-only refusals). It takes about 15 minutes; `STEP_TIMEOUT=12000` shortens waits while repairing a step.
+
+# Correction round 1 (Signature): local stack only, fictional data, read-only unless stated
+# node os-shell-checks/boundary-selftest.mjs         # 17 simulated failed loads / wrong pages / leaks must each be judged correctly (pure, no browser)
+# node os-shell-checks/boundary-selftest-live.mjs    # signed-out visit, aborted request, HTTP 500 and a missing denial text through the real browser path (local stack)
+# bash os-shell-checks/seed/boundary-fixtures.sh     # after populated-modules.sh: private-data markers, unlinked system administrator, unrelated employee, managerless employee, ungranted Polish executive (local-only guard)
+# node os-shell-checks/touch-audit.mjs               # touch emulation (coarse pointer) at 360/390/768 over 55 screens; MODE=desktop keeps the mouse widths separate; OUT=dir
+# node os-shell-checks/sales-checks.mjs              # five enquiry tabs (click, selected, panel, in view, End/Home by element identity) and the 390px Board last-lane keyboard reach
+# node os-shell-checks/panel-escape.mjs              # nested Escape (menu, dialog), unsaved-edit prompt (cancel/confirm), pointer access to the visible list
+# node os-shell-checks/exemption-proof.mjs           # proof for each launcher-overlap exemption (also called by signature-visual.mjs)
+# node os-shell-checks/launcher-cases.mjs            # Board switch, employee Open links and Tracker Excel menu against the floating launchers (hit tests, touch tap on Board's edge)
+# node os-shell-checks/panel-clearance.mjs           # JARVIS and Chat panels against the top bar (desktop, short laptop, phones): hit tests, theme toggle with the panel open, Escape focus return
+# node os-shell-checks/my-day-focus-order.mjs        # Tab and Shift+Tab through My Day at 390, 768 and 1363: card order, contiguity, nothing under fixed elements
+# ONLY=panel-focus node os-shell-checks/signature-interaction.mjs   # side-panel keyboard containment only
+# bash os-shell-checks/seed/populated-modules.sh && node os-shell-checks/module-checks.mjs   # populated Finance/hours/claims/Inventory/HR/Sales records, role and boundary checks (MODE=screens|boundaries|all); reseed afterwards (/tmp/reseed.sh style clean reset)
+# LABEL=before node os-shell-checks/load-compare.mjs  # requests, JS/CSS bytes and load time for My Day, the Tracker and a dense list
+# signature-visual.mjs also checks: the query is kept, the Sales board lanes and cards, the Finance inbox filters, launcher overlap (launcher-overlap.mjs); FAIL_AFTER_SETUP=1 proves fixture cleanup.
+
+# Round 3 (S7): birthdays and boundary evidence
+bash os-shell-checks/seed/birthdays.sh   # local fictional birthdays relative to today (Eve, Una, Leo, Pola, Piotr Prezes-Nogrant today; Noor tomorrow; Max yesterday; a terminated employee today). Run after seed/boundary-fixtures.sh; guarded to the local stack; idempotent
+MODE=boundaries LABEL=r3 TREE=<sha> RESULTS_DIR=<dir> node os-shell-checks/module-checks.mjs   # acceptance and observation totals are reported apart; exits non-zero on a failed or blocked acceptance check
+node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-selftest-live.mjs   # the verdict function and live failure cases (nav status, redirect, load failure)
 

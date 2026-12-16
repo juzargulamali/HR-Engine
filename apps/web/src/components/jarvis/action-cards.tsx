@@ -99,7 +99,7 @@ function SaveBox(p: { actionId: string; companyId: string; confirmation: Confirm
       <div className="space-y-2 rounded-lg border border-success/40 bg-success/10 p-3" data-testid="jarvis-result">
         <p className="font-medium text-success">{phase.summary}</p>
         {phase.replayed ? <p className="text-muted-foreground">This had already been saved; nothing was saved twice.</p> : null}
-        {phase.href ? <Link href={phase.href} className="inline-flex min-h-10 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link> : null}
+        {phase.href ? <Link href={phase.href} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:brightness-110">Open {phase.reference}</Link> : null}
       </div>
     );
   }

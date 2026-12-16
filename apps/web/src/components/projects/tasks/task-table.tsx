@@ -68,7 +68,7 @@ export function TaskTable({ rows, columns, sort, basePath, current, showProject,
         {rows.map((r) => (
           <ClickableRow key={r.id} href={withParams(basePath, current, { [panelParam]: r.id })} panel selected={current[panelParam] === r.id} className="align-top">
             <TableCell className="min-w-[13rem] max-w-[22rem] px-3 py-2.5">
-              <PanelLink href={withParams(basePath, current, { [panelParam]: r.id })} className="break-words font-medium underline-offset-2 hover:underline">{r.title}</PanelLink>
+              <PanelLink href={withParams(basePath, current, { [panelParam]: r.id })} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{r.title}</PanelLink>
               <TaskFlags r={r} />
             </TableCell>
             {showProject ? (

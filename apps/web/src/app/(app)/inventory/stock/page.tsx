@@ -261,7 +261,7 @@ function Cell({ column, row: r, href, companyName, ownedBy }: { column: StockCol
       const sub = [r.model, r.specification].filter(Boolean).join(" · ");
       return (
         <>
-          <PanelLink href={href} className="break-words font-medium underline-offset-2 hover:underline">{r.name}</PanelLink>
+          <PanelLink href={href} className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">{r.name}</PanelLink>
           {sub ? <div className="mt-0.5 break-words text-sm text-muted-foreground">{sub}</div> : null}
           {ownedBy ? <div className="mt-0.5 text-sm text-muted-foreground">{ownedBy}</div> : null}
           {r.status === "draft" || r.status === "retired" || (r.draftUnits ?? 0) > 0 || (r.attention ?? 0) > 0 ? (

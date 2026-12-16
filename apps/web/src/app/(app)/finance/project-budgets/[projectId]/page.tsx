@@ -18,7 +18,7 @@ export default async function FinanceProjectBudgetPage({ params, searchParams }:
   const session = await getCurrentSession();
   if (!session) return null;
   const back = (
-    <Link href="/finance/project-budgets" className="inline-flex min-h-9 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <Link href="/finance/project-budgets" className="inline-flex min-h-9 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowLeft className="h-4 w-4" aria-hidden />All project budgets
     </Link>
   );

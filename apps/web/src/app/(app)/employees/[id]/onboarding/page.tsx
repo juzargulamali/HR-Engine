@@ -41,7 +41,7 @@ export default async function OnboardingPage({ params, searchParams }: { params:
   return (
     <div className="space-y-6" data-testid="onboarding-page">
       <div>
-        <Link href={profileHref} className="text-sm text-muted-foreground underline">Back to {employee.fullName}&apos;s profile</Link>
+        <Link href={profileHref} className="text-sm text-muted-foreground underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">Back to {employee.fullName}&apos;s profile</Link>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-semibold">Onboarding: {employee.fullName}</h1>
           <InfoHint label="How onboarding works" testId="info-hint-onboarding">

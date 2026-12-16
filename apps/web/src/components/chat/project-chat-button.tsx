@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 export function ProjectChatButton({ groupId, unread = 0, className, label = "Chat", compact = false }: { groupId: string; unread?: number; className?: string; label?: string; /** Icon only on a phone (the accessible name is unchanged). */ compact?: boolean }) {
   return (
     <button type="button" onClick={() => openChatGroup(groupId)} data-testid="project-chat-button" aria-label={unread > 0 ? `Open project chat, ${unread} unread` : "Open project chat"}
-      className={cn("inline-flex min-h-10 items-center gap-1.5 rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+      className={cn("inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center gap-1.5 rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
       <MessageCircle className="h-4 w-4" aria-hidden /> <span className={compact ? "max-sm:sr-only" : undefined}>{label}</span>
       {unread > 0 ? <span className="rounded-full bg-accent px-1.5 text-os-fine font-semibold text-accent-foreground">{unread > 99 ? "99+" : unread}</span> : null}
     </button>

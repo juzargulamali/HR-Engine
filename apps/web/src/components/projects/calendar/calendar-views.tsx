@@ -75,7 +75,7 @@ export function CalendarToolbar(p: CalendarProps) {
             <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <legend className="mb-1 text-sm font-medium">Show only</legend>
               {p.kindOptions.map((k) => (
-                <label key={k.id} className="flex items-center gap-1.5 text-sm">
+                <label key={k.id} className="flex items-center gap-1.5 in-[.os-signature]:pointer-coarse:min-h-[40px] text-sm">
                   <input type="checkbox" name="kind" value={k.id} defaultChecked={p.params.kinds.includes(k.id)} /> {k.label}
                 </label>
               ))}

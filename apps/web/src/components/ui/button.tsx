@@ -15,8 +15,8 @@ export const buttonVariants = cva(
         destructive: "bg-destructive text-destructive-foreground hover:opacity-90",
       },
       size: {
-        default: "h-9 px-4 py-2 in-[.os-signature]:pointer-coarse:min-h-10",
-        sm: "h-8 px-3 text-sm in-[.os-signature]:pointer-coarse:min-h-10",
+        default: "h-9 px-4 py-2 in-[.os-signature]:pointer-coarse:min-h-[40px]",
+        sm: "h-8 px-3 text-sm in-[.os-signature]:pointer-coarse:min-h-[40px]",
         lg: "h-10 px-6",
       },
     },

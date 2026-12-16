@@ -82,7 +82,7 @@ function CreateBudget({ view }: { view: PbxBudgetView }) {
     <Panel title="Create the project budget" hint="One budget per project, in one currency. Nothing is converted between currencies.">
       <form className="max-w-xl space-y-3" onSubmit={(e) => { e.preventDefault(); a.run(() => createBudget({ projectId: view.project.id, currency })); }}>
         <Field label="Expense currency" htmlFor="pbx-cur" hint="It cannot be changed once the budget exists." help="The currency the expenses will be paid in. If something is paid in another currency, record it in that line's note with the original amount and rate.">
-          <input id="pbx-cur" className="flex h-9 w-32 in-[.os-signature]:pointer-coarse:min-h-10 rounded-md border border-input bg-field px-3 py-1 text-sm uppercase shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+          <input id="pbx-cur" className="flex h-9 w-32 in-[.os-signature]:pointer-coarse:min-h-[40px] rounded-md border border-input bg-field px-3 py-1 text-sm uppercase shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
         </Field>
         <Button type="submit" disabled={a.pending || currency.length !== 3}>{a.pending ? "Creating…" : "Create budget"}</Button>
         <ActionMessage error={a.error} />

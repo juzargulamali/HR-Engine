@@ -74,8 +74,8 @@ export function DonePanel({ flow, onAnother, onClose, detail, links }: { flow: F
       ) : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="outline" onClick={onAnother}>Record another</Button>
-        {(links ?? []).map((l) => <Link key={l.href} href={l.href} className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium underline underline-offset-2 in-[.os-signature]:pointer-coarse:min-h-10">{l.label}</Link>)}
-        <Link href="/inventory/history" className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium text-muted-foreground in-[.os-signature]:pointer-coarse:min-h-10 underline-offset-2 hover:text-foreground hover:underline">See it in History</Link>
+        {(links ?? []).map((l) => <Link key={l.href} href={l.href} className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium underline underline-offset-2 in-[.os-signature]:pointer-coarse:min-h-[40px]">{l.label}</Link>)}
+        <Link href="/inventory/history" className="inline-flex h-9 items-center rounded-md px-3 text-sm font-medium text-muted-foreground in-[.os-signature]:pointer-coarse:min-h-[40px] underline-offset-2 hover:text-foreground hover:underline">See it in History</Link>
         {onClose ? <Button type="button" onClick={onClose}>Done</Button> : null}
       </div>
     </div>

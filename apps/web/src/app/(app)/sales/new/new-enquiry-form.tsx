@@ -161,7 +161,7 @@ export function DuplicateWarning({ matches, onDismiss, checkFailed = false }: { 
           <li key={m.candidate.id} className="rounded-md border border-border bg-card p-3 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <Link href={`/sales/opportunities/${m.candidate.id}`} target="_blank" rel="noopener noreferrer" className="break-words font-medium underline-offset-2 hover:underline">
+                <Link href={`/sales/opportunities/${m.candidate.id}`} target="_blank" rel="noopener noreferrer" className="break-words font-medium underline-offset-2 hover:underline in-[.os-signature]:pointer-coarse:inline-flex in-[.os-signature]:pointer-coarse:items-center in-[.os-signature]:pointer-coarse:min-h-[40px]">
                   {m.candidate.reference} · {m.candidate.title ?? "Untitled enquiry"}<span className="sr-only"> (opens in a new tab)</span>
                 </Link>
                 <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
