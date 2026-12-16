@@ -404,7 +404,7 @@ export default async function DashboardPage() {
   const alsoOpen = [...quietProjectItems, ...budgetQuietItems.filter((i) => i.count > 0), ...(salesToday.status === "ok" ? handoverNotice(salesToday.data.handover) : [])];
 
   return (
-    <OsScope className="space-y-4">
+    <OsScope className="os-myday flex flex-col gap-4">
       {isMyBirthdayToday ? (
         <Alert variant="success">
           <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{firstName ? `, ${firstName}` : ""}!</span>
@@ -438,15 +438,15 @@ export default async function DashboardPage() {
       ) : null}
 
       {stats.length > 0 ? (
-        <ul className={cn("grid grid-cols-2 gap-3", statCols)} aria-label="Today at a glance">
+        <ul className={cn("order-4 grid grid-cols-2 gap-3 xl:order-none", statCols)} aria-label="Today at a glance">
           {stats.map((card, n) => <li key={n} className={stats.length % 2 === 1 && n === stats.length - 1 ? "col-span-2 xl:col-span-1" : undefined}>{card}</li>)}
         </ul>
       ) : null}
 
-      {opsDay ? <OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /> : null}
+      {opsDay ? <div className="order-4 min-w-0 xl:order-none"><OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /></div> : null}
 
-      {/* On a phone the order is what needs you first, then the clock; on a wide screen the left column is the week and the pipeline, the right one what waits on you. */}
-      <div className={cn("flex flex-col gap-4 xl:items-start", hasLeft ? "xl:grid xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)]" : "xl:grid xl:grid-cols-1")}>
+      {/* On a phone and a tablet the cards join the page's own column in order of priority: what needs you, your work due, the clock, then the counts, the people and the week. On a wide screen the left column is the week and the pipeline, the right one what waits on you. */}
+      <div className={cn("contents xl:items-start", hasLeft ? "xl:grid xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)] xl:gap-4" : "xl:grid xl:grid-cols-1 xl:gap-4")}>
         <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
           {hasProjects ? <div className="order-5 min-w-0 xl:order-none"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
           {hasProjects || salesToday.status !== "none" ? (
@@ -459,15 +459,15 @@ export default async function DashboardPage() {
         <div className={cn("contents xl:min-w-0", hasLeft ? "xl:flex xl:flex-col xl:gap-4" : "xl:grid xl:grid-cols-3 xl:items-start xl:gap-4")}>
           <div className="order-1 min-w-0 xl:order-none"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} /></div>
           {hasProjects && myWork !== null ? <div className="order-2 min-w-0 xl:order-none"><MyWorkToday work={myWork} /></div> : null}
-          <div className="order-2 min-w-0 empty:hidden xl:order-none"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
           {session.employeeId ? <div className="order-3 min-w-0 xl:order-none"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
+          <div className="order-3 min-w-0 empty:hidden xl:order-none"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
           {showHrView && live !== null ? <div className="order-4 min-w-0 xl:order-none"><PeopleToday live={live} /></div> : null}
           {equipment !== null ? <div className="order-7 min-w-0 xl:order-none"><NextDispatch equipment={equipment} /></div> : null}
         </div>
       </div>
 
       {showHrView ? (
-        <section aria-labelledby="hr-today" className="space-y-4 pt-2">
+        <section aria-labelledby="hr-today" className="order-last space-y-4 pt-2 xl:order-none">
           <div>
             <h2 id="hr-today" className="font-heading text-xl font-semibold">
               People &amp; HR today

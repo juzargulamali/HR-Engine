@@ -8,7 +8,7 @@ function Row({ item }: { item: ActionItem }) {
   if (item.error) {
     return (
       <li>
-        <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <TriangleAlert className="h-4 w-4 flex-none" aria-hidden />
           <span className="min-w-0 flex-1 break-words">{item.label}. Open it to try again.</span>
           <span className="text-sm font-semibold tabular-nums" aria-label="Could not be loaded">—</span>
@@ -18,7 +18,7 @@ function Row({ item }: { item: ActionItem }) {
   }
   return (
     <li>
-      <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <item.icon className="h-4 w-4 flex-none text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 break-words">
           {item.label}
@@ -35,8 +35,8 @@ function AttentionRow({ item }: { item: AttentionItem }) {
   const urgent = item.tier === 0;
   const meta = [item.what, item.context].filter(Boolean).join(" · ");
   return (
-    <li data-attention-key={item.key}>
-      <Link href={item.href} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <li data-attention-key={item.key} data-urgent={urgent ? "true" : undefined}>
+      <Link href={item.href} className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <item.icon className={urgent ? "h-4 w-4 flex-none text-destructive" : "h-4 w-4 flex-none text-[hsl(var(--os-amber))]"} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block break-words font-medium">{item.title}</span>
@@ -55,7 +55,7 @@ function AttentionRow({ item }: { item: AttentionItem }) {
 function ErrorRow({ error }: { error: AttentionError }) {
   return (
     <li>
-      <Link href="/" className="group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Link href="/" className="os-myday-row group flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <TriangleAlert className="h-4 w-4 flex-none" aria-hidden />
         <span className="min-w-0 flex-1 break-words">{error.label} could not be loaded. Reload to try again.</span>
         <span className="text-sm font-semibold tabular-nums" aria-label="Could not be loaded">—</span>

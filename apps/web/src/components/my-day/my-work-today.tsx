@@ -41,7 +41,7 @@ export function MyWorkToday({ work }: { work: WorkToday | "error" }) {
                 <ul className="-mx-2 divide-y divide-border/60">
                   {rows.map((r) => (
                     <li key={r.id}>
-                      <Link href={r.href} className="group flex items-start gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <Link href={r.href} className="os-myday-row group flex items-start gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-[hsl(var(--primary)/0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <span className="min-w-0 flex-1">
                           <span className="block break-words font-medium">{r.title}</span>
                           <span className="block break-words text-os-ui text-muted-foreground">

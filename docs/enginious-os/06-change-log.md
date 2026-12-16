@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-16 | Phase 1B S4: My Day, Approvals, Alerts and AI suggestions (branch `claude/s4-my-day` from S3; **draft pull request targeting the S3 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
+
+My Day reflows by priority below `xl` (urgent work first), rows and header links get touch-sized targets, urgent decisions get a thin edge; the 68/32 desktop layout is kept. No data, access, query or AI change. Detail: `modules/signature-design.md` section 10.
+
 ### 2026-12-16 | Phase 1B S3: typography, spacing and density (branch `claude/s3-typography-density` from S2; **draft pull request targeting the S2 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
 
 533 literal text sizes in 130 files moved to semantic tokens (`text-os-fine/-ui-sm/-ui/-body/-display`); 38 compact labels lifted to the 12px floor; recount and generator corrected; table headers and phone hero avatar held at 12px; S2 touch minimums scoped to the signed-in shell so authentication is unchanged. Detail: `modules/signature-design.md` section 10.

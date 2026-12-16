@@ -23,6 +23,11 @@ describe("DecisionsCard (the attention list)", () => {
     expect(html.match(/data-attention-key=/g)).toHaveLength(a.count);
     expect(html).toContain(">Needs me<");
   });
+  it("an overdue item is marked urgent for the stylesheet and every row is a link with the touch-row hook; a due-later item is not marked", () => {
+    const html = renderToStaticMarkup(<DecisionsCard attention={rows(cand({ key: "late", tier: 0, title: "Late" }), cand({ key: "soon", tier: 2, title: "Soon" }))} />);
+    expect(html.match(/data-urgent="true"/g)).toHaveLength(1);
+    expect(html.match(/os-myday-row/g)?.length).toBe(2);
+  });
   it("each row names the record, what to do, the project or person, how late, and links to where it is handled", () => {
     const html = renderToStaticMarkup(<DecisionsCard attention={rows(cand({ key: "task:1", title: "Install LED wall", what: "Task overdue", context: "P-1 · Expo", when: "Overdue since 28 Oct", tier: 0, href: "/projects/work?task=1" }))} />);
     for (const text of ["Install LED wall", "Task overdue", "P-1 · Expo", "Overdue since 28 Oct"]) expect(html).toContain(text);
