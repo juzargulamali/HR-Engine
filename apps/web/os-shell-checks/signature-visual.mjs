@@ -39,6 +39,18 @@ const PAGES = {
   access: ["ceo", "/people-access", {}],
   admin: ["ceo", "/admin/companies", {}],
   login: [null, "/login", { auth: true }],
+  // S7 extension: distinct high-risk surfaces beyond the original 14 (dense tables, numeric columns, stacked tables, long names, Operations sub-pages)
+  "x-enquiries": ["ceo", "/sales/opportunities?status=all", {}],
+  "x-sales-board": ["ceo", "/sales/opportunities?view=board&status=all", {}],
+  "x-inventory-stock": ["ceo", "/inventory/stock", {}],
+  "x-operations-upcoming": ["ceo", "/operations/upcoming", {}],
+  "x-operations-office": ["ceo", "/operations/office-board", {}],
+  "x-timesheets": ["ceo", "/timesheets", {}],
+  "x-reimbursements": ["ceo", "/reimbursements", {}],
+  "x-attendance": ["ceo", "/attendance", {}],
+  "x-leave": ["ceo", "/leave", {}],
+  "x-audit-log": ["ceo", "/audit-log", {}],
+  "x-projects-work": ["mgr", "/projects/work", {}],
 };
 // Pages with text under 12px that this work does not change (pre-existing; the 12px floor for them belongs to a later stage). Named so they cannot hide a new problem elsewhere.
 const KNOWN_UNDER_12 = { login: "sign-in page: outside the signed-in density change", operations: "Operations screens: text-size conversion is stage S3" };

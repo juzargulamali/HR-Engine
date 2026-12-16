@@ -42,6 +42,8 @@ RLS: access needs a `crm_company_grants` row for the company; founders see every
 
 **Phase 1B S1 (Signature design, draft PR, not merged):** no migration and no SQL; see `modules/signature-design.md` (QA-corrections round added `signature-contrast.mjs` and a rewritten `signature-interaction.mjs`). Hosted: unchanged. Production: not deployed.
 
+**Phase 1B S2 to S7 (Signature rollout, stacked draft PRs, not merged):** no migration and no SQL; presentation and local UI state only. Per-stage deltas, measured results and named gaps: `modules/signature-design.md` section 10. The migration ledger is unchanged.
+
 ### A.3 Projects & Tasks (`20261120000000` to `…0600`, plus `20261216000200/820/900`)
 
 Tables: `proj_projects` (`company_id`), `proj_project_details`, `proj_project_members`, `proj_teams`, `proj_tasks`, `proj_task_events` (append-only history), `proj_task_comments`, `proj_task_dependencies`, `proj_task_collaborators`, `proj_milestones`, `proj_deliverables`, `proj_handovers` (frozen update guard), `proj_sales_links`, `proj_scope_changes`, `proj_scope_change_commercial`, `proj_site_bookings`, `proj_plan_items`, `proj_issued_plans`, `proj_messages`, `proj_message_tombstones`, `proj_message_mentions`, `proj_feedback`, `proj_files`, `proj_upload_intents`, `proj_completions`, `proj_change_log`, `proj_external_dependencies`, `proj_read_state`.

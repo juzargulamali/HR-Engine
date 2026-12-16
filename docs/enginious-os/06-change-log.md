@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-16 | Phase 1B S7: integrated QA, cleanup and handoff (branch `claude/s7-integrated-qa` from S6; **draft pull request targeting the S6 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
+
+Independent diff review and fixes (band shadow, `select` truncation, art overflow, phone Details contrast), an 11-page extension of the visual matrix, a second contrast pass for the toolbar, register and Map reconciliation. Known gap: My Day phone/tablet tab order vs visual order. Detail: `modules/signature-design.md` section 10.
+
 ### 2026-12-16 | Phase 1B S6: Inventory, People, Administration, Finance and Budget (branch `claude/s6-inventory-people-finance` from S5; **draft pull request targeting the S5 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
 
 Numbers aligned and tabular, long names wrap, 40px touch targets across Inventory, People/HR, Audit, Companies and Budget. Class-level review only; named gaps in `modules/signature-design.md` section 10.

@@ -18,8 +18,8 @@ const COMPONENTS = [
   ["header-tabs", ".os-band .os-tabs", () => true],
   ["header", ".os-band .os-band-inner", () => true],
   ["strip", "[data-testid=plan-summary] summary", () => true],
-  ["strip-breakdown", "[data-testid=plan-summary] details > div", (w, s) => s.opensStrip],
-  ["toolbar", ".os-tk-toolbar", () => true],
+  ["strip-breakdown", "[data-testid=plan-summary] details > div", (w, s) => s.opensStrip && !s.scrollTo],
+  ["toolbar", ".os-tk-toolbar", (w, s) => !s.opensStrip || !!s.scrollTo], // with the breakdown open the toolbar may be below the fold: it is then audited in a second pass scrolled into view, where it is required
   ["sidebar-parent-active", "aside a[data-active=true]", (w) => w >= 1024],
   ["sidebar-child-active", "aside a[aria-current=page]:not([data-active=true])", (w) => w >= 1024],
 ];
@@ -31,6 +31,7 @@ const results = []; let failed = 0;
 const browser = await chromium.launch();
 
 async function audit(p, tag, name, st) {
+  if (st.scrollTo) await p.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: "center" }), st.scrollTo);
   // wait until the page has stopped moving (focus can scroll the page), so the text positions measured now are where the pixels are when the screenshot is taken
   for (let i = 0, last = -1, same = 0; i < 40 && same < 3; i++) { const y = await p.evaluate(() => Math.round(scrollY * 10) + ":" + Math.round(document.documentElement.scrollHeight)); same = y === last ? same + 1 : 0; last = y; await p.waitForTimeout(100); }
   const items = await p.evaluate(({ components }) => {
@@ -70,7 +71,7 @@ async function audit(p, tag, name, st) {
     c.samples++; c.lowest = Math.min(c.lowest, +min.toFixed(2)); if (min < need) c.fails.push(`"${it.text}" ${min.toFixed(2)}:1 (needs ${need}) [${it.cls}] at ${Math.round(it.x)},${Math.round(it.y)} ${Math.round(it.w)}x${Math.round(it.h)} fg=${fgAt} bg=${bgAt}`);
   }
   const w = p.viewportSize().width; const problems = [];
-  for (const [cname, , req] of COMPONENTS) { const c = per[cname]; if (req(w, st) && c.samples === 0) problems.push(`required component "${cname}" received 0 samples`); for (const f of c.fails) problems.push(`${cname}: ${f}`); }
+  for (const [cname, , req] of COMPONENTS) { const c = per[cname]; if (req(w, st) && c.samples === 0 && (!st.scrollTo || cname === "toolbar")) problems.push(`required component "${cname}" received 0 samples`); if (!st.scrollTo || cname === "toolbar") for (const f of c.fails) problems.push(`${cname}: ${f}`); } // the scrolled pass judges the toolbar only: after scrolling, the sticky top bar sits over the other components and their pixels are not theirs (they are all judged in the unscrolled passes)
   // Proof that responsive-sr-only text is measured when it is visible: the strip's heading, line ID and next action are `max-sm:sr-only` (hidden on a phone, painted from 640px up). From 640px each MUST be sampled; under 640px
   // none of the three may be (they are visually clipped there), so a wrong visibility rule fails in either direction.
   const probeResults = [];
@@ -93,7 +94,7 @@ async function pass(stateLabel, path, extra) {
     await p.goto(`${BASE}${path}`, { waitUntil: "networkidle" }); await p.waitForTimeout(500);
     if (!(await p.locator("header.os-band").count()) || !(await p.getByTestId("plan-summary").count())) { failed++; results.push({ tag, name: stateLabel, status: "FAIL", problems: ["the project page did not render its header and strip"] }); console.log(`FAIL  ${tag} ${stateLabel}: the project page did not render its header and strip`); await p.context().close(); continue; }
     await audit(p, tag, `${stateLabel}, strip closed`, { opensStrip: false });
-    const sum = p.getByTestId("plan-summary").locator("summary").first(); await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(400); await audit(p, tag, `${stateLabel}, strip open`, { opensStrip: true });
+    const sum = p.getByTestId("plan-summary").locator("summary").first(); await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(400); await audit(p, tag, `${stateLabel}, strip open`, { opensStrip: true }); await audit(p, tag, `${stateLabel}, strip open, toolbar scrolled into view`, { opensStrip: true, scrollTo: ".os-tk-toolbar" });
     await sum.focus(); await p.keyboard.press("Enter"); await p.waitForTimeout(300);
     const dt = p.getByTestId("project-details-toggle");
     if (await dt.isVisible()) { await dt.click(); await p.waitForTimeout(300); await audit(p, tag, `${stateLabel}, details open`, { opensStrip: false }); }
