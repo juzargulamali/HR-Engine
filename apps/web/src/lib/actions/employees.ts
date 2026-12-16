@@ -22,6 +22,8 @@ const updateEmployeeSchema = z.object({
   dateOfBirth: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Present only when the form really showed the birth date (an HR Admin whose scope covers the employee's company AND country). Without it the birth date is never written, so a form that could not load it cannot blank it.
   dobIncluded: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
+  // Explicit request to remove the stored birth date. A blank date alone never does (a form that could not load the value, or a stale form, submits a blank).
+  dobClear: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
   terminationDate: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Optional HR reference data only — NOT used by
   // computeAnnualLeaveEntitlementToDate. Enginious grants every Poland
@@ -39,6 +41,28 @@ const updateEmployeeSchema = z.object({
   // any employee outside Poland.
   isFirstEverEmployment: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).optional()),
 });
+
+
+type DobPatch = { error: string } | { patch: { date_of_birth?: string | null } };
+
+/**
+ * The birth date is written ONLY when (1) the form says it showed the field, (2) the value is a real date (or the person explicitly asked to clear it), AND (3) the database's own checked
+ * reader answers THIS signed-in person for THIS employee (the employee themself or an HR Admin whose grant covers the employee's company and country). Condition (3) is decided on the
+ * server and cannot be conferred by a form flag. A blank value without the explicit clear request is "no change", so a failed read, a missing field or a stale form can never erase it.
+ */
+async function dateOfBirthPatch(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  d: { employeeId: string; dobIncluded?: "1"; dobClear?: "1"; dateOfBirth?: string },
+): Promise<DobPatch> {
+  if (!d.dobIncluded) return { patch: {} };
+  const wantsClear = d.dobClear === "1";
+  const value = d.dateOfBirth?.trim() ?? "";
+  if (!wantsClear && value === "") return { patch: {} };
+  if (!wantsClear && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return { error: "Enter the date of birth as a valid date." };
+  const { data, error } = await supabase.rpc("employee_private_fields", { p_employee_id: d.employeeId });
+  if (error || !Array.isArray(data) || data.length === 0) return { error: "Could not confirm that you may change this date of birth, so nothing was saved." };
+  return { patch: { date_of_birth: wantsClear ? null : value } };
+}
 
 /**
  * HR Admin editing an employee's core record — see employees_update_hr.
@@ -58,6 +82,10 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
   const d = parsed.data;
 
   const supabase = await createClient();
+
+  // Decided BEFORE any write (a termination is two steps), so a refused birth-date change cannot leave half of an edit saved.
+  const dob = await dateOfBirthPatch(supabase, d);
+  if ("error" in dob) return { error: dob.error };
 
   if (d.employmentStatus === "terminated") {
     // Needed for the Poland leave true-up below, and to pin the exact same
@@ -97,7 +125,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
       .update({
         job_title: d.jobTitle || null,
         manager_id: d.managerId || null,
-        ...(d.dobIncluded ? { date_of_birth: d.dateOfBirth || null } : {}),
+        ...dob.patch,
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })
@@ -122,7 +150,7 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
         job_title: d.jobTitle || null,
         employment_status: d.employmentStatus,
         manager_id: d.managerId || null,
-        ...(d.dobIncluded ? { date_of_birth: d.dateOfBirth || null } : {}),
+        ...dob.patch,
         recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
         is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
       })
@@ -274,7 +302,11 @@ export async function updateOwnContactInfo(_prevState: ActionState, formData: Fo
   // either check, it just reports whatever Postgres decides.
   const { error } = await supabase
     .from("employees")
-    .update({ personal_email: d.personalEmail || null, phone: d.phone || null })
+    .update({
+      // A field that was not submitted at all (a stale or partial form) is left alone; a submitted blank is the person clearing it.
+      ...(formData.has("personalEmail") ? { personal_email: d.personalEmail || null } : {}),
+      ...(formData.has("phone") ? { phone: d.phone || null } : {}),
+    })
     .eq("id", d.employeeId);
 
   if (error) return { error: error.message };

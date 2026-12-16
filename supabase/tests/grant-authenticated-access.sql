@@ -17,18 +17,8 @@ begin
   end if;
 end $$;
 
--- employees: migration 20270119000100 withholds the three private employee columns (personal_email, phone, date_of_birth) from the API roles. The blanket grant above would silently undo that in the test database, which production does not do, so re-apply the same
--- column list here once the migration exists.
-do $$
-declare v_cols text;
-begin
-  if exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'employee_private_fields') then
-    revoke select on table public.employees from anon, authenticated;
-    select string_agg(format('%I', column_name), ', ' order by ordinal_position) into v_cols from information_schema.columns
-      where table_schema = 'public' and table_name = 'employees' and column_name not in ('personal_email', 'phone', 'date_of_birth');
-    execute format('grant select (%s) on table public.employees to authenticated', v_cols);
-  end if;
-end $$;
+-- employees: migration 20270119000300 (Stage C) withdraws the three private employee columns from the API roles. The blanket grant above would silently undo that, so the HARNESS re-applies that migration
+-- file itself right after this file (packages/rls-tests/src/harness.ts: setup()). No column list is duplicated here, and a column added later stays private.
 
 -- jarvis_*: migration 20261223000100 takes every table privilege back (the proof key table included: not even RLS is the only wall there) from the API roles and gives signed-in users SELECT on their own ledger rows only (row level
 -- security is the second wall). The blanket grant above would silently undo that in the test database, which production does not do, so re-apply it here.

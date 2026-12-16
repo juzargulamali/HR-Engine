@@ -145,43 +145,111 @@ describe("private employee fields are enforced by the database", () => {
     for (const f of ["_birthdays_today_for", "_birthdays_upcoming_for"]) { expect(by[f]!.prosecdef).toBe(true); expect(by[f]!.cfg).toContain("search_path=public, pg_temp"); expect(by[f]!.anon_x).toBe(false); expect(by[f]!.auth_x).toBe(false); }
   });
 
-  // ----- edit rights are unchanged; a denied edit leaves the record unchanged --------------------------------------------------------------------------------------------------
-  const stored = () => db.seed(`select personal_email, phone, date_of_birth::text as date_of_birth, job_title from employees where id = '${E_TARGET}'`).then((r) => r.rows[0] as Record<string, string | null>);
-  it("the employee can change their own e-mail and phone (writing a column needs no read privilege); a denied edit leaves every field unchanged", async () => {
-    const before = await stored();
-    await db.asUserCommit(SELF, (q) => q(`update employees set personal_email = 'changed@example.invalid', phone = '+000 000 9999' where id = '${E_TARGET}'`));
-    const mid = await stored();
-    expect(mid.personal_email).toBe("changed@example.invalid"); expect(mid.phone).toBe("+000 000 9999"); expect(mid.date_of_birth).toBe(before.date_of_birth);
-    // edit attempts by everybody who must not change these fields leave every field unchanged
-    const outcomes: Record<string, string> = {};
-    for (const [u, who] of DENIED) {
-      const r = await db.asUser(u, (q) => q(`update employees set phone = '+000 000 7777', date_of_birth = '2001-01-01' where id = '${E_TARGET}'`)).then((x) => `rows:${x.rowCount}`, (e: { code?: string }) => `refused:${e.code}`);
-      outcomes[who] = r;
+  // ----- edit rights: every denied audience, every field ALONE, with a precise pinned outcome and a committed read-back ------------------------------------------------------------
+  // asUser always rolls back, so a "row unchanged" read after it would prove nothing. Each attempt therefore runs through asUserCommit (it commits only when nothing threw), and the stored
+  // values are then read by the superuser from COMMITTED state. The target row is restored in a finally, so tests stay independent.
+  type Field = (typeof FIELDS)[number];
+  type Expectation = { kind: "rows0" } | { kind: "refused"; code: string; message: RegExp };
+  const ROWS0: Expectation = { kind: "rows0" }; // row-level security filters the row out: the UPDATE matches zero rows, no error
+  const INACTIVE_REFUSED: Expectation = { kind: "refused", code: "42501", message: /^This account is not active, so it cannot change protected employee fields\.$/ }; // Stage B trigger
+  const EDIT_VALUES: Record<Field, string> = { personal_email: "attempt.edit@example.invalid", phone: "+000 000 7777", date_of_birth: "2001-01-01" };
+  const storedAll = () => db.seed(`select personal_email, phone, date_of_birth::text as date_of_birth, job_title from employees where id = '${E_TARGET}'`).then((r) => r.rows[0] as Record<string, string | null>);
+  const restoreTarget = () => db.seed(`update employees set personal_email = '${VALUES.personal_email}', phone = '${VALUES.phone}', date_of_birth = '${VALUES.date_of_birth}', job_title = null where id = '${E_TARGET}'`);
+
+  type Attempt = { ok: true; rowCount: number } | { ok: false; code?: string; message: string };
+  const attemptEdit = async (user: string, field: Field, value: string = EDIT_VALUES[field]): Promise<Attempt> => {
+    try {
+      const r = await db.asUserCommit(user, (q) => q(`update employees set ${field} = '${value}' where id = '${E_TARGET}'`));
+      return { ok: true, rowCount: r.rowCount ?? 0 };
+    } catch (e) { return { ok: false, code: (e as { code?: string }).code, message: String((e as Error).message) }; }
+  };
+
+  /** Asserts the edit is refused in exactly the pinned way and that the committed row is untouched. An unexpected success (rowCount > 0) throws. */
+  const expectDenied = async (user: string, field: Field, expected: Expectation): Promise<void> => {
+    const before = await storedAll();
+    let out: Attempt; let after: Record<string, string | null>;
+    try { out = await attemptEdit(user, field); after = await storedAll(); } finally { await restoreTarget(); }
+    if (out.ok && out.rowCount > 0) throw new Error(`UNEXPECTED SUCCESS: ${user} changed ${field} (rowCount ${out.rowCount})`);
+    expect(after, `committed values after the attempt on ${field}`).toEqual(before);
+    if (expected.kind === "rows0") {
+      expect(out, "must be filtered by row-level security (rowCount 0), not refused with an error").toEqual({ ok: true, rowCount: 0 });
+    } else {
+      expect(out.ok, "must be refused with an error").toBe(false);
+      if (!out.ok) { expect(out.code, `SQLSTATE (message: ${out.message})`).toBe(expected.code); expect(out.message).toMatch(expected.message); }
     }
-    console.log("EDIT OUTCOMES (denied audiences)", JSON.stringify(outcomes));
-    expect(await stored()).toEqual(mid);
-    await db.asUserCommit(SELF, (q) => q(`update employees set personal_email = '${VALUES.personal_email}', phone = '${VALUES.phone}' where id = '${E_TARGET}'`));
-  });
-  it("HR Admin of the company can edit the birth date and every field; the new value is then readable through the checked reader", async () => {
-    await db.asUserCommit(HR_A, (q) => q(`update employees set date_of_birth = '1991-02-03' where id = '${E_TARGET}'`));
-    expect((await checked(HR_A))[0]!.date_of_birth).toBe("1991-02-03");
-    await db.asUserCommit(HR_A, (q) => q(`update employees set date_of_birth = '${VALUES.date_of_birth}' where id = '${E_TARGET}'`));
-    expect((await checked(HR_A))[0]!.date_of_birth).toBe(VALUES.date_of_birth);
+  };
+  const expectedFor = (user: string): Expectation => (user === HR_A_INACTIVE ? INACTIVE_REFUSED : ROWS0);
+
+  for (const field of FIELDS) {
+    describe(`${field}: a denied edit (that field alone) changes nothing`, () => {
+      for (const [user, who] of DENIED) {
+        it(`${who}: ${user === HR_A_INACTIVE ? "refused 42501 by the account-active guard" : "rowCount 0 (row level security)"}`, async () => { await expectDenied(user, field, expectedFor(user)); });
+      }
+    });
+  }
+
+  it("the helper detects an unexpected success: expectDenied on a role that IS allowed to edit throws, and still restores the row", async () => {
+    for (const field of FIELDS) await expect(expectDenied(HR_A, field, ROWS0)).rejects.toThrow(/UNEXPECTED SUCCESS/);
+    expect(await storedAll()).toEqual({ personal_email: VALUES.personal_email, phone: VALUES.phone, date_of_birth: VALUES.date_of_birth, job_title: null });
+    // and a wrong pinned expectation (an error where the role is filtered) also fails
+    await expect(expectDenied(HR_B, "phone", INACTIVE_REFUSED)).rejects.toThrow();
   });
 
-  // ----- audit: who can read an employee audit row (and so its JSON payload). Inventoried as a possible second path; not changed ------------------------------------------------------
-  it("the audit rows of an employee change (their JSON payload holds the row) are readable only by company-wide HR Admin grants (an audience already in scope for every country of the company); no title and no country-scoped grant reads them", async () => {
-    await db.asUserCommit(HR_A, (q) => q(`update employees set job_title = 'Analyst' where id = '${E_TARGET}'`));
-    const readers: string[] = [];
-    for (const [u, who] of [...ALLOWED, ...DENIED]) {
-      const r = await db.asUser(u, (q) => q(`select id from audit_log where table_name = 'employees' and record_id = '${E_TARGET}'`)).then((x) => x.rowCount ?? 0, () => -1);
-      if (r > 0) readers.push(who);
+  describe("controls: the edits that ARE allowed work, with the new value verified through a committed read", () => {
+    for (const field of ["personal_email", "phone"] as const) {
+      it(`the employee can change their own ${field}`, async () => {
+        try {
+          const out = await attemptEdit(SELF, field);
+          expect(out).toEqual({ ok: true, rowCount: 1 });
+          expect((await storedAll())[field]).toBe(EDIT_VALUES[field]);
+        } finally { await restoreTarget(); }
+      });
     }
-    // HR Admin of the company (company-wide) and the System Administrator who also holds that grant: both are authorised for the private fields too.
-    // The deactivated HR account is listed because has_role() does not look at the account status (sign-in is blocked by the ban; see the "Open sessions last until token expiry" limit in
-    // docs/enginious-os/03-roles-access-and-approvals.md). The new checked reader DOES refuse that account (tested above), so the private fields never reach it through the new door.
-    expect(readers.sort()).toEqual(["HR Admin of the company", "a System Administrator who also holds the HR Admin grant", "an HR Admin on a deactivated account"].sort());
-    // a country-scoped HR Admin grant does not match the audit policy, so they read none of it; sys_admin, Finance, CEO, CTO and the manager read none of it
-    for (const u of [HR_A_SA_ONLY, HR_A_AE_ONLY, SYSADMIN, FIN, CEO, CTO, MGR, PEER]) expect((await db.asUser(u, (q) => q(`select id from audit_log where table_name = 'employees' and record_id = '${E_TARGET}'`))).rowCount).toBe(0);
+    it("CURRENT behaviour pending owner decision (proposal: supabase/proposals/employees_self_dob_guard_PROPOSAL.sql): the employee CAN change their own date of birth (guard_employee_self_update does not cover it)", async () => {
+      try {
+        const out = await attemptEdit(SELF, "date_of_birth");
+        expect(out).toEqual({ ok: true, rowCount: 1 });
+        expect((await storedAll()).date_of_birth).toBe(EDIT_VALUES.date_of_birth);
+      } finally { await restoreTarget(); }
+    });
+    for (const [user, who] of [[HR_A, "HR Admin of the company"], [MULTI_SYS_HR_A, "a System Administrator who also holds the HR Admin grant"]] as Allowed) {
+      for (const field of FIELDS) {
+        it(`${who} can change ${field} (HR may edit all three fields)`, async () => {
+          try {
+            expect(await attemptEdit(user, field)).toEqual({ ok: true, rowCount: 1 });
+            expect((await storedAll())[field]).toBe(EDIT_VALUES[field]);
+          } finally { await restoreTarget(); }
+        });
+      }
+    }
+    it("HR Admin of the company can edit the birth date; the new value is then readable through the checked reader", async () => {
+      try {
+        await db.asUserCommit(HR_A, (q) => q(`update employees set date_of_birth = '1991-02-03' where id = '${E_TARGET}'`));
+        expect((await checked(HR_A))[0]!.date_of_birth).toBe("1991-02-03");
+      } finally { await restoreTarget(); }
+      expect((await checked(HR_A))[0]!.date_of_birth).toBe(VALUES.date_of_birth);
+    });
+  });
+
+  // ----- audit: who can read an employee audit row (and so its JSON payload). Stage B (20270119000200) requires an ACTIVE account for employee audit rows ------------------------------
+  it("the audit rows of an employee change (their JSON payload holds the row) are readable only by company-wide HR Admin grants on an ACTIVE account; no title, no country-scoped grant and no deactivated account reads them", async () => {
+    await db.asUserCommit(HR_A, (q) => q(`update employees set job_title = 'Analyst' where id = '${E_TARGET}'`));
+    try {
+      const counts: Record<string, number> = {};
+      for (const [u, who] of [...ALLOWED, ...DENIED]) {
+        const r = await db.asUser(u, (q) => q(`select id from audit_log where table_name = 'employees' and record_id = '${E_TARGET}'`));
+        counts[who] = r.rowCount ?? 0;
+      }
+      const readers = Object.entries(counts).filter(([, n]) => n > 0).map(([who]) => who);
+      expect(readers.sort()).toEqual(["HR Admin of the company", "a System Administrator who also holds the HR Admin grant"].sort());
+      // per audience: the two readers see rows; every other audience (incl. the deactivated HR Admin, country-scoped grants, System Administrator, Finance, CEO, CTO, manager, peer, the employee) sees exactly zero
+      expect(counts["HR Admin of the company"]).toBeGreaterThan(0);
+      expect(counts["a System Administrator who also holds the HR Admin grant"]).toBeGreaterThan(0);
+      for (const [, who] of [...ALLOWED, ...DENIED]) {
+        if (who === "HR Admin of the company" || who === "a System Administrator who also holds the HR Admin grant") continue;
+        expect(counts[who], who).toBe(0);
+      }
+      expect(counts["an HR Admin on a deactivated account"]).toBe(0);
+    } finally { await restoreTarget(); }
   });
 });

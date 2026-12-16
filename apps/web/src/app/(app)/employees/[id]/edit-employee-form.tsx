@@ -131,6 +131,11 @@ export function EditEmployeeForm({
                 <input type="hidden" name="dobIncluded" value="1" />
                 <Label htmlFor="dateOfBirth">Date of birth</Label>
                 <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields.date_of_birth ?? ""} />
+                {privateFields.date_of_birth ? (
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <input type="checkbox" name="dobClear" value="1" className="h-4 w-4" /> Remove the stored date of birth
+                  </label>
+                ) : null}
               </div>
             ) : null}
             <div className="space-y-1.5">

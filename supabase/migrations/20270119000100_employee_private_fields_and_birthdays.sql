@@ -1,46 +1,30 @@
--- Private employee profile fields at the data source, and birthday delivery without employee access. ADDITIVE and idempotent: no row is changed, deleted or rewritten.
+-- STAGE A of 3 (ADDITIVE): the checked private-field reader and the birthday operations. Nothing is revoked, no policy changes, no row is touched; idempotent.
+-- Safe for EVERY web build that can still be served (main, draft #121 and this branch): it only ADDS functions. The restrictions are separate, later migrations:
+--   20270119000200  STAGE B  audit-read and write guards for inactive accounts (narrowing, build-independent; safe to install with or right after this one)
+--   20270119000300  STAGE C  column-level read protection of the three fields. GATED: install only when no build that reads the three columns directly can still be served
+--                           (see docs/launch-refinement-install-order.md row 55 and docs/enginious-os/modules/birthdays-today.md section 5). Privacy is NOT complete before Stage C.
 --
--- WHY. Personal e-mail, personal phone and full date of birth (and so birth year and age) are visible only to the employee and to an active HR Admin whose scope covers
--- the employee's company AND country (owner-confirmed). The Round 3 web change stopped SENDING them to anyone else, but employees_select still returns the whole row to
--- System Administrator, Finance, CEO, CTO and the line manager, so a direct data-API call read all three (packages/rls-tests/test/employee_private_fields_direct_read.rls.test.ts,
--- the preserved Round 3 result). Row visibility cannot protect columns; privileges can.
--- AUDIT. audit_log.before_data / after_data hold the whole employee row as JSON, so they were inventoried as a possible second path. They are not one: audit_log_select_hr
--- answers only has_role('hr_admin', company_id), a test that a country-scoped HR grant does not match, so the only readers are company-wide HR Admins (who ARE in scope for every
--- country of the company), and System Administrator reads only companies and user_roles audit rows. Nothing is changed there (HR keeps its documented payload review); the
--- repository test proves who can and cannot read an employees audit row.
+-- WHY. Personal e-mail, personal phone and full date of birth (and so birth year and age) are visible only to the employee and to an active HR Admin whose scope covers the
+-- employee's company AND country (owner-confirmed). employees_select returns the whole row to System Administrator, Finance, CEO, CTO and the line manager, so until Stage C
+-- a direct data-API call still reads all three (packages/rls-tests/test/employee_private_fields_direct_read.rls.test.ts, the preserved Round 3 result).
 --
 -- WHAT.
---   1. SELECT on employees is limited to every column EXCEPT personal_email, phone and date_of_birth (anon loses SELECT altogether: row-level security already answered it
---      nothing). INSERT and UPDATE privileges are untouched, so the permitted create and edit paths keep working (writing a column does not require reading it).
---   2. employee_private_fields(employee_id): the only reader. SECURITY DEFINER, fixed search path, qualified names. Returns the three values to the linked employee of that
---      record or to an active holder of hr_admin whose grant covers the record's company and country; otherwise no row. No title (System Administrator, Finance, manager,
+--   1. employee_private_fields(employee_id): the only reader after Stage C. SECURITY DEFINER, fixed search path, qualified names. Returns the three values to the linked employee of
+--      that record or to an active holder of hr_admin whose grant covers the record's company and country; otherwise no row. No title (System Administrator, Finance, manager,
 --      CEO, CTO) gives access; a separately held HR Admin grant is evaluated on its own.
---   3. birthdays_today() and birthdays_upcoming(): the only birthday readers for people who cannot read the rows. No argument: the viewer, the grants, the membership and the
+--   2. birthdays_today() and birthdays_upcoming(): the only birthday readers for people who cannot read the rows. No argument: the viewer, the grants, the membership and the
 --      clock all come from the database (auth.uid(), user_roles, employees, now()). Today: the viewer's own birthday flag, then colleagues of the viewer's own company AND country;
---      every region for an active CEO or CTO (by role; no employee link needed). Display name and country only: no id, date, year, age, contact or link. Upcoming (days 1 to 3):
---      the SAME audience as the existing card (HR Admin, CEO, CTO of the employee's company, via the same has_role company rule), now without the date of birth reaching the client.
+--      every region for an active CEO or CTO (by role; no employee link needed). Display name and country only: no date, year, age or contact. Upcoming (days 1 to 3): the SAME
+--      audience as the existing card (HR Admin, CEO, CTO of the employee's company, via the same company rule), without the date of birth reaching the client.
 --      Celebrants are judged on THEIR local date (country_timezone), a 29 February birthday is celebrated on 28 February in a common year, and deleted, terminated,
 --      past-termination and missing-birth-date people are never returned. The internal _birthdays_*_for functions take an explicit viewer and instant for the repository's
 --      tests; nobody signed in can execute them, so no caller can choose a viewer, region or date.
 --
--- WHAT DOES NOT CHANGE. Row policies, names, business contact details, every other employee column, create and edit rights (including the self contact edit and the
--- guard trigger) and the audit trail (audit_log, its writer and its policies are NOT touched: see "AUDIT" below).
---
--- ONE THING TO KNOW. `select *` on employees and a column added to employees later are refused for signed-in users until granted explicitly (a new column starts private;
--- this migration grants every column that exists now except the three).
--- ROLLBACK: supabase/manual-sql/privbd_90_rollback.sql. Going back RE-OPENS the exposure (direct reads of the three fields); it never deletes data.
+-- ATOMIC. The whole file is one transaction (begin/commit below): each function is created and its privileges set in the same transaction, so an interrupted run leaves nothing
+-- (not even an internal function with default privileges). Supabase also runs a file as one unit; the explicit block does not depend on that.
+-- ROLLBACK (safe): supabase/manual-sql/privbd_90_rollback.sql drops these functions only; it changes no table privilege and re-opens nothing. Roll the web build back first.
 
--- 1. employees: column privileges ---------------------------------------------------------------------------------------------------------------------------------------
-revoke select on table public.employees from anon, authenticated;
-do $do$
-declare v_cols text;
-begin
-  select string_agg(format('%I', column_name), ', ' order by ordinal_position) into v_cols
-  from information_schema.columns
-  where table_schema = 'public' and table_name = 'employees' and column_name not in ('personal_email', 'phone', 'date_of_birth');
-  execute format('grant select (%s) on table public.employees to authenticated', v_cols);
-end
-$do$;
+begin;
 
 -- 2. the private fields: one checked reader --------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.employee_private_fields(p_employee_id uuid)
@@ -170,3 +154,5 @@ as $$
 $$;
 revoke all on function public.birthdays_upcoming() from public, anon;
 grant execute on function public.birthdays_upcoming() to authenticated;
+
+commit;

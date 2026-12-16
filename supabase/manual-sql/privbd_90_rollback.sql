@@ -1,15 +1,15 @@
--- WRITES (one table's SELECT privilege and the functions of migration 20270119000100; no row is touched). OWNER-RUN ROLLBACK of 20270119000100_employee_private_fields_and_birthdays.sql.
+-- WRITES (drops functions only; no table privilege, no policy, no row is touched). OWNER-RUN ROLLBACK OF STAGE A (20270119000100) ONLY. It is SAFE: it re-opens nothing.
 --
--- READ THIS FIRST: going back lets EVERY signed-in user whose row policy shows an employee row (HR Admin, System Administrator, Finance, CEO, CTO, the line manager and the employee) read the
--- personal e-mail, personal phone and date of birth with a direct data-API call again. It re-opens the exposure this change closed. It also removes the birthday notice operations: the web build that
--- calls them (employee profile, My Day) MUST be rolled back first or at the same time, otherwise the profile shows "Could not load" for the private fields and My Day omits the birthday notice.
--- It deletes no data. Safe to run twice. After it, privbd_05_preservation_check_readonly.sql must match your BEFORE snapshot, and privbd_20_verify_readonly.sql reports the protection as missing (that is how it tells you the old state is back).
---
--- RECOVERY (to protect again without losing anything): run migration 20270119000100 again; it is idempotent and re-applies the column privileges and the functions in one step.
--- ORDER: roll back the web build first; then run this file; to go forward again run the migration first, then deploy the web build.
-
+-- REFUSES TO RUN while Stage C (20270119000300) is installed: without the checked reader nothing could read the three fields at all, and the web build that calls it would show "Could not load".
+-- If Stage C is installed and you must go back, read privbd_91_emergency_reopen_stage_c.sql first (it RE-OPENS the exposure and is a labelled emergency, not a recovery).
+-- Order: roll the web build back first; then run this file. To go forward again run migration 20270119000100 (idempotent), then deploy the web build.
 begin;
-grant select on table public.employees to anon, authenticated;
+do $$
+begin
+  if not has_column_privilege('authenticated', 'public.employees', 'date_of_birth', 'select') then
+    raise exception 'Stage C is installed. Do not drop the checked reader. Read privbd_91_emergency_reopen_stage_c.sql.';
+  end if;
+end $$;
 drop function if exists public.birthdays_upcoming();
 drop function if exists public.birthdays_today();
 drop function if exists public._birthdays_upcoming_for(uuid, timestamptz);

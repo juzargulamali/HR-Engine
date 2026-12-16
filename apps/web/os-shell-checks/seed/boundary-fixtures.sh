@@ -23,7 +23,7 @@ LONGEMP=$(fid 6001); NOBOSS=$(fid 7001); UNREL=$(fid 7002); TWIN=$(fid 7003)
 CYC=$(fid 9001)
 [ "$($P -c "select count(*) from employees where id='$LONGEMP'")" = 1 ] && [ "$($P -c "select count(*) from performance_cycles where id='$CYC'")" = 1 ] || { echo "run seed/populated-modules.sh first (the long-name employee and the performance cycle are missing)" >&2; exit 1; }
 # logins in this local stack are rows in auth.users (a trigger makes the profile); the shared local password is in lib.mjs
-UX_SYSADMIN=$U-0000000000c1; UX_UNREL=$U-0000000000c2; UX_TWIN=$U-0000000000c3
+UX_SYSADMIN=$U-0000000000c1; UX_UNREL=$U-0000000000c2; UX_TWIN=$U-0000000000c3; UX_FIN=$U-0000000000c4; FINONLY=$(fid 7004)
 
 # ---- 1. markers on the long-name employee (contact, birth date, bank, goal, leave reason, appraisal text). The pay (77777.77) and passport (FICT-PASS-7771) are already there (populated-modules.sh).
 $P -c "update employees set personal_email='long.private.6001@example.invalid', phone='+971 50 000 6001', date_of_birth='1987-03-14' where id='$LONGEMP' and personal_email is null"
@@ -32,6 +32,9 @@ $P -c "update compensation_details set payment_method='bank_transfer', bank_name
 # ---- 2/3/5. logins
 $P -c "insert into auth.users (id, email) values ('$UX_SYSADMIN','sysadmin.unlinked@e2e.local'), ('$UX_UNREL','emp.unrelated@e2e.local'), ('$UX_TWIN','pol.exec.nogrant@e2e.local') on conflict (id) do nothing"
 $P -c "insert into user_roles (user_id, role, company_id, country_code) select '$UX_SYSADMIN','sys_admin',null,null where not exists (select 1 from user_roles where user_id='$UX_SYSADMIN' and role='sys_admin' and revoked_at is null)"
+# a Finance-only login: an active Finance grant on the UAE company, a linked employee record, no HR, executive, manager or administrator role (legitimate employee metadata access, no private-field right)
+$P -c "insert into auth.users (id, email) values ('$UX_FIN','fin.only@e2e.local') on conflict (id) do nothing"
+$P -c "insert into user_roles (user_id, role, company_id, country_code) select '$UX_FIN','finance','$AE',null where not exists (select 1 from user_roles where user_id='$UX_FIN' and role='finance' and revoked_at is null)"
 # the twin holds the same HR role as pol.exec@ (CEO for the country PL) and the same Inventory grant (founder of the Polish company), and no budget grant at all
 $P -c "insert into user_roles (user_id, role, company_id, country_code) select '$UX_TWIN','ceo',null,'PL' where not exists (select 1 from user_roles where user_id='$UX_TWIN' and role='ceo' and revoked_at is null)"
 $P -c "insert into inv_company_grants (user_id, company_id, capabilities, note) select '$UX_TWIN','$PL','{founder}','local seed: boundary twin of pol.exec@, no budget grant' where not exists (select 1 from inv_company_grants where user_id='$UX_TWIN' and company_id='$PL' and revoked_at is null)"
@@ -40,6 +43,7 @@ $P -c "insert into inv_company_grants (user_id, company_id, capabilities, note) 
 $P -c "insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, job_title, manager_id, personal_email, phone, date_of_birth) values
   ('$NOBOSS', null, 'FICT-7001', '$AE', 'AE', 'Noor', 'Noboss', '2025-06-01', 'Fictional Managerless Analyst', null, 'noboss.private.7001@example.invalid', '+971 50 000 7001', '1991-07-21'),
   ('$UNREL', '$UX_UNREL', 'FICT-7002', '$AE', 'AE', 'Una', 'Unrelated', '2025-06-01', 'Fictional Unrelated Coordinator', '$(E 3)', 'unrelated.private.7002@example.invalid', '+971 50 000 7002', '1993-11-02'),
+  ('$FINONLY', '$UX_FIN', 'FICT-7004', '$AE', 'AE', 'Fiona', 'Finance-Only', '2025-06-01', 'Fictional Finance Analyst', '$(E 3)', 'finonly.private.7004@example.invalid', '+971 50 000 7004', '1990-05-09'),
   ('$TWIN', '$UX_TWIN', 'FICT-7003', '$PL', 'PL', 'Piotr', 'Prezes-Nogrant', '2024-01-01', (select job_title from employees where id='$(E 8)'), null, null, null, null)
   on conflict (id) do nothing"
 

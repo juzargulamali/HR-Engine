@@ -10,6 +10,9 @@ const STUB_AUTH_SCHEMA = path.join(REPO_ROOT, "supabase", "tests", "stub-auth-sc
 const STUB_STORAGE_SCHEMA = path.join(REPO_ROOT, "supabase", "tests", "stub-storage-schema.sql");
 const GRANT_AUTHENTICATED_ACCESS = path.join(REPO_ROOT, "supabase", "tests", "grant-authenticated-access.sql");
 
+/** Stage C of the employee private fields: withdraws column privileges the test stub grants back. */
+const STAGE_C_FILE = "20270119000300_employee_private_columns_restrict.sql";
+
 const ADMIN_URL = process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 
 function sanitizeDbName(name: string): string {
@@ -47,6 +50,8 @@ export class RlsTestDatabase {
       await this.runSqlFile(file);
     }
     await this.runSqlFile(GRANT_AUTHENTICATED_ACCESS);
+    // The blanket test grant above would undo migrations that deliberately withdraw privileges. Re-apply the migration FILE itself (idempotent, explicit column list), not a copy of it.
+    await this.runSqlFile(path.join(MIGRATIONS_DIR, STAGE_C_FILE));
   }
 
   /**
@@ -60,7 +65,7 @@ export class RlsTestDatabase {
    * creates later, which setup()'s all-at-once application can't exercise
    * (a fresh database has no pre-existing rows for a backfill to touch).
    */
-  async setupBefore(cutoffFilename: string): Promise<void> {
+  async setupBefore(cutoffFilename: string, options: { supabaseDefaults?: boolean } = {}): Promise<void> {
     await this.adminPool.query(`CREATE DATABASE ${this.dbName}`);
     const dbUrl = new URL(ADMIN_URL);
     dbUrl.pathname = `/${this.dbName}`;
@@ -68,6 +73,11 @@ export class RlsTestDatabase {
 
     await this.runSqlFile(STUB_AUTH_SCHEMA);
     await this.runSqlFile(STUB_STORAGE_SCHEMA);
+    // A real Supabase project grants every API privilege on each new table at creation (default privileges). Set that BEFORE the migrations create tables, so a test of a
+    // migration's own privilege changes runs against what a real project has, not against the harness's later blanket grant.
+    if (options.supabaseDefaults) {
+      await this.requirePool().query("alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated; alter default privileges in schema public grant execute on functions to anon, authenticated;");
+    }
     for (const file of this.migrationFiles()) {
       if (path.basename(file) >= cutoffFilename) break;
       await this.runSqlFile(file);
