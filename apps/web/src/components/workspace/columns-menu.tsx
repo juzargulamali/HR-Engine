@@ -31,7 +31,7 @@ export function ColumnsMenu({ columns, selected, defaults }: { columns: readonly
   return (
     <DropdownMenu
       trigger={({ open, toggle: t }) => (
-        <Button type="button" variant="outline" size="sm" aria-haspopup="menu" aria-expanded={open} onClick={t}>
+        <Button type="button" variant="outline" size="sm" aria-haspopup="menu" aria-expanded={open} onClick={t} className="max-lg:me-14">
           <Columns3 className="h-4 w-4" aria-hidden /> Columns
         </Button>
       )}

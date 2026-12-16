@@ -215,7 +215,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
             </TableBody>
           </Table>
 
-          <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <div className="flex items-center justify-between text-sm text-muted-foreground max-lg:pe-14">
             <span>
               Page {page} of {totalPages}
             </span>

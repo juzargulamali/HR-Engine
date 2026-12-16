@@ -208,7 +208,7 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
           ...(editions.length > 0 ? [{ name: "edition", label: "Event edition", value: edition, options: [{ value: "", label: "All editions" }, ...editions]}] : []),
         ]}
       >
-        {!finished && !salesOnly ? <span data-testid="project-view-switch" className="max-lg:me-14"><ViewSwitch current={view} tableHref={href({ view: null })} boardHref={href({ view: "board" })} boardLabel="Board" /></span> : null}
+        {!finished && !salesOnly ? <span data-testid="project-view-switch"><ViewSwitch current={view} tableHref={href({ view: null })} boardHref={href({ view: "board" })} boardLabel="Board" /></span> : null}
       </ListToolbar>
       </div>
       {editionsRes.state === "error" ? <Muted>Event editions could not be loaded just now, so no project shows its edition and the edition filter is not offered. Everything else is shown.</Muted> : null}

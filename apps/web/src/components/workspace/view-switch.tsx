@@ -23,7 +23,7 @@ export function ViewSwitch({ current, tableHref, boardHref, boardLabel = "Board"
     </Link>
   );
   return (
-    <nav aria-label="View" className="inline-flex items-center gap-0.5 rounded-md border border-border bg-secondary/50 p-0.5">
+    <nav aria-label="View" className="inline-flex max-lg:me-14 items-center gap-0.5 rounded-md border border-border bg-secondary/50 p-0.5">
       {item("table", tableHref, "Table", Table2)}
       {item("board", boardHref, boardLabel, LayoutGrid)}
     </nav>

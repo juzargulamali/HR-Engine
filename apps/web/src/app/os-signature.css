@@ -162,6 +162,11 @@ html[data-theme="light"] .os-logo-light { display: block; }
 .os-chat-panel { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 0.5rem); padding-bottom: env(safe-area-inset-bottom, 0px); }
 @media (min-width: 64rem) { .os-chat-panel { bottom: calc(var(--os-fab-bottom) + var(--os-fab) + 0.75rem); right: var(--os-fab-right); padding-bottom: 0; } }
 
+/* Phone and tablet: the end of every page scrolls clear of the floating Chat and JARVIS buttons (they stand above the bottom bar), so a last row or a pager is never left under them. */
+@media (max-width: 63.99rem) {
+  .os-signature .os-main { padding-bottom: calc(var(--os-bottomnav-h) + env(safe-area-inset-bottom, 0px) + 9rem); }
+}
+
 /* ------------------------------------------------------------------ overlays: side panels, drawers, dialogs */
 .os-sidepanel { box-shadow: var(--os-sh-3); }
 @media (min-width: 64rem) {

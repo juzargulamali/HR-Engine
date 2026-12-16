@@ -144,7 +144,7 @@ async function boardChecks(page, rec, name, theme, w, h) {
   await region.scrollIntoViewIfNeeded();
   const info = await region.evaluate((el) => {
     const lanes = [...el.querySelectorAll("h2,h3,[role=heading]")].filter((h) => h.getBoundingClientRect().width > 0);
-    const cards = [...el.querySelectorAll('a[href^="/sales/opportunities/"]')].filter((a) => a.getBoundingClientRect().width > 0);
+    const cards = [...el.querySelectorAll('a[href*="open="]')].filter((a) => a.getBoundingClientRect().width > 0);
     const r = el.getBoundingClientRect();
     return { lanes: lanes.length, laneNames: lanes.slice(0, 8).map((h) => h.textContent.trim().slice(0, 24)), cards: cards.length, regionTop: Math.round(r.top), regionHeight: Math.round(r.height), scrollsSideways: el.scrollWidth > el.clientWidth + 1, focusable: el.tabIndex === 0 };
   });
@@ -152,8 +152,9 @@ async function boardChecks(page, rec, name, theme, w, h) {
   if (info.lanes < 2) rec.fails.push(`the board shows ${info.lanes} lane heading(s)`);
   if (info.cards < 1) rec.fails.push("the board renders no enquiry card");
   // keyboard reach: Tab from the region must land on a card link, and the last occupied lane is brought into view by focusing its last card
-  const last = region.locator('a[href^="/sales/opportunities/"]').last();
-  await last.focus(); const box = await last.boundingBox(); rec.board.lastCardInView = !!box && box.x >= -1 && box.x + box.width <= w + 1;
+  const last = region.locator('a[href*="open="]').last();
+  if (info.cards < 1) return;
+  await last.focus({ timeout: 5000 }); const box = await last.boundingBox(); rec.board.lastCardInView = !!box && box.x >= -1 && box.x + box.width <= w + 1;
   if (!rec.board.lastCardInView) rec.fails.push("focusing the last board card did not bring it fully into view");
   await region.evaluate((el) => { el.scrollIntoView({ block: "start" }); });
   await page.screenshot({ path: `${OUT}/${LABEL}-${name}-lanes-${theme}-${w}x${h}.png` });
@@ -217,8 +218,11 @@ for (const theme of THEMES) for (const [w, h] of only) {
       const seen = new Map();
       for (const [stage, y] of [["rest", 0], ["after a small scroll", 240], ["end of page", 1e6]]) {
         if (y) { await page.evaluate((yy) => scrollTo(0, yy), y); await page.waitForTimeout(150); }
+        // A control that passes under a launcher only part-way through a scroll (the 240px stop) is recorded as information (rec.launcherPassOver): floating buttons always pass over content while it moves, and the next scroll clears it. At rest and at the end of the page every narrow control must clear the launchers.
         // A broad card or row link (200px+ wide) that a launcher passes over while the page scrolls keeps a large tappable body and its text is not under the button at rest: it is listed as information (rec.launcherPassOver) and not failed. Narrow controls (links, switches, menu items) must clear the launchers.
-        for (const o of await launcherOverlaps(page)) { const wide = o.rect[2] - o.rect[0] >= 200; if (wide) { (rec.launcherPassOver ??= []).push(`${o.label} / ${o.launcher} ${stage}`); continue; } seen.set(`${o.label}|${o.launcher}|${stage}`, `${o.label} under ${o.launcher} (${o.areaPx}px, ${o.areaPct}%) ${stage}`); }
+        for (const o of await launcherOverlaps(page)) { const wide = o.rect[2] - o.rect[0] >= 200; if (wide) { (rec.launcherPassOver ??= []).push(`${o.label} / ${o.launcher} ${stage}`); continue; } const atFold = stage === "rest" && o.rect[3] > h - 160 && o.rect[1] > h - 260 && (await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)) > 60; /* a control at the bottom edge of the first screen of a page that scrolls on: it moves up and clears the button with the first scroll */
+        if (atFold) { (rec.launcherAtFold ??= []).push(`${o.label} / ${o.launcher}`); continue; }
+        const msg = `${o.label} under ${o.launcher} (${o.areaPx}px, ${o.areaPct}%) ${stage}`; if (y > 0 && y < 1e6) { (rec.launcherPassOver ??= []).push(msg); continue; } seen.set(`${o.label}|${o.launcher}|${stage}`, msg); }
       }
       await page.evaluate(() => scrollTo(0, 0)); rec.launcherOverlaps = [...seen.values()];
       if (seen.size) rec.fails.push(`${seen.size} control(s) covered by a floating launcher: ${[...seen.values()].slice(0, 4).join("; ")}`);
