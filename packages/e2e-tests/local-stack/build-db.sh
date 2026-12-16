@@ -19,7 +19,7 @@ for f in $(ls "$ROOT"/supabase/migrations/*.sql | sort); do
 done
 run "$ROOT/supabase/tests/grant-authenticated-access.sql"
 # The blanket test grant would undo Stage C (column-level read protection): re-apply that migration file itself (same mechanism as the RLS harness).
-if [ -z "$CUT" ]; then run "$ROOT/supabase/migrations/20270119000300_employee_private_columns_restrict.sql"; fi
+if [ -z "$CUT" ] && [ "${SKIP_STAGE_C:-}" != "1" ]; then psql "$DBURL" -v ON_ERROR_STOP=1 -q -c "set privbd.confirm_stage_c = 'yes'" -f "$ROOT/supabase/gated/20270119000300_employee_private_columns_restrict.sql" >/dev/null; fi
 psql "$DBURL" -v ON_ERROR_STOP=1 -q <<'SQL'
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'authenticator') then

@@ -7,6 +7,8 @@ import { RlsTestDatabase } from "../src/harness";
 // whose grant covers the employee's company AND country. A title gives nothing: System Administrator, Finance, manager, CEO and CTO are all refused. A separately held HR Admin
 // grant, or a self match, still applies. Each field is proved on its own, for every audience, through BOTH doors: a direct read of the column and the one checked reader.
 //
+// DATE OF BIRTH WRITES (owner decision of 17 Dec, migrations 20270119000250 and 20270119000260): only active HR with the company-wide edit right changes a date; the full matrix is in employee_dob_hr_only.rls.test.ts.
+//
 // HISTORY. This file used to assert the opposite for five roles (the "GAP:" tests of Round 3, which recorded that sys_admin, Finance, CEO, CTO and the line manager could read
 // all three fields directly). That result is preserved in the evidence package (historical-before.log, run at 1aa5b00b on the schema without the migration). The assertions below replace it.
 //
@@ -151,7 +153,9 @@ describe("private employee fields are enforced by the database", () => {
   type Field = (typeof FIELDS)[number];
   type Expectation = { kind: "rows0" } | { kind: "refused"; code: string; message: RegExp };
   const ROWS0: Expectation = { kind: "rows0" }; // row-level security filters the row out: the UPDATE matches zero rows, no error
-  const INACTIVE_REFUSED: Expectation = { kind: "refused", code: "42501", message: /^This account is not active, so it cannot change protected employee fields\.$/ }; // Stage B trigger
+  // Stage B trigger message. Since Stage B3 (20270119000260) a deactivated HR Admin no longer reaches this trigger: employees_update_hr now requires an active account, so the UPDATE is filtered (rowCount 0).
+  // The expectation stays defined to prove the helper rejects a wrongly pinned outcome.
+  const INACTIVE_REFUSED: Expectation = { kind: "refused", code: "42501", message: /^This account is not active, so it cannot change protected employee fields\.$/ };
   const EDIT_VALUES: Record<Field, string> = { personal_email: "attempt.edit@example.invalid", phone: "+000 000 7777", date_of_birth: "2001-01-01" };
   const storedAll = () => db.seed(`select personal_email, phone, date_of_birth::text as date_of_birth, job_title from employees where id = '${E_TARGET}'`).then((r) => r.rows[0] as Record<string, string | null>);
   const restoreTarget = () => db.seed(`update employees set personal_email = '${VALUES.personal_email}', phone = '${VALUES.phone}', date_of_birth = '${VALUES.date_of_birth}', job_title = null where id = '${E_TARGET}'`);
@@ -178,12 +182,14 @@ describe("private employee fields are enforced by the database", () => {
       if (!out.ok) { expect(out.code, `SQLSTATE (message: ${out.message})`).toBe(expected.code); expect(out.message).toMatch(expected.message); }
     }
   };
-  const expectedFor = (user: string): Expectation => (user === HR_A_INACTIVE ? INACTIVE_REFUSED : ROWS0);
+  // Every denied audience, the deactivated HR Admin included (B3), is filtered by row-level security: rowCount 0, no error. For date_of_birth that also holds for HR_B etc.: the B2 trigger is never reached
+  // because the row is not updatable by them (the trigger's 'Only active HR can change a date of birth.' error is pinned for self and HR-without-company in employee_dob_hr_only.rls.test.ts).
+  const expectedFor = (_user: string): Expectation => ROWS0;
 
   for (const field of FIELDS) {
     describe(`${field}: a denied edit (that field alone) changes nothing`, () => {
       for (const [user, who] of DENIED) {
-        it(`${who}: ${user === HR_A_INACTIVE ? "refused 42501 by the account-active guard" : "rowCount 0 (row level security)"}`, async () => { await expectDenied(user, field, expectedFor(user)); });
+        it(`${who}: rowCount 0 (row level security${user === HR_A_INACTIVE ? ", the HR update policy requires an active account since Stage B3" : ""})`, async () => { await expectDenied(user, field, expectedFor(user)); });
       }
     });
   }
@@ -205,16 +211,19 @@ describe("private employee fields are enforced by the database", () => {
         } finally { await restoreTarget(); }
       });
     }
-    it("CURRENT behaviour pending owner decision (proposal: supabase/proposals/employees_self_dob_guard_PROPOSAL.sql): the employee CAN change their own date of birth (guard_employee_self_update does not cover it)", async () => {
+    it("OWNER DECISION (17 Dec): the employee can SEE but not change their own date of birth: refused 42501 'Only active HR can change a date of birth.', the committed value is unchanged, and their own phone edit on the same row works", async () => {
       try {
+        const before = await storedAll();
         const out = await attemptEdit(SELF, "date_of_birth");
-        expect(out).toEqual({ ok: true, rowCount: 1 });
-        expect((await storedAll()).date_of_birth).toBe(EDIT_VALUES.date_of_birth);
+        expect(out).toMatchObject({ ok: false, code: "42501", message: "Only active HR can change a date of birth." });
+        expect(await storedAll()).toEqual(before);
+        expect((await checked(SELF))[0]!.date_of_birth).toBe(VALUES.date_of_birth); // still visible to them
+        expect(await attemptEdit(SELF, "phone")).toEqual({ ok: true, rowCount: 1 }); // positive control, same actor, same row
       } finally { await restoreTarget(); }
     });
     for (const [user, who] of [[HR_A, "HR Admin of the company"], [MULTI_SYS_HR_A, "a System Administrator who also holds the HR Admin grant"]] as Allowed) {
       for (const field of FIELDS) {
-        it(`${who} can change ${field} (HR may edit all three fields)`, async () => {
+        it(`${who} can change ${field} (HR may change all three fields; a stored date is changed directly, removed only through the explicit action)`, async () => {
           try {
             expect(await attemptEdit(user, field)).toEqual({ ok: true, rowCount: 1 });
             expect((await storedAll())[field]).toBe(EDIT_VALUES[field]);

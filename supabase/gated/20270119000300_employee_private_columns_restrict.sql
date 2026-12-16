@@ -1,4 +1,7 @@
--- STAGE C of 3 (GATED RESTRICTION): column-level read protection of employees.personal_email, employees.phone and employees.date_of_birth.
+-- STAGE C (GATED RESTRICTION; the last of A, B, B2, B3, C): column-level read protection of employees.personal_email, employees.phone and employees.date_of_birth.
+-- THIS FILE IS DELIBERATELY NOT IN supabase/migrations/. A plain migration run (supabase db push, a CI replay, applying the whole folder) applies A, B, B2 and B3 and STOPS BEFORE C by construction.
+-- Stage C is applied only on purpose, from the owner pack supabase/manual-sql/privbd_30_stage_c_apply.sql (same SQL), after the checklist in docs/enginious-os/modules/birthdays-today.md section 5
+-- and an explicit acknowledgement in the same SQL session: `set privbd.confirm_stage_c = 'yes';`. Without it the first statement below raises and nothing is changed.
 -- DO NOT INSTALL until the web build that reads those columns through employee_private_fields() (this branch) is the ONLY build that can still be served AND no old form that
 -- could submit a blank date of birth can still be open. Until this file is installed, privacy is NOT complete: a direct data-API read of the three fields still works for every
 -- role whose row policy shows the row. Order, gate and checks: docs/launch-refinement-install-order.md row 55; docs/enginious-os/modules/birthdays-today.md section 5.
@@ -18,6 +21,14 @@
 -- supabase/manual-sql/privbd_91_emergency_reopen_stage_c.sql, which re-opens the exposure for signed-in users (never for anon).
 
 begin;
+
+do $gate$
+begin
+  if coalesce(current_setting('privbd.confirm_stage_c', true), '') <> 'yes' then
+    raise exception 'Stage C is gated. Read docs/enginious-os/modules/birthdays-today.md section 5, then run: set privbd.confirm_stage_c = ''yes''; in the same SQL session before this file.';
+  end if;
+end
+$gate$;
 
 revoke select on table public.employees from anon, authenticated;
 grant select (

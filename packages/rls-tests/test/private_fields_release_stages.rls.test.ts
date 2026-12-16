@@ -5,11 +5,11 @@ import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, test } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// RELEASE ORDER of the employee private fields (Stage A 20270119000100, Stage B 20270119000200, Stage C 20270119000300).
+// RELEASE ORDER of the employee private fields (Stage A 20270119000100, Stage B 20270119000200, Stage B2 20270119000250, Stage B3 20270119000260, and the GATED Stage C supabase/gated/20270119000300).
 //
 // Three web builds can exist while the database moves through the stages, and this file proves, per (client x stage), which combinations work and which are DELIBERATELY unsupported:
 //   old-main : the employee detail page of main (28a121c6) runs ONE query that selects personal_email, phone and date_of_birth together with the rest of the row.
-//   old-121  : draft #121 (1aa5b00b) reads the three columns with a separate direct select, and its HR form can post a blank birth date that the action writes as null.
+//   old-121  : draft #121 (1aa5b00b) reads the three columns with a separate direct select, and its HR form can post a blank birth date that the action writes as null (the database refuses that from Stage B2 on, accepts it before).
 //   new      : this branch reads the three values only through employee_private_fields() and the birthdays through birthdays_today() / birthdays_upcoming().
 // Stages are separate scratch databases built with setupBefore(..., { supabaseDefaults: true }): the real Supabase default privileges, WITHOUT the harness's blanket test grant.
 // Every denial is proved by its exact SQLSTATE and paired with a positive control in the same stage (the same client reads first_name of the same row). No value is ever printed:
@@ -23,8 +23,11 @@ const ADMIN_URL = process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgre
 
 const FILE_A = "20270119000100_employee_private_fields_and_birthdays.sql";
 const FILE_B = "20270119000200_employee_private_audit_and_inactive_guard.sql";
+const FILE_B2 = "20270119000250_employee_dob_hr_only.sql";
+const FILE_B3 = "20270119000260_hr_active_audit_and_edit.sql";
 const FILE_C = "20270119000300_employee_private_columns_restrict.sql";
-const readMigration = (f: string) => readFileSync(path.join(MIGRATIONS_DIR, f), "utf8");
+const GATED_DIR = path.join(REPO_ROOT, "supabase", "gated");
+const readMigration = (f: string) => (f === FILE_C ? "set privbd.confirm_stage_c = 'yes';\n" : "") + readFileSync(path.join(f === FILE_C ? GATED_DIR : MIGRATIONS_DIR, f), "utf8");
 
 // ----- fictional fixture (the same in every stage) ----------------------------------------------------------------------------------------------------------------------------------
 const CO_A = "00000000-0000-0000-0000-0000000e0a01"; // AE
@@ -84,15 +87,17 @@ const SQL_NEW_READER = `select ${SQL_PRIVATE_COLS} from employee_private_fields(
 const SQL_TODAY = `select kind, display_name, country_code from birthdays_today() where display_name = 'Celebrant Today'`;
 const SQL_UPCOMING = `select display_name, days_until from birthdays_upcoming() where display_name = 'Celebrant Soon'`;
 
-type StageId = "0" | "A" | "AB" | "ABC";
-const STAGES: { id: StageId; label: string; functionsExist: boolean; privateColumnsReadable: boolean }[] = [
-  { id: "0", label: "stage 0 (before Stage A)", functionsExist: false, privateColumnsReadable: true },
-  { id: "A", label: "stage A", functionsExist: true, privateColumnsReadable: true },
-  { id: "AB", label: "stage A+B", functionsExist: true, privateColumnsReadable: true },
-  { id: "ABC", label: "stage A+B+C", functionsExist: true, privateColumnsReadable: false },
+type StageId = "0" | "A" | "B2" | "B3" | "C";
+// staleBlankDateRefused: Stage B2 (employees_dob_hr_only_guard) refuses ANY statement that nulls a stored date of birth outside employee_set_date_of_birth(), even for HR.
+const STAGES: { id: StageId; label: string; functionsExist: boolean; privateColumnsReadable: boolean; staleBlankDateRefused: boolean }[] = [
+  { id: "0", label: "stage 0 (before Stage A)", functionsExist: false, privateColumnsReadable: true, staleBlankDateRefused: false },
+  { id: "A", label: "stage A", functionsExist: true, privateColumnsReadable: true, staleBlankDateRefused: false },
+  { id: "B2", label: "through B2 (A+B+B2, before B3)", functionsExist: true, privateColumnsReadable: true, staleBlankDateRefused: true },
+  { id: "B3", label: "through B3 (everything in supabase/migrations, before the gated C)", functionsExist: true, privateColumnsReadable: true, staleBlankDateRefused: true },
+  { id: "C", label: "through C (A+B+B2+B3+C)", functionsExist: true, privateColumnsReadable: false, staleBlankDateRefused: true },
 ];
 
-const dbs: Record<StageId, RlsTestDatabase> = { "0": new RlsTestDatabase(), A: new RlsTestDatabase(), AB: new RlsTestDatabase(), ABC: new RlsTestDatabase() };
+const dbs: Record<StageId, RlsTestDatabase> = { "0": new RlsTestDatabase(), A: new RlsTestDatabase(), B2: new RlsTestDatabase(), B3: new RlsTestDatabase(), C: new RlsTestDatabase() };
 const atomicA = new RlsTestDatabase(); // fresh at the stage before Stage A
 const atomicC = new RlsTestDatabase(); // fresh at the stage before Stage C (also used for the "real migration behaviour" proof)
 const replayDb = new RlsTestDatabase();
@@ -102,11 +107,12 @@ beforeAll(async () => {
   await Promise.all([
     dbs["0"].setupBefore(FILE_A, { supabaseDefaults: true }),
     (async () => { await dbs.A.setupBefore(FILE_A, { supabaseDefaults: true }); await dbs.A.applyMigration(FILE_A); })(),
-    dbs.AB.setupBefore(FILE_C, { supabaseDefaults: true }),
-    (async () => { await dbs.ABC.setupBefore(FILE_C, { supabaseDefaults: true }); await dbs.ABC.applyMigration(FILE_C); })(),
+    dbs.B2.setupBefore(FILE_B3, { supabaseDefaults: true }),
+    dbs.B3.setupBefore(FILE_C, { supabaseDefaults: true }),
+    (async () => { await dbs.C.setupBefore(FILE_C, { supabaseDefaults: true }); await dbs.C.applyMigration(FILE_C); })(),
     atomicA.setupBefore(FILE_A, { supabaseDefaults: true }),
     atomicC.setupBefore(FILE_C, { supabaseDefaults: true }),
-    (async () => { await replayDb.setupBefore(FILE_A, { supabaseDefaults: true }); for (const f of [FILE_A, FILE_B, FILE_C]) await replayDb.applyMigration(f); })(),
+    (async () => { await replayDb.setupBefore(FILE_A, { supabaseDefaults: true }); for (const f of [FILE_A, FILE_B, FILE_B2, FILE_B3, FILE_C]) await replayDb.applyMigration(f); })(),
   ]);
   await Promise.all([...Object.values(dbs), replayDb].map(seedFixture));
 }, 280_000);
@@ -158,18 +164,34 @@ describe.each(STAGES)("$label", (stage) => {
         }
       });
     }
-    it("EXPECTED BEHAVIOUR AT EVERY STAGE: an unrelated HR save from the old form (job title plus date_of_birth = null) SUCCEEDS at database level; only the gate and the new action protect the date", async () => {
-      // The database cannot tell a deliberate clear from an old build's blank. Committed (not rolled back) so the effect is proved from outside, then restored.
-      const w = await db().asUserCommit(HR_A, (q) => q(`update employees set job_title = 'Stale Form Edit', date_of_birth = null where id = '${E_TARGET}'`)).then((r) => r.rowCount, (e: { code?: string }) => `refused:${e.code}`);
+    it(stage.staleBlankDateRefused
+      ? "EXPECTED BEHAVIOUR (Stage B2 or later): the whole stale HR save from the old form (job title plus date_of_birth = null) is REFUSED with 42501; the committed read-back shows BOTH the job title and the date unchanged"
+      : "EXPECTED BEHAVIOUR (before Stage B2): an unrelated HR save from the old form (job title plus date_of_birth = null) SUCCEEDS at database level and erases the date; only the gate and the new action protect it", async () => {
+      // The database cannot tell a deliberate clear from an old build's blank until B2. Committed (not rolled back) so the effect is proved from outside, then restored.
+      const w = await db().asUserCommit(HR_A, (q) => q(`update employees set job_title = 'Stale Form Edit', date_of_birth = null where id = '${E_TARGET}'`)).then(
+        (r) => ({ ok: true as const, rowCount: r.rowCount }),
+        (e: { code?: string; message?: string }) => ({ ok: false as const, code: e.code, message: String(e.message) }),
+      );
       try {
-        expect(w, "the stale write was accepted for exactly one row").toBe(1);
-        const after = await db().seed(`select date_of_birth is null as dob_erased, job_title = 'Stale Form Edit' as title_set, personal_email = '${MARK.personal_email}' as email_kept from employees where id = '${E_TARGET}'`);
-        expect(after.rows[0]).toEqual({ dob_erased: true, title_set: true, email_kept: true });
+        const after = await db().seed(`select date_of_birth is null as dob_erased, coalesce(job_title = 'Stale Form Edit', false) as title_set, job_title is null as title_untouched, date_of_birth::text = '${MARK.date_of_birth}' as dob_kept,
+          personal_email = '${MARK.personal_email}' as email_kept from employees where id = '${E_TARGET}'`);
+        if (stage.staleBlankDateRefused) {
+          expect(w.ok, "the stale write must be refused").toBe(false);
+          if (!w.ok) {
+            expect(w.code).toBe("42501");
+            expect(w.message).toMatch(/removed only through the explicit removal action/);
+          }
+          // the WHOLE statement failed: neither the title nor the date moved
+          expect(after.rows[0]).toEqual({ dob_erased: false, title_set: false, title_untouched: true, dob_kept: true, email_kept: true });
+        } else {
+          expect(w, "the stale write was accepted for exactly one row").toEqual({ ok: true, rowCount: 1 });
+          expect(after.rows[0]).toMatchObject({ dob_erased: true, title_set: true, email_kept: true });
+        }
       } finally {
         await db().seed(`update employees set job_title = null, date_of_birth = '${MARK.date_of_birth}' where id = '${E_TARGET}'`);
       }
-      const restored = await db().seed(`select date_of_birth::text = '${MARK.date_of_birth}' as ok from employees where id = '${E_TARGET}'`);
-      expect(restored.rows[0].ok).toBe(true);
+      const restored = await db().seed(`select date_of_birth::text = '${MARK.date_of_birth}' as ok, job_title is null as title_null from employees where id = '${E_TARGET}'`);
+      expect(restored.rows[0]).toEqual({ ok: true, title_null: true });
     });
   });
 
@@ -241,9 +263,9 @@ const probe = async (client: Client_, db: RlsTestDatabase): Promise<Out> => {
   return asUserOut(db, HR_A, SQL_NEW_READER);
 };
 const PAIRS: [Client_, StageId, "supported" | "deliberately unsupported", string | null][] = [
-  ["old-main (28a121c6)", "0", "supported", null], ["old-main (28a121c6)", "A", "supported", null], ["old-main (28a121c6)", "AB", "supported", null], ["old-main (28a121c6)", "ABC", "deliberately unsupported", "42501"],
-  ["old-#121 (1aa5b00b)", "0", "supported", null], ["old-#121 (1aa5b00b)", "A", "supported", null], ["old-#121 (1aa5b00b)", "AB", "supported", null], ["old-#121 (1aa5b00b)", "ABC", "deliberately unsupported", "42501"],
-  ["new (this branch)", "0", "deliberately unsupported", "42883"], ["new (this branch)", "A", "supported", null], ["new (this branch)", "AB", "supported", null], ["new (this branch)", "ABC", "supported", null],
+  ["old-main (28a121c6)", "0", "supported", null], ["old-main (28a121c6)", "A", "supported", null], ["old-main (28a121c6)", "B2", "supported", null], ["old-main (28a121c6)", "B3", "supported", null], ["old-main (28a121c6)", "C", "deliberately unsupported", "42501"],
+  ["old-#121 (1aa5b00b)", "0", "supported", null], ["old-#121 (1aa5b00b)", "A", "supported", null], ["old-#121 (1aa5b00b)", "B2", "supported", null], ["old-#121 (1aa5b00b)", "B3", "supported", null], ["old-#121 (1aa5b00b)", "C", "deliberately unsupported", "42501"],
+  ["new (this branch)", "0", "deliberately unsupported", "42883"], ["new (this branch)", "A", "supported", null], ["new (this branch)", "B2", "supported", null], ["new (this branch)", "B3", "supported", null], ["new (this branch)", "C", "supported", null],
 ];
 describe("(d) mixed versions: the release matrix", () => {
   test.each(PAIRS)("%s on %s is %s", async (client, stageId, label, code) => {
@@ -326,6 +348,20 @@ describe("(e) atomicity: a failure just before the final commit leaves nothing o
     const after = await privilegeSnapshot(atomicC);
     expect(after).toEqual(before);
     expect(after.dob_select).toBe(true);
+  });
+
+  it("Stage C gate: applying the gated file WITHOUT the acknowledgement is rejected with the gate message and every employees table and column privilege is byte-identical afterwards", async () => {
+    const before = await privilegeSnapshot(atomicC);
+    expect(before.table_select, "control: Stage C is not installed on this database yet").toBe(true);
+    const err = await atomicC.applyGatedWithoutAck(FILE_C).then(() => undefined, (e: Error & { code?: string }) => e);
+    expect(err, "the unacknowledged file must be rejected").toBeDefined();
+    expect(err!.message).toMatch(/Stage C is gated/);
+    expect(err!.message).toMatch(/privbd\.confirm_stage_c|set privbd/);
+    // HARNESS DEFECT (reported, src/harness.ts not editable here): applyGatedWithoutAck() releases its pooled connection while the failed `begin; ... raise` is still an aborted transaction, so the NEXT
+    // query on the pool fails with "current transaction is aborted". Clear it explicitly (the pool hands back the most recently released connection) and assert nothing was committed.
+    await atomicC.seed("rollback");
+    expect(await privilegeSnapshot(atomicC)).toEqual(before);
+    expect((await privilegeSnapshot(atomicC)).dob_select).toBe(true);
   });
 });
 

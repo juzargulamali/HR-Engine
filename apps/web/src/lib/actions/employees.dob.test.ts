@@ -34,162 +34,228 @@ vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ userId:
 
 import { updateEmployee, updateOwnContactInfo } from "./employees";
 
+// NOTE: a mocked success here proves the ORDER of the calls and the PAYLOADS only. It does NOT prove transaction safety: the real save is two separate database steps (the birth date
+// through employee_set_date_of_birth, then the rest), and the real database behaviour is proved by packages/rls-tests/test/employee_dob_hr_only.rls.test.ts and the API checks.
+
 const EMP = "22222222-2222-4222-8222-222222222222";
 const fd = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.append(k, v); return f; };
-const PRIVATE_ROW = { data: [{ personal_email: null, phone: null, date_of_birth: "1990-01-01" }], error: null };
 
 const updates = () => calls.filter((c): c is Extract<Call, { kind: "update" }> => c.kind === "update");
-const rpcs = (name: string) => calls.filter((c) => c.kind === "rpc" && c.name === name);
+const rpcs = (name: string) => calls.filter((c): c is Extract<Call, { kind: "rpc" }> => c.kind === "rpc" && c.name === name);
 const order = () => calls.filter((c) => c.kind !== "select").map((c) => (c.kind === "rpc" ? `rpc:${c.name}` : `update:${c.table}`));
+const sideEffects = () => calls.filter((c) => c.kind !== "select");
+const NOTE = "The date of birth was saved, but the rest of the edit was not: ";
+const DOB = "employee_set_date_of_birth";
 
 beforeEach(() => {
   calls.length = 0;
-  rpcResults = { employee_private_fields: PRIVATE_ROW };
+  rpcResults = { [DOB]: { data: "updated", error: null } };
   updateResult = { error: null };
   lookupResult = { data: { country_code: "AE", hire_date: "2024-01-01" }, error: null };
 });
 
-// Both save paths of updateEmployee: a plain update, and the terminated path (terminate_employee first, then a second ordinary update for the other fields).
 const PATHS = [
-  { name: "non-terminated update", status: "active", fieldsUpdateIndex: 0, expectedOrderOnSuccess: (dob: boolean) => [...(dob ? ["rpc:employee_private_fields"] : []), "update:employees"] },
-  { name: "terminated status path", status: "terminated", fieldsUpdateIndex: 0, expectedOrderOnSuccess: (dob: boolean) => [...(dob ? ["rpc:employee_private_fields"] : []), "rpc:terminate_employee", "update:employees"] },
+  { name: "non-terminated update", status: "active", after: [] as string[], tail: ["update:employees"] },
+  { name: "terminated status path", status: "terminated", after: ["rpc:terminate_employee"], tail: ["update:employees"] },
 ] as const;
 
 describe.each(PATHS)("updateEmployee: $name", (path) => {
   const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: path.status, ...o }));
-  const written = () => updates()[path.fieldsUpdateIndex]?.payload;
+  const written = () => updates()[0]?.payload;
+  const okOrder = (dob: boolean) => [...(dob ? [`rpc:${DOB}`] : []), ...path.after, ...path.tail];
 
-  it("(1) the reader errors: an error is returned, nothing is updated and terminate_employee is never called (the reader is the first and only call)", async () => {
-    rpcResults.employee_private_fields = { data: null, error: { code: "42883", message: "function does not exist" } };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toMatch(/nothing was saved/);
-    expect(updates()).toHaveLength(0);
-    expect(rpcs("terminate_employee")).toHaveLength(0);
-    expect(order()).toEqual(["rpc:employee_private_fields"]);
-  });
-
-  it("(1b) the reader errors on a clear request too: same refusal, nothing written", async () => {
-    rpcResults.employee_private_fields = { data: null, error: { message: "boom" } };
-    const r = await run({ dobIncluded: "1", dobClear: "1" });
-    expect(r.error).toMatch(/nothing was saved/);
-    expect(order()).toEqual(["rpc:employee_private_fields"]);
-  });
-
-  it("(2) the reader returns an empty array (not authorised) with dobIncluded=1 and a date: error, no write at all, no termination", async () => {
-    rpcResults.employee_private_fields = { data: [], error: null };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toMatch(/nothing was saved/);
-    expect(updates()).toHaveLength(0);
-    expect(rpcs("terminate_employee")).toHaveLength(0);
-    expect(order()).toEqual(["rpc:employee_private_fields"]);
-  });
-
-  it("(2b) a null reader result is treated as not authorised as well", async () => {
-    rpcResults.employee_private_fields = { data: null, error: null };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toMatch(/nothing was saved/);
-    expect(updates()).toHaveLength(0);
-  });
-
-  it("(3) dobIncluded missing (a stale form) with a date present: the payload has NO date_of_birth key, and the reader is not even asked", async () => {
-    const r = await run({ dateOfBirth: "1991-02-03" });
-    expect(r.error).toBeNull();
-    expect(written()).toBeDefined();
-    expect(written()).not.toHaveProperty("date_of_birth");
-    expect(rpcs("employee_private_fields")).toHaveLength(0);
-    expect(order()).toEqual(path.expectedOrderOnSuccess(false));
-  });
-
-  it("(3b) dobIncluded missing and dobClear=1 (a hand-made post): still no date_of_birth key", async () => {
-    await run({ dobClear: "1" });
-    expect(written()).not.toHaveProperty("date_of_birth");
-  });
-
-  it("(4) dobIncluded=1 with a blank date and no dobClear: no date_of_birth key (a blank alone never erases)", async () => {
-    const r = await run({ dobIncluded: "1", dateOfBirth: "" });
-    expect(r.error).toBeNull();
-    expect(written()).not.toHaveProperty("date_of_birth");
-    expect(order()).toEqual(path.expectedOrderOnSuccess(false));
-  });
-
-  it("(5) authorised and a valid date: the payload holds exactly that date, after the reader answered", async () => {
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toBeNull();
-    expect(written()).toHaveProperty("date_of_birth", "1991-02-03");
-    expect(rpcs("employee_private_fields")[0]).toMatchObject({ args: { p_employee_id: EMP } });
-    expect(order()).toEqual(path.expectedOrderOnSuccess(true));
-  });
-
-  it("(5b) the reader is asked about the posted employee id and the date is trimmed", async () => {
-    await run({ dobIncluded: "1", dateOfBirth: " 1991-02-03 " });
-    expect(written()).toHaveProperty("date_of_birth", "1991-02-03");
-  });
-
-  it("(6) authorised and dobClear=1: date_of_birth is null (and any posted date is ignored)", async () => {
-    const r = await run({ dobIncluded: "1", dobClear: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toBeNull();
-    expect(written()).toHaveProperty("date_of_birth", null);
-    expect(order()).toEqual(path.expectedOrderOnSuccess(true));
-  });
-
-  it("(7) an invalid date string: error, no write, no reader call, no termination", async () => {
-    for (const bad of ["not-a-date", "03/02/1991", "1991-2-3", "1991-02-03T00:00:00"]) {
+  it("impossible dates are rejected BEFORE any side effect (no rpc, no update, so no termination can start)", async () => {
+    for (const bad of ["2027-02-29", "2026-04-31", "2026-13-01", "2026-02-30", "1991-00-10", "not-a-date", "03/02/1991", "1991-2-3", "1991-02-03T00:00:00"]) {
       calls.length = 0;
-      const r = await run({ dobIncluded: "1", dateOfBirth: bad });
-      expect(r.error, bad).toBe("Enter the date of birth as a valid date.");
-      expect(calls.filter((c) => c.kind !== "select"), bad).toHaveLength(0);
+      const r = await run({ dobIncluded: "1", dateOfBirth: bad, dobExpected: "1990-05-17" });
+      expect(r.error, bad).toBe("Enter the date of birth as a real calendar date.");
+      expect(sideEffects(), bad).toHaveLength(0);
+      expect(rpcs("terminate_employee"), bad).toHaveLength(0);
     }
   });
 
-  it("(8) an unrelated HR edit (job title only) never carries date_of_birth and never calls the reader", async () => {
-    const r = await run({ jobTitle: "Analyst" });
-    expect(r.error).toBeNull();
-    expect(written()).toMatchObject({ job_title: "Analyst" });
-    expect(written()).not.toHaveProperty("date_of_birth");
-    expect(rpcs("employee_private_fields")).toHaveLength(0);
-    expect(order()).toEqual(path.expectedOrderOnSuccess(false));
+  it("an impossible dobExpected is rejected before any side effect", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "2027-02-29" });
+    expect(r.error).toMatch(/Reload the page/);
+    expect(sideEffects()).toHaveLength(0);
   });
 
-  it("the form flag alone never authorises: with dobIncluded=1 and a date the write happens only because the reader answered a row", async () => {
-    rpcResults.employee_private_fields = { data: [], error: null };
-    await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(updates()).toHaveLength(0);
+  it("a valid leap day reaches the compare-and-set rpc (and on the termination path terminate_employee follows it)", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "2028-02-29", dobExpected: "1990-05-17" });
+    expect(r.error).toBeNull();
+    expect(rpcs(DOB)[0]).toEqual({ kind: "rpc", name: DOB, args: { p_employee_id: EMP, p_expected: "1990-05-17", p_new: "2028-02-29" } });
+    expect(order()).toEqual(okOrder(true));
+  });
+
+  it("a blank date without dobClear: no rpc, and the update payload never contains date_of_birth", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "", dobExpected: "1990-05-17" });
+    expect(r.error).toBeNull();
+    expect(rpcs(DOB)).toHaveLength(0);
+    expect(written()).not.toHaveProperty("date_of_birth");
+    expect(order()).toEqual(okOrder(false));
+  });
+
+  it("a prefilled unchanged value (date equals dobExpected) with an unrelated job-title change: no rpc, no date_of_birth in the payload (a stale prefilled form keeps a newer correction)", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1990-05-17", dobExpected: "1990-05-17", jobTitle: "Analyst" });
+    expect(r.error).toBeNull();
+    expect(rpcs(DOB)).toHaveLength(0);
+    expect(written()).toMatchObject({ job_title: "Analyst" });
+    expect(written()).not.toHaveProperty("date_of_birth");
+    expect(order()).toEqual(okOrder(false));
+  });
+
+  it("an explicit edit with dobExpected present: the rpc gets p_expected and p_new exactly (trimmed), never a date_of_birth in the update payload", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: " 1991-02-03 ", dobExpected: "1990-05-17" });
+    expect(r.error).toBeNull();
+    expect(rpcs(DOB)).toEqual([{ kind: "rpc", name: DOB, args: { p_employee_id: EMP, p_expected: "1990-05-17", p_new: "1991-02-03" } }]);
+    expect(written()).not.toHaveProperty("date_of_birth");
+    expect(order()).toEqual(okOrder(true));
+  });
+
+  it("setting a date where none was stored (dobExpected present but blank): p_expected is null", async () => {
+    await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "" });
+    expect(rpcs(DOB)[0]!.args).toEqual({ p_employee_id: EMP, p_expected: null, p_new: "1991-02-03" });
+  });
+
+  it("an explicit edit from a form WITHOUT the dobExpected key: 'out of date', no side effects", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
+    expect(r.error).toMatch(/out of date/);
+    expect(sideEffects()).toHaveLength(0);
+  });
+
+  it("dobIncluded missing (a form that could not show the date) with a date or dobClear: never any rpc or date_of_birth key", async () => {
+    await run({ dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(rpcs(DOB)).toHaveLength(0);
+    expect(written()).not.toHaveProperty("date_of_birth");
     calls.length = 0;
-    rpcResults.employee_private_fields = PRIVATE_ROW;
-    await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(written()).toHaveProperty("date_of_birth", "1991-02-03");
+    await run({ dobClear: "1", dobExpected: "1990-05-17" });
+    expect(rpcs(DOB)).toHaveLength(0);
+    expect(written()).not.toHaveProperty("date_of_birth");
+  });
+
+  it("dobClear=1: the rpc is called with p_new null (a posted date is ignored)", async () => {
+    const r = await run({ dobIncluded: "1", dobClear: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBeNull();
+    expect(rpcs(DOB)[0]!.args).toEqual({ p_employee_id: EMP, p_expected: "1990-05-17", p_new: null });
+    expect(written()).not.toHaveProperty("date_of_birth");
+    expect(order()).toEqual(okOrder(true));
+  });
+
+  it("rpc 'conflict': error says someone else changed it, nothing else is written and terminate_employee is NOT called", async () => {
+    rpcResults[DOB] = { data: "conflict", error: null };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toMatch(/changed by someone else/);
+    expect(r.error).not.toContain(NOTE);
+    expect(updates()).toHaveLength(0);
+    expect(rpcs("terminate_employee")).toHaveLength(0);
+    expect(order()).toEqual([`rpc:${DOB}`]);
+  });
+
+  it("rpc 'denied': error 'Only active HR...', no terminate call, no update", async () => {
+    rpcResults[DOB] = { data: "denied", error: null };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toMatch(/^Only active HR/);
+    expect(updates()).toHaveLength(0);
+    expect(rpcs("terminate_employee")).toHaveLength(0);
+    expect(order()).toEqual([`rpc:${DOB}`]);
+  });
+
+  it("an unknown rpc answer is treated as a refusal, not a success", async () => {
+    rpcResults[DOB] = { data: null, error: null };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toMatch(/^Only active HR/);
+    expect(updates()).toHaveLength(0);
+  });
+
+  it("rpc error: an error is returned and nothing else happens", async () => {
+    rpcResults[DOB] = { data: null, error: { code: "42883", message: "function does not exist" } };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toMatch(/nothing was saved/);
+    expect(r.error).not.toContain("function does not exist");
+    expect(updates()).toHaveLength(0);
+    expect(rpcs("terminate_employee")).toHaveLength(0);
+    expect(order()).toEqual([`rpc:${DOB}`]);
+  });
+
+  it.each(["updated", "unchanged"])("rpc '%s' proceeds with the rest of the save", async (answer) => {
+    rpcResults[DOB] = { data: answer, error: null };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBeNull();
+    expect(order()).toEqual(okOrder(true));
+  });
+
+  it("an update failure AFTER a saved date of birth starts with the note (the two-step risk is visible)", async () => {
+    updateResult = { error: { message: "update refused" } };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBe(NOTE + "update refused");
+  });
+
+  it("an update failure with NO date change carries no such note", async () => {
+    updateResult = { error: { message: "update refused" } };
+    const r = await run({ jobTitle: "Analyst" });
+    expect(r.error).toBe("update refused");
+  });
+
+  it("an update failure after an UNCHANGED answer (date saved by nobody this time) still counts as a saved step: the rpc answered, the note is shown", async () => {
+    rpcResults[DOB] = { data: "unchanged", error: null };
+    updateResult = { error: { message: "update refused" } };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBe(NOTE + "update refused");
   });
 });
 
 describe("updateEmployee: terminated path details", () => {
   const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: "terminated", ...o }));
 
-  it("calls terminate_employee with the employee and the posted termination date, only after the reader succeeded", async () => {
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", terminationDate: "2026-12-31" });
+  it("ordering: DOB rpc, then terminate_employee with the employee and the posted date, then the second update", async () => {
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17", terminationDate: "2026-12-31", jobTitle: "Analyst" });
     expect(r.error).toBeNull();
+    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee", "update:employees"]);
     expect(rpcs("terminate_employee")).toEqual([{ kind: "rpc", name: "terminate_employee", args: { p_employee_id: EMP, p_termination_date: "2026-12-31" } }]);
-    expect(order()).toEqual(["rpc:employee_private_fields", "rpc:terminate_employee", "update:employees"]);
+    expect(updates()[0]!.payload).toMatchObject({ job_title: "Analyst" });
+    expect(updates()[0]!.payload).not.toHaveProperty("date_of_birth");
   });
 
   it("defaults the termination date to the employee's own business-local day when left blank", async () => {
     await run({});
     const [t] = rpcs("terminate_employee");
     expect(t).toMatchObject({ args: { p_employee_id: EMP } });
-    expect(String((t as Extract<Call, { kind: "rpc" }>).args.p_termination_date)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(String(t!.args.p_termination_date)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it("a failed termination stops before the second update, so the birth date is not written either", async () => {
+  it("a terminate_employee failure after a saved date: the note is shown, no second update", async () => {
     rpcResults.terminate_employee = { data: null, error: { message: "cannot terminate" } };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03" });
-    expect(r.error).toBe("cannot terminate");
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBe(NOTE + "cannot terminate");
     expect(updates()).toHaveLength(0);
-    expect(order()).toEqual(["rpc:employee_private_fields", "rpc:terminate_employee"]);
+    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee"]);
   });
 
-  it("an employee lookup failure stops before terminate_employee", async () => {
-    lookupResult = { data: null, error: { message: "lookup failed" } };
+  it("a terminate_employee failure with no date change has no note", async () => {
+    rpcResults.terminate_employee = { data: null, error: { message: "cannot terminate" } };
     const r = await run({});
-    expect(r.error).toBe("lookup failed");
+    expect(r.error).toBe("cannot terminate");
+  });
+
+  it("a second-update failure after a saved date: the note is shown", async () => {
+    updateResult = { error: { message: "fields refused" } };
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBe(NOTE + "fields refused");
+    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee", "update:employees"]);
+  });
+
+  it("a second-update failure with no date change has no note", async () => {
+    updateResult = { error: { message: "fields refused" } };
+    expect((await run({})).error).toBe("fields refused");
+  });
+
+  it("an employee lookup failure stops before terminate_employee (note only when a date was saved)", async () => {
+    lookupResult = { data: null, error: { message: "lookup failed" } };
+    expect((await run({})).error).toBe("lookup failed");
+    expect(rpcs("terminate_employee")).toHaveLength(0);
+    calls.length = 0;
+    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error).toBe(NOTE + "lookup failed");
     expect(rpcs("terminate_employee")).toHaveLength(0);
     expect(updates()).toHaveLength(0);
   });
@@ -221,10 +287,10 @@ describe("updateOwnContactInfo", () => {
     expect(payload()).toEqual({ personal_email: "person@example.invalid", phone: null });
   });
 
-  it("both present: both written, and never a date_of_birth, and no reader call", async () => {
+  it("both present: both written, and never a date_of_birth, and no date-of-birth rpc", async () => {
     await run({ phone: "+000 000 0001", personalEmail: "person@example.invalid", dateOfBirth: "1991-02-03", dobIncluded: "1" });
     expect(payload()).toEqual({ personal_email: "person@example.invalid", phone: "+000 000 0001" });
-    expect(rpcs("employee_private_fields")).toHaveLength(0);
+    expect(rpcs(DOB)).toHaveLength(0);
     expect(updates()[0]).toMatchObject({ table: "employees", eqColumn: "id", eqValue: EMP });
   });
 

@@ -129,6 +129,8 @@ export function EditEmployeeForm({
             {showPrivate && privateFields ? (
               <div className="space-y-1.5">
                 <input type="hidden" name="dobIncluded" value="1" />
+                {/* the stored value this form was built from: lets the database refuse an outdated explicit edit or removal */}
+                <input type="hidden" name="dobExpected" value={privateFields.date_of_birth ?? ""} />
                 <Label htmlFor="dateOfBirth">Date of birth</Label>
                 <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields.date_of_birth ?? ""} />
                 {privateFields.date_of_birth ? (
