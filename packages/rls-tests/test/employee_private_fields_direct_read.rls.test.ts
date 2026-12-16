@@ -139,9 +139,10 @@ describe("private employee fields are enforced by the database", () => {
   it("the functions are SECURITY DEFINER with a pinned search path and are not executable by anon or PUBLIC", async () => {
     const r = await db.seed(`select proname, prosecdef, proconfig::text as cfg, has_function_privilege('anon', oid, 'execute') as anon_x, has_function_privilege('authenticated', oid, 'execute') as auth_x
       from pg_proc where pronamespace = 'public'::regnamespace and proname in ('employee_private_fields', 'birthdays_today', 'birthdays_upcoming', '_birthdays_today_for', '_birthdays_upcoming_for') order by 1`);
-    const by = Object.fromEntries(r.rows.map((x: { proname: string }) => [x.proname, x]));
-    for (const f of ["employee_private_fields", "birthdays_today", "birthdays_upcoming"]) { expect(by[f].prosecdef).toBe(true); expect(by[f].cfg).toContain("search_path=public, pg_temp"); expect(by[f].anon_x).toBe(false); expect(by[f].auth_x).toBe(true); }
-    for (const f of ["_birthdays_today_for", "_birthdays_upcoming_for"]) { expect(by[f].prosecdef).toBe(true); expect(by[f].cfg).toContain("search_path=public, pg_temp"); expect(by[f].anon_x).toBe(false); expect(by[f].auth_x).toBe(false); }
+    type FnRow = { proname: string; prosecdef: boolean; cfg: string; anon_x: boolean; auth_x: boolean };
+    const by = Object.fromEntries((r.rows as FnRow[]).map((x) => [x.proname, x])) as Record<string, FnRow>;
+    for (const f of ["employee_private_fields", "birthdays_today", "birthdays_upcoming"]) { expect(by[f]!.prosecdef).toBe(true); expect(by[f]!.cfg).toContain("search_path=public, pg_temp"); expect(by[f]!.anon_x).toBe(false); expect(by[f]!.auth_x).toBe(true); }
+    for (const f of ["_birthdays_today_for", "_birthdays_upcoming_for"]) { expect(by[f]!.prosecdef).toBe(true); expect(by[f]!.cfg).toContain("search_path=public, pg_temp"); expect(by[f]!.anon_x).toBe(false); expect(by[f]!.auth_x).toBe(false); }
   });
 
   // ----- edit rights are unchanged; a denied edit leaves the record unchanged --------------------------------------------------------------------------------------------------

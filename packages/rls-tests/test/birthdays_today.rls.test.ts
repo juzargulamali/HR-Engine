@@ -229,7 +229,7 @@ describe("birthdays_today / birthdays_upcoming", () => {
       const other = await db.asUser(uid("PlWorker"), (q) => q("select display_name from birthdays_today()")).then((r) => r.rows);
       expect(other).toEqual([]);
       // the checked private reader and the notice are separate doors: the notice never returns a private value
-      const keys = Object.keys((await db.asUser(uid("Eve"), (q) => q("select * from birthdays_today()"))).fields.reduce((a: Record<string, 1>, f) => ({ ...a, [f.name]: 1 }), {}));
+      const keys = Object.keys((await db.asUser(uid("Eve"), (q) => q("select * from birthdays_today()"))).fields.reduce((a: Record<string, number>, f) => ({ ...a, [f.name]: 1 }), {} as Record<string, number>));
       expect(keys.sort()).toEqual(["country_code", "display_name", "given_name", "kind"]);
     });
   });
