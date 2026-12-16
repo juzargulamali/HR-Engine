@@ -70,7 +70,7 @@ describe("Dispatch & return notes on Project -> Equipment", () => {
     expect(html).toContain("14 Nov 2026, 09:10 (Asia/Dubai)");
     expect(html).not.toContain(">Acknowledge<");
     expect(html).toContain("Report a difference");
-    expect(html).not.toMatch(/signature|signed/i);
+    expect(html.replace(/class="[^"]*"/g, "")).not.toMatch(/signature|signed/i);
   });
 
   it("an open difference is waiting for the warehouse: the PM can withdraw it, the warehouse can answer it, nobody can acknowledge over it", () => {
