@@ -24,7 +24,9 @@ export function SidePanel({ title, subtitle, closeHref, fullPageHref, children }
   };
 
   useEffect(() => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // The element itself is stored (never matched by href), so two links to the same record each get focus back correctly.
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     headingRef.current?.focus();
     return () => {
       const el = opener.current;

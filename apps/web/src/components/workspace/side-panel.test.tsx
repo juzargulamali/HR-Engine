@@ -33,3 +33,15 @@ describe("SidePanel Escape", () => {
     expect(push).toHaveBeenCalledWith("/list", { scroll: false });
   });
 });
+
+describe("SidePanel focus return", () => {
+  it("returns focus to the actual opener when two links share one href", () => {
+    const { rerender } = render(<><a href="/r/1" data-testid="a">One</a><a href="/r/1" data-testid="b">One again</a></>);
+    const second = document.querySelector<HTMLElement>('[data-testid="b"]')!;
+    second.focus();
+    rerender(<><a href="/r/1" data-testid="a">One</a><a href="/r/1" data-testid="b">One again</a><SidePanel title="Record" closeHref="/list"><p>body</p></SidePanel></>);
+    expect(document.activeElement?.tagName).toBe("H2");
+    rerender(<><a href="/r/1" data-testid="a">One</a><a href="/r/1" data-testid="b">One again</a></>);
+    expect(document.activeElement).toBe(second);
+  });
+});

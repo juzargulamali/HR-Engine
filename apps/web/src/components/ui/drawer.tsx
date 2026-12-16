@@ -68,14 +68,14 @@ export function Drawer({
           open ? "translate-x-0" : side === "left" ? "-translate-x-full" : "translate-x-full",
         )}
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
-          <span className="font-heading text-sm font-semibold">{title}</span>
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+          <span className="min-w-0 truncate font-heading text-sm font-semibold">{title}</span>
           <button
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" aria-hidden />
           </button>

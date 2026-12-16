@@ -30,7 +30,7 @@ export function Tooltip({
       <span
         role="tooltip"
         className={cn(
-          "pointer-events-none absolute z-50 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground opacity-0 shadow-md transition-all duration-150",
+          "pointer-events-none absolute z-50 w-max max-w-[min(16rem,calc(100vw-1rem))] whitespace-normal break-words text-center rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground opacity-0 shadow-md transition-all duration-150",
           "scale-95 group-hover/tooltip:scale-100 group-hover/tooltip:opacity-100 group-focus-within/tooltip:scale-100 group-focus-within/tooltip:opacity-100",
           SIDE_CLASSES[side],
         )}

@@ -52,7 +52,8 @@ export function OsChoiceMenu({ label, value, choices, onSave, align = "start", p
                     close();
                     if (c.value === value) return;
                     setPending(true); setError(null);
-                    const r = await onSave(c.value);
+                    let r: { error: string | null };
+                    try { r = await onSave(c.value); } catch { r = { error: "Could not save. The old value is kept; try again." }; }
                     setPending(false);
                     if (r.error) setError(r.error);
                   }}

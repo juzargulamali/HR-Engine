@@ -35,8 +35,8 @@ export function EmptyState({
           <Icon className="h-5 w-5" aria-hidden />
         </div>
       ) : null}
-      <p className="text-sm font-medium text-foreground">{title}</p>
-      {description ? <p className="max-w-sm text-sm text-muted-foreground">{description}</p> : null}
+      <p className="max-w-full break-words text-sm font-medium text-foreground">{title}</p>
+      {description ? <p className="max-w-sm break-words text-sm text-muted-foreground">{description}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );

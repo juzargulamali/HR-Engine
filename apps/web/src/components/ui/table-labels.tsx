@@ -26,10 +26,9 @@ export function TableLabels() {
       }
     };
     label();
-    const body = table.querySelector("tbody");
-    if (!body) return;
+    // Watch the whole table (rows, a replaced <tbody>, changed headings); the labelling only sets attributes, so it does not retrigger itself.
     const observer = new MutationObserver(label);
-    observer.observe(body, { childList: true });
+    observer.observe(table, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, []);
   return <span ref={anchor} hidden />;
