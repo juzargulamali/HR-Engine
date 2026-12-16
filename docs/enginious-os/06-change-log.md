@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-16 | Phase 1B S7 correction round 1 (same branch `claude/s7-integrated-qa`, after the independent review of `243c63d1`; **draft PR #121, not merged; no migration, SQL, dependency, permission or business-rule change; hosted database unchanged; Production not deployed**)
+
+Launcher panels scoped to the signed-in shell (they were outside `.os-signature`: JARVIS covered the top bar), side-panel keyboard containment, My Day document order equal to reading order (grid placement at `xl` only), launcher clearances (Board switch, Columns, employee Next actions, Tracker menu, pagers, end of phone and tablet pages), choice-menu unconfirmed-save message with one refresh, Finance filters wrap on a phone, wrapped panel titles and long text, reimbursement amounts formatted, and QA harness corrections (query and board validation, launcher overlap, Finance filters, contrast scope and exclusions, fixture cleanup in `finally`, coverage status for `/sales`, token-count reconciliation). Verification gaps, decisions and tested trees: `modules/signature-design.md` section 11. Behaviour changes: My Day order on phone and tablet (Who is in today and Next dispatch now precede the counts strip), keyboard containment in record side panels, claim amounts displayed with separators.
+
 ### 2026-12-16 | Phase 1B S7: integrated QA, cleanup and handoff (branch `claude/s7-integrated-qa` from S6; **draft pull request targeting the S6 branch; not merged; no migration, SQL, dependency or permission change; hosted database unchanged; Production not deployed**)
 
 Independent diff review and fixes (band shadow, `select` truncation, art overflow, phone Details contrast), an 11-page extension of the visual matrix, a second contrast pass for the toolbar, register and Map reconciliation. Known gap: My Day phone/tablet tab order vs visual order. Detail: `modules/signature-design.md` section 10.

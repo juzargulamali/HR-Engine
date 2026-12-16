@@ -8,12 +8,12 @@
   "stage": "S1 shell + S2 to S6 shared components and module changes (S7 matrix: 12 viewports x 2 themes captured on the final build)"
  },
  "(app)/sales/page.tsx": {
-  "desktop": "reviewed by agent (dark and light)",
-  "mobile": "captured 360/390/768, no overflow; not visually reviewed",
-  "light": "reviewed by agent",
-  "dark": "reviewed by agent",
-  "functional": "existing local flows only; owner Preview check pending",
-  "stage": "S1 shell + S2 to S6 shared components and module changes (S7 matrix: 12 viewports x 2 themes captured on the final build)"
+  "desktop": "redirect only: `/sales` permanently redirects to `/sales/follow-ups`; the page file renders nothing and is not individually reviewed",
+  "mobile": "redirect only",
+  "light": "redirect only",
+  "dark": "redirect only",
+  "functional": "redirect target is /sales/follow-ups (credited below)",
+  "stage": "S1 inventory; corrected in correction round 1 (the visual run requests /sales/follow-ups, not /sales)"
  },
  "(app)/projects/[id]/delivery/page.tsx": {
   "desktop": "reviewed by agent (dark and light)",
@@ -106,7 +106,7 @@
  },
  "(app)/sales/opportunities/page.tsx": {
   "desktop": "captured 1024-2560, no overflow, no clipped or covered control, no text under 12px (S7 matrix, final build); not individually reviewed by eye",
-  "mobile": "captured 360/390/768 (same checks); not individually reviewed by eye",
+  "mobile": "captured 360/390/768 (same checks); board lanes scrolled to, inspected and the last card focused (x-sales-board, correction round 1); not individually reviewed by eye",
   "light": "captured",
   "dark": "captured",
   "functional": "existing local flows only; owner Preview check pending",
@@ -183,5 +183,13 @@
   "dark": "captured",
   "functional": "existing local flows only; owner Preview check pending",
   "stage": "S7 matrix extension (x-projects-work)"
+ },
+ "(app)/sales/follow-ups/page.tsx": {
+  "desktop": "captured 1024-2560 (matrix page `sales`, role ceo, requested address /sales/follow-ups), no overflow, no clipped or covered control, no text under 12px; not individually reviewed by eye",
+  "mobile": "captured 360/390/768 (same checks, launcher overlap included); not individually reviewed by eye",
+  "light": "captured",
+  "dark": "captured",
+  "functional": "existing local flows only; owner Preview check pending",
+  "stage": "S7 matrix (final tree named in signature-design.md section 11)"
  }
 }

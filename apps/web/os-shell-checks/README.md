@@ -184,3 +184,11 @@ node os-shell-checks/project-main-compat-flow.mjs        # compatibility smoke t
 
 `projects-flow.mjs` was repaired on 2026-11-15 against the current screens: project teams and work packages (renamed controls), suggested stages behind their disclosure, "All site timeline items" on the Site schedule, and the project's Chat group in place of the Discussion tab. It also drives individual tasks on the client timeline (choice, preview, issue, PDF with planted secret strings, member and summary-only refusals). It takes about 15 minutes; `STEP_TIMEOUT=12000` shortens waits while repairing a step.
 
+# Correction round 1 (Signature): local stack only, fictional data, read-only unless stated
+# node os-shell-checks/launcher-cases.mjs            # Board switch, employee Open links and Tracker Excel menu against the floating launchers (hit tests, touch tap on Board's edge)
+# node os-shell-checks/panel-clearance.mjs           # JARVIS and Chat panels against the top bar (desktop, short laptop, phones): hit tests, theme toggle with the panel open, Escape focus return
+# node os-shell-checks/my-day-focus-order.mjs        # Tab and Shift+Tab through My Day at 390, 768 and 1363: card order, contiguity, nothing under fixed elements
+# ONLY=panel-focus node os-shell-checks/signature-interaction.mjs   # side-panel keyboard containment only
+# bash os-shell-checks/seed/populated-modules.sh && node os-shell-checks/module-checks.mjs   # populated Finance/hours/claims/Inventory/HR/Sales records, role and boundary checks (MODE=screens|boundaries|all); reseed afterwards (/tmp/reseed.sh style clean reset)
+# LABEL=before node os-shell-checks/load-compare.mjs  # requests, JS/CSS bytes and load time for My Day, the Tracker and a dense list
+# signature-visual.mjs also checks: the query is kept, the Sales board lanes and cards, the Finance inbox filters, launcher overlap (launcher-overlap.mjs); FAIL_AFTER_SETUP=1 proves fixture cleanup.
