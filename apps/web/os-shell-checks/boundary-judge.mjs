@@ -22,6 +22,10 @@ export function judge(g, spec) {
   if (blocked) return { result: "BLOCKED", fails };
   const okStatus = spec.expectStatus ?? [200];
   if (!okStatus.includes(g.rawStatus)) fails.push(`raw response status ${g.rawStatus}, expected ${okStatus.join("/")}`);
+  // The BROWSER navigation must be healthy too (a healthy raw GET plus a failed browser navigation can never pass): its own status, and no redirect that the spec did not expect.
+  if (g.navStatus === undefined || g.navStatus === null) fails.push("the browser navigation status was not recorded");
+  else if (!okStatus.includes(g.navStatus)) fails.push(`browser navigation status ${g.navStatus}, expected ${okStatus.join("/")}`);
+  if (g.redirected && !spec.allowRedirect && !spec.expectLogin) fails.push(`the browser navigation was redirected (final route ${g.finalPath}); the spec expects the requested route`);
   if (/^\/login\b/.test(g.finalPath ?? "") && !spec.expectLogin) fails.push(`ended on the sign-in page (${g.finalPath}): the person was not signed in`);
   const wantPath = spec.expectPath ?? spec.path.split("?")[0];
   const pathOk = wantPath instanceof RegExp ? wantPath.test(g.finalPath) : g.finalPath === wantPath;
@@ -31,6 +35,8 @@ export function judge(g, spec) {
     if (!g.hasShell) fails.push("the signed-in app shell is missing");
     if (spec.user && !g.rendered.includes(`${spec.user}@e2e.local`)) fails.push(`the page does not show the signed-in identity ${spec.user}@e2e.local`);
   }
+  // spec.scope "notice": the claim is about the Birthdays today notice itself, so see / count / absent read only its text (an empty string when the notice is absent).
+  if (spec.scope === "notice") g = { ...g, rendered: g.notice ?? "", html: g.notice ?? "", main: g.notice ?? "" };
   const bad = present(g.rendered, [UNEXPECTED]); if (bad.length && !spec.allowUnexpected) fails.push(`unexpected error state on the page: "${bad[0]}"`);
   // the claim itself
   const outcome = spec.outcome ?? "allowed";
@@ -39,6 +45,7 @@ export function judge(g, spec) {
     if (!any.length && !all.length && !arr(spec.seeRaw).length) fails.push("an allowed outcome must name what is shown (seeAny / seeAll)");
     if (any.length && !present(g.rendered, any).length) fails.push(`none of the authorised alternatives rendered (${any.slice(0, 3).join(" | ")}...)`);
     for (const m of all) if (!present(g.rendered, [m]).length) fails.push(`required marker not rendered: ${m}`);
+    for (const [m, n] of Object.entries(spec.count ?? {})) { const c = g.main ? g.main.split(m).length - 1 : 0; if (c !== n) fails.push(`"${m}" appears ${c} time(s) in the main region, expected exactly ${n}`); }
     for (const m of arr(spec.seeRaw)) if (!present(g.html ?? "", [m]).length) fails.push(`required marker not in the response (form field values are not rendered text): ${m}`);
   } else {
     if (!spec.denial) fails.push(`a ${outcome} outcome must name the specific denial text expected (spec.denial)`);

@@ -211,16 +211,16 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
                 const isOpen = open.has(row.key);
                 const next = row.next;
                 const nextBody = next.kind === "add_requirements" ? (
-                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${row.key}`} onClick={(e) => { e.preventDefault(); reveal(row.key, null, true); }} className="inline-flex min-h-8 items-center rounded-md border border-input px-2.5 text-os-ui font-medium text-accent hover:bg-muted" data-testid={`tracker-add-${row.key}`}>{next.text}</a>
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${row.key}`} onClick={(e) => { e.preventDefault(); reveal(row.key, null, true); }} className="inline-flex min-h-8 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md border border-input px-2.5 text-os-ui font-medium text-accent hover:bg-muted" data-testid={`tracker-add-${row.key}`}>{next.text}</a>
                 ) : next.lineKey ? (
-                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="break-words text-os-ui font-medium text-accent underline-offset-2 hover:underline" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
+                  <a href={`/projects/${projectId}/delivery?open=${row.key}#dp-${next.lineKey}`} onClick={(e) => { e.preventDefault(); reveal(row.key, next.lineKey, false); }} className="inline-flex items-center in-[.os-signature]:pointer-coarse:min-h-[40px] break-words text-os-ui font-medium text-accent underline-offset-2 hover:underline" title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</a>
                 ) : <span className={cn("break-words text-os-ui", next.kind === "finished" ? "text-foreground" : "text-muted-foreground")} title={next.text} data-testid={`tracker-next-${row.key}`}>{next.text}</span>;
                 return (
                   <div key={row.key} role="rowgroup" id={`dp-${row.key}`} className="os-tk-row scroll-mt-24 border-b border-border/70 last:border-b-0" data-testid={`dp-activation-${row.key}`} data-open={isOpen ? "true" : "false"}>
                     <div role="row" className="grid grid-cols-2 gap-x-3 gap-y-1 py-2 pl-3 pr-3 max-md:pr-14 md:items-start md:[grid-template-columns:minmax(0,1fr)_minmax(11rem,15rem)] min-[80rem]:[grid-template-columns:var(--cols)]">
                       <div role="cell" className="min-w-0 max-md:col-span-2 md:row-start-1 md:[grid-column:1]">
                         <button type="button" id={`dp-btn-${row.key}`} aria-expanded={isOpen} aria-controls={`dp-panel-${row.key}`} onClick={() => toggle(row.key)} data-testid={`tracker-toggle-${row.key}`}
-                          className="flex w-full items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          className="flex w-full in-[.os-signature]:pointer-coarse:min-h-[40px] items-start gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <ChevronRight className={cn("mt-0.5 h-4 w-4 flex-none text-muted-foreground transition-transform", isOpen && "rotate-90")} aria-hidden />
                           <span className="min-w-0">
                             <span className="os-tk-title break-words text-sm font-semibold line-clamp-2 min-[80rem]:line-clamp-1" title={row.title}><span className="font-mono text-os-fine font-normal text-muted-foreground">{row.key}</span> {row.title}{row.qty ? <span className="font-normal text-muted-foreground"> × {row.qty}</span> : null}{row.hasImage ? <ImageIcon className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] text-muted-foreground" role="img" aria-label="Has a reference image, shown when opened" /> : null}</span>

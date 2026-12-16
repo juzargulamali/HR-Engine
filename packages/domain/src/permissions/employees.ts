@@ -107,3 +107,21 @@ export function canCreateEmployee(grants: readonly RoleGrant[], companyId: strin
 export function canEditEmployeeCore(grants: readonly RoleGrant[], companyId: string): boolean {
   return hasRole(grants, "hr_admin", { companyId });
 }
+
+/**
+ * Who may be SENT an employee's private profile fields: personal email, personal phone, full date of birth (and therefore birth year and age).
+ * Only the employee themself and HR Admin whose grant covers the employee's company and country. A title alone (System Administrator, line manager, Finance, CEO, CTO)
+ * never qualifies; a separately held HR Admin grant does, in its own scope. Business contact details are a different thing and are not governed here.
+ * A birthday notice ("Birthdays today") is a separate permission and never carries any of these values.
+ */
+export function canViewPrivateEmployeeFields(grants: readonly RoleGrant[], companyId: string, countryCode: string, isSelf: boolean): boolean {
+  return isSelf || isHrAdmin(grants, { companyId, countryCode });
+}
+
+/**
+ * The genuine line-manager match used for display decisions: both ids must exist and be equal. `null === null` (an unlinked login looking at a managerless employee)
+ * is NOT a match. The database decides again with is_manager_of(), which uses the same non-null rule.
+ */
+export function isDirectManagerOf(viewerEmployeeId: string | null | undefined, employeeManagerId: string | null | undefined): boolean {
+  return typeof viewerEmployeeId === "string" && viewerEmployeeId.length > 0 && typeof employeeManagerId === "string" && employeeManagerId === viewerEmployeeId;
+}

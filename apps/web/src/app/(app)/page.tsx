@@ -47,6 +47,9 @@ import type { LiveSummary } from "@/lib/my-day/live";
 import { cn } from "@/lib/utils";
 import { logServerError } from "@/lib/log";
 import { BirthdaysSection } from "./birthdays-section";
+import { BirthdaysToday } from "./birthdays-today";
+import { loadBirthdayNotices } from "@/lib/birthdays/load";
+import { isExecutiveViewer } from "@/lib/birthdays/today";
 import { getCompanySnapshot } from "./dashboard-data";
 import { CompanyComparisonTable } from "./company-comparison-table";
 import { attendanceSentence, CALENDAR_NOTE } from "./attendance-summary";
@@ -165,6 +168,11 @@ export default async function DashboardPage() {
       logServerError({ route: ROUTE, operation: "check own birthday" }, error);
     }
   }
+
+  // "Birthdays today": a notice permission of its own (display names only), outside the HR-only section and not tied to canViewHrAlerts. Audience rules and the open delivery gap: lib/birthdays/today.ts and load.ts.
+  // A failed read omits the notice and nothing else.
+  const birthdayNotices = session.employeeId || isExecutiveViewer(session.grants) ? (await loadBirthdayNotices(supabase, session, now)).notices : [];
+  const birthdayTodayIds = [...birthdayNotices.map((n) => n.id), ...(session.employeeId ? [session.employeeId] : [])];
 
   let snapshots: Awaited<ReturnType<typeof getCompanySnapshot>>[] = [];
   // The HR queue, read by the same loader as the Alerts page and the profile, so a count here is exactly what Alerts lists.
@@ -412,6 +420,8 @@ export default async function DashboardPage() {
         </Alert>
       ) : null}
 
+      <BirthdaysToday notices={birthdayNotices} />
+
       <OsHero
         title={`Good ${greetingPeriod(getBusinessHour(dashboardTimeZone, now))}${firstName ? `, ${firstName}` : ""}`}
         sub={<AttentionLine headline={attention.headline} />}
@@ -499,7 +509,7 @@ export default async function DashboardPage() {
                 canAssignByCompany={Object.fromEntries(overviewCompanies.map((c) => [c.id, canCreateEmployee(session.grants, c.id)]))}
               />
               <UpcomingSection holidays={upcomingHolidays} onLeaveToday={onLeaveToday} />
-              <BirthdaysSection />
+              <BirthdaysSection excludeTodayIds={birthdayTodayIds} />
             </div>
             <div className="min-w-0 space-y-4">
               <TeamDistribution byCountry={snapshots.filter((snap) => !snap.error).map((snap) => ({ countryCode: snap.countryCode, employees: snap.totalEmployees }))} />

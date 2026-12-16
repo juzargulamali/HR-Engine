@@ -1,13 +1,16 @@
 // Proves that a failed load, a failed navigation, a login page, an unexpected error, a missing fixture or a missing marker can NEVER make a boundary check pass. Pure cases need no stack;
 // the live cases (SELFTEST_LIVE=1, needs the local stack) simulate a signed-out visit, an aborted document request and a server error through the real grab() path of module-checks.mjs.
 import { judge } from "./boundary-judge.mjs";
-const base = { fetchError: null, navError: null, rawStatus: 200, html: "<html></html>", rendered: "ceo@e2e.local Inventory", main: "Stock", finalPath: "/inventory/stock", finalSearch: "", hasShell: true };
+const base = { fetchError: null, navError: null, rawStatus: 200, navStatus: 200, redirected: false, html: "<html></html>", rendered: "ceo@e2e.local Inventory", main: "Stock", finalPath: "/inventory/stock", finalSearch: "", hasShell: true };
 const spec = { user: "ceo", path: "/inventory/stock", outcome: "allowed", seeAny: ["98,765.43", "98765.43"] };
 const cases = [
   ["healthy allowed page with the marker", { rendered: "ceo@e2e.local 98,765.43" }, spec, "PASS"],
   ["healthy page, marker missing", {}, spec, "FAIL"],
   ["raw fetch failed", { fetchError: "ECONNREFUSED", rendered: "ceo@e2e.local 98,765.43" }, spec, "BLOCKED"],
   ["navigation failed", { navError: "net::ERR_ABORTED", rendered: "ceo@e2e.local 98,765.43" }, spec, "BLOCKED"],
+  ["healthy raw GET but the browser navigation answered 500", { navStatus: 500 }, spec, "FAIL"],
+  ["healthy raw GET but the browser navigation status was never recorded", { navStatus: undefined }, spec, "FAIL"],
+  ["healthy raw GET, browser navigation redirected to another route", { redirected: true, finalPath: "/inventory/other" }, spec, "FAIL"],
   ["raw response 500", { rawStatus: 500, rendered: "ceo@e2e.local 98,765.43" }, spec, "FAIL"],
   ["landed on the login page", { finalPath: "/login", hasShell: false, rendered: "Sign in 98,765.43" }, spec, "FAIL"],
   ["wrong signed-in identity", { rendered: "emp@e2e.local 98,765.43" }, spec, "FAIL"],

@@ -36,6 +36,8 @@ const ID = {
   proposal: one(`select p.id from crm_proposals p join crm_opportunities o on o.id=p.opportunity_id where o.title like 'Fictional estimate sent hotel%' limit 1`),
   task: one(`select t.id from proj_tasks t join proj_projects p on p.id=t.project_id where p.name like 'Fictional Heritage Expo%' limit 1`),
   ts: fid(101), tsOther: fid(105), claim: fid(201), claimLeo: fid(206),
+  eve: one(`select id from employees where first_name='Eve' and last_name='Employee' limit 1`), eveDob: one(`select date_of_birth::text from employees where first_name='Eve' and last_name='Employee' limit 1`),
+  longLeaveStart: one(`select start_date::text from leave_requests where id::text like '%d0007601'`), leoLeaveStart: one(`select start_date::text from leave_requests where id::text like '%d0008004'`),
   noboss: fid(7001), eveLeaveStart: one(`select start_date from leave_requests where id::text like '%d0008001'`), longEmp: fid(6001), pola: one(`select id from employees where first_name='Pola' limit 1`),
   run: fid(9301), appraisal: fid(9101), cycle: fid(9001),
   policy: one(`select id from policy_versions where country_code='AE' and policy_type='overtime_rules' and status='active' limit 1`),
@@ -261,8 +263,9 @@ async function runBoundaries(browser) {
     try {
       const resp = await p.goto(`${BASE}${path}`, { waitUntil: "networkidle", timeout: 45000 });
       if (!resp) throw new Error("no response");
+      g.navStatus = resp.status(); g.redirected = !!resp.request().redirectedFrom();
       g.rendered = await p.locator("body").innerText(); const u = new URL(p.url()); g.finalPath = u.pathname; g.finalSearch = u.search.replace(/^\?/, "");
-      g.hasShell = (await p.locator("#main-content").count()) > 0; g.main = g.hasShell ? await p.locator("#main-content").innerText() : g.rendered;
+      g.notice = (await p.locator('[data-testid="birthdays-today"]').count()) ? await p.locator('[data-testid="birthdays-today"]').first().innerText() : ""; g.hasShell = (await p.locator("#main-content").count()) > 0; g.main = g.hasShell ? await p.locator("#main-content").innerText() : g.rendered;
     } catch (e) { g.navError = String(e.message).slice(0, 80); }
     return g;
   };
@@ -272,8 +275,8 @@ async function runBoundaries(browser) {
     const full = { ...spec, user, path }; if (full.see && !full.seeAny) full.seeAny = full.see; if (!full.outcome) full.outcome = full.seeAny || full.seeAll || full.seeRaw ? "allowed" : "denied";
     if (/undefined|null/.test(path)) full.blocked = `the record id this path needs is missing from the local database (${path})`;
     const g = full.blocked ? { fetchError: null, navError: null } : await grab(user, path); const j = judge(g, full);
-    const out = { label, user, path, outcome: full.outcome, status: g.rawStatus, finalPath: g.finalPath, finalSearch: g.finalSearch, result: j.result, fails: j.fails, expected: { seeAny: full.seeAny, seeAll: full.seeAll, denial: full.denial && String(full.denial), absent: full.absent ? "restricted markers (not stored)" : undefined }, main: (g.main ?? "").replace(/\s+/g, " ").slice(0, 160) };
-    bres.push(out); console.log(`${out.result.padEnd(7)} [${user}] ${label}${j.fails.length ? "  <- " + j.fails.join(" | ") : ""}${process.env.DISCOVER ? `\n          main: ${out.main}` : ""}`);
+    const out = { label, user, path, kind: full.observation ? "observation" : "acceptance", outcome: full.outcome, status: g.rawStatus, navStatus: g.navStatus, redirected: g.redirected, finalPath: g.finalPath, finalSearch: g.finalSearch, result: j.result, fails: j.fails, expected: { seeAny: full.seeAny, seeAll: full.seeAll, denial: full.denial && String(full.denial), absent: full.absent ? "restricted markers (not stored)" : undefined }, main: (g.main ?? "").replace(/\s+/g, " ").slice(0, 160) };
+    bres.push(out); console.log(`${out.kind === "observation" ? "OBSERVE" : out.result.padEnd(7)} [${user}] ${label}${j.fails.length ? "  <- " + j.fails.join(" | ") : ""}${process.env.DISCOVER ? `\n          main: ${out.main}` : ""}`);
     return g;
   };
   // -- Inventory cost: seen by the founder with the cost right, absent for the warehouse operator
@@ -292,24 +295,59 @@ async function runBoundaries(browser) {
   await check("Inventory costs absent for the warehouse operator (labels)", "hr1", "/inventory/labels", { ...PAGE("Print labels"), absent: [SENT.invCost] });
   await check("Inventory costs absent for a person who only requests equipment (stock)", "lead", "/inventory/stock", { ...PAGE("Scan a label"), absent: [SENT.invCost] });
   await check("Inventory costs absent for an ordinary employee (my equipment)", "emp", "/inventory/mine", { ...PAGE("Equipment assigned to me"), absent: [SENT.invCost] });
-  // -- Pay
-  await check("Pay shown to an HR Admin (employee detail, compensation)", "hr1", `/employees/${ID.longEmp}?tab=compensation`, { see: SENT.salaryLong, query: { tab: "compensation" } });
-  for (const u of ["emp", "lead", "pol.worker"]) await check(`Pay absent for ${u} (employee detail is not found for them)`, u, `/employees/${ID.longEmp}?tab=compensation`, { ...hidden, absent: [SENT.salaryLong, "Bilingual-Longname"] });
-  // The round-1 check listed the employee NAME next to pay for the system administrator. The documented read-only employee metadata (name, title) is allowed; only pay is forbidden.
-  const PROT = [SENT.salaryLong, "FICT-IBAN-6001", "FICT-PASS-7771", "LONG-GOAL-6001", "LONG-LEAVE-6001", "LONG-APPRAISAL-6001"];
-  // Original failure 2: allowed read-only metadata (name, title) was listed with pay. Separated; positive control on the SAME populated record.
-  await check("Pay and bank shown to an HR Admin on the same record (positive control)", "hr1", `/employees/${ID.longEmp}?tab=compensation`, { seeAll: ["Bilingual-Longname", "FICT-IBAN-6001"], seeAny: SENT.salaryLong });
-  for (const u of ["admin", "sysadmin.unlinked"]) await check(`Protected HR content absent for system administrator ${u} (name/title metadata allowed)`, u, `/employees/${ID.longEmp}?tab=compensation`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: PROT });
-  await check("Protected HR content absent for an unrelated employee (record not found, name absent too)", "emp.unrelated", `/employees/${ID.longEmp}?tab=compensation`, { ...hidden, absent: [...PROT, "Bilingual-Longname"] });
-  // Private contact/birth data: OWNER DECISION 1 (not pass/fail of a rule). Recorded as an observation row, see docs: system administrator is "read-only metadata"; contact/DoB are not listed either way.
-  await check("OBSERVATION (owner decision): contact and date of birth visible to system administrator on Overview", "sysadmin.unlinked", `/employees/${ID.longEmp}`, { outcome: "allowed", seeAll: ["long.private.6001@example.invalid"], observation: true });
-  await check("Pay and bank absent for the line manager of that employee (detail)", "mgr", `/employees/${ID.longEmp}?tab=compensation`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: PROT.filter((m) => !/GOAL|LEAVE|APPRAISAL/.test(m)) });
-  await check("Appraisal text shown to HR on the appraisal page (positive control)", "hr1", "/performance/appraisals/00000000-0000-4000-8000-0000d0007101", { seeRaw: ["LONG-APPRAISAL-6001"] });
-  for (const u of ["sysadmin.unlinked", "admin", "emp.unrelated"]) await check(`Appraisal text absent for ${u}`, u, "/performance/appraisals/00000000-0000-4000-8000-0000d0007101", { outcome: "denied", denial: /couldn.t find that|do not have|not (?:allowed|available)|restricted|could not load/i, absent: ["LONG-APPRAISAL-6001"] });
-  // Managerless employee: unlinked login must not gain manager data (page.tsx manager_id === session.employeeId is null === null). Data is checked; displayed tabs are a separate observation.
-  const NOB = ["NOBOSS-GOAL-7001", "NOBOSS-LEAVE-7001", "NOBOSS-APPRAISAL-7001", "66,666.66", "FICT-IBAN-7001", "FICT-PASS-7001"];
-  for (const tab of ["employment", "leave", "performance", "compensation"]) await check(`Managerless employee: no protected data for the unlinked system administrator (${tab} tab)`, "sysadmin.unlinked", `/employees/${ID.noboss}?tab=${tab}`, { outcome: "allowed", seeAll: ["Noor"], absent: NOB });
-  await check("Managerless employee: HR sees pay, bank and passport (positive control)", "hr1", `/employees/${ID.noboss}?tab=compensation`, { seeAll: ["Noor", "FICT-IBAN-7001"] });
+  // -- Pay, bank, passport, goals, leave on the long-name record, each marker proved on its own authorised surface (positive) and absent elsewhere (negative)
+  const L = `/employees/${ID.longEmp}`;
+  const LEAVE_DATE = ID.longLeaveStart ?? "2027-02-04";
+  const SURF = [["pay", "compensation", { seeAll: ["77,777.77"], seeRaw: ["77777.77"] }, [SENT.salaryLong]], ["bank", "compensation", { seeAll: ["FICT-IBAN-6001"] }, ["FICT-IBAN-6001"]], ["passport", "documents", { seeAll: ["FICT-PASS-7771"] }, ["FICT-PASS-7771"]], ["goal", "performance", { seeAll: ["LONG-GOAL-6001"] }, ["LONG-GOAL-6001"]], ["leave dates", "leave", { seeAll: [LEAVE_DATE] }, [LEAVE_DATE]]];
+  for (const [what, tab, pos, neg] of SURF) await check(`${what} shown to an HR Admin on its own tab (${tab}), formatted and raw where both exist`, "hr1", `${L}?tab=${tab}`, { ...pos, query: { tab } });
+  for (const [what, tab, , neg] of SURF.filter((x) => ["goal", "leave dates"].includes(x[0]))) await check(`${what} shown to the real line manager on ${tab}`, "mgr", `${L}?tab=${tab}`, { seeAll: neg, query: { tab } });
+  for (const u of ["emp", "lead", "pol.worker", "emp.unrelated"]) await check(`Protected content absent for ${u} (record not found for them)`, u, `${L}?tab=compensation`, { ...hidden, absent: [...SURF.flatMap((x) => x[3]), "Bilingual-Longname"] });
+  // Original failure 2 (name conflated with pay): a system administrator may read the documented metadata (name, title) and none of the protected content, on every tab and on the denied-tab fallback.
+  for (const u of ["admin", "sysadmin.unlinked", "ceo"]) for (const [what, tab, , neg] of SURF) if (!(u === "ceo" && what === "leave dates")) await check(`${what} absent for ${u} (tab=${tab}: Overview fallback, name allowed)`, u, `${L}?tab=${tab}`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: neg });
+  for (const [what, tab, , neg] of SURF.filter((x) => ["pay", "bank", "passport"].includes(x[0]))) await check(`${what} absent for the line manager (tab=${tab})`, "mgr", `${L}?tab=${tab}`, { outcome: "allowed", seeAll: ["Bilingual-Longname"], absent: neg });
+  // A CEO of the company is entitled to the Leave tab (canViewEmployeeLeave includes C-level in the company): the leave dates are an authorised positive for them, proved on that tab.
+  await check("leave dates shown to the CEO on the Leave tab (C-level in the company is entitled)", "ceo", `${L}?tab=leave`, { seeAll: SURF.find((x) => x[0] === "leave dates")[3], query: { tab: "leave" } });
+  const APPR = "/performance/appraisals/00000000-0000-4000-8000-0000d0007101";
+  await check("Appraisal text shown to HR on the appraisal page (positive control)", "hr1", APPR, { seeRaw: ["LONG-APPRAISAL-6001"] });
+  // A denial must be the specific not-found / no-access page; a generic "could not load" can never prove a denial.
+  for (const u of ["sysadmin.unlinked", "admin", "emp.unrelated", "ceo"]) await check(`Appraisal text absent for ${u} (specific denial, not a load failure)`, u, APPR, { outcome: "denied", denial: /couldn.t find that|do not have access|not allowed to (?:see|view|open)|restricted to/i, notSays: DENIAL.couldNotLoad, absent: ["LONG-APPRAISAL-6001"] });
+  // -- Private profile fields (personal email, personal phone, full date of birth): the employee and HR Admin within scope ONLY. Each field is proved on its own for each audience.
+  const EVE = ID.eve, EVE_DOB = ID.eveDob;
+  const PRIV = [["personal email", "eve.private.5001@example.invalid"], ["personal phone", "+971 50 000 5001"], ["date of birth (full date)", EVE_DOB], ["birth year", EVE_DOB ? EVE_DOB.slice(0, 4) : null]];
+  const PRIVATE_OK = [["emp", "the employee themself"], ["hr1", "HR Admin in scope"]];
+  const PRIVATE_NO = [["mgr", "the reporting manager"], ["admin", "a linked System Administrator"], ["sysadmin.unlinked", "an unlinked System Administrator"], ["ceo", "the CEO (a title alone)"], ["pol.exec", "a group CEO of another company"]];
+  for (const [what, marker] of PRIV) {
+    for (const [u, who] of PRIVATE_OK) if (what !== "birth year") await check(`Private ${what} shown to ${who}`, u, `/employees/${EVE}`, marker ? { seeAll: [marker], blocked: undefined } : { blocked: "Eve's birth date fixture is missing (run seed/birthdays.sh)" });
+    for (const [u, who] of PRIVATE_NO) await check(`Private ${what} absent for ${who}`, u, `/employees/${EVE}`, marker ? (u === "pol.exec" ? { ...hidden, absent: [marker] } : { outcome: "allowed", seeAll: ["Eve"], absent: [marker] }) : { blocked: "Eve's birth date fixture is missing (run seed/birthdays.sh)" });
+  }
+  for (const u of ["admin", "sysadmin.unlinked", "ceo", "mgr"]) await check(`Private fields absent on the denied-tab fallback for ${u} (tab=compensation falls back to Overview)`, u, `/employees/${EVE}?tab=compensation`, { outcome: "allowed", seeAll: ["Eve"], absent: PRIV.map((x) => x[1]).filter(Boolean) });
+  await check("An unrelated employee cannot open the record at all (no private field, no name)", "emp.unrelated", `/employees/${EVE}`, { ...hidden, absent: PRIV.map((x) => x[1]).filter(Boolean) });
+  // -- Managerless employee: an unlinked login gains no manager tab, no direct tab request works and no manager-only content (null === null is not a match)
+  const NOB = ["NOBOSS-GOAL-7001", "NOBOSS-LEAVE-7001", "NOBOSS-APPRAISAL-7001", "66,666.66", "FICT-IBAN-7001", "FICT-PASS-7001", "noboss.private.7001@example.invalid", "2027-02-04"];
+  await check("Managerless employee: the unlinked System Administrator is offered the Overview tab only", "sysadmin.unlinked", `/employees/${ID.noboss}`, { seeAll: ["Noor"], absent: [/\bEmployment\b[\s\S]{0,60}\bLeave\b/, "Start appraisal", "Record an exceptional overnight extension"] });
+  for (const tab of ["employment", "leave", "attendance", "assets", "performance", "compensation"]) await check(`Managerless employee: direct request for the ${tab} tab by the unlinked System Administrator shows no protected data and no manager action`, "sysadmin.unlinked", `/employees/${ID.noboss}?tab=${tab}`, { outcome: "allowed", seeAll: ["Noor"], absent: [...NOB, "Start appraisal", "Record an exceptional overnight extension", "No goals yet", "No leave requests yet"] });
+  await check("Managerless employee: HR sees pay, bank and the leave tab (positive control)", "hr1", `/employees/${ID.noboss}?tab=compensation`, { seeAll: ["Noor", "FICT-IBAN-7001", "66,666.66"], query: { tab: "compensation" } });
+  await check("A real reporting manager keeps the manager tabs (Eve's manager sees Leave and Performance)", "mgr", `/employees/${EVE}`, { seeAll: ["Leave", "Performance"] });
+  // -- Birthdays today (My Day). Acceptance = what the audience rule AND the viewer's own data access can deliver today; observations = the policy the owner confirmed where delivery is blocked by the open data-layer gap.
+  const DOBS = [EVE_DOB, EVE_DOB ? EVE_DOB.replace(/^\d{4}/, "1985") : null].filter(Boolean);
+  const NOHR = ["People & HR today"];
+  const N = (spec) => ({ scope: "notice", ...spec });
+  await check("My Day: the employee's own birthday greeting appears exactly once and their name is not repeated in a notice", "emp", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1, "Eve Employee": 0 }, absent: [...DOBS, ...NOHR] });
+  await check("OBSERVATION (open gap): an ordinary UAE employee should see UAE colleagues celebrating today (Una Unrelated)", "emp", "/", { seeAll: ["Una Unrelated"], observation: true });
+  await check("My Day notice: HR Admin sees today's local colleagues once each; not the terminated, yesterday's or the Polish ones", "hr1", "/", N({ seeAll: ["Birthdays today", "Una Unrelated", "Leo Lead", "Eve Employee"], count: { "Una Unrelated": 1, "Leo Lead": 1 }, absent: ["Tom Gone", "Max Manager", "Pola Pracownik"] }));
+  await check("My Day: HR Admin's page carries no full birth date or birth year", "hr1", "/", { seeAll: ["Birthdays today"], absent: DOBS });
+  await check("My Day: HR Admin's advance view still shows tomorrow's birthday (Noor Noboss) without repeating today's names", "hr1", "/", { seeAll: ["Upcoming birthdays", "Noor Noboss"], count: { "Noor Noboss": 1 } });
+  await check("My Day notice: a UAE CEO sees the UAE colleagues and not the terminated or yesterday's", "ceo", "/", N({ seeAll: ["Birthdays today", "Una Unrelated", "Leo Lead"], absent: ["Tom Gone", "Max Manager"] }));
+  await check("My Day: a UAE CEO's page carries no full birth date or birth year", "ceo", "/", { seeAll: ["Birthdays today"], absent: DOBS });
+  await check("OBSERVATION (open gap): a UAE-only CEO should also see today's Polish birthday (Pola Pracownik) with a region label", "ceo", "/", N({ seeAll: ["Pola Pracownik"], observation: true }));
+  await check("My Day: a Poland-scoped CEO has their own greeting once and no private value", "pol.exec.nogrant", "/", { seeAll: ["Happy Birthday"], count: { "Happy Birthday": 1 }, absent: DOBS });
+  await check("OBSERVATION (open gap): a Poland-scoped CEO should see today's Polish colleague (Pola Pracownik)", "pol.exec.nogrant", "/", N({ seeAll: ["Pola Pracownik"], observation: true }));
+  await check("OBSERVATION (open gap): a Poland-scoped CEO should also see today's UAE birthdays (Una Unrelated) with a region label", "pol.exec.nogrant", "/", N({ seeAll: ["Una Unrelated"], observation: true }));
+  await check("My Day notice: a linked System Administrator gets the local notice only", "admin", "/", N({ seeAll: ["Birthdays today", "Una Unrelated"], absent: ["Pola Pracownik", "Tom Gone"] }));
+  await check("My Day: a linked System Administrator has no HR widget, advance view or private value", "admin", "/", { seeAll: ["Birthdays today"], absent: [...DOBS, ...NOHR, "Upcoming birthdays"] });
+  await check("My Day: an unlinked System Administrator has no verified membership, so no birthday notice and no HR widget", "sysadmin.unlinked", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: ["Birthdays today", "Una Unrelated", ...DOBS, ...NOHR] });
+  await check("My Day: a reporting manager is shown no future birthday and no private value", "mgr", "/", { outcome: "allowed", seeAny: ["My Day", "Good "], absent: [...DOBS, "Upcoming birthdays", "Noor Noboss", "Tom Gone"] });
+  await check("OBSERVATION (open gap): a UAE manager should see all UAE colleagues celebrating today, not only the people they can already open (Una Unrelated)", "mgr", "/", { seeAll: ["Una Unrelated"], observation: true });
   await check("Payroll run shown to HR / Finance people", "hr1", `/payroll/${ID.run}`, { see: SENT.salaryLong });
   for (const u of ["emp", "mgr", "lead", "pol.worker"]) await check(`Payroll run absent for ${u}`, u, `/payroll/${ID.run}`, { ...hidden, absent: [SENT.salaryLong, SENT.salaryEve] });
   for (const u of ["emp", "mgr", "pol.worker"]) await check(`Payroll list absent for ${u}`, u, "/payroll", { outcome: "denied", denial: /Payroll export is restricted to HR Admin, Finance, CEO, and CTO/i, absent: [SENT.salaryLong, SENT.salaryEve] });
@@ -318,7 +356,8 @@ async function runBoundaries(browser) {
   const EMPONLY = { "/employees": ["safe-empty", /You and the people who report to you/i], "/payroll": ["denied", /Payroll export is restricted/i], "/performance/cycles": ["denied", /Performance cycles are managed by HR Admin/i], "/audit-log": ["denied", /audit log is restricted to HR Admin and System Administrator/i], "/people-access": ["denied", /You cannot manage people or access/i], "/admin/companies": ["denied", /need the System Administrator role/i] };
   for (const [p, [outcome, denial]] of Object.entries(EMPONLY)) await check(`Employee-only login: ${p} is ${outcome === "denied" ? "refused" : "scoped to their own team"}`, "emp", p, { outcome, denial, absent: [SENT.salaryLong, SENT.salaryEve, "Bilingual-Longname", "Fictional shader"] });
   // The leave list shows balances, dates and type (not the free-text reason): the round-1 marker "Fictional family trip" was the wrong thing to expect.
-  await check("Employee-only login sees own leave request (dates and status; reason text is approver-only)", "emp", "/leave", { seeAll: ["Your leave balances and requests", ID.eveLeaveStart ?? "2027-01-05"], absent: [SENT.title.leoLeave, "Fictional family trip"] });
+  await check("Employee-only login sees own leave requests (dates and status)", "emp", "/leave", { seeAll: ["Your leave balances and requests", ID.eveLeaveStart ?? "2027-01-05", "2026-12-06", "2026-11-06"], seeAny: ["Waiting to enter the approval queue", "Submitted", "submitted"] });
+  await check("Employee-only login: another employee's request does not appear in the list (distinct dates, not a reason)", "emp", "/leave", { seeAll: ["Your leave balances and requests"], absent: [ID.leoLeaveStart ?? "2026-12-19"] });
   await check("Approver sees the reason text of the request (positive control)", "mgr", "/approvals", { seeAll: ["Fictional family trip"] });
   await check("Employee-only login: approvals queue holds nobody else's request", "emp", "/approvals", { outcome: "safe-empty", denial: /Nothing waiting on you right now/i, absent: [SENT.title.leoClaim, SENT.title.leoLeave, SENT.title.maxSheet] });
   await check("Manager sees the waiting approvals of the people reporting to them", "mgr", "/approvals", { seeAll: ["Eve", "Leo"] });
@@ -362,6 +401,10 @@ if (MODE === "boundaries" || MODE === "all") await runBoundaries(browser);
 await browser.close();
 const stamp = `${LABEL}-${TREE}`;
 writeFileSync(`${RESULTS}/module-checks-${stamp}.json`, JSON.stringify({ label: LABEL, tree: TREE, viewports: VIEWPORTS, themes: THEMES, ids: ID, screens: results, boundaries: bres }, null, 1));
-const nf = results.filter((r) => r.status === "FAIL").length, nn = results.filter((r) => r.status === "NOT-REACHABLE").length, bf = bres.filter((r) => r.result === "FAIL").length;
-console.log(`\nscreens: ${results.length} captures, ${results.filter((r) => r.status === "PASS").length} pass, ${nf} fail, ${nn} not reachable;  boundaries: ${bres.length} checks, ${bf} fail   (tree ${TREE}; ${RESULTS}/module-checks-${stamp}.json)`);
-process.exit(nf + bf > 0 ? 1 : 0);
+const nf = results.filter((r) => r.status === "FAIL").length, nn = results.filter((r) => r.status === "NOT-REACHABLE").length, bf = bres.filter((r) => r.kind !== "observation" && r.result === "FAIL").length;
+const acc = bres.filter((r) => r.kind !== "observation"), obs = bres.filter((r) => r.kind === "observation");
+const cnt = (arr, v) => arr.filter((r) => r.result === v).length;
+console.log(`\nscreens: ${results.length} captures, ${results.filter((r) => r.status === "PASS").length} pass, ${nf} fail, ${nn} not reachable`);
+console.log(`boundaries (acceptance): ${acc.length} checks = ${cnt(acc, "PASS")} pass, ${cnt(acc, "FAIL")} fail, ${cnt(acc, "BLOCKED")} blocked`);
+console.log(`boundaries (observations, NOT counted above): ${obs.length} = ${cnt(obs, "PASS")} as stated, ${obs.length - cnt(obs, "PASS")} differ (open gaps are listed in docs/enginious-os/modules/birthdays-today.md)   (tree ${TREE}; ${RESULTS}/module-checks-${stamp}.json)`);
+process.exit(nf + cnt(acc, "FAIL") + cnt(acc, "BLOCKED") > 0 ? 1 : 0);

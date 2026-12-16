@@ -23,8 +23,10 @@ function dayLabel(days: number): string {
  * empty-state card — unlike the dedicated Alerts page (which people
  * deliberately visit to check status), this sits on the home dashboard
  * every day, so it should stay out of the way on the common case.
+ * Today's entries already shown by the "Birthdays today" notice (or by the viewer's own greeting) are left out here (`excludeTodayIds`), so nobody is announced twice;
+ * the advance view (tomorrow and the days after) is unchanged.
  */
-export async function BirthdaysSection() {
+export async function BirthdaysSection({ excludeTodayIds = [] }: { excludeTodayIds?: readonly string[] } = {}) {
   const supabase = await createClient();
   const now = new Date();
 
@@ -53,6 +55,7 @@ export async function BirthdaysSection() {
   const upcoming = employees
     .map((e) => ({ ...e, daysUntil: daysUntilNextBirthday(e.date_of_birth!, getBusinessDateString(resolveCountryTimeZone(e.country_code), now)) }))
     .filter((e) => e.daysUntil <= WINDOW_DAYS)
+    .filter((e) => !(e.daysUntil === 0 && excludeTodayIds.includes(e.id)))
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
   if (upcoming.length === 0) return null;

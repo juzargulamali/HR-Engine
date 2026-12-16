@@ -341,4 +341,6 @@ html[data-theme="light"] .os-tk-pill[data-tone="amber"] { color: hsl(30 95% 18%)
 @media (pointer: coarse) {
   .os-signature .os-tab { min-height: 40px; display: inline-flex; align-items: center; }
   .os-signature .os-top-ctl, .os-signature .os-tk-chip { min-height: 40px; }
+  .os-signature .os-nav-link { min-height: 40px; }
+  .os-signature .os-nav-sub { min-height: 40px; display: flex; align-items: center; }
 }

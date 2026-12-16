@@ -1,0 +1,32 @@
+# Birthdays today and private employee fields (S7 round 3)
+
+Status: implemented in the application at the round-3 head (see `06-change-log.md`); **delivery of the full audience is blocked by an open data-layer gap** (section 5). No grant, RLS, schema or migration was changed. Local stack, fictional data. Hosted behaviour: `Unverified`.
+
+## 1. Policy (owner-confirmed; the conservative reading of the instruction is applied)
+| Data | Who may be SENT it |
+|---|---|
+| Personal email, personal phone, full date of birth (and therefore birth year and age) | the employee themself; HR Admin whose grant covers the employee's company **and** country (`canViewPrivateEmployeeFields`, `packages/domain/src/permissions/employees.ts`) |
+| Business contact details | unchanged (not private fields) |
+| "Birthdays today" notice: display name (+ region label for executives) | audience table below; carries no date of birth, year, age, contact or profile link |
+A title alone (System Administrator, line manager, Finance, CEO, CTO) never grants a private field. A separately held HR Admin grant is evaluated in its own company/country scope.
+
+## 2. Audience for the notice (derived from the signed-in viewer only)
+| Viewer | Sees today's notices for |
+|---|---|
+| Ordinary employee, manager, HR Admin, Finance, System Administrator | colleagues of their **own assigned company and country together** |
+| Any active CEO or CTO grant (company-, country-scoped or group; the role, never a job title) | every region (a Poland-only executive sees UAE and Saudi; UAE-only sees Poland and Saudi) |
+| Login with no linked employee (no verified membership) and no executive role | nobody (never falls back to all regions) |
+| Revoked role | not in the session grants, so it counts for nothing |
+Code: `apps/web/src/lib/birthdays/today.ts` (`selectBirthdayNotices`, `isExecutiveViewer`), `load.ts` (one query with the viewer's own database session), `app/(app)/birthdays-today.tsx`, placed in `app/(app)/page.tsx` outside the HR-only section and not tied to `canViewHrAlerts`. The viewer's own birthday is the personal greeting (shown once; excluded from the notice and from the HR advance list). The celebrant's own business-local date is used (`getBusinessDateString(resolveCountryTimeZone(country))`), 29 February clamps to 28 February in non-leap years (`isBirthdayToday`). Missing date of birth, removed, terminated or past-termination people are excluded. Empty = nothing rendered; a failed read omits the notice and nothing else.
+The HR advance view (`birthdays-section.tsx`, HR Admin/CEO/CTO only, three days) is unchanged in scope; it omits today's entries already shown by the notice or the greeting (`excludeTodayIds`).
+
+## 3. What the page sends
+`employees/[id]/page.tsx` no longer selects `personal_email`, `phone` or `date_of_birth` in the main employee query. They are read in a separate query made only when `canSeePrivate` (self, in-scope HR Admin, or the company HR edit right), and only for the Overview, which is also the fallback for a denied tab. `overview-section.tsx` and `edit-employee-form.tsx` receive `privateFields` (null for everybody else) and `showPrivate`; a failed read says "Could not load" and withholds the edit forms that would otherwise submit a blank. The line-manager test is `isDirectManagerOf` (`null === null` is not a match).
+
+## 4. Tested audience table (fixed clock, `apps/web/src/lib/birthdays/today.test.ts`, 13 tests)
+self (excluded) · local coworker · same country other company · same company other country · unrelated · manager / HR Admin / Finance / System Administrator (local only) · Poland-only, UAE-only, country-scoped and group CEO/CTO (all regions, region label) · unlinked System Administrator (nobody) · unlinked CEO (all) · login with no company/country (nobody) · revoked role · several roles · yesterday / today / tomorrow · simultaneous · nobody celebrating · missing date of birth · terminated, removed, past-termination · local midnight (Dubai and Riyadh versus Warsaw) · 29 February in leap and non-leap years · output has only `id`, `name`, `regionLabel`. Rendered and raw-response checks per persona are in `os-shell-checks/module-checks.mjs` (`seed/birthdays.sh`); database-level direct reads are in `packages/rls-tests/test/employee_private_fields_direct_read.rls.test.ts`.
+
+## 5. Open data-layer gaps (**open; nothing below is changed in this brief**)
+1. **Direct reads.** `employees_select` (`20261018000000_cto_role_parity.sql`) returns the whole row to HR Admin, System Administrator, Finance, CEO, CTO and the line manager. The application no longer sends the three fields to them, but a direct API call still can. The rls test asserts today's behaviour as `GAP:` so a later column-level change must update it deliberately.
+2. **Notice delivery.** An ordinary employee can read only their own row (and a manager only reports); a regional CEO/CTO only their company. The "everyone in my company and country" and "all regions" audiences therefore cannot be served from the viewer's own access. Locally the notice shows only what the viewer's policy already lets them read; the rendered checks record the policy-expected names as OBSERVATIONS (not pass).
+**Minimal separate local proposal (not applied; a new migration, not an edit of an applied one):** a `security definer` function `birthdays_today()` (stable, `search_path = public`, execute for `authenticated` only) that derives the viewer from `auth.uid()`, reads their company and country from their own employee row, treats an active `ceo`/`cto` grant (any scope) as the all-regions audience, filters by each celebrant's local date (`now() at time zone` of the country time zone table already used by the app), excludes removed/terminated/past-termination rows, the viewer, and rows without a date of birth, and returns only `(employee_id, display_name, region_code)`. The app would call it in `load.ts` instead of reading `employees`. Tests to add: rls tests per audience above, no date of birth column in the result, no rows for an unlinked non-executive, revoked grant. Impact: one read per My Day load, no table or policy change, no grant widening beyond execute on one function. Rollback: `drop function birthdays_today()`; the app falls back to its own-access read (current behaviour). For gap 1 the separate proposal is a column-level approach (move the three fields to a table readable by self and in-scope HR only, or revoke column select and expose a view); it changes policy and needs the owner's decision.

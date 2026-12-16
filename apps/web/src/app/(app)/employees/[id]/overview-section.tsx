@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { loadProfileSetup, type HrReadClient, type ProfileViewer } from "@/lib/hr/profile-data";
 import { peopleAccessHref } from "@/lib/hr/setup";
 import type { QueueItem } from "@/lib/hr/queue";
-import { EditEmployeeForm } from "./edit-employee-form";
+import { EditEmployeeForm, type PrivateFields } from "./edit-employee-form";
 import { SetupChecklist } from "./setup-checklist";
 import { NextActions } from "./next-actions";
 
@@ -42,6 +42,9 @@ const ACCESS_MODULES = "Sales, Projects, Operations, Inventory, Finance and HR";
  */
 export async function OverviewSection({
   employee,
+  privateFields = null,
+  privateFailed = false,
+  showPrivate = false,
   companyName,
   departmentName,
   canEditCore,
@@ -52,6 +55,10 @@ export async function OverviewSection({
   queueFailed = [],
 }: {
   employee: OverviewEmployee;
+  /** Personal email, personal phone and date of birth: read only for the employee and in-scope HR Admin (page.tsx); null for everybody else, so the values are never in another viewer's payload. */
+  privateFields?: PrivateFields | null;
+  privateFailed?: boolean;
+  showPrivate?: boolean;
   companyName: string;
   /** Null when the employee has none, or the viewer cannot read departments. */
   departmentName: string | null;
@@ -169,9 +176,12 @@ export async function OverviewSection({
       ) : null}
       <EditEmployeeForm
         employee={employee}
+        privateFields={privateFields}
+        privateFailed={privateFailed}
+        showPrivate={showPrivate}
         linkedEmail={linkedProfile?.email ?? null}
         managers={(managers ?? []).filter((m) => m.id !== employee.id)}
-        canEditCore={canEditCore && !profileError && !managersError}
+        canEditCore={canEditCore && !profileError && !managersError && !privateFailed}
         isSelf={isSelf}
         focusAccount={focusStep === "account"}
         focusJob={focusStep === "job"}

@@ -17,15 +17,17 @@ interface EmployeeCore {
   job_title: string | null;
   employment_status: "active" | "on_leave" | "suspended" | "terminated";
   manager_id: string | null;
-  personal_email: string | null;
-  phone: string | null;
-  date_of_birth: string | null;
   recognised_prior_service_years: number | null;
   is_first_ever_employment: boolean | null;
 }
 
+export type PrivateFields = { personal_email: string | null; phone: string | null; date_of_birth: string | null };
+
 export function EditEmployeeForm({
   employee,
+  privateFields = null,
+  privateFailed = false,
+  showPrivate = false,
   linkedEmail,
   managers,
   canEditCore,
@@ -34,6 +36,10 @@ export function EditEmployeeForm({
   focusJob = false,
 }: {
   employee: EmployeeCore;
+  /** Private values, present only when the viewer is the employee or in-scope HR Admin; null otherwise (never sent). */
+  privateFields?: PrivateFields | null;
+  privateFailed?: boolean;
+  showPrivate?: boolean;
   linkedEmail: string | null;
   managers: { id: string; first_name: string; last_name: string }[];
   canEditCore: boolean;
@@ -49,27 +55,29 @@ export function EditEmployeeForm({
 
   return (
     <div className="space-y-6">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-        <dt className="text-muted-foreground">Personal email</dt>
-        <dd>{employee.personal_email ?? "—"}</dd>
-        <dt className="text-muted-foreground">Phone</dt>
-        <dd>{employee.phone ?? "—"}</dd>
-        <dt className="text-muted-foreground">Date of birth</dt>
-        <dd>{employee.date_of_birth ?? "—"}</dd>
-      </dl>
+      {showPrivate ? (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm" data-testid="private-fields">
+          <dt className="text-muted-foreground">Personal email</dt>
+          <dd>{privateFailed ? "Could not load" : privateFields?.personal_email ?? "—"}</dd>
+          <dt className="text-muted-foreground">Phone</dt>
+          <dd>{privateFailed ? "Could not load" : privateFields?.phone ?? "—"}</dd>
+          <dt className="text-muted-foreground">Date of birth</dt>
+          <dd>{privateFailed ? "Could not load" : privateFields?.date_of_birth ?? "—"}</dd>
+        </dl>
+      ) : null}
 
-      {isSelf ? (
+      {isSelf && !privateFailed ? (
         <form action={contactAction} className="space-y-3 border-t border-border pt-4">
           <input type="hidden" name="employeeId" value={employee.id} />
           <p className="text-sm font-medium">Update your contact info</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="personalEmail">Personal email</Label>
-              <Input id="personalEmail" name="personalEmail" type="email" defaultValue={employee.personal_email ?? ""} />
+              <Input id="personalEmail" name="personalEmail" type="email" defaultValue={privateFields?.personal_email ?? ""} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="phone">Phone</Label>
-              <Input id="phone" name="phone" defaultValue={employee.phone ?? ""} />
+              <Input id="phone" name="phone" defaultValue={privateFields?.phone ?? ""} />
             </div>
           </div>
           {contactState.error ? <Alert variant="destructive">{contactState.error}</Alert> : null}
@@ -120,7 +128,7 @@ export function EditEmployeeForm({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="dateOfBirth">Date of birth</Label>
-              <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={employee.date_of_birth ?? ""} />
+              <Input id="dateOfBirth" name="dateOfBirth" type="date" defaultValue={privateFields?.date_of_birth ?? ""} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="recognisedPriorServiceYears">

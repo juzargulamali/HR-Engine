@@ -86,7 +86,7 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         <div className="ml-auto flex items-center gap-1.5">
           {isEmployee ? <ClockChip openSince={clockOpenSince} unknown={clockLoadFailed} serverNowIso={serverNowIso} /> : null}
           {showAlertsLink ? (
-            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 px-0 lg:inline-flex")}>
+            <Link href="/alerts" aria-label="Alerts" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "os-top-ctl hidden h-9 w-9 in-[.os-signature]:pointer-coarse:w-[40px] px-0 lg:inline-flex")}>
               <BellRing className="h-4 w-4" aria-hidden />
             </Link>
           ) : null}

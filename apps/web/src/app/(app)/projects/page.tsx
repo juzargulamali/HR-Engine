@@ -192,7 +192,7 @@ export default async function ProjectsDirectoryPage({ searchParams }: { searchPa
       {!salesOnly && needs.length > 0 ? (
         <section aria-label="Needs you" className="os-card os-warm flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-3 text-sm">
           <span className="font-semibold">Needs you</span>
-          {needs.map((n) => <Link key={n.label} href={n.href} className="font-medium underline underline-offset-2 hover:text-foreground">{n.label}</Link>)}
+          {needs.map((n) => <Link key={n.label} href={n.href} className="inline-flex items-center in-[.os-signature]:pointer-coarse:min-h-[40px] font-medium underline underline-offset-2 hover:text-foreground">{n.label}</Link>)}
         </section>
       ) : null}
 

@@ -199,3 +199,9 @@ node os-shell-checks/project-main-compat-flow.mjs        # compatibility smoke t
 # bash os-shell-checks/seed/populated-modules.sh && node os-shell-checks/module-checks.mjs   # populated Finance/hours/claims/Inventory/HR/Sales records, role and boundary checks (MODE=screens|boundaries|all); reseed afterwards (/tmp/reseed.sh style clean reset)
 # LABEL=before node os-shell-checks/load-compare.mjs  # requests, JS/CSS bytes and load time for My Day, the Tracker and a dense list
 # signature-visual.mjs also checks: the query is kept, the Sales board lanes and cards, the Finance inbox filters, launcher overlap (launcher-overlap.mjs); FAIL_AFTER_SETUP=1 proves fixture cleanup.
+
+# Round 3 (S7): birthdays and boundary evidence
+bash os-shell-checks/seed/birthdays.sh   # local fictional birthdays relative to today (Eve, Una, Leo, Pola, Piotr Prezes-Nogrant today; Noor tomorrow; Max yesterday; a terminated employee today). Run after seed/boundary-fixtures.sh; guarded to the local stack; idempotent
+MODE=boundaries LABEL=r3 TREE=<sha> RESULTS_DIR=<dir> node os-shell-checks/module-checks.mjs   # acceptance and observation totals are reported apart; exits non-zero on a failed or blocked acceptance check
+node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-selftest-live.mjs   # the verdict function and live failure cases (nav status, redirect, load failure)
+
