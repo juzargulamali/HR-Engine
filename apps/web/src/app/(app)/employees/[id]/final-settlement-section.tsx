@@ -73,7 +73,8 @@ export async function FinalSettlementSection({
       // "settled" status (HR deletes a record once it's repaid/netted, per
       // that table's own add/delete-only design), so this is a live figure,
       // not a point-in-time snapshot.
-      supabase.from("employee_loans").select("amount").eq("employee_id", employeeId),
+      // Each record carries its own currency (the loan form accepts any); nothing in the database ties it to the salary currency.
+      supabase.from("employee_loans").select("loan_type, amount, currency").eq("employee_id", employeeId),
       // Recovery Leave never appears here — leaveBalance above is scoped to
       // leave_type_code = 'annual' only, and Recovery Leave has no leave_ledger
       // row at all (it's comp_day_ledger-only), so it was already excluded
@@ -121,7 +122,13 @@ export async function FinalSettlementSection({
   const pendingApprovedReimbursements = claimTotals.get(compensation.currency) ?? 0;
   const otherCurrencyClaims = [...claimTotals].filter(([cur]) => cur !== compensation.currency);
   const claimsInMixedCurrencies = otherCurrencyClaims.length > 0;
-  const outstandingLoans = (loans ?? []).reduce((sum, l) => sum + Number(l.amount), 0);
+  // Same rule for loans and cash advances: only salary-currency records are deducted from the salary-currency figures; each record in another currency is listed as it is (no exchange rate, no netting) and the combined total is withheld.
+  const outstandingLoans = (loans ?? []).filter((l) => l.currency === compensation.currency).reduce((sum, l) => sum + Number(l.amount), 0);
+  const otherCurrencyLoans = (loans ?? []).filter((l) => l.currency !== compensation.currency);
+  const loansInMixedCurrencies = otherCurrencyLoans.length > 0;
+  const loanKind = (t: string) => (t === "cash_advance" ? "Cash advance" : "Loan");
+  const otherCurrencyClaimRecords = (approvedClaims ?? []).filter((c) => c.currency !== compensation.currency);
+  const totalWithheld = claimsInMixedCurrencies || loansInMixedCurrencies;
 
   const result = computeFinalSettlement({
     hireDate,
@@ -183,17 +190,30 @@ export async function FinalSettlementSection({
           <dt className="text-sm text-muted-foreground">Outstanding loans / cash advances</dt>
           <dd className="text-lg font-medium text-destructive">
             −{compensation.currency} {result.loanDeductionsAmount}
+            {otherCurrencyLoans.map((l, i) => (
+              <span key={i} className="block" data-testid="settlement-foreign-loan">
+                −{l.currency} {Number(l.amount)} <span className="text-sm font-normal text-muted-foreground">({loanKind(l.loan_type)})</span>
+              </span>
+            ))}
           </dd>
         </div>
       </dl>
-      {claimsInMixedCurrencies ? (
-        <div className="space-y-2 border-t border-border pt-3">
-          <Alert variant="destructive">A combined total is not available because these claims are in different currencies.</Alert>
+      {totalWithheld ? (
+        <div className="space-y-2 border-t border-border pt-3" data-testid="settlement-total-withheld">
+          {claimsInMixedCurrencies ? <Alert variant="destructive">A combined total is not available because these claims are in different currencies.</Alert> : null}
+          {loansInMixedCurrencies ? <Alert variant="destructive">A combined total is not available because a loan or cash advance is in a currency other than the salary currency ({compensation.currency}).</Alert> : null}
           <span className="text-sm text-muted-foreground">Total not available</span>
           <p className="text-sm text-muted-foreground">
-            Everything except the claims in other currencies comes to {compensation.currency} {result.totalAmount}. This is not the final total: add{" "}
-            {otherCurrencyClaims.map(([cur, total]) => `${cur} ${total}`).join(" + ")} separately.
+            Everything except the items in other currencies comes to {compensation.currency} {result.totalAmount}. This is not the final total. Finance still needs to reconcile these separately, with no exchange rate applied:
           </p>
+          <ul className="list-disc pl-5 text-sm text-muted-foreground">
+            {otherCurrencyClaimRecords.map((c, i) => (
+              <li key={`c${i}`}>Add reimbursement claim {c.currency} {Number(c.total_amount)}</li>
+            ))}
+            {otherCurrencyLoans.map((l, i) => (
+              <li key={`l${i}`}>Deduct {loanKind(l.loan_type).toLowerCase()} {l.currency} {Number(l.amount)}</li>
+            ))}
+          </ul>
         </div>
       ) : (
         <div className="border-t border-border pt-3">

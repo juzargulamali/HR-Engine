@@ -109,3 +109,67 @@ describe("Final settlement: reimbursement claims in different currencies", () =>
     expect(t).toContain(WARN);
   });
 });
+
+describe("Final settlement: loans and cash advances in different currencies", () => {
+  const WARN_LOAN = "A combined total is not available because a loan or cash advance is in a currency other than the salary currency (SAR).";
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  type Loan = { loan_type: string; amount: string; currency: string };
+  const run = async (loans: Loan[] | FakeResult, claims: { total_amount: string; currency: string }[] = []) => {
+    tables = { ...base, reimbursement_claims: rows(claims), employee_loans: Array.isArray(loans) ? rows(loans) : loans };
+    const { FinalSettlementSection } = await import("./final-settlement-section");
+    return text(await rendered(FinalSettlementSection({ ...props, countryCode: "AE" })));
+  };
+
+  it("salary-currency loans only: figures and total are byte-identical to the old computation (all loans summed)", async () => {
+    const { computeFinalSettlement } = await import("@enginious-hr/domain");
+    const old = computeFinalSettlement({ hireDate: props.hireDate, terminationDate: props.terminationDate, dailyRate: 6000 / 30, unusedLeaveDays: 10, pendingApprovedReimbursements: 0, outstandingLoans: 300.25 + 99.75, eosbPolicy: null });
+    const t = await run([{ loan_type: "loan", amount: "300.25", currency: "SAR" }, { loan_type: "cash_advance", amount: "99.75", currency: "SAR" }]);
+    expect(t).toContain(`Outstanding loans / cash advances −SAR ${old.loanDeductionsAmount}`);
+    expect(t).toContain(`Total settlement SAR ${old.totalAmount}`);
+    expect(t).not.toContain("combined total is not available");
+    expect(t).not.toContain("Total not available");
+  });
+
+  it("a loan in another currency alone: shown with its currency and the sign, not deducted, total withheld, reconciliation listed", async () => {
+    const none = await run([]);
+    const t = await run([{ loan_type: "loan", amount: "500", currency: "USD" }]);
+    expect(t).toContain("Outstanding loans / cash advances −SAR 0 −USD 500 (Loan)");
+    expect(t).toContain(WARN_LOAN);
+    expect(t).toContain("Total not available");
+    expect(t).not.toContain("Total settlement");
+    expect(t).toContain("Deduct loan USD 500");
+    const subtotal = /comes to SAR ([\d.]+)\./.exec(t)?.[1];
+    expect(none).toContain(`Total settlement SAR ${subtotal}`); // the salary-currency subtotal equals what the total is with no loans
+  });
+
+  it("a cash advance in another currency next to a salary-currency loan: only the salary-currency one is deducted", async () => {
+    const t = await run([{ loan_type: "loan", amount: "100", currency: "SAR" }, { loan_type: "cash_advance", amount: "40", currency: "USD" }, { loan_type: "cash_advance", amount: "10", currency: "USD" }]);
+    expect(t).toContain("−SAR 100 −USD 40 (Cash advance) −USD 10 (Cash advance)");
+    expect(t).toContain("Deduct cash advance USD 40");
+    expect(t).toContain("Deduct cash advance USD 10");
+    expect(t).not.toContain("Total settlement");
+  });
+
+  it("a foreign claim and a foreign loan together: both listed with their currency, nothing netted, no total", async () => {
+    const t = await run([{ loan_type: "loan", amount: "500", currency: "USD" }], [{ total_amount: "100", currency: "SAR" }, { total_amount: "75", currency: "USD" }]);
+    expect(t).toContain("Pending approved reimbursements SAR 100 + USD 75");
+    expect(t).toContain("−USD 500 (Loan)");
+    expect(t).toContain("Add reimbursement claim USD 75");
+    expect(t).toContain("Deduct loan USD 500");
+    expect(t).toContain("these claims are in different currencies");
+    expect(t).toContain(WARN_LOAN);
+    expect(t).not.toContain("Total settlement");
+  });
+
+  it("failed reads: an unreadable loans list, and an unreadable claims list, say could not load and show no total", async () => {
+    const lo = await run(failing());
+    expect(lo).toContain("Could not load the final settlement inputs");
+    expect(lo).not.toContain("Total settlement");
+    expect(lo).not.toContain("Outstanding loans");
+    tables = { ...base, reimbursement_claims: failing() };
+    const { FinalSettlementSection } = await import("./final-settlement-section");
+    const cl = text(await rendered(FinalSettlementSection({ ...props, countryCode: "AE" })));
+    expect(cl).toContain("Could not load the final settlement inputs");
+    expect(cl).not.toContain("Total settlement");
+  });
+});
