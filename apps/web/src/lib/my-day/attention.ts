@@ -73,7 +73,8 @@ export interface AttentionItem extends AttentionCandidate {
   sources: AttentionSource[];
 }
 
-export type AttentionSourceResult = { source: AttentionSource; status: "ok"; candidates: readonly AttentionCandidate[] } | { source: AttentionSource; status: "error" };
+/** `unavailable`: parts of the source that could not be loaded (a company, say) while the rest did: their candidates are kept and each part is named as an error. */
+export type AttentionSourceResult = { source: AttentionSource; status: "ok"; candidates: readonly AttentionCandidate[]; unavailable?: readonly string[] } | { source: AttentionSource; status: "error" };
 
 export interface AttentionError { source: AttentionSource; label: string }
 
@@ -136,6 +137,10 @@ export function buildAttention(sources: readonly AttentionSourceResult[]): Atten
       if (!errors.some((e) => e.source === s.source)) errors.push({ source: s.source, label: SOURCE_LABEL[s.source] });
       continue;
     }
+    if (s.unavailable && s.unavailable.length > 0) {
+      const label = `${SOURCE_LABEL[s.source]} (${s.unavailable.join(", ")})`;
+      if (!errors.some((e) => e.label === label)) errors.push({ source: s.source, label });
+    }
     for (const c of s.candidates) {
       const have = merged.get(c.key);
       if (!have) { merged.set(c.key, { ...c, at: c.at ?? null, also: [], sources: [c.source] }); continue; }
@@ -158,13 +163,16 @@ const tierOf = (due: string | null | undefined, today: string): AttentionTier =>
 export const ok = (source: AttentionSource, candidates: readonly AttentionCandidate[]): AttentionSourceResult => ({ source, status: "ok", candidates });
 export const failed = (source: AttentionSource): AttentionSourceResult => ({ source, status: "error" });
 
+/** Leave and Recovery Leave requests are rows on the Approvals page with id `request-<entityId>` (approvals/page.tsx); the other types have no row anchor. */
+const approvalHref = (a: Pick<PendingApprovalItem, "entityType" | "entityId">) => (a.entityType === "leave_request" || a.entityType === "recovery_credit" ? `/approvals#request-${a.entityId}` : "/approvals");
+
 /** Approval steps waiting on the person. A leave request that starts today or has started is due now: it ranks as due or overdue, whatever its age. */
 export function approvalCandidates(items: readonly PendingApprovalItem[], today: string, now: Date, formatDate: (d: string) => string): AttentionCandidate[] {
   return items.map((a) => {
     const tier = tierOf(a.dueDate, today);
     const starts = a.dueDate ? (a.dueDate === today ? "starts today" : `${a.dueDate < today ? "started" : "starts"} ${formatDate(a.dueDate)}`) : null;
     const when = [waitingAgeText(a.createdAt, now), starts].filter(Boolean).join(" · ");
-    return { key: `approval:${a.entityType}:${a.entityId}`, source: "approvals", icon: ClipboardCheck, title: a.title, what: "Waiting for your decision", ...(when ? { when } : {}), tier, at: a.dueDate && tier < 2 ? a.dueDate : a.createdAt, href: "/approvals" };
+    return { key: `approval:${a.entityType}:${a.entityId}`, source: "approvals", icon: ClipboardCheck, title: a.title, what: "Waiting for your decision", ...(when ? { when } : {}), tier, at: a.dueDate && tier < 2 ? a.dueDate : a.createdAt, href: approvalHref(a) };
   });
 }
 
