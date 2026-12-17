@@ -1,4 +1,4 @@
-import { addDays } from "@enginious-hr/domain";
+import { addDays, isOpenTask } from "@enginious-hr/domain";
 
 /** Pure helpers for My Work and the Projects overview. Dates are plain YYYY-MM-DD strings, compared as strings, never through a time zone. */
 export interface DatedTask {
@@ -125,4 +125,32 @@ export function selectMyWorkRows<T extends { id: string; dueDate: string | null;
 export function narrowMyWork<T extends { title: string; projectName: string; projectReference: string; projectId: string }>(rows: readonly T[], q: string, projectId: string): T[] {
   const needle = q.trim().toLowerCase();
   return rows.filter((r) => (!projectId || r.projectId === projectId) && (!needle || `${r.title} ${r.projectName} ${r.projectReference}`.toLowerCase().includes(needle)));
+}
+
+/** One row of proj_task_dependencies with the prerequisite read through the caller's own RLS (null = the prerequisite row was not readable). */
+export interface DependencyEdge {
+  task_id: string;
+  depends_on_task_id: string;
+  prereq: { title: string; status: string } | null;
+}
+
+/**
+ * Titles of the UNFINISHED prerequisites of each task. A prerequisite counts only when its row was readable AND its status is still open (done and cancelled clear it);
+ * an unreadable prerequisite is never guessed at and never named, so no title can leak. Information only: nothing here blocks a task.
+ */
+export function waitingOnByTask(edges: readonly DependencyEdge[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!e.prereq || !isOpenTask(e.prereq.status)) continue;
+    const list = out.get(e.task_id) ?? [];
+    if (!list.includes(e.prereq.title)) list.push(e.prereq.title);
+    out.set(e.task_id, list);
+  }
+  return out;
+}
+
+/** The chip text: "Waiting on <title>", with "+N" when several prerequisites are unfinished. */
+export function waitingOnText(titles: readonly string[]): string | null {
+  if (titles.length === 0) return null;
+  return titles.length === 1 ? `Waiting on ${titles[0]}` : `Waiting on ${titles[0]} +${titles.length - 1}`;
 }

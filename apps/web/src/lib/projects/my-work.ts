@@ -1,11 +1,11 @@
 import "server-only";
 import { cache } from "react";
 import { loadProjectUnread } from "@/lib/chat/data";
-import { canDecideScope, hasProjCapability, isProjFounder } from "@enginious-hr/domain";
+import { canDecideScope, hasProjCapability, isOpenTask, isProjFounder } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
 import type { ProjectsContext } from "./context";
 import { dateText, todayIso } from "./format";
-import { groupTasksByDue, handoverWaitsOnMe, isWaitingOnMyReview, type ReviewContext } from "./work-logic";
+import { groupTasksByDue, handoverWaitsOnMe, isWaitingOnMyReview, waitingOnByTask, type DependencyEdge, type ReviewContext } from "./work-logic";
 import type { ProjHandoverRow, ProjProjectPersonRow, ProjScopeDecisionWaitingRow, ProjTaskRow } from "@/types/projects";
 import type { ProjectStanding } from "@enginious-hr/domain";
 import { buildTaskRow, type ProjectLookup, type TaskRowData } from "@/components/projects/tasks/task-logic";
@@ -164,9 +164,20 @@ export interface WorkRows {
   outputs: Record<string, OutputRef>;
   /** True when the version lookup failed: the lists still work, but "Changes requested" and the version links are then not known (the page says so instead of showing none). */
   outputsFailed: boolean;
+  /** True when the one dependency read failed: the lists still work, but "Waiting on ..." is then not known (the page says so instead of showing none). */
+  dependenciesFailed: boolean;
+  /** True when there were more tasks than the one dependency read covers: rows beyond the limit show no "Waiting on" (the page says so). */
+  dependenciesPartial: boolean;
+}
+
+/** The language table is not in the generated client types: a minimal shape for the one read. */
+interface UntypedClient {
+  from(table: string): { select(cols: string): { in(col: string, values: string[]): PromiseLike<{ data: { line_id: string; language: string | null }[] | null; error: { message: string } | null }> } };
 }
 
 export interface OutputRef { versionId: string; versionNo: number; status: "awaiting" | "changes_requested" }
+/** At most this many task ids go into the one dependency read (and the language lookup), so the request stays small. */
+export const DEPENDENCY_LOOKUP_LIMIT = 300;
 /** At most this many task ids go into the one version lookup, so the request stays small however many tasks a person has. */
 export const OUTPUT_LOOKUP_LIMIT = 300;
 
@@ -179,7 +190,7 @@ const FINISHED = "(completed,archived)";
  */
 export const loadWorkRows = cache(async (ctx: ProjectsContext): Promise<WorkRows> => {
   const today = todayIso();
-  const none: WorkRows = { today, mine: [], reviews: [], team: [], canSeeTeam: false, blockers: [], waiting: [], changes: [], outputs: {}, outputsFailed: false };
+  const none: WorkRows = { today, mine: [], reviews: [], team: [], canSeeTeam: false, blockers: [], waiting: [], changes: [], outputs: {}, outputsFailed: false, dependenciesFailed: false, dependenciesPartial: false };
   if (ctx.grants.length === 0) return none;
   const supabase = await createClient();
   const founderCompanies = ctx.grants.map((g) => g.companyId).filter((c) => isProjFounder(ctx.grants, c));
@@ -268,7 +279,7 @@ export const loadWorkRows = cache(async (ctx: ProjectsContext): Promise<WorkRows
   const toRows = (tasks: readonly ProjTaskRow[]): TaskRowData[] =>
     tasks.flatMap((t) => {
       const look = lookups.get(t.project_id);
-      return look ? [buildTaskRow(t, look, rc)] : [];
+      return look ? [{ ...buildTaskRow(t, look, rc), waitingOn: waitingBy.get(t.id) ?? [], language: languageBy.get(t.id) ?? null }] : [];
     });
 
   // A task waits on my review when it is ready, is not mine, and I lead the project or the task's team (the same rule as the review queue).
@@ -294,9 +305,40 @@ export const loadWorkRows = cache(async (ctx: ProjectsContext): Promise<WorkRows
     // Ordered by version number, so the newest open version of a task is the one kept.
     else for (const v of versionRes.data ?? []) outputs[v.task_id] = { versionId: v.id, versionNo: v.version_no, status: v.status as OutputRef["status"] };
   }
+  // Unfinished prerequisites and the requirement language, for the rows below. Information only: no row is added, removed or blocked because of them.
+  const allTasks = [...new Map([...mineById.values(), ...reviews, ...blockerById.values(), ...teamTasks].map((t) => [t.id, t] as const)).values()].filter((t) => isOpenTask(t.status));
+  const extraIds = allTasks.map((t) => t.id);
+  const extraLookup = extraIds.slice(0, DEPENDENCY_LOOKUP_LIMIT);
+  const dependenciesPartial = extraIds.length > extraLookup.length;
+  let dependenciesFailed = false;
+  const waitingBy = new Map<string, string[]>();
+  const languageBy = new Map<string, "en" | "ar">();
+  if (extraLookup.length > 0) {
+    // ONE batched read for every loaded task. The prerequisite is embedded and read under the same row-level security, so one that this person cannot read comes back null and is never named.
+    const depRes = await supabase.from("proj_task_dependencies").select("task_id, depends_on_task_id, prereq:proj_tasks!depends_on_task_id(title, status)").in("task_id", extraLookup);
+    if (depRes.error) dependenciesFailed = true;
+    else for (const [id, titles] of waitingOnByTask((depRes.data ?? []) as unknown as DependencyEdge[])) waitingBy.set(id, titles);
+    // Language tag of the released requirement (proj_dp_lines.task_id -> proj_trk_line_ext.language), under the caller's own RLS. Fails closed: any error or unreadable row = no badge.
+    try {
+      const lineRes = await supabase.from("proj_dp_lines").select("id, task_id").in("task_id", extraLookup).is("removed_at", null);
+      const lines = lineRes.error ? [] : (lineRes.data ?? []).filter((l): l is typeof l & { task_id: string } => !!l.task_id);
+      if (lines.length > 0) {
+        const ext = await (supabase as unknown as UntypedClient).from("proj_trk_line_ext").select("line_id, language").in("line_id", lines.map((l) => l.id));
+        if (!ext.error) {
+          const langOf = new Map((ext.data ?? []).map((x) => [x.line_id, x.language] as const));
+          for (const l of lines) {
+            const lang = langOf.get(l.id);
+            if ((lang === "en" || lang === "ar") && !languageBy.has(l.task_id)) languageBy.set(l.task_id, lang);
+          }
+        }
+      }
+    } catch {
+      languageBy.clear();
+    }
+  }
   const changesTasks = own.filter((t) => t.assignee_id === ctx.userId && outputs[t.id]?.status === "changes_requested");
   return {
     today, mine: toRows(own.filter((t) => !sent(t))), reviews: toRows(reviews), team: toRows(teamTasks), canSeeTeam: leadIds.length > 0,
-    blockers: toRows([...blockerById.values()]), waiting: toRows(own.filter(sent)), changes: toRows(changesTasks), outputs, outputsFailed,
+    blockers: toRows([...blockerById.values()]), waiting: toRows(own.filter(sent)), changes: toRows(changesTasks), outputs, outputsFailed, dependenciesFailed, dependenciesPartial,
   };
 });
