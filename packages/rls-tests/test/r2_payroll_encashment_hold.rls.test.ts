@@ -101,11 +101,13 @@ function suite(patched: boolean) {
       const r = await newRun("draft", true);
       await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r}')`);
       expect(await encLines(r)).toHaveLength(1);
-      await attempt(U.fin, `update payroll_export_lines set amount = 250, is_manual = true where run_id = '${r}' and component_code = 'leave_encashment'`);
+      const edit = await attempt(U.fin, `update payroll_export_lines set amount = 250, is_manual = true where run_id = '${r}' and component_code = 'leave_encashment'`);
+      // BEFORE: the legacy edit persists (250, manual) with the marker; AFTER: the edit is refused and the stored 3 days stay
+      if (patched) expect(edit).toMatchObject({ ok: false, code: "23514" }); else expect(edit).toMatchObject({ ok: true, rowCount: 1 });
       await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r}')`);
       const after = await encLines(r);
       expect(after).toHaveLength(1);
-      expect(after[0]).toMatchObject({ source_reference_type: "leave_ledger" });   // an edited amount does not clear the marker
+      expect(after[0]).toMatchObject({ source_reference_type: "leave_ledger", a: patched ? 3 : 250, is_manual: !patched ? true : false });   // an edit never clears the marker
       if (patched) {
         expect((await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`))).toMatchObject({ ok: false, code: "23514" });
         expect((await stored(r)).status).toBe("draft");

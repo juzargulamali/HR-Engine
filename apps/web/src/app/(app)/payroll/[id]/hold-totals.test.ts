@@ -44,3 +44,11 @@ describe("sent history wording", () => {
     expect(runTotalText(L)).toContain("partial, leave encashment pending");
   });
 });
+
+describe("edited quantity", () => {
+  it("an edited automatic line shows no number, no currency", () => {
+    expect(encashmentLineText("250", false, true)).toBe("quantity unverified (edited after generation) - amount pending");
+    expect(encashmentLineText("250", true, true)).toContain("not shown as days or money");
+    expect(encashmentLineText("3", false, false)).toBe("3 days - amount pending");
+  });
+});

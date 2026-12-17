@@ -91,4 +91,24 @@ describe("payroll run page", () => {
     expect(html).toContain("could not");
     expect(html).not.toContain("Sent on ");
   });
+  const edited = { ...days, id: "l4", amount: "250", is_manual: true };
+  it("legacy EDITED encashment amount (unsent): never shown as days or money; hold stays; excluded from totals", async () => {
+    setup(run("draft", null), [salary, edited]);
+    const html = await page();
+    expect(html).toContain("On hold.");
+    expect(html).toContain("quantity unverified (edited after generation) - amount pending");
+    expect(html).not.toContain("250 days");
+    expect(html).not.toContain("AED 250");
+    expect(html).toContain("partial, leave encashment pending");
+  });
+  it("legacy EDITED encashment amount (sent history): original sent date kept, quantity unverified, not days, not money, excluded from totals", async () => {
+    setup(run("approved", "2041-06-02T09:00:00Z"), [salary, edited]);
+    const html = await page();
+    expect(html).toContain("Sent on ");
+    expect(html).not.toContain("On hold.");
+    expect(html).toContain("quantity unverified (edited after generation) - not shown as days or money");
+    expect(html).not.toContain("250 days");
+    expect(html).not.toContain("AED 250");
+    expect(html).toContain("excludes leave encashment days recorded in this run");
+  });
 });

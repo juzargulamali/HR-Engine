@@ -23,8 +23,8 @@ function builder(table: string) {
 const rpc = vi.fn(async () => ({ error: null }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: builder, rpc, auth: { getUser: async () => ({ data: { user: { id: "fin" } } }) } }) }));
 
-import { deletePayrollLine, markPayrollSent, submitPayrollRun } from "./payroll";
-import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAffectedRun } from "./payroll-encashment-hold";
+import { deletePayrollLine, markPayrollSent, submitPayrollRun, updatePayrollLineAmount } from "./payroll";
+import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, ENCASHMENT_QUANTITY_FIXED, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAffectedRun } from "./payroll-encashment-hold";
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const writes = () => log.filter((c) => /\.(update|insert|delete)\(/.test(c));
@@ -97,5 +97,19 @@ describe("deleting a payroll line", () => {
     log.length = 0;
     script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "bonus", source_reference_type: null }, error: null } : { data: null, error: { message: "This automatic leave-encashment line cannot be removed" } };
     expect(await deletePayrollLine(LINE, RUN)).toEqual({ error: expect.stringContaining("cannot be removed") });
+  });
+});
+
+describe("editing a payroll line amount", () => {
+  const LINE = "22222222-2222-4222-8222-222222222222";
+  it("a stale edit of an automatic encashment line is refused in words; nothing is written", async () => {
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "leave_encashment", source_reference_type: "leave_ledger" }, error: null } : { data: null, error: null };
+    expect(await updatePayrollLineAmount(LINE, RUN, 250)).toEqual({ error: ENCASHMENT_QUANTITY_FIXED });
+    expect(writes()).toEqual([]);
+  });
+  it("an ordinary manual line is edited as before", async () => {
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "bonus", source_reference_type: null }, error: null } : { data: null, error: null };
+    expect(await updatePayrollLineAmount(LINE, RUN, 4)).toEqual({ error: null });
+    expect(writes()).toHaveLength(1);
   });
 });

@@ -143,7 +143,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                       <div className="flex items-center gap-3">
                         {isAutoEncashmentLine(l) ? (
                           <>
-                            <span>{encashmentLineText(l.amount, historical)}</span>
+                            <span>{encashmentLineText(l.amount, historical, l.is_manual)}</span>
                             {isDraft && canManage ? <span className="text-sm text-muted-foreground">Kept while on hold</span> : null}
                           </>
                         ) : isDraft && canManage ? (

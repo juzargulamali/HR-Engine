@@ -22,6 +22,29 @@ as $$
 $$;
 revoke all on function public.payroll_run_has_auto_encashment(uuid) from public, anon, authenticated;
 
+-- A leave encashment can be recorded AFTER a draft was generated, so the run has no line for it yet. "Missing" = an entry the generator itself would add to THIS run: same company (employee's company),
+-- entry_type 'encashment', txn_date inside the run's month, the employee has a current compensation row, and no payroll line (in any run) already points at it. Returns only true/false.
+create or replace function public.payroll_run_has_missing_encashment(p_run_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.payroll_export_runs r
+    join public.employees e on e.company_id = r.company_id
+    join public.leave_ledger l on l.employee_id = e.id
+    join public.compensation_details comp on comp.employee_id = e.id and comp.is_current = true
+    where r.id = p_run_id
+      and l.entry_type = 'encashment'
+      and l.txn_date between make_date(r.period_year, r.period_month, 1) and (make_date(r.period_year, r.period_month, 1) + interval '1 month - 1 day')::date
+      and not exists (select 1 from public.payroll_export_lines pl where pl.source_reference_type = 'leave_ledger' and pl.source_reference_id = l.id)
+  );
+$$;
+revoke all on function public.payroll_run_has_missing_encashment(uuid) from public, anon, authenticated;
+
 create or replace function public.payroll_encashment_hold_run_guard()
 returns trigger
 language plpgsql
@@ -39,6 +62,9 @@ begin
   then
     if tg_op = 'UPDATE' and public.payroll_run_has_auto_encashment(new.id) then
       raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, and an approved monetary basis for leave encashment is pending. It cannot be submitted, approved or marked sent yet.' using errcode = '23514';
+    end if;
+    if tg_op = 'UPDATE' and public.payroll_run_has_missing_encashment(new.id) then
+      raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. Re-check for new lines first; it will be added in days and the run stays on hold.' using errcode = '23514';
     end if;
   end if;
   return new;
@@ -63,6 +89,9 @@ begin
   if new.decision = 'approved' and old.decision is distinct from 'approved' and public.payroll_run_has_auto_encashment(new.entity_id) then
     raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, and an approved monetary basis for leave encashment is pending. It cannot be approved yet; it can still be rejected.' using errcode = '23514';
   end if;
+  if new.decision = 'approved' and old.decision is distinct from 'approved' and public.payroll_run_has_missing_encashment(new.entity_id) then
+    raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. It cannot be approved yet; it can still be rejected.' using errcode = '23514';
+  end if;
   return new;
 end;
 $$;
@@ -72,7 +101,7 @@ drop trigger if exists approvals_payroll_encashment_hold on public.approvals;
 create trigger approvals_payroll_encashment_hold before update on public.approvals
   for each row execute function public.payroll_encashment_hold_approval_guard();
 
--- The marker cannot be edited away by a signed-in session (no retagging an automatic line to dodge the hold), and the line cannot be moved to another run.
+-- The marker cannot be edited away by a signed-in session (no retagging an automatic line to dodge the hold), cannot be moved to another run, and its stored quantity (days) cannot be edited.
 create or replace function public.payroll_encashment_marker_immutable()
 returns trigger
 language plpgsql
@@ -85,8 +114,10 @@ begin
      and (new.component_code is distinct from old.component_code
           or new.source_reference_type is distinct from old.source_reference_type
           or new.source_reference_id is distinct from old.source_reference_id
-          or new.run_id is distinct from old.run_id) then
-    raise exception 'An automatic leave-encashment line cannot be re-labelled or moved to another run while its leave entry is unresolved.' using errcode = '23514';
+          or new.run_id is distinct from old.run_id
+          or new.amount is distinct from old.amount
+          or new.is_manual is distinct from old.is_manual) then
+    raise exception 'An automatic leave-encashment line cannot be re-labelled, moved or have its quantity edited while its leave entry is unresolved.' using errcode = '23514';
   end if;
   return new;
 end;

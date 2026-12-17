@@ -6,6 +6,7 @@
 export const ENCASHMENT_PENDING_NOTE = "An approved monetary basis for leave encashment is pending.";
 export const HOLD_ERROR = `This payroll run is on hold: it contains leave encashment recorded in days. ${ENCASHMENT_PENDING_NOTE} It cannot be submitted, approved or marked as sent yet.`;
 export const ENCASHMENT_LINE_KEPT = "This leave encashment line cannot be removed while its leave entry is unresolved. The run stays on hold; reject the run or delete the whole draft to start again.";
+export const ENCASHMENT_QUANTITY_FIXED = "The days on an automatic leave encashment line come from the leave entry and cannot be edited here.";
 export const HOLD_COULD_NOT_CHECK = "Could not check whether this payroll run contains leave encashment, so nothing was changed. Reload and try again.";
 
 type Marked = { component_code: string; source_reference_type?: string | null };

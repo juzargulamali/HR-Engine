@@ -8,6 +8,7 @@ drop function if exists public.payroll_encashment_line_protect();
 drop function if exists public.payroll_encashment_marker_immutable();
 drop function if exists public.payroll_encashment_hold_approval_guard();
 drop function if exists public.payroll_encashment_hold_run_guard();
+drop function if exists public.payroll_run_has_missing_encashment(uuid);
 drop function if exists public.payroll_run_has_auto_encashment(uuid);
 -- restore the generator to its installed definition (20261022000000), verbatim
 create or replace function generate_payroll_export_lines(p_run_id uuid)

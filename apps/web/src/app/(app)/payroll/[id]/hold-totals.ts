@@ -29,8 +29,9 @@ export function runTotalText(lines: readonly L[], historical = false): string {
   return money.length === 0 ? "not available (leave encashment pending)" : `${formatGrandTotal(money)} (${PARTIAL})`;
 }
 
-/** The stored day quantity for an automatic encashment line, never with a currency. */
-export function encashmentLineText(amount: string | number, historical = false): string {
+/** The stored day quantity for an automatic encashment line, never with a currency. An EDITED line (is_manual: a legacy edit of the amount) is not known to be a day count, so no number is shown or inferred. */
+export function encashmentLineText(amount: string | number, historical = false, edited = false): string {
+  if (edited) return historical ? "quantity unverified (edited after generation) - not shown as days or money" : "quantity unverified (edited after generation) - amount pending";
   const n = Number(amount);
   if (historical) return `${n} ${n === 1 ? "day" : "days"} - historical quantity, not an amount`;
   return `${n} ${n === 1 ? "day" : "days"} - amount pending`;

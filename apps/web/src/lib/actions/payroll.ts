@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
-import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
+import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, ENCASHMENT_QUANTITY_FIXED, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
 
 const createRunSchema = z.object({
   companyId: z.string().uuid(),
@@ -191,10 +191,12 @@ export async function updatePayrollLineAmount(lineId: string, runId: string, new
   const supabase = await createClient();
   const { data: line, error: fetchError } = await supabase
     .from("payroll_export_lines")
-    .select("component_code")
+    .select("component_code, source_reference_type")
     .eq("id", lineId)
     .single();
   if (fetchError || !line) return { error: fetchError?.message ?? "Line not found." };
+  // The stored quantity of an automatic leave-encashment line is days from the leave entry; it is not edited here (the database refuses it too).
+  if (isAutoEncashmentLine(line)) return { error: ENCASHMENT_QUANTITY_FIXED };
 
   const { error } = await supabase
     .from("payroll_export_lines")
