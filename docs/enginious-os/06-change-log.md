@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-17 | draft PR 125 Preview findings | not merged
+* Summary: **Untagged content tasks now show their real Submitted / Approved status** (the Tracker reads the existing permission-scoped register whenever the tracks are drawn, once, not only for tagged work) and **the working Tracker stays visible on handover projects** (the Accepted handover block is one compact keyboard disclosure once the plan has activations; counts and an unmatched flag stay visible; first-time setup unchanged). Web and tests only; no SQL, policy or data change.
+* Files: `app/(app)/projects/[id]/delivery/page.tsx` (+ `page.test.tsx`), `lib/projects/delivery-plan/register-need.ts`, `handover/handover-links.tsx` (+ test), staff guidance `projects` (one step), module reference section 3 item 12. Hosted: nothing run; Production not verified.
+
 ### 2026-12-17 | draft PR 125 mixed Sheet save | not merged
 * Summary: **A Sheet save that renames a row and adds rows now judges the additions against the post-edit plan** (reproduced locally: lost Arabic row, untagged "End card", re-added old name not inserted, all reported as success). One fresh read for a mixed save; conflicts stay staged; a mixed existing/new batch result is `partial` with a visible notice.
 * Files: `lib/actions/projectsSheet.ts`, `projectsSheet.test.ts`, module reference section 3 item 11. No migration, no schema change. Hosted: nothing run; Production not verified.

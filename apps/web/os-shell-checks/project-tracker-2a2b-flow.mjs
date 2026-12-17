@@ -29,6 +29,8 @@ const counts = () => ({
   files: n(`select count(*) from proj_files where project_id='${P}'`), links: n(`select count(*) from proj_trk_scope_links where project_id='${P}'`), holds: n(`select count(*) from inv_requests where project_id='${P}'`),
 });
 const group = async (techs, title) => {
+  // Once the plan has activations the accepted handover is one compact line: open it with its disclosure button first (as a person does).
+  const tg = page.getByTestId("handover-links-toggle"); if ((await tg.count()) > 0 && (await tg.getAttribute("aria-expanded")) === "false") await tg.click();
   for (const t of techs) await page.getByLabel(`Select ${t} to group`).check();
   await page.getByLabel(/New activation/).check(); await page.locator("#hl-title").fill(title);
   await page.getByTestId("handover-links-review").click(); await page.getByRole("button", { name: "Confirm grouping" }).click();
@@ -51,7 +53,7 @@ await step("paste: preview then confirm eight requirements, a second paste adds 
   const text = "Requirement\tQuantity\tSection\tLanguage\nLaunch video (English)\t1\tContent\tEnglish\nLaunch video (Arabic)\t1\tContent\tArabic\nPromo video (English)\t1\tContent\tEnglish\nPromo video (Arabic)\t1\tContent\tArabic\nIntro video (English)\t1\tContent\tEnglish\nIntro video (Arabic)\t1\tContent\tArabic\nAgency logo pack\t1\tContent\t\nFabrication photo\t1\tSite work\t";
   const paste = async () => {
     await page.getByRole("button", { name: "Quick add" }).first().click();
-    await dlg().getByRole("button", { name: "Paste from a spreadsheet" }).click();
+    await dlg().getByRole("button", { name: "Paste from a spreadsheet" }).dispatchEvent("click");   // the dialog opens with focus on its info icon, whose tooltip can sit over the tabs
     await dlg().locator("#qp-text").fill(text); await dlg().getByRole("button", { name: "Preview" }).click();
     await dlg().getByTestId("qp-preview").waitFor();
   };

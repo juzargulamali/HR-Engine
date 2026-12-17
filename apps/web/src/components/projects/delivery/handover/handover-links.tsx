@@ -32,7 +32,11 @@ export function HandoverLinks({ projectId, plan, extras, canManage, readOnly }: 
   const [title, setTitle] = useState("");
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const can = canManage && !readOnly;
+  // A plan that already has activations is not first-time setup: the accepted handover is one compact, collapsed line (counts always visible) so the worklist stays in view.
+  // The details (list, grouping form, selection) stay mounted, only hidden, so a half-made selection survives collapsing.
+  const compact = plan.items.length > 0;
   const counts = { confirmed: scope.filter((s) => s.state === "confirmed").length, matched: scope.filter((s) => s.state === "matched").length, unmatched: scope.filter((s) => s.state === "unmatched").length };
   const selected = useMemo(() => scope.filter((s) => picked.includes(s.key)), [scope, picked]);
   const target = plan.items.find((i) => i.id === itemId);
@@ -69,15 +73,24 @@ export function HandoverLinks({ projectId, plan, extras, canManage, readOnly }: 
   };
 
   return (
-    <section aria-label="Accepted handover links" className="space-y-3" data-testid="handover-links">
-      <h3 className="font-semibold">Accepted handover</h3>
-      <p role="status" className="text-sm text-muted-foreground" data-testid="handover-links-summary">
-        {plural(scope.length, "technology", "technologies")} accepted: {counts.confirmed} confirmed, {counts.matched} matched by name, {counts.unmatched} not linked yet.
-      </p>
+    <section aria-label="Accepted handover links" className={compact ? "space-y-2 pt-2" : "space-y-3"} data-testid="handover-links" data-compact={compact ? "true" : undefined}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="font-semibold">Accepted handover</h3>
+        <p role="status" className="text-sm text-muted-foreground" data-testid="handover-links-summary">
+          {plural(scope.length, "technology", "technologies")} accepted: {counts.confirmed} confirmed, {counts.matched} matched by name, {counts.unmatched} not linked yet.
+        </p>
+        {compact && counts.unmatched > 0 ? <OsBadge tone="amber">{plural(counts.unmatched, "technology needs", "technologies need")} grouping</OsBadge> : null}
+        {compact ? (
+          <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8 sm:ml-auto" aria-expanded={expanded} aria-controls="hl-details" onClick={() => setExpanded((v) => !v)} data-testid="handover-links-toggle">
+            {expanded ? "Hide handover details" : can ? "Review or group technologies" : "Show handover details"}
+          </Button>
+        ) : null}
+      </div>
+      {notice ? <Alert role="status" variant="success" data-testid="handover-links-notice">{notice}</Alert> : null}
+      <div id="hl-details" hidden={compact && !expanded} className="space-y-3">
       {counts.unmatched > 0 ? <p className="text-sm">{plural(counts.unmatched, "technology is", "technologies are")} not linked to any activation yet.{can ? " Select them below to group them." : canManage ? "" : " The Project Manager confirms how they are grouped."}</p> : null}
       {readOnly ? <p className="text-sm text-muted-foreground">This project is finished, so the grouping can no longer change.</p> : null}
       <ul className="space-y-2" aria-label="Accepted technologies">{scope.map(row)}</ul>
-      {notice ? <Alert role="status" variant="success" data-testid="handover-links-notice">{notice}</Alert> : null}
       {can ? (
         <div className="space-y-3 rounded-md border border-border p-3">
           <fieldset className="space-y-2">
@@ -105,6 +118,7 @@ export function HandoverLinks({ projectId, plan, extras, canManage, readOnly }: 
           {!ready ? <p className="text-os-fine text-muted-foreground">Select at least one technology and choose or name the activation.</p> : null}
         </div>
       ) : null}
+      </div>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Confirm how these are grouped" description="Nothing is linked until you press Confirm grouping. Confirming again changes nothing.">
         <ActionForm action={confirmScopeLinks} submitLabel="Confirm grouping" pendingLabel="Grouping…" onDone={(s) => { setOpen(false); setPicked([]); setTitle(""); setNotice((s as { notice?: string | null }).notice ?? "Grouped."); }}>

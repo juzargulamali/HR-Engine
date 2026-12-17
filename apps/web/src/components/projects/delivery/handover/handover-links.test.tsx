@@ -156,3 +156,44 @@ describe("HandoverLinks: grouping", () => {
     await waitFor(() => expect(screen.getByTestId("handover-links-notice").textContent).toMatch(/nothing added twice/));
   });
 });
+
+describe("HandoverLinks: compact when the plan already has activations", () => {
+  it("is one collapsed line with the counts and an unmatched flag; the toggle is a keyboard-operable disclosure", () => {
+    view();
+    const d = document.getElementById("hl-details")!;
+    expect(d.hidden).toBe(true);
+    expect(screen.getByTestId("handover-links-summary").textContent).toMatch(/1 confirmed, 1 matched by name, 2 not linked yet/);
+    expect(screen.getByText(/2 technologies need grouping/)).toBeTruthy();
+    const t = screen.getByTestId("handover-links-toggle");
+    expect(t.tagName).toBe("BUTTON");
+    expect(t.getAttribute("aria-expanded")).toBe("false");
+    expect(t.getAttribute("aria-controls")).toBe("hl-details");
+    fireEvent.click(t);
+    expect(d.hidden).toBe(false);
+    expect(t.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(t);
+    expect(d.hidden).toBe(true);
+  });
+  it("keeps a half-made selection when collapsed, and never confirms anything on its own", () => {
+    view();
+    fireEvent.click(screen.getByTestId("handover-links-toggle"));
+    fireEvent.click(screen.getByLabelText("Select Touch overlay to group"));
+    fireEvent.click(screen.getByTestId("handover-links-toggle"));
+    fireEvent.click(screen.getByTestId("handover-links-toggle"));
+    expect((screen.getByLabelText("Select Touch overlay to group") as HTMLInputElement).checked).toBe(true);
+    expect(confirmScopeLinks).not.toHaveBeenCalled();
+  });
+  it("first-time setup (no activations) keeps the full list and form with no toggle", () => {
+    view({ plan: plan({ items: [] }) });
+    expect(screen.queryByTestId("handover-links-toggle")).toBeNull();
+    expect(document.getElementById("hl-details")!.hidden).toBe(false);
+    expect(screen.getByTestId("handover-links-review")).toBeTruthy();
+  });
+  it("a finished project still says the grouping cannot change and offers no controls", () => {
+    view({ readOnly: true });
+    expect(screen.getByTestId("handover-links-toggle").textContent).toBe("Show handover details");
+    fireEvent.click(screen.getByTestId("handover-links-toggle"));
+    expect(screen.getByText(/finished, so the grouping can no longer change/)).toBeTruthy();
+    expect(screen.queryByTestId("handover-links-review")).toBeNull();
+  });
+});
