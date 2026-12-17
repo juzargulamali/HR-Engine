@@ -10,7 +10,7 @@ export const LANGUAGE_LABELS: Record<Language, string> = { en: "English", ar: "A
 
 export type ScopeState = "confirmed" | "matched" | "unmatched";
 export interface OsScopeTech { name: string; key: string; qty: string | null; item_id: string | null; item_key: string | null; item_title: string | null; state: ScopeState }
-export interface OsItemLang { item_id: string; language: Language; applicable: boolean }
+export interface OsItemLang { item_id: string; language: Language; applicable: boolean; set_at?: string | null; set_by_name?: string | null }
 export interface OsLineExt { line_id: string; language: Language | null; verified_at: string | null; verified_by_name: string | null; verified_note: string | null }
 
 export type InputStatus = "requested" | "received" | "clarification" | "accepted" | "rejected" | "not_needed";

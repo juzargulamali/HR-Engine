@@ -607,7 +607,7 @@ begin
                           and (i.id = sl.item_id or i.source_key = 'tech:' || lower(left(btrim(t->>'name'), 200)) or (lower(btrim(i.zone)) = '' and lower(btrim(i.title)) = lower(left(btrim(t->>'name'), 200))))
                           order by (i.id = sl.item_id) desc nulls last limit 1) m on true
       where jsonb_typeof(t) = 'object' and length(btrim(coalesce(t->>'name', ''))) > 0), '[]'::jsonb),
-    'item_langs', coalesce((select jsonb_agg(jsonb_build_object('item_id', il.item_id, 'language', il.language, 'applicable', il.applicable)) from proj_trk_item_langs il where il.project_id = p_project_id), '[]'::jsonb),
+    'item_langs', coalesce((select jsonb_agg(jsonb_build_object('item_id', il.item_id, 'language', il.language, 'applicable', il.applicable, 'set_at', il.set_at, 'set_by_name', case when il.set_by is null then null else proj_display_name(il.set_by) end)) from proj_trk_item_langs il where il.project_id = p_project_id), '[]'::jsonb),
     'line_ext', coalesce((select jsonb_agg(jsonb_build_object('line_id', x.line_id, 'language', x.language, 'verified_at', x.verified_at,
         'verified_by_name', case when x.verified_by is null then null else proj_display_name(x.verified_by) end, 'verified_note', x.verified_note)) from proj_trk_line_ext x where x.project_id = p_project_id), '[]'::jsonb),
     'inputs', coalesce((select jsonb_agg(jsonb_build_object(

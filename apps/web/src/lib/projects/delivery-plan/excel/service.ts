@@ -1,7 +1,7 @@
 import { friendlyProjectError } from "@/lib/projects/errors";
 import type { DeliveryPlan } from "../model";
 import { parseDeliveryPlanWorkbook } from "./parse";
-import { planDeliveryImport, type ImportPlan, type Named, type PreviewRow, type Resolutions } from "./plan";
+import { planDeliveryImport, type ImportCategories, type ImportPlan, type Named, type PreviewRow, type Resolutions } from "./plan";
 
 /**
  * The Delivery Plan import, one flow for the route and the tests. Preview: read the file, compare it with the plan as it is now, write nothing, and return the plan
@@ -34,6 +34,8 @@ export type DpImportResponse =
   | { ok: false; status: 400 | 401 | 403 | 404 | 409 | 503; error: string; code?: "preview_stale" | "needs_attention" }
   | {
       ok: true; mode: "preview"; rev: number; summary: ImportPlan["summary"];
+      /** Matches, additions, duplicates, invalid cells, protected rows and proposals, counted over every row of the file (the plain unchanged ones included). */
+      categories: ImportCategories;
       /** Every row except the plain unchanged ones (those are only counted). */
       rows: PreviewRow[]; warnings: string[]; fileRows: { deliverables: number; breakdown: number; examplesSkipped: number };
     }
@@ -74,7 +76,7 @@ export async function runDeliveryPlanImport(deps: DpImportDeps, req: DpImportReq
 
   if (req.mode === "preview") {
     return {
-      ok: true, mode: "preview", rev: plan.rev, summary: result.summary, warnings: result.warnings,
+      ok: true, mode: "preview", rev: plan.rev, summary: result.summary, categories: result.categories, warnings: result.warnings,
       rows: result.rows.filter((r) => r.status !== "unchanged" || r.choices.length > 0),
       fileRows: { deliverables: file.items.length, breakdown: file.lines.length, examplesSkipped: file.examplesSkipped },
     };

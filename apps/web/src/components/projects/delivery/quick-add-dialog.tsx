@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DP_SECTION_LABELS, type DpSection } from "@/lib/projects/delivery-plan/model";
 import { parseQuickRows, QUICK_ADD_MAX } from "@/lib/projects/delivery-plan/ordering";
 import { FormDialog, type Done, type Option } from "@/components/projects/delivery/delivery-forms";
+import { QuickAddPastePanel } from "@/components/projects/delivery/handover/quick-add-paste-panel";
 
 type Row = { id: number; name: string; qty: string; owner: string; start: string; due: string };
 const START_ROWS = 5;
@@ -20,9 +21,12 @@ const START_ROWS = 5;
  * as adding one requirement (same permission, same validation, same-name-is-the-same-line), so pressing Add rows twice, reloading and pressing it again, or a dropped
  * connection never adds a row twice: rows that already exist are reported and left as they are. One refused row refuses the whole list and names it.
  */
-export function QuickAddDialog({ projectId, itemId, sections, members, milestones, activationOwner }: {
+export function QuickAddDialog({ projectId, itemId, sections, members, milestones, activationOwner, pasteFromSpreadsheet = true }: {
   projectId: string; itemId: string; sections: DpSection[]; members: Option[]; milestones: Option[]; activationOwner?: string | null;
+  /** Offers "Paste from a spreadsheet" (columns, preview, then confirm). On by default; the typed rows and the simple "Paste a list" are unchanged. */
+  pasteFromSpreadsheet?: boolean;
 }) {
+  const [mode, setMode] = useState<"rows" | "sheet">("rows");
   const next = useRef(START_ROWS);
   const blank = (): Row => ({ id: next.current++, name: "", qty: "", owner: "", start: "", due: "" });
   const [rows, setRows] = useState<Row[]>(() => Array.from({ length: START_ROWS }, (_, id) => ({ id, name: "", qty: "", owner: "", start: "", due: "" })));
@@ -50,7 +54,14 @@ export function QuickAddDialog({ projectId, itemId, sections, members, milestone
     <FormDialog label="Quick add" title="Add several requirements at once" dialogSize="xl" testId="dp-quick-add"
       description="Nothing is released until the Project Manager releases it."
       help="Type or paste a list, one requirement per row. Rows already in the plan are never added twice, so saving again is safe.">
-      {(done) => (
+      {(done) => (<>
+        {pasteFromSpreadsheet ? (
+          <div role="group" aria-label="How to add" className="mb-3 flex flex-wrap gap-2">
+            <Button type="button" size="sm" className="h-11 sm:h-9" variant={mode === "rows" ? "default" : "outline"} aria-pressed={mode === "rows"} onClick={() => setMode("rows")}>Type or paste a list</Button>
+            <Button type="button" size="sm" className="h-11 sm:h-9" variant={mode === "sheet" ? "default" : "outline"} aria-pressed={mode === "sheet"} onClick={() => setMode("sheet")}>Paste from a spreadsheet</Button>
+          </div>
+        ) : null}
+        {mode === "sheet" && pasteFromSpreadsheet ? <QuickAddPastePanel projectId={projectId} itemId={itemId} sections={sections} milestones={milestones} onDone={(s) => done(s)} /> : (
         <ActionForm action={addPlanLines} submitLabel="Add rows" pendingLabel="Adding…" onDone={(s) => done(s as Done)}>
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="itemId" value={itemId} />
@@ -114,8 +125,8 @@ export function QuickAddDialog({ projectId, itemId, sections, members, milestone
               <Select id="qa-ms" name="milestoneId" defaultValue=""><option value="">None</option>{milestones.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select>
             </div>
           ) : null}
-        </ActionForm>
-      )}
+        </ActionForm>)}
+      </>)}
     </FormDialog>
   );
 }

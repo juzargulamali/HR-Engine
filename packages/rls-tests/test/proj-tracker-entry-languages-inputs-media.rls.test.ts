@@ -118,7 +118,7 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       const other = (await saveItem(U.pm, P, { title: "Screen 3", needed_by: "2027-06-03" })).id;
       expect(await call(U.design, `proj_dp_set_item_language('${other}', 'ar', false)`)).toMatchObject({ applicable: false });
       const e = await extras(U.member, P);
-      expect(e.item_langs).toContainEqual({ item_id: other, language: "ar", applicable: false });
+      expect(e.item_langs).toContainEqual(expect.objectContaining({ item_id: other, language: "ar", applicable: false, set_by_name: expect.any(String) }));
       const nl = await quick(U.pm, other, "content", [{ description: "Loop (Arabic)" }]);
       await expect(call(U.pm, `proj_dp_set_line_language('${nl.lines[0]}', 'ar')`)).rejects.toThrow(/not applicable/);
       await expect(call(U.member, `proj_dp_set_item_language('${other}', 'ar', true)`)).rejects.toThrow();

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectView, memberOptions } from "@/lib/projects/data";
 import { loadDeliveryPlan } from "@/lib/projects/delivery-plan/data";
+import { loadOsExtras } from "@/lib/projects/delivery-plan/os-data";
+import type { Language } from "@/lib/projects/delivery-plan/os";
 import { buildDeliveryPlanExport } from "@/lib/projects/delivery-plan/excel/workbook";
 import { createClient } from "@/lib/supabase/server";
 
@@ -43,7 +45,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   // Inventory access exports the same workbook the Project Manager does.
   for (const l of plan.items.flatMap((i) => i.lines)) if (l.inv_item_id && l.inv_item_name) stockNames[l.inv_item_id] = l.inv_item_name;
 
-  const bytes = await buildDeliveryPlanExport(plan, memberOptions(view), fileLabels, stockNames);
+  // The language tag of each requirement is an extra column, read-only. A database without the 2A/2B migration has none (blank); a failed read says so in the cells.
+  let languages: Record<string, Language> | null = {};
+  try {
+    const extras = await loadOsExtras(id);
+    if (extras.state === "ok") languages = Object.fromEntries(extras.extras.line_ext.flatMap((x) => (x.language ? [[x.line_id, x.language] as const] : [])));
+    else if (extras.state === "error" || extras.state === "denied") languages = null;
+  } catch { languages = null; }
+  const bytes = await buildDeliveryPlanExport(plan, memberOptions(view), fileLabels, stockNames, languages);
   const reference = view.project.reference.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
   return new NextResponse(Buffer.from(bytes), {
     headers: {

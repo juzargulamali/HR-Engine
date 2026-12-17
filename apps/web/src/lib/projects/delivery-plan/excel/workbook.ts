@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import { INSTRUCTIONS_SHEET, neutraliseCell } from "@/lib/crm/clients-agencies/import/xlsx";
-import { DP_CURRENT_SECTIONS, DP_SECTION_SHEET_NAMES, itemProgress, lineProgress, type DeliveryPlan } from "../model";
+import { DP_CURRENT_SECTIONS, DP_SECTION_SHEET_NAMES, SUPPLY_ROUTES, SUPPLY_ROUTE_LABELS, itemProgress, lineProgress, type DeliveryPlan } from "../model";
+import { LANGUAGE_LABELS, type Language } from "../os";
 
 /**
  * The Delivery Plan workbook: the template and the export have the same shape, so export, edit, import round-trips. Generated at request time; nothing is stored.
@@ -14,9 +15,11 @@ export const DP_EXCEL_LIMITS = { maxItems: 1000, maxLines: 2000 } as const;
 export const EXAMPLE_PREFIX = "EXAMPLE";
 
 export const DELIVERABLE_HEADERS = ["Deliverable ID", "Zone", "Deliverable", "Specifications", "Accountable owner", "Needed by"] as const;
-export const BREAKDOWN_HEADERS = ["Line ID", "Deliverable ID", "Zone", "Deliverable", "Section", "Description", "Quantity", "Stock item", "Assigned to", "Needed by", "Notes"] as const;
+export const BREAKDOWN_HEADERS = ["Line ID", "Deliverable ID", "Zone", "Deliverable", "Section", "Description", "Quantity", "Stock item", "Assigned to", "Needed by", "Notes", "Supply"] as const;
 export const REFERENCE_IMAGE_HEADER = "Reference image";
 export const READ_ONLY_HEADERS = ["Released (read-only)", "Progress (read-only)"] as const;
+/** Exported on the Breakdown sheet after the read-only columns; never read on import (set a requirement's language on the Sheet). */
+export const LANGUAGE_HEADER = "Language (read-only)";
 
 export const DP_INSTRUCTIONS = [
   "How to use this workbook",
@@ -32,6 +35,8 @@ export const DP_INSTRUCTIONS = [
   "10. Equipment that is already with the warehouse is changed on the Equipment tab, not here.",
   "11. Importing does not release anything. Tasks and the equipment request are created only by Release on the Delivery plan.",
   "12. Delete the EXAMPLE rows. Rows whose Zone starts with EXAMPLE are ignored.",
+  "12b. Supply (Hardware lines only): From stock, Buy, Rent or Client supplied. Leave it blank to keep the line as it is. A workbook made before this column existed imports exactly as before. Language (read-only) is shown on export; set a requirement's language on the Sheet.",
+  "12c. What this import supports: this template and its export only. It does not read arbitrary client workbooks, merged cells, colours, comments or pictures; copy the rows into the template first.",
   "13. Upload the workbook on the Delivery plan, Import Excel. You see a preview first; nothing is saved until you confirm.",
   "Limits: .xlsx only, no macros, 4 MB, 1000 deliverable rows and 2000 breakdown rows. Formulas are never run; only the values in the cells are read.",
 ] as const;
@@ -77,8 +82,13 @@ function sectionPicker(ws: ExcelJS.Worksheet, lastRow: number) {
   for (let r = 2; r <= lastRow; r++) ws.getCell(r, 5).dataValidation = { type: "list", allowBlank: true, formulae: [list], showErrorMessage: false };
 }
 
+function supplyPicker(ws: ExcelJS.Worksheet, lastRow: number) {
+  const list = `"${SUPPLY_ROUTES.map((r) => SUPPLY_ROUTE_LABELS[r]).join(",")}"`;
+  for (let r = 2; r <= lastRow; r++) ws.getCell(r, BREAKDOWN_HEADERS.indexOf("Supply") + 1).dataValidation = { type: "list", allowBlank: true, formulae: [list], showErrorMessage: false };
+}
+
 const ITEM_WIDTHS = [14, 22, 36, 48, 24, 14, 26, 18, 40];
-const LINE_WIDTHS = [12, 14, 22, 36, 16, 40, 10, 30, 24, 14, 36, 18, 40];
+const LINE_WIDTHS = [12, 14, 22, 36, 16, 40, 10, 30, 24, 14, 36, 16, 18, 40, 14];
 
 /** The blank template: the three sheets, with two clearly marked, fictional example rows on each data sheet (ignored on import). */
 export async function buildDeliveryPlanTemplate(): Promise<Uint8Array> {
@@ -90,10 +100,11 @@ export async function buildDeliveryPlanTemplate(): Promise<Uint8Array> {
     ["", `${EXAMPLE_PREFIX} Main hall (delete this row)`, "Projection table (fictional)", "Round table, 1.6 m, top-down projection", "", dateCell("2027-03-05")],
   ], ITEM_WIDTHS.slice(0, DELIVERABLE_HEADERS.length), 6);
   const lines = addSheet(wb, BREAKDOWN_SHEET, BREAKDOWN_HEADERS, [
-    ["", "", zone, "Interactive welcome wall (fictional)", "Hardware", "LED panels", 24, "", "", dateCell("2027-02-20"), "Stock item: the name of an inventory item"],
-    ["", "", zone, "Interactive welcome wall (fictional)", "Content", "Welcome animation", null, "", "", dateCell("2027-02-25"), ""],
+    ["", "", zone, "Interactive welcome wall (fictional)", "Hardware", "LED panels", 24, "", "", dateCell("2027-02-20"), "Stock item: the name of an inventory item", "From stock"],
+    ["", "", zone, "Interactive welcome wall (fictional)", "Content", "Welcome animation", null, "", "", dateCell("2027-02-25"), "", ""],
   ], LINE_WIDTHS.slice(0, BREAKDOWN_HEADERS.length), 10);
   sectionPicker(lines, 500);
+  supplyPicker(lines, 500);
   addInstructions(wb);
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
@@ -107,6 +118,8 @@ export interface ExportPerson { id: string; name: string }
  */
 export async function buildDeliveryPlanExport(
   plan: Pick<DeliveryPlan, "items">, people: readonly ExportPerson[], fileLabels: Readonly<Record<string, string>> = {}, stockNames: Readonly<Record<string, string>> = {},
+  /** Requirement id to its language tag (from `proj_dp_os_extras`). A requirement with no tag leaves the cell blank; `null` = the tags could not be loaded, and every cell says so (a failed read is never shown as blank). */
+  languages: Readonly<Record<string, Language>> | null = {},
 ): Promise<Uint8Array> {
   const names = new Map(people.map((p) => [p.id, p.name]));
   const person = (id: string | null, fallback: string | null) => (id ? names.get(id) ?? fallback ?? "" : "");
@@ -121,14 +134,16 @@ export async function buildDeliveryPlanExport(
       lines.push([
         l.key, it.key, it.zone, it.title, DP_SECTION_SHEET_NAMES[l.section], l.description, l.qty === null ? null : Number(l.qty),
         l.inv_item_id ? stockNames[l.inv_item_id] ?? "" : "", person(l.assignee_id, l.assignee_name), dateCell(l.needed_by), l.notes ?? "",
-        l.released_at ? "Yes" : "No", lineProgress(l).text,
+        l.section === "hardware" ? SUPPLY_ROUTE_LABELS[l.supply_route ?? "inventory"] : "",
+        l.released_at ? "Yes" : "No", lineProgress(l).text, languages === null ? "Could not load" : languages[l.id] ? LANGUAGE_LABELS[languages[l.id]!] : "",
       ]);
     }
   }
   const wb = new ExcelJS.Workbook();
   wb.creator = "ENGINIOUS OS";
   addSheet(wb, DELIVERABLES_SHEET, [...DELIVERABLE_HEADERS, REFERENCE_IMAGE_HEADER, ...READ_ONLY_HEADERS], items, ITEM_WIDTHS, 6);
-  sectionPicker(addSheet(wb, BREAKDOWN_SHEET, [...BREAKDOWN_HEADERS, ...READ_ONLY_HEADERS], lines, LINE_WIDTHS, 10), lines.length + 300);
+  sectionPicker(addSheet(wb, BREAKDOWN_SHEET, [...BREAKDOWN_HEADERS, ...READ_ONLY_HEADERS, LANGUAGE_HEADER], lines, LINE_WIDTHS, 10), lines.length + 300);
+  supplyPicker(wb.getWorksheet(BREAKDOWN_SHEET)!, lines.length + 300);
   addInstructions(wb);
   return new Uint8Array(await wb.xlsx.writeBuffer());
 }
