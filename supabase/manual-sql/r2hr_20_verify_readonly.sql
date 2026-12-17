@@ -1,0 +1,8 @@
+-- READ-ONLY verification for 20270122000200_hr_suggestions_scope. Changes nothing. 'check' rows must say OK; 'information' rows are counts only.
+select 1 as row_no, 'check' as kind, 'restrictive scope policies exist on ai_drafts (select, update), and call ai_draft_hr_in_scope()' as check_name,
+  case when (select count(*) from pg_policies where tablename='ai_drafts' and policyname in ('ai_drafts_hr_scope_select','ai_drafts_hr_scope_update') and permissive='RESTRICTIVE' and (coalesce(qual,'')||coalesce(with_check,'')) like '%ai_draft_hr_in_scope%')=2 then 'OK' else 'FAIL' end as result
+union all select 2, 'check', 'original ai_drafts_select and ai_drafts_update policies still present (not rewritten)', case when (select count(*) from pg_policies where tablename='ai_drafts' and policyname in ('ai_drafts_select','ai_drafts_update'))=2 then 'OK' else 'FAIL' end
+union all select 3, 'check', 'pending-only update guard trigger exists and is enabled', case when exists (select 1 from pg_trigger where tgname='ai_drafts_guard_update' and tgrelid='public.ai_drafts'::regclass and tgenabled='O' and not tgisinternal) then 'OK' else 'FAIL' end
+union all select 4, 'check', 'scope function is executable by authenticated and not by anon', case when to_regprocedure('public.ai_draft_hr_in_scope(text,uuid,jsonb)') is not null and has_function_privilege('authenticated','public.ai_draft_hr_in_scope(text,uuid,jsonb)','execute') and not has_function_privilege('anon','public.ai_draft_hr_in_scope(text,uuid,jsonb)','execute') then 'OK' else 'FAIL' end
+union all select 5, 'information', 'AI suggestions (count)', (select count(*) from public.ai_drafts)::text
+order by 1;
