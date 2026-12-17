@@ -81,7 +81,7 @@ export async function FinalSettlementSection({
       // (via terminate_employee()) is what actually clears its balance,
       // without cash conversion, at termination.
       needsStatutoryRate
-        ? supabase.from("termination_settlement_inputs").select("leave_encashment_daily_rate").eq("employee_id", employeeId).maybeSingle()
+        ? supabase.from("termination_settlement_inputs").select("leave_encashment_daily_rate, entered_by, entered_at").eq("employee_id", employeeId).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
     ]);
 
@@ -104,6 +104,13 @@ export async function FinalSettlementSection({
         <SettlementRateForm employeeId={employeeId} />
       </div>
     );
+  }
+
+  // Who saved the statutory rate, and when (the database stamps both; the form never sends them). A name that cannot be read does not hide the figures: it says so.
+  let enteredByLabel: string | null = null;
+  if (needsStatutoryRate && settlementInput?.entered_by) {
+    const { data: person, error: personError } = await supabase.from("profiles").select("full_name, email").eq("id", settlementInput.entered_by).maybeSingle();
+    enteredByLabel = personError ? "a person whose name could not be loaded" : (person?.full_name || person?.email || "an unknown user");
   }
 
   const dailyRate = Number(compensation.base_salary) / 30; // simple monthly-to-daily approximation, not a country-specific working-day convention
@@ -129,6 +136,18 @@ export async function FinalSettlementSection({
           No active end-of-service-benefit policy is configured for this country — the EOSB component below is $0 until HR
           Admin activates one.
         </Alert>
+      ) : null}
+      {needsStatutoryRate && settlementInput ? (
+        <div className="space-y-3 rounded-md border border-border p-3" data-testid="settlement-rate-saved">
+          <p className="text-sm">
+            <span className="text-muted-foreground">Statutory leave-encashment daily rate used: </span>
+            <span className="font-medium">{compensation.currency} {Number(settlementInput.leave_encashment_daily_rate).toFixed(2)}</span>
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Saved by {enteredByLabel ?? "an unknown user"}{settlementInput.entered_at ? ` on ${new Date(settlementInput.entered_at).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}.
+          </p>
+          <SettlementRateForm key={String(settlementInput.leave_encashment_daily_rate)} employeeId={employeeId} currentRate={Number(settlementInput.leave_encashment_daily_rate)} currency={compensation.currency} />
+        </div>
       ) : null}
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
