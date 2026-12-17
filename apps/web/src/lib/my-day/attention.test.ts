@@ -112,8 +112,16 @@ describe("order: overdue first, then due today, then the rest by how long they h
       { approvalId: "2", entityType: "leave_request", entityId: "l", createdAt: "2026-10-30T00:00:00Z", title: "Leave request: Aisha Khan", dueDate: "2026-11-02" },
     ], today, now, fmt))]);
     expect(a.items.map((i) => i.title)).toEqual(["Leave request: Aisha Khan", "Timesheet"]);
-    expect(a.items[0]).toMatchObject({ tier: 0, href: "/approvals" });
+    expect(a.items[0]).toMatchObject({ tier: 0, href: "/approvals#request-l" });
     expect(a.items[0]!.when).toContain("started on 2026-11-02");
+  });
+});
+
+describe("approval deep links", () => {
+  const item = (entityType: string, entityId: string) => ({ approvalId: `a-${entityId}`, entityType, entityId, createdAt: "2026-11-01T00:00:00Z", title: "X", dueDate: null });
+  it("a leave request and a Recovery Leave request open their own row on the Approvals page; every other type stays on the page", () => {
+    const hrefs = approvalCandidates([item("leave_request", "L1"), item("recovery_credit", "R1"), item("timesheet", "T1"), item("reimbursement_claim", "C1"), item("payroll_run", "P1")], today, now, fmt).map((c) => c.href);
+    expect(hrefs).toEqual(["/approvals#request-L1", "/approvals#request-R1", "/approvals", "/approvals", "/approvals"]);
   });
 });
 

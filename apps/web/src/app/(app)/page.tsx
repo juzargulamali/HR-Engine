@@ -39,7 +39,7 @@ import { dateText } from "@/lib/projects/format";
 import { loadEquipment, loadLiveClock } from "@/lib/my-day/loaders";
 import { loadProjectsDay } from "@/lib/my-day/projects-day";
 import { loadMyEquipmentReviews, loadOperationsDay } from "@/lib/my-day/operations-day";
-import { equipmentReviewCandidates, opsAnswerCandidates, opsCandidatesFailed, opsDaySummary, opsReviewCandidates } from "@/lib/my-day/operations";
+import { equipmentReviewCandidates, opsAttentionResult, opsDaySummary } from "@/lib/my-day/operations";
 import { OperationsSummary } from "@/components/my-day/operations-summary";
 import { loadMyWaitingRequests, waitingText } from "@/lib/my-day/waiting";
 import type { LiveSummary } from "@/lib/my-day/live";
@@ -361,7 +361,7 @@ export default async function DashboardPage() {
         : []),
     ...(notesRead.status === "rejected" || notesRead.value.status === "error" ? [failed("notes")] : notesRead.value.status === "ok" ? [ok("notes", noteCandidates(notesRead.value, now))] : []),
     // Operations: only what the person can act on themselves. A handover to assign is already listed once by the Projects source above.
-    ...(opsDay === "error" ? [failed("operations")] : opsDay ? [opsCandidatesFailed(opsDay) ? failed("operations") : ok("operations", [...opsAnswerCandidates(opsDay, now), ...opsReviewCandidates(opsDay, session.userId, now)])] : []),
+    ...(opsDay === "error" ? [failed("operations")] : opsDay ? [opsAttentionResult(opsDay, session.userId, now)] : []),
     // "Review equipment booking" on the projects this person manages: the Project Manager's action.
     ...(bookingReviewsRead.status === "rejected" ? [failed("project-equipment")] : bookingReviewsRead.value ? [ok("project-equipment", equipmentReviewCandidates(bookingReviewsRead.value, now))] : []),
     ...(showHrView ? [hrSectionError ? failed("hr") : ok("hr", hrCandidates(hrQueueItems))] : []),

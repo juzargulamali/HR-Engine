@@ -95,7 +95,7 @@ export function ProjectSelect({ label, projects, value, onChange, disabled, hint
       {projects.length > 12 ? <Input aria-label={`Filter ${label.toLowerCase()}`} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Type to narrow the list" disabled={disabled} /> : null}
       <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={required}>
         <option value="">{projects.length === 0 ? "No project available to you" : "Choose a project…"}</option>
-        {shown.map((p) => <option key={p.id} value={p.id}>{p.reference} · {p.name}{p.status === "completed" ? " (completed)" : p.status === "on_hold" ? " (on hold)" : ""}</option>)}
+        {shown.map((p) => <option key={p.id} value={p.id}>{p.reference} · {p.name}{p.status === "completed" ? " (completed)" : p.status === "on_hold" ? " (on hold)" : p.status === "archived" ? " (archived, equipment still out)" : ""}</option>)}
       </Select>
       {hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
     </div>

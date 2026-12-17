@@ -312,7 +312,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open the job from Today with Receive return, or open the job and choose Receive.",
       "Tick each unit that is back and choose its condition; type how many counted items came back.",
-      "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out.",
+      "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. If a project is archived and equipment is still out, it is listed in the Return form as \"archived, equipment still out\" only for people who can read that project; otherwise receive it from the request in Today, or scan the unit.",
       "Press Receive return, check the list and confirm.",
       "To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition."
     ],
@@ -1226,7 +1226,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "submit for review",
       "mark done"
     ],
-    "summary": "My Work keeps three things apart: My tasks (work you must do), Waiting for my review (work others sent you to accept or send back) and Blockers I can help clear (blocked tasks that name you, or that nobody is named on in a project you manage). Work you sent for review is listed separately as waiting on someone else. A task opens in a panel beside the list, so your search, filters and view stay.",
+    "summary": "My Work keeps three things apart: My tasks, Waiting for my review and Blockers I can help clear. Work you sent for review is listed as waiting on someone else. A task that depends on an unfinished task shows \"Waiting on <task>\" until that task is done; it never blocks you. A task opens in a panel beside the list.",
     "steps": [
       "Open My Work and choose My tasks, Waiting for my review or Blockers I can help clear.",
       "Open a task. The top says where it stands, when it is due, what blocks it and who can unblock it.",

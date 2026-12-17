@@ -1,7 +1,7 @@
 import { PackageSearch, MessageSquareReply, ClipboardCheck } from "lucide-react";
 import type { OpsResult } from "@/lib/operations/data";
 import { DECISION_WORDS, decisions, installationsWithin, projectHealth, type DecisionKind, type Health, type Overview, type UpcomingRow } from "@/lib/operations/model";
-import type { AttentionCandidate } from "./attention";
+import { failed, type AttentionCandidate, type AttentionSourceResult } from "./attention";
 import { waitingAgeText } from "./waiting";
 
 /**
@@ -96,7 +96,19 @@ export function opsReviewCandidates(day: OpsDay, userId: string, now: Date): Att
 }
 
 /** True when an Operations read that feeds the candidates failed for any company: the attention list then names Operations as not loaded. */
-export const opsCandidatesFailed = (day: OpsDay) => day.reads.some((r) => r.upcoming.state === "error");
+export const opsCandidatesFailed = (day: OpsDay) => day.reads.some((r) => r.upcoming.state === "error" || r.overview.state === "error");
+
+/**
+ * The Operations source for the attention list. A company whose Overview (output reviews) or Upcoming Work (Sales answers) read failed is named as not loaded; whatever
+ * the other reads returned is kept, so one failed company never hides another's items. When every company failed the whole source is an error. A successful read with
+ * nothing in it is NOT a failure: it adds no error, so "nothing needs attention" stays possible only when every read worked.
+ */
+export function opsAttentionResult(day: OpsDay, userId: string, now: Date): AttentionSourceResult {
+  const broken = day.reads.filter((r) => r.upcoming.state === "error" || r.overview.state === "error");
+  if (day.reads.length > 0 && day.reads.every((r) => r.upcoming.state === "error" && r.overview.state === "error")) return failed("operations");
+  const candidates = [...opsAnswerCandidates(day, now), ...opsReviewCandidates(day, userId, now)];
+  return { source: "operations", status: "ok", candidates, ...(broken.length > 0 ? { unavailable: broken.map((r) => r.company.name) } : {}) };
+}
 
 export interface MyEquipmentReview { projectId: string; reference: string; name: string; count: number; since: string }
 /** "Review equipment booking" on the projects this person manages: the Project Manager's action, one item per project. */

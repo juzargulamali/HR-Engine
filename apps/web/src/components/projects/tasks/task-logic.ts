@@ -86,6 +86,10 @@ export interface TaskRowData {
   /** Reassigning is for the PM / founder and the head of the task's team only: a task owner never gets it. */
   canReassign: boolean;
   reassignOptions: PickOption[];
+  /** Titles of unfinished prerequisites (My Work only; information, never a block). Absent/empty = none known. */
+  waitingOn?: string[];
+  /** The English / Arabic tag of the requirement this task was released from (My Work only; null = none or not readable). */
+  language?: "en" | "ar" | null;
 }
 
 export interface ProjectLookup {

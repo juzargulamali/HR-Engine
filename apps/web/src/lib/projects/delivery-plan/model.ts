@@ -147,9 +147,15 @@ export function byZone<T extends Pick<DpItem, "zone">>(items: readonly T[]): { z
 
 const FIELD_WORDS: Record<string, string> = { zone: "Zone", title: "Deliverable", specs: "Specifications", owner_id: "Accountable owner", needed_by: "Needed by", description: "Description", qty: "Quantity", inv_item_id: "Stock item", assignee_id: "Assigned to", start_date: "Planned start", milestone_id: "Milestone" };
 /** A proposed change in words, one line per field. Ids are resolved by the caller's `nameOf`; a value that is absent reads "not set". */
-export function describeChange(ch: Pick<DpChange, "changes">, nameOf: (field: string, value: string) => string = (_f, v) => v): string[] {
+/** `live`: the linked task's CURRENT value for a field (assignee_id, needed_by, start_date), when known. The stored "from" of a proposal is the plan's own value, which can differ from the task after an owner or date was changed on Work; when it does, say so instead of implying the stored value is current. */
+export function describeChange(ch: Pick<DpChange, "changes">, nameOf: (field: string, value: string) => string = (_f, v) => v, live: Partial<Record<string, string | null>> = {}): string[] {
   const show = (field: string, v: unknown) => (v === null || v === undefined || v === "" ? "not set" : nameOf(field, String(v)));
-  return Object.entries(ch.changes).map(([field, d]) => `${FIELD_WORDS[field] ?? field}: ${show(field, d.from)} to ${show(field, d.to)}`);
+  return Object.entries(ch.changes).map(([field, d]) => {
+    const word = FIELD_WORDS[field] ?? field;
+    const l = live[field];
+    if (l !== undefined && (l ?? "") !== String(d.from ?? "") && (l ?? "") !== String(d.to ?? "")) return `${word}: proposed ${show(field, d.to)}. The plan's stored value is ${show(field, d.from)}; the task now shows ${show(field, l)}`;
+    return `${word}: ${show(field, d.from)} to ${show(field, d.to)}`;
+  });
 }
 
 /** What release would do, so the confirmation can say it before anything is created. Hardware supplied by buying, renting or the client is followed in the plan, not requested. */

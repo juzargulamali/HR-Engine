@@ -24,7 +24,7 @@ import { getProjectsContext } from "@/lib/projects/context";
 import { loadDirectoryResult } from "@/lib/projects/data";
 import { canSeeProjectDetails, milestoneProjectIds, nextMilestones } from "@/lib/projects/directory";
 import { describeNotification } from "@/lib/projects/notification-text";
-import { loadProjectsAttention, loadWorkRows, type WorkRows } from "@/lib/projects/my-work";
+import { loadProjectsAttention, DEPENDENCY_LOOKUP_LIMIT, loadWorkRows, type WorkRows } from "@/lib/projects/my-work";
 import { outputLinkLines } from "@/lib/projects/my-work-outputs";
 import { loadOperationsDay } from "@/lib/my-day/operations-day";
 import { opsReviewCandidates } from "@/lib/my-day/operations";
@@ -162,6 +162,9 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
         </InfoHint>
       </nav>
       {work.outputsFailed ? <Alert variant="warning" role="status" data-testid="mywork-outputs-failed">The output versions could not be loaded just now, so Changes requested and the links to a version may be incomplete. Your tasks below are unaffected; reload to try again.</Alert> : null}
+
+      {work.dependenciesFailed ? <Alert variant="warning" role="status" data-testid="mywork-deps-failed">Task dependencies could not be loaded just now, so the Waiting on notes are not shown on any task. Your tasks below are unaffected; reload to try again.</Alert> : null}
+      {work.dependenciesPartial && !work.dependenciesFailed ? <Alert variant="warning" role="status" data-testid="mywork-deps-partial">You have a very large number of open tasks, so the Waiting on notes are only shown for the first {DEPENDENCY_LOOKUP_LIMIT}.</Alert> : null}
 
       {!attention ? <LoadError what="your waiting handovers" retryHref={BASE} /> : null}
       {attention && attention.handoversWaiting > 0 ? (

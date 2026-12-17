@@ -9,6 +9,7 @@ import { PanelLink } from "@/components/workspace/panel-link";
 import { SortHead } from "@/components/workspace/sort-head";
 import { nextSort, sortToParam, withParams, type SortState } from "@/components/workspace/url-state";
 import { TaskAssigneeControl, TaskDueControl, TaskStatusControl, type ControlRow } from "./task-controls";
+import { waitingOnText } from "@/lib/projects/work-logic";
 import type { TaskColumnId, TaskRowData, TaskSortKey } from "./task-logic";
 
 /** A task row as the controls need it, with the start date for the due-date form. */
@@ -18,11 +19,14 @@ export const toControlRow = (r: TaskRowData): ControlRow => ({
 });
 
 /** The small flags under a title, in words: blocked, needs review, priority. */
-export function TaskFlags({ r }: { r: Pick<TaskRowData, "blocked" | "needsReview" | "priority"> }) {
-  if (!r.blocked && !r.needsReview && r.priority === "normal") return null;
+export function TaskFlags({ r }: { r: Pick<TaskRowData, "blocked" | "needsReview" | "priority"> & Partial<Pick<TaskRowData, "waitingOn" | "language" | "open">> }) {
+  const waiting = r.open === false ? null : waitingOnText(r.waitingOn ?? []);
+  if (!r.blocked && !r.needsReview && r.priority === "normal" && !waiting && !r.language) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1.5">
       {r.blocked ? <BlockedBadge /> : null}
+      {waiting ? <span data-testid="task-waiting-on" className="max-w-full break-words"><OsPill tone="amber">{waiting}</OsPill></span> : null}
+      {r.language ? <span data-testid="task-language" title={r.language === "ar" ? "Arabic requirement" : "English requirement"}><OsPill tone="neutral">{r.language === "ar" ? "AR" : "EN"}</OsPill></span> : null}
       {r.needsReview ? <OsPill tone="blue">Needs review</OsPill> : null}
       <PriorityBadge priority={r.priority} />
     </div>

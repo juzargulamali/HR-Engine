@@ -103,7 +103,7 @@ export function RecoveryCreditDecisionForm({
   }
 
   return (
-    <div className="flex w-72 flex-col gap-2 rounded-md border border-border p-3">
+    <div className="flex w-full min-w-0 max-w-full flex-col gap-2 md:w-72 rounded-md border border-border p-3">
       {windowMode ? (
         <p className="text-sm text-muted-foreground">
           Amount: {currentDays} day{currentDays === 1 ? "" : "s"}, calculated from the recorded clock time (see the evidence). To change it, correct the
