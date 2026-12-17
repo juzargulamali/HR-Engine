@@ -18,7 +18,7 @@ export type HolderState = "active" | "leaving" | "left" | "unknown";
 export function holderState(e: HolderRow | undefined, today: string): HolderState {
   if (!e) return "unknown";
   if (e.deleted_at) return "left";
-  if (e.employment_status && !["active", "on_leave"].includes(e.employment_status)) return "left";
+  if (e.employment_status && ["terminated"].includes(e.employment_status)) return "left";
   if (e.termination_date) return e.termination_date <= today ? "left" : "leaving";
   return "active";
 }

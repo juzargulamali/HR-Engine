@@ -15,6 +15,7 @@ describe("holderState", () => {
   it("active, on leave, leaving, left, removed and unreadable are told apart", () => {
     expect(holderState(emp("a"), today)).toBe("active");
     expect(holderState(emp("a", { employment_status: "on_leave" }), today)).toBe("active");
+    expect(holderState(emp("a", { employment_status: "suspended" }), today)).toBe("active");
     expect(holderState(emp("a", { termination_date: "2027-01-31" }), today)).toBe("leaving");
     expect(holderState(emp("a", { termination_date: "2026-12-17" }), today)).toBe("left");
     expect(holderState(emp("a", { employment_status: "terminated" }), today)).toBe("left");

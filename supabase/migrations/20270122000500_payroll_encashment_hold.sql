@@ -67,7 +67,7 @@ begin
       if old.status = 'draft' then
         raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. Use "Re-check for new lines" to bring it in. It is added as days, not money, and the run then stays on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
       end if;
-      raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it. A run can only be re-checked while it is a draft, so this one cannot be approved or marked as sent; reject it so Finance can start again. The days stay on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
+      raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it. A run can only be re-checked while it is a draft, so this one cannot be approved or marked as sent. If it is still waiting for approval, reject it so Finance can start again; if it is already approved it cannot be re-checked or rejected from the app, so ask the administrator. The days stay on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
     end if;
   end if;
   return new;
@@ -143,7 +143,7 @@ as $$
 begin
   if current_user = 'authenticated'
      and (old.component_code = 'leave_encashment' or old.source_reference_type = 'leave_ledger') then
-    raise exception 'This automatic leave-encashment line cannot be removed while its leave entry is unresolved. The run stays on hold; reject the run or delete the whole draft to start again.' using errcode = '23514';
+    raise exception 'This automatic leave-encashment line cannot be removed while its leave entry is unresolved. The run stays on hold. Rejecting the run or deleting the whole draft only starts it again, and the line comes back and holds again until an approved monetary basis for leave encashment exists.' using errcode = '23514';
   end if;
   return old;
 end;

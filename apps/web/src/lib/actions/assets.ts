@@ -82,7 +82,7 @@ export async function assignAsset(_prevState: ActionState, formData: FormData): 
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
 
-  // Guards (the database has no rule against a second open assignment): the item must be in stock and the person must be in the item's company.
+  // Guards (the database also allows only one open assignment per asset; a race surfaces as a refusal): the item must be in stock and the person must be in the item's company.
   const { data: asset, error: assetError } = await supabase.from("assets").select("status, company_id").eq("id", d.assetId).maybeSingle();
   if (assetError || !asset) return { error: "Could not read this asset, so nothing was assigned. Try again." };
   if (asset.status !== "in_stock") return { error: "This asset is not in stock, so it cannot be assigned. Return it first if someone holds it." };

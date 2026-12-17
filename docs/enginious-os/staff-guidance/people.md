@@ -234,22 +234,21 @@ A payroll run is held when it has a leave-encashment line, which is a number of 
 
 1. Open the run. Days of leave encashment are shown as "N days - amount pending" and are left out of every money total; the totals say "partial". Re-checking does not turn those days into money.
 2. If the message says a leave entry was added after the run was generated and the run is a draft, press Re-check for new lines. It adds the missing line once. Pressing it again adds nothing.
-3. If the run is already submitted or approved, Re-check is not offered. Reject the run so that Finance can start again; the leave entry is picked up by the next run for that month.
-4. The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again.
+3. If the run is already submitted or approved, Re-check is not offered. While it still waits for approval, reject it so that Finance can start again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.
+4. The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again. Rejecting or deleting only restarts the run. The money value of leave encashment needs a separate rule that has not been agreed, so ask the owner.
 5. A run that was already marked as sent stays as history, with its original sent date. Days on it are a quantity, not a payment, and this page does not confirm that anything was paid.
-6. The money value of leave encashment needs a separate rule that has not been agreed. Ask the owner; Finance cannot enter one on this page.
 
-## Outstanding equipment returns for a leaver
+## Things a leaver has not handed back
 - id: people-leaver-asset-returns
 - area: people
 - status: published
-- keywords: employee assets; laptop return; leaver; offboarding; outstanding returns; assign asset; return asset; retire asset; final settlement; settlement rate; mixed currency
-- links: Assets -> /assets; Employees -> /employees
+- keywords: leaver; outstanding returns; laptop return; final settlement; settlement rate; handed back
+- links: Employees -> /employees
 - screens: /assets; /employees/[id]
 
-Employee assets (a laptop, phone or card issued to a person) are not warehouse Inventory: Inventory moves project equipment and stock. Assets lists what each employee holds, and a leaver's profile shows what has not been handed back.
+A laptop, phone or card issued to one person is tracked on the Assets page, which is separate from stock and project equipment. A leaver's profile shows what has not been handed back.
 
-1. Open Assets: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner.
-2. Assign the asset to a person, or press Return when it is handed back. The page reports the result only after it is saved; a refusal is shown as a refusal.
-3. In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in another currency than the salary, the page lists each one with its own currency and shows "Total not available" instead of one combined total.
-4. The leave-encashment daily rate is saved on the settlement with who saved it and when; a later rate replaces it and both appear in the audit history.
+1. Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner.
+2. Press Return when it is handed back. The page reports the result only after it is saved; a refusal is shown as a refusal.
+3. In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows "Total not available" instead of one combined total.
+4. The leave-encashment daily rate shows who saved it and when; a later rate replaces it and both stay in the audit history.

@@ -8,7 +8,7 @@
 -- WHAT THIS CHANGES (no has_role, role grant, country scope, approval routing, amount or formula change):
 --   1. payroll_export_runs and payroll_export_lines: one RESTRICTIVE policy each ("and pay_session_active()", every command). Restrictive policies are ANDed with the
 --      existing permissive ones, so none of the existing payroll policies is rewritten. Plus a row trigger (insert/update/delete) refusing an inactive signed-in session,
---      because decide_leave_approval and generate_payroll_export_lines are SECURITY DEFINER and bypass row policies.
+--      because decide_leave_approval is SECURITY DEFINER and bypasses row policies (generate_payroll_export_lines runs as the caller).
 --   2. reimbursement_claims and reimbursement_claim_lines: a row trigger (insert/update/delete) refusing an inactive signed-in session (create, add a line, submit,
 --      cancel, delete a draft). Policies are unchanged.
 --   3. approvals: a row trigger on update that refuses the moment a PENDING approval is DECIDED by an inactive signed-in session (all approval kinds, including the two
