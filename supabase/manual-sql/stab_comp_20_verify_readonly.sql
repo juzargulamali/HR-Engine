@@ -1,0 +1,12 @@
+-- READ-ONLY verification for 20270120000100_compensation_active_session.sql. Changes nothing. Every row must say OK.
+with p as (select policyname, coalesce(qual,'') || ' ' || coalesce(with_check,'') as expr from pg_policies where schemaname='public' and tablename='compensation_details'),
+     pc as (select policyname, coalesce(qual,'') as expr from pg_policies where schemaname='public' and tablename='compensation_corrections')
+select 1 as row_no, 'exactly three policies on compensation_details (no second permissive policy)' as check_name, case when (select count(*) from p)=3 then 'OK' else 'FAIL: '||(select count(*) from p) end as result
+union all select 2, 'each compensation_details policy requires pay_session_active()', case when (select count(*) from p where expr like '%pay_session_active%')=3 then 'OK' else 'FAIL' end
+union all select 3, 'compensation_corrections_select requires pay_session_active()', case when (select count(*) from pc where policyname='compensation_corrections_select' and expr like '%pay_session_active%')=1 then 'OK' else 'FAIL' end
+union all select 4, 'guard trigger on compensation_details is enabled', case when exists (select 1 from pg_trigger where tgname='compensation_details_active_session' and tgenabled='O' and not tgisinternal) then 'OK' else 'FAIL' end
+union all select 5, 'guard trigger on compensation_corrections is enabled', case when exists (select 1 from pg_trigger where tgname='compensation_corrections_active_session' and tgenabled='O' and not tgisinternal) then 'OK' else 'FAIL' end
+union all select 6, 'guard function is not executable by anon/authenticated/public', case when to_regprocedure('public.compensation_active_session_guard()') is not null and not has_function_privilege('anon','public.compensation_active_session_guard()','execute') and not has_function_privilege('authenticated','public.compensation_active_session_guard()','execute') then 'OK' else 'FAIL' end
+union all select 7, 'helper pay_session_active() exists and is executable by anon and authenticated (so anon still reads 0 rows, not an error)', case when to_regprocedure('public.pay_session_active()') is not null and has_function_privilege('anon','public.pay_session_active()','execute') and has_function_privilege('authenticated','public.pay_session_active()','execute') then 'OK' else 'FAIL' end
+union all select 8, 'pay rows untouched (count, information)', count(*)::text from public.compensation_details
+order by 1;
