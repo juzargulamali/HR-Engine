@@ -89,6 +89,28 @@ describe("ActionSidePanel", () => {
     expect(html).toContain("Review"); // still has to be reviewed and confirmed
     expect(html).not.toContain("Recorded");
   });
+  it("a unit held by a project the person cannot read starts the return from the unit's own holder, without naming the project", async () => {
+    const HIDDEN = "66666666-6666-4666-8666-666666666666";
+    resolveCodes.mockResolvedValueOnce([candidateBase({ key: "u9", type: "unit", unitId: "u9", code: "UAE-E-00077", itemId: "i1", itemName: "Laptop X1", lifecycle: "active", custody: "project", projectId: HIDDEN, locationId: L1, where: "On a project" })]);
+    const html = await render("return", { codes: "UAE-E-00077" });
+    expect(html).toContain('data-testid="hidden-project"');
+    expect(html).toContain("You cannot open it here");
+    expect(html).not.toContain("Mall");
+    expect(html).toContain("UAE-E-00077");
+  });
+  it("an address naming a project the person cannot read preselects nothing and trusts nothing", async () => {
+    const HIDDEN = "66666666-6666-4666-8666-666666666666";
+    const html = await render("return", { project: HIDDEN });
+    expect(html).not.toContain("hidden-project");
+    expect(html).not.toContain(HIDDEN);
+  });
+  it("a Return opened from units on two different projects does not guess the holder", async () => {
+    resolveCodes.mockResolvedValueOnce([
+      candidateBase({ key: "a", type: "unit", unitId: "a", code: "UAE-E-00001", itemId: "i1", itemName: "Laptop", lifecycle: "active", custody: "project", projectId: "66666666-6666-4666-8666-666666666666", locationId: L1, where: "x" }),
+      candidateBase({ key: "b", type: "unit", unitId: "b", code: "UAE-E-00002", itemId: "i1", itemName: "Laptop", lifecycle: "active", custody: "project", projectId: "77777777-7777-4777-8777-777777777777", locationId: L1, where: "x" }),
+    ]);
+    expect(await render("return", { codes: "UAE-E-00001,UAE-E-00002" })).not.toContain("hidden-project");
+  });
   it("does not use codes to prefill a receipt", async () => {
     await render("receive", { codes: "UAE-E-00042" });
     expect(resolveCodes).not.toHaveBeenCalled();

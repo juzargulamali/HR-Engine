@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { fail, firstIssue, ok, optionalDate, optionalText, optionalUuid, refreshProjects, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
+import { friendlyProjectError } from "@/lib/projects/errors";
 import { DP_SECTIONS } from "@/lib/projects/delivery-plan/model";
 
 /**
@@ -70,10 +71,17 @@ export async function savePlanLine(_prev: S, fd: FormData): Promise<S> {
   if (!p.success) return { error: firstIssue(p.error) };
   const fields = patch(fd, ["description", "notes", "reason"]);
   if (!p.data.lineId) fields.section = p.data.section ?? null;
-  if (fd.has("assigneeId")) fields.assignee_id = p.data.assigneeId ?? null;
+  // The edit form of a released line shows the linked task's live owner and dates and says what it showed ("initial…"): a value left as shown is not a change, so it is not sent
+  // (sending it would propose reverting nothing but would compare against the stale plan value and raise a change nobody made). A value the person altered is sent as before.
+  const unchanged = (field: string, initial: string) => fd.has(initial) && String(fd.get(field) ?? "") === String(fd.get(initial) ?? "");
+  // Picking the stale PLAN value back (not what the task shows) would compare equal to the plan line in the database, so nothing would be proposed and nothing would change while the save looked fine: say so instead.
+  const backToPlan = (field: string, initial: string, plan: string) => fd.has(initial) && fd.has(plan) && !unchanged(field, initial) && String(fd.get(field) ?? "") === String(fd.get(plan) ?? "");
+  if (backToPlan("assigneeId", "initialAssigneeId", "planAssigneeId") || backToPlan("neededBy", "initialNeededBy", "planNeededBy") || backToPlan("startDate", "initialStartDate", "planStartDate"))
+    return { error: "That is the plan's old value. The task now shows a newer owner or date, set from Work. To change it, pick a different value, or change it on the task itself." };
+  if (fd.has("assigneeId") && !unchanged("assigneeId", "initialAssigneeId")) fields.assignee_id = p.data.assigneeId ?? null;
   if (fd.has("invItemId")) fields.inv_item_id = p.data.invItemId ?? null;
-  if (fd.has("neededBy")) fields.needed_by = p.data.neededBy ?? null;
-  if (fd.has("startDate")) fields.start_date = p.data.startDate ?? null;
+  if (fd.has("neededBy") && !unchanged("neededBy", "initialNeededBy")) fields.needed_by = p.data.neededBy ?? null;
+  if (fd.has("startDate") && !unchanged("startDate", "initialStartDate")) fields.start_date = p.data.startDate ?? null;
   if (fd.has("milestoneId")) fields.milestone_id = p.data.milestoneId ?? null;
   if (fd.has("supplyRoute") && p.data.supplyRoute) fields.supply_route = p.data.supplyRoute;
   if (fd.has("qty")) fields.qty = p.data.qty ?? null;
@@ -196,12 +204,32 @@ export async function delegatePlanSection(_prev: S, fd: FormData): Promise<S> {
   return ok();
 }
 
+/**
+ * What to tell the Project Manager when proj_dp_release fails. The release is one all-or-nothing transaction, so "Nothing was released" is true only when the database
+ * ANSWERED with a rejection (a SQLSTATE code: it rolled back). A timeout, abort, network failure or an answer with no code leaves the outcome UNKNOWN (the call may have
+ * committed and the reply been lost), so say that, never claim nothing happened, never show raw text, and never retry automatically.
+ */
+type RpcError = { code?: string | null; message?: string | null; name?: string | null };
+const UNKNOWN_RELEASE = "The release may or may not have gone through: the outcome is not known. Refresh the page and check the plan and the Equipment tab before trying again. Nothing was retried automatically.";
+function releaseFailure(e: RpcError): string {
+  const message = e.message ?? "", code = e.code ?? "";
+  const timedOut = /TimeoutError|AbortError|aborted|signal timed out|timeout|timed out/i.test(`${e.name ?? ""} ${message}`);
+  // SQLSTATE classes 08 (connection), 53 (resources), 57 (operator intervention, includes statement timeout), 58 and XX (system/internal) do not prove a clean rollback.
+  const proven = (/^[0-9A-Z]{5}$/.test(code) && !/^(08|53|57|58|XX)/.test(code)) || /^PGRST20[25]$/.test(code);
+  if (timedOut || !proven) return UNKNOWN_RELEASE;
+  const retry = "It is safe to release again after you fix or remove the line: lines already released are never repeated.";
+  if (/is retired and cannot be requested/i.test(message)) return `Nothing was released. An equipment line uses an item that is retired and cannot be requested. ${retry}`;
+  const safe = friendlyProjectError(message);
+  if (safe !== message) return `${safe} Nothing was released.`;
+  return `Nothing was released. The database refused the release. Check the plan's equipment lines. ${retry}`;
+}
+
 /** Release: tasks for work lines, draft equipment lines for hardware. Repeating it creates nothing twice. The equipment request is NOT submitted here. */
 export async function releaseDeliveryPlan(_prev: S, fd: FormData): Promise<S> {
   const p = z.object({ projectId: uuid, itemId: optionalUuid }).safeParse(Object.fromEntries(fd));
   if (!p.success) return { error: firstIssue(p.error) };
   const { data, error } = await (await createClient()).rpc("proj_dp_release", { p_project_id: p.data.projectId, p_item_ids: p.data.itemId ? [p.data.itemId] : null });
-  if (error) return fail(error.message);
+  if (error) return { error: releaseFailure(error) };
   refreshProjects(p.data.projectId);
   const r = (data ?? {}) as { tasks?: number; equipment?: number; external?: number; skipped?: { line: string; reason: string }[] };
   const tasks = r.tasks ?? 0, equipment = r.equipment ?? 0, external = r.external ?? 0, skipped = r.skipped ?? [];

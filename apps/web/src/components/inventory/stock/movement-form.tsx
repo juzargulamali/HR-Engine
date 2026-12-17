@@ -144,7 +144,10 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
   const dirty = drafts.length > 0 || note.trim() !== "" || reason.trim() !== "";
   useUnsavedChanges(uid, dirty && flow.phase !== "done");
 
-  const eligibleProjects = context.projects.filter((p) => p.companyId === companyId && (kind === "dispatch" ? DISPATCHABLE(p.status) : true));
+  // An archived project is listed (by the loader) only because equipment is still out on it: it can be chosen to receive that equipment back, nowhere else.
+  const eligibleProjects = context.projects.filter((p) => p.companyId === companyId && (kind === "dispatch" ? DISPATCHABLE(p.status) : kind === "return" || p.status !== "archived"));
+  // A return opened from a unit whose project this person cannot read (an archived one): the picker cannot show it, so the form says so instead of an empty choice.
+  const hiddenReturnProject = kind === "return" && returnFrom === "project" && !!projectId && !eligibleProjects.some((p) => p.id === projectId);
   const destProjects = eligibleProjects.filter((p) => DISPATCHABLE(p.status));
   const requestsFor = (pid: string, empId: string | undefined, kindOfRequest: "project" | "employee") =>
     context.requests.filter((r) => r.companyId === companyId && r.kind === kindOfRequest && (kindOfRequest === "project" ? r.projectId === pid : empId ? r.employeeId === empId : false));
@@ -371,7 +374,7 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
               <div className="space-y-1.5"><label htmlFor={`${uid}-rs`} className="text-sm font-medium leading-none">Supplier</label><Input id={`${uid}-rs`} value={rentalSupplier} onChange={(e) => setRentalSupplier(e.target.value)} maxLength={160} /></div>
               <div className="space-y-1.5"><label htmlFor={`${uid}-rr`} className="text-sm font-medium leading-none">Supplier&rsquo;s reference</label><Input id={`${uid}-rr`} value={rentalRef} onChange={(e) => setRentalRef(e.target.value)} maxLength={160} /></div>
               <div className="space-y-1.5"><label htmlFor={`${uid}-rd`} className="text-sm font-medium leading-none">Has to go back by</label><Input id={`${uid}-rd`} type="datetime-local" value={rentalDeadline} min={nowLocalInput(tz)} onChange={(e) => setRentalDeadline(e.target.value)} /></div>
-              <ProjectSelect label="For project (optional)" projects={context.projects.filter((p) => p.companyId === companyId)} value={rentalProjectId} onChange={setRentalProjectId} />
+              <ProjectSelect label="For project (optional)" projects={context.projects.filter((p) => p.companyId === companyId && p.status !== "archived")} value={rentalProjectId} onChange={setRentalProjectId} />
             </div>
           ) : null}
         </fieldset>
@@ -413,8 +416,14 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
         </div>
       ) : null}
 
-      {(kind === "dispatch" || kind === "project_transfer" || (kind === "return" && returnFrom === "project") || ((kind === "consume" || kind === "return_unused") && usedBy === "project")) ? (
-        <ProjectSelect label={kind === "project_transfer" ? "Moving from project" : kind === "return" ? "Which project?" : "Which project?"} projects={kind === "dispatch" || kind === "consume" ? eligibleProjects : context.projects.filter((p) => p.companyId === companyId)} value={projectId} onChange={(id) => { setProjectId(id); setRequestId(""); if (kind === "return" || kind === "project_transfer") setDrafts([]); }} disabled={locked} hint="Only projects you can see are listed." required />
+      {hiddenReturnProject ? (
+        <div className="space-y-1.5" data-testid="hidden-project">
+          <p className="text-sm font-medium leading-none">Which project?</p>
+          <p className="text-sm text-muted-foreground">The project this equipment is recorded on. You cannot open it here, and you do not need to: the return is recorded against it.</p>
+          <Button type="button" variant="outline" size="sm" disabled={locked} onClick={() => { setProjectId(""); setDrafts([]); }}>Choose another project</Button>
+        </div>
+      ) : (kind === "dispatch" || kind === "project_transfer" || (kind === "return" && returnFrom === "project") || ((kind === "consume" || kind === "return_unused") && usedBy === "project")) ? (
+        <ProjectSelect label={kind === "project_transfer" ? "Moving from project" : kind === "return" ? "Which project?" : "Which project?"} projects={kind === "dispatch" || kind === "consume" || kind === "return" ? eligibleProjects : context.projects.filter((p) => p.companyId === companyId && p.status !== "archived")} value={projectId} onChange={(id) => { setProjectId(id); setRequestId(""); if (kind === "return" || kind === "project_transfer") setDrafts([]); }} disabled={locked} hint={kind === "return" ? "Only projects you can see are listed. If the project is archived and you cannot see it here, open the request from Today and use Receive, or scan the unit." : "Only projects you can see are listed."} required />
       ) : null}
 
       {kind === "project_transfer" ? (

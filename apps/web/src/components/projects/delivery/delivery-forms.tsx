@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { DP_SECTION_LABELS, SUPPLY_ROUTE_LABELS, SUPPLY_ROUTES, type DpDetail, type DpSection, type SupplyRoute } from "@/lib/projects/delivery-plan/model";
+import { lineEditSource } from "@/lib/projects/delivery-plan/insights";
+import { DP_SECTION_LABELS, SUPPLY_ROUTE_LABELS, SUPPLY_ROUTES, type DpDetail, type DpSection, type DpTask, type SupplyRoute } from "@/lib/projects/delivery-plan/model";
 
 /**
  * The Delivery Plan's forms. Each one posts to a server action that calls the database function; the function decides who may do it. A form for something already
@@ -91,7 +92,7 @@ export function DeliverableDialog({ projectId, item, members, images }: { projec
 
 export interface LineValues {
   id: string; version: number; section: DpSection; description: string; qty: number | null; inv_item_id: string | null; assignee_id: string | null; needed_by: string | null; notes: string | null;
-  released: boolean; booked: boolean; start_date?: string | null; supply_route?: SupplyRoute | null; detail?: DpDetail; milestone_id?: string | null; depends_on?: string[];
+  released: boolean; booked: boolean; /** The linked task of a released line: the live owner and dates (the plan line keeps the values it had at release). */ task?: Pick<DpTask, "assignee_id" | "due_date" | "start_date"> | null; start_date?: string | null; supply_route?: SupplyRoute | null; detail?: DpDetail; milestone_id?: string | null; depends_on?: string[];
 }
 export interface LineChoice { id: string; label: string }
 
@@ -129,6 +130,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
   const [route, setRoute] = useState<SupplyRoute>(line?.supply_route ?? "inventory");
   const hardware = section === "hardware";
   const d = line?.detail ?? {};
+  const src = line ? lineEditSource(line) : null;                     // a released work line shows its task's live owner and dates, not the plan values from release
   const locked = !!line?.released && hardware;                     // how released hardware is supplied is changed on the Equipment tab
   const own = hardware && route !== "inventory";
   const kinds = KIND_CHOICES[section === "installation" || section === "testing" ? "site" : section === "programming" ? "apps" : section];
@@ -141,6 +143,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="itemId" value={itemId} />
           {line ? <><input type="hidden" name="lineId" value={line.id} /><input type="hidden" name="expectedVersion" value={line.version} /></> : null}
+          {src?.fromTask ? <><input type="hidden" name="initialAssigneeId" value={src.assignee_id ?? ""} /><input type="hidden" name="initialNeededBy" value={src.needed_by ?? ""} /><input type="hidden" name="initialStartDate" value={src.start_date ?? ""} /><input type="hidden" name="planAssigneeId" value={line?.assignee_id ?? ""} /><input type="hidden" name="planNeededBy" value={line?.needed_by ?? ""} /><input type="hidden" name="planStartDate" value={line?.start_date ?? ""} /></> : null}
           {line?.booked ? <Alert variant="warning" role="status">This equipment is already with the warehouse. Change it on the Equipment tab; the plan cannot change a booking.</Alert>
             : line?.released ? <Alert role="status">{RELEASED_NOTE}</Alert> : null}
           {line ? <p className="text-sm text-muted-foreground">Section: <span className="font-medium text-foreground">{DP_SECTION_LABELS[line.section]}</span></p> : (
@@ -156,7 +159,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
             <>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Quantity" htmlFor="dl-qty"><Input id="dl-qty" name="qty" type="number" min="0.001" step="any" defaultValue={line?.qty ?? ""} /></Field>
-                <Field label="Needed by" htmlFor="dl-needed" help="Empty means the activation's ready-by date."><Input id="dl-needed" name="neededBy" type="date" defaultValue={line?.needed_by ?? ""} /></Field>
+                <Field label="Needed by" htmlFor="dl-needed" help="Empty means the activation's ready-by date."><Input id="dl-needed" name="neededBy" type="date" defaultValue={src?.needed_by ?? ""} /></Field>
               </div>
               <Field label="Specification" htmlFor="dl-notes" help="Size, model, finish. Without one the line shows Specification pending."><Textarea id="dl-notes" name="notes" rows={2} maxLength={2000} defaultValue={line?.notes ?? ""} /></Field>
               <Field label="How is it supplied?" htmlFor="dl-route" hint={locked ? "Released to Warehouse: changed on the Equipment tab." : undefined}
@@ -176,7 +179,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
                 </Field>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Owner" htmlFor="dl-assignee"><Select id="dl-assignee" name="assigneeId" defaultValue={line?.assignee_id ?? ""}><option value="">Nobody yet</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
+                  <Field label="Owner" htmlFor="dl-assignee"><Select id="dl-assignee" name="assigneeId" defaultValue={src?.assignee_id ?? ""}><option value="">Nobody yet</option>{src?.assignee_id && !members.some((m) => m.id === src.assignee_id) ? <option value={src.assignee_id}>Current owner (no longer on this project)</option> : null}{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
                   <DetailInput k="expected_date" label="Expected on" type="date" defaultValue={d.expected_date} />
                   <DetailInput k="source" label={route === "client" ? "Supplied by" : "Supplier"} defaultValue={d.source} />
                 </div>
@@ -209,13 +212,14 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
               ) : null}
               <div className="grid gap-3 sm:grid-cols-3">
                 <Field label="Owner" htmlFor="dl-assignee" hint="Gets the task at release. Empty means the accountable owner.">
-                  <Select id="dl-assignee" name="assigneeId" defaultValue={line?.assignee_id ?? ""}>
+                  <Select id="dl-assignee" name="assigneeId" defaultValue={src?.assignee_id ?? ""}>
                     <option value="">The accountable owner</option>
+                    {src?.assignee_id && !members.some((m) => m.id === src.assignee_id) ? <option value={src.assignee_id}>Current owner (no longer on this project)</option> : null}
                     {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </Select>
                 </Field>
-                <Field label="Planned start" htmlFor="dl-start"><Input id="dl-start" name="startDate" type="date" defaultValue={line?.start_date ?? ""} /></Field>
-                <Field label="Due" htmlFor="dl-needed" help="Empty means the activation's date."><Input id="dl-needed" name="neededBy" type="date" defaultValue={line?.needed_by ?? ""} /></Field>
+                <Field label="Planned start" htmlFor="dl-start"><Input id="dl-start" name="startDate" type="date" defaultValue={src?.start_date ?? ""} /></Field>
+                <Field label="Due" htmlFor="dl-needed" help="Empty means the activation's date."><Input id="dl-needed" name="neededBy" type="date" defaultValue={src?.needed_by ?? ""} /></Field>
               </div>
               {milestones.length > 0 ? (
                 <Field label="Milestone" htmlFor="dl-ms" help="The task counts toward this milestone's “N of M complete”.">

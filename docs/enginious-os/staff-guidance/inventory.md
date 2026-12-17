@@ -59,7 +59,7 @@ Receive starts from what was sent and is still out, so nothing is typed again. Y
 
 1. Open the job from Today with Receive return, or open the job and choose Receive.
 2. Tick each unit that is back and choose its condition; type how many counted items came back.
-3. Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out.
+3. Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. If a project is archived and equipment is still out, it is listed in the Return form as "archived, equipment still out" only for people who can read that project; otherwise receive it from the request in Today, or scan the unit.
 4. Press Receive return, check the list and confirm.
 5. To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition.
 

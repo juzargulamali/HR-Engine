@@ -515,7 +515,7 @@ export default async function ApprovalsPage() {
                   const request = requestById.get(a.entity_id)!;
                   const insufficientBalance = hasInsufficientBalance(request);
                   return (
-                    <TableRow key={a.id} id={`request-${request.id}`}>
+                    <TableRow key={a.id} id={`request-${request.id}`} className="scroll-mt-16">
                       <TableCell>{employeeName(request.employee_id)}</TableCell>
                       <TableCell className="capitalize">{request.leave_type_code.replace(/_/g, " ")}</TableCell>
                       <TableCell>
@@ -851,13 +851,13 @@ export default async function ApprovalsPage() {
                         }
                       : null;
                   return (
-                    <TableRow key={a.id} id={`request-${recoveryRequest.id}`}>
+                    <TableRow key={a.id} id={`request-${recoveryRequest.id}`} className="scroll-mt-16">
                       <TableCell>{employeeName(recoveryRequest.employee_id)}</TableCell>
                       <TableCell>{EVENT_TYPE_CELL[recoveryRequest.event_type] ?? recoveryRequest.event_type}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
+                      <TableCell className="text-sm text-muted-foreground max-md:min-w-0 max-md:break-words">
                         {recoveryRequest.applicant_route ? APPLICANT_ROUTE_LABELS[recoveryRequest.applicant_route] ?? recoveryRequest.applicant_route : "Legacy HR queue"}
                       </TableCell>
-                      <TableCell className="max-w-md space-y-1 text-sm text-muted-foreground">
+                      <TableCell className="max-w-md space-y-1 text-sm text-muted-foreground max-md:max-w-full max-md:flex-col max-md:items-stretch max-md:whitespace-normal max-md:break-words max-md:[&>*]:min-w-0 max-md:[&>*]:text-left">
                         {windowEvidence ? (
                           <RecoveryWindowEvidence data={windowEvidence} />
                         ) : isSelfClock ? (
@@ -878,7 +878,7 @@ export default async function ApprovalsPage() {
                           </Badge>
                         ) : null}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:flex-col max-md:items-stretch max-md:[&>*]:min-w-0 max-md:[&>*]:text-left">
                         <RecoveryCreditDecisionForm
                           requestId={recoveryRequest.id}
                           originalWorkDate={attendance?.work_date ?? recoveryRequest.work_date}
