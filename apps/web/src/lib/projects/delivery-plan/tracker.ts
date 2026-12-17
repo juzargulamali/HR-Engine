@@ -1,4 +1,5 @@
 import { activationReadiness, hardwareState, lineSchedule, type Tone } from "./insights";
+import { inputIsOpen, type OsExtras } from "./os";
 import { byZone, isClosed, isFulfilled, lineProgress, type DeliveryPlan, type DpItem, type DpLine, type DpSection } from "./model";
 
 /**
@@ -93,6 +94,8 @@ export interface TrackerRow {
   /** Units sent and not yet returned, over all the hardware requirements (the genuine outstanding returns of a finished project). */
   stillOut: number;
   attentionCount: number; needsRequirements: boolean; mine: boolean; needsAttention: boolean; searchText: string;
+  /** Enginious OS 2A + 2B. `hasHardware`: any live hardware requirement. `hasArabic`: any Arabic requirement. `openInputs`: inputs still waiting (not accepted, not marked not needed). All three are false, never "unknown", when the extras were not read. */
+  hasHardware: boolean; hasArabic: boolean; openInputs: number;
 }
 
 export interface TrackerOptions {
@@ -103,6 +106,8 @@ export interface TrackerOptions {
   canAdd: boolean;
   /** This viewer manages the project and may release it (the database still decides). */
   canRelease: boolean;
+  /** What migration 20270120000400 adds (language tags, inputs). Absent = not read: the Arabic and client-input filters then match nothing and say so, they never guess. */
+  extras?: Pick<OsExtras, "line_ext" | "inputs">;
 }
 
 export const stillOutUnits = (lines: readonly DpLine[]) => lines.reduce((n, l) => (l.section === "hardware" && l.equipment && !l.equipment.missing ? n + Math.max(0, (l.equipment.dispatched ?? 0) - (l.equipment.returned ?? 0)) : n), 0);
@@ -170,13 +175,18 @@ export function trackerRow(item: DpItem, o: TrackerOptions, imageName?: string):
   const needsRequirements = item.lines.length === 0 && !o.readOnly;
   const out = stillOutUnits(item.lines);
   const zone = item.zone.trim() || "No zone";
-  const searchText = [item.key, item.title, zone, item.owner_name, imageName, ...item.lines.flatMap((l) => [l.key, l.description, l.task?.assignee_name, l.inv_item_name])].filter(Boolean).join(" ").toLowerCase();
+  const arabicLines = new Set((o.extras?.line_ext ?? []).filter((x) => x.language === "ar").map((x) => x.line_id));
+  const hasArabic = item.lines.some((l) => arabicLines.has(l.id));
+  const openInputs = (o.extras?.inputs ?? []).filter((i) => i.item_id === item.id && inputIsOpen(i)).length;
+  const hasHardware = item.lines.some((l) => l.section === "hardware");
+  const searchText = [item.key, item.title, zone, item.owner_name, imageName, ...item.lines.flatMap((l) => [l.key, l.description, l.task?.assignee_name, l.inv_item_name]), ...(hasArabic ? ["arabic"] : []), ...(o.extras?.inputs ?? []).filter((i) => i.item_id === item.id).map((i) => i.title)].filter(Boolean).join(" ").toLowerCase();
   return {
     id: item.id, key: item.key, zone, title: item.title, qty: item.qty ?? null, released: !!item.released_at, ownerName: item.owner_name,
     neededBy: item.needed_by, overdue: attention.some((a) => a.kind === "item_overdue"), hasImage: !!item.image_file_id,
     cells, progress: progressText(item), next: nextAction(item, o, attention, out), stillOut: out, attentionCount: attention.length, needsRequirements, mine,
     // One definition for the filter, the count and the summary: an open issue (including an activation past its own ready-by date), no requirements, or a finished project's equipment still out.
     needsAttention: attention.length > 0 || needsRequirements || (o.readOnly && out > 0), searchText,
+    hasHardware, hasArabic, openInputs,
   };
 }
 
@@ -198,16 +208,20 @@ export function closedOverview(plan: Pick<DeliveryPlan, "items">): { requirement
 /** The columns worth drawing: a small job with no content requirements has no Content column. */
 export const trackerColumns = (rows: readonly TrackerRow[]): TrackerGroup[] => TRACKER_GROUPS.filter((g) => rows.some((r) => r.cells[g] !== null));
 
-export type TrackerFilter = "all" | "mine" | "attention";
-export const TRACKER_FILTERS: readonly TrackerFilter[] = ["all", "mine", "attention"];
-export const TRACKER_FILTER_LABELS: Record<TrackerFilter, string> = { all: "All", mine: "Mine", attention: "Needs attention" };
+export type TrackerFilter = "all" | "mine" | "attention" | "hardware" | "arabic" | "inputs";
+export const TRACKER_FILTERS: readonly TrackerFilter[] = ["all", "mine", "attention", "hardware", "arabic", "inputs"];
+export const TRACKER_FILTER_LABELS: Record<TrackerFilter, string> = { all: "All", mine: "Mine", attention: "Needs attention", hardware: "Hardware", arabic: "Arabic", inputs: "Client inputs" };
+/** The three filters an older address may carry keep their meaning; an unknown word is "all". */
 export const parseTrackerFilter = (v: string | string[] | undefined): TrackerFilter => {
   const x = Array.isArray(v) ? v[0] : v;
-  return x === "mine" || x === "attention" ? x : "all";
+  return x === "mine" || x === "attention" || x === "hardware" || x === "arabic" || x === "inputs" ? x : "all";
 };
 
 export function trackerCounts(rows: readonly TrackerRow[]): Record<TrackerFilter, number> {
-  return { all: rows.length, mine: rows.filter((r) => r.mine).length, attention: rows.filter((r) => r.needsAttention).length };
+  return {
+    all: rows.length, mine: rows.filter((r) => r.mine).length, attention: rows.filter((r) => r.needsAttention).length,
+    hardware: rows.filter((r) => r.hasHardware).length, arabic: rows.filter((r) => r.hasArabic).length, inputs: rows.filter((r) => r.openInputs > 0).length,
+  };
 }
 
 /** Search and filter the rows already loaded. The row named in the address always stays (a link to an activation must show it), so a filter never hides the place you were sent to. */
@@ -217,6 +231,9 @@ export function filterTrackerRows(rows: readonly TrackerRow[], filter: TrackerFi
     if (openKey && r.key === openKey) return true;
     if (filter === "mine" && !r.mine) return false;
     if (filter === "attention" && !r.needsAttention) return false;
+    if (filter === "hardware" && !r.hasHardware) return false;
+    if (filter === "arabic" && !r.hasArabic) return false;
+    if (filter === "inputs" && r.openInputs === 0) return false;
     return words.every((w) => r.searchText.includes(w));
   });
 }

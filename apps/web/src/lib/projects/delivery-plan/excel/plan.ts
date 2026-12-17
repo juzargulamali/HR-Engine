@@ -1,4 +1,5 @@
-import { DP_SECTIONS, DP_SECTION_LABELS, DP_SECTION_SHEET_NAMES, canEditSection, type DeliveryPlan, type DpItem, type DpLine, type DpSection } from "../model";
+import { DP_SECTIONS, DP_SECTION_LABELS, DP_SECTION_SHEET_NAMES, SUPPLY_ROUTE_LABELS, canEditSection, type DeliveryPlan, type DpItem, type DpLine, type DpSection } from "../model";
+import { validateEntryCell } from "../entry-rules";
 import type { DpSheet, ParsedItemRow, ParsedLineRow, ParsedPlanWorkbook } from "./parse";
 
 /**
@@ -17,7 +18,9 @@ export interface Named { id: string; name: string }
 export type Resolutions = Record<string, string>;
 export type RowStatus = "add" | "update" | "unchanged" | "attention";
 
-export interface RowIssue { field: string; message: string }
+/** What kind of refusal an issue is, for the preview's counts: the same row twice, a row this person may not change, or a cell that is not acceptable. `issueKind` is the one rule that sorts an issue; the planner never has to set it. */
+export type IssueKind = "duplicate" | "protected" | "invalid";
+export interface RowIssue { field: string; message: string; kind?: IssueKind }
 export interface RowChange { field: string; from: string; to: string }
 export interface RowChoice {
   /** Stable for the same workbook: "Deliverables!7:owner", "Breakdown!12:assignee", "Breakdown!12:stock". */
@@ -38,8 +41,16 @@ export interface PreviewRow {
 }
 export interface PayloadItem { ref: string; id: string | null; fields: Record<string, string | number> }
 export interface PayloadLine { item_ref: string | null; item_id: string | null; id: string | null; fields: Record<string, string | number> }
+/**
+ * The preview's headline counts, in the words people ask about. A row can be counted in more than one (a row can be a match AND have an invalid cell).
+ * matches: rows that found a record already in the plan (by ID or by the same name); additions: rows that will create one; duplicates: a row that repeats another row of the file
+ * or would collide with a record; invalid: a cell that cannot be used; protected: a row this person may not change (not the Project Manager, or equipment already with the warehouse);
+ * needChoice: a person or stock name that still needs an answer; proposed: changes to released rows that will go to the Project Manager as proposals.
+ */
+export interface ImportCategories { matches: number; additions: number; duplicates: number; invalid: number; protected: number; needChoice: number; proposed: number }
 export interface ImportPlan {
   summary: { add: number; update: number; unchanged: number; attention: number };
+  categories: ImportCategories;
   rows: PreviewRow[];
   payload: { items: PayloadItem[]; lines: PayloadLine[] };
   /** Things the person should know that do not block the import (for example a cell too long to read, which is left as it is). */
@@ -75,6 +86,27 @@ export function effectiveStatus(row: Pick<PreviewRow, "issues" | "choices" | "ba
 export function willPropose(row: Pick<PreviewRow, "issues" | "choices" | "baseStatus" | "released" | "proposes">, resolutions: Resolutions): boolean {
   if (!row.released || effectiveStatus(row, resolutions) !== "update") return false;
   return row.proposes || row.choices.some((c) => { const v = resolutions[c.ref]; return !!v && v !== "skip" && v !== c.current; });
+}
+
+/** The one rule that sorts an issue into duplicate, protected or invalid. */
+export function issueKind(i: RowIssue): IssueKind {
+  if (i.kind) return i.kind;
+  if (i.message === ONLY_PM || i.message === WITH_WAREHOUSE) return "protected";
+  if (/^This is the same (deliverable|line) as row|already has that (name|line)/i.test(i.message)) return "duplicate";
+  return "invalid";
+}
+/** The counts above for these rows under these answers (the screen calls this again as the person answers choices). `proposed` counts changes that will be proposals. */
+export function categoriesOf(rows: readonly PreviewRow[], resolutions: Resolutions = {}): ImportCategories {
+  const kinds = (r: PreviewRow) => new Set(r.issues.map(issueKind));
+  return {
+    matches: rows.filter((r) => r.key !== null).length,
+    additions: rows.filter((r) => effectiveStatus(r, resolutions) === "add").length,
+    duplicates: rows.filter((r) => kinds(r).has("duplicate")).length,
+    invalid: rows.filter((r) => kinds(r).has("invalid")).length,
+    protected: rows.filter((r) => kinds(r).has("protected")).length,
+    needChoice: rows.filter((r) => r.issues.length === 0 && r.choices.some((c) => { const v = resolutions[c.ref]; return v !== "skip" && !(v && c.candidates.some((x) => x.id === v)); })).length,
+    proposed: rows.filter((r) => willPropose(r, resolutions)).length,
+  };
 }
 
 const low = (s: string) => s.trim().toLowerCase();
@@ -254,6 +286,17 @@ export function planDeliveryImport(input: PlanInput): ImportPlan {
       if (!Number.isFinite(n) || n <= 0 || n >= 1e11) issues.push({ field: "Quantity", message: `"${r.qty}" is not a quantity: use a number more than zero` });
       else if (existing?.qty == null || Number(existing.qty) !== n) set("qty", "Quantity", existing?.qty == null ? "" : qtyText(Number(existing.qty)), qtyText(n), n);
     }
+    let finalRoute: string = existing?.supply_route ?? "inventory";
+    if (r.supply) {
+      const v = validateEntryCell("supply", r.supply);
+      if (!v.ok) issues.push({ field: "Supply", message: v.message });
+      else if (section && section !== "hardware") issues.push({ field: "Supply", message: "Only a Hardware line has a supply route" });
+      else if (v.value && v.value !== finalRoute) {
+        set("supply_route", "Supply", existing ? SUPPLY_ROUTE_LABELS[(existing.supply_route ?? "inventory") as keyof typeof SUPPLY_ROUTE_LABELS] : "", SUPPLY_ROUTE_LABELS[v.value as keyof typeof SUPPLY_ROUTE_LABELS], v.value);
+        finalRoute = String(v.value);
+      }
+    }
+    if (finalRoute !== "inventory" && (r.stockItem || existing?.inv_item_id) && !issues.some((i) => i.field === "Supply")) issues.push({ field: "Supply", message: "A line matched to a stock item is supplied from stock. Clear the stock item on the plan, or use From stock" });
     if (r.stockItem) {
       if (section && section !== "hardware") issues.push({ field: "Stock item", message: "Only a Hardware line names a stock item" });
       // The name already recorded on the line is not a change: nothing to look up, whether or not the stock list can be read.
@@ -282,7 +325,7 @@ export function planDeliveryImport(input: PlanInput): ImportPlan {
     const booked = !!existing && existing.section === "hardware" && !!existing.equipment?.request_status && existing.equipment.request_status !== "draft";
     const needsApproval = Object.keys(fields).filter((f) => f !== "notes" && f !== "section");
     if (booked && (needsApproval.length > 0 || choices.length > 0)) {
-      const label: Record<string, string> = { description: "Description", qty: "Quantity", inv_item_id: "Stock item", assignee_id: "Assigned to", needed_by: "Needed by" };
+      const label: Record<string, string> = { description: "Description", qty: "Quantity", inv_item_id: "Stock item", assignee_id: "Assigned to", needed_by: "Needed by", supply_route: "Supply" };
       for (const f of new Set([...needsApproval, ...choices.map((c) => choiceField[c.ref]!)])) issues.push({ field: label[f] ?? f, message: WITH_WAREHOUSE });
       choices.length = 0;
     }
@@ -313,5 +356,5 @@ export function planDeliveryImport(input: PlanInput): ImportPlan {
   const lines: PayloadLine[] = lineDrafts.filter(send).map((d) => ({ item_ref: d.itemId ? null : d.itemRef ?? null, item_id: d.itemId ?? null, id: d.existingId, fields: answered(d) }));
   const rows = [...itemDrafts, ...lineDrafts].map((d) => d.row);
   const count = (s: RowStatus) => rows.filter((r) => r.status === s).length;
-  return { summary: { add: count("add"), update: count("update"), unchanged: count("unchanged"), attention: count("attention") }, rows, payload: { items, lines }, warnings };
+  return { summary: { add: count("add"), update: count("update"), unchanged: count("unchanged"), attention: count("attention") }, categories: categoriesOf(rows, resolutions), rows, payload: { items, lines }, warnings };
 }

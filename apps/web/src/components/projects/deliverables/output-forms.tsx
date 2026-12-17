@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CRM_ALLOWED_FILE_SUMMARY, validateCrmFileMeta } from "@enginious-hr/domain";
+import { CRM_ALLOWED_FILE_SUMMARY } from "@enginious-hr/domain";
 import { assignOutputReviewer, decideTaskOutput, linkFeedbackToOutput, rerouteOutputReview, saveTaskOutput, submitTaskOutput } from "@/lib/actions/projectsPhase2";
-import { finalizeProjectUpload, getProjectFileUrl, prepareProjectUpload } from "@/lib/actions/projectsFiles";
+import { getProjectFileUrl } from "@/lib/actions/projectsFiles";
 import { ActionForm, Field } from "@/components/sales/action-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { InfoHint } from "@/components/ui/info-hint";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { createClient } from "@/lib/supabase/client";
+import { usePrivateUpload } from "@/components/projects/delivery/media/use-private-upload";
 import { FormDialog, type Done } from "@/components/projects/delivery/delivery-forms";
 
 /** Expected output of a task: what it must produce, how many, and whether it is required before the task can go to review or be completed. Project Manager or the team head. */
@@ -35,7 +35,7 @@ export function ExpectedOutputDialog({ projectId, taskId, taskVersion, current }
 }
 
 type Choice = { id: string; name: string; kind: "file" | "link" };
-type Phase = "idle" | "checking" | "uploading" | "verifying" | "saving";
+type Phase = "idle" | "saving";
 
 /**
  * Submit a version: upload a file, choose a project file, or add an https link. Everything you typed stays if the save is refused. One attempt has one key, so pressing Submit twice or
@@ -56,6 +56,8 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
   const [attemptKey] = useState(() => (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `k-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`));
   const [mode, setMode] = useState<"upload" | "existing" | "link">("upload");
   const [phase, setPhase] = useState<Phase>("idle");
+  const uploader = usePrivateUpload(projectId);
+  const [chosen, setChosen] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vals, setVals] = useState({ fileId: "", snapshotFileId: "", url: "", linkLabel: "", itemCount: String(expected), note: "", mutable: true });
   const set = (p: Partial<typeof vals>) => setVals((v) => ({ ...v, ...p }));
@@ -69,20 +71,11 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
     if (vals.snapshotFileId) fd.set("snapshotFileId", vals.snapshotFileId);
     try {
       if (mode === "upload") {
-        const file = new FormData(e.currentTarget).get("file");
+        const file = chosen;
         if (!(file instanceof File) || file.size === 0) return setError("Choose a file to upload.");
-        const problem = validateCrmFileMeta({ name: file.name, size: file.size, type: file.type });
-        if (problem) return setError(problem);
-        setPhase("checking");
-        const prepared = await prepareProjectUpload({ projectId, name: file.name, size: file.size, type: file.type, purpose: "document", label: vals.linkLabel || file.name, restricted: false });
-        if (prepared.error !== null) return setError(prepared.error);
-        setPhase("uploading");
-        const { error: upErr } = await createClient().storage.from("proj-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
-        if (upErr) return setError("The upload did not complete. Check your connection and try again; your other entries are kept.");
-        setPhase("verifying");
-        const fin = await finalizeProjectUpload(prepared.intentId);
-        if (fin.error) return setError(fin.error);
-        fd.set("fileId", String((fin as { id?: string }).id ?? ""));
+        const up = await uploader.upload(file, { label: vals.linkLabel, purpose: "document", restricted: false });
+        if (up.error !== null) return setError(up.error);
+        fd.set("fileId", up.fileId);
       } else if (mode === "existing") {
         if (!vals.fileId) return setError("Choose one of the project's files.");
         fd.set("fileId", vals.fileId);
@@ -101,14 +94,14 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
       setPhase("idle");
     }
   }
-  const busy = phase !== "idle";
+  const busy = phase !== "idle" || uploader.busy;
   const tabs: { key: typeof mode; label: string }[] = [{ key: "upload", label: "Upload a file" }, { key: "existing", label: "Choose a project file" }, { key: "link", label: "Add a link" }];
   return (
     <form onSubmit={onSubmit} className="space-y-4" data-testid="output-submit-form">
       <div role="tablist" aria-label="How to attach it" className="flex flex-wrap gap-1 rounded-lg border border-border p-1">
-        {tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={mode === t.key} onClick={() => setMode(t.key)} className={`min-h-9 rounded-md px-3 text-sm font-medium ${mode === t.key ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground"}`}>{t.label}</button>)}
+        {tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={mode === t.key} onClick={() => { setMode(t.key); setChosen(null); }} className={`min-h-9 rounded-md px-3 text-sm font-medium ${mode === t.key ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground"}`}>{t.label}</button>)}
       </div>
-      {mode === "upload" ? <Field label="File" htmlFor="ov-file" hint={`${CRM_ALLOWED_FILE_SUMMARY}.`} help="It is stored privately and checked before it can be opened."><Input id="ov-file" name="file" type="file" disabled={busy} /></Field> : null}
+      {mode === "upload" ? <Field label="File" htmlFor="ov-file" hint={`${CRM_ALLOWED_FILE_SUMMARY}.`} help="It is stored privately and checked before it can be opened."><Input id="ov-file" name="file" type="file" disabled={busy} onChange={(e) => setChosen(e.target.files?.[0] ?? null)} /></Field> : null}
       {mode === "existing" ? (
         files === null ? <Alert variant="warning" role="status">The project&apos;s files could not be loaded just now. Upload a file or add a link instead.</Alert>
           : files.length === 0 ? <p className="text-sm text-muted-foreground">There are no project files you can use yet. Upload one or add a link.</p>
@@ -131,7 +124,7 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
         <Field label="Note for the reviewer (optional)" htmlFor="ov-note"><Textarea id="ov-note" rows={2} maxLength={1000} value={vals.note} onChange={(e) => set({ note: e.target.value })} /></Field>
       </div>
       {error ? <Alert variant="destructive" role="alert" data-testid="output-submit-error">{error}</Alert> : null}
-      <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={busy} data-testid="output-submit-go">{{ idle: `Submit version ${nextNo}`, checking: "Checking…", uploading: "Uploading…", verifying: "Verifying…", saving: "Saving…" }[phase]}</Button></div>
+      <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={busy} data-testid="output-submit-go">{uploader.busy ? { idle: "", checking: "Checking…", uploading: "Uploading…", verifying: "Verifying…" }[uploader.phase] : phase === "saving" ? "Saving…" : `Submit version ${nextNo}`}</Button></div>
     </form>
   );
 }

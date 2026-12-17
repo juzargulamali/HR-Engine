@@ -80,3 +80,16 @@ describe("a link followed while the Tracker is already on screen", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("the filter chips", () => {
+  it("shows Arabic and Client inputs only when there is something to show or one is chosen, so the toolbar stays on one line", () => {
+    render(<TrackerList projectId="p1" entries={entries} />);
+    expect(screen.queryByTestId("tracker-filter-arabic")).toBeNull();
+    expect(screen.queryByTestId("tracker-filter-inputs")).toBeNull();
+    expect(screen.getByTestId("tracker-filter-hardware")).toBeTruthy();
+    cleanup();
+    window.history.replaceState(null, "", "/projects/p1/delivery?show=arabic");
+    render(<TrackerList projectId="p1" entries={entries} initialFilter="arabic" />);
+    expect(screen.getByTestId("tracker-filter-arabic").getAttribute("aria-pressed")).toBe("true");   // chosen from an address: shown, with its 0
+  });
+});

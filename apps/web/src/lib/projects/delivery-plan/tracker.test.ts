@@ -210,7 +210,7 @@ describe("rows, columns, filters and search", () => {
     const viaTask = trackerRows(plan([item({ id: "z", key: "D009", owner_id: "u-x", lines: [line({ key: "L9", released_at: "x", task: task({ assignee_id: "u-pm" }) })] })]), opts());
     expect(filterTrackerRows(viaTask, "mine", "", null).map((r) => r.key)).toEqual(["D009"]);
     expect(filterTrackerRows(rows, "attention", "", null).map((r) => r.key)).toEqual(["D003"]);
-    expect(trackerCounts(rows)).toEqual({ all: 3, mine: 1, attention: 1 });
+    expect(trackerCounts(rows)).toMatchObject({ all: 3, mine: 1, attention: 1 });
   });
   it("search reads titles, keys, zones, owners and requirement names; every word must match", () => {
     expect(filterTrackerRows(rows, "all", "lounge", null).map((r) => r.key)).toEqual(["D002"]);
@@ -239,5 +239,36 @@ describe("planSummary counts activations and requirements apart", () => {
     const mixed = plan([item({ id: "a", key: "D001", lines: [line()] }), item({ id: "b", key: "D002", lines: [] })]);
     expect(planSummary(mixed, TODAY)).toMatchObject({ activations: 2, needRequirements: 1, firstNeedingRequirements: "D002" });
     expect(planSummary(plan([]), TODAY)).toMatchObject({ activations: 0, needRequirements: 0, firstNeedingRequirements: null });
+  });
+});
+
+describe("Enginious OS 2A + 2B filters: Hardware, Arabic and Client inputs share the Tracker's rows", () => {
+  const ext = (line_id: string, language: "en" | "ar" | null) => ({ line_id, language, verified_at: null, verified_by_name: null, verified_note: null });
+  const inp = (id: string, item_id: string, status: "requested" | "accepted" | "not_needed") => ({ id, item_id, status } as never);
+  const items = [
+    item({ id: "i1", key: "D001", title: "Screen 1", lines: [line({ id: "c-en", key: "L1", description: "Intro (English)" }), line({ id: "c-ar", key: "L2", description: "Intro (Arabic)" })] }),
+    item({ id: "i2", key: "D002", title: "Screen 2", lines: [hw({ id: "h-a", key: "L3" })] }),
+    item({ id: "i3", key: "D003", title: "Kiosk", lines: [line({ id: "c-x", key: "L4", description: "Loop" })] }),
+  ];
+  const extras = { line_ext: [ext("c-en", "en"), ext("c-ar", "ar")], inputs: [inp("n1", "i1", "requested"), inp("n2", "i3", "accepted"), inp("n3", "i3", "not_needed")] };
+  const rows = trackerRows(plan(items), opts({ extras }));
+  it("Arabic, client inputs and hardware each show exactly the activations that have them, and the counts agree", () => {
+    const keys = (f: "arabic" | "inputs" | "hardware") => filterTrackerRows(rows, f, "", null).map((r) => r.key);
+    expect(keys("arabic")).toEqual(["D001"]);
+    expect(keys("inputs")).toEqual(["D001"]);          // an accepted or not-needed input is not waiting on anyone
+    expect(keys("hardware")).toEqual(["D002"]);
+    expect(trackerCounts(rows)).toMatchObject({ arabic: 1, inputs: 1, hardware: 1, all: 3 });
+  });
+  it("without the extras the Arabic and inputs filters match nothing (they never guess), and the older three still work", () => {
+    const bare = trackerRows(plan(items), opts());
+    expect(filterTrackerRows(bare, "arabic", "", null)).toEqual([]);
+    expect(filterTrackerRows(bare, "inputs", "", null)).toEqual([]);
+    expect(filterTrackerRows(bare, "hardware", "", null).map((r) => r.key)).toEqual(["D002"]);
+    expect(parseTrackerFilter("mine")).toBe("mine");
+    expect(parseTrackerFilter("arabic")).toBe("arabic");
+    expect(parseTrackerFilter("nonsense")).toBe("all");
+  });
+  it("the address keeps the row it names even when a filter would hide it", () => {
+    expect(filterTrackerRows(rows, "arabic", "", "D003").map((r) => r.key)).toEqual(["D001", "D003"]);
   });
 });
