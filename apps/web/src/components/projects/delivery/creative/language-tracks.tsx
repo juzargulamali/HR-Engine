@@ -123,7 +123,7 @@ function Requirement({ projectId, req, language, readOnly, perm }: { projectId: 
       {req.row ? <details className="text-os-ui"><summary className="min-h-11 cursor-pointer py-2 font-medium sm:min-h-0 sm:py-0">Output versions and decisions ({req.row.versions.length})</summary><div className="mt-2"><Versions row={req.row} /></div></details> : null}
       {may ? (
         <div className="flex flex-wrap items-end gap-2">
-          <TagLanguage projectId={projectId} req={req} />
+          {!req.line.released_at || perm.can_manage ? <TagLanguage projectId={projectId} req={req} /> : null}
           <VerifyControls projectId={projectId} req={req} canManage={perm.can_manage} />
           {language ? <RevisionControl projectId={projectId} req={req} language={language} /> : null}
         </div>
