@@ -308,7 +308,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "check condition",
       "inspection"
     ],
-    "summary": "Receive starts from what was sent and is still out, so nothing is typed again. You record what came back and its condition; what you leave unticked stays out. Good equipment is available again at once. Damaged equipment, or equipment needing a check, is held and cannot be reserved until warehouse staff at that warehouse inspect it and record the check.",
+    "summary": "Receive starts from what was sent and is still out, so nothing is typed again. You record what came back and its condition; what you leave unticked stays out. Good equipment is available again at once. Damaged equipment, or equipment needing a check, is held and cannot be reserved until warehouse staff at that warehouse inspect it and record the check. Equipment still out on an archived project can still be booked back: pick the project in the Return form (it is labelled \"archived, equipment still out\"). An archived project with nothing out is not listed, and nothing new can be sent to it.",
     "steps": [
       "Open the job from Today with Receive return, or open the job and choose Receive.",
       "Tick each unit that is back and choose its condition; type how many counted items came back.",
@@ -1226,7 +1226,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "submit for review",
       "mark done"
     ],
-    "summary": "My Work keeps three things apart: My tasks (work you must do), Waiting for my review (work others sent you to accept or send back) and Blockers I can help clear (blocked tasks that name you, or that nobody is named on in a project you manage). Work you sent for review is listed separately as waiting on someone else. A task opens in a panel beside the list, so your search, filters and view stay.",
+    "summary": "My Work keeps three things apart: My tasks (work you must do), Waiting for my review (work others sent you to accept or send back) and Blockers I can help clear (blocked tasks that name you, or that nobody is named on in a project you manage). Work you sent for review is listed separately as waiting on someone else. A task that depends on an unfinished task shows \"Waiting on <that task>\" (or \"+2\" when several are unfinished); it clears by itself once the earlier task is done or cancelled, and it never blocks you from working. A task made for a language shows EN or AR. If the dependencies could not be read, a notice says so. A task opens in a panel beside the list, so your search, filters and view stay.",
     "steps": [
       "Open My Work and choose My tasks, Waiting for my review or Blockers I can help clear.",
       "Open a task. The top says where it stands, when it is due, what blocks it and who can unblock it.",
