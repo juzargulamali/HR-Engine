@@ -34,7 +34,8 @@ const HR_CONTENT_TABLES = [
   "payroll_export_runs",
   "generated_letters",
 ];
-const SYSTEM_TABLES = ["companies", "user_roles"];
+// audit_log_select_sysadmin (20261104000000_account_security_controls.sql) also covers profiles: activation, deactivation and other account-status changes.
+const SYSTEM_TABLES = ["companies", "user_roles", "profiles"];
 
 interface AuditLogSearchParams {
   page?: string;
@@ -73,10 +74,12 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
     // mini-language, so building it from unescaped user input is a filter-
     // injection risk even though it's HR-Admin/Sys-Admin-only.
     const pattern = `%${params.actor}%`;
-    const [{ data: byEmail }, { data: byName }] = await Promise.all([
+    const [{ data: byEmail, error: emailError }, { data: byName, error: nameError }] = await Promise.all([
       supabase.from("profiles").select("id").ilike("email", pattern),
       supabase.from("profiles").select("id").ilike("full_name", pattern),
     ]);
+    // A failed actor search is not "No activity matches these filters".
+    if (emailError || nameError) return <LoadError what="the audit log" retryHref="/audit-log" />;
     actorIds = [...new Set([...(byEmail ?? []), ...(byName ?? [])].map((m) => m.id))];
     if (actorIds.length === 0) actorIds = ["00000000-0000-0000-0000-000000000000"];
   }
@@ -100,9 +103,9 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
   if (rowsError) return <LoadError what="the audit log" retryHref="/audit-log" />;
 
   const actorIdsOnPage = [...new Set((rows ?? []).map((r) => r.actor_id).filter((id): id is string => !!id))];
-  const { data: actorProfiles } = actorIdsOnPage.length
+  const { data: actorProfiles, error: actorsError } = actorIdsOnPage.length
     ? await supabase.from("profiles").select("id, email, full_name").in("id", actorIdsOnPage)
-    : { data: [] as { id: string; email: string; full_name: string | null }[] };
+    : { data: [] as { id: string; email: string; full_name: string | null }[], error: null };
   const actorLabel = new Map((actorProfiles ?? []).map((p) => [p.id, p.full_name ?? p.email]));
 
   const totalPages = count ? Math.max(1, Math.ceil(count / PAGE_SIZE)) : 1;
@@ -126,6 +129,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
       <div>
         <h1 className="text-2xl font-semibold">Audit Log</h1>
         <p className="text-muted-foreground">{scopeLabel}</p>
+        {actorsError ? <p role="alert" className="mt-1 text-sm text-destructive">The names of the people who acted could not be loaded, so their ids are shown instead.</p> : null}
       </div>
 
       <Card>
