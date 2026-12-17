@@ -23,7 +23,13 @@ const fdOf = (o: Record<string, string>) => { const f = new FormData(); for (con
 export async function setLineLanguage(_prev: S, fd: FormData): Promise<S> {
   const p = z.object({ projectId: uuid, lineId: uuid, language: z.union([lang, z.literal("")]), was: z.union([lang, z.literal("")]).optional() }).safeParse(Object.fromEntries(fd));
   if (!p.success) return { error: firstIssue(p.error) };
-  const { data, error } = await (await createClient()).rpc("proj_dp_set_line_language" as never, { p_line_id: p.data.lineId, p_language: p.data.language || null, p_expected: p.data.was === undefined ? "*" : p.data.was } as never);
+  const supabase = await createClient();
+  // The database refuses a stale language with 40001, which PostgREST can retry for a long time: compare first so the person is answered at once (the database stays the last word).
+  if (p.data.was !== undefined) {
+    const cur = await supabase.from("proj_trk_line_ext" as never).select("language").eq("line_id", p.data.lineId).maybeSingle() as unknown as { data: { language: string | null } | null; error: unknown };
+    if (!cur.error && (cur.data?.language ?? "") !== p.data.was && (cur.data?.language ?? "") !== p.data.language) return { error: "The language of this requirement was changed by someone else. Reload the page and try again." };
+  }
+  const { data, error } = await supabase.rpc("proj_dp_set_line_language" as never, { p_line_id: p.data.lineId, p_language: p.data.language || null, p_expected: p.data.was === undefined ? "*" : p.data.was } as never);
   if (error) return failed(error);
   refreshProjects(p.data.projectId);
   return { error: null, notice: (data as unknown as { unchanged?: boolean } | null)?.unchanged ? "It already had that language." : p.data.language ? `Marked ${LANGUAGE_LABELS[p.data.language]}.` : "Language cleared." };

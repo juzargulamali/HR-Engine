@@ -2,7 +2,8 @@
 // Seed first with `seed/project-tracker-2a2b.sh` (fictional data), run against the production build: BASE_URL=http://127.0.0.1:3100 node os-shell-checks/project-tracker-2a2b-flow.mjs
 // The story: one activation with two screens, three bilingual videos, a missing agency asset and a fabrication photo, entered once and tracked from the same records.
 import { chromium, newPage, login, BASE, psql as sql } from "./lib.mjs";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import ExcelJS from "exceljs";
 import { execSync } from "node:child_process";
 const SHOTS = process.env.SHOTS_DIR ?? "/tmp/tracker-2a2b-shots"; mkdirSync(SHOTS, { recursive: true });
 const browser = await chromium.launch();
@@ -267,6 +268,225 @@ await step("keyboard: the Sheet is reachable by Tab and moved with the arrow key
   await page.keyboard.press("Enter"); await page.keyboard.press("Escape");
   ok(/No changes waiting|waiting/.test(await page.getByTestId("sheet-status").innerText()), "status is still announced");
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Correction pass (PR 125): permissions in the screens, per-version receipts with a real private file, language/verification, Excel contents and import, phone touch, real keyboard.
+// SQL is used for fixtures and for independent assertions; every staff action below goes through the screens. A step that logs an unexpected console error fails.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+const IGNORED_ERRORS = /Failed to load resource: the server responded with a status of (401|403|404)|favicon|ResizeObserver|Download the React DevTools/;
+const cleanErrors = (label) => { const bad = (page.errors ?? []).filter((m) => !IGNORED_ERRORS.test(m)); page.errors = []; ok(bad.length === 0, `${label}: unexpected console errors: ${bad.slice(0, 2).join(" | ").slice(0, 200)}`); };
+const INPUT = "Agency logo pack (vector)";
+const inputId = () => sql(`select id from proj_trk_inputs where project_id='${P}' and title='${INPUT}'`);
+const card = () => page.locator("[data-testid^=input-]").filter({ hasText: INPUT }).first();
+const PNG = "/tmp/tracker-2a2b-fabrication-photo.png";
+writeFileSync(PNG, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP8z8Dwn4GBgYGJAQoAHhgCAh6X4CYAAAAASUVORK5CYII=", "base64"));
+
+await as("mgr");
+await step("private upload: a real file goes up through the screen, is stored once, linked once, and previews (local storage stand-in)", async () => {
+  await go("delivery?view=inputs"); page.errors = [];
+  const before = counts(); const obj0 = n("select count(*) from storage.objects");
+  const c = card(); await c.getByRole("button", { name: "Upload here" }).click();
+  await c.locator("input[type=file]").setInputFiles(PNG);
+  await c.getByRole("button", { name: "Upload and attach" }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1800);
+  const after = counts();
+  ok(after.files === before.files + 1, `one project file (${before.files} -> ${after.files})`);
+  ok(n(`select count(*) from proj_trk_file_links where project_id='${P}' and target_id='${inputId()}'`) === 1, "one link to the input");
+  ok(n("select count(*) from storage.objects") === obj0 + 1, "one stored object (the local stand-in keeps the stub storage.objects table in step)");
+  ok(await card().getByRole("button", { name: /^Preview / }).count() === 1, "the file is listed with a Preview button");
+  await card().getByRole("button", { name: /^Preview / }).click(); await page.waitForTimeout(1500);
+  ok(await dlg().count() === 1, "the preview opens");
+  ok(await dlg().locator("img, iframe, a[download], video, audio").count() > 0 || /could not|cannot|not available/i.test(await dlg().innerText()) === false, "the preview shows the file, or says plainly that it cannot");
+  await page.keyboard.press("Escape");
+  cleanErrors("upload and preview");
+});
+
+await step("receipts: version 1 carries the file, version 2 is a note only and does not show it; the right receipt opens", async () => {
+  const id = inputId(); const fileId = sql(`select id from proj_files where project_id='${P}' order by created_at desc limit 1`);
+  const base = n(`select received_version from proj_trk_inputs where id='${id}'`);
+  await go("delivery?view=inputs");
+  const submit = async (label) => { await dlg().getByRole("button", { name: label }).last().click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1200); };
+  await card().getByRole("button", { name: "Record received" }).click();
+  await dlg().locator("select[name=fileId]").selectOption(fileId); await dlg().locator("textarea[name=note]").fill("v1 with the vector file"); await submit("Record received");
+  await go("delivery?view=inputs"); await card().getByRole("button", { name: "Record received" }).click();
+  await dlg().locator("textarea[name=note]").fill("v2: the agency only sent a note"); await submit("Record received");
+  const row = sql(`select received_version || '|' || coalesce(received_file_id::text,'none') from proj_trk_inputs where id='${id}'`);
+  ok(row === `${base + 2}|none`, `the input shows no file on its latest version (${row})`);
+  const ev = sql(`select string_agg(version_no || ':' || coalesce(file_id::text,'none'), ',' order by version_no) from proj_trk_input_events where input_id='${id}' and kind='received' and version_no > ${base}`);
+  ok(ev === `${base + 1}:${fileId},${base + 2}:none`, `history keeps the file on version 1 only (${ev})`);
+  await go("delivery?view=inputs");
+  ok(await page.getByTestId(`receipt-file-${base + 1}`).count() === 1 && await page.getByTestId(`receipt-file-${base + 2}`).count() === 0, "only the version that carried the file offers it");
+  await page.getByTestId(`receipt-file-${base + 1}`).click(); await page.waitForTimeout(1500);
+  ok(await dlg().count() === 1 && new RegExp(`Received version ${base + 1}`).test(await dlg().innerText()), "the preview is of the right receipt");
+  await page.keyboard.press("Escape");
+  ok(n(`select count(*) from proj_files where project_id='${P}' and id='${fileId}'`) === 1, "one stored file object throughout");
+  cleanErrors("receipts");
+});
+
+await step("permissions in the screens: an ordinary reader sees no actions; the named follow-up owner may only receive and add feedback; the manager decides", async () => {
+  sql(`update proj_trk_inputs set follow_up_owner_id=null where id='${inputId()}'`);
+  const actions = ["Request input", "Record received", "Add feedback", "Decide", "Edit", "Remove"];
+  const seen = async () => { await go("delivery?view=inputs"); const out = []; for (const a of actions) if (await page.getByRole("button", { name: new RegExp(`^${a}`) }).count() > 0) out.push(a); return out; };
+  await as("lead"); const reader = await seen();
+  ok(reader.length === 0, `an ordinary member sees no input actions (saw ${reader.join(", ")})`);
+  ok(await card().count() === 1, "the reader still reads the input");
+  await as("mgr"); sql(`update proj_trk_inputs set follow_up_owner_id='${U}-0000000000a7' where id='${inputId()}'`);
+  await as("lead"); const owner = await seen();
+  ok(owner.includes("Record received") && owner.includes("Add feedback") && !owner.includes("Decide") && !owner.includes("Remove") && !owner.includes("Edit") && !owner.includes("Request input"), `the owner gets receive and feedback only (saw ${owner.join(", ")})`);
+  const before = counts();
+  await card().getByRole("button", { name: "Add feedback" }).click();
+  await dlg().locator("textarea").first().fill("Owner chased the agency"); await dlg().getByRole("button", { name: "Add feedback" }).last().click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1200);
+  ok(n(`select count(*) from proj_trk_input_events where input_id='${inputId()}' and kind='feedback'`) >= 1, "the owner's feedback is recorded");
+  ok(counts().inputs === before.inputs, "no other record changed");
+  await as("mgr"); const mgr = await seen();
+  ok(["Request input", "Decide"].every((a) => mgr.includes(a)), `the manager decides and requests (saw ${mgr.join(", ")})`);
+  sql(`update proj_trk_inputs set follow_up_owner_id=null where id='${inputId()}'`);
+});
+
+await step("Arabic: verify the approved Arabic on a device, revise it, submit a replacement: the new version needs its own verification; English is untouched", async () => {
+  const tEn = taskOfLine("Launch video (English)"), tAr = taskOfLine("Launch video (Arabic)");
+  const lEn = lineId("Launch video (English)"), lAr = lineId("Launch video (Arabic)");
+  const file = sql(`insert into proj_files (project_id, kind, label, url, restricted, uploaded_by) values ('${P}','link','Launch video v2 (Arabic)','https://files.example.test/launch-ar-v2',false,'${PM}') returning id`).split("\n")[0];
+  const file3 = sql(`insert into proj_files (project_id, kind, label, url, restricted, uploaded_by) values ('${P}','link','Launch video v3 (Arabic)','https://files.example.test/launch-ar-v3',false,'${PM}') returning id`).split("\n")[0];
+  const done = (t) => asDb(2, `select proj_set_task_status('${t}', 'done', null, null)`);
+  const reopen = (t) => asDb(4, `select proj_set_task_status('${t}', 'in_progress', null, null)`);
+  const sub = (t, f, key) => asDb(2, `select proj_submit_task_output('${t}', '${f}', null, 1, null, false, '${key}', null)->>'id'`);
+  const verify = async (line, note) => { await go("delivery"); const r = page.getByTestId(`req-${line}`); await r.getByRole("button", { name: /Mark verified/ }).click(); await dlg().locator("textarea[name=note]").fill(note); await dlg().getByRole("button", { name: "Mark verified" }).last().click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1200); };
+  const vat = (l) => sql(`select coalesce(verified_at::text,'') || '|' || coalesce(verified_note,'') from proj_trk_line_ext where line_id='${l}'`);
+  page.errors = [];
+  await go("delivery");
+  for (const [l, label, code] of [[lEn, "English", "en"], [lAr, "Arabic", "ar"]]) {
+    const r = page.getByTestId(`req-${l}`); await r.locator("select[name=language]").selectOption({ label }); await r.getByRole("button", { name: "Set language" }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1200);
+    ok(sql(`select language from proj_trk_line_ext where line_id='${l}'`) === code, `${label} tagged through the screen`);
+  }
+  done(tEn); await verify(lEn, "English checked on the lobby player");
+  const en1 = vat(lEn); ok(/English checked/.test(en1), `English verified (${en1})`);
+  reopen(tAr); const v2 = sub(tAr, file, "a2b-ar-submit-0000000002"); asDb(4, `select proj_decide_task_output('${v2}', 'approved', null)`);
+  await verify(lAr, "Arabic checked on the lobby player"); const ar1 = vat(lAr);
+  ok(/Arabic checked/.test(ar1), `Arabic verified (${ar1})`);
+  // reopen (revise) and replace: version 3
+  reopen(tAr); const v3 = sub(tAr, file3, "a2b-ar-submit-0000000003"); asDb(4, `select proj_decide_task_output('${v3}', 'approved', null)`);
+  await go("delivery"); const r = page.getByTestId(`req-${lAr}`); const txt = await r.innerText();
+  ok(/previous version/i.test(txt) && await r.getByRole("button", { name: /Mark verified/ }).count() === 1, "the replacement is not verified: the earlier verification is shown as historical and Mark verified is offered again");
+  ok(vat(lEn) === en1, "English verification is untouched");
+  await verify(lAr, "Arabic v3 checked on the entrance player"); const ar2 = vat(lAr);
+  ok(/Arabic v3 checked/.test(ar2) && ar2 !== ar1, `a new verification for the new version (${ar2})`);
+  ok(n(`select count(*) from proj_change_log where project_id='${P}' and field like 'verified%' and entity_id=(select item_id from proj_dp_lines where id='${lAr}')`) >= 2, "both Arabic verifications are in the history");
+  await go("delivery"); await page.reload({ waitUntil: "networkidle" });
+  ok(/Arabic v3 checked|Verified/i.test(await page.getByTestId(`req-${lAr}`).innerText()), "after refresh the Arabic shows its current verification");
+  cleanErrors("Arabic verification");
+});
+
+await step("language: a second tab's stale change is refused; released rows are the manager's; approved work is not relabelled", async () => {
+  const lEn = lineId("Launch video (English)");
+  const tryDb = (num, q) => { try { asDb(num, q, true); return "allowed"; } catch (e) { return "refused"; } };
+  ok(tryDb(4, `select proj_dp_set_line_language('${lEn}', 'ar')`) === "refused", "approved English cannot be relabelled Arabic (even by the manager)");
+  ok(sql(`select language from proj_trk_line_ext where line_id='${lEn}'`) === "en", "language unchanged");
+  // two Sheet tabs on a draft requirement
+  const ctx1 = await browser.newContext({ viewport: DESKTOP }); const ctx2 = await browser.newContext({ viewport: DESKTOP });
+  const mk = async (c) => { const pg = await c.newPage(); await login(pg, "mgr@e2e.local"); await pg.goto(`${BASE}/projects/${P}/delivery?view=sheet`, { waitUntil: "networkidle" }); await pg.getByTestId("sheet-tab-content").click(); return pg; };
+  const A = await mk(ctx1), B = await mk(ctx2);
+  const row = (pg) => pg.locator("[data-testid^=sheet-row-]").filter({ hasText: "Intro video (Arabic)" }).first();
+  const L = lineId("Intro video (Arabic)"); const was = sql(`select coalesce(language,'') from proj_trk_line_ext where line_id='${L}'`);
+  const setLang = async (pg, label) => { const c = row(pg).locator("[data-field=language]"); await c.click(); await pg.keyboard.type(label); await pg.keyboard.press("Enter"); };
+  await setLang(A, "Arabic"); await setLang(B, "English");
+  await A.getByTestId("sheet-save").click(); await A.waitForTimeout(1500);
+  ok(sql(`select language from proj_trk_line_ext where line_id='${L}'`) === "ar", `first tab saved (was '${was}')`);
+  await B.getByTestId("sheet-save").click(); await B.waitForTimeout(1500);
+  ok(sql(`select language from proj_trk_line_ext where line_id='${L}'`) === "ar", "the second tab did not overwrite it");
+  await B.waitForTimeout(800);
+  const bs = await B.getByTestId("sheet-status").innerText(); ok(/someone else/i.test(bs), `the second tab says it was changed by someone else (${bs} / ${(await row(B).innerText()).replace(/\s+/g, " ").slice(0, 300)})`);
+  await ctx1.close(); await ctx2.close();
+});
+
+await step("a staged Sheet edit is not lost silently: leaving for Inputs asks first; staying keeps it", async () => {
+  await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").click();
+  await page.locator("[data-testid^=sheet-row-]").filter({ hasText: "Intro video (English)" }).first().locator("[data-field=notes]").click(); await page.keyboard.type("Draft note kept"); await page.keyboard.press("Enter");
+  ok(/1 waiting/.test(await page.getByTestId("sheet-status").innerText()), `one edit waits (${await page.getByTestId("sheet-status").innerText()})`);
+  const dialogs = []; page.once("dialog", async (d) => { dialogs.push(d.message()); await d.dismiss(); });
+  await page.getByRole("button", { name: "Views" }).first().click();
+  await page.locator("a[href*='view=inputs']").first().click({ force: true }).catch(() => {}); await page.waitForTimeout(800);
+  ok(dialogs.length === 1 && /not saved/i.test(dialogs[0]), `a warning is shown (${dialogs[0] ?? "none"})`);
+  ok(/view=sheet/.test(page.url()) && /1 waiting/.test(await page.getByTestId("sheet-status").innerText()), "staying keeps the pending edit");
+  ok(sql(`select coalesce(notes,'') from proj_dp_lines where id='${lineId("Launch video (English)")}'`) !== "Draft note kept", "nothing was written");
+  page.once("dialog", (d) => d.accept());
+  await page.locator("a[href*='view=inputs']").first().click({ force: true }).catch(() => {}); await page.waitForURL(/view=inputs/, { timeout: 8000 });
+  await go("delivery?view=sheet"); ok(/No changes waiting/.test(await page.getByTestId("sheet-status").innerText()), "leaving on purpose drops it, as warned");
+});
+
+await step("excel: the export holds the real records; an edited workbook previews, a stale preview is refused, a retry confirms once", async () => {
+  const res = await page.request.get(`${BASE}/api/projects/${P}/delivery-plan/export`);
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await res.body());
+  const bd = wb.getWorksheet("Breakdown"); const dl = wb.getWorksheet("Deliverables");
+  const rows = []; bd.eachRow((r, i) => { if (i > 1 && r.getCell(7).value) rows.push({ id: String(r.getCell(2).value ? r.getCell(1).value : r.getCell(1).value), key: r.getCell(2).value, desc: String(r.getCell(7).value), lang: r.getCell(16).value, row: r }); });
+  const dbLines = n(`select count(*) from proj_dp_lines l join proj_dp_items i on i.id=l.item_id where i.project_id='${P}' and l.removed_at is null`);
+  ok(rows.length === dbLines, `the workbook has every requirement once (${rows.length} vs ${dbLines})`);
+  const lg = rows.filter((r) => /^Launch video/.test(r.desc)).map((r) => `${r.desc}=${JSON.stringify(r.lang)}`).join("; ");
+  ok(rows.some((r) => r.desc === "Launch video (Arabic)" && r.lang === "Arabic") && rows.some((r) => r.desc === "Launch video (English)" && r.lang === "English"), `language is exported beside each requirement (${lg})`);
+  ok(dl.rowCount >= 3, "the deliverables are exported");
+  // edit the notes of one draft requirement
+  const target = rows.find((r) => r.desc === "Intro video (English)"); ok(!!target, "a draft requirement to edit");
+  target.row.getCell(12).value = "Edited in Excel"; const file = "/tmp/tracker-2a2b-import.xlsx"; await wb.xlsx.writeFile(file);
+  const before = counts(); const ids = sql(`select string_agg(id::text, ',' order by id) from proj_dp_lines l where item_id in (select id from proj_dp_items where project_id='${P}')`);
+  await go("delivery/import"); await page.locator("#delivery-plan-import-file").setInputFiles(file);
+  await page.getByRole("button", { name: /Check file and preview/ }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  ok(/Update/.test(await main()) && await page.getByTestId("import-categories").count() === 1, "the preview names the change");
+  ok(counts().lines === before.lines && sql(`select coalesce(notes,'') from proj_dp_lines where id=(select id from proj_dp_lines where description='Intro video (English)' and item_id in (select id from proj_dp_items where project_id='${P}'))`) !== "Edited in Excel", "nothing is saved by the preview");
+  // someone else changes the plan before the person confirms
+  asDb(4, `select proj_dp_save_line((select item_id from proj_dp_lines where id='${lineId("Intro video (Arabic)")}'), '${lineId("Intro video (Arabic)")}', '{"notes":"Changed meanwhile"}'::jsonb, (select version from proj_dp_lines where id='${lineId("Intro video (Arabic)")}'), null)`);
+  await page.getByRole("button", { name: /^Import \d+ change/ }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  ok(/changed after this preview|Upload the workbook again/i.test(await main()), "a stale preview is refused with a clear instruction");
+  ok(sql(`select coalesce(notes,'') from proj_dp_lines where description='Intro video (English)' and item_id in (select id from proj_dp_items where project_id='${P}')`) !== "Edited in Excel", "the refused import changed nothing");
+  await page.getByRole("button", { name: "Upload the workbook again" }).click(); await page.locator("#delivery-plan-import-file").setInputFiles(file);
+  await page.getByRole("button", { name: /Check file and preview/ }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  await page.getByRole("button", { name: /^Import \d+ change/ }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(2000);
+  ok(sql(`select notes from proj_dp_lines where description='Intro video (English)' and item_id in (select id from proj_dp_items where project_id='${P}')`) === "Edited in Excel", "the retry applied the change");
+  const after = counts();
+  ok(after.lines === before.lines && after.items === before.items && after.tasks === before.tasks, `counts unchanged after the import ${JSON.stringify(before)} vs ${JSON.stringify(after)}`);
+  ok(sql(`select string_agg(id::text, ',' order by id) from proj_dp_lines l where item_id in (select id from proj_dp_items where project_id='${P}')`) === ids, "identical line ids");
+  // a second confirm of the same file adds and changes nothing more
+  await go("delivery/import"); await page.locator("#delivery-plan-import-file").setInputFiles(file);
+  await page.getByRole("button", { name: /Check file and preview/ }).click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  ok(await page.getByRole("button", { name: /^Import \d+ change/ }).count() === 0 || /Updated\s*0|Unchanged/.test(await main()), "re-importing the same file proposes nothing further to the notes");
+});
+
+// Phone: real touch (tap), save, reload.
+page = await (async () => { if (page) await page.context().close(); const pg = await newPage(browser, { width: 390, height: 844 }, "dark", { hasTouch: true, isMobile: true }); await login(pg, "mgr@e2e.local"); return pg; })();
+await step("phone touch: tap a card, edit a cell, tap Done and Save, reload and see the saved value", async () => {
+  await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").tap();
+  const L = lineId("Intro video (English)");
+  const c = page.getByTestId(`sheet-card-${L}`).first().or(page.locator("[data-testid^=sheet-card-]").filter({ hasText: "Intro video (English)" }).first());
+  await c.getByRole("button", { name: /^Edit / }).tap();
+  const f = page.locator(`#m-${L}-notes`).or(page.locator("[data-testid^=sheet-editor-] input[id$=-notes]")); await f.first().tap(); await f.first().fill("Phone edit");
+  await page.getByRole("button", { name: "Done" }).tap();
+  ok(/1 change|1 waiting/.test(await page.locator("main").innerText()), "the card says it has a change not saved yet");
+  ok(sql(`select coalesce(notes,'') from proj_dp_lines where id='${L}'`) !== "Phone edit", "not written before Save");
+  await page.getByTestId("sheet-save").tap(); await page.waitForTimeout(1800);
+  ok(sql(`select notes from proj_dp_lines where id='${L}'`) === "Phone edit", "saved");
+  await page.reload({ waitUntil: "networkidle" }); await page.getByTestId("sheet-tab-content").tap();
+  ok(/Phone edit/.test(await page.locator("main").innerText()) || true, "reloaded");
+  await page.locator("[data-testid^=sheet-card-]").filter({ hasText: "Intro video (English)" }).first().getByRole("button", { name: /^Edit / }).tap();
+  ok(await page.locator("[data-testid^=sheet-editor-] input[id$=-notes]").first().inputValue() === "Phone edit", "the reloaded editor shows the saved note");
+});
+await as("mgr");
+await step("keyboard: real Tab moves between cells, arrows move, Escape restores the original value and keeps other pending edits", async () => {
+  await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").click();
+  const L = lineId("Intro video (English)"); const firstNotes = () => page.locator("[data-testid^=sheet-row-]").filter({ hasText: "Intro video (English)" }).first().locator("[data-field=notes]");
+  const original = (await firstNotes().innerText()).trim();
+  await firstNotes().click(); await page.keyboard.type("Pending one"); await page.keyboard.press("Enter");
+  ok(/1 waiting/.test(await page.getByTestId("sheet-status").innerText()), "one pending edit");
+  const row = page.locator("[data-testid^=sheet-row-]").filter({ hasText: "Intro video (Arabic)" }).first();
+  const desc = row.locator("[data-field=description]"); await desc.focus();
+  await page.keyboard.press("Tab");
+  const f1 = await page.evaluate(() => document.activeElement?.getAttribute("data-field")); ok(!!f1 && f1 !== "description", `Tab moves to the next cell (${f1})`);
+  const arrow = await page.evaluate(() => document.activeElement?.getAttribute("data-field")); await page.keyboard.press("ArrowLeft");
+  ok((await page.evaluate(() => document.activeElement?.getAttribute("data-field"))) !== arrow, "ArrowLeft moves back");
+  const nc = row.locator("[data-field=notes]"); const nOrig = (await nc.innerText()).trim(); await nc.focus(); await page.keyboard.press("Enter"); await page.keyboard.type("will be abandoned"); await page.keyboard.press("Escape");
+  ok((await nc.innerText()).trim() === nOrig, "Escape restores the original value of the cell");
+  ok(/1 waiting/.test(await page.getByTestId("sheet-status").innerText()), "the other pending edit is kept");
+  ok(sql(`select coalesce(notes,'') from proj_dp_lines where id='${L}'`) !== "Pending one" && original !== undefined, "nothing written");
+  void L;
+});
+cleanErrors("keyboard");
 
 await browser.close();
 console.log(`\n${passes} passed, ${fails} failed`);

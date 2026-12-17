@@ -192,7 +192,12 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
 
   // 3. Language: its own database function (it keeps the language beside the requirement, not in it).
   for (const { e, row } of languages) {
-    const { error } = await loose.rpc("proj_dp_set_line_language", { p_line_id: e.targetId, p_language: e.value as string | null, p_expected: e.expectedValue === undefined ? "*" : String(e.expectedValue ?? "") });
+    // The database refuses a stale language with 40001, which PostgREST can retry for a long time: check the language the cell showed first, so the refusal is answered at once (the database stays the last word if two saves race).
+    if (e.expectedValue !== undefined) {
+      const now = await languageNow(e.targetId);
+      if ((now.value ?? "") !== (e.expectedValue ?? "") && (now.value ?? "") !== (e.value ?? "")) { set(e.id, { status: "conflict", message: "Someone else changed this row since you opened it", current: now, currentVersion: row.line.version }); continue; }
+    }
+    const { error} = await loose.rpc("proj_dp_set_line_language", { p_line_id: e.targetId, p_language: e.value as string | null, p_expected: e.expectedValue === undefined ? "*" : String(e.expectedValue ?? "") });
     if (error) { const err = error; if (err.code === "40001") set(e.id, await conflict(e)); else { const f = failure(err); set(e.id, { status: f.status, message: f.message }); } } else set(e.id, { status: "saved", version: row.line.version });
   }
 
