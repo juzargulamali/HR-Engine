@@ -100,6 +100,11 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
     const x = c.line_id ? lineOf.get(c.line_id) : undefined;
     return x ? `${x.l.key} ${x.i.title}: ${x.l.description}` : "A requirement";
   };
+  // The released line's task holds the live owner and dates; an owner or date proposal is compared with the plan's stored value, so show the task's value too (data already loaded with the plan: no extra read).
+  const liveOf = (c: { line_id: string | null }): Partial<Record<string, string | null>> => {
+    const t = c.line_id ? lineOf.get(c.line_id)?.l.task : null;
+    return t ? { assignee_id: t.assignee_id ?? null, needed_by: t.due_date ?? null, start_date: t.start_date ?? null } : {};
+  };
   const base = `/projects/${id}`;
   const scope = plan.scope;
   const pendingNames = (scope?.pending ?? []).map((t) => String(t.name ?? "")).filter(Boolean);
@@ -321,7 +326,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
                 {proposed.map((c) => (
                   <li key={c.id} className="space-y-2 py-3">
                     <p className="break-words text-sm font-medium">{changeTarget(c)}</p>
-                    <ul className="list-disc pl-5 text-sm">{describeChange(c, nameOf).map((t) => <li key={t} className="break-words">{t}</li>)}</ul>
+                    <ul className="list-disc pl-5 text-sm">{describeChange(c, nameOf, liveOf(c)).map((t) => <li key={t} className="break-words">{t}</li>)}</ul>
                     <p className="text-os-ui text-muted-foreground">Proposed by {c.proposed_by_name} · {formatDateTime(c.proposed_at)}{c.source === "excel" ? " · from an Excel import" : ""}{c.reason ? ` · Reason: ${c.reason}` : ""}</p>
                     {manage ? <DecideChange projectId={id} changeId={c.id} canDecide /> : c.proposed_by === userId && !readOnly ? <DecideChange projectId={id} changeId={c.id} canDecide={false} /> : <Muted>Waiting for the Project Manager&apos;s decision.</Muted>}
                   </li>
