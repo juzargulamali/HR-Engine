@@ -214,3 +214,19 @@ describe("detailText", () => {
     expect(detailText(line({ section: "content" }))).toBe("");
   });
 });
+
+describe("lineEditSource: what the line edit form shows", () => {
+  const line = { section: "content" as const, released: true, assignee_id: "old", needed_by: "2027-03-10", start_date: "2027-03-01" };
+  const task = { assignee_id: "new", due_date: "2027-03-24", start_date: "2027-03-15" };
+  it("takes the task's owner and dates for a released work line", async () => {
+    const { lineEditSource } = await import("./insights");
+    expect(lineEditSource({ ...line, task })).toEqual({ assignee_id: "new", needed_by: "2027-03-24", start_date: "2027-03-15", fromTask: true });
+  });
+  it("keeps the plan values when unreleased, without a task, or for hardware; an owner id the task does not carry falls back to the line", async () => {
+    const { lineEditSource } = await import("./insights");
+    expect(lineEditSource({ ...line, released: false, task }).fromTask).toBe(false);
+    expect(lineEditSource({ ...line, task: null })).toEqual({ assignee_id: "old", needed_by: "2027-03-10", start_date: "2027-03-01", fromTask: false });
+    expect(lineEditSource({ ...line, section: "hardware", task }).assignee_id).toBe("old");
+    expect(lineEditSource({ ...line, task: { due_date: "2027-03-24" } as never }).assignee_id).toBe("old");
+  });
+});

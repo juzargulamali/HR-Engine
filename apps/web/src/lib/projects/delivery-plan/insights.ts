@@ -1,5 +1,5 @@
 import {
-  isClosed, isFulfilled, lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpMilestone, type SupplyRoute,
+  isClosed, isFulfilled, lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpMilestone, type DpTask, type SupplyRoute,
 } from "./model";
 
 /**
@@ -19,6 +19,17 @@ export function lineSchedule(item: Pick<DpItem, "owner_name" | "needed_by">, l: 
   if (isWork(l) && l.task) return { owner: l.task.assignee_name, ownerInherited: false, start: l.task.start_date ?? null, due: l.task.due_date, fromTask: true };
   const owner = l.assignee_name ?? item.owner_name;
   return { owner, ownerInherited: !l.assignee_name && !!item.owner_name, start: l.start_date ?? null, due: l.needed_by ?? item.needed_by, fromTask: false };
+}
+
+/**
+ * What the line edit form should show for owner, start and due. For a released work line the linked task is the source (as in lineSchedule): a reassignment or a date move made
+ * on Work or My Work never writes back to the plan line, so the line's own values are stale. Anything the task does not carry (an older payload without the owner id) falls back
+ * to the line's value. Before release, or with no task, the plan's own values.
+ */
+export function lineEditSource(l: { section: DpLine["section"]; released: boolean; assignee_id: string | null; needed_by: string | null; start_date?: string | null; task?: Pick<DpTask, "assignee_id" | "due_date" | "start_date"> | null }): { assignee_id: string | null; needed_by: string | null; start_date: string | null; fromTask: boolean } {
+  const t = l.released && l.section !== "hardware" ? l.task : null;
+  if (!t) return { assignee_id: l.assignee_id, needed_by: l.needed_by, start_date: l.start_date ?? null, fromTask: false };
+  return { assignee_id: t.assignee_id === undefined ? l.assignee_id : t.assignee_id, needed_by: t.due_date, start_date: t.start_date === undefined ? (l.start_date ?? null) : t.start_date, fromTask: true };
 }
 
 /** The state of a hardware line in words. A line without a stock match stays visible with a state that says what it needs; nothing else is held up by it. */
