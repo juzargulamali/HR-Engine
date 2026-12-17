@@ -5,6 +5,15 @@ import type { DeliveryPlan, DpItem, DpLine } from "@/lib/projects/delivery-plan/
 
 vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...(rest as Record<string, unknown>)}>{children}</a> }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/projects/p1/delivery", useSearchParams: () => new URLSearchParams() }));
+// Enginious OS 2A + 2B server actions: the view only draws their forms here.
+vi.mock("@/lib/actions/projectsSheet", () => ({}));
+vi.mock("@/lib/actions/projectsScopeLinks", () => ({}));
+vi.mock("@/lib/actions/projectsDuplicate", () => ({}));
+vi.mock("@/lib/actions/projectsInputs", () => ({}));
+vi.mock("@/lib/actions/projectsLanguages", () => ({}));
+vi.mock("@/lib/actions/projectsMedia", () => ({}));
+vi.mock("@/lib/actions/projectsFiles", () => ({}));
+vi.mock("@/lib/actions/projectsQuickAddPaste", () => ({}));
 vi.mock("@/lib/actions/projectsDeliveryPlan", () => ({
   saveDeliverable: vi.fn(), removeDeliverable: vi.fn(), savePlanLine: vi.fn(), removePlanLine: vi.fn(), delegatePlanSection: vi.fn(), releaseDeliveryPlan: vi.fn(),
   raisePlanCorrection: vi.fn(), decidePlanCorrection: vi.fn(), decidePlanChange: vi.fn(), addPlanSequence: vi.fn(), seedPlanScope: vi.fn(), reconcilePlanTask: vi.fn(), addPlanLines: vi.fn(), reorderPlanLines: vi.fn(),

@@ -16,6 +16,14 @@ import { MilestonePanel, PlanSummaryStrip } from "@/components/projects/delivery
 import { PlanTimeline } from "@/components/projects/delivery/plan-timeline";
 import { QuickAddDialog } from "@/components/projects/delivery/quick-add-dialog";
 import { TrackerList, type TrackerEntry } from "@/components/projects/delivery/tracker-list";
+import { SheetView } from "@/components/projects/delivery/sheet/sheet-view";
+import { HandoverLinks } from "@/components/projects/delivery/handover/handover-links";
+import { DuplicateActivationDialog } from "@/components/projects/delivery/handover/duplicate-activation-dialog";
+import { LanguageTracks } from "@/components/projects/delivery/creative/language-tracks";
+import { InputsPanel } from "@/components/projects/delivery/inputs/inputs-panel";
+import { FileAttachments } from "@/components/projects/delivery/media/file-attachments";
+import { filesOf, type OsExtras } from "@/lib/projects/delivery-plan/os";
+import type { RegisterRow } from "@/lib/projects/phase2/model";
 import { ReorderableLines } from "@/components/projects/delivery/reorderable-lines";
 import {
   detailText, hardwareState, lateDependency, lineAttention, lineSchedule, planSummary, routeOf, timelineModel,
@@ -34,7 +42,15 @@ export interface DeliveryPlanViewProps {
   members: Option[]; stock: Option[]; stockFailed: boolean; images: Option[]; imagesFailed: boolean;
   nameOfUser: (id: string) => string;
   /** Breakdown (the working view, the default) or the Work schedule (`timeline` in the address, `work-schedule` accepted too). Both draw the same plan records. */
-  view?: "breakdown" | "timeline" | "deliverables";
+  view?: "breakdown" | "timeline" | "deliverables" | "sheet" | "inputs";
+  /** Enginious OS 2A + 2B: language tags, client inputs, handover links and file links, read once beside the plan. Absent = the database has not applied migration 20270120000100 (the plan draws as before). */
+  extras?: OsExtras | null;
+  /** The extras could not be read: said once on the page, and the parts that need them are not drawn (never drawn as empty). */
+  extrasFailed?: boolean;
+  /** The deliverables register rows, for the English / Arabic tracks (null = could not be read). Only read when a requirement is tagged with a language. */
+  register?: readonly RegisterRow[] | null;
+  /** The project's files the reader may open, for "choose an existing file" (null = could not be read). */
+  fileChoices?: { id: string; name: string; kind: "file" | "link" }[] | null;
   /** The Deliverables register (Phase 2), built by the page from the same records as the task panel; drawn only in the Deliverables view. */
   deliverablesSlot?: React.ReactNode;
   /** The activation to open (its key, D001), from a link in the summary or the Work schedule. */
@@ -54,7 +70,7 @@ const WORK_SECTIONS: DpSection[] = ["content", "apps", "engineering", "site"];
  * summary, milestones, and the Work schedule / Deliverables views of the same records. It receives the plan already read for this person; which controls it draws follows `plan.can_manage` and
  * `plan.my_sections`, and the database decides again on every action.
  */
-export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, nameOfUser, view = "breakdown", deliverablesSlot = null, openKey = null, today = todayIso(), initialFilter = "all", initialQuery = "" }: DeliveryPlanViewProps) {
+export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, nameOfUser, view = "breakdown", deliverablesSlot = null, extras = null, extrasFailed = false, register = null, fileChoices = null, openKey = null, today = todayIso(), initialFilter = "all", initialQuery = "" }: DeliveryPlanViewProps) {
   const manage = plan.can_manage && !readOnly;
   const editable = (s: DpSection) => !readOnly && canEditSection(plan, s);
   const mySections = DP_CURRENT_SECTIONS.filter(editable);
@@ -130,6 +146,11 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           {editable(l.section) && !l.released_at ? <RemoveDialog projectId={id} kind="line" id={l.id} name={l.description} /> : null}
           {!readOnly ? <CorrectionDialog projectId={id} targetType="line" targetId={l.id} about={`${l.key} ${l.description}`} label="Correction" /> : null}
         </div>
+        {extras && (filesOf(extras, "line", l.id).length > 0 || editable(l.section)) ? (
+          <div className="min-w-0 md:col-span-5" data-testid={`dp-files-${l.key}`}>
+            <FileAttachments projectId={id} targetType="line" targetId={l.id} links={filesOf(extras, "line", l.id)} roles={l.section === "site" ? ["install_evidence", "workshop_photo", "reference"] : ["reference", "workshop_photo"]} canEdit={editable(l.section)} readOnly={readOnly} files={fileChoices} />
+          </div>
+        ) : null}
         {att.length > 0 || l.task_pending ? (
           <div className="min-w-0 md:col-span-5">
             {att.length > 0 ? (
@@ -167,11 +188,24 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
             {manage && item.lines.some((l) => !l.released_at) ? <ReleaseDialog projectId={id} itemId={item.id} label="Release" preview={itemPreview} /> : null}
             {mySections.length > 0 ? <span data-dp-add><LineDialog projectId={id} itemId={item.id} sections={mySections} members={members} stock={stock} stockFailed={stockFailed} milestones={milestoneOptions} others={others("")} /></span> : null}
             {quickSections.length > 0 ? <QuickAddDialog projectId={id} itemId={item.id} sections={quickSections} members={members} milestones={milestoneOptions} activationOwner={item.owner_name} /> : null}
+            {extras ? <DuplicateActivationDialog projectId={id} item={item} members={members} canManage={plan.can_manage} readOnly={readOnly} /> : null}
             {seqSection ? <SequenceDialog projectId={id} itemId={item.id} section={seqSection} members={members} milestones={milestoneOptions} activationOwner={item.owner_name} /> : null}
             {!readOnly ? <CorrectionDialog projectId={id} targetType="deliverable" targetId={item.id} about={`${item.key} ${item.title}`} label="Correction" /> : null}
           </div>
           {item.specs ? <p className="whitespace-pre-wrap break-words text-sm">{item.specs}</p> : null}
           {item.image_file_id ? <p className="text-sm">Reference image: <Link href={`${base}/documents`} className="font-medium underline underline-offset-2">{imageName.get(item.image_file_id) ?? "a project file"}</Link> <span className="text-muted-foreground">(in Files &amp; client plan)</span></p> : null}
+          {extras && (item.lines.some((l) => l.section === "content") || extras.line_ext.some((x) => item.lines.some((l) => l.id === x.line_id))) ? (
+            <LanguageTracks projectId={id} item={item} extras={extras} register={register} members={members} readOnly={readOnly} />
+          ) : null}
+          {extras ? (
+            <div data-testid={`dp-files-${item.key}`}>
+              <FileAttachments projectId={id} targetType="item" targetId={item.id} links={filesOf(extras, "item", item.id)} roles={["reference", "workshop_photo", "install_evidence"]} canEdit={manage || mySections.length > 0} readOnly={readOnly} files={fileChoices} />
+            </div>
+          ) : null}
+          {extras && extras.inputs.some((i) => i.item_id === item.id) ? (
+            <InputsPanel projectId={id} plan={plan} extras={extras} members={members} userId={userId} readOnly={readOnly} itemId={item.id} today={today} files={fileChoices}
+              attachSlot={(input) => <FileAttachments projectId={id} targetType="input" targetId={input.id} links={filesOf(extras, "input", input.id)} roles={["reference"]} canEdit={manage || mySections.length > 0} readOnly={readOnly} files={fileChoices} />} />
+          ) : null}
           {waitingFor.length > 0 ? (
             <p className="text-sm" data-testid={`dp-waiting-${item.key}`}>
               {waitingFor.map((d) => <OsBadge key={d.section} tone="amber" className="mr-1.5">Waiting for {d.name}: {DP_SECTION_LABELS[sectionFamily(d.section)]}</OsBadge>)}
@@ -195,12 +229,12 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   };
 
   const itemById = new Map(plan.items.map((i) => [i.id, i]));
-  const tracker = trackerRows(plan, { userId, today, readOnly, canAdd: mySections.length > 0, canRelease: manage }, imageName);
+  const tracker = trackerRows(plan, { userId, today, readOnly, canAdd: mySections.length > 0, canRelease: manage, extras: extras ?? undefined }, imageName);
   // The row summaries are cheap; the full breakdown (forms and all) is drawn only for the Tracker view that shows it.
   const entries: TrackerEntry[] = view === "breakdown" ? tracker.map((row) => ({ row, detail: activationDetail(itemById.get(row.id)!) })) : [];
 
   const menuItem = "flex min-h-9 flex-col justify-center rounded px-2.5 py-1 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none";
-  const viewItem = (v: "breakdown" | "timeline" | "deliverables", label: string, purpose: string) => (
+  const viewItem = (v: "breakdown" | "timeline" | "deliverables" | "sheet" | "inputs", label: string, purpose: string) => (
     <Link key={v} href={v === "breakdown" ? `${base}/delivery` : `${base}/delivery?view=${v}`} aria-current={view === v ? "page" : undefined} data-testid={`dp-view-${v}`} className={cn(menuItem, view === v && "bg-primary/10 font-medium")}>
       {label}<span className="text-os-fine font-normal text-muted-foreground">{purpose}</span>
     </Link>
@@ -212,6 +246,8 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   const viewsMenu = (
     <DetailsMenu label="Views" icon={<Rows3 className="h-4 w-4" aria-hidden />} labelOnWide testId="dp-views-menu" panelLabel="Other views of this plan" width="w-72">
       {viewItem("breakdown", "Tracker", "One row per activation. The working view.")}
+      {extras && mySections.length > 0 ? viewItem("sheet", "Sheet", "Type, paste and fill many rows at once. Same records as the Tracker.") : null}
+      {extras ? viewItem("inputs", "Client inputs", "What we are waiting for, from whom, and who acts next.") : null}
       {viewItem("timeline", "Work schedule", SCHEDULE_PURPOSES.work)}
       {viewItem("deliverables", "Deliverables", "Expected outputs and their reviews.")}
       {otherItem(`${base}/plan?plan=site`, "Site schedule", SCHEDULE_PURPOSES.site, "dp-site-schedule-link")}
@@ -242,7 +278,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
   );
   const history = readOnly ? closedOverview(plan) : null;
   const needAttention = tracker.filter((r) => r.needsAttention).length;
-  const VIEW_TITLES = { breakdown: "Tracker", timeline: "Work schedule", deliverables: "Deliverables" } as const;
+  const VIEW_TITLES = { breakdown: "Tracker", timeline: "Work schedule", deliverables: "Deliverables", sheet: "Sheet", inputs: "Client inputs" } as const;
 
   return (
     <div className="os-tkpage space-y-3">
@@ -256,6 +292,10 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </div>
       ) : null}
       {imagesFailed ? <Alert variant="warning" role="status">Could not load this project&apos;s image files, so a reference image cannot be chosen or named just now.</Alert> : null}
+      {extrasFailed ? <Alert variant="warning" role="status" data-testid="dp-extras-failed">Could not load the languages, client inputs, handover links and attached files for this project. The rest of the Tracker is shown; try again in a moment.</Alert> : null}
+      {extras && view === "breakdown" && (extras.scope.length > 0 || (plan.scope?.technologies ?? []).length > 0) ? (
+        <HandoverLinks projectId={id} plan={plan} extras={extras} canManage={manage} readOnly={readOnly} />
+      ) : null}
 
       {manage && pendingNames.length > 0 ? (
         <section aria-label="Bring in the accepted technologies" className="os-card space-y-2 border-primary/60 bg-primary/5 px-4 py-3 sm:px-5" data-testid="dp-scope-pending">
@@ -305,7 +345,12 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
             </Panel>
           ) : null}
 
-          {view === "deliverables" ? (
+          {view === "sheet" && extras ? (
+            <SheetView projectId={id} plan={plan} extras={extras} userId={userId} readOnly={readOnly} members={members} stock={stock} today={today} filter={initialFilter} query={initialQuery} nameOfUser={nameOfUser} />
+          ) : view === "inputs" && extras ? (
+            <InputsPanel projectId={id} plan={plan} extras={extras} members={members} userId={userId} readOnly={readOnly} today={today} files={fileChoices}
+              attachSlot={(input) => <FileAttachments projectId={id} targetType="input" targetId={input.id} links={filesOf(extras, "input", input.id)} roles={["reference"]} canEdit={manage || mySections.length > 0} readOnly={readOnly} files={fileChoices} />} />
+          ) : view === "deliverables" ? (
             deliverablesSlot ?? <Muted>The deliverables register could not be shown.</Muted>
           ) : view === "timeline" ? (
             <PlanTimeline projectId={id} model={timelineModel(plan, today)} today={today} />
