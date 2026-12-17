@@ -451,6 +451,14 @@ export default async function ApprovalsPage() {
     letterApprovals.length === 0 &&
     payrollApprovals.length === 0 &&
     recoveryApprovals.length === 0;
+  // An empty queue for a DEACTIVATED account is not "nothing waiting": the database hides the queue from a session that survived deactivation. Only read the
+  // caller's own status when the list is empty (one small read); a read that fails is reported as such, never shown as active.
+  let accountInactive: "active" | "inactive" | "unknown" = "active";
+  if (nothingPending && failedReads.length === 0) {
+    const { data: own, error: ownError } = await supabase.from("profiles").select("is_active, account_status").eq("id", session.userId).maybeSingle();
+    if (ownError || !own) accountInactive = "unknown";
+    else if (!own.is_active || own.account_status === "deactivated") accountInactive = "inactive";
+  }
 
   // Recovery Leave earning is now ONE HR decision — a company-scoped queue
   // any current HR Admin may decide (see seed_default_approval_workflows()/
@@ -487,7 +495,13 @@ export default async function ApprovalsPage() {
       {nothingPending && failedReads.length === 0 ? (
         <Card>
           <CardContent>
-            <EmptyState dense title="Nothing waiting on you right now." description="Requests routed to you for approval will show up here." />
+            {accountInactive === "unknown" ? (
+              <LoadError what="your account status" retryHref="/approvals" />
+            ) : accountInactive === "inactive" ? (
+              <EmptyState dense title="This account is not active, so approvals are not shown." description="Nothing was decided. Ask HR Admin if you should still have access." />
+            ) : (
+              <EmptyState dense title="Nothing waiting on you right now." description="Requests routed to you for approval will show up here." />
+            )}
           </CardContent>
         </Card>
       ) : null}
