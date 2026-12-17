@@ -23,8 +23,8 @@ function builder(table: string) {
 const rpc = vi.fn(async () => ({ error: null }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: builder, rpc, auth: { getUser: async () => ({ data: { user: { id: "fin" } } }) } }) }));
 
-import { markPayrollSent, submitPayrollRun } from "./payroll";
-import { checkEncashmentHold, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAffectedRun } from "./payroll-encashment-hold";
+import { deletePayrollLine, markPayrollSent, submitPayrollRun } from "./payroll";
+import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAffectedRun } from "./payroll-encashment-hold";
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const writes = () => log.filter((c) => /\.(update|insert|delete)\(/.test(c));
@@ -75,5 +75,27 @@ describe("encashment hold in the actions", () => {
     expect(await checkEncashmentHold({ from: builder }, RUN)).toEqual({ state: "ok", affected: false });
     linesAre(null, "x");
     expect(await checkEncashmentHold({ from: builder }, RUN)).toEqual({ state: "unknown" });
+  });
+});
+
+describe("deleting a payroll line", () => {
+  const LINE = "22222222-2222-4222-8222-222222222222";
+  it("a stale action on the automatic encashment line is refused in words, with no delete attempted", async () => {
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "leave_encashment", source_reference_type: "leave_ledger" }, error: null } : { data: null, error: null };
+    expect(await deletePayrollLine(LINE, RUN)).toEqual({ error: ENCASHMENT_LINE_KEPT });
+    expect(writes()).toEqual([]);
+  });
+  it("a line that cannot be read is not deleted: it says so", async () => {
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: null, error: { message: "down" } } : { data: null, error: null };
+    expect(await deletePayrollLine(LINE, RUN)).toEqual({ error: expect.stringMatching(/Could not check this line/) });
+    expect(writes()).toEqual([]);
+  });
+  it("an ordinary line is deleted as before; a database refusal is reported, not hidden", async () => {
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "bonus", source_reference_type: null }, error: null } : { data: null, error: null };
+    expect(await deletePayrollLine(LINE, RUN)).toEqual({ error: null });
+    expect(writes()).toHaveLength(1);
+    log.length = 0;
+    script = (c) => c.startsWith("payroll_export_lines.select") ? { data: { component_code: "bonus", source_reference_type: null }, error: null } : { data: null, error: { message: "This automatic leave-encashment line cannot be removed" } };
+    expect(await deletePayrollLine(LINE, RUN)).toEqual({ error: expect.stringContaining("cannot be removed") });
   });
 });

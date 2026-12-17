@@ -75,8 +75,11 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const employeeIds = [...linesByEmployee.keys()].sort((a, b) =>
     (employeeName.get(a) ?? "").localeCompare(employeeName.get(b) ?? ""),
   );
-  const grandTotal = runTotalText(lines ?? []);
-  const onHold = !linesError && isAffectedRun(lines ?? []);
+  const affected = !linesError && isAffectedRun(lines ?? []);
+  // A run already sent is history, not a hold: it shows its original sent date and explains the day quantity. Approved-but-unsent affected runs stay held.
+  const historical = affected && Boolean(run.sent_at);
+  const onHold = affected && !run.sent_at;
+  const grandTotal = runTotalText(lines ?? [], historical);
 
   return (
     <div className="space-y-6">
@@ -99,6 +102,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Alert>
       ) : null}
 
+      {historical ? (
+        <Alert>
+          <strong>Sent on {new Date(run.sent_at as string).toLocaleDateString()}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
+        </Alert>
+      ) : null}
+
       <Card>
         <CardHeader>
           <CardTitle>
@@ -116,7 +125,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium">{employeeName.get(employeeId) ?? (employeesError ? "Name could not load" : "—")}</h3>
                   <span className="text-sm font-medium">
-                    Subtotal: {employeeSubtotalText(empLines)}
+                    Subtotal: {employeeSubtotalText(empLines, historical)}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -134,8 +143,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                       <div className="flex items-center gap-3">
                         {isAutoEncashmentLine(l) ? (
                           <>
-                            <span>{encashmentLineText(l.amount)}</span>
-                            {isDraft && canManage ? <DeletePayrollLineButton lineId={l.id} runId={run.id} /> : null}
+                            <span>{encashmentLineText(l.amount, historical)}</span>
+                            {isDraft && canManage ? <span className="text-sm text-muted-foreground">Kept while on hold</span> : null}
                           </>
                         ) : isDraft && canManage ? (
                           <>

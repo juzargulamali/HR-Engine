@@ -33,3 +33,14 @@ describe("run totals with automatic leave encashment", () => {
     expect(runTotalText([salary, { ...enc, component_code: "bonus", amount: "250" }])).toContain("partial");
   });
 });
+
+describe("sent history wording", () => {
+  const L = [{ amount: "6000", currency: "AED", component_code: "basic_salary" }, { amount: "3", currency: "AED", component_code: "leave_encashment", source_reference_type: "leave_ledger" }];
+  it("days stay days, and the totals say they leave the days out without claiming what was paid", () => {
+    expect(encashmentLineText("3", true)).toBe("3 days - historical quantity, not an amount");
+    expect(employeeSubtotalText(L, true)).toContain("excludes leave encashment days recorded in this run");
+    expect(runTotalText(L, true)).toContain("excludes leave encashment days");
+    expect(runTotalText([L[1]!], true)).toMatch(/not available/);
+    expect(runTotalText(L)).toContain("partial, leave encashment pending");
+  });
+});

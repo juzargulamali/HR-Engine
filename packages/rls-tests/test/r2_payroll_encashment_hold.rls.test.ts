@@ -112,20 +112,63 @@ function suite(patched: boolean) {
       }
     });
 
-    it(patched ? "the marker cannot be re-labelled by Finance; deleting the line on the draft is the correction and then the run submits" : "DEFECT: Finance can re-label the automatic line (component) and the stored source stays", async () => {
+    it(patched ? "the marker cannot be re-labelled or moved by Finance, and the automatic line cannot be deleted: the run stays held" : "DEFECT: Finance can re-label the automatic line (component) and the stored source stays", async () => {
       const r = await newRun("draft", true);
+      const other = await newRun("draft");
       const relabel = await attempt(U.fin, `update payroll_export_lines set component_code = 'bonus', source_reference_type = null, source_reference_id = null where run_id = '${r}' and component_code = 'leave_encashment'`);
       if (patched) {
         expect(relabel).toMatchObject({ ok: false, code: "23514" });
         expect(await encLines(r)).toHaveLength(1);
-        expect(await attempt(U.fin, `delete from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`)).toMatchObject({ ok: true, rowCount: 1 });
-        expect(await encLines(r)).toHaveLength(0);
-        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await attempt(U.fin, `update payroll_export_lines set run_id = '${other}' where run_id = '${r}' and component_code = 'leave_encashment'`)).toMatchObject({ ok: false, code: "23514" });
+        expect(await attempt(U.fin, `delete from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`)).toMatchObject({ ok: false, code: "23514", message: expect.stringMatching(/cannot be removed/i) });
+        expect(await encLines(r)).toHaveLength(1);
+        expect(await encLines(other)).toHaveLength(0);
+        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: false, code: "23514" });
+        expect((await stored(r)).status).toBe("draft");
       } else {
         expect(relabel).toMatchObject({ ok: true, rowCount: 1 });
         expect(await encLines(r)).toHaveLength(0);
       }
     });
+
+    if (patched) {
+      it("re-checking a draft keeps the automatic line in place exactly once, with the salary line regenerated; ledger unchanged", async () => {
+        const r = await newRun("draft", true);
+        const ids1 = (await admin(`select id from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`)).map((x) => x.id);
+        const ledger1 = await admin(`select count(*)::int n, sum(amount_days)::float8 d from leave_ledger where employee_id = '${EMP}'`);
+        for (let i = 0; i < 3; i++) expect(await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r}')`)).toMatchObject({ ok: true });
+        expect((await admin(`select id from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`)).map((x) => x.id)).toEqual(ids1);
+        expect(await admin(`select count(*)::int n from payroll_export_lines where run_id = '${r}' and component_code = 'basic_salary'`)).toEqual([{ n: 1 }]);
+        expect(await admin(`select count(*)::int n, sum(amount_days)::float8 d from leave_ledger where employee_id = '${EMP}'`)).toEqual(ledger1);
+      });
+      it("whole-draft deletion cascades normally; generating a new run for the period brings the eligible source back exactly once", async () => {
+        const r = await newRun("draft", true);
+        const meta = (await admin(`select period_month m, period_year y from payroll_export_runs where id = '${r}'`))[0]!;
+        expect(await attempt(U.fin, `delete from payroll_export_runs where id = '${r}'`)).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await admin(`select count(*)::int n from payroll_export_lines where run_id = '${r}'`)).toEqual([{ n: 0 }]);
+        const r2 = id();
+        await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r2}', '${CO}', ${meta.m}, ${meta.y}, '${U.fin}', 'draft')`);
+        expect(await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r2}')`)).toMatchObject({ ok: true });
+        expect(await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r2}')`)).toMatchObject({ ok: true });
+        expect(await encLines(r2)).toHaveLength(1);
+        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r2}'`)).toMatchObject({ ok: false, code: "23514" });
+      });
+      it("other lines on an affected draft stay editable and deletable (manual monetary line), the encashment line is untouched", async () => {
+        const r = await newRun("draft", true);
+        expect(await attempt(U.fin, `insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, label, is_manual, created_by) values ('${r}', '${EMP}', 'bonus', 3, 'AED', 'Genuine bonus', true, '${U.fin}')`)).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await attempt(U.fin, `update payroll_export_lines set amount = 4 where run_id = '${r}' and component_code = 'bonus'`)).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await attempt(U.fin, `delete from payroll_export_lines where run_id = '${r}' and component_code = 'bonus'`)).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await encLines(r)).toHaveLength(1);
+      });
+      it("the exact gap scenario (salary + 3 days; delete the line; submit): delete refused, submit refused, approval state unchanged, leave entry unchanged", async () => {
+        const r = await newRun("draft", true);
+        expect(await attempt(U.fin, `delete from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`)).toMatchObject({ ok: false, code: "23514" });
+        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: false, code: "23514" });
+        expect(await stored(r)).toMatchObject({ status: "draft", sent_at: null });
+        expect(await approvalsOf(r)).toEqual([]);
+        expect(await admin(`select entry_type, amount_days::float8 d from leave_ledger where employee_id = '${EMP}' and txn_date between (select make_date(period_year, period_month, 1) from payroll_export_runs where id = '${r}') and (select (make_date(period_year, period_month, 1) + interval '1 month - 1 day')::date from payroll_export_runs where id = '${r}')`)).toEqual([{ entry_type: "encashment", d: 3 }]);
+      });
+    }
 
     it(patched ? "approval step 1 on an affected run is refused through the real decide path: no partial approval record, run unchanged" : "DEFECT: step 1 approves an affected run (step 2 created, run pending_approval)", async () => {
       const r = await newRun("submitted", true);   // submitted via the trusted path to simulate a run submitted before the hold

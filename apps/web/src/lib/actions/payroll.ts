@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
-import { checkEncashmentHold, HOLD_COULD_NOT_CHECK, HOLD_ERROR } from "./payroll-encashment-hold";
+import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
 
 const createRunSchema = z.object({
   companyId: z.string().uuid(),
@@ -209,6 +209,10 @@ export async function updatePayrollLineAmount(lineId: string, runId: string, new
 /** RLS handles the Finance-only, draft-only restriction. */
 export async function deletePayrollLine(lineId: string, runId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
+  // An automatic leave-encashment line stays while its leave entry is unresolved (removing it would clear the hold). The database refuses it too; this stops a stale page early.
+  const { data: line, error: readError } = await supabase.from("payroll_export_lines").select("component_code, source_reference_type").eq("id", lineId).maybeSingle();
+  if (readError) return { error: "Could not check this line, so nothing was removed. Reload and try again." };
+  if (line && isAutoEncashmentLine(line)) return { error: ENCASHMENT_LINE_KEPT };
   const { error } = await supabase.from("payroll_export_lines").delete().eq("id", lineId);
   if (error) return { error: error.message };
   revalidatePath(`/payroll/${runId}`);

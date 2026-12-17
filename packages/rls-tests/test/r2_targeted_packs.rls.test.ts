@@ -25,8 +25,9 @@ describe("Targeted follow-up migrations: owner packs on populated fictional data
   const verify = async (n: string) => await q(pack(`${n}_20_verify_readonly.sql`));
   const checks = (rows: Row[]) => rows.filter((r) => r.kind === "check");
   const state = async () => (await q(`select
-    (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('payroll_runs_encashment_hold','approvals_payroll_encashment_hold','payroll_lines_encashment_marker')) hold_triggers,
+    (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('payroll_runs_encashment_hold','approvals_payroll_encashment_hold','payroll_lines_encashment_marker','payroll_lines_encashment_protect')) hold_triggers,
     (select count(*)::int from pg_policies where tablename='hr_queue_acknowledgements') queue_policies,
+    (select (prosrc like '%is distinct from ''leave_ledger''%') from pg_proc where oid='public.generate_payroll_export_lines(uuid)'::regprocedure) generator_keeps_encashment,
     (select count(*)::int from pg_policies where tablename='employee_onboarding_plans' and policyname='inactive_session_read') plan_policy`))[0]!;
   let base: Row;
 
@@ -70,7 +71,7 @@ describe("Targeted follow-up migrations: owner packs on populated fictional data
     for (const s of SETS) await db.applyMigration(s.mig);
     for (const s of SETS) expect(checks(await verify(s.n)).every((r) => r.result === "OK")).toBe(true);
     expect(await finger()).toEqual(base);
-    expect(await state()).toEqual({ hold_triggers: 3, queue_policies: 1, plan_policy: 1 });
+    expect(await state()).toEqual({ hold_triggers: 4, queue_policies: 1, generator_keeps_encashment: true, plan_policy: 1 });
   });
 
   it("idempotent re-apply: same state and fingerprints", async () => {
@@ -83,7 +84,7 @@ describe("Targeted follow-up migrations: owner packs on populated fictional data
   it("emergency rollback (run twice, reverse order): protection absent per verifier, data identical, no function left calling a dropped one", async () => {
     for (const s of [...SETS].reverse()) { await db.seed(pack(`${s.n}_90_rollback.sql`)); await db.seed(pack(`${s.n}_90_rollback.sql`)); }
     for (const s of SETS) expect(checks(await verify(s.n)).some((r) => r.result !== "OK")).toBe(true);
-    expect(await state()).toEqual({ hold_triggers: 0, queue_policies: 1, plan_policy: 0 });
+    expect(await state()).toEqual({ hold_triggers: 0, queue_policies: 1, generator_keeps_encashment: false, plan_policy: 0 });
     expect(await finger()).toEqual(base);
     const orphans = await q(`select proname from pg_proc where pronamespace='public'::regnamespace and (prosrc like '%payroll_run_has_auto_encashment%') and proname not in ('payroll_run_has_auto_encashment')`);
     expect(orphans).toEqual([]);
@@ -92,7 +93,7 @@ describe("Targeted follow-up migrations: owner packs on populated fictional data
   it("recovery by re-applying restores every check row; data still identical", async () => {
     for (const s of SETS) await db.applyMigration(s.mig);
     for (const s of SETS) expect(checks(await verify(s.n)).every((r) => r.result === "OK")).toBe(true);
-    expect(await state()).toEqual({ hold_triggers: 3, queue_policies: 1, plan_policy: 1 });
+    expect(await state()).toEqual({ hold_triggers: 4, queue_policies: 1, generator_keeps_encashment: true, plan_policy: 1 });
     expect(await finger()).toEqual(base);
   });
 });
