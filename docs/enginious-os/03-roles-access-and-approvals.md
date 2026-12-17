@@ -137,7 +137,7 @@ Legend: **F** full for the scope stated, **R** read, **O** own records only, **A
 | Leave requests and balances | O | R/A (team, step 1) | F, adjust ledger with reason (Co.) | R | R; A for executive exceptions | - |
 | Recovery Leave credit | O: request, see own | Route depends on applicant (section 4) | Decides on HR queue (Co.) | - | Decides HR Admin applicants (shared CEO/CTO queue); CEO/CTO own credit auto-approved when nothing blocks it | - |
 | Payroll export | - | - | R (Co.) | F: run, step 1 | R; A step 2 (mandatory, CEO or CTO) | - |
-| Compensation and bank | O (own, read only) | - | F | F | Aggregate only | - |
+| Compensation and bank (pay needs an ACTIVE session since `20270120000100`: a deactivated account reads and changes nothing, own pay and scheduled future pay changes included) | O (own, read only) | - | F | F | Aggregate only | - |
 | Letters | O: request; download **issued** letters only | - | F: templates, generate, issue (Co.) | - | A: sign-off (`role:ceo` step) | - |
 | Policies | R active versions of own country | R active | Company-only grant: R active only, no drafts or buttons. Grant not limited to one company: drafts, edit, delete drafts. `canSeedPolicyDrafts`: needs AE, SA and PL unscoped by company | - | Read drafts, activate (not edit) | R active |
 | Holidays | R | R | F only with an HR Admin grant not limited to one company (company-only: read) | R | R | R |

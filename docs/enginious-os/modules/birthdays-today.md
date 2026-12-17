@@ -1,6 +1,8 @@
 # Employee private fields and Birthdays today (Round 4: data layer)
 
-Status: implemented on draft PR #122 (branch `claude/privacy-birthdays-data-layer`, based on draft PR #121's `1aa5b00b`; not merged, not deployed). Four staged migrations plus one gated restriction (section 3). **Privacy is not complete until Stage C is installed and verified** (section 5). **Local stack, fictional data only.** Hosted database, hosted Preview and Production: `Unverified` (the migration has not been applied anywhere hosted; the owner decides).
+Status (reconciled 2026-12-17): #115 to #122 reached `main` through merged #123 (`7e2da224`); Stage C is installed on the shared Preview/Production database (owner-reported, verifier 26 checks, preservation 11/11, owner checks passed; not seen by Claude). The words below describe the work as built on draft PR #122.
+
+Status at build time: implemented on draft PR #122 (branch `claude/privacy-birthdays-data-layer`, based on draft PR #121's `1aa5b00b`; not merged, not deployed). Four staged migrations plus one gated restriction (section 3). **Privacy is not complete until Stage C is installed and verified** (section 5). **Local stack, fictional data only.** Hosted database, hosted Preview and Production: `Unverified` (the migration has not been applied anywhere hosted; the owner decides).
 
 ## 1. Policy (owner-confirmed)
 | Data | Who may read it |
