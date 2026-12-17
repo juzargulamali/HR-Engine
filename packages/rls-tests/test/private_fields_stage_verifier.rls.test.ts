@@ -219,7 +219,7 @@ describe("(3) interrupted installations leave nothing partial; recovery; emergen
   it("privbd_92 on a COMPLETE database (B2 and B3 installed) is REFUSED with the dependency message; the verdict is unchanged", async () => {
     const err = await runOnFreshClient(interrupted, pack("privbd_92_stage_b_rollback.sql"));
     expect(err, "must be refused").toBeDefined();
-    expect(err!.message).toMatch(/Stage B2 or B3 is installed and depends on Stage B/);
+    expect(err!.message).toMatch(/Stage B2, B3 or the settlement-input policies \(20270120000300\) are installed and depend on Stage B/);
     expectKind(await verdict(interrupted), "COMPLETE");
   });
   it("EMERGENCY REOPEN privbd_91 on a COMPLETE database: INTERMEDIATE through B3 with the 'emergency reopen' note; the preservation snapshot is identical", async () => {
@@ -256,7 +256,7 @@ describe("(4) emergency reversals in reverse order: 94, then 93, then 92", () =>
   });
   it("privbd_92 first (B2 and B3 still installed) is REFUSED; verdict unchanged", async () => {
     const err = await runOnFreshClient(reversal, pack("privbd_92_stage_b_rollback.sql"));
-    expect(err!.message).toMatch(/Stage B2 or B3 is installed and depends on Stage B/);
+    expect(err!.message).toMatch(/Stage B2, B3 or the settlement-input policies \(20270120000300\) are installed and depend on Stage B/);
     expectInstalled(await verdict(reversal), "A + B + B2 + B3", "C");
   });
   it("privbd_94 (reverse B3): INTERMEDIATE through B2; preservation snapshot identical", async () => {
@@ -267,7 +267,7 @@ describe("(4) emergency reversals in reverse order: 94, then 93, then 92", () =>
   });
   it("privbd_92 with only B2 left is still REFUSED (the B2 function exists)", async () => {
     const err = await runOnFreshClient(reversal, pack("privbd_92_stage_b_rollback.sql"));
-    expect(err!.message).toMatch(/Stage B2 or B3 is installed and depends on Stage B/);
+    expect(err!.message).toMatch(/Stage B2, B3 or the settlement-input policies \(20270120000300\) are installed and depend on Stage B/);
     expectInstalled(await verdict(reversal), "A + B + B2", "B3");
   });
   it("privbd_93 (reverse B2): INTERMEDIATE through B; preservation snapshot identical", async () => {
@@ -278,6 +278,8 @@ describe("(4) emergency reversals in reverse order: 94, then 93, then 92", () =>
   });
   it("privbd_92 (reverse B): INTERMEDIATE through A; preservation snapshot identical", async () => {
     const before = await snap();
+    // 20270120000300 (settlement policies) depends on Stage B: its own rollback runs first, as the privbd_92 refusal message says.
+    await reversal.seed(pack("stab_settleaudit_90_rollback.sql"));
     await reversal.seed(pack("privbd_92_stage_b_rollback.sql"));
     expectInstalled(await verdict(reversal), "A", "B");
     expect(await snap()).toEqual(before);
