@@ -182,6 +182,8 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
       if (d.proposed) set(e.id, { status: "protected", message: "This is already released, so the change was sent as a proposal and nothing changed. Use the Tracker" });
       else set(e.id, { status: "saved", version: d.unchanged ? g.version : g.version + 1 });
     }
+    // A later single retry of the same row must carry the version this save produced, or it would read as someone else's change.
+    if (!d.proposed && !d.unchanged) g.version += 1;
     return true;
   };
   for (const g of groups.values()) {

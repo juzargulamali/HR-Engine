@@ -99,3 +99,9 @@ A released requirement is read-only in the Sheet (no edit is staged). The existi
 | Existing `project-tracker-flow.mjs` (six-row populated baseline and old links) | 25 passed | same build |
 
 Not verified (labelled `Unverified`): hosted database, Vercel Preview signed in, a real phone, screen reader, the Excel import path in the browser, uploading a real file in the browser (the signed upload is unit-tested and its access rules are database-tested; the flow links an existing file), request-count comparison against the old Tracker (not repeated: the Tracker adds one bounded `proj_dp_os_extras` read, and the register and files reads only when needed).
+
+## 9. Independent review (one reviewer, final diff, material issues only) and what was done
+
+Fixed after the review: (1) a Sheet row with several staged edits no longer reports a false conflict on its own retry (`lib/actions/projectsSheet.ts`); (2) `proj_dp_confirm_scope_links` now refuses a retry that names the same technologies under a different new title instead of creating an empty second activation (migration edited before any apply; new database test).
+
+Open, accepted for owner decision (`Unverified` as a risk, not fixed here): **(a)** a language change made in the Sheet is last-write-wins (it does not bump the requirement's version, so two people setting different languages on one row do not conflict; the change is logged); **(b)** the input functions lock the input row and then the project while `proj_dp_save_input` locks the project first, so two simultaneous calls on one input could abort one with a deadlock error (no data is lost; the person retries); **(c)** a member can read the ids (not the files or names) of restricted files that are linked from inputs by selecting the table directly; `proj_dp_os_extras` and the previews hide them.

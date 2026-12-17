@@ -85,6 +85,11 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       const e = await extras(U.pm, P);
       expect(e.scope.find((s: Row) => s.name === "Kiosk").state).toBe("matched");
     });
+    it("a retry under a renamed activation is refused instead of creating a second, empty activation", async () => {
+      const before = await count(`select 1 from proj_dp_items where project_id = '${P}'`);
+      await expect(group(U.pm, P, [{ title: "Renamed elsewhere", technologies: ["LED wall"] }])).rejects.toThrow(/already grouped under another activation/);
+      expect(await count(`select 1 from proj_dp_items where project_id = '${P}'`)).toBe(before);
+    });
     it("refuses a technology that is not in the handover, a technology grouped elsewhere, and a repeated name, each whole-batch", async () => {
       await expect(group(U.pm, P, [{ title: "Ghost", technologies: ["Hologram"] }])).rejects.toThrow(/not in the accepted handover/);
       await expect(group(U.pm, P, [{ item_id: SCREEN, technologies: ["LED wall"] }])).rejects.toThrow(/already grouped under another activation/);

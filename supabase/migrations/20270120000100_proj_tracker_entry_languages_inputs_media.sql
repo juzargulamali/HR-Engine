@@ -205,6 +205,10 @@ begin
       if v_have is not null and nullif(g->>'item_id', '') is not null and v_have <> (g->>'item_id')::uuid then
         raise exception '"%" is already grouped under another activation', left(n, 80) using errcode = '23514';
       end if;
+      if v_have is not null and nullif(g->>'item_id', '') is null
+         and not exists (select 1 from proj_dp_items i where i.id = v_have and i.removed_at is null and lower(btrim(i.zone)) = '' and lower(btrim(i.title)) = lower(btrim(coalesce(g->>'title', '')))) then
+        raise exception '"%" is already grouped under another activation', left(n, 80) using errcode = '23514';
+      end if;
       if v_have is null and exists (select 1 from proj_dp_items i where i.project_id = v.id and i.source_key = v_key and i.removed_at is null and (nullif(g->>'item_id', '') is null or i.id <> (g->>'item_id')::uuid)) then
         raise exception '"%" is already an activation of its own. Choose that activation to group it', left(n, 80) using errcode = '23514';
       end if;
