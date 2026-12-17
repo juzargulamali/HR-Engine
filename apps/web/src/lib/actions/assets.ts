@@ -48,9 +48,11 @@ export async function retireAsset(assetId: string): Promise<{ error: string | nu
   const { data: open, error: openError } = await supabase.from("asset_assignments").select("id").eq("asset_id", assetId).is("returned_date", null);
   if (openError) return { error: "Could not check whether someone still holds this item, so it was not retired. Try again." };
   if ((open ?? []).length > 0) return { error: "Somebody still holds this item. Return it first from that person's Assets tab (choose Retired there), then it is retired." };
-  const { error } = await supabase.from("assets").update({ status: "retired" }).eq("id", assetId);
+  const { data: retired, error } = await supabase.from("assets").update({ status: "retired" }).eq("id", assetId).select("id");
+  if (error) return { error: error.message };
+  if ((retired ?? []).length !== 1) return { error: "This item was not retired: it was not found, or you do not have access to it. Reload and check." };
   revalidatePath("/assets");
-  return { error: error?.message ?? null };
+  return { error: null };
 }
 
 const assignAssetSchema = z.object({
@@ -97,10 +99,11 @@ export async function assignAsset(_prevState: ActionState, formData: FormData): 
   });
   if (assignError) return { error: assignError.message };
 
-  const { error: statusError } = await supabase.from("assets").update({ status: "issued" }).eq("id", d.assetId);
+  const { data: issuedRows, error: statusError } = await supabase.from("assets").update({ status: "issued" }).eq("id", d.assetId).select("id");
   if (statusError) {
     return { error: `Assigned, but couldn't update the asset's status (${statusError.message}).` };
   }
+  if ((issuedRows ?? []).length !== 1) return { error: "Assigned, but the asset's status could not be updated (no row changed). Reload and check the asset before trying again." };
 
   revalidatePath(`/employees/${d.employeeId}`);
   revalidatePath("/assets");
@@ -137,10 +140,11 @@ export async function returnAsset(_prevState: ActionState, formData: FormData): 
   if (returnError) return { error: returnError.message };
   if ((closed ?? []).length === 0) return { error: "This item was already returned, or is no longer held by this person. Refresh the page." };
 
-  const { error: statusError } = await supabase.from("assets").update({ status: d.newStatus }).eq("id", d.assetId);
+  const { data: statusRows, error: statusError } = await supabase.from("assets").update({ status: d.newStatus }).eq("id", d.assetId).select("id");
   if (statusError) {
     return { error: `Returned, but couldn't update the asset's status (${statusError.message}).` };
   }
+  if ((statusRows ?? []).length !== 1) return { error: "Returned, but the asset's status could not be updated (no row changed). Reload and check the asset." };
 
   revalidatePath(`/employees/${d.employeeId}`);
   revalidatePath("/assets");

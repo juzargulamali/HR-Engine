@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import path from "node:path";
+import { readFileSync } from "node:fs";
+const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
+const STAGE_C = "20270119000300_employee_private_columns_restrict.sql";
 
 // Round 2, Administration and access: what a DEACTIVATED account's EXISTING session can still read or do on the current main schema (everything through #124; row 59 / #125 is not in this base).
 // has_role() ignores account status by design (not changed here). The earlier stability fixes guard pay (pay_session_active), the audit log for HR (audit_log_select_hr) and employee edits;
@@ -31,7 +35,7 @@ describe("deactivated sessions on has_role-only tables (current main schema)", (
   };
 
   beforeAll(async () => {
-    await db.setup();
+    await db.setupBefore("20270122000200_hr_suggestions_scope.sql"); await db.seed(GRANTS); await db.applyMigration(STAGE_C); // BEFORE evidence only: later migrations (200 to 400) close several of the gaps this file records
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO.b}', 'Fictional Birch LLC', 'AE', 'AED');

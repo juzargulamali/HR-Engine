@@ -59,7 +59,7 @@ describe("returnAsset", () => {
   });
 
   it("a real open assignment is closed and the asset status follows", async () => {
-    script = (c) => (c.startsWith("asset_assignments.update") ? { data: [{ id: S }], error: null } : { data: [], error: null });
+    script = (c) => (c.startsWith("asset_assignments.update") || c.startsWith("assets.update") ? { data: [{ id: S }], error: null } : { data: [], error: null });
     expect((await returnAsset({ error: null }, form())).error).toBeNull();
     expect(writes().some((c) => c.startsWith("assets.update"))).toBe(true);
   });
@@ -89,7 +89,7 @@ describe("assignAsset", () => {
   });
 
   it("assigns an in-stock asset of the same company", async () => {
-    script = (c) => (c.startsWith("assets.select") ? { data: { status: "in_stock", company_id: "c1" }, error: null } : c.startsWith("employees.select") ? { data: { company_id: "c1" }, error: null } : { data: [], error: null });
+    script = (c) => (c.startsWith("assets.select") ? { data: { status: "in_stock", company_id: "c1" }, error: null } : c.startsWith("employees.select") ? { data: { company_id: "c1" }, error: null } : c.startsWith("assets.update") ? { data: [{ id: A }], error: null } : { data: [], error: null });
     expect((await assignAsset({ error: null }, form())).error).toBeNull();
     expect(writes().map((c) => c.split("(")[0])).toEqual(["asset_assignments.insert", "assets.update"]);
   });
@@ -104,7 +104,24 @@ describe("retireAsset", () => {
   });
 
   it("retires an item nobody holds", async () => {
+    script = (c) => (c.startsWith("assets.update") ? { data: [{ id: A }], error: null } : { data: [], error: null });
     expect((await retireAsset(A)).error).toBeNull();
     expect(writes().some((c) => c.startsWith("assets.update"))).toBe(true);
+  });
+
+  it("a zero-row update (other company, deactivated session, missing item) is NOT reported as retired", async () => {
+    script = () => ({ data: [], error: null });
+    expect((await retireAsset(A)).error).toMatch(/not retired/i);
+  });
+});
+
+describe("zero-row status updates are not reported as success", () => {
+  it("assign: the assignment row exists but the asset status update changed no row", async () => {
+    script = (c) => (c.startsWith("assets.select") ? { data: { status: "in_stock", company_id: "c1" }, error: null } : c.startsWith("employees.select") ? { data: { company_id: "c1" }, error: null } : { data: [], error: null });
+    expect((await assignAsset({ error: null }, fd({ assetId: A, employeeId: E, issuedDate: "2026-12-01" }))).error).toMatch(/status could not be updated/i);
+  });
+  it("return: the assignment closed but the asset status update changed no row", async () => {
+    script = (c) => (c.startsWith("asset_assignments.update") ? { data: [{ id: S }], error: null } : { data: [], error: null });
+    expect((await returnAsset({ error: null }, fd({ assignmentId: S, assetId: A, employeeId: E, newStatus: "in_stock" }))).error).toMatch(/status could not be updated/i);
   });
 });

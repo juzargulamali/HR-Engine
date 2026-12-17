@@ -15,6 +15,9 @@ const U = { hrA: id(), hrB: id(), fin: id(), mgr: id(), emp: id(), peer: id(), l
 const E = { mgr: id(), emp: id(), peer: id(), leaver: id(), otherCo: id() };
 const AS = { laptop: id(), phone: id(), oldPhone: id(), leaverLaptop: id() };
 
+// What the current policies do when HR of company A assigns an ASSET OF COMPANY B to an employee of company A: asset_assignments_write tests only the employee's company.
+// Recorded as characterised behaviour (accepted); see the Round 2 notes. `fixed` is the 20270122000100 state, which did not add an asset-company check either.
+const CROSS_ASSET_EXPECTED = (_fixed: boolean) => ({ accepted: true, stored: 1 });
 function suite(fixed: boolean) {
 describe(`Employee assets: visibility, history, return (${fixed ? "AFTER: 20270122000100 applied" : "BEFORE: schema without 20270122000100"})`, () => {
   const db = new RlsTestDatabase();
@@ -145,6 +148,57 @@ describe(`Employee assets: visibility, history, return (${fixed ? "AFTER: 202701
     expect(ids(open)).toEqual([A.emp, A.peer].sort());
     // the employee's earlier returned assignment is still there
     expect(ids(await seesAssignments(U.emp))).toContain(A.oldEmp);
+  });
+
+  // ---- company boundary (database level, direct writes). Fresh records per test; stored outcomes read back with the superuser connection.
+  const tryAs = async (user: string, sql: string, params: unknown[] = []) => {
+    try { const r = await db.asUserCommit(user, (q) => q(sql, params)); return { ok: true as const, rowCount: r.rowCount ?? 0, message: "" }; }
+    catch (e) { return { ok: false as const, rowCount: 0, message: String((e as Error).message) }; }
+  };
+  const stored = async (sql: string) => (await db.seed(sql)).rows as Record<string, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  it("company boundary: an HR Admin of company B cannot create, change or delete an asset of company A, and an HR Admin of A cannot create one in B", async () => {
+    const a = id();
+    await db.seed(`insert into assets (id, company_id, asset_tag, category, status) values ('${a}', '${CO_A}', 'BND-${a.slice(0, 6)}', 'laptop', 'in_stock')`);
+    const ins = await tryAs(U.hrB, "insert into assets (company_id, asset_tag, category) values ($1, $2, 'laptop')", [CO_A, `BND-X-${a.slice(0, 6)}`]);
+    expect(ins.ok).toBe(false);
+    expect((await stored(`select count(*)::int n from assets where asset_tag = 'BND-X-${a.slice(0, 6)}'`))[0]!.n).toBe(0);
+    const upd = await tryAs(U.hrB, "update assets set status = 'retired' where id = $1", [a]);
+    expect(upd.ok && upd.rowCount > 0).toBe(false);
+    const del = await tryAs(U.hrB, "delete from assets where id = $1", [a]);
+    expect(del.ok && del.rowCount > 0).toBe(false);
+    expect((await stored(`select status::text s from assets where id = '${a}'`))[0]!.s).toBe("in_stock");
+    // moving a company-B asset INTO company A is refused by the with-check
+    const b = id(); await db.seed(`insert into assets (id, company_id, asset_tag, category) values ('${b}', '${CO_B}', 'BND-B-${b.slice(0, 6)}', 'phone')`);
+    const move = await tryAs(U.hrB, "update assets set company_id = $1 where id = $2", [CO_A, b]);
+    expect(move.ok).toBe(false);
+    expect((await stored(`select company_id from assets where id = '${b}'`))[0]!.company_id).toBe(CO_B);
+    const ctl = await tryAs(U.hrA, "insert into assets (company_id, asset_tag, category) values ($1, $2, 'laptop')", [CO_A, `BND-OK-${a.slice(0, 6)}`]);
+    expect(ctl).toMatchObject({ ok: true, rowCount: 1 });
+  });
+  it("company boundary: an HR Admin cannot assign any asset to an employee of ANOTHER company (either direction), and cannot read the other company's assignment", async () => {
+    const aA = id(), aB = id();
+    await db.seed(`insert into assets (id, company_id, asset_tag, category, status) values ('${aA}', '${CO_A}', 'BND2-A-${aA.slice(0, 6)}', 'laptop', 'in_stock'), ('${aB}', '${CO_B}', 'BND2-B-${aB.slice(0, 6)}', 'laptop', 'in_stock')`);
+    // A-asset to the company B employee, by A HR (employee's company B: refused) and by B HR (asset's company A is not B's, but the employee is B's)
+    const r1 = await tryAs(U.hrA, "insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ($1, $2, current_date, $3)", [aA, E.otherCo, U.hrA]);
+    expect(r1.ok).toBe(false);
+    // B-asset to a company A employee by B HR (employee's company A: refused)
+    const r2 = await tryAs(U.hrB, "insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ($1, $2, current_date, $3)", [aB, E.emp, U.hrB]);
+    expect(r2.ok).toBe(false);
+    expect((await stored(`select count(*)::int n from asset_assignments where asset_id in ('${aA}', '${aB}')`))[0]!.n).toBe(0);
+    // the remaining direction: A HR assigning company B's asset to a company A employee (the policy tests only the employee's company)
+    const r3 = await tryAs(U.hrA, "insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ($1, $2, current_date, $3)", [aB, E.peer, U.hrA]);
+    const crossRows = (await stored(`select count(*)::int n from asset_assignments where asset_id = '${aB}'`))[0]!.n;
+    expect({ accepted: r3.ok, stored: crossRows }).toEqual(CROSS_ASSET_EXPECTED(fixed));
+    if (crossRows > 0) await db.seed(`delete from asset_assignments where asset_id = '${aB}'`);
+    // the same company, the same HR: works (control)
+    const ok = await tryAs(U.hrA, "insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ($1, $2, current_date, $3)", [aA, E.peer, U.hrA]);
+    expect(ok).toMatchObject({ ok: true, rowCount: 1 });
+    // B HR cannot read it, nor an assignment of a company A employee, nor update it
+    expect((await db.asUser(U.hrB, async (q) => (await q("select id from asset_assignments where asset_id = $1", [aA])).rows)).length).toBe(0);
+    const upd = await tryAs(U.hrB, "update asset_assignments set returned_date = current_date where asset_id = $1", [aA]);
+    expect(upd.ok && upd.rowCount > 0).toBe(false);
+    expect((await stored(`select returned_date from asset_assignments where asset_id = '${aA}'`))[0]!.returned_date).toBeNull();
+    await db.seed(`delete from asset_assignments where asset_id = '${aA}'`);
   });
 });
 }

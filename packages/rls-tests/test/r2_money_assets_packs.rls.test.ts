@@ -112,4 +112,17 @@ describe("money and assets migration: populated upgrade, packs, rollback and rec
     expect(await guardObjects()).toMatchObject({ triggers: 5, guard_fns: 3, idx: 1 });
     expect(await counts()).toEqual({ ...beforeCounts, assigns: Number(beforeCounts.assigns) + 1 });
   });
+
+  it("the actual unique index asset_assignments_one_open: unique, valid, ready, ONE key column asset_id, predicate returned_date is null (catalog read, not the migration text)", async () => {
+    const d = (await q(`select i.indisunique, i.indisvalid, i.indisready, i.indnkeyatts::int nkey, i.indnatts::int natts,
+        (select a.attname from pg_attribute a where a.attrelid = i.indrelid and a.attnum = i.indkey[0]) col0, pg_get_expr(i.indpred, i.indrelid) pred, pg_get_indexdef(i.indexrelid) def, i.indrelid::regclass::text tbl
+      from pg_index i join pg_class c on c.oid = i.indexrelid where c.relname = 'asset_assignments_one_open'`))[0]!;
+    expect(d).toMatchObject({ indisunique: true, indisvalid: true, indisready: true, nkey: 1, natts: 1, col0: "asset_id", tbl: "asset_assignments" });
+    expect(String(d.pred).replace(/[()\s]/g, "").toLowerCase()).toBe("returned_dateisnull");
+    expect(d.def).toMatch(/CREATE UNIQUE INDEX asset_assignments_one_open ON public\.asset_assignments USING btree \(asset_id\) WHERE \(returned_date IS NULL\)/);
+    // behaviour matches the definition: a second OPEN row for an asset is refused, a returned row plus a new open one is fine, another asset is independent
+    await expect(db.seed(`insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ('${AS.one}', '${E.b}', '2026-03-01', '${U.hr}')`)).rejects.toThrow(/asset_assignments_one_open/);
+    await db.seed(`insert into asset_assignments (asset_id, employee_id, issued_date, issued_by) values ('${AS.two}', '${E.b}', '2026-03-01', '${U.hr}')`);
+    await db.seed(`delete from asset_assignments where asset_id = '${AS.two}'`);
+  });
 });
