@@ -1,0 +1,5 @@
+-- READ-ONLY preflight for 20270120000300_settlement_inputs_audit_key. Changes nothing.
+select 1 as row_no, 'termination_settlement_inputs is keyed by employee_id and has no id column' as check_name, case when exists (select 1 from information_schema.columns where table_schema='public' and table_name='termination_settlement_inputs' and column_name='employee_id') and not exists (select 1 from information_schema.columns where table_schema='public' and table_name='termination_settlement_inputs' and column_name='id') then 'OK' else 'UNEXPECTED: stop and ask' end as result
+union all select 2, 'write_audit_log still reads new.id for every table (old definition)', case when pg_get_functiondef('public.write_audit_log()'::regprocedure) not like '%termination_settlement_inputs%' then 'yes (migration needed)' else 'no (already fixed)' end
+union all select 3, 'saved settlement rates (information; expected 0 while the defect exists)', count(*)::text from public.termination_settlement_inputs
+order by 1;
