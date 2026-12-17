@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
 // Stability fix 1 (20270120000100_compensation_active_session.sql): a deactivated HR Admin / Finance account with an EXISTING session could still read and change pay,
@@ -88,6 +88,7 @@ function suite(mode: "before" | "after") {
     }, 180_000);
     afterAll(async () => { await db.teardown(); });
     beforeEach(async () => { for (const u of users()) await setActive(u, true); });
+    afterEach(async () => { await admin(`delete from employee_career_events`); });   // career events are per-test fixtures; the due job runs over the whole database
     function users() { return Object.values(U); }
 
     it("fixture sanity: the populated rows exist and every account starts active", async () => {
@@ -232,6 +233,153 @@ function suite(mode: "before" | "after") {
       expect(await read(U.hrB, true)).toBe(0);
       expect(await read(U.other, true)).toBe(0);
       for (const u of [U.hrD, U.finD, U.both]) { await setActive(u, false); expect(await read(u, false)).toBe(fixed ? 0 : 1); }
+    });
+
+    // ------------------------------------------------------------------------------------------------ scheduled (future-dated) changes + employee_career_events
+    const FUTURE = day(30), DUE_AT = noon(day(31));
+    const sched = (emp: string, basic: number | null, other: number | null = null) => `record_employment_change('${emp}', '${FUTURE}', null, ${basic ?? "null"}, ${other ?? "null"}, 'Planned change')`;
+    const events = (emp: string) => admin(`select id, event_type, applied_at, dismissed_at, new_base_salary::float8 as sal, new_allowances as allow from employee_career_events where employee_id = '${emp}' order by created_at`);
+    const dueJob = async () => (await admin(`select apply_due_employment_changes(${DUE_AT}) as v`))[0]!.v as Row;
+    const currentOther = async (emp: string) => (await admin(`select allowances ->> 'other' as v from compensation_details where employee_id = '${emp}' and is_current`)).map((r) => r.v);
+    const base = (emp: string) => `(select id from compensation_details where employee_id = '${emp}' and is_current limit 1)`;   // the pay version the event is based on (else the job holds it as a conflict)
+    const pending = (emp: string, by: string, v = 9500) => admin(`insert into employee_career_events (employee_id, event_type, effective_date, previous_base_salary, new_base_salary, currency, created_by, applied_at, base_compensation_id)
+      values ('${emp}', 'salary_change', '${FUTURE}', 5000, ${v}, 'AED', '${by}', null, ${base(emp)}) returning id`).then((r) => r[0]!.id as string);
+    const directIns = (emp: string, by: string, v = 9600) => `insert into employee_career_events (employee_id, event_type, effective_date, previous_base_salary, new_base_salary, currency, created_by, applied_at, base_compensation_id) values ('${emp}', 'salary_change', '${FUTURE}', 5000, ${v}, 'AED', '${by}', null, ${base(emp)})`;
+    const readEvents = (uid: string, active: boolean, where = "true") => run(uid, active, (q) => q(`select id, new_base_salary::float8 as sal from employee_career_events where ${where}`), false).then((r) => r.rows);
+
+    it("policy shape: employee_career_events select and insert " + (fixed ? "name pay_session_active; trigger employee_career_events_active_session is enabled" : "do not name pay_session_active yet; no such trigger"), async () => {
+      const rows = await admin(`select policyname, coalesce(qual, '') || ' ' || coalesce(with_check, '') as t from pg_policies where schemaname = 'public' and tablename = 'employee_career_events' and policyname in ('career_events_select', 'career_events_insert') order by policyname`);
+      expect(rows.map((r) => r.policyname)).toEqual(["career_events_insert", "career_events_select"]);
+      expect(rows.map((r) => (r.t as string).includes("pay_session_active"))).toEqual([fixed, fixed]);
+      const trg = await admin(`select tgenabled from pg_trigger where tgname = 'employee_career_events_active_session' and not tgisinternal`);
+      expect(trg.map((r) => r.tgenabled)).toEqual(fixed ? ["O"] : []);
+    });
+
+    it(fixed ? "a HR Admin DEACTIVATED after signing in cannot schedule a FUTURE salary change or a future 'Others' change: 42501 (guard message), no event row, and the due job leaves stored pay unchanged"
+             : "DEFECT: a DEACTIVATED HR Admin schedules a FUTURE salary change and a future 'Others' change (event rows stored) and the normal due job then changes the stored pay", async () => {
+      for (const u of [U.hrD, U.both]) {
+        await setActive(u, false);
+        const a = await fresh(), b = await fresh();
+        const r1 = await call(u, false, sched(a.emp, 6600));
+        const r2 = await call(u, false, sched(b.emp, null, 250));
+        if (fixed) {
+          denied(r1); denied(r2);
+          expect(await events(a.emp)).toEqual([]); expect(await events(b.emp)).toEqual([]);
+          expect(await dueJob()).toMatchObject({ applied: 0, failed: 0, conflicts: 0 });
+          expect(await currentPay(a.emp)).toEqual([5000]); expect(await rowCountOf(a.emp)).toBe(1);
+          expect(await currentPay(b.emp)).toEqual([5000]); expect(await rowCountOf(b.emp)).toBe(1); expect(await currentOther(b.emp)).toEqual([null]);
+        } else {
+          expect(r1).toMatchObject({ ok: true, rows: [{ v: { status: "scheduled", pay_changed: true } }] });
+          expect(r2).toMatchObject({ ok: true, rows: [{ v: { status: "scheduled", pay_changed: true } }] });
+          expect(await events(a.emp)).toMatchObject([{ applied_at: null, sal: 6600 }]);
+          expect(await events(b.emp)).toMatchObject([{ applied_at: null, allow: { other: 250 } }]);
+          expect(await currentPay(a.emp)).toEqual([5000]);   // nothing changes until the job runs
+          expect(await dueJob()).toMatchObject({ applied: 2, failed: 0 });
+          expect(await currentPay(a.emp)).toEqual([6600]);   // the defect: the deactivated session's pay change is now stored pay
+          expect(await currentOther(b.emp)).toEqual(["250"]);
+        }
+        await admin(`delete from employee_career_events`);
+        await setActive(u, true);
+      }
+    });
+
+    it("positive controls: an ACTIVE HR schedules a future change (event stored, pay unchanged until the due job, applied exactly once, a repeat applies 0); an ACTIVE Finance is still refused scheduling", async () => {
+      const t = await fresh();
+      expect(await call(U.hr, true, sched(t.emp, 6700))).toMatchObject({ ok: true, rows: [{ v: { status: "scheduled", pay_changed: true } }] });
+      expect(await events(t.emp)).toMatchObject([{ applied_at: null, sal: 6700 }]);
+      expect(await currentPay(t.emp)).toEqual([5000]);
+      expect(await dueJob()).toMatchObject({ applied: 1, failed: 0, conflicts: 0 });
+      expect(await currentPay(t.emp)).toEqual([6700]);
+      expect((await events(t.emp))[0]!.applied_at).not.toBeNull();
+      expect(await dueJob()).toMatchObject({ applied: 0, failed: 0 });
+      expect(await currentPay(t.emp)).toEqual([6700]); expect(await rowCountOf(t.emp)).toBe(2);
+      const f = await fresh();
+      const r = await call(U.fin, true, sched(f.emp, 6800));
+      expect(r).toMatchObject({ ok: false, code: "42501" });
+      if (!r.ok) expect(r.message).toBe("Only an HR Admin can schedule a pay change for a later date.");
+      expect(await events(f.emp)).toEqual([]);
+      expect(await currentPay(f.emp)).toEqual([5000]);
+    });
+
+    it("a VALID pending event created while HR was active is still applied by the trusted no-JWT due job after that HR is deactivated", async () => {
+      const t = await fresh();
+      expect(await call(U.hr, true, sched(t.emp, 6900))).toMatchObject({ ok: true, rows: [{ v: { status: "scheduled" } }] });
+      await setActive(U.hr, false);
+      expect((await admin(`select is_active from profiles where id = '${U.hr}'`))[0]!.is_active).toBe(false);
+      expect(await dueJob()).toMatchObject({ applied: 1, failed: 0, conflicts: 0 });
+      expect(await currentPay(t.emp)).toEqual([6900]);
+      expect((await events(t.emp))[0]!.applied_at).not.toBeNull();
+    });
+
+    it(fixed ? "employee_career_events read: a DEACTIVATED HR, Finance, both-role user and employee read 0 rows (rows exist); ACTIVE HR, Finance and the employee read theirs; other-company HR reads none"
+             : "DEFECT: a DEACTIVATED HR, Finance, both-role user and employee still read employee_career_events rows including the salary column", async () => {
+      await pending(E.self, U.hr, 9500); await pending(E.selfD, U.hr, 9501);
+      expect((await admin(`select count(*)::int as n from employee_career_events`))[0]!.n).toBe(2);
+      expect(await readEvents(U.hr, true, `employee_id = '${E.self}'`)).toMatchObject([{ sal: 9500 }]);
+      expect(await readEvents(U.fin, true, `employee_id = '${E.self}'`)).toMatchObject([{ sal: 9500 }]);
+      expect(await readEvents(U.emp, true)).toMatchObject([{ sal: 9500 }]);
+      expect(await readEvents(U.hrB, true, `employee_id = '${E.self}'`)).toEqual([]);
+      for (const u of [U.hrD, U.finD, U.both]) { await setActive(u, false); const r = await readEvents(u, false, `employee_id = '${E.self}'`); if (fixed) expect(r).toEqual([]); else expect(r).toMatchObject([{ sal: 9500 }]); }
+      await setActive(U.empD, false);
+      const own = await readEvents(U.empD, false);
+      if (fixed) expect(own).toEqual([]); else expect(own).toMatchObject([{ sal: 9501 }]);
+    });
+
+    it(fixed ? "direct INSERT into employee_career_events: a DEACTIVATED HR is refused 42501 (guard message) and nothing is stored (the due job changes no pay); ACTIVE HR still inserts; other-company HR and an employee are refused"
+             : "DEFECT: a DEACTIVATED HR directly INSERTs a future-dated salary event (stored) and the due job applies it to stored pay", async () => {
+      const t = await fresh();
+      await setActive(U.hrD, false);
+      const r = await attempt(U.hrD, false, directIns(t.emp, U.hrD));
+      if (fixed) {
+        denied(r);
+        expect(await events(t.emp)).toEqual([]);
+        expect(await dueJob()).toMatchObject({ applied: 0 });
+        expect(await currentPay(t.emp)).toEqual([5000]);
+      } else {
+        expect(r).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await events(t.emp)).toMatchObject([{ applied_at: null, sal: 9600 }]);
+        expect(await dueJob()).toMatchObject({ applied: 1 });
+        expect(await currentPay(t.emp)).toEqual([9600]);
+      }
+      await admin(`delete from employee_career_events`);
+      const a = await fresh();
+      expect(await attempt(U.hr, true, directIns(a.emp, U.hr, 9700))).toMatchObject({ ok: true, rowCount: 1 });
+      expect(await events(a.emp)).toMatchObject([{ applied_at: null, sal: 9700 }]);
+      for (const u of [U.hrB, U.other]) {
+        const x = await attempt(u, true, directIns(a.emp, u, 9800));
+        expect(x).toMatchObject({ ok: false, code: "42501" });
+        if (!x.ok) expect(x.message).toMatch(/row-level security/);
+      }
+      expect(await events(a.emp)).toHaveLength(1);
+    });
+
+    it(fixed ? "a DEACTIVATED HR calling dismiss_employment_change on a pending event is refused 42501 (guard message) and the event stays pending; an ACTIVE HR can cancel"
+             : "DEFECT: a DEACTIVATED HR cancels (dismisses) a pending scheduled change", async () => {
+      const t = await fresh();
+      const ev = await pending(t.emp, U.hr);
+      await setActive(U.hrD, false);
+      const r = await call(U.hrD, false, `dismiss_employment_change('${ev}')`);
+      const row = (await events(t.emp))[0]!;
+      if (fixed) { denied(r); expect(row.dismissed_at).toBeNull(); }
+      else { expect(r).toMatchObject({ ok: true, rows: [{ v: { status: "cancelled" } }] }); expect(row.dismissed_at).not.toBeNull(); }
+      if (fixed) {
+        expect(await call(U.hr, true, `dismiss_employment_change('${ev}')`)).toMatchObject({ ok: true, rows: [{ v: { status: "cancelled" } }] });
+        expect((await events(t.emp))[0]!.dismissed_at).not.toBeNull();
+      }
+    });
+
+    it("anonymous: SELECT on compensation_details and employee_career_events returns 0 rows with NO error (not 'permission denied')", async () => {
+      await pending(E.self, U.hr);
+      expect((await admin(`select count(*)::int as n from employee_career_events`))[0]!.n).toBe(1);
+      // The harness grants only `authenticated`; give anon the table privileges a real Supabase project's default privileges give it (policies still decide), then take them back.
+      await admin(`grant select on all tables in schema public to anon`);
+      const anon = (sql: string) => db.asUser(null, async (q) => (await q(`select auth.uid() as uid`)).rows[0]!.uid === null ? (await q(sql)).rows : Promise.reject(new Error("anon has a uid")));
+      try {
+        expect(await anon(`select id from compensation_details`)).toEqual([]);
+        expect(await anon(`select id from employee_career_events`)).toEqual([]);
+      } finally {
+        await admin(`revoke select on all tables in schema public from anon`);
+      }
     });
 
     // ------------------------------------------------------------------------------------------------ trusted no-JWT paths

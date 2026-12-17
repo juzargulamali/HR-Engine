@@ -1,5 +1,7 @@
--- ROLLBACK (NOT ADVISED): restores the 20261108000000 write_audit_log(), which fails for termination_settlement_inputs (no id column), so the leave-encashment rate
--- cannot be saved again. Auditing stays on for every other table. Touches no data. One transaction, safe to run twice.
+-- EMERGENCY REVERSAL of 20270120000300 (NOT ADVISED). Two effects: (1) the policies on termination_settlement_inputs return to their 20261101000000 form (public,
+-- no active-account check): a DEACTIVATED HR or Finance session can read, save, change and delete a leave-encashment rate again; (2) write_audit_log() returns to the
+-- 20261108000000 body, which fails for termination_settlement_inputs (no id column), so NO ONE can save the rate (the save is refused, nothing is written).
+-- Default recovery: re-apply 20270120000300 (idempotent). Touches no data. One transaction, safe to run twice. Never run hosted by Claude.
 begin;
 create or replace function write_audit_log()
 returns trigger
@@ -76,4 +78,21 @@ begin
   return coalesce(new, old);
 end;
 $$;
+
+drop policy if exists termination_settlement_inputs_select on public.termination_settlement_inputs;
+create policy termination_settlement_inputs_select on public.termination_settlement_inputs for select
+  using (
+    has_role('hr_admin', (select company_id from employees where id = employee_id))
+    or has_role('finance', (select company_id from employees where id = employee_id))
+  );
+drop policy if exists termination_settlement_inputs_write on public.termination_settlement_inputs;
+create policy termination_settlement_inputs_write on public.termination_settlement_inputs for all
+  using (
+    has_role('hr_admin', (select company_id from employees where id = employee_id))
+    or has_role('finance', (select company_id from employees where id = employee_id))
+  )
+  with check (
+    has_role('hr_admin', (select company_id from employees where id = employee_id))
+    or has_role('finance', (select company_id from employees where id = employee_id))
+  );
 commit;

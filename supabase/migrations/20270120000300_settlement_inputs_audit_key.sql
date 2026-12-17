@@ -3,6 +3,11 @@
 -- read new.id for every table, so the audit trigger aborted the upsert. The save was refused, so no pay was wrong and nothing was lost; the settlement was blocked.
 -- ONLY CHANGE to write_audit_log() (20261108000000 definition, verbatim otherwise: actor, roles, company resolution, redaction, before/after, origin):
 -- the record id for termination_settlement_inputs is its employee_id. Audit stays on; no surrogate key; no other table is affected.
+-- SECOND CHANGE (authorisation; it was in the original scope): the two policies on termination_settlement_inputs (select, and the FOR ALL write policy with its using
+-- and with check) additionally require an ACTIVE account, using the existing Stage B helper session_account_active(). Without this, restoring the audit key would let a
+-- DEACTIVATED HR Admin or Finance session with an open session save, change or delete a statutory rate. Company and role scope are unchanged. The policies are created
+-- TO authenticated (they were to public) because the helper is not executable by anon: anon still has no applicable policy, so it reads 0 rows and its writes are
+-- refused by row level security exactly as before. This migration needs Stage B (installed); it does not depend on the pay migration.
 -- ATOMIC (one transaction), IDEMPOTENT (create or replace). ROLLBACK: supabase/manual-sql/stab_settleaudit_90_rollback.sql (restores the failing definition; not advised).
 begin;
 
@@ -90,5 +95,32 @@ begin
   return coalesce(new, old);
 end;
 $$;
+
+drop policy if exists termination_settlement_inputs_select on public.termination_settlement_inputs;
+create policy termination_settlement_inputs_select on public.termination_settlement_inputs for select to authenticated
+  using (
+    public.session_account_active()
+    and (
+      has_role('hr_admin', (select company_id from employees where id = employee_id))
+      or has_role('finance', (select company_id from employees where id = employee_id))
+    )
+  );
+
+drop policy if exists termination_settlement_inputs_write on public.termination_settlement_inputs;
+create policy termination_settlement_inputs_write on public.termination_settlement_inputs for all to authenticated
+  using (
+    public.session_account_active()
+    and (
+      has_role('hr_admin', (select company_id from employees where id = employee_id))
+      or has_role('finance', (select company_id from employees where id = employee_id))
+    )
+  )
+  with check (
+    public.session_account_active()
+    and (
+      has_role('hr_admin', (select company_id from employees where id = employee_id))
+      or has_role('finance', (select company_id from employees where id = employee_id))
+    )
+  );
 
 commit;

@@ -13,6 +13,11 @@
 --      session whose account is not active. It exists because the pay-changing SECURITY DEFINER functions (record_employment_change = "Update pay",
 --      correct_pay_record, the onboarding insert) bypass row policies and only test has_role(); the trigger sees auth.uid() of the caller inside them.
 --      A session with NO JWT (the daily employment-changes job, migrations, seeds, the SQL editor) is never constrained, the same convention as Stage B.
+--   5. employee_career_events (the salary-bearing scheduled and applied pay/title events): career_events_select and career_events_insert get the same wrapper, and a
+--      row trigger refuses INSERT/UPDATE by an inactive signed-in session. Needed because record_employment_change() ("Update pay") writes a FUTURE-dated event
+--      (applied later by the trusted job) before any pay row changes, so the pay-row trigger alone did not stop an inactive HR session from scheduling a pay change;
+--      the same trigger also stops an inactive session cancelling a pending event through dismiss_employment_change(). Trusted no-JWT processing (the daily job
+--      applying valid pre-existing events) is not constrained.
 -- NOT CHANGED: active HR/Finance/employee behaviour; company checks; other HR tables (reported separately).
 -- ATOMIC: one transaction. IDEMPOTENT: drop-and-create. ROLLBACK (re-opens pay access to deactivated sessions): supabase/manual-sql/stab_comp_90_rollback.sql
 begin;
@@ -94,6 +99,24 @@ create trigger compensation_details_active_session before insert or update on pu
   for each row execute function public.compensation_active_session_guard();
 drop trigger if exists compensation_corrections_active_session on public.compensation_corrections;
 create trigger compensation_corrections_active_session before insert on public.compensation_corrections
+  for each row execute function public.compensation_active_session_guard();
+
+-- Salary-bearing career events: same wrapper on the two existing policies (no update/delete policy exists; none is added).
+drop policy if exists career_events_select on public.employee_career_events;
+create policy career_events_select on public.employee_career_events for select
+  using (
+    public.pay_session_active()
+    and (
+      employee_id = current_employee_id()
+      or has_role('hr_admin', (select company_id from employees where id = employee_id))
+      or has_role('finance', (select company_id from employees where id = employee_id))
+    )
+  );
+drop policy if exists career_events_insert on public.employee_career_events;
+create policy career_events_insert on public.employee_career_events for insert
+  with check (public.pay_session_active() and has_role('hr_admin', (select company_id from employees where id = employee_id)));
+drop trigger if exists employee_career_events_active_session on public.employee_career_events;
+create trigger employee_career_events_active_session before insert or update on public.employee_career_events
   for each row execute function public.compensation_active_session_guard();
 
 -- correct_pay_record: same signature, security definer and search_path; create or replace keeps its grants.

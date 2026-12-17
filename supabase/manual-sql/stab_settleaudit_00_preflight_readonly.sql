@@ -1,5 +1,8 @@
 -- READ-ONLY preflight for 20270120000300_settlement_inputs_audit_key. Changes nothing.
+-- Needs Stage B (session_account_active). 'information' rows are numbers only.
 select 1 as row_no, 'termination_settlement_inputs is keyed by employee_id and has no id column' as check_name, case when exists (select 1 from information_schema.columns where table_schema='public' and table_name='termination_settlement_inputs' and column_name='employee_id') and not exists (select 1 from information_schema.columns where table_schema='public' and table_name='termination_settlement_inputs' and column_name='id') then 'OK' else 'UNEXPECTED: stop and ask' end as result
 union all select 2, 'write_audit_log still reads new.id for every table (old definition)', case when pg_get_functiondef('public.write_audit_log()'::regprocedure) not like '%termination_settlement_inputs%' then 'yes (migration needed)' else 'no (already fixed)' end
-union all select 3, 'saved settlement rates (information; expected 0 while the defect exists)', count(*)::text from public.termination_settlement_inputs
+union all select 3, 'Stage B helper session_account_active() exists (required)', case when to_regprocedure('public.session_account_active()') is not null then 'OK' else 'MISSING: install Stage B first, stop' end
+union all select 4, 'settlement policies already require an active account?', case when exists (select 1 from pg_policies where schemaname='public' and tablename='termination_settlement_inputs' and qual like '%session_account_active%') then 'yes (re-apply is safe)' else 'no (migration needed)' end
+union all select 5, 'saved settlement rates (information only; expected 0 while the defect exists)', count(*)::text from public.termination_settlement_inputs
 order by 1;

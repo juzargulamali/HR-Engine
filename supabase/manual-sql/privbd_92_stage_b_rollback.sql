@@ -6,8 +6,9 @@ begin;
 do $$
 begin
   if to_regprocedure('public.employee_set_date_of_birth(uuid, date, date)') is not null
-     or exists (select 1 from pg_policies where tablename = 'employees' and policyname = 'employees_update_hr' and coalesce(qual, '') like '%session_account_active%') then
-    raise exception 'Stage B2 or B3 is installed and depends on Stage B. Reverse B3 (privbd_94) and B2 (privbd_93) first, or fix forward.';
+     or exists (select 1 from pg_policies where tablename = 'employees' and policyname = 'employees_update_hr' and coalesce(qual, '') like '%session_account_active%')
+     or exists (select 1 from pg_policies where tablename = 'termination_settlement_inputs' and coalesce(qual, '') like '%session_account_active%') then
+    raise exception 'Stage B2, B3 or the settlement-input policies (20270120000300) are installed and depend on Stage B. Reverse B3 (privbd_94), B2 (privbd_93) and stab_settleaudit_90 first, or fix forward.';
   end if;
 end $$;
 drop trigger if exists employees_private_fields_active_guard on public.employees;
