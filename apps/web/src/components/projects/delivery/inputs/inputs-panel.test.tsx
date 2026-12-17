@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
 const saveInput = vi.fn();
+vi.mock("../media/file-preview-dialog", () => ({ FilePreviewDialog: (p: { target: { fileId: string } | null }) => (p.target ? <div role="dialog">preview {p.target.fileId}</div> : null) }));
 vi.mock("../media/file-attachments", () => ({ FileAttachments: (p: { targetId: string }) => <button type="button">Attach files to {p.targetId}</button> }));
 vi.mock("@/lib/actions/projectsInputs", () => ({ saveInput: (...a: unknown[]) => saveInput(...a), receiveInput: vi.fn(), decideInput: vi.fn(), addInputFeedback: vi.fn(), removeInput: vi.fn() }));
 import { InputsPanel } from "./inputs-panel";

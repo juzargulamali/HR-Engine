@@ -133,7 +133,16 @@ describe("FileAttachments", () => {
     fireEvent.click(screen.getByRole("button", { name: "Upload here" }));
     fireEvent.change(screen.getByLabelText("File"), { target: { files: [new File(["%PDF-1.7"], "plan.pdf", { type: "application/pdf" })] } });
     fireEvent.click(screen.getByRole("button", { name: "Upload and attach" }));
-    expect(await screen.findByText("You cannot attach files here")).toBeTruthy();
+    expect(await screen.findByText(/plan\.pdf was uploaded and is in the project's files, but it could not be attached here/)).toBeTruthy();
+    // The retry only links the stored file: no second upload, no second finalize, one object and (once the link works) one link.
+    linkPlanFile.mockResolvedValue({ error: null, notice: "Attached." });
+    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    expect(await screen.findByText("Attached.")).toBeTruthy();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(uploadToSignedUrl).toHaveBeenCalledTimes(1);
+    expect(finalize).toHaveBeenCalledTimes(1);
+    expect(linkPlanFile).toHaveBeenCalledTimes(2);
+    expect(linkPlanFile.mock.calls[1]![1].get("fileId")).toBe("fnew");
   });
   it("removes only the link and says the file stays", async () => {
     unlinkPlanFile.mockResolvedValue({ error: null });

@@ -35,7 +35,7 @@ drop function if exists proj_dp_receive_input(uuid, uuid, text, integer, text);
 drop function if exists proj_dp_save_input(uuid, uuid, jsonb, integer, text);
 drop function if exists proj_dp_verify_line(uuid, boolean, text);
 drop function if exists proj_dp_set_item_language(uuid, text, boolean);
-drop function if exists proj_dp_set_line_language(uuid, text);
+drop function if exists proj_dp_set_line_language(uuid, text, text);
 drop function if exists proj_dp_confirm_scope_links(uuid, jsonb, integer);
 drop function if exists proj_dp_line_editable(uuid);
 drop function if exists proj_dp_can_edit_any(uuid);

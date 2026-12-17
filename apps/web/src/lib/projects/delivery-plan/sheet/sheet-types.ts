@@ -19,6 +19,8 @@ export interface SheetUpdate {
   value: SheetValue;
   /** The version of the row the person was looking at. The server refuses with `conflict` if the row has moved on. */
   expectedVersion: number;
+  /** Language edits only: the language the cell showed when it was staged (null = not tagged). The database refuses the change if it has moved on. */
+  expectedValue?: SheetValue;
 }
 export interface SheetAdd {
   kind: "add"; itemId: string; section: DpSection; fields: Partial<Record<SheetField, SheetValue>>;

@@ -139,13 +139,12 @@ begin
     execute format('revoke all on table %I from anon, authenticated, public', t);
   end loop;
 end $$;
--- Files are listed only by the function that hides what the reader may not open, so the links table has no direct select policy at all.
+-- Files are listed only by the function that hides what the reader may not open, so the links, inputs and events tables have no direct select policy at all.
 create policy proj_trk_scope_links_select on proj_trk_scope_links for select using (proj_can_view_details(project_id));
 create policy proj_trk_line_ext_select on proj_trk_line_ext for select using (proj_can_view_details(project_id));
 create policy proj_trk_item_langs_select on proj_trk_item_langs for select using (proj_can_view_details(project_id));
-create policy proj_trk_inputs_select on proj_trk_inputs for select using (proj_can_view_details(project_id));
-create policy proj_trk_input_events_select on proj_trk_input_events for select using (proj_can_view_details(project_id));
-grant select on table proj_trk_scope_links, proj_trk_line_ext, proj_trk_item_langs, proj_trk_inputs, proj_trk_input_events to authenticated;
+-- Inputs and their events hold file ids, so they have no direct select policy either: they are read only through proj_dp_os_extras, which hides what the reader may not open.
+grant select on table proj_trk_scope_links, proj_trk_line_ext, proj_trk_item_langs to authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -286,9 +285,9 @@ $$;
 -- 2b. Language, "not applicable" language, verification
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Tag a requirement English or Arabic (or clear it). A released requirement keeps its tag: the tag is part of what was released.
-create or replace function proj_dp_set_line_language(p_line_id uuid, p_language text)
+create or replace function proj_dp_set_line_language(p_line_id uuid, p_language text, p_expected text default '*')
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare e record; v proj_projects; cur text; v_lang text := nullif(btrim(coalesce(p_language, '')), '');
+declare e record; v proj_projects; cur text; v_lang text := nullif(btrim(coalesce(p_language, '')), ''); l proj_dp_lines;
 begin
   perform proj_require_user();
   select * into e from proj_dp_line_editable(p_line_id);
@@ -298,15 +297,25 @@ begin
   perform proj_require_open_project(v);
   if not e.o_ok then raise exception 'Only the Project Manager or the person this section was given to can change a requirement' using errcode = '42501'; end if;
   if v_lang is not null and v_lang not in ('en', 'ar') then raise exception 'Choose English or Arabic' using errcode = '22023'; end if;
+  select * into l from proj_dp_lines where id = p_line_id;
   select language into cur from proj_trk_line_ext where line_id = p_line_id;
   if cur is not distinct from v_lang then return jsonb_build_object('id', p_line_id, 'unchanged', true); end if;
-  if e.o_released and cur is not null and not proj_can_manage(v.id) then raise exception 'This requirement is released. Ask the Project Manager to change its language' using errcode = '42501'; end if;
+  -- The caller says which language it saw ('' = none). A different one now means someone else changed it first: refused, nothing written (retry with the same value is the unchanged answer above).
+  if p_expected is distinct from '*' and cur is distinct from nullif(btrim(coalesce(p_expected, '')), '') then
+    raise exception 'The language of this requirement was changed by someone else. Reload and try again' using errcode = '40001';
+  end if;
+  -- A released requirement (including tagging it for the first time) is the Project Manager's to label, and approved work is never relabelled: that is a correction, raised on the Tracker.
+  if e.o_released and not proj_can_manage(v.id) then raise exception 'This requirement is released. Ask the Project Manager to set its language' using errcode = '42501'; end if;
+  if cur is not null and exists (select 1 from proj_task_output_versions ov where ov.task_id = l.task_id and ov.status = 'approved') then
+    raise exception 'This requirement has approved work, so its language cannot be changed here. Raise a correction' using errcode = '23514';
+  end if;
   if v_lang is not null and exists (select 1 from proj_trk_item_langs il where il.item_id = e.o_item and il.language = v_lang and not il.applicable) then
     raise exception 'That language is marked not applicable for this activation. Mark it applicable first' using errcode = '23514';
   end if;
   insert into proj_trk_line_ext (line_id, project_id, language) values (p_line_id, v.id, v_lang)
     on conflict (line_id) do update set language = excluded.language, updated_at = now();
   perform proj_dp_touch(v.id);
+  perform proj_log_change(v.id, 'deliverable', e.o_item, 'language: ' || l.line_key, coalesce(cur, 'none'), coalesce(v_lang, 'none'), null);
   return jsonb_build_object('id', p_line_id, 'language', v_lang);
 end;
 $$;
@@ -341,7 +350,7 @@ $$;
 -- Verification (for example, the device test) is its own fact, by a different step than approval. It needs a released requirement whose task is done; it can be withdrawn.
 create or replace function proj_dp_verify_line(p_line_id uuid, p_verified boolean, p_note text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare e record; v proj_projects; l proj_dp_lines; t proj_tasks; cur timestamptz; v_note text := nullif(btrim(coalesce(p_note, '')), '');
+declare e record; v proj_projects; l proj_dp_lines; t proj_tasks; cur timestamptz; v_stale boolean := false; v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   perform proj_require_user();
   select * into e from proj_dp_line_editable(p_line_id);
@@ -351,9 +360,14 @@ begin
   perform proj_require_open_project(v);
   if not e.o_ok then raise exception 'Only the Project Manager or the person this section was given to can record a verification' using errcode = '42501'; end if;
   if p_verified is null then raise exception 'Say whether it is verified' using errcode = '22023'; end if;
+  if not p_verified and not proj_can_manage(v.id) then raise exception 'Only the Project Manager can withdraw a verification' using errcode = '42501'; end if;
   select * into l from proj_dp_lines where id = p_line_id;
   select verified_at into cur from proj_trk_line_ext where line_id = p_line_id;
-  if (cur is not null) = p_verified then return jsonb_build_object('id', p_line_id, 'unchanged', true); end if;
+  -- A verification belongs to the version it was made on: a later output version or decision (an Arabic revision, for example) makes it historical and the new version needs its own.
+  if cur is not null then
+    select exists (select 1 from proj_task_output_versions ov where ov.task_id = l.task_id and greatest(ov.attached_at, coalesce(ov.decided_at, ov.attached_at)) > cur) into v_stale;
+  end if;
+  if (p_verified and cur is not null and not v_stale) or (not p_verified and cur is null) then return jsonb_build_object('id', p_line_id, 'unchanged', true); end if;
   if p_verified then
     if l.released_at is null or l.task_id is null then raise exception 'Only released work with a task can be verified' using errcode = '23514'; end if;
     select * into t from proj_tasks where id = l.task_id;
@@ -364,7 +378,7 @@ begin
     update proj_trk_line_ext set verified_at = null, verified_by = null, verified_note = v_note, updated_at = now() where line_id = p_line_id;
   end if;
   perform proj_dp_touch(v.id);
-  perform proj_log_change(v.id, 'deliverable', e.o_item, 'verified: ' || l.line_key, case when cur is null then 'not verified' else 'verified' end, case when p_verified then 'verified' else 'not verified' end, v_note);
+  perform proj_log_change(v.id, 'deliverable', e.o_item, 'verified: ' || l.line_key, case when cur is null then 'not verified' when v_stale then 'verified on an earlier version' else 'verified' end, case when p_verified then 'verified' else 'not verified' end, v_note);
   return jsonb_build_object('id', p_line_id, 'verified', p_verified);
 end;
 $$;
@@ -449,7 +463,7 @@ begin
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
-  if not (proj_dp_can_edit_any(v.id) or x.follow_up_owner_id = auth.uid()) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record what was received' using errcode = '42501'; end if;
+  if not (coalesce(proj_dp_can_edit_any(v.id), false) or coalesce(x.follow_up_owner_id = auth.uid(), false)) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record what was received' using errcode = '42501'; end if;
   if p_client_key is not null then
     select * into v_ex from proj_trk_input_events where input_id = x.id and client_key = p_client_key;
     if found then return jsonb_build_object('id', x.id, 'version_no', v_ex.version_no, 'existing', true); end if;
@@ -460,7 +474,7 @@ begin
   if p_file_id is null and v_note is null then raise exception 'Attach the file that arrived, or say what was received' using errcode = '22023'; end if;
   if p_file_id is not null and not proj_file_usable(p_file_id, v.id) then raise exception 'That file is not available to you in this project' using errcode = '42501'; end if;
   v_no := x.received_version + 1;
-  update proj_trk_inputs set status = 'received', received_version = v_no, received_file_id = coalesce(p_file_id, received_file_id), received_at = now(), received_by = auth.uid(),
+  update proj_trk_inputs set status = 'received', received_version = v_no, received_file_id = p_file_id, received_at = now(), received_by = auth.uid(),
          outstanding_question = null, version = version + 1, updated_at = now() where id = x.id;
   insert into proj_trk_input_events (input_id, project_id, kind, body, version_no, file_id, client_key, created_by) values (x.id, v.id, 'received', v_note, v_no, p_file_id, p_client_key, auth.uid());
   perform proj_dp_touch(v.id);
@@ -507,7 +521,7 @@ begin
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
-  if not (proj_dp_can_edit_any(v.id) or x.follow_up_owner_id = auth.uid()) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record feedback' using errcode = '42501'; end if;
+  if not (coalesce(proj_dp_can_edit_any(v.id), false) or coalesce(x.follow_up_owner_id = auth.uid(), false)) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record feedback' using errcode = '42501'; end if;
   if p_client_key is not null then
     select * into v_ex from proj_trk_input_events where input_id = x.id and client_key = p_client_key;
     if found then return jsonb_build_object('id', v_ex.id, 'existing', true); end if;
@@ -613,7 +627,9 @@ begin
       where jsonb_typeof(t) = 'object' and length(btrim(coalesce(t->>'name', ''))) > 0), '[]'::jsonb),
     'item_langs', coalesce((select jsonb_agg(jsonb_build_object('item_id', il.item_id, 'language', il.language, 'applicable', il.applicable, 'set_at', il.set_at, 'set_by_name', case when il.set_by is null then null else proj_display_name(il.set_by) end)) from proj_trk_item_langs il where il.project_id = p_project_id), '[]'::jsonb),
     'line_ext', coalesce((select jsonb_agg(jsonb_build_object('line_id', x.line_id, 'language', x.language, 'verified_at', x.verified_at,
-        'verified_by_name', case when x.verified_by is null then null else proj_display_name(x.verified_by) end, 'verified_note', x.verified_note)) from proj_trk_line_ext x where x.project_id = p_project_id), '[]'::jsonb),
+        'verified_by_name', case when x.verified_by is null then null else proj_display_name(x.verified_by) end, 'verified_note', x.verified_note,
+        'verified_stale', x.verified_at is not null and exists (select 1 from proj_dp_lines ll join proj_task_output_versions ov on ov.task_id = ll.task_id
+                          where ll.id = x.line_id and greatest(ov.attached_at, coalesce(ov.decided_at, ov.attached_at)) > x.verified_at))) from proj_trk_line_ext x where x.project_id = p_project_id), '[]'::jsonb),
     'inputs', coalesce((select jsonb_agg(jsonb_build_object(
         'id', n.id, 'item_id', n.item_id, 'line_id', n.line_id, 'title', n.title, 'destination', n.destination, 'format', n.format, 'responsible_kind', n.responsible_kind,
         'responsible_org', n.responsible_org, 'follow_up_owner_id', n.follow_up_owner_id, 'follow_up_owner_name', case when n.follow_up_owner_id is null then null else proj_display_name(n.follow_up_owner_id) end,
@@ -623,7 +639,8 @@ begin
         'received_file_hidden', n.received_file_id is not null and not proj_file_usable(n.received_file_id, p_project_id),
         'events', coalesce((select jsonb_agg(jsonb_build_object('id', ev.id, 'kind', ev.kind, 'body', ev.body, 'version_no', ev.version_no, 'task_id', ev.task_id, 'at', ev.created_at,
             'by_name', case when ev.created_by is null then null else proj_display_name(ev.created_by) end,
-            'file_id', case when ev.file_id is not null and proj_file_usable(ev.file_id, p_project_id) then ev.file_id end) order by ev.created_at)
+            'file_id', case when ev.file_id is not null and proj_file_usable(ev.file_id, p_project_id) then ev.file_id end,
+            'file_hidden', ev.file_id is not null and not proj_file_usable(ev.file_id, p_project_id)) order by ev.created_at)
           from (select * from proj_trk_input_events e2 where e2.input_id = n.id order by e2.created_at desc limit 30) ev), '[]'::jsonb)) order by n.created_at)
       from (select * from proj_trk_inputs where project_id = p_project_id and removed_at is null order by created_at limit 500) n), '[]'::jsonb),
     'file_links', coalesce((select jsonb_agg(jsonb_build_object('id', k.id, 'target_type', k.target_type, 'target_id', k.target_id, 'role', k.role, 'file_id', f.id,
@@ -640,13 +657,13 @@ $$;
 -- Grants
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 revoke all on function
-  proj_dp_can_edit_any(uuid), proj_dp_line_editable(uuid), proj_dp_confirm_scope_links(uuid, jsonb, integer), proj_dp_seed_scope(uuid), proj_dp_set_line_language(uuid, text),
+  proj_dp_can_edit_any(uuid), proj_dp_line_editable(uuid), proj_dp_confirm_scope_links(uuid, jsonb, integer), proj_dp_seed_scope(uuid), proj_dp_set_line_language(uuid, text, text),
   proj_dp_set_item_language(uuid, text, boolean), proj_dp_verify_line(uuid, boolean, text), proj_dp_save_input(uuid, uuid, jsonb, integer, text),
   proj_dp_receive_input(uuid, uuid, text, integer, text), proj_dp_decide_input(uuid, text, text, integer), proj_dp_add_input_feedback(uuid, text, uuid, text), proj_dp_remove_input(uuid),
   proj_dp_link_file(uuid, text, uuid, uuid, text), proj_dp_unlink_file(uuid), proj_dp_os_extras(uuid)
   from public, anon, authenticated;
 grant execute on function
-  proj_dp_confirm_scope_links(uuid, jsonb, integer), proj_dp_seed_scope(uuid), proj_dp_set_line_language(uuid, text), proj_dp_set_item_language(uuid, text, boolean), proj_dp_verify_line(uuid, boolean, text),
+  proj_dp_confirm_scope_links(uuid, jsonb, integer), proj_dp_seed_scope(uuid), proj_dp_set_line_language(uuid, text, text), proj_dp_set_item_language(uuid, text, boolean), proj_dp_verify_line(uuid, boolean, text),
   proj_dp_save_input(uuid, uuid, jsonb, integer, text), proj_dp_receive_input(uuid, uuid, text, integer, text), proj_dp_decide_input(uuid, text, text, integer),
   proj_dp_add_input_feedback(uuid, text, uuid, text), proj_dp_remove_input(uuid), proj_dp_link_file(uuid, text, uuid, uuid, text), proj_dp_unlink_file(uuid), proj_dp_os_extras(uuid)
   to authenticated;

@@ -71,7 +71,7 @@ export function buildBatch(s: SheetState): SaveBatch {
   for (const e of Object.values(s.edits)) {
     if (e.target === "new" || !sendable(e)) continue;
     if (!room()) { more = true; continue; }
-    const u: SheetUpdate = { id: e.key, kind: "update", target: e.target, targetId: e.targetId, field: e.field, value: e.clear ? null : e.value, expectedVersion: e.version };
+    const u: SheetUpdate = { id: e.key, kind: "update", target: e.target, targetId: e.targetId, field: e.field, value: e.clear ? null : e.value, expectedVersion: e.version, ...(e.field === "language" ? { expectedValue: e.baseValue } : {}) };
     edits.push(u); keys.push(e.key);
   }
   for (const nr of Object.values(s.newRows).sort((a, b) => a.order - b.order)) {

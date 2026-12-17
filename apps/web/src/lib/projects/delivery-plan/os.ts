@@ -11,13 +11,13 @@ export const LANGUAGE_LABELS: Record<Language, string> = { en: "English", ar: "A
 export type ScopeState = "confirmed" | "matched" | "unmatched";
 export interface OsScopeTech { name: string; key: string; qty: string | null; item_id: string | null; item_key: string | null; item_title: string | null; state: ScopeState }
 export interface OsItemLang { item_id: string; language: Language; applicable: boolean; set_at?: string | null; set_by_name?: string | null }
-export interface OsLineExt { line_id: string; language: Language | null; verified_at: string | null; verified_by_name: string | null; verified_note: string | null }
+export interface OsLineExt { line_id: string; language: Language | null; verified_at: string | null; verified_by_name: string | null; verified_note: string | null; /** An output version or decision came after the verification: it is history, the new version needs its own. */ verified_stale?: boolean }
 
 export type InputStatus = "requested" | "received" | "clarification" | "accepted" | "rejected" | "not_needed";
 export type ResponsibleKind = "client" | "agency" | "internal";
 export const INPUT_STATUS_LABELS: Record<InputStatus, string> = { requested: "Requested", received: "Received", clarification: "Question open", accepted: "Accepted", rejected: "Rejected", not_needed: "Not needed" };
 export const RESPONSIBLE_LABELS: Record<ResponsibleKind, string> = { client: "Client", agency: "Agency", internal: "Internal" };
-export interface OsInputEvent { id: string; kind: "requested" | "received" | "question" | "feedback" | "decision" | "assignment"; body: string | null; version_no: number | null; task_id: string | null; at: string; by_name: string | null; file_id: string | null }
+export interface OsInputEvent { id: string; kind: "requested" | "received" | "question" | "feedback" | "decision" | "assignment"; body: string | null; version_no: number | null; task_id: string | null; at: string; by_name: string | null; file_id: string | null; file_hidden?: boolean; }
 export interface OsInput {
   id: string; item_id: string | null; line_id: string | null; title: string; destination: string | null; format: string | null; responsible_kind: ResponsibleKind; responsible_org: string | null;
   follow_up_owner_id: string | null; follow_up_owner_name: string | null; deadline: string | null; status: InputStatus; received_version: number; received_at: string | null;

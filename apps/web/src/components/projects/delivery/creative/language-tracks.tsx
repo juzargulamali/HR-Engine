@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/projects/format";
 import { addCreativeSequence, requestLanguageRevision, setItemLanguage, setLineLanguage, verifyLine } from "@/lib/actions/projectsLanguages";
 import { CREATIVE_STAGES, FACT_KEYS, FACT_LABELS, languageTracks, revisionPlan, type CreativeRequirement, type Fact, type FactKey, type LanguageTrack } from "@/lib/projects/delivery-plan/creative";
-import type { DpItem } from "@/lib/projects/delivery-plan/model";
+import { canEditSection, type DeliveryPlan, type DpItem } from "@/lib/projects/delivery-plan/model";
 import { LANGUAGES, LANGUAGE_LABELS, type Language, type OsExtras } from "@/lib/projects/delivery-plan/os";
 import { reviewStateWord, type OutputVersion, type RegisterRow } from "@/lib/projects/phase2/model";
 import { FormDialog, type Done } from "./form-dialog";
@@ -51,6 +51,7 @@ function TagLanguage({ projectId, req }: { projectId: string; req: CreativeRequi
     <ActionForm action={setLineLanguage} submitLabel="Set language" pendingLabel="Saving…" className="flex flex-wrap items-end gap-2">
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="lineId" value={req.line.id} />
+      <input type="hidden" name="was" value={req.language ?? ""} />
       <div>
         <label htmlFor={`lang-${req.line.id}`} className="mb-1 block text-os-ui font-medium text-muted-foreground">Language of this requirement</label>
         <Select id={`lang-${req.line.id}`} name="language" defaultValue={req.language ?? ""} className="min-h-11 sm:min-h-0">
@@ -62,9 +63,12 @@ function TagLanguage({ projectId, req }: { projectId: string; req: CreativeRequi
   );
 }
 
-function VerifyControls({ projectId, req }: { projectId: string; req: CreativeRequirement }) {
+type Perm = Pick<DeliveryPlan, "can_manage" | "my_sections">;
+
+function VerifyControls({ projectId, req, canManage }: { projectId: string; req: CreativeRequirement; canManage: boolean }) {
   const verified = req.facts.verified.state === "yes";
   if (req.facts.verified.state === "unknown") return null;
+  if (verified && !canManage) return null;   // only the Project Manager withdraws a verification (the database refuses anyone else)
   return verified ? (
     <FormDialog label="Withdraw verification" title="Withdraw verification" description="The requirement stays approved; only the verification is withdrawn.">
       {(done) => (
@@ -105,7 +109,8 @@ function RevisionControl({ projectId, req, language }: { projectId: string; req:
   );
 }
 
-function Requirement({ projectId, req, language, readOnly }: { projectId: string; req: CreativeRequirement; language: Language | null; readOnly: boolean }) {
+function Requirement({ projectId, req, language, readOnly, perm }: { projectId: string; req: CreativeRequirement; language: Language | null; readOnly: boolean; perm: Perm }) {
+  const may = !readOnly && canEditSection(perm, req.line.section);
   return (
     <li className="space-y-3 rounded-md border border-border p-3" data-testid={`req-${req.line.id}`}>
       <div className="min-w-0">
@@ -116,10 +121,10 @@ function Requirement({ projectId, req, language, readOnly }: { projectId: string
         {FACT_KEYS.map((k) => <span key={k} role="listitem"><FactChip k={k} fact={req.facts[k]} /></span>)}
       </div>
       {req.row ? <details className="text-os-ui"><summary className="min-h-11 cursor-pointer py-2 font-medium sm:min-h-0 sm:py-0">Output versions and decisions ({req.row.versions.length})</summary><div className="mt-2"><Versions row={req.row} /></div></details> : null}
-      {!readOnly ? (
+      {may ? (
         <div className="flex flex-wrap items-end gap-2">
           <TagLanguage projectId={projectId} req={req} />
-          <VerifyControls projectId={projectId} req={req} />
+          <VerifyControls projectId={projectId} req={req} canManage={perm.can_manage} />
           {language ? <RevisionControl projectId={projectId} req={req} language={language} /> : null}
         </div>
       ) : null}
@@ -154,7 +159,8 @@ function SetApplicable({ projectId, itemId, language, applicable, label }: { pro
   );
 }
 
-function Track({ projectId, item, track, members, readOnly }: { projectId: string; item: DpItem; track: LanguageTrack; members: Option[]; readOnly: boolean }) {
+function Track({ projectId, item, track, members, readOnly, perm }: { projectId: string; item: DpItem; track: LanguageTrack; members: Option[]; readOnly: boolean; perm: Perm }) {
+  const staff = perm.can_manage || perm.my_sections.length > 0;
   const L = LANGUAGE_LABELS[track.language];
   return (
     <section aria-labelledby={`lt-${item.id}-${track.language}`} className="space-y-3 rounded-lg border border-border p-3" data-testid={`track-${track.language}`} data-state={track.state}>
@@ -163,16 +169,16 @@ function Track({ projectId, item, track, members, readOnly }: { projectId: strin
         <OsBadge tone={track.state === "work" ? "blue" : track.state === "na" ? "quiet" : "amber"} dot>{track.state === "work" ? "Has work" : track.state === "na" ? "Not applicable" : "Not decided yet"}</OsBadge>
       </div>
       {track.state === "work" ? (
-        <ul className="space-y-3">{track.requirements.map((r) => <Requirement key={r.line.id} projectId={projectId} req={r} language={track.language} readOnly={readOnly} />)}</ul>
+        <ul className="space-y-3">{track.requirements.map((r) => <Requirement key={r.line.id} projectId={projectId} req={r} language={track.language} readOnly={readOnly} perm={perm} />)}</ul>
       ) : track.state === "na" ? (
         <div className="space-y-2">
           <p className="text-os-ui" data-testid="na-text">{L} is marked not applicable for this activation{track.na?.by ? ` by ${track.na.by}` : ""}{track.na?.at ? ` on ${formatDateTime(track.na.at)}` : ""}. It is a decision, not an empty list.</p>
-          {!readOnly ? <SetApplicable projectId={projectId} itemId={item.id} language={track.language} applicable label={`${L} applies again`} /> : null}
+          {!readOnly && staff ? <SetApplicable projectId={projectId} itemId={item.id} language={track.language} applicable label={`${L} applies again`} /> : null}
         </div>
       ) : (
         <div className="space-y-2">
           <p className="text-os-ui text-muted-foreground" data-testid="unset-text">Nobody has said yet whether {L} is needed here. Add its requirements, or mark it not applicable.</p>
-          {!readOnly ? <div className="flex flex-wrap gap-2"><AddRequirements projectId={projectId} itemId={item.id} language={track.language} members={members} /><SetApplicable projectId={projectId} itemId={item.id} language={track.language} applicable={false} label="Mark not applicable" /></div> : null}
+          {!readOnly && staff ? <div className="flex flex-wrap gap-2"><AddRequirements projectId={projectId} itemId={item.id} language={track.language} members={members} /><SetApplicable projectId={projectId} itemId={item.id} language={track.language} applicable={false} label="Mark not applicable" /></div> : null}
         </div>
       )}
     </section>
@@ -183,19 +189,19 @@ function Track({ projectId, item, track, members, readOnly }: { projectId: strin
  * One activation's English and Arabic creative work side by side. Each language is its own set of requirements (own task, output versions, decisions), so a revision in one never changes
  * the other. `register` null = the outputs could not be read (the chips then say Unknown); `extras` null = the language data could not be read (a load error, not an empty list).
  */
-export function LanguageTracks({ projectId, item, extras, register, members, readOnly }: { projectId: string; item: DpItem; extras: OsExtras | null; register: readonly RegisterRow[] | null; members: Option[]; readOnly: boolean }) {
+export function LanguageTracks({ projectId, item, extras, register, members, readOnly, perm }: { perm: Perm; projectId: string; item: DpItem; extras: OsExtras | null; register: readonly RegisterRow[] | null; members: Option[]; readOnly: boolean }) {
   const t = languageTracks(item, extras, register);
   if (t.unreadable) return <LoadError what="the language tracks" note="The English and Arabic requirements of this activation are not shown because they could not be read." />;
   return (
     <div className="space-y-3" data-testid={`language-tracks-${item.id}`}>
       <h3 className="font-heading text-sm font-semibold">Languages</h3>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {t.tracks.map((tr) => <Fragment key={tr.language}><Track projectId={projectId} item={item} track={tr} members={members} readOnly={readOnly} /></Fragment>)}
+        {t.tracks.map((tr) => <Fragment key={tr.language}><Track projectId={projectId} item={item} track={tr} members={members} readOnly={readOnly} perm={perm} /></Fragment>)}
       </div>
       {t.untagged.length > 0 ? (
         <section className="space-y-2" aria-label="Requirements without a language" data-testid="untagged">
           <p className="text-os-ui text-muted-foreground">These requirements are not tagged with a language yet.</p>
-          <ul className="space-y-3">{t.untagged.map((r) => <Requirement key={r.line.id} projectId={projectId} req={r} language={null} readOnly={readOnly} />)}</ul>
+          <ul className="space-y-3">{t.untagged.map((r) => <Requirement key={r.line.id} projectId={projectId} req={r} language={null} readOnly={readOnly} perm={perm} />)}</ul>
         </section>
       ) : null}
     </div>

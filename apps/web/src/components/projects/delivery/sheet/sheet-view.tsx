@@ -66,8 +66,17 @@ export function SheetView({ projectId, plan, extras, userId, readOnly, members, 
   useEffect(() => {
     if (!hasUnsaved(counts)) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    // A client-side link (to Inputs, another view or page) does not fire beforeunload and would drop the staged edits: ask first, and stay if the person says so.
+    const leave = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const to = new URL(a.href, window.location.href);
+      if (to.origin !== window.location.origin || (to.pathname === window.location.pathname && to.search === window.location.search)) return;
+      if (!window.confirm("You have Sheet edits that are not saved. If you leave now they are lost. Leave anyway?")) { e.preventDefault(); e.stopPropagation(); }
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("click", leave, true);
+    return () => { window.removeEventListener("beforeunload", warn); document.removeEventListener("click", leave, true); };
   }, [counts.staged, counts.failed, counts.conflict, counts.protected, counts.saving]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addRow = useCallback((item: SheetItem) => {

@@ -195,7 +195,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           {item.specs ? <p className="whitespace-pre-wrap break-words text-sm">{item.specs}</p> : null}
           {item.image_file_id ? <p className="text-sm">Reference image: <Link href={`${base}/documents`} className="font-medium underline underline-offset-2">{imageName.get(item.image_file_id) ?? "a project file"}</Link> <span className="text-muted-foreground">(in Files &amp; client plan)</span></p> : null}
           {extras && (item.lines.some((l) => l.section === "content") || extras.line_ext.some((x) => item.lines.some((l) => l.id === x.line_id))) ? (
-            <LanguageTracks projectId={id} item={item} extras={extras} register={register} members={members} readOnly={readOnly} />
+            <LanguageTracks projectId={id} item={item} extras={extras} register={register} members={members} readOnly={readOnly} perm={plan} />
           ) : null}
           {extras ? (
             <div data-testid={`dp-files-${item.key}`}>

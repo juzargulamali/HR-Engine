@@ -189,6 +189,23 @@ describe("Tracker 2B media: access on association and on listing", () => {
       }
       expect(await count(`select 1 from proj_trk_file_links`)).toBeGreaterThan(0);
     });
+    it("keeps the received file id of an input private on every direct read, and shows no restricted metadata through the function", async () => {
+      await call(U.pm, `proj_dp_receive_input('${INPUT}', '${F_RESTRICTED}', 'Signed copy', null, 'media-recv-000001')`);
+      const ev = (await admin<Row>(`select id, file_id from proj_trk_input_events where input_id = '${INPUT}' and file_id is not null`))[0]!;
+      expect(ev.file_id).toBe(F_RESTRICTED);
+      // The direct read paths give nobody anything (the manager included): the file ids cannot be read from the tables.
+      for (const u of [U.pm, U.content, U.member, U.summary, U.outsider]) {
+        expect(await db.asUserCommit(u, async (q) => (await q(`select received_file_id from proj_trk_inputs`)).rows)).toEqual([]);
+        expect(await db.asUserCommit(u, async (q) => (await q(`select file_id, body from proj_trk_input_events`)).rows)).toEqual([]);
+      }
+      // The function hides the id and the name from a member who may not open the file, and keeps the text and the history.
+      const asMember = (await extras(U.member, P)).inputs.find((i: Row) => i.id === INPUT);
+      expect(asMember).toMatchObject({ received_file_id: null, received_file_hidden: true, received_version: expect.any(Number) });
+      expect(JSON.stringify(asMember)).not.toContain(F_RESTRICTED);
+      expect(JSON.stringify(asMember)).not.toContain(SECRET.name);
+      expect(asMember.events.some((e: Row) => e.kind === "received" && e.body === "Signed copy")).toBe(true);
+      expect((await extras(U.pm, P)).inputs.find((i: Row) => i.id === INPUT).received_file_id).toBe(F_RESTRICTED);
+    });
     it("cannot write the links table directly", async () => {
       await expect(db.asUserCommit(U.pm, async (q) => q(`insert into proj_trk_file_links (project_id, file_id, target_type, target_id, role) values ('${P}', '${F_OPEN}', 'item', '${ITEM}', 'workshop_photo')`))).rejects.toThrow();
       const before = await count(`select 1 from proj_trk_file_links`);

@@ -19,7 +19,7 @@ const line = (id: string, description: string, status = "done"): DpLine => ({ id
 const item = (lines: DpLine[]): DpItem => ({ id: "it", key: "A-1", zone: "", title: "Welcome wall", specs: null, owner_id: null, owner_name: null, needed_by: null, image_file_id: null, released_at: "2027-01-01", version: 1, sort_order: 1, lines });
 const ext = (o: Partial<OsExtras>): OsExtras => ({ rev: 1, scope: [], item_langs: [], line_ext: [], inputs: [], file_links: [], ...o });
 const tag = (line_id: string, language: "en" | "ar") => ({ line_id, language, verified_at: null, verified_by_name: null, verified_note: null });
-const render1 = (props: Partial<Parameters<typeof LanguageTracks>[0]> & { item: DpItem }) => render(<LanguageTracks projectId="p1" extras={null} register={[]} members={[]} readOnly={false} {...props} />);
+const render1 = (props: Partial<Parameters<typeof LanguageTracks>[0]> & { item: DpItem }) => render(<LanguageTracks projectId="p1" extras={null} register={[]} members={[]} readOnly={false} perm={{ can_manage: true, my_sections: [] }} {...props} />);
 
 describe("LanguageTracks", () => {
   const lines = [line("en1", "Final file (English)"), line("ar1", "Final file (Arabic)")];

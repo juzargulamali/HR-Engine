@@ -155,6 +155,42 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(states.find((r) => r.task_id === tEn)).toMatchObject({ status: "approved" });
       expect(states.find((r) => r.task_id === tAr)).toMatchObject({ status: "changes_requested" });
     });
+    const lang = (line: string) => admin<Row>(`select language from proj_trk_line_ext where line_id = '${line}'`).then((r) => r[0]?.language ?? null);
+    it("refuses a stale Sheet save with the expected-language check; a same-value retry is unchanged", async () => {
+      const item = (await saveItem(U.pm, P, { title: "Screen language", needed_by: "2027-06-04" })).id;
+      const x = (await quick(U.pm, item, "content", [{ description: "Loop (either)" }])).lines[0] as string;
+      expect(await call(U.pm, `proj_dp_set_line_language('${x}', 'en', '')`)).toMatchObject({ language: "en" });
+      // a second tab still thinks it is untagged
+      await expect(call(U.pm, `proj_dp_set_line_language('${x}', 'ar', '')`)).rejects.toThrow(/changed by someone else/);
+      expect(await lang(x)).toBe("en");
+      expect(await call(U.pm, `proj_dp_set_line_language('${x}', 'en', '')`)).toMatchObject({ unchanged: true });
+      expect(await call(U.pm, `proj_dp_set_line_language('${x}', 'ar', 'en')`)).toMatchObject({ language: "ar" });
+      expect(await count(`select 1 from proj_change_log where project_id = '${P}' and field like 'language: %'`)).toBeGreaterThan(0);
+    });
+    it("a released requirement's label is the Project Manager's, and approved work is never relabelled", async () => {
+      await expect(call(U.design, `proj_dp_set_line_language('${EN}', 'ar', 'en')`)).rejects.toThrow(/released/);
+      await expect(call(U.pm, `proj_dp_set_line_language('${EN}', 'ar', 'en')`)).rejects.toThrow(/approved work/);
+      expect(await lang(EN)).toBe("en");
+      // first-time tagging of a released, untagged requirement: the manager only
+      const x = (await quick(U.pm, SCREEN, "content", [{ description: "Late addition" }])).lines[0] as string;
+      await admin(`update proj_dp_lines set released_at = now() where id = '${x}'`);
+      await expect(call(U.design, `proj_dp_set_line_language('${x}', 'ar', '')`)).rejects.toThrow(/released/);
+      expect(await call(U.pm, `proj_dp_set_line_language('${x}', 'ar', '')`)).toMatchObject({ language: "ar" });
+    });
+    it("a verification belongs to the version it was made on: a newer version makes it stale, re-verifying is allowed, withdrawing is the manager's", async () => {
+      const task = (await admin<{ task_id: string }>(`select task_id from proj_dp_lines where id = '${EN}'`))[0]!.task_id;
+      await admin(`update proj_tasks set status = 'done', completed_at = now() where id = '${task}'`);
+      expect(await call(U.design, `proj_dp_verify_line('${EN}', true, 'Device check 1')`)).toMatchObject({ verified: true });
+      let ext = (await extras(U.pm, P)).line_ext.find((x: Row) => x.line_id === EN);
+      expect(ext.verified_stale).toBeFalsy();
+      await admin(`update proj_task_output_versions set decided_at = now() + interval '1 minute' where task_id = '${task}' and status = 'approved'`);
+      ext = (await extras(U.pm, P)).line_ext.find((x: Row) => x.line_id === EN);
+      expect(ext.verified_stale).toBe(true);
+      expect(await call(U.design, `proj_dp_verify_line('${EN}', true, 'Device check 2')`)).toMatchObject({ verified: true });
+      await admin(`update proj_trk_line_ext set verified_at = now() + interval '2 minutes' where line_id = '${EN}'`);
+      await expect(call(U.design, `proj_dp_verify_line('${EN}', false, null)`)).rejects.toThrow(/Only the Project Manager can withdraw/);
+      expect(await call(U.pm, `proj_dp_verify_line('${EN}', false, 'Withdrawn')`)).toMatchObject({ verified: false });
+    });
   });
 
   describe("client inputs", () => {
@@ -193,6 +229,46 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(e.inputs[0].events.filter((x: Row) => x.kind === "feedback")).toHaveLength(1);
       expect(e.inputs[0].events.filter((x: Row) => x.kind === "assignment")).toHaveLength(1);
     });
+    it("a note-only second receipt shows no file; the first version keeps its own file in history", async () => {
+      const id = (await call<Row>(U.pm, `proj_dp_save_input('${P}', null, ${j({ title: "Receipt versions", item_id: SCREEN })}, null, 'ver-key-0000001')`)).id as string;
+      try {
+        await call(U.pm, `proj_dp_receive_input('${id}', '${F_OPEN}', 'v1 with a file', null, 'ver-recv-000001')`);
+        await call(U.pm, `proj_dp_receive_input('${id}', null, 'v2 note only', null, 'ver-recv-000002')`);
+        expect((await admin<Row>(`select received_version, received_file_id from proj_trk_inputs where id = '${id}'`))[0]).toMatchObject({ received_version: 2, received_file_id: null });
+        const e = (await extras(U.pm, P)).inputs.find((x: Row) => x.id === id);
+        const receipts = e.events.filter((x: Row) => x.kind === "received");
+        expect(receipts.map((x: Row) => [x.version_no, x.file_id ?? null])).toEqual([[1, F_OPEN], [2, null]]);
+        expect(e.received_file_id ?? null).toBeNull();
+      } finally {
+        await admin(`delete from proj_trk_input_events where input_id = '${id}'; delete from proj_trk_inputs where id = '${id}'`);
+      }
+    });
+    it("an ordinary member is denied on an unassigned input, someone else's input and (for feedback and receipt) allowed only on their own", async () => {
+      const mk = async (owner: string | null, key: string) => (await call<Row>(U.pm, `proj_dp_save_input('${P}', null, ${j({ title: `Perm ${key}`, item_id: SCREEN, ...(owner ? { follow_up_owner_id: owner } : {}) })}, null, 'perm-key-${key}')`)).id as string;
+      const unassigned = await mk(null, "unassigned-0001"), others = await mk(U.design, "others-000001"), own = await mk(U.member, "own-0000000001");
+      const snap = async (id: string) => (await admin<Row>(`select version, status, received_version, received_file_id, assigned_task_id, (select count(*)::int from proj_trk_input_events where input_id = i.id) events from proj_trk_inputs i where id = '${id}'`))[0];
+      for (const id of [unassigned, others]) {
+        const before = await snap(id);
+        await expect(call(U.member, `proj_dp_receive_input('${id}', null, 'sneaky', null, null)`)).rejects.toThrow(/Only the Project Manager, a section lead or the follow-up owner/);
+        await expect(call(U.member, `proj_dp_add_input_feedback('${id}', 'sneaky', null, null)`)).rejects.toThrow(/Only the Project Manager, a section lead or the follow-up owner/);
+        expect(await snap(id)).toEqual(before);
+      }
+      // their own: receipt and feedback are allowed, nothing else (decide, edit, remove, link a file)
+      expect(await call(U.member, `proj_dp_receive_input('${own}', null, 'Arrived by email', null, 'own-recv-000001')`)).toMatchObject({ version_no: 1 });
+      expect(await call(U.member, `proj_dp_add_input_feedback('${own}', 'Thanks', null, 'own-fb-0000001')`)).toMatchObject({ created: true });
+      await expect(call(U.member, `proj_dp_decide_input('${own}', 'accepted', null)`)).rejects.toThrow();
+      await expect(call(U.member, `proj_dp_save_input('${P}', '${own}', ${j({ title: "Renamed" })}, null, null)`)).rejects.toThrow();
+      await expect(call(U.member, `proj_dp_remove_input('${own}')`)).rejects.toThrow();
+      // allowed: the manager and a section delegate on an unassigned input
+      expect(await call(U.pm, `proj_dp_add_input_feedback('${unassigned}', 'PM note', null, 'pm-fb-00000001')`)).toMatchObject({ created: true });
+      expect(await call(U.design, `proj_dp_receive_input('${unassigned}', null, 'Delegate receipt', null, 'dl-recv-0000001')`)).toMatchObject({ version_no: 1 });
+      // controls: a person outside the project and a completed project
+      await expect(call(U.outsider, `proj_dp_receive_input('${others}', null, 'x', null, null)`)).rejects.toThrow();
+      await admin(`update proj_projects set status = 'completed' where id = '${P}'`);
+      try { await expect(call(U.pm, `proj_dp_receive_input('${others}', null, 'late', null, null)`)).rejects.toThrow(); } finally { await admin(`update proj_projects set status = 'in_progress' where id = '${P}'`); }
+      // the previous tests expect exactly one input: remove these fixtures through admin
+      await admin(`delete from proj_trk_input_events where input_id in ('${unassigned}', '${others}', '${own}'); delete from proj_trk_inputs where id in ('${unassigned}', '${others}', '${own}')`);
+    });
     it("refuses a stale edit, a received input's removal, and every write by someone without a section", async () => {
       await expect(call(U.pm, `proj_dp_save_input('${P}', '${N}', ${j({ deadline: "2027-05-30" })}, 1, null)`)).rejects.toThrow(/changed by someone else/);
       await expect(call(U.pm, `proj_dp_remove_input('${N}')`)).rejects.toThrow(/already received/);
@@ -206,7 +282,8 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       await expect(extras(U.summary, P)).rejects.toThrow(/Project not found/);
       await expect(extras(U.outsider, P)).rejects.toThrow(/Project not found/);
       const rows = async (u: string) => await db.asUserCommit(u, async (q) => (await q(`select count(*)::int n from proj_trk_inputs`)).rows[0] as { n: number });
-      expect((await rows(U.member)).n).toBe(1);
+      // Inputs and their events hold file ids, so there is no direct read at all (even for a member): the function is the only reader.
+      expect((await rows(U.member)).n).toBe(0);
       expect((await rows(U.summary)).n).toBe(0);
       expect((await rows(U.outsider)).n).toBe(0);
     });

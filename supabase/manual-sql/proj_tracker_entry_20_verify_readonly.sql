@@ -2,16 +2,16 @@
 select n, item, result from (
   select 1 as n, 'the six new tables exist with row security on' as item,
          case when (select count(*) from pg_class c where c.relname in ('proj_trk_scope_links', 'proj_trk_line_ext', 'proj_trk_item_langs', 'proj_trk_inputs', 'proj_trk_input_events', 'proj_trk_file_links') and c.relrowsecurity) = 6 then 'OK' else 'FAIL' end as result
-  union all select 2, 'five of them have exactly one policy (read for people who can read the project details); the file links table has none, so it is readable only through proj_dp_os_extras',
-         case when (select count(*) from pg_policy p join pg_class c on c.oid = p.polrelid where c.relname in ('proj_trk_scope_links', 'proj_trk_line_ext', 'proj_trk_item_langs', 'proj_trk_inputs', 'proj_trk_input_events') and p.polcmd = 'r') = 5
-                   and not exists (select 1 from pg_policy p join pg_class c on c.oid = p.polrelid where c.relname = 'proj_trk_file_links')
+  union all select 2, 'three of them have exactly one policy (read for people who can read the project details); the file links, inputs and events tables have none, so they are readable only through proj_dp_os_extras',
+         case when (select count(*) from pg_policy p join pg_class c on c.oid = p.polrelid where c.relname in ('proj_trk_scope_links', 'proj_trk_line_ext', 'proj_trk_item_langs') and p.polcmd = 'r') = 3
+                   and not exists (select 1 from pg_policy p join pg_class c on c.oid = p.polrelid where c.relname in ('proj_trk_file_links', 'proj_trk_inputs', 'proj_trk_input_events'))
                    and not exists (select 1 from pg_policy p join pg_class c on c.oid = p.polrelid where c.relname like 'proj_trk_%' and p.polcmd <> 'r') then 'OK' else 'FAIL' end
-  union all select 3, 'signed-in users can only READ the five readable tables and nothing at all of the links table; anon has nothing (hosted check: the test database grants every table, so this row is for the hosted run)',
+  union all select 3, 'signed-in users can only READ the three readable tables and nothing at all of the links, inputs and events tables; anon has nothing (hosted check: the test database grants every table, so this row is for the hosted run)',
          case when not exists (select 1 from information_schema.role_table_grants where table_name like 'proj_trk_%' and grantee in ('anon', 'public'))
                    and not exists (select 1 from information_schema.role_table_grants where table_name like 'proj_trk_%' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE', 'DELETE'))
-                   and not exists (select 1 from information_schema.role_table_grants where table_name = 'proj_trk_file_links' and grantee = 'authenticated') then 'OK' else 'FAIL - a write or links privilege is granted' end
+                   and not exists (select 1 from information_schema.role_table_grants where table_name in ('proj_trk_file_links', 'proj_trk_inputs', 'proj_trk_input_events') and grantee = 'authenticated') then 'OK' else 'FAIL - a write or links privilege is granted' end
   union all select 4, 'the screens'' functions exist and signed-in users can call them; anon and public cannot; the internal helpers are not callable',
-         case when (select count(*) from (values ('public.proj_dp_confirm_scope_links(uuid, jsonb, integer)'), ('public.proj_dp_seed_scope(uuid)'), ('public.proj_dp_set_line_language(uuid, text)'), ('public.proj_dp_set_item_language(uuid, text, boolean)'),
+         case when (select count(*) from (values ('public.proj_dp_confirm_scope_links(uuid, jsonb, integer)'), ('public.proj_dp_seed_scope(uuid)'), ('public.proj_dp_set_line_language(uuid, text, text)'), ('public.proj_dp_set_item_language(uuid, text, boolean)'),
               ('public.proj_dp_verify_line(uuid, boolean, text)'), ('public.proj_dp_save_input(uuid, uuid, jsonb, integer, text)'), ('public.proj_dp_receive_input(uuid, uuid, text, integer, text)'), ('public.proj_dp_decide_input(uuid, text, text, integer)'),
               ('public.proj_dp_add_input_feedback(uuid, text, uuid, text)'), ('public.proj_dp_remove_input(uuid)'), ('public.proj_dp_link_file(uuid, text, uuid, uuid, text)'), ('public.proj_dp_unlink_file(uuid)'), ('public.proj_dp_os_extras(uuid)')) f(sig)
               where to_regprocedure(f.sig) is not null and has_function_privilege('authenticated', f.sig, 'execute') and not has_function_privilege('anon', f.sig, 'execute')) = 13

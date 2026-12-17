@@ -103,7 +103,8 @@ export function creativeFacts(line: DpLine, extras: Pick<OsExtras, "inputs" | "l
   if (!extras) verified = { state: "unknown", text: "Verification could not be read" };
   else {
     const x = extras.line_ext.find((e) => e.line_id === line.id);
-    verified = x?.verified_at ? { state: "yes", text: x.verified_note ? `Verified: ${x.verified_note}` : "Verified", at: x.verified_at, by: x.verified_by_name } : { state: "none", text: "Not verified" };
+    verified = x?.verified_at && x.verified_stale ? { state: "none", text: `Not verified: the earlier verification${x.verified_note ? ` (${x.verified_note})` : ""} was for a previous version`, at: x.verified_at, by: x.verified_by_name }
+      : x?.verified_at ? { state: "yes", text: x.verified_note ? `Verified: ${x.verified_note}` : "Verified", at: x.verified_at, by: x.verified_by_name } : { state: "none", text: "Not verified" };
   }
   return { facts: { received, produced, submitted, approved, verified }, row };
 }

@@ -44,6 +44,8 @@ export function FileAttachments({ projectId, targetType, targetId, links, roles,
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  // An uploaded file whose attaching was refused or failed: kept so the retry only links it (one stored object, one link) and never uploads again.
+  const [uploaded, setUploaded] = useState<{ id: string; name: string } | null>(null);
   const [pending, start] = useTransition();
   const up = usePrivateUpload(projectId);
   const busy = pending || up.busy;
@@ -65,12 +67,18 @@ export function FileAttachments({ projectId, targetType, targetId, links, roles,
   });
   const uploadHere = () => start(async () => {
     setMsg(null);
+    if (uploaded) {
+      if (await link(uploaded.id)) { setUploaded(null); setFile(null); setMode("none"); }
+      else setMsg({ kind: "error", text: `${uploaded.name} is saved in the project's files but is still not attached here. Press Attach again; it will not upload a second copy.` });
+      return;
+    }
     const problem = checkUpload(file);
     if (problem) return setMsg({ kind: "error", text: problem });
     const r = await up.upload(file, { label: file?.name });
     if (r.error !== null) return setMsg({ kind: "error", text: r.error });
-    // The file now exists in the project. If attaching it here is then refused, the message says so and the file stays in the project's files.
+    // The file now exists in the project. If attaching it is refused, remember it so the retry only links it.
     if (await link(r.fileId)) { setFile(null); setMode("none"); }
+    else { setUploaded({ id: r.fileId, name: file?.name ?? "The file" }); setMsg({ kind: "error", text: `${file?.name ?? "The file"} was uploaded and is in the project's files, but it could not be attached here. Press Attach to try again; it will not upload a second copy.` }); }
   });
   const remove = (l: OsFileLink) => start(async () => {
     setMsg(null);
@@ -118,12 +126,12 @@ export function FileAttachments({ projectId, targetType, targetId, links, roles,
                       {fileId ? <p className="mt-1 text-os-ui text-muted-foreground">Attaches {nameOf(fileId)} here. Choosing it gives nobody else access to it.</p> : null}</div>
               ) : (
                 <div><label htmlFor={`${uid}-up`} className="text-os-ui font-medium">File</label>
-                  <Input id={`${uid}-up`} type="file" accept={MEDIA_ACCEPT} disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setMsg(null); }} aria-describedby={`${uid}-uph`} />
+                  <Input id={`${uid}-up`} type="file" accept={MEDIA_ACCEPT} disabled={busy} onChange={(e) => { setFile(e.target.files?.[0] ?? null); setUploaded(null); setMsg(null); }} aria-describedby={`${uid}-uph`} />
                   <p id={`${uid}-uph`} className="mt-1 text-os-ui text-muted-foreground">{MEDIA_ALLOWED_SUMMARY}. Stored privately and checked before it can be opened. It is also added to the project&apos;s files.</p></div>
               )}
               <div className="flex flex-wrap items-center gap-2">
                 {mode === "existing" ? (files && files.length > 0 ? <Button type="button" size="sm" className="min-h-11" disabled={busy || !fileId} onClick={attachExisting}>{pending ? "Attaching…" : "Attach"}</Button> : null)
-                  : <Button type="button" size="sm" className="min-h-11" disabled={busy || !file} onClick={uploadHere}>{busy ? "Working…" : "Upload and attach"}</Button>}
+                  : <Button type="button" size="sm" className="min-h-11" disabled={busy || (!file && !uploaded)} onClick={uploadHere}>{busy ? "Working…" : uploaded ? "Attach" : "Upload and attach"}</Button>}
                 {up.busy ? <span role="status" className="text-os-ui text-muted-foreground">{up.phaseText}</span> : null}
               </div>
             </div>

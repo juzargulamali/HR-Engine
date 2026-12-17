@@ -24,7 +24,7 @@ type Body = SheetResult extends infer U ? (U extends SheetResult ? Omit<U, "id">
 type DbError = { code?: string; message?: string };
 
 const valueSchema = z.union([z.string().max(5000), z.number().finite(), z.null()]);
-const updateSchema = z.object({ id: z.string().min(1).max(100), kind: z.literal("update"), target: z.enum(["item", "line"]), targetId: uuid, field: z.string(), value: valueSchema, expectedVersion: z.number().int().min(0) });
+const updateSchema = z.object({ id: z.string().min(1).max(100), kind: z.literal("update"), target: z.enum(["item", "line"]), targetId: uuid, field: z.string(), value: valueSchema, expectedVersion: z.number().int().min(0), expectedValue: valueSchema.optional() });
 const addSchema = z.object({ kind: z.literal("add"), itemId: uuid, section: z.string(), fields: z.record(z.string(), valueSchema), clientKey: z.string().min(1).max(100) });
 
 const MAX_ADD_ROWS = 50;
@@ -192,7 +192,7 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
 
   // 3. Language: its own database function (it keeps the language beside the requirement, not in it).
   for (const { e, row } of languages) {
-    const { error } = await loose.rpc("proj_dp_set_line_language", { p_line_id: e.targetId, p_language: e.value as string | null });
+    const { error } = await loose.rpc("proj_dp_set_line_language", { p_line_id: e.targetId, p_language: e.value as string | null, p_expected: e.expectedValue === undefined ? "*" : String(e.expectedValue ?? "") });
     if (error) { const err = error; if (err.code === "40001") set(e.id, await conflict(e)); else { const f = failure(err); set(e.id, { status: f.status, message: f.message }); } } else set(e.id, { status: "saved", version: row.line.version });
   }
 

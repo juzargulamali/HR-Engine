@@ -21,9 +21,9 @@ const fdOf = (o: Record<string, string>) => { const f = new FormData(); for (con
 
 /** Tag a requirement English or Arabic (empty language clears the tag). */
 export async function setLineLanguage(_prev: S, fd: FormData): Promise<S> {
-  const p = z.object({ projectId: uuid, lineId: uuid, language: z.union([lang, z.literal("")]) }).safeParse(Object.fromEntries(fd));
+  const p = z.object({ projectId: uuid, lineId: uuid, language: z.union([lang, z.literal("")]), was: z.union([lang, z.literal("")]).optional() }).safeParse(Object.fromEntries(fd));
   if (!p.success) return { error: firstIssue(p.error) };
-  const { data, error } = await (await createClient()).rpc("proj_dp_set_line_language" as never, { p_line_id: p.data.lineId, p_language: p.data.language || null } as never);
+  const { data, error } = await (await createClient()).rpc("proj_dp_set_line_language" as never, { p_line_id: p.data.lineId, p_language: p.data.language || null, p_expected: p.data.was === undefined ? "*" : p.data.was } as never);
   if (error) return failed(error);
   refreshProjects(p.data.projectId);
   return { error: null, notice: (data as unknown as { unchanged?: boolean } | null)?.unchanged ? "It already had that language." : p.data.language ? `Marked ${LANGUAGE_LABELS[p.data.language]}.` : "Language cleared." };

@@ -56,7 +56,9 @@ describe("Request Arabic revision reopens ONLY the Arabic requirement", () => {
 describe("language, not applicable and verification", () => {
   it("passes the calls and shows the database's refusal message", async () => {
     await setLineLanguage(S, fd({ projectId: P, lineId: LAR, language: "ar" }));
-    expect(rpc).toHaveBeenLastCalledWith("proj_dp_set_line_language", { p_line_id: LAR, p_language: "ar" });
+    expect(rpc).toHaveBeenLastCalledWith("proj_dp_set_line_language", { p_line_id: LAR, p_language: "ar", p_expected: "*" });
+    await setLineLanguage(S, fd({ projectId: P, lineId: LAR, language: "ar", was: "en" }));
+    expect(rpc).toHaveBeenLastCalledWith("proj_dp_set_line_language", { p_line_id: LAR, p_language: "ar", p_expected: "en" });
     await verifyLine(S, fd({ projectId: P, lineId: LAR, verified: "true", note: "Tested on a phone" }));
     expect(rpc).toHaveBeenLastCalledWith("proj_dp_verify_line", { p_line_id: LAR, p_verified: true, p_note: "Tested on a phone" });
     rpc.mockResolvedValueOnce({ data: null, error: { code: "23514", message: "There is still Arabic work on this activation. Remove it or change its language first" } });

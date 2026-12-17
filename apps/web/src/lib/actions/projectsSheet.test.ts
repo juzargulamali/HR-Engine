@@ -103,8 +103,15 @@ describe("saving, versions and conflicts", () => {
   });
   it("language goes through proj_dp_set_line_language", async () => {
     const r = await run([upd({ id: "a", field: "language", value: "ar", targetId: ids.l3, v: 5 })]);
-    expect(calls()).toEqual([["proj_dp_set_line_language", { p_line_id: ids.l3, p_language: "ar" }]]);
+    expect(calls()).toEqual([["proj_dp_set_line_language", { p_line_id: ids.l3, p_language: "ar", p_expected: "*" }]]);
     expect(r.results[0]).toMatchObject({ status: "saved" });
+  });
+  it("sends the language the cell showed, so a second tab's change is refused rather than overwritten", async () => {
+    const e = upd({ id: "a", field: "language", value: "ar", targetId: ids.l3, v: 5 });
+    await run([{ ...e, expectedValue: "en" } as typeof e]);
+    expect(calls()).toEqual([["proj_dp_set_line_language", { p_line_id: ids.l3, p_language: "ar", p_expected: "en" }]]);
+    await run([{ ...e, expectedValue: null } as typeof e]);
+    expect(calls().at(-1)).toEqual(["proj_dp_set_line_language", { p_line_id: ids.l3, p_language: "ar", p_expected: "" }]);
   });
 });
 

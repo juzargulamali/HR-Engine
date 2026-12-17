@@ -14,6 +14,7 @@ import { INPUT_STATUS_LABELS, RESPONSIBLE_LABELS, inputNext, type InputStatus, t
 import { ClientKey, FormDialog, type Done } from "../creative/form-dialog";
 import { useState } from "react";
 import { FileAttachments } from "../media/file-attachments";
+import { FilePreviewDialog } from "../media/file-preview-dialog";
 import { filesOf } from "@/lib/projects/delivery-plan/os";
 
 interface Option { id: string; name: string }
@@ -138,12 +139,28 @@ function RemoveDialog({ projectId, input }: { projectId: string; input: OsInput 
   );
 }
 
-function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "members" | "readOnly" | "today" | "canAttach" | "files" | "extras">; input: OsInput }) {
+/** The file that arrived with ONE received version, opened through the existing private preview (which checks access first). A version recorded with a note only shows none. */
+function ReceiptFile({ projectId, event }: { projectId: string; event: OsInputEvent }) {
+  const [open, setOpen] = useState(false);
+  if (event.file_hidden) return <span className="block text-muted-foreground" data-testid="receipt-hidden">The file of this version is one you may not open.</span>;
+  if (!event.file_id) return null;
+  return (
+    <span className="block">
+      <button type="button" className="min-h-11 underline underline-offset-2 sm:min-h-0" onClick={() => setOpen(true)} aria-label={`Open the file received as version ${event.version_no ?? ""}`} data-testid={`receipt-file-${event.version_no ?? "x"}`}>Open the file of this version</button>
+      {open ? <FilePreviewDialog projectId={projectId} target={{ fileId: event.file_id, label: `Received version ${event.version_no ?? ""}`, mime: null, kind: "file", size: null }} onClose={() => setOpen(false)} /> : null}
+    </span>
+  );
+}
+
+function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "members" | "readOnly" | "today" | "canAttach" | "files" | "extras" | "userId">; input: OsInput }) {
   const next = inputNext(input, p.today);
   const missing = inputMissing(input);
   const org = input.responsible_org?.trim() ? `${RESPONSIBLE_LABELS[input.responsible_kind]}: ${input.responsible_org}` : RESPONSIBLE_LABELS[input.responsible_kind];
   const events = [...input.events].sort((a, b) => b.at.localeCompare(a.at));
-  const edit = !p.readOnly;
+  // The same rule the database applies: the Project Manager or a section delegate may do everything; the named follow-up owner may only record receipt and feedback on THIS input; anyone else only reads.
+  const staff = !p.readOnly && (p.plan.can_manage || p.plan.my_sections.length > 0);
+  const owner = !p.readOnly && !!input.follow_up_owner_id && input.follow_up_owner_id === p.userId;
+  const edit = staff || owner;
   return (
     <li className="space-y-3 rounded-lg border border-border p-3 sm:p-4" data-testid={`input-${input.id}`} data-late={next.late ? "true" : "false"}>
       <div className="flex flex-wrap items-center gap-2">
@@ -173,20 +190,20 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
         {events.length === 0 ? <p className="text-os-ui text-muted-foreground">No events yet.</p> : (
           <ol className="space-y-1" aria-label={`Timeline of ${input.title}`}>
             {events.map((e) => (
-              <li key={e.id} className="break-words text-os-ui"><span className="font-medium">{EVENT_LABELS[e.kind]}</span>{e.version_no ? ` (version ${e.version_no})` : ""} · {formatDateTime(e.at)}{e.by_name ? ` · ${e.by_name}` : ""}{e.body ? <span dir="auto" className="block text-muted-foreground">{e.body}</span> : null}{e.task_id ? <Link href={taskHref(p.projectId, e.task_id)} className="underline underline-offset-2">Open the task</Link> : null}</li>
+              <li key={e.id} className="break-words text-os-ui"><span className="font-medium">{EVENT_LABELS[e.kind]}</span>{e.version_no ? ` (version ${e.version_no})` : ""} · {formatDateTime(e.at)}{e.by_name ? ` · ${e.by_name}` : ""}{e.body ? <span dir="auto" className="block text-muted-foreground">{e.body}</span> : null}{e.task_id ? <Link href={taskHref(p.projectId, e.task_id)} className="underline underline-offset-2">Open the task</Link> : null}{e.kind === "received" ? <ReceiptFile projectId={p.projectId} event={e} /> : null}</li>
             ))}
           </ol>
         )}
       </div>
       {edit ? (
         <div className="flex flex-wrap gap-2">
-          {canReceive(input) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files} /> : null}
-          <FormDialog label="Decide" ariaLabel={`Decide ${input.title}`} title="Decide this input" description={input.status === "received" ? `Version ${input.received_version} is waiting for a decision.` : undefined}>
+          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files} /> : null}
+          {staff ? <FormDialog label="Decide" ariaLabel={`Decide ${input.title}`} title="Decide this input" description={input.status === "received" ? `Version ${input.received_version} is waiting for a decision.` : undefined}>
             {(done) => <DecideForm projectId={p.projectId} input={input} done={done} />}
-          </FormDialog>
+          </FormDialog> : null}
           <FeedbackDialog projectId={p.projectId} plan={p.plan} input={input} />
-          <EditDialog projectId={p.projectId} plan={p.plan} members={p.members} input={input} />
-          {canRemove(input) && p.plan.can_manage ? <RemoveDialog projectId={p.projectId} input={input} /> : null}
+          {staff ? <EditDialog projectId={p.projectId} plan={p.plan} members={p.members} input={input} /> : null}
+          {staff && canRemove(input) && p.plan.can_manage ? <RemoveDialog projectId={p.projectId} input={input} /> : null}
         </div>
       ) : null}
     </li>
@@ -207,7 +224,7 @@ interface Props {
  * Client input tracking: one record per input from the request to the decision. Late inputs first, then open, then closed; each says what is missing and who acts next.
  * Staff only (inside the project's own access). The database decides who may write; `readOnly` only hides the controls.
  */
-export function InputsPanel({ projectId, plan, extras, members, userId: _userId, readOnly, itemId = null, today, files, canAttach }: Props) {
+export function InputsPanel({ projectId, plan, extras, members, userId, readOnly, itemId = null, today, files, canAttach }: Props) {
   const all = itemId ? extras.inputs.filter((i) => i.item_id === itemId) : extras.inputs;
   const inputs = sortInputs(all, today);
   const late = inputs.filter((i) => inputNext(i, today).late).length;
@@ -215,10 +232,10 @@ export function InputsPanel({ projectId, plan, extras, members, userId: _userId,
     <section className="space-y-3" aria-label="Inputs" data-testid="inputs-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-heading text-sm font-semibold">Inputs ({inputs.length}){late > 0 ? <span className="ml-2 text-[hsl(var(--os-red))]" data-testid="inputs-late">{late} late</span> : null}</h3>
-        {!readOnly ? <RequestDialog projectId={projectId} plan={plan} members={members} itemId={itemId} /> : null}
+        {!readOnly && (plan.can_manage || plan.my_sections.length > 0) ? <RequestDialog projectId={projectId} plan={plan} members={members} itemId={itemId} /> : null}
       </div>
       {inputs.length === 0 ? <p className="text-os-ui text-muted-foreground" data-testid="inputs-empty">{itemId ? "No input has been requested for this activation." : "No input has been requested on this project."}</p> : (
-        <ul className="space-y-3">{inputs.map((i) => <InputCard key={i.id} p={{ projectId, plan, members, readOnly, today, canAttach, files, extras }} input={i} />)}</ul>
+        <ul className="space-y-3">{inputs.map((i) => <InputCard key={i.id} p={{ projectId, plan, members, readOnly, today, canAttach, files, extras, userId }} input={i} />)}</ul>
       )}
     </section>
   );
