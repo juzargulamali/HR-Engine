@@ -100,7 +100,8 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
     let EN = "", AR = "";
     beforeAll(async () => {
       const r = await quick(U.pm, SCREEN, "content", [{ description: "Intro video (English)" }, { description: "Intro video (Arabic)" }]);
-      [EN, AR] = r.lines as string[];
+      const ids = r.lines as string[];
+      EN = ids[0]!; AR = ids[1]!;
     });
     it("tags a requirement and keeps each language as its own line", async () => {
       expect(await call(U.design, `proj_dp_set_line_language('${EN}', 'en')`)).toMatchObject({ language: "en" });

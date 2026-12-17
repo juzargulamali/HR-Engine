@@ -1,6 +1,6 @@
 # Tracker 2A + 2B: fast entry, bilingual content, client inputs and private media
 
-> **Status: draft, on branch `claude/gifted-pasteur-vzfaf0` (from `main` `7e2da22`); not merged; migration `20270120000100` not applied to any hosted database.** This page is the shared record the four workstreams were built against. The lead (not a worker) owns this file, `lib/projects/delivery-plan/{os,os-data,entry-rules}.ts`, the migration, page wiring and the Map. It is completed with verification results at handoff.
+> **Status: draft pull request, not merged; migration `20270120000100` NOT applied to any hosted database (nothing hosted was run or changed by Claude).** Branch `claude/gifted-pasteur-vzfaf0`, from `main` `7e2da22` (#123). Verified locally on fictional data only (section 8). Four facts are kept apart: merged (not merged), required CI on the exact head (see the draft PR), hosted database result (none), Production (not verified). The lead owns this file, the shared types, the migration, the page wiring and the Map.
 
 ## 1. One record model (what covers each requirement, and what was missing)
 
@@ -42,3 +42,60 @@ proj_dp_add_input_feedback(p_input_id, p_body, p_task_id|null, p_client_key)    
 proj_dp_link_file(p_project_id, 'item'|'line'|'input', p_target_id, p_file_id, 'reference'|'workshop_photo'|'install_evidence')   proj_dp_unlink_file(p_link_id)
 ```
 Errors use the existing codes (`40001` stale version, `42501` not permitted, `P0002` not found, `23514` state, `22023` bad value) and `friendlyProjectError`.
+
+## 4. Screens and controls (every one reachable from `/projects/[id]/delivery`; staff only, inside the project's own access)
+
+| Screen / control | Where | What it does | Permission (enforced in) | Code |
+|---|---|---|---|---|
+| **Accepted handover** panel (select technologies, New activation / Existing activation, Review grouping, Confirm grouping) | Tracker, above the list, when the accepted handover lists technologies | Groups several accepted technologies under ONE activation (new, or an existing one). Preview names what will be linked; confirming again changes nothing. Technologies already grouped no longer appear in "Bring in accepted technologies" | Project Manager, temporary leader, founder (`proj_dp_confirm_scope_links`) | `components/projects/delivery/handover/handover-links.tsx`, `lib/actions/projectsScopeLinks.ts` |
+| **Copy structure** (per activation) | Activation header | Duplicates an activation's requirements (names and types, not dates, owners, files, tasks or inputs) as a draft; the dialog lists what is and is not copied; a retry makes no second copy | Manager (`proj_dp_save_item`: delegates cannot) | `handover/duplicate-activation-dialog.tsx`, `lib/actions/projectsDuplicate.ts` |
+| **Quick add, Paste from a spreadsheet** | Activation, Quick add | Paste cells; header row optional; columns Requirement, Quantity, Section, Supply, Notes, **Language**, Assigned to, Start, Needed by; Preview counts new / already in the plan / repeated / cannot use / not allowed and writes nothing; Confirm adds only the new ones; a second paste adds nothing | Same as Add requirement (manager, or the section's delegate) | `handover/quick-add-paste-panel.tsx`, `lib/projects/delivery-plan/excel/paste-plan.ts`, `lib/actions/projectsQuickAddPaste.ts` |
+| **Sheet** (view `?view=sheet`, Views menu) | Tracker | One row per requirement; tabs Hardware, Content, Apps, Engineering & integration, Site work; edit cells, fill down, paste, Undo/Redo/Discard, one Save; each edit saves as saved, conflict (kept, with both values), protected (released), invalid, denied or error; phone: cards below 768 px. Filters All, Mine, Needs attention, Hardware, Arabic, Client inputs act per row | Cells editable only for draft requirements the person may edit; released rows are read-only | `components/projects/delivery/sheet/*`, `lib/projects/delivery-plan/sheet/*`, `lib/actions/projectsSheet.ts` (calls the existing `proj_dp_save_line`/`proj_dp_save_item`, no new write path) |
+| **Filters Arabic, Client inputs, Hardware** | Tracker chips and Sheet chips; deep link `?show=arabic|inputs|hardware` | Same facts in both views (an activation with any Arabic requirement, any open input, any live hardware requirement) | Readers of the plan | `lib/projects/delivery-plan/tracker.ts`, `sheet/sheet-model.ts` |
+| **Languages** (per activation) | Open activation | An English and an Arabic track, each requirement with five facts (received, produced, submitted, approved, verified), Set language, Mark verified (device test), Withdraw verification, Request revision. Not applicable languages are explicit | Set language / verify: manager or the section's delegate; verify withdrawn by the manager | `creative/language-tracks.tsx`, `lib/actions/projectsLanguages.ts` |
+| **Client inputs** (view `?view=inputs`, and per activation) | Views menu | Request input, Edit, Record received (file and/or note, becomes a new received version), Decide (accept, reject with reason, ask a question, **Reopen: ask for it again**, not needed), Add feedback, Remove. One record from request to decision; each says what is missing and who acts next | Manager or any section delegate; the named follow-up owner may receive and give feedback on that input | `inputs/inputs-panel.tsx`, `lib/actions/projectsInputs.ts` |
+| **Files** control (activation, requirement, input) | Panels above | Choose an existing project file or Upload here (signed upload to the existing private bucket), role reference / workshop photo / install evidence; a preview opens a 60-second signed link only after access is checked; one stored file can be linked in several places | Link: manager, or the delegate of the section; read: `proj_file_usable` (restricted files never listed or named to others) | `media/file-attachments.tsx`, `media/file-preview-dialog.tsx`, `lib/actions/projectsMedia.ts`, `lib/projects/media.ts` |
+| **Excel export / import** | Excel menu | Export carries the same identities; Language is export-only (Excel import cannot set a language); whole-batch refusal unchanged | Unchanged | `lib/projects/delivery-plan/excel/*`, `app/api/projects/[id]/delivery-plan/export/route.ts` |
+
+Read failure: when `proj_dp_os_extras` cannot be read the Tracker still loads and shows "could not load" (`data-testid="dp-extras-failed"`), never an empty Languages, inputs or files list (`app/(app)/projects/[id]/delivery/page.tsx`, `os-data.ts` states ok / not_installed / denied / error).
+
+## 5. Workflow, end to end (the fictional acceptance activation)
+
+1. Accepted handover lists LED wall x 2, Media player x 2, Kiosk x 1, Speaker x 1. The manager groups the first two under **Screen 1** and the others under **Screen 2** (two confirmations, four links, two activations, no duplicate on retry).
+2. Paste eight rows into Screen 1 (three English and three Arabic videos with the Language column, the agency logo pack, the fabrication photo in Site work): preview writes nothing, confirm adds eight, a second paste says eight already in the plan.
+3. In the Sheet the manager changes one allowed draft field (ready-by) and saves once; a second session's change makes the next save a conflict that keeps both values.
+4. Release; English and Arabic videos are separate tasks. English output approved; Arabic output decided "changes requested": English stays approved, Arabic shows its own revision.
+5. Missing agency asset: Request input, Record received (v1), Decide: reject with reason, **Reopen** (asked again): one record, four history events, no second record.
+6. Filters Arabic, Client inputs, Hardware give the same activations in Tracker and Sheet. Reload, export and a repeated grouping change no counts or identities.
+
+## 6. Permission matrix (checked by the browser flow and the database tests)
+
+| Person | See plan and extras | Group handover | Sheet edit draft | Hardware edit | Languages / inputs / files | Direct server call outside role |
+|---|---|---|---|---|---|---|
+| Project Manager (`mgr@`) | yes | yes | yes | yes | yes | n/a |
+| Section delegate Content (`hr@`) | yes | refused | Content | **refused** | Content | grouping and Hardware refused with the existing messages |
+| Active member, no delegation (`lead@`) | yes | no | no | no | no | refused (database tests) |
+| Summary-only person (`hr1@`), outsider (`emp@`) | **no** ("You do not have Projects access" / Project not found) | refused | refused | refused | refused | `proj_dp_os_extras`, language, input and file link all refused |
+| Any role on a completed project | read | refused | refused | refused | refused | refused (`proj_require_open_project`) |
+
+A released requirement is read-only in the Sheet (no edit is staged). The existing Delivery Plan still lets the manager change a released requirement through its own Correction path (`proj_dp_save_line` propagates released changes); that behaviour is unchanged and is NOT blocked by this work.
+
+## 7. Files touched and behaviour limits recorded by the workers
+
+* Step names carry the language (e.g. "Launch video (Arabic)"); the revision request uses the existing `proj_set_task_status` / `proj_decide_task_output` with a language guard, so there is no second approval system.
+* Delegates cannot Copy structure (`proj_dp_save_item` is manager-only). Excel import cannot set Language. Copy retry uses name + attempt counter. Sheet edits not yet saved are lost on navigation (a leave warning is shown).
+* `proj_dp_*` rpc names are cast `as never` in the actions because the generated database types do not yet include them (regenerate when the migration is applied).
+* A preview click reads the whole `proj_dp_os_extras` to check the link (Worker D's note); a lighter `proj_dp_file_is_linked` is a possible later optimisation, not done.
+
+## 8. Verification (local only, fictional data, disposable database; nothing hosted)
+
+| What | Result | Evidence |
+|---|---|---|
+| Migration + RLS tests (new) | 21 + 18 media + 4 owner-pack tests pass | `packages/rls-tests/test/proj-tracker-*.rls.test.ts` |
+| Owner pack: ordered preflight, preservation, install twice, verify (12 rows), rollback refused with data, rollback twice, reinstall | pass | `proj-tracker-entry-owner-pack.rls.test.ts`, `supabase/manual-sql/proj_tracker_entry_*` |
+| Existing Delivery Plan / plan R1 / quick add / phase 2 deliverables RLS suites | pass after renaming the new tables to `proj_trk_*` (older owner packs count `proj_dp_%` tables) | local run |
+| Web unit and rendered tests, lint, typecheck, production build | see the draft PR for the final head | local run, CI |
+| New browser flow `os-shell-checks/project-tracker-2a2b-flow.mjs` (23 steps: handover, paste, Sheet edit and conflict, release and languages, input cycle, filters, retry/export, delegate, outsider, protected release, read failure, completed project, layout at 360/390/768/1366 in both themes, phone cards, keyboard) | 23 passed | local stack, production build |
+| Existing `project-tracker-flow.mjs` (six-row populated baseline and old links) | 25 passed | same build |
+
+Not verified (labelled `Unverified`): hosted database, Vercel Preview signed in, a real phone, screen reader, the Excel import path in the browser, uploading a real file in the browser (the signed upload is unit-tested and its access rules are database-tested; the flow links an existing file), request-count comparison against the old Tracker (not repeated: the Tracker adds one bounded `proj_dp_os_extras` read, and the register and files reads only when needed).
