@@ -75,3 +75,37 @@ describe("Final settlement: the saved statutory rate", () => {
     expect(html).toContain("Total settlement");
   });
 });
+
+describe("Final settlement: reimbursement claims in different currencies", () => {
+  const WARN = "A combined total is not available because these claims are in different currencies.";
+  const run = async (claims: { total_amount: string; currency: string }[]) => {
+    tables = { ...base, reimbursement_claims: rows(claims) };
+    const { FinalSettlementSection } = await import("./final-settlement-section");
+    return rendered(FinalSettlementSection({ ...props, countryCode: "AE" }));
+  };
+  const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+  it("single currency (the salary currency): the figures are exactly what they were, with no warning", async () => {
+    const t = text(await run([{ total_amount: "100", currency: "SAR" }, { total_amount: "50.5", currency: "SAR" }]));
+    expect(t).toContain("Pending approved reimbursements SAR 150.5");
+    expect(t).toContain("Total settlement SAR ");
+    expect(t).not.toContain("combined total is not available");
+    const none = text(await run([]));
+    expect(none).toContain("Pending approved reimbursements SAR 0");
+  });
+
+  it("two currencies: each is shown separately, a warning explains, and no combined total is presented as final", async () => {
+    const t = text(await run([{ total_amount: "100", currency: "SAR" }, { total_amount: "40", currency: "USD" }, { total_amount: "10", currency: "USD" }]));
+    expect(t).toContain("SAR 100 + USD 50");
+    expect(t).toContain(WARN);
+    expect(t).not.toContain("Total settlement SAR");
+    expect(t).toContain("Total not available");
+  });
+
+  it("a single claim currency that is not the salary currency is not labelled as salary currency", async () => {
+    const t = text(await run([{ total_amount: "75", currency: "USD" }]));
+    expect(t).toContain("USD 75");
+    expect(t).not.toContain("Pending approved reimbursements SAR 75");
+    expect(t).toContain(WARN);
+  });
+});

@@ -5,6 +5,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { formatGrandTotal, formatSubtotal } from "./currency-totals";
 import { RunActions } from "./run-actions";
 import { EditPayrollLineForm } from "./edit-payroll-line-form";
 import { DeletePayrollLineButton } from "./delete-payroll-line-button";
@@ -72,7 +73,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const employeeIds = [...linesByEmployee.keys()].sort((a, b) =>
     (employeeName.get(a) ?? "").localeCompare(employeeName.get(b) ?? ""),
   );
-  const grandTotal = (lines ?? []).reduce((sum, l) => sum + Number(l.amount), 0);
+  const grandTotal = formatGrandTotal(lines ?? []);
 
   return (
     <div className="space-y-6">
@@ -92,7 +93,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       <Card>
         <CardHeader>
           <CardTitle>
-            {linesError ? "Payroll table" : `Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal.toFixed(2)}`}
+            {linesError ? "Payroll table" : `Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal}`}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -101,13 +102,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           {!linesError && employeeIds.length === 0 ? <p className="text-center text-sm text-muted-foreground">No lines yet.</p> : null}
           {employeeIds.map((employeeId) => {
             const empLines = linesByEmployee.get(employeeId) ?? [];
-            const subtotal = empLines.reduce((sum, l) => sum + Number(l.amount), 0);
             return (
               <div key={employeeId} className="space-y-2 rounded-md border border-border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium">{employeeName.get(employeeId) ?? (employeesError ? "Name could not load" : "—")}</h3>
                   <span className="text-sm font-medium">
-                    Subtotal: {empLines[0]?.currency} {subtotal.toFixed(2)}
+                    Subtotal: {formatSubtotal(empLines)}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -142,7 +142,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           })}
           {linesError ? null : (
           <div className="flex justify-end border-t border-border pt-3">
-            <span className="text-base font-semibold">Grand total: {grandTotal.toFixed(2)}</span>
+            <span className="text-base font-semibold">Grand total: {grandTotal}</span>
           </div>
           )}
         </CardContent>

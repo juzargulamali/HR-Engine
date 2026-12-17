@@ -67,7 +67,7 @@ export async function FinalSettlementSection({
         .eq("is_current", true)
         .maybeSingle(),
       supabase.from("leave_balances").select("balance_days").eq("employee_id", employeeId).eq("leave_type_code", "annual").maybeSingle(),
-      supabase.from("reimbursement_claims").select("total_amount").eq("employee_id", employeeId).eq("status", "approved"),
+      supabase.from("reimbursement_claims").select("total_amount, currency").eq("employee_id", employeeId).eq("status", "approved"),
       supabase.rpc("resolve_policy", { p_country_code: countryCode, p_policy_type: "end_of_service_benefit", p_as_of: terminationDate }),
       // Every employee_loans row is treated as still outstanding — there's no
       // "settled" status (HR deletes a record once it's repaid/netted, per
@@ -115,7 +115,12 @@ export async function FinalSettlementSection({
 
   const dailyRate = Number(compensation.base_salary) / 30; // simple monthly-to-daily approximation, not a country-specific working-day convention
   const leaveEncashmentDailyRate = needsStatutoryRate ? Number(settlementInput?.leave_encashment_daily_rate) : undefined;
-  const pendingApprovedReimbursements = (approvedClaims ?? []).reduce((sum, c) => sum + Number(c.total_amount), 0);
+  // Claims are stored in the currency they were made in. Only those in the salary currency can enter the salary-currency total; the rest are listed per currency and the combined total is withheld (no exchange rates exist).
+  const claimTotals = new Map<string, number>();
+  for (const c of approvedClaims ?? []) claimTotals.set(c.currency, (claimTotals.get(c.currency) ?? 0) + Number(c.total_amount));
+  const pendingApprovedReimbursements = claimTotals.get(compensation.currency) ?? 0;
+  const otherCurrencyClaims = [...claimTotals].filter(([cur]) => cur !== compensation.currency);
+  const claimsInMixedCurrencies = otherCurrencyClaims.length > 0;
   const outstandingLoans = (loans ?? []).reduce((sum, l) => sum + Number(l.amount), 0);
 
   const result = computeFinalSettlement({
@@ -169,7 +174,9 @@ export async function FinalSettlementSection({
         <div>
           <dt className="text-sm text-muted-foreground">Pending approved reimbursements</dt>
           <dd className="text-lg font-medium">
-            {compensation.currency} {result.pendingReimbursementsAmount}
+            {claimsInMixedCurrencies
+              ? [...claimTotals].map(([cur, total]) => `${cur} ${cur === compensation.currency ? result.pendingReimbursementsAmount : total}`).join(" + ")
+              : `${compensation.currency} ${result.pendingReimbursementsAmount}`}
           </dd>
         </div>
         <div>
@@ -179,12 +186,23 @@ export async function FinalSettlementSection({
           </dd>
         </div>
       </dl>
-      <div className="border-t border-border pt-3">
-        <span className="text-sm text-muted-foreground">Total settlement</span>
-        <div className="text-2xl font-semibold">
-          {compensation.currency} {result.totalAmount}
+      {claimsInMixedCurrencies ? (
+        <div className="space-y-2 border-t border-border pt-3">
+          <Alert variant="destructive">A combined total is not available because these claims are in different currencies.</Alert>
+          <span className="text-sm text-muted-foreground">Total not available</span>
+          <p className="text-sm text-muted-foreground">
+            Everything except the claims in other currencies comes to {compensation.currency} {result.totalAmount}. This is not the final total: add{" "}
+            {otherCurrencyClaims.map(([cur, total]) => `${cur} ${total}`).join(" + ")} separately.
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="border-t border-border pt-3">
+          <span className="text-sm text-muted-foreground">Total settlement</span>
+          <div className="text-2xl font-semibold">
+            {compensation.currency} {result.totalAmount}
+          </div>
+        </div>
+      )}
       <p className="text-sm text-muted-foreground">
         Estimate only — verify against local labor law before processing final payment (see
         docs/05-automation-rules.md §5.2).

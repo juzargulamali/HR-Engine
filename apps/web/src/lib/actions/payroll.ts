@@ -81,9 +81,24 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
 
 export async function markPayrollSent(runId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("payroll_export_runs").update({ sent_at: new Date().toISOString() }).eq("id", runId);
+  const { data: run, error: readError } = await supabase.from("payroll_export_runs").select("status, sent_at").eq("id", runId).maybeSingle();
+  if (readError) return { error: `Could not load this payroll run: ${readError.message}` };
+  if (!run) return { error: "Could not find this payroll run." };
+  // Only a CEO-approved run can have gone to the provider; the first sent date is never overwritten.
+  if (run.status !== "approved") return { error: "Only an approved run can be marked as sent." };
+  if (run.sent_at) return { error: `This run was already marked as sent on ${String(run.sent_at).slice(0, 10)}; that date is kept.` };
+
+  const { data: updated, error } = await supabase
+    .from("payroll_export_runs")
+    .update({ sent_at: new Date().toISOString() })
+    .eq("id", runId)
+    .eq("status", "approved")
+    .is("sent_at", null)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!updated || updated.length === 0) return { error: "The run was not marked as sent: it changed or was already marked. Reload and check its status." };
   revalidatePath(`/payroll/${runId}`);
-  return { error: error?.message ?? null };
+  return { error: null };
 }
 
 /**
