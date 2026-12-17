@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
+import { checkEncashmentHold, HOLD_COULD_NOT_CHECK, HOLD_ERROR } from "./payroll-encashment-hold";
 
 const createRunSchema = z.object({
   companyId: z.string().uuid(),
@@ -52,6 +53,11 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
 
+  // Hold: a run with automatic leave-encashment days cannot go to approval; an unreadable check never passes.
+  const hold = await checkEncashmentHold(supabase, runId);
+  if (hold.state === "unknown") return { error: HOLD_COULD_NOT_CHECK };
+  if (hold.affected) return { error: HOLD_ERROR };
+
   const resolved = await resolveInitialApprover(supabase, "payroll_export_run", companyId, "", user.id); // employee_id unused for payroll's role-based steps
   if ("error" in resolved) return resolved;
 
@@ -87,6 +93,11 @@ export async function markPayrollSent(runId: string): Promise<{ error: string | 
   // Only a CEO-approved run can have gone to the provider; the first sent date is never overwritten.
   if (run.status !== "approved") return { error: "Only an approved run can be marked as sent." };
   if (run.sent_at) return { error: `This run was already marked as sent on ${String(run.sent_at).slice(0, 10)}; that date is kept.` };
+
+  // An approved run that still holds leave-encashment days (approved before the hold, or by a trusted path) cannot be marked sent.
+  const hold = await checkEncashmentHold(supabase, runId);
+  if (hold.state === "unknown") return { error: HOLD_COULD_NOT_CHECK };
+  if (hold.affected) return { error: HOLD_ERROR };
 
   const { data: updated, error } = await supabase
     .from("payroll_export_runs")

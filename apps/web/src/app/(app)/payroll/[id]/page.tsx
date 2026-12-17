@@ -5,7 +5,9 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { formatGrandTotal, formatSubtotal } from "./currency-totals";
+import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-totals";
+import { ENCASHMENT_PENDING_NOTE, isAffectedRun, isAutoEncashmentLine } from "@/lib/actions/payroll-encashment-hold";
+import { Alert } from "@/components/ui/alert";
 import { RunActions } from "./run-actions";
 import { EditPayrollLineForm } from "./edit-payroll-line-form";
 import { DeletePayrollLineButton } from "./delete-payroll-line-button";
@@ -52,7 +54,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }] = await Promise.all([
     supabase
       .from("payroll_export_lines")
-      .select("id, employee_id, component_code, amount, currency, label, is_manual")
+      .select("id, employee_id, component_code, amount, currency, label, is_manual, source_reference_type")
       .eq("run_id", id),
     supabase.from("employees").select("id, first_name, last_name").eq("company_id", run.company_id).is("deleted_at", null).order("first_name"),
     supabase.from("companies").select("default_currency").eq("id", run.company_id).single(),
@@ -73,7 +75,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const employeeIds = [...linesByEmployee.keys()].sort((a, b) =>
     (employeeName.get(a) ?? "").localeCompare(employeeName.get(b) ?? ""),
   );
-  const grandTotal = formatGrandTotal(lines ?? []);
+  const grandTotal = runTotalText(lines ?? []);
+  const onHold = !linesError && isAffectedRun(lines ?? []);
 
   return (
     <div className="space-y-6">
@@ -89,6 +92,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </div>
         <Badge>{run.status.replace(/_/g, " ")}</Badge>
       </div>
+
+      {onHold ? (
+        <Alert>
+          <strong>On hold.</strong> {ENCASHMENT_PENDING_NOTE} This run contains leave encashment recorded in days, which is not money. You can review it, but it cannot be submitted, approved or marked as sent until that is settled. Totals below are partial and leave out the days.
+        </Alert>
+      ) : null}
 
       <Card>
         <CardHeader>
@@ -107,7 +116,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium">{employeeName.get(employeeId) ?? (employeesError ? "Name could not load" : "—")}</h3>
                   <span className="text-sm font-medium">
-                    Subtotal: {formatSubtotal(empLines)}
+                    Subtotal: {employeeSubtotalText(empLines)}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -123,7 +132,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                         ) : null}
                       </div>
                       <div className="flex items-center gap-3">
-                        {isDraft && canManage ? (
+                        {isAutoEncashmentLine(l) ? (
+                          <>
+                            <span>{encashmentLineText(l.amount)}</span>
+                            {isDraft && canManage ? <DeletePayrollLineButton lineId={l.id} runId={run.id} /> : null}
+                          </>
+                        ) : isDraft && canManage ? (
                           <>
                             <EditPayrollLineForm lineId={l.id} runId={run.id} currentAmount={Number(l.amount)} />
                             <DeletePayrollLineButton lineId={l.id} runId={run.id} />
@@ -168,7 +182,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       ) : null}
 
       {canManage ? (
-        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} />
+        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} onHold={onHold} />
       ) : null}
     </div>
   );

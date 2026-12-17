@@ -1,0 +1,11 @@
+-- READ-ONLY preflight for 20270122000500_payroll_encashment_hold. Changes nothing. Counts only: no names, no salaries, no amounts.
+-- Rows 10+ = affected payroll runs BY STATUS (a run is affected when it has a leave-encashment line: component_code 'leave_encashment' or source_reference_type 'leave_ledger').
+-- draft / submitted / pending_approval: the hold will stop these. approved with no sent date: cannot be marked sent. already sent: history, never changed.
+select 1 as row_no, 'check' as kind, 'payroll tables and columns exist' as check_name, case when (select count(*) from information_schema.columns where table_schema='public' and ((table_name='payroll_export_lines' and column_name in ('run_id','component_code','source_reference_type')) or (table_name='payroll_export_runs' and column_name in ('status','sent_at'))))=5 then 'OK' else 'MISSING: stop and ask' end as result
+union all select 2, 'check', 'approvals table has entity_type and decision', case when (select count(*) from information_schema.columns where table_schema='public' and table_name='approvals' and column_name in ('entity_type','decision'))=2 then 'OK' else 'MISSING: stop and ask' end
+union all select 3, 'information', 'payroll runs (count)', (select count(*) from public.payroll_export_runs)::text
+union all select 4, 'information', 'already installed? (trigger present)', case when exists (select 1 from pg_trigger where tgname='payroll_runs_encashment_hold' and not tgisinternal) then 'yes (re-apply is safe)' else 'not yet' end
+union all select 5, 'information', 'affected runs, all statuses (count)', (select count(*) from public.payroll_export_runs r where exists (select 1 from public.payroll_export_lines l where l.run_id=r.id and (l.component_code='leave_encashment' or l.source_reference_type='leave_ledger')))::text
+union all select 5+row_number() over (order by s.status), 'information', 'affected runs with status '||s.status||' (sent date set: '||s.sent||')', s.n::text
+  from (select r.status::text as status, count(*) filter (where r.sent_at is not null) as sent, count(*) as n from public.payroll_export_runs r where exists (select 1 from public.payroll_export_lines l where l.run_id=r.id and (l.component_code='leave_encashment' or l.source_reference_type='leave_ledger')) group by r.status) s
+order by 1;

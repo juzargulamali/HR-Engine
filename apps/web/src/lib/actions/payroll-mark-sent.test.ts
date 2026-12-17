@@ -27,7 +27,7 @@ import { markPayrollSent } from "./payroll";
 const RUN = "11111111-1111-4111-8111-111111111111";
 const updates = () => log.filter((c) => c.startsWith("payroll_export_runs.update"));
 const answerRun = (run: { status: string; sent_at: string | null } | null, updated: unknown[] = [{ id: RUN }]) =>
-  (script = (c) => (c.startsWith("payroll_export_runs.update") ? { data: updated, error: null } : { data: run, error: null }));
+  (script = (c) => (c.startsWith("payroll_export_lines.select") ? { data: [], error: null } : c.startsWith("payroll_export_runs.update") ? { data: updated, error: null } : { data: run, error: null }));
 
 beforeEach(() => { log.length = 0; script = () => ({ data: null, error: null }); });
 
