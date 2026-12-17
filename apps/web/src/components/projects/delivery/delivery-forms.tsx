@@ -179,7 +179,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
                 </Field>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Owner" htmlFor="dl-assignee"><Select id="dl-assignee" name="assigneeId" defaultValue={src?.assignee_id ?? ""}><option value="">Nobody yet</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
+                  <Field label="Owner" htmlFor="dl-assignee"><Select id="dl-assignee" name="assigneeId" defaultValue={src?.assignee_id ?? ""}><option value="">Nobody yet</option>{src?.assignee_id && !members.some((m) => m.id === src.assignee_id) ? <option value={src.assignee_id}>Current owner (no longer on this project)</option> : null}{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></Field>
                   <DetailInput k="expected_date" label="Expected on" type="date" defaultValue={d.expected_date} />
                   <DetailInput k="source" label={route === "client" ? "Supplied by" : "Supplier"} defaultValue={d.source} />
                 </div>
@@ -214,6 +214,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
                 <Field label="Owner" htmlFor="dl-assignee" hint="Gets the task at release. Empty means the accountable owner.">
                   <Select id="dl-assignee" name="assigneeId" defaultValue={src?.assignee_id ?? ""}>
                     <option value="">The accountable owner</option>
+                    {src?.assignee_id && !members.some((m) => m.id === src.assignee_id) ? <option value={src.assignee_id}>Current owner (no longer on this project)</option> : null}
                     {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </Select>
                 </Field>

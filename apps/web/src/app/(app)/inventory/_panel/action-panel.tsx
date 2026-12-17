@@ -36,7 +36,7 @@ export async function ActionSidePanel({ action, params, closeHref }: { action: P
   }
   let context: FormContext;
   try {
-    context = await loadFormContext(ctx, { projects: action === "dispatch" || action === "return", requests: action === "dispatch" || action === "issue", transfers: action === "transfer" });
+    context = await loadFormContext(ctx, { projects: action === "dispatch" || action === "return", archivedReturns: action === "return", requests: action === "dispatch" || action === "issue", transfers: action === "transfer" });
   } catch (e) {
     console.error("[inventory] action panel load failed", e);
     return shell(<LoadError what="what this form needs" retryHref={`/inventory/stock?action=${action}`} />);

@@ -21,6 +21,9 @@ const balances: Row[] = [
   { project_id: "p-arch-clear", holder_kind: "project", qty: 0 },
 ];
 const reads: string[] = [];
+let failTable: string | null = null;
+let limitHit = false;
+let limitN = 0;
 
 /** A small query engine for the three tables the loader reads (eq / neq / in / gt); anything else is ignored. */
 function table(name: string) {
@@ -31,12 +34,18 @@ function table(name: string) {
       if (prop === "then") {
         const src = name === "proj_projects" ? projects : name === "inv_units" ? units : name === "inv_balances" ? balances : [];
         reads.push(name);
-        return (res: (v: unknown) => unknown) => Promise.resolve({ data: src.filter((r) => filters.every((f) => f(r))), error: null }).then(res);
+        return (res: (v: unknown) => unknown) => {
+          if (failTable === name) return Promise.resolve({ data: null, error: { message: "boom" } }).then(res);
+          let data = src.filter((r) => filters.every((f) => f(r)));
+          if (limitHit && name === "inv_units") data = Array.from({ length: limitN }, () => ({ project_id: "p-arch-out", custody_kind: "project" }));
+          return Promise.resolve({ data, error: null }).then(res);
+        };
       }
       if (prop === "eq") return (c: string, v: unknown) => (filters.push((r) => r[c] === v), self);
       if (prop === "neq") return (c: string, v: unknown) => (filters.push((r) => r[c] !== v), self);
       if (prop === "in") return (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), self);
       if (prop === "gt") return (c: string, v: number) => (filters.push((r) => Number(r[c]) > v), self);
+      if (prop === "limit") return (n: number) => { limitN = n; return self; };
       return () => self;
     },
   });
@@ -56,7 +65,7 @@ const ctx = {
 describe("loadFormContext: archived projects with equipment still out", () => {
   it("lists an archived project (unit or counted balance still in project custody) so its equipment can be received; leaves out archived projects with nothing out and other companies", async () => {
     reads.length = 0;
-    const f = await loadFormContext(ctx, { projects: true });
+    const f = await loadFormContext(ctx, { projects: true, archivedReturns: true });
     const ids = f.projects.map((p) => p.id).sort();
     expect(ids).toEqual(["p-active", "p-arch-bal", "p-arch-out", "p-done"]);
     expect(f.projects.find((p) => p.id === "p-arch-out")?.status).toBe("archived");
@@ -64,6 +73,24 @@ describe("loadFormContext: archived projects with equipment still out", () => {
     // Batched: one read of units and one of balances in total, whatever the number of projects.
     expect(reads.filter((t) => t === "inv_units")).toHaveLength(1);
     expect(reads.filter((t) => t === "inv_balances")).toHaveLength(1);
+  });
+  it("Dispatch (projects only) lists no archived project and never runs the archive lookup, even when that lookup would fail", async () => {
+    reads.length = 0; failTable = "inv_units";
+    try {
+      const f = await loadFormContext(ctx, { projects: true });
+      expect(f.projects.map((p) => p.id).sort()).toEqual(["p-active", "p-done"]);
+      expect(reads).not.toContain("inv_units");
+      expect(reads).not.toContain("inv_balances");
+      expect(reads.filter((t) => t === "proj_projects")).toHaveLength(1);
+    } finally { failTable = null; }
+  });
+  it("Return surfaces a failed archive lookup (it never reads as an empty list)", async () => {
+    failTable = "inv_balances";
+    try { await expect(loadFormContext(ctx, { projects: true, archivedReturns: true })).rejects.toThrow(/equipment still out on archived projects/); } finally { failTable = null; }
+  });
+  it("Return says so when the lookup reaches a limit instead of silently cutting the list", async () => {
+    limitHit = true;
+    try { await expect(loadFormContext(ctx, { projects: true, archivedReturns: true })).rejects.toThrow(/too many|limit/i); } finally { limitHit = false; }
   });
   it("does not read archived projects at all when the form needs no projects", async () => {
     reads.length = 0;

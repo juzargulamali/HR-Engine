@@ -66,3 +66,14 @@ describe("line edit form: the owner and dates of a released line come from its t
     expect(field(form, "initialNeededBy")).toBeNull();
   });
 });
+
+describe("line edit form: a task owner who is no longer a project member", () => {
+  it("keeps the current owner selected, so a notes-only save does not submit a blank owner", () => {
+    const { form } = open({ ...base, task: { ...task, assignee_id: "u-gone" } });
+    expect(field(form, "assigneeId")).toBe("u-gone");
+    expect(field(form, "initialAssigneeId")).toBe("u-gone");
+    expect(screen.getAllByText("Current owner (no longer on this project)").length).toBeGreaterThan(0);
+    // the person is preserved, not offered as a new choice to anyone else: members are unchanged
+    expect(form.querySelectorAll("#dl-assignee option").length).toBe(members.length + 2);
+  });
+});
