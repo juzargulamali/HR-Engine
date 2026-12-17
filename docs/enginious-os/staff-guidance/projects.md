@@ -24,7 +24,7 @@ Your own tasks are under My Work; the Projects page lists the projects you can s
 - links: My Work -> /projects/work
 - screens: /projects/work
 
-My Work keeps three things apart: My tasks (work you must do), Waiting for my review (work others sent you to accept or send back) and Blockers I can help clear (blocked tasks that name you, or that nobody is named on in a project you manage). Work you sent for review is listed separately as waiting on someone else. A task that depends on an unfinished task shows "Waiting on <that task>" (or "+2" when several are unfinished); it clears by itself once the earlier task is done or cancelled, and it never blocks you from working. A task made for a language shows EN or AR. If the dependencies could not be read, a notice says so. A task opens in a panel beside the list, so your search, filters and view stay.
+My Work keeps three things apart: My tasks, Waiting for my review and Blockers I can help clear. Work you sent for review is listed as waiting on someone else. A task that depends on an unfinished task shows "Waiting on <task>" until that task is done; it never blocks you. A task opens in a panel beside the list.
 
 1. Open My Work and choose My tasks, Waiting for my review or Blockers I can help clear.
 2. Open a task. The top says where it stands, when it is due, what blocks it and who can unblock it.
