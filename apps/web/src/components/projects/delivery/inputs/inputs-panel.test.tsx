@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
 const saveInput = vi.fn();
+vi.mock("../media/file-attachments", () => ({ FileAttachments: (p: { targetId: string }) => <button type="button">Attach files to {p.targetId}</button> }));
 vi.mock("@/lib/actions/projectsInputs", () => ({ saveInput: (...a: unknown[]) => saveInput(...a), receiveInput: vi.fn(), decideInput: vi.fn(), addInputFeedback: vi.fn(), removeInput: vi.fn() }));
 import { InputsPanel } from "./inputs-panel";
 import type { DeliveryPlan } from "@/lib/projects/delivery-plan/model";
@@ -33,13 +34,13 @@ describe("InputsPanel", () => {
     show([inp({ id: "r", status: "received", received_version: 2, received_at: "2027-03-01T08:00:00Z", assigned_task_id: "t9", outstanding_question: null, events: [
       { id: "e1", kind: "requested", body: "Logo", version_no: null, task_id: null, at: "2027-02-01T08:00:00Z", by_name: "Fictional Lee", file_id: null },
       { id: "e2", kind: "received", body: "Sent by email", version_no: 2, task_id: null, at: "2027-03-01T08:00:00Z", by_name: "Fictional Lee", file_id: null }] })],
-      { attachSlot: (i) => <button type="button">Attach files to {i.title}</button> });
+      { canAttach: true });
     const c = within(screen.getByTestId("input-r"));
     expect(c.getByText("Open the task").getAttribute("href")).toBe("/projects/p1/work?task=t9");
     expect(c.getByText(/version 2, /)).toBeTruthy();
     const items = c.getAllByRole("listitem").filter((li) => /Requested|Received/.test(li.textContent ?? "") && li.closest("ol"));
     expect(items[0]!.textContent).toMatch(/^Received/);
-    expect(c.getByRole("button", { name: "Attach files to T" })).toBeTruthy();
+    expect(c.getByRole("button", { name: "Attach files to r" })).toBeTruthy();
     expect(c.getByTestId("input-next-action").textContent).toMatch(/Received: accept it/);
     expect(c.queryByRole("button", { name: /^Remove/ })).toBeNull();      // something was received: not removable
   });

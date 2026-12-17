@@ -1,6 +1,6 @@
 import { canEditSection, lineProgress, SUPPLY_ROUTE_LABELS, type DeliveryPlan, type DpItem, type DpLine, type DpSection } from "../model";
 import { hardwareState, lineAttention, routeOf, type Tone } from "../insights";
-import { LANGUAGE_LABELS, lineLanguage, type OsExtras } from "../os";
+import { LANGUAGE_LABELS, inputIsOpen, lineLanguage, type OsExtras } from "../os";
 import { ENTRY_FIELD_LABELS, matchEntryName, validateEntryCell, type CellResult, type EntryField, type Named } from "../entry-rules";
 import type { TrackerFilter } from "../tracker";
 import { SHEET_ITEM_FIELDS, type SheetField, type SheetValue } from "./sheet-types";
@@ -56,6 +56,8 @@ export interface SheetRow {
   values: Partial<Record<SheetField, SheetValue>>;
   progress: { text: string; tone: Tone }; next: { text: string; tone: Tone; rank: number };
   mine: boolean; attention: boolean; searchText: string;
+  /** Row-level facts for the Hardware, Arabic and Client inputs filters (the same facts the Tracker counts per activation). */
+  isHardware: boolean; isArabic: boolean; waitsForInput: boolean;
 }
 export interface SheetModel { rows: SheetRow[]; items: SheetItem[] }
 
@@ -87,6 +89,7 @@ function lineRow(plan: DeliveryPlan, extras: OsExtras, item: DpItem, l: DpLine, 
     itemEditable: canManage && !item.released_at, lineKey: l.key, section: l.section, tab, lineVersion: l.version, released, legacy,
     lineEditable: !readOnly && !released && !legacy && canEditSection(plan, l.section), display, values, progress: { text: prog.text, tone: prog.tone }, next,
     mine: l.assignee_id === userId || (!l.assignee_id && item.owner_id === userId), attention: att.length > 0,
+    isHardware: l.section === "hardware", isArabic: lang === "ar", waitsForInput: extras.inputs.some((i) => inputIsOpen(i) && (i.line_id === l.id || (!i.line_id && i.item_id === item.id))),
     searchText: [item.key, item.title, item.zone, l.key, l.description, l.assignee_name, l.notes, l.inv_item_name].filter(Boolean).join(" ").toLowerCase(),
   };
 }
@@ -107,6 +110,9 @@ export function buildSheet(plan: DeliveryPlan, extras: OsExtras, o: { readOnly: 
 export const rowMatches = (r: SheetRow, filter: TrackerFilter, query: string): boolean => {
   if (filter === "mine" && !r.mine) return false;
   if (filter === "attention" && !r.attention) return false;
+  if (filter === "hardware" && !r.isHardware) return false;
+  if (filter === "arabic" && !r.isArabic) return false;
+  if (filter === "inputs" && !r.waitsForInput) return false;
   const q = query.trim().toLowerCase();
   return q === "" || r.searchText.includes(q);
 };
@@ -117,7 +123,7 @@ export function newRow(item: SheetItem, section: DpSection, clientKey: string): 
   return {
     rowId: `new:${clientKey}`, lineId: null, clientKey, itemId: item.id, itemKey: item.key, itemTitle: item.title, zone: item.zone, itemVersion: item.version, itemReleased: item.released, itemEditable: false,
     lineKey: "New", section, tab: tabOf(section), lineVersion: 0, released: false, legacy: false, lineEditable: !!item.canAdd[tabOf(section)], display, values: {},
-    progress: { text: "Not saved yet", tone: "quiet" }, next: { text: "Draft: save to add it", tone: "quiet", rank: 99 }, mine: false, attention: false, searchText: "",
+    progress: { text: "Not saved yet", tone: "quiet" }, next: { text: "Draft: save to add it", tone: "quiet", rank: 99 }, mine: false, attention: false, isHardware: section === "hardware", isArabic: false, waitsForInput: false, searchText: "",
   };
 }
 

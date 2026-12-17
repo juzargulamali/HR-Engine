@@ -81,6 +81,23 @@ describe("tabs, groups and the phone order", () => {
     expect(groupsFor(m, "hardware", { filter: "all", query: "display" }).map((x) => x.item.key)).toEqual(["D001"]);
     expect(groupsFor(m, "earlier", { filter: "all", query: "" }).map((x) => x.item.key)).toEqual(["D001"]);
   });
+  it("the Hardware, Arabic and Client inputs filters work per row, from the same facts as the Tracker", () => {
+    const base = model();
+    const hw = base.rows.filter((r) => r.section === "hardware"), other = base.rows.find((r) => r.section !== "hardware")!;
+    const ex = extras({
+      line_ext: [{ line_id: other.lineId!, language: "ar", verified_at: null, verified_by_name: null, verified_note: null }],
+      inputs: [{ id: "in1", item_id: other.itemId, line_id: other.lineId, title: "Logo", destination: null, format: null, responsible_kind: "client", responsible_org: null, follow_up_owner_id: null, follow_up_owner_name: null, deadline: null, status: "requested", received_version: 0, received_at: null, outstanding_question: null, decided_at: null, decision_note: null, assigned_task_id: null, version: 1, received_file_id: null, received_file_hidden: false, events: [] }],
+    });
+    const m = buildSheet(plan(), ex, { readOnly: false, today: "2027-03-01", userId: ids.eli });
+    const ids_ = (f: "hardware" | "arabic" | "inputs") => m.rows.filter((r) => ({ hardware: r.isHardware, arabic: r.isArabic, inputs: r.waitsForInput })[f]).map((r) => r.rowId).sort();
+    expect(ids_("hardware")).toEqual(hw.map((r) => r.rowId).sort());
+    expect(ids_("arabic")).toEqual([other.rowId]);
+    expect(ids_("inputs")).toEqual([other.rowId]);
+    const tabOfOther = other.tab;
+    expect(groupsFor(m, tabOfOther, { filter: "arabic", query: "" }).flatMap((g) => g.rows.map((r) => r.rowId))).toEqual([other.rowId]);
+    expect(groupsFor(m, tabOfOther, { filter: "inputs", query: "" }).flatMap((g) => g.rows.map((r) => r.rowId))).toEqual([other.rowId]);
+    expect(groupsFor(m, "hardware", { filter: "arabic", query: "" }).flatMap((g) => g.rows)).toEqual([]);
+  });
   it("puts the row that needs something first", () => {
     const p = plan({ items: [item({ lines: [
       line({ id: ids.l1, key: "L1", section: "content", description: "A fine one", assignee_id: ids.cara, assignee_name: "Cara", released_at: "x", task: { id: "t", title: "t", status: "in_progress", due_date: null, blocked: false, assignee_name: "Cara" }, supply_route: null }),

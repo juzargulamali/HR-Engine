@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { DeliveryPlan } from "@/lib/projects/delivery-plan/model";
 import type { OsExtras } from "@/lib/projects/delivery-plan/os";
-import type { TrackerFilter } from "@/lib/projects/delivery-plan/tracker";
-import { buildSheet, groupsFor, newRow, SHEET_TABS, SHEET_TAB_LABELS, type SheetContext, type SheetItem, type SheetRow, type SheetTab } from "@/lib/projects/delivery-plan/sheet/sheet-model";
+import { TRACKER_FILTERS, TRACKER_FILTER_LABELS, type TrackerFilter } from "@/lib/projects/delivery-plan/tracker";
+import { buildSheet, groupsFor, rowMatches, newRow, SHEET_TABS, SHEET_TAB_LABELS, type SheetContext, type SheetItem, type SheetRow, type SheetTab } from "@/lib/projects/delivery-plan/sheet/sheet-model";
 import { buildBatch } from "@/lib/projects/delivery-plan/sheet/sheet-ops";
 import { hasUnsaved, initialSheetState, sheetReducer, statusCounts, statusSentence } from "@/lib/projects/delivery-plan/sheet/sheet-state";
 import { SHEET_MAX_EDITS, type SheetEdit, type SheetResult } from "@/lib/projects/delivery-plan/sheet/sheet-types";
@@ -29,7 +29,7 @@ function useWide(): boolean {
 
 export interface SheetViewProps {
   projectId: string; plan: DeliveryPlan; extras: OsExtras; userId: string; readOnly: boolean; members: Option[]; stock: Option[]; today: string; filter: TrackerFilter; query: string;
-  nameOfUser: (id: string) => string; onSwitchView?: () => void;
+  nameOfUser?: (id: string) => string; onSwitchView?: () => void;
 }
 
 let counter = 0;
@@ -56,7 +56,8 @@ export function SheetView({ projectId, plan, extras, userId, readOnly, members, 
     const items = new Map(model.items.map((i) => [i.id, i]));
     return Object.values(state.newRows).sort((a, b) => a.order - b.order).flatMap((n) => { const it = items.get(n.itemId); return it ? [newRow(it, n.section, n.clientKey)] : []; });
   }, [model.items, state.newRows]);
-  const groups = useMemo(() => groupsFor(model, tab, { filter, query, fresh }), [model, tab, filter, query, fresh]);
+  const [flt, setFlt] = useState<TrackerFilter>(filter);
+  const groups = useMemo(() => groupsFor(model, tab, { filter: flt, query, fresh }), [model, tab, flt, query, fresh]);
   const allRows = useMemo(() => [...model.rows, ...fresh], [model.rows, fresh]);
   const counts = statusCounts(state);
   const sentence = statusSentence(counts);
@@ -130,6 +131,14 @@ export function SheetView({ projectId, plan, extras, userId, readOnly, members, 
           <Button type="button" variant="ghost" size="sm" className="min-h-11 md:min-h-8" disabled={counts.total === 0 || counts.saving > 0} onClick={() => dispatch({ type: "discard-all" })} data-testid="sheet-discard">Discard all</Button>
           <Button type="button" size="sm" className="min-h-11 md:min-h-8" disabled={!sendable || pending} onClick={save} data-testid="sheet-save">{pending ? "Saving…" : `Save${counts.staged + counts.failed > 0 ? ` (${counts.staged + counts.failed})` : ""}`}</Button>
         </div>
+      </div>
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-1" data-testid="sheet-filters">
+        {TRACKER_FILTERS.map((f) => (
+          <button key={f} type="button" aria-pressed={flt === f} onClick={() => setFlt(f)} data-testid={`sheet-filter-${f}`}
+            className={cn("min-h-11 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9", flt === f ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-os-ui font-normal">{model.rows.filter((r) => rowMatches(r, f, query)).length}</span>
+          </button>
+        ))}
       </div>
       <p className="text-os-ui text-muted-foreground" data-testid="sheet-status">
         {editableSomething ? sentence : "You can look at the Sheet but not change it."}

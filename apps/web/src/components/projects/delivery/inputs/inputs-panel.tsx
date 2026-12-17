@@ -13,6 +13,8 @@ import type { DeliveryPlan } from "@/lib/projects/delivery-plan/model";
 import { INPUT_STATUS_LABELS, RESPONSIBLE_LABELS, inputNext, type InputStatus, type OsExtras, type OsInput, type OsInputEvent } from "@/lib/projects/delivery-plan/os";
 import { ClientKey, FormDialog, type Done } from "../creative/form-dialog";
 import { useState } from "react";
+import { FileAttachments } from "../media/file-attachments";
+import { filesOf } from "@/lib/projects/delivery-plan/os";
 
 interface Option { id: string; name: string }
 const STATUS_TONE: Record<InputStatus, OsTone> = { requested: "amber", received: "blue", clarification: "amber", accepted: "green", rejected: "red", not_needed: "quiet" };
@@ -136,7 +138,7 @@ function RemoveDialog({ projectId, input }: { projectId: string; input: OsInput 
   );
 }
 
-function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "members" | "readOnly" | "today" | "attachSlot" | "files">; input: OsInput }) {
+function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "members" | "readOnly" | "today" | "canAttach" | "files" | "extras">; input: OsInput }) {
   const next = inputNext(input, p.today);
   const missing = inputMissing(input);
   const org = input.responsible_org?.trim() ? `${RESPONSIBLE_LABELS[input.responsible_kind]}: ${input.responsible_org}` : RESPONSIBLE_LABELS[input.responsible_kind];
@@ -165,7 +167,7 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
         <p data-testid="input-next-action">{next.action}</p>
         {missing.length > 0 ? <p data-testid="input-missing"><span className="font-medium">Missing: </span>{missing.join("; ")}.</p> : null}
       </div>
-      {p.attachSlot ? <div>{p.attachSlot(input)}</div> : null}
+      {p.canAttach !== undefined ? <div><FileAttachments projectId={p.projectId} targetType="input" targetId={input.id} links={filesOf(p.extras, "input", input.id)} roles={["reference"]} canEdit={p.canAttach} readOnly={p.readOnly} files={p.files ?? null} /></div> : null}
       <div>
         <h5 className="mb-1 text-os-ui font-medium text-muted-foreground">Timeline</h5>
         {events.length === 0 ? <p className="text-os-ui text-muted-foreground">No events yet.</p> : (
@@ -196,16 +198,16 @@ interface Props {
   /** When set, only that activation's inputs. */
   itemId?: string | null; today: string;
   /** Files the person may choose as "what arrived": null = could not be loaded (said so), undefined = none offered. */
-  files?: { id: string; name: string }[] | null;
-  /** Worker D's file control, drawn inside each input. */
-  attachSlot?: (input: OsInput) => React.ReactNode;
+  files?: { id: string; name: string; kind: "link" | "file" }[] | null;
+  /** Whether this person may attach files to an input (the file control is drawn inside each input). */
+  canAttach?: boolean;
 }
 
 /**
  * Client input tracking: one record per input from the request to the decision. Late inputs first, then open, then closed; each says what is missing and who acts next.
  * Staff only (inside the project's own access). The database decides who may write; `readOnly` only hides the controls.
  */
-export function InputsPanel({ projectId, plan, extras, members, userId: _userId, readOnly, itemId = null, today, files, attachSlot }: Props) {
+export function InputsPanel({ projectId, plan, extras, members, userId: _userId, readOnly, itemId = null, today, files, canAttach }: Props) {
   const all = itemId ? extras.inputs.filter((i) => i.item_id === itemId) : extras.inputs;
   const inputs = sortInputs(all, today);
   const late = inputs.filter((i) => inputNext(i, today).late).length;
@@ -216,7 +218,7 @@ export function InputsPanel({ projectId, plan, extras, members, userId: _userId,
         {!readOnly ? <RequestDialog projectId={projectId} plan={plan} members={members} itemId={itemId} /> : null}
       </div>
       {inputs.length === 0 ? <p className="text-os-ui text-muted-foreground" data-testid="inputs-empty">{itemId ? "No input has been requested for this activation." : "No input has been requested on this project."}</p> : (
-        <ul className="space-y-3">{inputs.map((i) => <InputCard key={i.id} p={{ projectId, plan, members, readOnly, today, attachSlot, files }} input={i} />)}</ul>
+        <ul className="space-y-3">{inputs.map((i) => <InputCard key={i.id} p={{ projectId, plan, members, readOnly, today, canAttach, files, extras }} input={i} />)}</ul>
       )}
     </section>
   );

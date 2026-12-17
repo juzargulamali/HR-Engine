@@ -204,7 +204,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           ) : null}
           {extras && extras.inputs.some((i) => i.item_id === item.id) ? (
             <InputsPanel projectId={id} plan={plan} extras={extras} members={members} userId={userId} readOnly={readOnly} itemId={item.id} today={today} files={fileChoices}
-              attachSlot={(input) => <FileAttachments projectId={id} targetType="input" targetId={input.id} links={filesOf(extras, "input", input.id)} roles={["reference"]} canEdit={manage || mySections.length > 0} readOnly={readOnly} files={fileChoices} />} />
+              canAttach={manage || mySections.length > 0} />
           ) : null}
           {waitingFor.length > 0 ? (
             <p className="text-sm" data-testid={`dp-waiting-${item.key}`}>
@@ -346,10 +346,10 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           ) : null}
 
           {view === "sheet" && extras ? (
-            <SheetView projectId={id} plan={plan} extras={extras} userId={userId} readOnly={readOnly} members={members} stock={stock} today={today} filter={initialFilter} query={initialQuery} nameOfUser={nameOfUser} />
+            <SheetView projectId={id} plan={plan} extras={extras} userId={userId} readOnly={readOnly} members={members} stock={stock} today={today} filter={initialFilter} query={initialQuery} />
           ) : view === "inputs" && extras ? (
             <InputsPanel projectId={id} plan={plan} extras={extras} members={members} userId={userId} readOnly={readOnly} today={today} files={fileChoices}
-              attachSlot={(input) => <FileAttachments projectId={id} targetType="input" targetId={input.id} links={filesOf(extras, "input", input.id)} roles={["reference"]} canEdit={manage || mySections.length > 0} readOnly={readOnly} files={fileChoices} />} />
+              canAttach={manage || mySections.length > 0} />
           ) : view === "deliverables" ? (
             deliverablesSlot ?? <Muted>The deliverables register could not be shown.</Muted>
           ) : view === "timeline" ? (
