@@ -111,7 +111,7 @@ describe("confirm: re-reads the plan and the person's rights, then sends only th
     const r = await confirmPastedLines({ ...req({ text: "Requirement\tLanguage\nArabic script\tArabic\nUntagged\t\nIntro\tEnglish", defaultSection: "content" }), rev: 5 });
     expect(r).toMatchObject({ ok: true, added: 3 });
     const tags = rpc.mock.calls.filter((c) => c[0] === "proj_dp_set_line_language").map((c) => c[1]);
-    expect(tags).toEqual([{ p_line_id: "n-1", p_language: "ar" }, { p_line_id: "n-3", p_language: "en" }]);
+    expect(tags).toEqual([{ p_line_id: "n-1", p_language: "ar", p_expected: "" }, { p_line_id: "n-3", p_language: "en", p_expected: "" }]);
   });
   it("a database refusal is said in words and nothing is claimed to have been added", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "Only the Project Manager, or the person this section was delegated to, can change this section", code: "42501" } });

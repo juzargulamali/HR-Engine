@@ -203,6 +203,8 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
 
   // 4. New rows: grouped by activation and section; each group is ONE all-or-nothing database call (up to 50 rows), so a refused row refuses its group and names it.
   const addGroups = new Map<string, { item: DpItem; section: DpSection; edits: { e: SheetAdd; row: Record<string, unknown>; language: string | null }[] }>();
+  const batchFirst = new Map<string, { clientKey: string; row: Record<string, unknown>; language: string | null }>();
+  const duplicates: { clientKey: string; of: string }[] = [];
   for (const a of adds) {
     const item = plan.items.find((i) => i.id === a.itemId);
     if (!item) { set(a.clientKey, { status: "error", message: "This activation is no longer in the plan. Reload the page" }); continue; }
@@ -221,6 +223,28 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
     if (protect) { set(a.clientKey, { status: "protected", message: protect }); continue; }
     if (bad) { set(a.clientKey, { status: "invalid", message: bad }); continue; }
     if (typeof row.description !== "string" || row.description.trim() === "") { set(a.clientKey, { status: "invalid", message: "Name the requirement before saving this new row" }); continue; }
+    // The database treats the same name (ignoring case and spaces) in the same activation and section as the same requirement. A new row that matches one is never allowed to
+    // change it silently (retag it, drop its quantity or notes): an identical row is a harmless retry; a different one is refused with its values kept, and says how to proceed.
+    const norm = (row.description as string).trim().toLowerCase();
+    const nk = `${a.itemId}:${section}:${norm}`;
+    const same = (have: { qty?: unknown; notes?: unknown; assignee_id?: unknown; needed_by?: unknown; start_date?: unknown; supply_route?: unknown; inv_item_id?: unknown }, haveLang: string | null) =>
+      (Object.entries(row) as [string, unknown][]).every(([k, v]) => k === "description" || (k === "qty" ? Number((have as Record<string, unknown>)[k]) === Number(v) : String((have as Record<string, unknown>)[k] ?? "") === String(v))) && (language === null || language === haveLang);
+    const clash = (who: string, what: string) => set(a.clientKey, { status: "invalid", message: `${who} "${(row.description as string).trim()}" already exists in ${item.title} (${section}) as ${what}. A new row cannot change it. Give this row a distinct name (for example add "(Arabic)" or "(English)"), or edit the existing requirement. Your values are kept.` });
+    const inPlan = item.lines.find((l) => l.section === section && l.description.trim().toLowerCase() === norm);
+    if (inPlan) {
+      const haveLang = (await languageNow(inPlan.id)).value as string | null;
+      if (same(inPlan, haveLang)) set(a.clientKey, { status: "saved", lineId: inPlan.id, existing: true });
+      else clash("The requirement", haveLang ? `${LANGUAGE_LABELS[haveLang as keyof typeof LANGUAGE_LABELS] ?? haveLang} (${inPlan.qty ?? "no quantity"}, ${inPlan.notes ? "with notes" : "no notes"})` : "an existing requirement with other values");
+      continue;
+    }
+    const first = batchFirst.get(nk);
+    if (first && first.clientKey === a.clientKey) continue;   // the same row sent twice is one row
+    if (first) {
+      if (same(first.row as never, first.language)) duplicates.push({ clientKey: a.clientKey, of: first.clientKey });
+      else clash("An earlier row in this save", `a row you are saving now (${first.language ? LANGUAGE_LABELS[first.language as keyof typeof LANGUAGE_LABELS] ?? first.language : "no language"})`);
+      continue;
+    }
+    batchFirst.set(nk, { clientKey: a.clientKey, row, language });
     const gk = `${a.itemId}:${section}`;
     const g = addGroups.get(gk) ?? { item, section, edits: [] };
     g.edits.push({ e: a, row, language }); addGroups.set(gk, g);
@@ -231,18 +255,24 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
       const { data, error } = await supabase.rpc("proj_dp_add_lines", { p_item_id: g.item.id, p_section: g.section, p_rows: chunk.map((c) => c.row) as never, p_chain: false });
       if (error) { const f = failure(error); for (const c of chunk) set(c.e.clientKey, { status: f.status, message: f.message }); continue; }
       const d = (data ?? {}) as { lines?: string[]; created?: number };
+      // Every row was checked against the plan above, so each should be new. If a requirement of the same name appeared in the meantime, the database returns it as existing:
+      // then no row of this call gets a language from here (we cannot tell which one matched) and the result says so.
+      const raced = (d.created ?? chunk.length) !== chunk.length;
       for (const [i, c] of chunk.entries()) {
         const lineId = d.lines?.[i];
         let note: string | undefined;
-        if (lineId && c.language) {
-          const { error: le } = await loose.rpc("proj_dp_set_line_language", { p_line_id: lineId, p_language: c.language });
+        if (raced) note = "A requirement with this name appeared while saving, so no language was set from here. Reload and check it";
+        else if (lineId && c.language) {
+          const { error: le } = await loose.rpc("proj_dp_set_line_language", { p_line_id: lineId, p_language: c.language, p_expected: "" });
           if (le) note = `Added, but the language was not set: ${friendlyProjectError(le.message ?? "")}`;
         }
-        set(c.e.clientKey, { status: "saved", lineId, existing: (d.created ?? chunk.length) === 0, ...(note ? { note } : {}) });
+        set(c.e.clientKey, { status: "saved", lineId, existing: raced ? undefined : false, ...(note ? { note } : {}) });
       }
     }
   }
 
+  // Identical rows later in the same save share the first row's outcome (one requirement, one set of fields).
+  for (const dup of duplicates) { const f = out.get(dup.of); set(dup.clientKey, f && f.status === "saved" ? { status: "saved", lineId: f.lineId, existing: true } : { status: "error", message: "The first of these identical rows was not saved, so this one was not either" }); }
   if ([...out.values()].some((r) => r.status === "saved")) refreshProjects(projectId);
   return finish();
 }

@@ -80,7 +80,7 @@ export async function confirmPastedLines(raw: PasteRequest & { rev: number }): P
     for (let n = 0; n < g.languages.length; n++) {
       const lang = g.languages[n]; const id = ids[n];
       if (!lang || !id) continue;
-      const tagged = await db.rpc("proj_dp_set_line_language" as never, { p_line_id: id, p_language: lang } as never);
+      const tagged = await db.rpc("proj_dp_set_line_language" as never, { p_line_id: id, p_language: lang, p_expected: "" } as never);
       if (tagged.error) { refreshProjects(r.projectId); return { ok: false, error: `The rows were added, but the language of "${g.rows[n]!.description}" was not set: ${friendlyProjectError(tagged.error.message)}` }; }
     }
   }

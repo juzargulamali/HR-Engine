@@ -200,7 +200,8 @@ begin
       if not exists (select 1 from jsonb_array_elements(v_techs) x where jsonb_typeof(x) = 'object' and lower(left(btrim(coalesce(x->>'name', '')), 200)) = lower(left(btrim(n), 200))) then
         raise exception '"%" is not in the accepted handover', left(n, 80) using errcode = '22023';
       end if;
-      select sl.item_id into v_have from proj_trk_scope_links sl where sl.project_id = v.id and sl.source_key = v_key;
+      -- A link to an activation that was removed (a draft grouping taken back) is not a live mapping: the technology is free to be grouped again.
+      select sl.item_id into v_have from proj_trk_scope_links sl join proj_dp_items li on li.id = sl.item_id and li.removed_at is null where sl.project_id = v.id and sl.source_key = v_key;
       if v_have is not null and nullif(g->>'item_id', '') is not null and v_have <> (g->>'item_id')::uuid then
         raise exception '"%" is already grouped under another activation', left(n, 80) using errcode = '23514';
       end if;
@@ -237,7 +238,8 @@ begin
       v_key := 'tech:' || lower(left(btrim(n), 200));
       select x into v_match from jsonb_array_elements(v_techs) x where jsonb_typeof(x) = 'object' and lower(left(btrim(coalesce(x->>'name', '')), 200)) = lower(left(btrim(n), 200)) limit 1;
       insert into proj_trk_scope_links (project_id, source_key, tech_name, item_id, confirmed_by) values (v.id, v_key, left(btrim(coalesce(v_match->>'name', n)), 200), v_item.id, auth.uid())
-        on conflict (project_id, source_key) do nothing;
+        on conflict (project_id, source_key) do update set item_id = excluded.item_id, confirmed_by = excluded.confirmed_by, confirmed_at = now()
+          where exists (select 1 from proj_dp_items ri where ri.id = proj_trk_scope_links.item_id and ri.removed_at is not null);
       if found then v_linked := v_linked + 1; else v_existing := v_existing + 1; end if;
     end loop;
     v_out := v_out || jsonb_build_array(jsonb_build_object('item_id', v_item.id, 'key', v_item.item_key, 'title', v_item.title));
@@ -269,7 +271,7 @@ begin
     v_key := 'tech:' || lower(v_name);
     v_qty := case when (t->>'qty') ~ '^[0-9]{1,9}(\.[0-9]{1,3})?$' and (t->>'qty')::numeric > 0 then (t->>'qty')::numeric end;
     if exists (select 1 from proj_dp_items i where i.project_id = v.id and (i.source_key = v_key or (i.removed_at is null and lower(btrim(i.zone)) = '' and lower(btrim(i.title)) = lower(v_name))))
-       or exists (select 1 from proj_trk_scope_links sl where sl.project_id = v.id and sl.source_key = v_key) then
+       or exists (select 1 from proj_trk_scope_links sl join proj_dp_items li on li.id = sl.item_id and li.removed_at is null where sl.project_id = v.id and sl.source_key = v_key) then
       v_existing := v_existing + 1; continue;
     end if;
     insert into proj_dp_items (project_id, item_key, zone, title, qty, sort_order, source_key, created_by)

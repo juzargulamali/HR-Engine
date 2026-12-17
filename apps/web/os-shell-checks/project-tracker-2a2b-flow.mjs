@@ -4,8 +4,11 @@
 import { chromium, newPage, login, BASE, psql as sql } from "./lib.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import ExcelJS from "exceljs";
+import zlib from "node:zlib";
 import { execSync } from "node:child_process";
 const SHOTS = process.env.SHOTS_DIR ?? "/tmp/tracker-2a2b-shots"; mkdirSync(SHOTS, { recursive: true });
+import { readdirSync, unlinkSync } from "node:fs";
+for (const f of readdirSync(SHOTS)) if (f.startsWith("fail-")) unlinkSync(`${SHOTS}/${f}`);   // old failure screenshots must not be mistaken for this run
 const browser = await chromium.launch();
 let page = null; let fails = 0; let passes = 0;
 const DESKTOP = { width: 1366, height: 900 };
@@ -279,7 +282,14 @@ const INPUT = "Agency logo pack (vector)";
 const inputId = () => sql(`select id from proj_trk_inputs where project_id='${P}' and title='${INPUT}'`);
 const card = () => page.locator("[data-testid^=input-]").filter({ hasText: INPUT }).first();
 const PNG = "/tmp/tracker-2a2b-fabrication-photo.png";
-writeFileSync(PNG, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP8z8Dwn4GBgYGJAQoAHhgCAh6X4CYAAAAASUVORK5CYII=", "base64"));
+// A real 24x16 RGB PNG built here (signature, IHDR, one zlib IDAT, IEND, each with its CRC), so the private preview has an image that must really decode.
+const pngBytes = (w, h) => {
+  const chunk = (type, data) => { const t = Buffer.from(type); const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(Buffer.concat([t, data]))); return Buffer.concat([len, t, data, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = 40 + x * 8; raw[o + 1] = 120; raw[o + 2] = 200 - y * 6; }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+};
+writeFileSync(PNG, pngBytes(24, 16));
 
 await as("mgr");
 await step("private upload: a real file goes up through the screen, is stored once, linked once, and previews (local storage stand-in)", async () => {
@@ -295,7 +305,9 @@ await step("private upload: a real file goes up through the screen, is stored on
   ok(await card().getByRole("button", { name: /^Preview / }).count() === 1, "the file is listed with a Preview button");
   await card().getByRole("button", { name: /^Preview / }).click(); await page.waitForTimeout(1500);
   ok(await dlg().count() === 1, "the preview opens");
-  ok(await dlg().locator("img, iframe, a[download], video, audio").count() > 0 || /could not|cannot|not available/i.test(await dlg().innerText()) === false, "the preview shows the file, or says plainly that it cannot");
+  const img = dlg().locator("img").first(); await img.waitFor({ timeout: 8000 });
+  const dim = await img.evaluate((e) => new Promise((res) => { const done = () => res({ w: e.naturalWidth, h: e.naturalHeight }); if (e.complete) done(); else { e.onload = done; e.onerror = () => res({ w: 0, h: 0 }); } }));
+  ok(dim.w === 24 && dim.h === 16, `the private preview decodes the uploaded image (${dim.w}x${dim.h}); a blank or broken dialog fails`);
   await page.keyboard.press("Escape");
   cleanErrors("upload and preview");
 });
@@ -488,6 +500,126 @@ await step("keyboard: real Tab moves between cells, arrows move, Escape restores
   void L;
 });
 cleanErrors("keyboard");
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Focused fixes (PR 125): bilingual Add row never retags or discards, and a draft grouping can be removed and grouped again.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+await as("mgr");
+await step("Add row: a second 'launch VIDEO' in Arabic is refused with its values kept; the English requirement keeps its language, notes and id; an exact retry is harmless", async () => {
+  const item = sql(`select id from proj_dp_items where project_id='${P}' and title='Screen 1' and removed_at is null`);
+  const rowsOf = () => sql(`select string_agg(l.id || '|' || l.description || '|' || coalesce(l.qty::text,'') || '|' || coalesce(l.notes,'') || '|' || coalesce(e.language,''), ';' order by l.id) from proj_dp_lines l left join proj_trk_line_ext e on e.line_id=l.id where l.item_id='${item}' and l.removed_at is null and lower(btrim(l.description)) like 'launch video%'`);
+  const openSheet = async () => { await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").click(); };
+  const addRow = async (desc, lang, notes) => {
+    await page.locator(`[data-testid^=sheet-add-]`).first().click(); await page.waitForTimeout(300);
+    const r = page.locator("[data-testid^=sheet-row-]").last();
+    const set = async (f, v) => { const c = r.locator(`[data-field=${f}]`); await c.click(); if (f === "language") { if (!(await c.locator("select").count())) await page.keyboard.press("Enter"); await c.locator("select").selectOption({ label: v }); } else { await page.keyboard.type(v); await page.keyboard.press("Enter"); } };
+    await set("description", desc); await set("language", lang); await set("notes", notes); return r;
+  };
+  const saveSheet = async () => { await page.getByTestId("sheet-save").click(); await page.waitForTimeout(2000); };
+  await openSheet();
+  // Launch video (English) is already in this activation: use a fresh name for the English original of this check
+  await addRow("Teaser clip", "English", "english notes"); await saveSheet();
+  const one = rowsOf(); const teaser = sql(`select string_agg(l.id || '|' || l.description || '|' || coalesce(l.notes,'') || '|' || coalesce(e.language,''), ';') from proj_dp_lines l left join proj_trk_line_ext e on e.line_id=l.id where l.item_id='${item}' and l.description='Teaser clip'`);
+  ok(/\|Teaser clip\|english notes\|en$/.test(teaser), `the English row is saved with its notes and language (${teaser})`);
+  await openSheet();
+  const row2 = await addRow(" teaser CLIP ", "Arabic", "arabic notes"); await saveSheet();
+  ok(sql(`select count(*) from proj_dp_lines where item_id='${item}' and lower(btrim(description))='teaser clip' and removed_at is null`) === "1", "still one requirement of that name");
+  ok(sql(`select string_agg(l.id || '|' || l.description || '|' || coalesce(l.notes,'') || '|' || coalesce(e.language,''), ';') from proj_dp_lines l left join proj_trk_line_ext e on e.line_id=l.id where l.item_id='${item}' and l.description='Teaser clip'`) === teaser, "the English requirement is unchanged: same id, notes and language (nothing retagged)");
+  const msg = await page.getByTestId("sheet-view").innerText();
+  ok(/already exists/.test(msg) && /distinct name/.test(msg), "the refusal says why and suggests distinct names");
+  ok(/arabic notes/.test(await row2.innerText()) || /arabic notes/.test(await page.getByTestId("sheet-view").innerHTML()), "the unsaved Arabic values are kept on the row");
+  // distinct name works, and an exact retry of an already-saved row changes nothing
+  const desc = row2.locator("[data-field=description]"); await desc.click(); await page.keyboard.type("Teaser clip (Arabic)"); await page.keyboard.press("Enter"); await saveSheet();
+  const after = sql(`select string_agg(l.description || '|' || coalesce(l.notes,'') || '|' || coalesce(e.language,''), ';' order by l.description) from proj_dp_lines l left join proj_trk_line_ext e on e.line_id=l.id where l.item_id='${item}' and l.description like 'Teaser clip%'`);
+  ok(after === "Teaser clip|english notes|en;Teaser clip (Arabic)|arabic notes|ar", `two requirements, each with its own notes and language (${after})`);
+  const lines0 = n(`select count(*) from proj_dp_lines where item_id='${item}'`);
+  await openSheet(); await addRow("Teaser clip (Arabic)", "Arabic", "arabic notes"); await saveSheet();
+  ok(n(`select count(*) from proj_dp_lines where item_id='${item}'`) === lines0, "an exact retry adds nothing");
+  ok(sql(`select string_agg(l.description || '|' || coalesce(l.notes,'') || '|' || coalesce(e.language,''), ';' order by l.description) from proj_dp_lines l left join proj_trk_line_ext e on e.line_id=l.id where l.item_id='${item}' and l.description like 'Teaser clip%'`) === after, "and changes nothing");
+  void one;
+});
+
+await step("grouping: a draft activation is removed through the screen and its technologies are grouped again: one live mapping each, no extra activation", async () => {
+  await go("delivery");
+  const live = () => sql(`select count(*) from proj_trk_scope_links sl join proj_dp_items i on i.id=sl.item_id and i.removed_at is null where sl.project_id='${P}' and sl.source_key in ('tech:kiosk','tech:speaker')`);
+  const liveItems = () => n(`select count(*) from proj_dp_items where project_id='${P}' and removed_at is null`);
+  ok(live() === "2", "Kiosk and Speaker start with one live mapping each");
+  const before = liveItems();
+  const key = sql(`select item_key from proj_dp_items where project_id='${P}' and title='Screen 2' and removed_at is null`);
+  const btn = page.getByTestId(`dp-detail-${key}`).getByRole("button", { name: "Remove" }).first();
+  await btn.click(); await dlg().getByRole("button", { name: "Remove" }).last().click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1200);
+  ok(liveItems() === before - 1 && live() === "0", "the activation is removed and no live mapping is left for its technologies");
+  await page.reload({ waitUntil: "networkidle" });
+  ok(/Kiosk/.test(await page.getByTestId("dp-scope-pending").innerText()) && /Speaker/.test(await page.getByTestId("dp-scope-pending").innerText()), "after reload the two technologies are offered again");
+  await group(["Kiosk", "Speaker"], "Screen 2");
+  ok(liveItems() === before && live() === "2", `grouped again: one live mapping each, one new activation (live items ${liveItems()}, mappings ${live()})`);
+  ok(n(`select count(*) from proj_trk_scope_links where project_id='${P}' and source_key in ('tech:kiosk','tech:speaker')`) === 2, "exactly two link rows (re-pointed, not duplicated)");
+  await group(["Kiosk", "Speaker"], "Screen 2").catch(() => {});
+  await page.reload({ waitUntil: "networkidle" });
+  ok(liveItems() === before && live() === "2", "a refresh and a retry add nothing");
+  asDb(4, `select proj_dp_seed_scope('${P}')`);
+  ok(liveItems() === before, "bringing in the accepted scope afterwards adds no activation");
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The two-screen story through staff controls: release (earlier step) -> expected output -> submission -> English approval -> Arabic revision, on the Promo video pair.
+// SQL only sets the assignee (a fixture) and asserts. Every click must have an effect: each action is followed by an independent database assertion.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+await step("staff controls: expected output, submission, English approved, Arabic revised, on exactly the two Promo video tasks", async () => {
+  // release the Promo pair through the screen (the manager gives them an assignee first, as the release step above did for Launch)
+  await as("mgr");
+  for (const d of ["Promo video (English)", "Promo video (Arabic)"]) { const L = lineId(d); asDb(4, `select proj_dp_save_line((select item_id from proj_dp_lines where id='${L}'), '${L}', '{"assignee_id":"${HR}"}'::jsonb, (select version from proj_dp_lines where id='${L}'), null)`); }
+  ok(taskOfLine("Promo video (English)") === "", "no task before release");
+  await go("delivery");
+  await page.getByRole("button", { name: /^Release$/ }).first().click(); await page.waitForTimeout(500);
+  const rd = await dlg().innerText().catch(() => ""); await dlg().getByRole("button", { name: /^Release/ }).last().click(); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  const tEn = taskOfLine("Promo video (English)"), tAr = taskOfLine("Promo video (Arabic)");
+  ok(tEn && tAr && tEn !== tAr, `two separate tasks exist after the release click (${rd.replace(/\s+/g, " ").slice(0, 100)})`);
+  const other = sql(`select string_agg(id::text, ',') from proj_tasks where project_id='${P}' and id not in ('${tEn}','${tAr}')`);
+  const versions = (t) => n(`select count(*) from proj_task_output_versions where task_id='${t}'`);
+  const othersBefore = n(`select count(*) from proj_task_output_versions where task_id in (select id from proj_tasks where project_id='${P}' and id not in ('${tEn}','${tAr}'))`);
+  sql(`update proj_tasks set assignee_id='${HR}' where id in ('${tEn}','${tAr}')`);
+  const taskUrl = (t) => `${BASE}/projects/${P}/work/tasks/${t}`;
+  const clicked = async (loc, what) => { const before = page.url(); await loc.click({ timeout: 8000 }).catch((e) => { throw new Error(`${what}: the click did not land (${String(e.message).split("\n")[0]})`); }); void before; };
+  // 1. the manager sets the expected output on each task through the screen
+  await as("mgr");
+  for (const [t, name] of [[tEn, "Promo video"], [tAr, "Promo video"]]) {
+    await page.goto(taskUrl(t), { waitUntil: "networkidle" });
+    await clicked(page.getByTestId("output-expected-open"), "open expected output");
+    await dlg().locator("#eo-label").fill(name); await dlg().locator("#eo-qty").fill("1");
+    await clicked(dlg().getByRole("button", { name: "Save" }).last(), "save expected output"); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1000);
+    ok(sql(`select coalesce(output_label,'') || '|' || coalesce(output_qty::text,'') from proj_tasks where id='${t}'`) === `${name}|1`, "the expected output is stored on that task");
+  }
+  // 2. the assignee starts the work and submits a version on each
+  for (const t of [tEn, tAr]) asDb(4, `select proj_set_task_status('${t}', 'in_progress', null, null)`);
+  await as("hr");
+  for (const t of [tEn, tAr]) {
+    await page.goto(taskUrl(t), { waitUntil: "networkidle" });
+    await clicked(page.getByTestId("output-submit-open"), "open submit"); await dlg().waitFor();
+    await page.mouse.move(5, 5); await dlg().getByRole("tab", { name: "Add a link" }).dispatchEvent("click");   // an info tooltip opens over the tab on focus
+    await dlg().getByLabel("Link (https://)").fill(`https://files.example.test/promo-${t.slice(0, 6)}-v1`); await dlg().getByLabel("Name for the link (optional)").fill("Promo cut 1");
+    await clicked(dlg().getByTestId("output-submit-go"), "submit"); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+    ok(versions(t) === 1, "exactly one version on this task");
+  }
+  // 3. English approved, Arabic sent back, by the manager through the review dialog
+  await as("mgr");
+  const decide = async (t, decision, note) => {
+    await page.goto(taskUrl(t), { waitUntil: "networkidle" });
+    await clicked(page.getByTestId("output-review-open"), "open review"); await dlg().waitFor();
+    await dlg().locator("#od-decision").selectOption(decision);
+    if (note) await dlg().locator("#od-note").fill(note);
+    await clicked(dlg().getByRole("button", { name: decision === "approved" ? "Approve this version" : "Request changes" }), "decide"); await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
+  };
+  await decide(tEn, "approved", null); await decide(tAr, "changes_requested", "Arabic title is clipped on the narrow screen");
+  const st = (t) => sql(`select status from proj_task_output_versions where task_id='${t}' and version_no=1`);
+  ok(st(tEn) === "approved" && st(tAr) === "changes_requested", `English approved, Arabic revised (${st(tEn)} / ${st(tAr)})`);
+  ok(n(`select count(*) from proj_task_output_versions where task_id in (select id from proj_tasks where project_id='${P}' and id not in ('${tEn}','${tAr}'))`) === othersBefore, "no other task gained a version");
+  void other;
+  await go("delivery");
+  const txt = await page.getByTestId(`req-${lineId("Promo video (Arabic)")}`).innerText();
+  ok(/Version 1: changes requested/.test(txt), "the Arabic track shows its revision request");
+  ok(/Version 1 approved/.test(await page.getByTestId(`req-${lineId("Promo video (English)")}`).innerText()), "the English track shows its approval");
+});
 
 await browser.close();
 console.log(`\n${passes} passed, ${fails} failed`);

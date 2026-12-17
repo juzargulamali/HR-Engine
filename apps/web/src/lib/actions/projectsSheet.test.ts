@@ -170,11 +170,47 @@ describe("new rows", () => {
     expect(by(r, "k2")).toMatchObject({ status: "invalid" });
     expect(by(r, "u").status).toBe("saved");
   });
-  it("is idempotent: the same clientKey twice is one row, and a retry the database already has is 'existing'", async () => {
-    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 0, existing: 1 } });
+  it("is idempotent: the same clientKey twice is one row, and an exact retry of a saved row is 'existing' without a database call", async () => {
+    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
     const r = await run([add("k1", "Panel A"), add("k1", "Panel A")]);
     expect((calls()[0]![1].p_rows as unknown[])).toHaveLength(1);
-    expect(r.results).toEqual([{ id: "k1", status: "saved", lineId: ids.l5, existing: true }]);
+    expect(r.results).toEqual([{ id: "k1", status: "saved", lineId: ids.l5, existing: false }]);
+    rpc.mockClear();
+    const again = await run([add("k9", " FICTIONAL display ", { qty: 2 })]);
+    expect(calls()).toEqual([]);
+    expect(again.results).toEqual([{ id: "k9", status: "saved", lineId: ids.l1, existing: true }]);
+  });
+  it("a new row that matches an existing requirement by name never changes it: different values are refused, kept and explained, nothing is sent or retagged", async () => {
+    const content = (key: string, description: string, fields: Record<string, string | number | null> = {}): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description, ...fields } });
+    const r = await run([content("k1", " storyBOARD ", { language: "ar", notes: "arabic notes" })]);
+    expect(calls()).toEqual([]);
+    expect(r.results[0]).toMatchObject({ id: "k1", status: "invalid" });
+    expect((r.results[0] as { message: string }).message).toMatch(/already exists.*distinct name.*Your values are kept/s);
+  });
+  it("same-batch rows: identical duplicates are one requirement, different ones refuse the later row, the first is saved with its own language", async () => {
+    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
+    const content = (key: string, description: string, fields: Record<string, string | number | null> = {}): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description, ...fields } });
+    const r = await run([content("a", "Launch video", { language: "en", notes: "n1" }), content("b", " launch VIDEO ", { language: "en", notes: "n1" }), content("c", "LAUNCH video", { language: "ar", notes: "n2" })]);
+    expect(calls().map(([n]) => n)).toEqual(["proj_dp_add_lines", "proj_dp_set_line_language"]);
+    expect((calls()[0]![1].p_rows as unknown[])).toHaveLength(1);
+    expect(calls()[1]![1]).toEqual({ p_line_id: ids.l5, p_language: "en", p_expected: "" });
+    expect(by(r, "a")).toMatchObject({ status: "saved", lineId: ids.l5, existing: false });
+    expect(by(r, "b")).toMatchObject({ status: "saved", lineId: ids.l5, existing: true });
+    expect(by(r, "c")).toMatchObject({ status: "invalid" });
+  });
+  it("a requirement that appears while saving gets no language from here and the row says so", async () => {
+    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 0, existing: 1 } });
+    const r = await run([{ kind: "add", itemId: ids.i1, section: "content", clientKey: "k", fields: { description: "Brand new", language: "ar" } }]);
+    expect(calls().map(([n]) => n)).toEqual(["proj_dp_add_lines"]);
+    expect(r.results[0]).toMatchObject({ status: "saved", note: expect.stringMatching(/no language was set/) });
+  });
+  it("a language failure is reported on that row only", async () => {
+    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6"], created: 2, existing: 0 } });
+    answers.proj_dp_set_line_language = () => ({ error: { code: "23514", message: "That language is marked not applicable for this activation" } });
+    const c = (key: string, d: string, language: string | null): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description: d, ...(language ? { language } : {}) } });
+    const r = await run([c("a", "One", "ar"), c("b", "Two", null)]);
+    expect(by(r, "a")).toMatchObject({ status: "saved", note: expect.stringMatching(/language was not set/) });
+    expect((by(r, "b") as { note?: string }).note).toBeUndefined();
   });
   it("needs a name, a current section the caller may edit, and no activation or unknown fields", async () => {
     const r = await run([
@@ -193,6 +229,6 @@ describe("new rows", () => {
     answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
     await run([{ kind: "add", itemId: ids.i1, section: "content", clientKey: "k", fields: { description: "Moodboard", language: "ar" } }]);
     expect(calls().map(([n]) => n)).toEqual(["proj_dp_add_lines", "proj_dp_set_line_language"]);
-    expect(calls()[1]![1]).toEqual({ p_line_id: ids.l5, p_language: "ar" });
+    expect(calls()[1]![1]).toEqual({ p_line_id: ids.l5, p_language: "ar", p_expected: "" });
   });
 });

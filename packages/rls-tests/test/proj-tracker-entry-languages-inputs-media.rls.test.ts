@@ -95,6 +95,34 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       await expect(group(U.pm, P, [{ item_id: SCREEN, technologies: ["LED wall"] }])).rejects.toThrow(/already grouped under another activation/);
       expect(await count(`select 1 from proj_dp_items where project_id = '${P}' and title in ('Ghost', 'A', 'B')`)).toBe(0);
     });
+    it("a draft grouping can be removed and grouped again: one live mapping per technology, no extra activation, history kept", async () => {
+      const live = () => admin<Row>(`select sl.source_key, i.title, i.removed_at is null live from proj_trk_scope_links sl join proj_dp_items i on i.id = sl.item_id where sl.project_id = '${P}' and sl.source_key in ('tech:led wall', 'tech:media player') order by 1`);
+      const itemsOf = () => count(`select 1 from proj_dp_items where project_id = '${P}' and removed_at is null`);
+      const old = (await admin<Row>(`select id from proj_dp_items where project_id = '${P}' and title = 'Screen 1' and removed_at is null`))[0]!.id;
+      const before = await itemsOf();
+      await call(U.pm, `proj_dp_remove_item('${old}')`);
+      expect(await itemsOf()).toBe(before - 1);
+      // readback: the technologies of a removed grouping read as not grouped (and can be grouped again)
+      expect((await extras(U.pm, P)).scope.filter((x: Row) => ["LED wall", "Media player"].includes(x.name)).every((x: Row) => x.state !== "confirmed")).toBe(true);
+      const afterSeed = await itemsOf();
+      const g = [{ title: "Screen 1", technologies: ["LED wall", "Media player"] }];
+      const again = await group(U.pm, P, g);
+      expect(again).toMatchObject({ linked: 2, created_items: 1 });
+      expect(await itemsOf()).toBe(afterSeed + 1);
+      expect(await live()).toEqual([expect.objectContaining({ title: "Screen 1", live: true }), expect.objectContaining({ title: "Screen 1", live: true })]);
+      expect(await count(`select 1 from proj_trk_scope_links where project_id = '${P}' and source_key in ('tech:led wall', 'tech:media player')`)).toBe(2);
+      // a retry, and a seed afterwards, change nothing
+      expect(await group(U.pm, P, g)).toMatchObject({ linked: 0, existing: 2, created_items: 0 });
+      await call(U.pm, `proj_dp_seed_scope('${P}')`);
+      expect(await itemsOf()).toBe(afterSeed + 1);
+      expect((await extras(U.pm, P)).scope.find((x: Row) => x.name === "LED wall").state).toBe("confirmed");
+      // the removed activation stays in history (soft removed), and a release lock still protects a grouped activation
+      expect(await count(`select 1 from proj_dp_items where id = '${old}' and removed_at is not null`)).toBe(1);
+      const cur = (await admin<Row>(`select id from proj_dp_items where project_id = '${P}' and title = 'Screen 1' and removed_at is null`))[0]!.id;
+      await admin(`update proj_dp_items set released_at = now() where id = '${cur}'`);
+      await expect(call(U.pm, `proj_dp_remove_item('${cur}')`)).rejects.toThrow(/released work/);
+      await admin(`update proj_dp_items set released_at = null where id = '${cur}'`);
+    });
     it("is the Project Manager's alone, and refuses a stale plan revision", async () => {
       for (const u of [U.design, U.member, U.summary, U.outsider]) await expect(group(u, P, [{ item_id: SCREEN, technologies: ["Kiosk"] }])).rejects.toThrow();
       await expect(group(U.pm, P, [{ item_id: SCREEN, technologies: ["Kiosk"] }], 1)).rejects.toThrow(/plan changed/);
