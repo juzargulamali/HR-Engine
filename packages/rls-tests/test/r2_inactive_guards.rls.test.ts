@@ -309,11 +309,11 @@ describe(`deactivated sessions, sensitive tables (${after ? "AFTER: proposal app
     expect(await count(U.sysA, "user_roles", `user_id <> '${U.sysA}'`)).toBeGreaterThan(0);
   });
 
-  // ---------------- residual SECURITY DEFINER READ functions (not fixed by the proposal: rewriting them is not a narrow guard); recorded so the lead sees them
-  it("RESIDUAL: SECURITY DEFINER read functions onboarding_access_snapshot / account_holdings still answer a deactivated HR Admin / System Administrator (both modes)", async () => {
+  // ---------------- SECURITY DEFINER read functions: closed by 20270122000600 (the BEFORE schema here predates it, so the answer differs by mode)
+  it("onboarding_access_snapshot / account_holdings: a deactivated HR Admin / System Administrator is answered before 20270122000600 and refused after it (r2_surviving_session holds the values)", async () => {
     const snap = await attempt(U.hrD, `select onboarding_access_snapshot('${E.empA}')`);
     const hold = await attempt(U.sysD, `select account_holdings('${U.empA}')`);
-    expect(snap.ok).toBe(true); expect(hold.ok).toBe(true);
+    if (after) { expect(snap.ok).toBe(false); expect(hold.ok).toBe(false); } else { expect(snap.ok).toBe(true); expect(hold.ok).toBe(true); }
   });
 
   // ---------------- controls: active staff, trusted no-JWT jobs, onboarding, invites
