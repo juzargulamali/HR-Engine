@@ -312,7 +312,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open the job from Today with Receive return, or open the job and choose Receive.",
       "Tick each unit that is back and choose its condition; type how many counted items came back.",
-      "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. An archived project with equipment still out is listed in the Return form as \"archived, equipment still out\".",
+      "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. If a project is archived and equipment is still out, it is listed in the Return form as \"archived, equipment still out\" only for people who can read that project; otherwise receive it from the request in Today, or scan the unit.",
       "Press Receive return, check the list and confirm.",
       "To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition."
     ],

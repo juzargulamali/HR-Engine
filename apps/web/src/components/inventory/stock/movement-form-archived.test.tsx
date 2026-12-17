@@ -35,4 +35,18 @@ describe("MovementForm: archived project with equipment still out", () => {
     expect(o.some((t) => t.includes("R-live"))).toBe(true);
     expect(o.some((t) => t.includes("R-done"))).toBe(false);
   });
+  it("Return tells a person who cannot see an archived project where to go instead", () => {
+    render(<MovementForm kind="return" services={services} context={context} />);
+    fireEvent.click(screen.getByLabelText("A project"));
+    expect(screen.getByText(/If the project is archived and you cannot see it here, open the request from Today and use Receive, or scan the unit\./)).toBeTruthy();
+  });
+  it("a project the person cannot read (opened from its unit) is not shown, named or listed: the form says so and offers a way back to the picker", () => {
+    const heldNothing = { held: async () => ({ candidates: [], error: null }) } as unknown as MovementServices;
+    render(<MovementForm kind="return" services={heldNothing} context={context} initial={{ projectId: "secret-id", returnFrom: "project" }} />);
+    expect(screen.getByTestId("hidden-project").textContent).toContain("You cannot open it here");
+    expect(screen.queryByLabelText("Which project?")).toBeNull();
+    expect(document.body.textContent).not.toContain("secret-id");
+    fireEvent.click(screen.getByRole("button", { name: "Choose another project" }));
+    expect(options("Which project?").some((t) => t.includes("secret-id"))).toBe(false);
+  });
 });

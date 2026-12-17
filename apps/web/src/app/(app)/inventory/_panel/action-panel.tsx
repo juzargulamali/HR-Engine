@@ -71,6 +71,14 @@ export async function ActionSidePanel({ action, params, closeHref }: { action: P
   if (codes.length > 0 && action !== "receive") {
     try { initial.candidates = await resolveCodes(ctx, codes); } catch (e) { console.error("[inventory] resolve codes failed", e); }
   }
+  // A unit opened from its own page (or a scan) names the project it is on in its record. When the person may not read that project (an archived one, for a warehouse
+  // technician with only Projects access) the picker cannot offer it, so the return starts from the unit's own holder: the id comes from the unit record read under
+  // the person's own access (never from the address), and the database still decides whether the return is allowed.
+  if (action === "return" && !initial.employee && !initial.projectId && initial.candidates && initial.candidates.length > 0) {
+    const units = initial.candidates.filter((c) => c.type === "unit");
+    const holders = new Set(units.map((c) => (c.custody === "project" && c.projectId ? c.projectId : "")));
+    if (units.length === initial.candidates.length && holders.size === 1 && !holders.has("")) { initial.projectId = [...holders][0]; initial.returnFrom = "project"; }
+  }
   // A return carries only what the named holder still has: a unit that has since come back, or is with someone else, is left off and said so.
   if (action === "return" && initial.candidates && initial.candidates.length > 0 && (initial.employee || initial.projectId)) {
     const held = initial.candidates.filter((c) => c.type !== "unit" || (initial.employee ? c.custody === "employee" && c.employeeId === initial.employee.id : c.custody === "project" && c.projectId === initial.projectId));
