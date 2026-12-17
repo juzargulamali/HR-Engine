@@ -61,10 +61,13 @@ begin
           or (new.sent_at is distinct from old.sent_at and new.sent_at is not null)))
   then
     if tg_op = 'UPDATE' and public.payroll_run_has_auto_encashment(new.id) then
-      raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, and an approved monetary basis for leave encashment is pending. It cannot be submitted, approved or marked sent yet.' using errcode = '23514';
+      raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, and an approved monetary basis for leave encashment is pending. It cannot be submitted, approved or marked as sent yet; it can still be rejected.' using errcode = '23514';
     end if;
     if tg_op = 'UPDATE' and public.payroll_run_has_missing_encashment(new.id) then
-      raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. Re-check for new lines first; it will be added in days and the run stays on hold.' using errcode = '23514';
+      if old.status = 'draft' then
+        raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. Use "Re-check for new lines" to bring it in. It is added as days, not money, and the run then stays on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
+      end if;
+      raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it. A run can only be re-checked while it is a draft, so this one cannot be approved or marked as sent; reject it so Finance can start again. The days stay on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
     end if;
   end if;
   return new;
@@ -87,10 +90,10 @@ begin
     return new;
   end if;
   if new.decision = 'approved' and old.decision is distinct from 'approved' and public.payroll_run_has_auto_encashment(new.entity_id) then
-    raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, and an approved monetary basis for leave encashment is pending. It cannot be approved yet; it can still be rejected.' using errcode = '23514';
+    raise exception 'This payroll run is on hold: it contains leave encashment recorded in days, which is not money. An approved monetary basis for leave encashment is pending, so it cannot be approved yet. You can reject it.' using errcode = '23514';
   end if;
   if new.decision = 'approved' and old.decision is distinct from 'approved' and public.payroll_run_has_missing_encashment(new.entity_id) then
-    raise exception 'This payroll run is on hold: a leave encashment for this month was recorded after the run was generated and is not in it yet. It cannot be approved yet; it can still be rejected.' using errcode = '23514';
+    raise exception 'This payroll run cannot be approved: a leave encashment for this month was recorded after the run was generated and is not in it. A run can only be re-checked while it is a draft, so reject it and Finance can start again. The days stay on hold until an approved monetary basis for leave encashment exists.' using errcode = '23514';
   end if;
   return new;
 end;
