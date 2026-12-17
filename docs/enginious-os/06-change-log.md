@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-17 | draft PR 125 Sheet save check | not merged
+* Summary: **A Sheet row can no longer be saved without its language and reported as success.** Reproduced (Arabic not applicable, new Arabic row plus a valid row: stored untagged, "Saved 2 changes", no warning after refresh). Now the known N/A choice is refused before insertion with values kept, a genuine partial save returns `partial` and a persistent "saved but need a fix" notice, and the batch never reads as complete success. Tracker toolbar tightened (empty Arabic / Client inputs chips hidden, narrower search) to restore six fully visible activations at 1366x900 (was 5 after the new chips; `main` shows 6).
+* Files: `lib/actions/projectsSheet.ts`, `lib/projects/delivery-plan/sheet/{sheet-types,sheet-state}.ts`, `sheet-view.tsx`, `sheet-conflict.tsx`, `tracker-list.tsx`, their tests, module reference section 3 item 10. No migration. Hosted: nothing run; Production not verified; the hosted behaviour of a failing language call is `Unverified`.
+
 ### 2026-12-17 | draft PR 125 focused fixes | not merged
 * Summary: **Sheet Add row no longer retags or discards on a name match** (reproduced: a second "launch VIDEO" in Arabic retagged the English requirement and lost its notes; now refused with distinct-name guidance and values kept; exact retries harmless; same-batch duplicates and language failures reported per row) and **a removed draft grouping can be grouped again** (stale `proj_trk_scope_links` to removed activations are ignored and re-pointed; seed and readback agree). Browser flow extended to 35 steps (decoded private image, two-screen staff-control story).
 * Files: migration `20270120000400` (still row 59, unapplied), `lib/actions/projectsSheet.ts`, `projectsQuickAddPaste.ts`, tests, `project-tracker-2a2b-flow.mjs`, module reference section 3 items 8 and 9. Hosted: not applied, nothing hosted run; Production not verified.

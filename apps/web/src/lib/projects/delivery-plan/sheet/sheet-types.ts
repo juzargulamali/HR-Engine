@@ -32,6 +32,8 @@ export const editId = (e: SheetEdit): string => (e.kind === "add" ? e.clientKey 
 
 export type SheetResult =
   | { id: string; status: "saved"; version?: number; lineId?: string; existing?: boolean; note?: string }
+  /** The row WAS saved (lineId) but its language was not: never a plain success. */
+  | { id: string; status: "partial"; lineId: string; message: string }
   | { id: string; status: "conflict"; message: string; current: { value: SheetValue; label: string }; currentVersion: number }
   | { id: string; status: "protected" | "invalid" | "denied" | "error"; message: string };
 export type SheetResultStatus = SheetResult["status"];

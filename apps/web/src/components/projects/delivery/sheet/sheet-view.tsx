@@ -15,7 +15,7 @@ import { SHEET_MAX_EDITS, type SheetEdit, type SheetResult } from "@/lib/project
 import type { Option } from "@/components/projects/delivery/delivery-forms";
 import { SheetGrid } from "./sheet-grid";
 import { SheetMobile } from "./sheet-mobile";
-import { SheetConflicts, SheetProblems } from "./sheet-conflict";
+import { SheetConflicts, SheetNotices, SheetProblems } from "./sheet-conflict";
 
 /** The grid is for 768px and wider; below that (a phone, a small tablet) the Sheet is the compact next-blocker list. */
 const WIDE = "(min-width: 768px)";
@@ -110,7 +110,7 @@ export function SheetView({ projectId, plan, extras, userId, readOnly, members, 
       }
       dispatch({ type: "results", results, failure });
       busy.current = false;
-      const saved = results.filter((r) => r.status === "saved").length, bad = results.length - saved;
+      const saved = results.filter((r) => r.status === "saved").length, bad = results.length - saved;   // a row saved without its language is "needs attention", never a plain success
       setLive(failure ? failure : bad === 0 ? `Saved ${saved} change${saved === 1 ? "" : "s"}` : `${saved} saved, ${bad} need attention`);
     });
   }, [state, projectId]);
@@ -156,6 +156,7 @@ export function SheetView({ projectId, plan, extras, userId, readOnly, members, 
       <div className="sr-only" role="status" aria-live="polite" data-testid="sheet-live">{live}</div>
       <SheetConflicts state={state} rows={allRows} dispatch={dispatch} />
       <SheetProblems state={state} rows={allRows} dispatch={dispatch} />
+      <SheetNotices state={state} dispatch={dispatch} />
       {tab === "earlier" ? <p className="text-os-ui text-muted-foreground">Earlier plan: these requirements were made before the current sections and are read only here.</p> : null}
       {view}
     </div>

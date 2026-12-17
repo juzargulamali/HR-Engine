@@ -168,15 +168,16 @@ export function TrackerList({ projectId, entries, initialFilter = "all", initial
   return (
     <div className="os-tk space-y-3" data-testid="tracker">
       <div className="os-tk-toolbar flex flex-wrap items-center gap-x-2 gap-y-2">
-        <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-56 sm:flex-none">
+        <div className="relative min-w-0 flex-1 max-sm:order-1 sm:w-40 sm:flex-none">
           <label htmlFor="tracker-search" className="sr-only">Search activations and requirements</label>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input id="tracker-search" type="search" value={query} onChange={(e) => changeQuery(e.target.value)} placeholder={phone ? "Search" : "Search activations"} className="h-9 pl-8" autoComplete="off" data-testid="tracker-search" />
         </div>
         <div role="group" aria-label="Show" className="os-tk-filters flex flex-wrap items-center gap-1 max-sm:order-3">
-          {TRACKER_FILTERS.map((f) => (
+          {/* Arabic and Client inputs only appear when there is something to show (or one is chosen): two empty chips would push the toolbar onto a second line and cost the list a row at 1366x900. */}
+          {TRACKER_FILTERS.filter((f) => !((f === "arabic" || f === "inputs") && counts[f] === 0 && filter !== f)).map((f) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => changeFilter(f)} data-testid={`tracker-filter-${f}`}
-              className={cn("os-tk-chip inline-flex min-h-9 in-[.os-signature]:pointer-coarse:min-h-[40px]! items-center gap-1.5 rounded-md px-2.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "text-foreground" : "text-muted-foreground hover:text-foreground")} data-on={filter === f ? "true" : "false"}>
+              className={cn("os-tk-chip inline-flex min-h-9 in-[.os-signature]:pointer-coarse:min-h-[40px]! items-center gap-1.5 rounded-md px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", filter === f ? "text-foreground" : "text-muted-foreground hover:text-foreground")} data-on={filter === f ? "true" : "false"}>
               {TRACKER_FILTER_LABELS[f]} <span className="tabular-nums text-os-ui font-normal">{counts[f]}</span>
             </button>
           ))}

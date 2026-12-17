@@ -110,9 +110,9 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
   // Functions of the Tracker 2A migration are not in the generated database types yet.
   const loose = supabase as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: DbError | null }> };
   let extras: Promise<OsExtras | null> | null = null;
+  const getExtras = () => (extras ??= Promise.resolve(loose.rpc("proj_dp_os_extras", { p_project_id: projectId })).then((r) => (r.data && typeof r.data === "object" ? (r.data as unknown as OsExtras) : null), () => null));
   const languageNow = async (lineId: string): Promise<{ value: SheetValue; label: string }> => {
-    extras ??= Promise.resolve(loose.rpc("proj_dp_os_extras", { p_project_id: projectId })).then((r) => (r.data && typeof r.data === "object" ? (r.data as unknown as OsExtras) : null), () => null);
-    const lang = (await extras)?.line_ext.find((x) => x.line_id === lineId)?.language ?? null;
+    const lang = (await getExtras())?.line_ext.find((x) => x.line_id === lineId)?.language ?? null;
     return { value: lang, label: lang ? LANGUAGE_LABELS[lang] : "" };
   };
   const nowOf = async (e: SheetUpdate, row: Row | null, item: DpItem) => (e.field === "language" ? languageNow(e.targetId) : currentOf(item, row?.line ?? null, e.field as SheetField));
@@ -223,6 +223,11 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
     if (protect) { set(a.clientKey, { status: "protected", message: protect }); continue; }
     if (bad) { set(a.clientKey, { status: "invalid", message: bad }); continue; }
     if (typeof row.description !== "string" || row.description.trim() === "") { set(a.clientKey, { status: "invalid", message: "Name the requirement before saving this new row" }); continue; }
+    // A language the activation has marked not applicable cannot be set on a requirement. Catch the known choice BEFORE the row is inserted, so nothing is saved untagged and the typed values stay in the Sheet.
+    if (language && (await getExtras())?.item_langs.some((x) => x.item_id === a.itemId && x.language === language && !x.applicable)) {
+      set(a.clientKey, { status: "invalid", message: `${LANGUAGE_LABELS[language as keyof typeof LANGUAGE_LABELS] ?? language} is marked not applicable for ${item.title}, so "${(row.description as string).trim()}" was not added. Mark ${LANGUAGE_LABELS[language as keyof typeof LANGUAGE_LABELS] ?? language} applicable for this activation first, or clear the language of this row. Your values are kept` });
+      continue;
+    }
     // The database treats the same name (ignoring case and spaces) in the same activation and section as the same requirement. A new row that matches one is never allowed to
     // change it silently (retag it, drop its quantity or notes): an identical row is a harmless retry; a different one is refused with its values kept, and says how to proceed.
     const norm = (row.description as string).trim().toLowerCase();
@@ -264,7 +269,11 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
         if (raced) note = "A requirement with this name appeared while saving, so no language was set from here. Reload and check it";
         else if (lineId && c.language) {
           const { error: le } = await loose.rpc("proj_dp_set_line_language", { p_line_id: lineId, p_language: c.language, p_expected: "" });
-          if (le) note = `Added, but the language was not set: ${friendlyProjectError(le.message ?? "")}`;
+          if (le && lineId) {
+            const lang = LANGUAGE_LABELS[c.language as keyof typeof LANGUAGE_LABELS] ?? c.language;
+            set(c.e.clientKey, { status: "partial", lineId, message: `"${String(c.row.description).trim()}" was saved in ${g.item.title} (${g.section}) WITHOUT its language (${lang} was not set: ${friendlyProjectError(le.message ?? "")}). Do not add it again: find the saved row and set its Language there` });
+            continue;
+          }
         }
         set(c.e.clientKey, { status: "saved", lineId, existing: raced ? undefined : false, ...(note ? { note } : {}) });
       }
@@ -272,8 +281,8 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
   }
 
   // Identical rows later in the same save share the first row's outcome (one requirement, one set of fields).
-  for (const dup of duplicates) { const f = out.get(dup.of); set(dup.clientKey, f && f.status === "saved" ? { status: "saved", lineId: f.lineId, existing: true } : { status: "error", message: "The first of these identical rows was not saved, so this one was not either" }); }
-  if ([...out.values()].some((r) => r.status === "saved")) refreshProjects(projectId);
+  for (const dup of duplicates) { const f = out.get(dup.of); if (f && f.status === "partial") { set(dup.clientKey, { status: "partial", lineId: f.lineId, message: f.message }); continue; } set(dup.clientKey, f && f.status === "saved" ? { status: "saved", lineId: f.lineId, existing: true } : { status: "error", message: "The first of these identical rows was not saved, so this one was not either" }); }
+  if ([...out.values()].some((r) => r.status === "saved" || r.status === "partial")) refreshProjects(projectId);
   return finish();
 }
 

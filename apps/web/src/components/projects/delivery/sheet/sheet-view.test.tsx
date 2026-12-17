@@ -152,6 +152,21 @@ describe("save, statuses and conflict resolution", () => {
     fireEvent.click(screen.getByTestId("sheet-save"));
     await waitFor(() => expect(cell(0, col("Qty")).getAttribute("data-status")).toBe("saved"));
   });
+  it("a row saved without its language is never reported as complete success, and its warning outlives the refresh", async () => {
+    const msg = '"Arabic trailer" was saved in Screens (content) WITHOUT its language (Arabic was not set). Do not add it again: find the saved row and set its Language there';
+    apply.mockResolvedValue({ error: null, results: [{ id: `l:${ids.l1}|qty`, status: "partial", lineId: ids.l1, message: msg }] });
+    const r = view(); edit("6");
+    fireEvent.click(screen.getByTestId("sheet-save"));
+    await waitFor(() => expect(screen.getByTestId("sheet-notices").textContent).toMatch(/WITHOUT its language.*Do not add it again/s));
+    expect(screen.getByTestId("sheet-live").textContent).toBe("0 saved, 1 need attention");
+    expect(screen.getByTestId("sheet-live").textContent).not.toMatch(/^Saved/);
+    expect(screen.getByTestId("sheet-status").textContent).toMatch(/saved but need a fix/);
+    // The automatic refresh with a newer plan removes the saved edit, never the warning.
+    r.rerender(<SheetView projectId={ids.p} plan={plan({ project_rev: 99 } as never)} extras={extras()} userId={ids.eli} readOnly={false} members={people} stock={stock} today="2027-03-01" filter="all" query="" nameOfUser={(id) => id} />);
+    expect(screen.getByTestId("sheet-notices").textContent).toMatch(/Do not add it again/);
+    fireEvent.click(screen.getByTestId(`notice-dismiss-${ids.l1}`));
+    expect(screen.queryByTestId("sheet-notices")).toBeNull();
+  });
   it("a network failure keeps the edit as not saved", async () => {
     apply.mockRejectedValueOnce(new Error("offline"));
     view(); edit("6");

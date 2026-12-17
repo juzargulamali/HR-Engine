@@ -61,3 +61,21 @@ export function SheetProblems({ state, rows, dispatch }: { state: SheetState; ro
     </section>
   );
 }
+
+/** Rows that were saved but need a fix (their language was not set). They stay until dismissed, after the plan refreshes and the typed row is gone, and say to correct the existing row, not add it again. */
+export function SheetNotices({ state, dispatch }: { state: SheetState; dispatch: (a: SheetAction) => void }) {
+  if (state.notices.length === 0) return null;
+  return (
+    <section role="alert" aria-labelledby="sheet-notices-h" className="rounded-lg border border-[hsl(var(--os-amber,var(--os-red)))] bg-[hsl(var(--os-red)/0.08)] p-3" data-testid="sheet-notices">
+      <h3 id="sheet-notices-h" className="text-sm font-medium">{state.notices.length} {state.notices.length === 1 ? "row was" : "rows were"} saved but still {state.notices.length === 1 ? "needs" : "need"} a fix</h3>
+      <ul className="mt-2 space-y-1.5">
+        {state.notices.map((n) => (
+          <li key={n.lineId} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-os-ui" data-testid={`notice-${n.lineId}`}>
+            <span dir="auto" className="min-w-0 flex-1">{n.message}</span>
+            <Button type="button" size="sm" variant="ghost" className="min-h-11 sm:min-h-8" onClick={() => dispatch({ type: "dismiss-notice", lineId: n.lineId })} data-testid={`notice-dismiss-${n.lineId}`}>Dismiss</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

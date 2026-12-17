@@ -17,15 +17,17 @@ let answers: Record<string, (args: Record<string, unknown>) => { data?: unknown;
 const calls = () => rpc.mock.calls.filter(([n]) => n !== "proj_dp_plan" && n !== "proj_dp_os_extras").map(([n, a]) => [n, a] as [string, Record<string, unknown>]);
 const upd = (o: { id?: string; field: string; value: string | number | null; target?: "item" | "line"; targetId?: string; v?: number }): SheetEdit => ({ id: o.id ?? o.field, kind: "update", target: o.target ?? "line", targetId: o.targetId ?? ids.l1, field: o.field as never, value: o.value, expectedVersion: o.v ?? 2 });
 const run = (edits: SheetEdit[]) => applySheetEdits({ projectId: ids.p, edits });
+let naLangs: { item_id: string; language: "en" | "ar"; applicable: boolean }[] = [];
 const by = (r: Awaited<ReturnType<typeof run>>, id: string) => r.results.find((x) => x.id === id)!;
 
 beforeEach(() => {
   current = plan();
   answers = {};
+  naLangs = [];
   revalidatePath.mockReset();
   rpc.mockReset().mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "proj_dp_plan") return { data: current, error: null };
-    if (name === "proj_dp_os_extras") return { data: extras({ line_ext: [{ line_id: ids.l3, language: "ar", verified_at: null, verified_by_name: null, verified_note: null }] }), error: null };
+    if (name === "proj_dp_os_extras") return { data: extras({ item_langs: naLangs, line_ext: [{ line_id: ids.l3, language: "ar", verified_at: null, verified_by_name: null, verified_note: null }] }), error: null };
     const a = answers[name];
     return a ? { data: null, error: null, ...a(args) } : { data: { updated: true }, error: null };
   });
@@ -204,12 +206,25 @@ describe("new rows", () => {
     expect(calls().map(([n]) => n)).toEqual(["proj_dp_add_lines"]);
     expect(r.results[0]).toMatchObject({ status: "saved", note: expect.stringMatching(/no language was set/) });
   });
+  it("a language marked not applicable is caught before insertion: nothing is saved untagged, values are kept, the valid row saves once", async () => {
+    naLangs = [{ item_id: ids.i1, language: "ar", applicable: false }];
+    answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
+    const c = (key: string, d: string, language: string | null): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description: d, notes: "n", ...(language ? { language } : {}) } });
+    const r = await run([c("a", "Arabic trailer", "ar"), c("b", "Valid extra clip", null)]);
+    expect(by(r, "a")).toMatchObject({ status: "invalid", message: expect.stringMatching(/not applicable.*not added.*Your values are kept/s) });
+    expect(by(r, "b")).toMatchObject({ status: "saved", lineId: ids.l5 });
+    const adds = calls().filter(([n]) => n === "proj_dp_add_lines");
+    expect(adds).toHaveLength(1);
+    expect((adds[0]![1].p_rows as { description: string }[]).map((x) => x.description)).toEqual(["Valid extra clip"]);
+    expect(calls().some(([n]) => n === "proj_dp_set_line_language")).toBe(false);
+  });
   it("a language failure is reported on that row only", async () => {
     answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6"], created: 2, existing: 0 } });
     answers.proj_dp_set_line_language = () => ({ error: { code: "23514", message: "That language is marked not applicable for this activation" } });
     const c = (key: string, d: string, language: string | null): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description: d, ...(language ? { language } : {}) } });
     const r = await run([c("a", "One", "ar"), c("b", "Two", null)]);
-    expect(by(r, "a")).toMatchObject({ status: "saved", note: expect.stringMatching(/language was not set/) });
+    expect(by(r, "a")).toMatchObject({ status: "partial", lineId: ids.l5, message: expect.stringMatching(/saved .*WITHOUT its language.*Do not add it again/s) });
+    expect(by(r, "b")).toMatchObject({ status: "saved" });
     expect((by(r, "b") as { note?: string }).note).toBeUndefined();
   });
   it("needs a name, a current section the caller may edit, and no activation or unknown fields", async () => {

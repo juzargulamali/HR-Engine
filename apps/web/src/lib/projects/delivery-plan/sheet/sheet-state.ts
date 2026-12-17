@@ -23,8 +23,10 @@ export interface CellEdit {
 }
 export interface NewRowInfo { clientKey: string; itemId: string; section: DpSection; order: number; savedLineId: string | null }
 interface Snap { edits: Record<string, CellEdit>; newRows: Record<string, NewRowInfo> }
-export interface SheetState extends Snap { undo: Snap[]; redo: Snap[]; seq: number }
-export const initialSheetState: SheetState = { edits: {}, newRows: {}, undo: [], redo: [], seq: 0 };
+/** A row that WAS saved but needs a fix (its language was not set). It outlives the refresh that removes the new row, until the person dismisses it. */
+export interface SheetNotice { lineId: string; message: string }
+export interface SheetState extends Snap { undo: Snap[]; redo: Snap[]; seq: number; notices: SheetNotice[] }
+export const initialSheetState: SheetState = { edits: {}, newRows: {}, undo: [], redo: [], seq: 0, notices: [] };
 const HISTORY = 100;
 
 /** One cell to stage. The caller (the grid, a paste, a fill, the phone editor) builds it from a row, so the base value and version are the ones the person saw. */
@@ -44,6 +46,7 @@ export type SheetAction =
   | { type: "undo" } | { type: "redo" }
   | { type: "saving"; keys: string[] }
   | { type: "results"; results: SheetResult[]; failure?: string }
+  | { type: "dismiss-notice"; lineId: string }
   | { type: "problem"; clientKey: string; message: string }
   | { type: "resolve"; key: string; choice: "mine" | "theirs" }
   | { type: "rebase"; rows: readonly SheetRow[] };
@@ -90,6 +93,7 @@ export function sheetReducer(s: SheetState, a: SheetAction): SheetState {
       }
       return changed ? { ...push(s, { edits, newRows }), seq } : s;
     }
+    case "dismiss-notice": return s.notices.some((n) => n.lineId === a.lineId) ? { ...s, notices: s.notices.filter((n) => n.lineId !== a.lineId) } : s;
     case "discard": {
       const keys = a.keys.filter((k) => s.edits[k] && s.edits[k]!.status !== "saving");
       return keys.length === 0 ? s : push(s, { edits: dropped(s.edits, keys), newRows: s.newRows });
@@ -133,7 +137,7 @@ export function sheetReducer(s: SheetState, a: SheetAction): SheetState {
 
 /** Apply a save's answers. `failure` (the whole call could not be made) fails every cell still marked saving, keeping its text so the person can try again. */
 function applyResults(s: SheetState, results: SheetResult[], failure?: string): SheetState {
-  const edits = { ...s.edits }, newRows = { ...s.newRows };
+  const edits = { ...s.edits }, newRows = { ...s.newRows }; const notices = [...s.notices];
   const byId = new Map(results.map((r) => [r.id, r]));
   for (const [k, e] of Object.entries(edits)) {
     if (e.status !== "saving") continue;
@@ -144,13 +148,18 @@ function applyResults(s: SheetState, results: SheetResult[], failure?: string): 
         edits[k] = { ...e, status: "saved", message: r.note ?? null, savedVersion: r.version ?? null };
         if (e.target === "new" && newRows[e.targetId] && r.lineId) newRows[e.targetId] = { ...newRows[e.targetId]!, savedLineId: r.lineId };
         break;
+      case "partial":
+        edits[k] = { ...e, status: "saved", message: null, savedVersion: null };
+        if (e.target === "new" && newRows[e.targetId]) newRows[e.targetId] = { ...newRows[e.targetId]!, savedLineId: r.lineId };
+        if (!notices.some((n) => n.lineId === r.lineId)) notices.push({ lineId: r.lineId, message: r.message });
+        break;
       case "conflict": edits[k] = { ...e, status: "conflict", message: r.message, theirs: r.current, theirsVersion: r.currentVersion }; break;
       case "protected": edits[k] = { ...e, status: "protected", message: r.message }; break;
       default: edits[k] = { ...e, status: "failed", message: r.message };
     }
   }
   // The history before a save is not offered after it: undo covers staged edits only, and a saved edit cannot be un-saved by it.
-  return { ...s, edits, newRows, undo: [], redo: [] };
+  return { ...s, edits, newRows, notices, undo: [], redo: [] };
 }
 
 /** Bring the staged edits in line with a newer plan. A row that moved on without changing the cell is safe to rebase; one that changed the cell is a conflict, shown, never overwritten. */
@@ -181,16 +190,16 @@ export function rebase(s: SheetState, rows: readonly SheetRow[]): SheetState {
   return changed ? { ...s, edits, newRows } : s;
 }
 
-export interface StatusCounts { staged: number; saving: number; saved: number; failed: number; conflict: number; protected: number; total: number }
+export interface StatusCounts { staged: number; saving: number; saved: number; failed: number; conflict: number; protected: number; total: number; notices: number }
 export function statusCounts(s: SheetState): StatusCounts {
-  const c: StatusCounts = { staged: 0, saving: 0, saved: 0, failed: 0, conflict: 0, protected: 0, total: 0 };
+  const c: StatusCounts = { staged: 0, saving: 0, saved: 0, failed: 0, conflict: 0, protected: 0, total: 0, notices: s.notices.length };
   for (const e of Object.values(s.edits)) { c[e.status] += 1; c.total += 1; }
   return c;
 }
 /** The one sentence for the live region. */
 export function statusSentence(c: StatusCounts): string {
-  if (c.total === 0) return "No changes waiting";
-  const bits: [number, string][] = [[c.saving, "saving"], [c.staged, "waiting to be saved"], [c.failed, "not saved"], [c.conflict, "changed by someone else"], [c.protected, "protected"], [c.saved, "saved"]];
+  if (c.total === 0 && c.notices === 0) return "No changes waiting";
+  const bits: [number, string][] = [[c.saving, "saving"], [c.staged, "waiting to be saved"], [c.failed, "not saved"], [c.conflict, "changed by someone else"], [c.protected, "protected"], [c.saved, "saved"], [c.notices, "saved but need a fix (see below)"]];
   return bits.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`).join(", ");
 }
 export const hasUnsaved = (c: StatusCounts): boolean => c.staged + c.failed + c.conflict + c.protected + c.saving > 0;
