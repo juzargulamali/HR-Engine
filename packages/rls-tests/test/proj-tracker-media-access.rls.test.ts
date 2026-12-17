@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Enginious OS 2B private media: who may attach and list a file on an activation / requirement / input (migration 20270120000100: proj_dp_link_file, proj_dp_unlink_file,
+// Enginious OS 2B private media: who may attach and list a file on an activation / requirement / input (migration 20270120000400: proj_dp_link_file, proj_dp_unlink_file,
 // proj_dp_os_extras, table proj_trk_file_links), against a real Postgres. Fictional data throughout. This file proves the access rules at the database; the signed-URL step
 // (apps/web/src/lib/actions/projectsMedia.ts) is covered by its own unit tests with a mocked client.
 

@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isNotInstalled } from "@/lib/projects/errors";
 import type { OsExtras } from "./os";
 
-/** Four answers, as everywhere in Projects. `not_installed` is a database that has not applied migration 20270120000100: the Tracker then draws as before. A failed read is never an empty list. */
+/** Four answers, as everywhere in Projects. `not_installed` is a database that has not applied migration 20270120000400: the Tracker then draws as before. A failed read is never an empty list. */
 export type OsExtrasResult = { state: "ok"; extras: OsExtras } | { state: "not_installed" } | { state: "denied" } | { state: "error" };
 
 export async function loadOsExtras(projectId: string): Promise<OsExtrasResult> {

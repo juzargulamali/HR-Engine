@@ -1,7 +1,7 @@
 import type { DpItem, DpLine } from "./model";
 
 /**
- * What Enginious OS 2A + 2B adds to the Tracker's records, as `proj_dp_os_extras` returns it (migration 20270120000100). One bounded read beside the plan; the plan itself
+ * What Enginious OS 2A + 2B adds to the Tracker's records, as `proj_dp_os_extras` returns it (migration 20270120000400). One bounded read beside the plan; the plan itself
  * (`proj_dp_plan`) is unchanged and stays the source of every activation, requirement, task and equipment line. Pure types and rules: no database, no React.
  */
 export type Language = "en" | "ar";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Enginious OS 2A + 2B (migration 20270120000100_proj_tracker_entry_languages_inputs_media.sql), against a real Postgres. Fictional data throughout.
+// Enginious OS 2A + 2B (migration 20270120000400_proj_tracker_entry_languages_inputs_media.sql), against a real Postgres. Fictional data throughout.
 // Proves: grouping several accepted technologies under one activation once (retry and seed add nothing), language / not-applicable / verification, one input record from request to
 // decision (retry, stale version, who may), and file links (same project, readable by the caller, restricted names never listed, one stored file linked in several places).
 

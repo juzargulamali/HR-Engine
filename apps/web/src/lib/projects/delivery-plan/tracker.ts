@@ -106,7 +106,7 @@ export interface TrackerOptions {
   canAdd: boolean;
   /** This viewer manages the project and may release it (the database still decides). */
   canRelease: boolean;
-  /** What migration 20270120000100 adds (language tags, inputs). Absent = not read: the Arabic and client-input filters then match nothing and say so, they never guess. */
+  /** What migration 20270120000400 adds (language tags, inputs). Absent = not read: the Arabic and client-input filters then match nothing and say so, they never guess. */
   extras?: Pick<OsExtras, "line_ext" | "inputs">;
 }
 

@@ -1,4 +1,4 @@
--- WRITES. OWNER-RUN ROLLBACK of 20270120000100_proj_tracker_entry_languages_inputs_media.sql. Safe to run twice. Deploy the app from before this release FIRST (it calls these functions).
+-- WRITES. OWNER-RUN ROLLBACK of 20270120000400_proj_tracker_entry_languages_inputs_media.sql. Safe to run twice. Deploy the app from before this release FIRST (it calls these functions).
 -- It STOPS while any grouping, language tag, input, input event or file link exists: export those first (select * from each proj_trk_ table) and delete them on purpose.
 -- It then restores the previous body of proj_dp_seed_scope (migration 20270104000100), drops the new functions and the six tables. Activations, requirements, tasks, files,
 -- output versions and equipment are never touched; a stored file stays stored.

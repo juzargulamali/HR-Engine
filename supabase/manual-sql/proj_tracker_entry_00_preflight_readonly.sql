@@ -1,4 +1,4 @@
--- READ ONLY. Run BEFORE applying 20270120000100_proj_tracker_entry_languages_inputs_media.sql. Changes nothing.
+-- READ ONLY. Run BEFORE applying 20270120000400_proj_tracker_entry_languages_inputs_media.sql. Changes nothing.
 -- Expect: rows 1 to 6 'OK'; row 7 'not installed yet' (or 'already installed' on a second run). Rows 8 to 10 are numbers for information.
 select n, item, result from (
   select 1 as n, 'Project Plan, Quick add and order are installed (proj_dp_save_line, proj_dp_add_lines, proj_dp_seed_scope, proj_dp_plan)' as item,

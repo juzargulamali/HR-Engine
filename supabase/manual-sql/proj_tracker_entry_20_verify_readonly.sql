@@ -1,4 +1,4 @@
--- READ ONLY. Run AFTER 20270120000100_proj_tracker_entry_languages_inputs_media.sql. Every row must say OK (rows marked INFO are numbers). Creates no row.
+-- READ ONLY. Run AFTER 20270120000400_proj_tracker_entry_languages_inputs_media.sql. Every row must say OK (rows marked INFO are numbers). Creates no row.
 select n, item, result from (
   select 1 as n, 'the six new tables exist with row security on' as item,
          case when (select count(*) from pg_class c where c.relname in ('proj_trk_scope_links', 'proj_trk_line_ext', 'proj_trk_item_langs', 'proj_trk_inputs', 'proj_trk_input_events', 'proj_trk_file_links') and c.relrowsecurity) = 6 then 'OK' else 'FAIL' end as result

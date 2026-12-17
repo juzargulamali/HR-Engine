@@ -43,7 +43,7 @@ export interface DeliveryPlanViewProps {
   nameOfUser: (id: string) => string;
   /** Breakdown (the working view, the default) or the Work schedule (`timeline` in the address, `work-schedule` accepted too). Both draw the same plan records. */
   view?: "breakdown" | "timeline" | "deliverables" | "sheet" | "inputs";
-  /** Enginious OS 2A + 2B: language tags, client inputs, handover links and file links, read once beside the plan. Absent = the database has not applied migration 20270120000100 (the plan draws as before). */
+  /** Enginious OS 2A + 2B: language tags, client inputs, handover links and file links, read once beside the plan. Absent = the database has not applied migration 20270120000400 (the plan draws as before). */
   extras?: OsExtras | null;
   /** The extras could not be read: said once on the page, and the parts that need them are not drawn (never drawn as empty). */
   extrasFailed?: boolean;

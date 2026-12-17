@@ -4,9 +4,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// The owner pack of migration 20270120000100, in the order the owner runs it: preflight, preservation (before), install, verify, preservation (after, identical), recovery
+// The owner pack of migration 20270120000400, in the order the owner runs it: preflight, preservation (before), install, verify, preservation (after, identical), recovery
 // (stops while rows exist, then works, twice), and installing again. Fictional data. Row 3 of the verify pack is meaningful here because setupBefore applies Supabase's default privileges.
-const MIGRATION = "20270120000100_proj_tracker_entry_languages_inputs_media.sql";
+const MIGRATION = "20270120000400_proj_tracker_entry_languages_inputs_media.sql";
 const pack = (f: string) => readFileSync(path.join(__dirname, "../../../supabase/manual-sql", f), "utf8");
 const id = () => randomUUID();
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fail, firstIssue, refreshProjects, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
 
 /**
- * Confirm how the accepted handover's technologies are grouped into activations (Tracker 2A, migration 20270120000100: proj_dp_confirm_scope_links). Thin wrapper: the database function
+ * Confirm how the accepted handover's technologies are grouped into activations (Tracker 2A, migration 20270120000400: proj_dp_confirm_scope_links). Thin wrapper: the database function
  * decides who may (the Project Manager, a temporary leader or a founder), refuses the whole batch if the plan moved on since the person opened it, refuses a technology that is
  * already grouped elsewhere, and is retry-safe (a technology already grouped under the same activation is left as it is, so pressing Confirm twice, or reopening the plan, adds nothing).
  * One group per call: several technologies under ONE activation, either an existing one or a new one named here.

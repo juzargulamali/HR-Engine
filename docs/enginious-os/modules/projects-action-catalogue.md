@@ -261,7 +261,7 @@ None of these is an approved JARVIS tool. They are reached only by app server ac
 
 The project's "From the handover, as accepted" panel and the two facts on a brief are reads (`proj_project_handover`, `proj_handover_parties`; coverage rows 344 and 345). The one new write is on the Sales side (`sales.handover.set_site_contact`, Sales catalogue section 3.5). `proj_accept_handover`, `proj_assign_handover_pm` and `proj_request_handover_clarification` are not replaced; their entries are unchanged. The internal functions `proj_handover_parties_copy`, `proj_handover_site_contact_take`, `proj_handover_site_contact_refresh`, `proj_handover_site_contact_frozen` and `proj_handover_site_contact_json` are triggers and helpers, not tools: no worker calls them.
 
-## 16. Tracker 2A + 2B: fast entry, bilingual content, client inputs and private media ([`projects-tracker-entry-2a-2b.md`](./projects-tracker-entry-2a-2b.md); draft PR from `claude/gifted-pasteur-vzfaf0`; migration `20270120000100` not applied to any hosted database; verified locally on fictional data only)
+## 16. Tracker 2A + 2B: fast entry, bilingual content, client inputs and private media ([`projects-tracker-entry-2a-2b.md`](./projects-tracker-entry-2a-2b.md); draft PR from `claude/gifted-pasteur-vzfaf0`; migration `20270120000400` not applied to any hosted database; verified locally on fictional data only)
 
 None of these is an approved JARVIS tool. They are reached only by app server actions or loaders with the signed-in person's own session. Detail, screens and the permission matrix are in the module page.
 

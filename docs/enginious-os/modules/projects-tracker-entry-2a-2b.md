@@ -1,6 +1,6 @@
 # Tracker 2A + 2B: fast entry, bilingual content, client inputs and private media
 
-> **Status: draft pull request, not merged; migration `20270120000100` NOT applied to any hosted database (nothing hosted was run or changed by Claude).** Branch `claude/gifted-pasteur-vzfaf0`, from `main` `7e2da22` (#123). Verified locally on fictional data only (section 8). Four facts are kept apart: merged (not merged), required CI on the exact head (see the draft PR), hosted database result (none), Production (not verified). The lead owns this file, the shared types, the migration, the page wiring and the Map.
+> **Status: draft pull request, not merged; migration `20270120000400` NOT applied to any hosted database (nothing hosted was run or changed by Claude).** Branch `claude/gifted-pasteur-vzfaf0`, from `main` `7e2da22` (#123). Verified locally on fictional data only (section 8). Four facts are kept apart: merged (not merged), required CI on the exact head (see the draft PR), hosted database result (none), Production (not verified). The lead owns this file, the shared types, the migration, the page wiring and the Map.
 
 ## 1. One record model (what covers each requirement, and what was missing)
 
@@ -28,7 +28,7 @@ Everything new is read through ONE function, `proj_dp_os_extras(project)` (`lib/
 | Summary-only company user, outsider | **no** (`Project not found`) | no | no | no | no |
 Completed or archived project: every write refused (`proj_require_open_project`). A released requirement is never overwritten: its fields become a proposal (existing rule); the Sheet shows released rows read-only.
 
-## 3. Database contract (migration `20270120000100_proj_tracker_entry_languages_inputs_media.sql`; tests `packages/rls-tests/test/proj-tracker-entry-languages-inputs-media.rls.test.ts`)
+## 3. Database contract (migration `20270120000400_proj_tracker_entry_languages_inputs_media.sql`; tests `packages/rls-tests/test/proj-tracker-entry-languages-inputs-media.rls.test.ts`)
 
 ```
 proj_dp_os_extras(p_project_id) -> OsExtras (see os.ts)

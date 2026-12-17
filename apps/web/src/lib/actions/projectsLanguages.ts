@@ -10,7 +10,7 @@ import { decideTaskOutput } from "./projectsPhase2";
 import { setProjectTaskStatus } from "./projectsDelivery";
 
 /**
- * Languages and verification (migration 20270120000100) and the creative sequence: thin wrappers over proj_dp_set_line_language, proj_dp_set_item_language, proj_dp_verify_line and the
+ * Languages and verification (migration 20270120000400) and the creative sequence: thin wrappers over proj_dp_set_line_language, proj_dp_set_item_language, proj_dp_verify_line and the
  * EXISTING sequence, output-decision and task-status functions. The database decides who may do what, and refuses "not applicable" while work in that language exists.
  */
 type S = ProjectActionState & { notice?: string | null };
