@@ -148,6 +148,7 @@ describe("save, statuses and conflict resolution", () => {
     expect(cell(0, col("Qty")).textContent).toContain("6");
     expect(screen.getByTestId("sheet-problems").textContent).toMatch(/must be more than zero/);
     apply.mockResolvedValueOnce({ error: null, results: [{ id: `l:${ids.l1}|qty`, status: "saved", version: 3 }] });
+    await waitFor(() => expect((screen.getByTestId("sheet-save") as HTMLButtonElement).disabled).toBe(false));   // Save is disabled while the first call settles
     fireEvent.click(screen.getByTestId("sheet-save"));
     await waitFor(() => expect(cell(0, col("Qty")).getAttribute("data-status")).toBe("saved"));
   });
