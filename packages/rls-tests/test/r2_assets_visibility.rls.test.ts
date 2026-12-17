@@ -16,8 +16,8 @@ const E = { mgr: id(), emp: id(), peer: id(), leaver: id(), otherCo: id() };
 const AS = { laptop: id(), phone: id(), oldPhone: id(), leaverLaptop: id() };
 
 // What the current policies do when HR of company A assigns an ASSET OF COMPANY B to an employee of company A: asset_assignments_write tests only the employee's company.
-// Recorded as characterised behaviour (accepted); see the Round 2 notes. `fixed` is the 20270122000100 state, which did not add an asset-company check either.
-const CROSS_ASSET_EXPECTED = (_fixed: boolean) => ({ accepted: true, stored: 1 });
+// BEFORE (schema without 20270122000100) the cross-company assignment is accepted; AFTER the full schema (20270122000300 adds the same-company guard) it is refused and nothing is stored.
+const CROSS_ASSET_EXPECTED = (fixed: boolean) => (fixed ? { accepted: false, stored: 0 } : { accepted: true, stored: 1 });
 function suite(fixed: boolean) {
 describe(`Employee assets: visibility, history, return (${fixed ? "AFTER: 20270122000100 applied" : "BEFORE: schema without 20270122000100"})`, () => {
   const db = new RlsTestDatabase();

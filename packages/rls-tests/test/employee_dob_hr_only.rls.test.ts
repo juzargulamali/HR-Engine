@@ -35,7 +35,7 @@ const ACTORS: Actor[] = [
   { id: HR_A_SA, who: "hr_admin of the company scoped to country SA (the employee is AE)", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: false },
   { id: HR_A_AE, who: "hr_admin of the company scoped to country AE (the employee's own country: still not the company-wide test)", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: false },
   { id: HR_REVOKED, who: "an HR Admin whose grant was revoked", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: false },
-  { id: HR_INACTIVE, who: "an HR Admin on a deactivated account", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: false, readsRow: true },
+  { id: HR_INACTIVE, who: "an HR Admin on a deactivated account", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: false, readsRow: false },
   { id: MGR, who: "the line manager", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: true },
   { id: CEO, who: "the CEO", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: true },
   { id: CTO, who: "the CTO", target: E_TARGET, allowed: false, denial: "rows0", sessionActive: true, readsRow: true },

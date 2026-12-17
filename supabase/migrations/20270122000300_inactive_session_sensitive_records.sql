@@ -12,13 +12,16 @@ begin
   end if;
 end $$;
 
+-- NOTE: hr_queue_acknowledgements gets NO read policy here: the installed Phase 2 owner verifier (people_hr_phase2_20_verify_readonly.sql, row 6) requires that table to have exactly one policy.
+--       Its existing read policy already requires the reader to read the SOURCE record (contract, document, identity document...), which IS guarded here, so a deactivated session
+--       no longer reads acknowledgement rows either (indirectly); it can no longer WRITE them (section 2).
 -- 1. READS: ONE restrictive SELECT policy per table (AND-ed with the existing permissive ones). Covers direct reads, the leave_balances view (security_invoker, over leave_ledger)
 --    and the row visibility needed by UPDATE/DELETE. SECURITY DEFINER functions are covered by section 2 for writes (reads through them are listed in the report).
 do $$
 declare t text;
 begin
   foreach t in array array['employees','employment_contracts','employee_documents','identity_documents','leave_requests','leave_ledger','comp_day_ledger',
-                           'hr_queue_acknowledgements','employee_loans','employee_insurance_policies','reimbursement_claims','reimbursement_claim_lines'] loop
+                           'employee_loans','employee_insurance_policies','reimbursement_claims','reimbursement_claim_lines'] loop
     execute format('drop policy if exists inactive_session_read on public.%I', t);
     execute format('create policy inactive_session_read on public.%I as restrictive for select using (public.pay_session_active())', t);
   end loop;

@@ -84,9 +84,9 @@ describe("Deactivation makes people inactive for routing and role checks (A12)",
     });
 
     it("a signed-in person cannot flip their own is_active (the flag now gates access)", async () => {
-      await expect(commit(U.emp, `update profiles set is_active = false where id = '${U.emp}'`)).rejects.toThrow(/is_active|System Administrator|self-updated/i);
+      await expect(commit(U.emp, `update profiles set is_active = false where id = '${U.emp}'`)).rejects.toThrow(/is_active|System Administrator|self-updated|not active/i);
       await deactivate(U.sys1, U.emp);
-      await expect(commit(U.emp, `update profiles set is_active = true where id = '${U.emp}'`)).rejects.toThrow(/is_active|System Administrator|self-updated/i);
+      await expect(commit(U.emp, `update profiles set is_active = true where id = '${U.emp}'`)).rejects.toThrow(/is_active|System Administrator|self-updated|not active/i);
       expect((await isActive(U.emp)).is_active).toBe(false);
       await reactivate(U.sys1, U.emp);
       // what a person may still change about themselves

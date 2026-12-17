@@ -246,13 +246,17 @@ describe(`deactivated sessions, sensitive tables (${after ? "AFTER: proposal app
     const claimId = (await admin(`select id from reimbursement_claims where employee_id = '${e}'`))[0]!.id;
     await fx(`insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${claimId}', 1, current_date, 'travel', 10)`);
     const tables: [string, string][] = [["employees", `id = '${e}'`], ["employment_contracts", `employee_id = '${e}'`], ["employee_documents", `employee_id = '${e}'`], ["identity_documents", `employee_id = '${e}'`],
-      ["leave_requests", `employee_id = '${e}'`], ["leave_ledger", `employee_id = '${e}'`], ["leave_balances", `employee_id = '${e}'`], ["hr_queue_acknowledgements", `employee_id = '${e}'`],
+      ["leave_requests", `employee_id = '${e}'`], ["leave_ledger", `employee_id = '${e}'`], ["leave_balances", `employee_id = '${e}'`],
       ["employee_loans", `employee_id = '${e}'`], ["employee_insurance_policies", `employee_id = '${e}'`], ["reimbursement_claims", `employee_id = '${e}'`], ["reimbursement_claim_lines", `claim_id = '${claimId}'`]];
     for (const [t, w] of tables) {
       expect(await count(U.hrA, t, w), `active HR reads ${t}`).toBeGreaterThanOrEqual(1);
       expect(await count(U.hrD, t, w), `deactivated HR reads ${t}`).toBe(after ? 0 : await count(U.hrA, t, w));
       expect(await count(U.hrB, t, w), `company B HR reads ${t}`).toBe(0);
     }
+    // hr_queue_acknowledgements keeps its ONE policy (the installed Phase 2 verifier requires it). Its read policy needs the reader to read the SOURCE record (here the contract),
+    // which is guarded above, so a deactivated HR no longer reads acknowledgement rows either (indirectly).
+    expect(await count(U.hrA, "hr_queue_acknowledgements", `employee_id = '${e}'`)).toBeGreaterThanOrEqual(1);
+    expect(await count(U.hrD, "hr_queue_acknowledgements", `employee_id = '${e}'`), "deactivated HR reads acknowledgements").toBe(after ? 0 : await count(U.hrA, "hr_queue_acknowledgements", `employee_id = '${e}'`));
     for (const t of ["reimbursement_claims", "reimbursement_claim_lines"]) {
       const w = t === "reimbursement_claims" ? `employee_id = '${e}'` : `claim_id = '${claimId}'`;
       expect(await count(U.finA, t, w), `active Finance reads ${t}`).toBeGreaterThanOrEqual(1);

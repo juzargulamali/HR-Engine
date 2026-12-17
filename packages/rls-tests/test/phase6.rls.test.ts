@@ -1085,7 +1085,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       const draftId = randomUUID();
       await db.seed(`
         insert into ai_drafts (id, entity_type, proposed_action, proposed_payload, created_by_agent)
-        values ('${draftId}', 'leave_ledger', 'adjust_balance', '{}'::jsonb, 'balance-discrepancy-detector');
+        values ('${draftId}', 'leave_ledger', 'adjust_balance', '{"employee_id":"${EMPLOYEE_REPORT}"}'::jsonb, 'balance-discrepancy-detector');
       `);
 
       await db.asUser(USER_HR, async (query) => {

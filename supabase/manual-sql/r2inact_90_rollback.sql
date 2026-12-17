@@ -8,7 +8,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['employees','employment_contracts','employee_documents','identity_documents','leave_requests','leave_ledger','comp_day_ledger',
-                           'hr_queue_acknowledgements','employee_loans','employee_insurance_policies','reimbursement_claims','reimbursement_claim_lines','user_roles'] loop
+                           'employee_loans','employee_insurance_policies','reimbursement_claims','reimbursement_claim_lines','user_roles'] loop
     execute format('drop policy if exists inactive_session_read on public.%I', t);
   end loop;
   foreach t in array array['user_roles','companies','hr_queue_acknowledgements','employees','employment_contracts','employee_documents','identity_documents',

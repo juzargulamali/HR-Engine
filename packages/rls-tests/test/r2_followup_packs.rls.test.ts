@@ -96,7 +96,7 @@ describe("People follow-up migrations: owner packs on populated fictional data",
   it("recovery by re-applying restores every check row and the guards; data still identical", async () => {
     for (const s of SETS) await db.applyMigration(s.mig);
     for (const s of SETS) expect(checks(await verify(s.n)).every((r) => r.result === "OK")).toBe(true);
-    expect(await state()).toEqual({ ai_policies: 4, read_policies: 13, triggers: 16 });
+    expect(await state()).toEqual({ ai_policies: 4, read_policies: 12, triggers: 16 });
     expect(await finger()).toEqual(base);
   });
 });
