@@ -3,8 +3,8 @@
 -- EXACT STATE AFTER THIS FILE = the state before the migration: no restrictive policies on payroll_export_runs / payroll_export_lines (their existing permissive policies
 -- are untouched and were never rewritten); no active-session triggers on payroll, claims, claim lines or approvals; the four asset policies exactly as in
 -- 20260928000000; no asset_assignments_one_open index; the four guard functions dropped (nothing references them once the triggers are gone).
--- NOT TOUCHED: pay_session_active() and the #124 compensation protections (they belong to row 56, rolled back by stab_comp_90_rollback.sql, which must be run AFTER this file
--- if both are wanted). No payroll, claim, approval or asset row is changed. One transaction, safe to run twice.
+-- NOT TOUCHED: pay_session_active() and the #124 compensation protections (they belong to row 56 / #124; stab_comp_90_rollback.sql is a separate historical reversal and is NOT part of the Round 2 sequence).
+-- No payroll, claim, approval or asset row is changed. One transaction, safe to run twice.
 begin;
 drop trigger if exists payroll_runs_active_session on public.payroll_export_runs;
 drop trigger if exists payroll_lines_active_session on public.payroll_export_lines;

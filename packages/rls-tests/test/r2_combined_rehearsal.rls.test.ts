@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Combined Round 2 rehearsal: the six migrations 20270122000100..600 and their owner packs (r2ses, r2hr, r2inact, r2sent, r2hold, r2surv), run the way the owner would.
+// Combined Round 2 rehearsal: the seven migrations 20270122000100..700 and their owner packs (r2ses, r2hr, r2inact, r2sent, r2hold, r2surv, r2appr), run the way the owner would.
 // Fictional data only, throwaway databases only. 'check' rows must be 'OK'; 'information' rows are counts and are never treated as pass/fail.
 const SETS = [
   { n: "r2ses", mig: "20270122000100_money_and_assets_active_session.sql" },
@@ -13,9 +13,10 @@ const SETS = [
   { n: "r2sent", mig: "20270122000400_payroll_sent_requires_approved.sql" },
   { n: "r2hold", mig: "20270122000500_payroll_encashment_hold.sql" },
   { n: "r2surv", mig: "20270122000600_surviving_session_active_checks.sql" },
+  { n: "r2appr", mig: "20270122000700_deactivated_approver_reads.sql" },
 ];
-const ROLLBACK_ORDER = ["r2surv", "r2hold", "r2sent", "r2inact", "r2hr", "r2ses"];
-const WRONG_ORDER = ["r2ses", "r2hr", "r2inact", "r2sent", "r2hold", "r2surv"];
+const ROLLBACK_ORDER = ["r2appr", "r2surv", "r2hold", "r2sent", "r2inact", "r2hr", "r2ses"];
+const WRONG_ORDER = ["r2ses", "r2hr", "r2inact", "r2sent", "r2hold", "r2surv", "r2appr"];
 const MANUAL = path.resolve(__dirname, "../../../supabase/manual-sql");
 const pack = (f: string) => readFileSync(path.join(MANUAL, f), "utf8");
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -30,7 +31,7 @@ const TABLES = ["employees", "compensation_details", "payroll_export_runs", "pay
 const checks = (rows: Row[]) => rows.filter((r) => r.kind === "check");
 const failing = (rows: Row[]) => checks(rows).filter((r) => r.result !== "OK").map((r) => r.row_no);
 
-describe("Round 2 combined rehearsal (six migrations, owner packs, populated fictional data)", () => {
+describe("Round 2 combined rehearsal (seven migrations, owner packs, populated fictional data)", () => {
   const clean = new RlsTestDatabase();
   const db = new RlsTestDatabase();
   const qOn = (d: RlsTestDatabase) => async (sql: string) => (await d.seed(sql)).rows as Row[];
@@ -96,7 +97,7 @@ describe("Round 2 combined rehearsal (six migrations, owner packs, populated fic
     }
   }, 120_000);
 
-  it("(2a) populated, before upgrade: seed is in place, all six preflights run, check rows OK, not yet installed", async () => {
+  it("(2a) populated, before upgrade: seed is in place, all seven preflights run, check rows OK, not yet installed", async () => {
     expect(base.employees_n).toBe(3);
     expect(base.payroll_export_runs_n).toBe(3);
     expect(base.profiles_n).toBeGreaterThanOrEqual(4);
@@ -113,7 +114,7 @@ describe("Round 2 combined rehearsal (six migrations, owner packs, populated fic
     expect(JSON.stringify(hold)).not.toMatch(/Fictional|example\.invalid|RH-1/);
   });
 
-  it("(2b) apply the six migrations in order: preflights still OK, every verify check OK, nothing rewritten", async () => {
+  it("(2b) apply the seven migrations in order: preflights still OK, every verify check OK, nothing rewritten", async () => {
     for (const s of SETS) await db.applyMigration(s.mig);
     expect(await finger()).toEqual(base);
     installedState = await toolState();
@@ -124,7 +125,7 @@ describe("Round 2 combined rehearsal (six migrations, owner packs, populated fic
     expect(await allFailing()).toEqual({});
   }, 120_000);
 
-  it("(3) re-apply all six: same state and fingerprints, verifies OK", async () => {
+  it("(3) re-apply all seven: same state and fingerprints, verifies OK", async () => {
     for (const s of SETS) await db.applyMigration(s.mig);
     expect(await toolState()).toEqual(installedState);
     expect(await finger()).toEqual(base);
@@ -142,6 +143,14 @@ describe("Round 2 combined rehearsal (six migrations, owner packs, populated fic
     console.log(JSON.stringify({ step: "verify-after-rollback-errors", errored }));
     expect(await finger()).toEqual(base);
     expect((await toolState()).pay_session_active).toBe(1);
+    // #124 (row 56) stays installed after the whole Round 2 rollback: its compensation protections and the helper are untouched, and the Round 2 inbox restriction is gone.
+    const keep = await q(`select (select count(*)::int from pg_policies where schemaname='public' and tablename='compensation_details' and qual like '%pay_session_active%') comp_policies,
+      (select count(*)::int from pg_trigger where not tgisinternal and tgname like 'compensation%active%') comp_triggers,
+      (select count(*)::int from pg_policies where policyname='inactive_session_approver_read') appr_policies,
+      (select pg_get_functiondef('public.recovery_decider_inbox(uuid[])'::regprocedure) like '%pay_session_active%') inbox_guard`);
+    console.log(JSON.stringify({ step: "124-intact-after-rollback", ...keep[0] }));
+    expect(keep[0]!.comp_policies).toBeGreaterThan(0); expect(keep[0]!.comp_triggers).toBeGreaterThan(0);
+    expect(keep[0]!.appr_policies).toBe(0); expect(keep[0]!.inbox_guard).toBe(false);
     const grants = await q(`select count(*)::int n from information_schema.column_privileges where table_schema='public' and table_name='employees' and grantee='authenticated' and privilege_type='SELECT'`);
     const all = await q(`select count(*)::int n from information_schema.columns where table_schema='public' and table_name='employees'`);
     console.log(JSON.stringify({ step: "stageC", employeeSelectCols: grants[0]!.n, employeeCols: all[0]!.n }));
@@ -156,7 +165,7 @@ describe("Round 2 combined rehearsal (six migrations, owner packs, populated fic
     expect(errored).toEqual({});
   });
 
-  it("(5) recovery: re-apply all six in order: checks OK, fingerprints identical, state equals the installed state", async () => {
+  it("(5) recovery: re-apply all seven in order: checks OK, fingerprints identical, state equals the installed state", async () => {
     for (const s of SETS) await db.applyMigration(s.mig);
     expect(await finger()).toEqual(base);
     expect(await toolState()).toEqual(installedState);

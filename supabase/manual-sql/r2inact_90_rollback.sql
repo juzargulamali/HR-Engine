@@ -1,7 +1,7 @@
 -- EMERGENCY REVERSAL of 20270122000300_inactive_session_sensitive_records. Re-opens reads and writes of employees, contracts, documents, identity documents, leave,
 -- loans, insurance, claims, role grants, companies, HR queue acknowledgements and account-status changes to DEACTIVATED sessions with a surviving token, and removes the
 -- asset same-company guard. Exact state afterwards = before the migration. No row is changed. Default recovery is to re-apply the migration.
--- Run BEFORE stab_comp_90_rollback.sql if both are wanted (that file drops pay_session_active(), which these policies use; Postgres refuses the drop while they exist).
+-- pay_session_active() stays installed: stab_comp_90_rollback.sql (the separate #124 reversal) is NOT part of the Round 2 sequence and must not be run to undo Round 2.
 -- Never run hosted by Claude. One transaction, safe to run twice.
 begin;
 do $$
