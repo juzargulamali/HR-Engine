@@ -7,13 +7,13 @@
 | Requirement | Existing record that covers it (path) | What was missing, and where it is now stored |
 |---|---|---|
 | Activation, requirement, version, release | `proj_dp_items`, `proj_dp_lines` (`version`), `proj_dp_save_item/line`, `proj_dp_release`; `20261231000100`, `20270104000100` | nothing |
-| Accepted handover technologies | `proj_project_details.technologies`; `proj_dp_items.source_key` (`tech:<name>`); `proj_dp_seed_scope` | several technologies under ONE activation, confirmed once: `proj_dp_scope_links` + `proj_dp_confirm_scope_links` |
+| Accepted handover technologies | `proj_project_details.technologies`; `proj_dp_items.source_key` (`tech:<name>`); `proj_dp_seed_scope` | several technologies under ONE activation, confirmed once: `proj_trk_scope_links` + `proj_dp_confirm_scope_links` |
 | Quick add, Excel, whole-batch refusal | `proj_dp_add_lines` (same name = same line), `proj_dp_apply_import` (expected plan `rev`), `lib/projects/delivery-plan/excel/*` | nothing in the database |
 | Moodboard to device test | `proj_dp_add_sequence` (a chain of lines, one task each), `proj_set_task_output`, `proj_submit_task_output`, `proj_decide_task_output`, `proj_deliverables_register` (`20270106000100`) | nothing: **English and Arabic are separate requirements, each with its own task, output versions and decisions**, so reopening one cannot touch the other |
-| Which language a requirement is; an unused language | nothing | `proj_dp_line_ext.language`; `proj_dp_item_langs` (explicit not applicable) |
-| "Verified" apart from "approved" | task status, version status | `proj_dp_line_ext.verified_*` via `proj_dp_verify_line` |
-| Client / agency / internal input | nothing | `proj_dp_inputs`, `proj_dp_input_events` |
-| Files, private upload | `proj_files`, `proj_create_upload_intent`, `proj_register_uploaded_file`, `proj_file_usable`, `lib/actions/projectsFiles.ts` | several authorised links from one stored file: `proj_dp_file_links` (ids only, never a URL) |
+| Which language a requirement is; an unused language | nothing | `proj_trk_line_ext.language`; `proj_trk_item_langs` (explicit not applicable) |
+| "Verified" apart from "approved" | task status, version status | `proj_trk_line_ext.verified_*` via `proj_dp_verify_line` |
+| Client / agency / internal input | nothing | `proj_trk_inputs`, `proj_trk_input_events` |
+| Files, private upload | `proj_files`, `proj_create_upload_intent`, `proj_register_uploaded_file`, `proj_file_usable`, `lib/actions/projectsFiles.ts` | several authorised links from one stored file: `proj_trk_file_links` (ids only, never a URL) |
 
 Everything new is read through ONE function, `proj_dp_os_extras(project)` (`lib/projects/delivery-plan/os-data.ts`, types and rules in `os.ts`). The plan function is unchanged.
 

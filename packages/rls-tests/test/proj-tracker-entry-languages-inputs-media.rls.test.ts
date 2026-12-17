@@ -73,7 +73,7 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       const again = await group(U.pm, P, g);
       expect(again).toMatchObject({ linked: 0, existing: 2, created_items: 0 });
       expect(await count(`select 1 from proj_dp_items where project_id = '${P}' and title = 'Screen 1'`)).toBe(1);
-      expect(await count(`select 1 from proj_dp_scope_links where project_id = '${P}'`)).toBe(2);
+      expect(await count(`select 1 from proj_trk_scope_links where project_id = '${P}'`)).toBe(2);
       await expect(group(U.pm, P, [{ title: "A", technologies: ["Kiosk"] }, { title: "B", technologies: ["kiosk"] }])).rejects.toThrow(/more than one group/);
       const e = await extras(U.pm, P);
       expect(e.scope.map((s: Row) => [s.name, s.state])).toEqual([["LED wall", "confirmed"], ["Media player", "confirmed"], ["Kiosk", "unmatched"], ["Speaker", "unmatched"]]);
@@ -160,7 +160,7 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(a).toMatchObject({ created: true });
       expect(await call(U.pm, `proj_dp_save_input('${P}', null, ${j({ ...fields, item_id: SCREEN })}, null, 'client-key-0001')`)).toMatchObject({ existing: true });
       expect(await call(U.pm, `proj_dp_save_input('${P}', null, ${j({ ...fields, item_id: SCREEN })}, null, 'client-key-0002')`)).toMatchObject({ existing: true, id: N });
-      expect(await count(`select 1 from proj_dp_inputs where project_id = '${P}'`)).toBe(1);
+      expect(await count(`select 1 from proj_trk_inputs where project_id = '${P}'`)).toBe(1);
       const e = await extras(U.member, P);
       expect(e.inputs[0]).toMatchObject({ title: "Agency logo pack", status: "requested", responsible_kind: "agency", follow_up_owner_name: expect.any(String), received_version: 0 });
     });
@@ -199,7 +199,7 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect((await extras(U.member, P)).inputs).toHaveLength(1);
       await expect(extras(U.summary, P)).rejects.toThrow(/Project not found/);
       await expect(extras(U.outsider, P)).rejects.toThrow(/Project not found/);
-      const rows = async (u: string) => await db.asUserCommit(u, async (q) => (await q(`select count(*)::int n from proj_dp_inputs`)).rows[0] as { n: number });
+      const rows = async (u: string) => await db.asUserCommit(u, async (q) => (await q(`select count(*)::int n from proj_trk_inputs`)).rows[0] as { n: number });
       expect((await rows(U.member)).n).toBe(1);
       expect((await rows(U.summary)).n).toBe(0);
       expect((await rows(U.outsider)).n).toBe(0);
@@ -215,7 +215,7 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(await call(U.pm, `proj_dp_link_file('${P}', 'item', '${SCREEN}', '${F_OPEN}', 'reference')`)).toMatchObject({ existing: true, id: a.id });
       await call(U.design, `proj_dp_link_file('${P}', 'line', '${LINE}', '${F_OPEN}', 'install_evidence')`).catch(() => null);   // design holds Content, not Site work
       await call(U.pm, `proj_dp_link_file('${P}', 'line', '${LINE}', '${F_OPEN}', 'install_evidence')`);
-      expect(await count(`select 1 from proj_dp_file_links where file_id = '${F_OPEN}'`)).toBe(2);
+      expect(await count(`select 1 from proj_trk_file_links where file_id = '${F_OPEN}'`)).toBe(2);
       expect(await count(`select 1 from proj_files where project_id = '${P}' and label = 'Moodboard'`)).toBe(1);
       const e = await extras(U.member, P);
       expect(e.file_links.map((x: Row) => [x.target_type, x.role]).sort()).toEqual([["item", "reference"], ["line", "install_evidence"]]);
@@ -243,13 +243,13 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
     });
     it("has no direct table access to the links, and unlinking removes only the link", async () => {
       // Row security with no policy: the table reads as empty to every signed-in user, the manager included.
-      expect(await db.asUserCommit(U.pm, async (q) => (await q(`select * from proj_dp_file_links`)).rows)).toEqual([]);
-      expect(await count(`select 1 from proj_dp_file_links`)).toBeGreaterThan(0);
-      const link = (await admin<{ id: string }>(`select id from proj_dp_file_links where target_type = 'line' limit 1`))[0]!.id;
+      expect(await db.asUserCommit(U.pm, async (q) => (await q(`select * from proj_trk_file_links`)).rows)).toEqual([]);
+      expect(await count(`select 1 from proj_trk_file_links`)).toBeGreaterThan(0);
+      const link = (await admin<{ id: string }>(`select id from proj_trk_file_links where target_type = 'line' limit 1`))[0]!.id;
       await expect(call(U.member, `proj_dp_unlink_file('${link}')`)).rejects.toThrow(/cannot change/);
       await call(U.pm, `proj_dp_unlink_file('${link}')`);
       expect(await count(`select 1 from proj_files where id = '${F_OPEN}' and deleted_at is null`)).toBe(1);
-      expect(await count(`select 1 from proj_dp_file_links where file_id = '${F_OPEN}'`)).toBe(1);
+      expect(await count(`select 1 from proj_trk_file_links where file_id = '${F_OPEN}'`)).toBe(1);
     });
   });
 

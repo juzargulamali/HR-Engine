@@ -9,7 +9,7 @@
 --   Output, review, sequence        proj_set_task_output, proj_submit_task_output, proj_decide_task_output, proj_dp_add_sequence (one task per line)
 --                                   -> English and Arabic stay independent by being SEPARATE LINES, each with its own task, output versions and decisions. MISSING: which language a
 --                                      line is, an explicit "not applicable" for an unused language, and "verified" (device test) as a fact apart from "approved".
---   Client / agency / internal input  nothing (comments only)                                                                                -> MISSING: proj_dp_inputs and proj_dp_input_events
+--   Client / agency / internal input  nothing (comments only)                                                                                -> MISSING: proj_trk_inputs and proj_trk_input_events
 --   Files, signed upload            proj_files, proj_create_upload_intent, proj_register_uploaded_file, proj_file_usable, proj_dp_items.image_file_id (one image per activation)
 --                                   -> MISSING: several authorised links from one stored file to an activation, a requirement or an input, with a role (reference, workshop photo,
 --                                      installation evidence). A link stores ONLY ids. No signed URL is ever stored.
@@ -23,7 +23,7 @@
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 1. Handover grouping: several accepted technologies under ONE activation, confirmed once
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-create table if not exists proj_dp_scope_links (
+create table if not exists proj_trk_scope_links (
   project_id   uuid not null references proj_projects(id) on delete cascade,
   source_key   text not null check (source_key like 'tech:%' and length(source_key) between 6 and 210),
   tech_name    text not null check (length(btrim(tech_name)) between 1 and 200),
@@ -32,12 +32,12 @@ create table if not exists proj_dp_scope_links (
   confirmed_at timestamptz not null default now(),
   primary key (project_id, source_key)
 );
-create index if not exists idx_proj_dp_scope_links_item on proj_dp_scope_links(item_id);
+create index if not exists idx_proj_trk_scope_links_item on proj_trk_scope_links(item_id);
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 2. Language and verification of a requirement; an explicit "not applicable" language of an activation
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-create table if not exists proj_dp_line_ext (
+create table if not exists proj_trk_line_ext (
   line_id        uuid primary key,
   project_id     uuid not null references proj_projects(id) on delete cascade,
   language       text check (language is null or language in ('en', 'ar')),
@@ -45,11 +45,11 @@ create table if not exists proj_dp_line_ext (
   verified_by    uuid references auth.users(id),
   verified_note  text check (verified_note is null or length(verified_note) <= 1000),
   updated_at     timestamptz not null default now(),
-  constraint proj_dp_line_ext_verified check ((verified_at is null) = (verified_by is null))
+  constraint proj_trk_line_ext_verified check ((verified_at is null) = (verified_by is null))
 );
-create index if not exists idx_proj_dp_line_ext_project on proj_dp_line_ext(project_id);
+create index if not exists idx_proj_trk_line_ext_project on proj_trk_line_ext(project_id);
 
-create table if not exists proj_dp_item_langs (
+create table if not exists proj_trk_item_langs (
   item_id     uuid not null,
   project_id  uuid not null references proj_projects(id) on delete cascade,
   language    text not null check (language in ('en', 'ar')),
@@ -58,12 +58,12 @@ create table if not exists proj_dp_item_langs (
   set_at      timestamptz not null default now(),
   primary key (item_id, language)
 );
-create index if not exists idx_proj_dp_item_langs_project on proj_dp_item_langs(project_id);
+create index if not exists idx_proj_trk_item_langs_project on proj_trk_item_langs(project_id);
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 3. Client / agency / internal inputs: one record from request to decision
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-create table if not exists proj_dp_inputs (
+create table if not exists proj_trk_inputs (
   id                   uuid primary key default gen_random_uuid(),
   project_id           uuid not null references proj_projects(id) on delete cascade,
   item_id              uuid,
@@ -91,15 +91,15 @@ create table if not exists proj_dp_inputs (
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now(),
   removed_at           timestamptz,
-  constraint proj_dp_inputs_received check ((received_version = 0) = (received_at is null))
+  constraint proj_trk_inputs_received check ((received_version = 0) = (received_at is null))
 );
-create unique index if not exists uq_proj_dp_inputs_client_key on proj_dp_inputs(project_id, client_key) where client_key is not null;
-create unique index if not exists uq_proj_dp_inputs_name on proj_dp_inputs(project_id, coalesce(item_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(btrim(title)), lower(btrim(coalesce(destination, '')))) where removed_at is null;
-create index if not exists idx_proj_dp_inputs_project on proj_dp_inputs(project_id, status);
+create unique index if not exists uq_proj_trk_inputs_client_key on proj_trk_inputs(project_id, client_key) where client_key is not null;
+create unique index if not exists uq_proj_trk_inputs_name on proj_trk_inputs(project_id, coalesce(item_id, '00000000-0000-0000-0000-000000000000'::uuid), lower(btrim(title)), lower(btrim(coalesce(destination, '')))) where removed_at is null;
+create index if not exists idx_proj_trk_inputs_project on proj_trk_inputs(project_id, status);
 
-create table if not exists proj_dp_input_events (
+create table if not exists proj_trk_input_events (
   id          uuid primary key default gen_random_uuid(),
-  input_id    uuid not null references proj_dp_inputs(id) on delete cascade,
+  input_id    uuid not null references proj_trk_inputs(id) on delete cascade,
   project_id  uuid not null references proj_projects(id) on delete cascade,
   kind        text not null check (kind in ('requested', 'received', 'question', 'feedback', 'decision', 'assignment')),
   body        text check (body is null or length(body) <= 2000),
@@ -110,13 +110,13 @@ create table if not exists proj_dp_input_events (
   created_by  uuid references auth.users(id),
   created_at  timestamptz not null default now()
 );
-create unique index if not exists uq_proj_dp_input_events_key on proj_dp_input_events(input_id, client_key) where client_key is not null;
-create index if not exists idx_proj_dp_input_events_input on proj_dp_input_events(input_id, created_at);
+create unique index if not exists uq_proj_trk_input_events_key on proj_trk_input_events(input_id, client_key) where client_key is not null;
+create index if not exists idx_proj_trk_input_events_input on proj_trk_input_events(input_id, created_at);
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 4. One stored file, several authorised links. Ids only.
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-create table if not exists proj_dp_file_links (
+create table if not exists proj_trk_file_links (
   id          uuid primary key default gen_random_uuid(),
   project_id  uuid not null references proj_projects(id) on delete cascade,
   file_id     uuid not null references proj_files(id),
@@ -125,27 +125,27 @@ create table if not exists proj_dp_file_links (
   role        text not null check (role in ('reference', 'workshop_photo', 'install_evidence')),
   linked_by   uuid references auth.users(id),
   linked_at   timestamptz not null default now(),
-  constraint uq_proj_dp_file_link unique (target_type, target_id, file_id, role)
+  constraint uq_proj_trk_file_link unique (target_type, target_id, file_id, role)
 );
-create index if not exists idx_proj_dp_file_links_project on proj_dp_file_links(project_id, target_type, target_id);
+create index if not exists idx_proj_trk_file_links_project on proj_trk_file_links(project_id, target_type, target_id);
 
 -- Read-only to the API: every write goes through the functions below, which decide.
 do $$
 declare t text;
 begin
-  foreach t in array array['proj_dp_scope_links', 'proj_dp_line_ext', 'proj_dp_item_langs', 'proj_dp_inputs', 'proj_dp_input_events', 'proj_dp_file_links'] loop
+  foreach t in array array['proj_trk_scope_links', 'proj_trk_line_ext', 'proj_trk_item_langs', 'proj_trk_inputs', 'proj_trk_input_events', 'proj_trk_file_links'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists %I on %I', t || '_select', t);
     execute format('revoke all on table %I from anon, authenticated, public', t);
   end loop;
 end $$;
 -- Files are listed only by the function that hides what the reader may not open, so the links table has no direct select policy at all.
-create policy proj_dp_scope_links_select on proj_dp_scope_links for select using (proj_can_view_details(project_id));
-create policy proj_dp_line_ext_select on proj_dp_line_ext for select using (proj_can_view_details(project_id));
-create policy proj_dp_item_langs_select on proj_dp_item_langs for select using (proj_can_view_details(project_id));
-create policy proj_dp_inputs_select on proj_dp_inputs for select using (proj_can_view_details(project_id));
-create policy proj_dp_input_events_select on proj_dp_input_events for select using (proj_can_view_details(project_id));
-grant select on table proj_dp_scope_links, proj_dp_line_ext, proj_dp_item_langs, proj_dp_inputs, proj_dp_input_events to authenticated;
+create policy proj_trk_scope_links_select on proj_trk_scope_links for select using (proj_can_view_details(project_id));
+create policy proj_trk_line_ext_select on proj_trk_line_ext for select using (proj_can_view_details(project_id));
+create policy proj_trk_item_langs_select on proj_trk_item_langs for select using (proj_can_view_details(project_id));
+create policy proj_trk_inputs_select on proj_trk_inputs for select using (proj_can_view_details(project_id));
+create policy proj_trk_input_events_select on proj_trk_input_events for select using (proj_can_view_details(project_id));
+grant select on table proj_trk_scope_links, proj_trk_line_ext, proj_trk_item_langs, proj_trk_inputs, proj_trk_input_events to authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Helpers
@@ -201,7 +201,7 @@ begin
       if not exists (select 1 from jsonb_array_elements(v_techs) x where jsonb_typeof(x) = 'object' and lower(left(btrim(coalesce(x->>'name', '')), 200)) = lower(left(btrim(n), 200))) then
         raise exception '"%" is not in the accepted handover', left(n, 80) using errcode = '22023';
       end if;
-      select sl.item_id into v_have from proj_dp_scope_links sl where sl.project_id = v.id and sl.source_key = v_key;
+      select sl.item_id into v_have from proj_trk_scope_links sl where sl.project_id = v.id and sl.source_key = v_key;
       if v_have is not null and nullif(g->>'item_id', '') is not null and v_have <> (g->>'item_id')::uuid then
         raise exception '"%" is already grouped under another activation', left(n, 80) using errcode = '23514';
       end if;
@@ -233,7 +233,7 @@ begin
     for n in select jsonb_array_elements_text(g->'technologies') loop
       v_key := 'tech:' || lower(left(btrim(n), 200));
       select x into v_match from jsonb_array_elements(v_techs) x where jsonb_typeof(x) = 'object' and lower(left(btrim(coalesce(x->>'name', '')), 200)) = lower(left(btrim(n), 200)) limit 1;
-      insert into proj_dp_scope_links (project_id, source_key, tech_name, item_id, confirmed_by) values (v.id, v_key, left(btrim(coalesce(v_match->>'name', n)), 200), v_item.id, auth.uid())
+      insert into proj_trk_scope_links (project_id, source_key, tech_name, item_id, confirmed_by) values (v.id, v_key, left(btrim(coalesce(v_match->>'name', n)), 200), v_item.id, auth.uid())
         on conflict (project_id, source_key) do nothing;
       if found then v_linked := v_linked + 1; else v_existing := v_existing + 1; end if;
     end loop;
@@ -266,7 +266,7 @@ begin
     v_key := 'tech:' || lower(v_name);
     v_qty := case when (t->>'qty') ~ '^[0-9]{1,9}(\.[0-9]{1,3})?$' and (t->>'qty')::numeric > 0 then (t->>'qty')::numeric end;
     if exists (select 1 from proj_dp_items i where i.project_id = v.id and (i.source_key = v_key or (i.removed_at is null and lower(btrim(i.zone)) = '' and lower(btrim(i.title)) = lower(v_name))))
-       or exists (select 1 from proj_dp_scope_links sl where sl.project_id = v.id and sl.source_key = v_key) then
+       or exists (select 1 from proj_trk_scope_links sl where sl.project_id = v.id and sl.source_key = v_key) then
       v_existing := v_existing + 1; continue;
     end if;
     insert into proj_dp_items (project_id, item_key, zone, title, qty, sort_order, source_key, created_by)
@@ -294,13 +294,13 @@ begin
   perform proj_require_open_project(v);
   if not e.o_ok then raise exception 'Only the Project Manager or the person this section was given to can change a requirement' using errcode = '42501'; end if;
   if v_lang is not null and v_lang not in ('en', 'ar') then raise exception 'Choose English or Arabic' using errcode = '22023'; end if;
-  select language into cur from proj_dp_line_ext where line_id = p_line_id;
+  select language into cur from proj_trk_line_ext where line_id = p_line_id;
   if cur is not distinct from v_lang then return jsonb_build_object('id', p_line_id, 'unchanged', true); end if;
   if e.o_released and cur is not null and not proj_can_manage(v.id) then raise exception 'This requirement is released. Ask the Project Manager to change its language' using errcode = '42501'; end if;
-  if v_lang is not null and exists (select 1 from proj_dp_item_langs il where il.item_id = e.o_item and il.language = v_lang and not il.applicable) then
+  if v_lang is not null and exists (select 1 from proj_trk_item_langs il where il.item_id = e.o_item and il.language = v_lang and not il.applicable) then
     raise exception 'That language is marked not applicable for this activation. Mark it applicable first' using errcode = '23514';
   end if;
-  insert into proj_dp_line_ext (line_id, project_id, language) values (p_line_id, v.id, v_lang)
+  insert into proj_trk_line_ext (line_id, project_id, language) values (p_line_id, v.id, v_lang)
     on conflict (line_id) do update set language = excluded.language, updated_at = now();
   perform proj_dp_touch(v.id);
   return jsonb_build_object('id', p_line_id, 'language', v_lang);
@@ -321,12 +321,12 @@ begin
   perform proj_require_open_project(v);
   if not proj_dp_can_edit_section(v.id, 'content') then raise exception 'Only the Project Manager or the person Content was given to can say a language does not apply' using errcode = '42501'; end if;
   if p_language not in ('en', 'ar') or p_applicable is null then raise exception 'Choose English or Arabic, and whether it applies' using errcode = '22023'; end if;
-  select applicable into cur from proj_dp_item_langs where item_id = it.id and language = p_language;
+  select applicable into cur from proj_trk_item_langs where item_id = it.id and language = p_language;
   if cur is not distinct from p_applicable then return jsonb_build_object('id', it.id, 'unchanged', true); end if;
-  if not p_applicable and exists (select 1 from proj_dp_lines l join proj_dp_line_ext x on x.line_id = l.id where l.item_id = it.id and l.removed_at is null and x.language = p_language) then
+  if not p_applicable and exists (select 1 from proj_dp_lines l join proj_trk_line_ext x on x.line_id = l.id where l.item_id = it.id and l.removed_at is null and x.language = p_language) then
     raise exception 'There is still % work on this activation. Remove it or change its language first', case p_language when 'ar' then 'Arabic' else 'English' end using errcode = '23514';
   end if;
-  insert into proj_dp_item_langs (item_id, project_id, language, applicable, set_by) values (it.id, v.id, p_language, p_applicable, auth.uid())
+  insert into proj_trk_item_langs (item_id, project_id, language, applicable, set_by) values (it.id, v.id, p_language, p_applicable, auth.uid())
     on conflict (item_id, language) do update set applicable = excluded.applicable, set_by = excluded.set_by, set_at = now();
   perform proj_dp_touch(v.id);
   perform proj_log_change(v.id, 'deliverable', it.id, case p_language when 'ar' then 'Arabic' else 'English' end, case when coalesce(cur, true) then 'applies' else 'not applicable' end, case when p_applicable then 'applies' else 'not applicable' end, null);
@@ -348,16 +348,16 @@ begin
   if not e.o_ok then raise exception 'Only the Project Manager or the person this section was given to can record a verification' using errcode = '42501'; end if;
   if p_verified is null then raise exception 'Say whether it is verified' using errcode = '22023'; end if;
   select * into l from proj_dp_lines where id = p_line_id;
-  select verified_at into cur from proj_dp_line_ext where line_id = p_line_id;
+  select verified_at into cur from proj_trk_line_ext where line_id = p_line_id;
   if (cur is not null) = p_verified then return jsonb_build_object('id', p_line_id, 'unchanged', true); end if;
   if p_verified then
     if l.released_at is null or l.task_id is null then raise exception 'Only released work with a task can be verified' using errcode = '23514'; end if;
     select * into t from proj_tasks where id = l.task_id;
     if not found or t.status <> 'done' then raise exception 'Finish and approve the work before verifying it' using errcode = '23514'; end if;
-    insert into proj_dp_line_ext (line_id, project_id, verified_at, verified_by, verified_note) values (p_line_id, v.id, now(), auth.uid(), v_note)
+    insert into proj_trk_line_ext (line_id, project_id, verified_at, verified_by, verified_note) values (p_line_id, v.id, now(), auth.uid(), v_note)
       on conflict (line_id) do update set verified_at = now(), verified_by = auth.uid(), verified_note = excluded.verified_note, updated_at = now();
   else
-    update proj_dp_line_ext set verified_at = null, verified_by = null, verified_note = v_note, updated_at = now() where line_id = p_line_id;
+    update proj_trk_line_ext set verified_at = null, verified_by = null, verified_note = v_note, updated_at = now() where line_id = p_line_id;
   end if;
   perform proj_dp_touch(v.id);
   perform proj_log_change(v.id, 'deliverable', e.o_item, 'verified: ' || l.line_key, case when cur is null then 'not verified' else 'verified' end, case when p_verified then 'verified' else 'not verified' end, v_note);
@@ -372,7 +372,7 @@ $$;
 create or replace function proj_dp_save_input(p_project_id uuid, p_input_id uuid, p_fields jsonb, p_expected_version integer default null, p_client_key text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
-  v proj_projects; x proj_dp_inputs; k text; f jsonb := coalesce(p_fields, '{}'::jsonb); v_title text; v_item uuid; v_line uuid; v_owner uuid; v_kind text; v_deadline date; v_id uuid;
+  v proj_projects; x proj_trk_inputs; k text; f jsonb := coalesce(p_fields, '{}'::jsonb); v_title text; v_item uuid; v_line uuid; v_owner uuid; v_kind text; v_deadline date; v_id uuid;
 begin
   perform proj_require_user();
   v := proj_lock_project(p_project_id);
@@ -384,7 +384,7 @@ begin
     if k not in ('title', 'destination', 'format', 'responsible_kind', 'responsible_org', 'follow_up_owner_id', 'deadline', 'item_id', 'line_id') then raise exception 'Unknown input field %', left(k, 40) using errcode = '22023'; end if;
   end loop;
   if p_input_id is null and p_client_key is not null then
-    select * into x from proj_dp_inputs where project_id = v.id and client_key = p_client_key;
+    select * into x from proj_trk_inputs where project_id = v.id and client_key = p_client_key;
     if found then return jsonb_build_object('id', x.id, 'existing', true); end if;
   end if;
   v_item := nullif(f->>'item_id', '')::uuid;  v_line := nullif(f->>'line_id', '')::uuid;
@@ -402,22 +402,22 @@ begin
   if p_input_id is null then
     v_title := left(btrim(coalesce(f->>'title', '')), 200);
     if length(v_title) = 0 then raise exception 'Say what is needed (for example "Arabic logo, vector")' using errcode = '22023'; end if;
-    select * into x from proj_dp_inputs i where i.project_id = v.id and i.removed_at is null and coalesce(i.item_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(v_item, '00000000-0000-0000-0000-000000000000'::uuid)
+    select * into x from proj_trk_inputs i where i.project_id = v.id and i.removed_at is null and coalesce(i.item_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce(v_item, '00000000-0000-0000-0000-000000000000'::uuid)
       and lower(btrim(i.title)) = lower(v_title) and lower(btrim(coalesce(i.destination, ''))) = lower(btrim(coalesce(f->>'destination', '')));
     if found then return jsonb_build_object('id', x.id, 'existing', true); end if;
-    insert into proj_dp_inputs (project_id, item_id, line_id, title, destination, format, responsible_kind, responsible_org, follow_up_owner_id, deadline, client_key, created_by)
+    insert into proj_trk_inputs (project_id, item_id, line_id, title, destination, format, responsible_kind, responsible_org, follow_up_owner_id, deadline, client_key, created_by)
     values (v.id, v_item, v_line, v_title, nullif(left(btrim(coalesce(f->>'destination', '')), 200), ''), nullif(left(btrim(coalesce(f->>'format', '')), 200), ''), v_kind,
             nullif(left(btrim(coalesce(f->>'responsible_org', '')), 200), ''), v_owner, v_deadline, p_client_key, auth.uid())
     returning id into v_id;
-    insert into proj_dp_input_events (input_id, project_id, kind, body, created_by) values (v_id, v.id, 'requested', v_title, auth.uid());
+    insert into proj_trk_input_events (input_id, project_id, kind, body, created_by) values (v_id, v.id, 'requested', v_title, auth.uid());
     perform proj_dp_touch(v.id);
     return jsonb_build_object('id', v_id, 'created', true);
   end if;
 
-  select * into x from proj_dp_inputs where id = p_input_id and project_id = v.id and removed_at is null for update;
+  select * into x from proj_trk_inputs where id = p_input_id and project_id = v.id and removed_at is null for update;
   if not found then raise exception 'Input not found' using errcode = 'P0002'; end if;
   perform proj_check_version(x.version, p_expected_version);
-  update proj_dp_inputs set
+  update proj_trk_inputs set
     title = case when f ? 'title' then coalesce(nullif(left(btrim(f->>'title'), 200), ''), title) else title end,
     destination = case when f ? 'destination' then nullif(left(btrim(coalesce(f->>'destination', '')), 200), '') else destination end,
     format = case when f ? 'format' then nullif(left(btrim(coalesce(f->>'format', '')), 200), '') else format end,
@@ -437,28 +437,28 @@ $$;
 -- Record what arrived. Each receipt is a new received version; a retry with the same client key adds none. Whoever may edit the plan, or the named follow-up owner, may do it.
 create or replace function proj_dp_receive_input(p_input_id uuid, p_file_id uuid default null, p_note text default null, p_expected_version integer default null, p_client_key text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare x proj_dp_inputs; v proj_projects; v_no integer; v_ex proj_dp_input_events; v_note text := nullif(btrim(coalesce(p_note, '')), '');
+declare x proj_trk_inputs; v proj_projects; v_no integer; v_ex proj_trk_input_events; v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   perform proj_require_user();
-  select * into x from proj_dp_inputs where id = p_input_id and removed_at is null for update;
+  select * into x from proj_trk_inputs where id = p_input_id and removed_at is null for update;
   if not found then raise exception 'Input not found' using errcode = 'P0002'; end if;
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
   if not (proj_dp_can_edit_any(v.id) or x.follow_up_owner_id = auth.uid()) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record what was received' using errcode = '42501'; end if;
   if p_client_key is not null then
-    select * into v_ex from proj_dp_input_events where input_id = x.id and client_key = p_client_key;
+    select * into v_ex from proj_trk_input_events where input_id = x.id and client_key = p_client_key;
     if found then return jsonb_build_object('id', x.id, 'version_no', v_ex.version_no, 'existing', true); end if;
   end if;
-  select * into x from proj_dp_inputs where id = p_input_id for update;
+  select * into x from proj_trk_inputs where id = p_input_id for update;
   perform proj_check_version(x.version, p_expected_version);
   if x.status in ('accepted', 'not_needed') then raise exception 'This input is already %. Reopen it before recording another version', replace(x.status, '_', ' ') using errcode = '23514'; end if;
   if p_file_id is null and v_note is null then raise exception 'Attach the file that arrived, or say what was received' using errcode = '22023'; end if;
   if p_file_id is not null and not proj_file_usable(p_file_id, v.id) then raise exception 'That file is not available to you in this project' using errcode = '42501'; end if;
   v_no := x.received_version + 1;
-  update proj_dp_inputs set status = 'received', received_version = v_no, received_file_id = coalesce(p_file_id, received_file_id), received_at = now(), received_by = auth.uid(),
+  update proj_trk_inputs set status = 'received', received_version = v_no, received_file_id = coalesce(p_file_id, received_file_id), received_at = now(), received_by = auth.uid(),
          outstanding_question = null, version = version + 1, updated_at = now() where id = x.id;
-  insert into proj_dp_input_events (input_id, project_id, kind, body, version_no, file_id, client_key, created_by) values (x.id, v.id, 'received', v_note, v_no, p_file_id, p_client_key, auth.uid());
+  insert into proj_trk_input_events (input_id, project_id, kind, body, version_no, file_id, client_key, created_by) values (x.id, v.id, 'received', v_note, v_no, p_file_id, p_client_key, auth.uid());
   perform proj_dp_touch(v.id);
   return jsonb_build_object('id', x.id, 'version_no', v_no, 'created', true);
 end;
@@ -468,11 +468,11 @@ $$;
 -- Also reopen (p_decision 'requested') an accepted or rejected input, and mark one not needed. Needs the Project Manager or a section lead; never the person who recorded the receipt.
 create or replace function proj_dp_decide_input(p_input_id uuid, p_decision text, p_note text default null, p_expected_version integer default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare x proj_dp_inputs; v proj_projects; v_note text := nullif(btrim(coalesce(p_note, '')), '');
+declare x proj_trk_inputs; v proj_projects; v_note text := nullif(btrim(coalesce(p_note, '')), '');
 begin
   perform proj_require_user();
   if p_decision not in ('accepted', 'rejected', 'clarification', 'requested', 'not_needed') then raise exception 'Choose accept, reject, ask a question, reopen or not needed' using errcode = '22023'; end if;
-  select * into x from proj_dp_inputs where id = p_input_id and removed_at is null for update;
+  select * into x from proj_trk_inputs where id = p_input_id and removed_at is null for update;
   if not found then raise exception 'Input not found' using errcode = 'P0002'; end if;
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
@@ -483,10 +483,10 @@ begin
   if p_decision in ('accepted', 'rejected', 'clarification') and x.status <> 'received' then raise exception 'There is nothing received to decide yet' using errcode = '23514'; end if;
   if p_decision in ('rejected', 'clarification') and v_note is null then raise exception 'Say what is wrong, or what question needs an answer' using errcode = '22023'; end if;
   if p_decision = 'accepted' and x.received_by = auth.uid() and not proj_can_manage(v.id) then raise exception 'Someone other than the person who recorded the receipt decides it' using errcode = '42501'; end if;
-  update proj_dp_inputs set status = p_decision, decided_by = case when p_decision in ('accepted', 'rejected', 'not_needed') then auth.uid() end, decided_at = case when p_decision in ('accepted', 'rejected', 'not_needed') then now() end,
+  update proj_trk_inputs set status = p_decision, decided_by = case when p_decision in ('accepted', 'rejected', 'not_needed') then auth.uid() end, decided_at = case when p_decision in ('accepted', 'rejected', 'not_needed') then now() end,
          decision_note = case when p_decision in ('accepted', 'rejected', 'not_needed') then v_note end, outstanding_question = case when p_decision = 'clarification' then v_note end,
          version = version + 1, updated_at = now() where id = x.id;
-  insert into proj_dp_input_events (input_id, project_id, kind, body, version_no, created_by) values (x.id, v.id, case when p_decision = 'clarification' then 'question' else 'decision' end, coalesce(v_note, p_decision), x.received_version, auth.uid());
+  insert into proj_trk_input_events (input_id, project_id, kind, body, version_no, created_by) values (x.id, v.id, case when p_decision = 'clarification' then 'question' else 'decision' end, coalesce(v_note, p_decision), x.received_version, auth.uid());
   perform proj_dp_touch(v.id);
   return jsonb_build_object('id', x.id, 'status', p_decision);
 end;
@@ -495,23 +495,23 @@ $$;
 -- Dated feedback on an input, optionally with the task it resulted in (an existing task of this project: the assignment itself stays in Work).
 create or replace function proj_dp_add_input_feedback(p_input_id uuid, p_body text, p_task_id uuid default null, p_client_key text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare x proj_dp_inputs; v proj_projects; v_body text := nullif(btrim(coalesce(p_body, '')), ''); v_ex proj_dp_input_events;
+declare x proj_trk_inputs; v proj_projects; v_body text := nullif(btrim(coalesce(p_body, '')), ''); v_ex proj_trk_input_events;
 begin
   perform proj_require_user();
-  select * into x from proj_dp_inputs where id = p_input_id and removed_at is null for update;
+  select * into x from proj_trk_inputs where id = p_input_id and removed_at is null for update;
   if not found then raise exception 'Input not found' using errcode = 'P0002'; end if;
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
   if not (proj_dp_can_edit_any(v.id) or x.follow_up_owner_id = auth.uid()) then raise exception 'Only the Project Manager, a section lead or the follow-up owner can record feedback' using errcode = '42501'; end if;
   if p_client_key is not null then
-    select * into v_ex from proj_dp_input_events where input_id = x.id and client_key = p_client_key;
+    select * into v_ex from proj_trk_input_events where input_id = x.id and client_key = p_client_key;
     if found then return jsonb_build_object('id', v_ex.id, 'existing', true); end if;
   end if;
   if v_body is null and p_task_id is null then raise exception 'Write the feedback, or choose the task it led to' using errcode = '22023'; end if;
   if p_task_id is not null and not exists (select 1 from proj_tasks t where t.id = p_task_id and t.project_id = v.id) then raise exception 'That task is not in this project' using errcode = 'P0002'; end if;
-  insert into proj_dp_input_events (input_id, project_id, kind, body, task_id, version_no, client_key, created_by) values (x.id, v.id, case when p_task_id is not null then 'assignment' else 'feedback' end, v_body, p_task_id, x.received_version, p_client_key, auth.uid());
-  if p_task_id is not null then update proj_dp_inputs set assigned_task_id = p_task_id, version = version + 1, updated_at = now() where id = x.id; end if;
+  insert into proj_trk_input_events (input_id, project_id, kind, body, task_id, version_no, client_key, created_by) values (x.id, v.id, case when p_task_id is not null then 'assignment' else 'feedback' end, v_body, p_task_id, x.received_version, p_client_key, auth.uid());
+  if p_task_id is not null then update proj_trk_inputs set assigned_task_id = p_task_id, version = version + 1, updated_at = now() where id = x.id; end if;
   perform proj_dp_touch(v.id);
   return jsonb_build_object('id', x.id, 'created', true);
 end;
@@ -519,17 +519,17 @@ $$;
 
 create or replace function proj_dp_remove_input(p_input_id uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare x proj_dp_inputs; v proj_projects;
+declare x proj_trk_inputs; v proj_projects;
 begin
   perform proj_require_user();
-  select * into x from proj_dp_inputs where id = p_input_id and removed_at is null for update;
+  select * into x from proj_trk_inputs where id = p_input_id and removed_at is null for update;
   if not found then raise exception 'Input not found' using errcode = 'P0002'; end if;
   v := proj_lock_project(x.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
   if not proj_can_manage(v.id) then raise exception 'Only the Project Manager can remove an input' using errcode = '42501'; end if;
   if x.received_version > 0 then raise exception 'Something was already received for this input. Mark it not needed instead, so the history stays' using errcode = '23514'; end if;
-  update proj_dp_inputs set removed_at = now(), version = version + 1, updated_at = now() where id = x.id;
+  update proj_trk_inputs set removed_at = now(), version = version + 1, updated_at = now() where id = x.id;
   perform proj_dp_touch(v.id);
   return jsonb_build_object('id', x.id, 'removed', true);
 end;
@@ -552,33 +552,33 @@ begin
   elsif p_target_type = 'line' then
     v_ok := exists (select 1 from proj_dp_lines l where l.id = p_target_id and l.project_id = v.id and l.removed_at is null and proj_dp_can_edit_section(v.id, l.section));
   elsif p_target_type = 'input' then
-    v_ok := exists (select 1 from proj_dp_inputs n where n.id = p_target_id and n.project_id = v.id and n.removed_at is null) and proj_dp_can_edit_any(v.id);
+    v_ok := exists (select 1 from proj_trk_inputs n where n.id = p_target_id and n.project_id = v.id and n.removed_at is null) and proj_dp_can_edit_any(v.id);
   else raise exception 'Choose what the file belongs to' using errcode = '22023';
   end if;
   -- One message for "no such target" and "not yours", so a target of another project is not confirmed to exist.
   if not v_ok then raise exception 'You cannot attach files here' using errcode = '42501'; end if;
   if not proj_file_usable(p_file_id, v.id) then raise exception 'That file is not available to you in this project' using errcode = '42501'; end if;
-  insert into proj_dp_file_links (project_id, file_id, target_type, target_id, role, linked_by) values (v.id, p_file_id, p_target_type, p_target_id, p_role, auth.uid())
+  insert into proj_trk_file_links (project_id, file_id, target_type, target_id, role, linked_by) values (v.id, p_file_id, p_target_type, p_target_id, p_role, auth.uid())
     on conflict (target_type, target_id, file_id, role) do nothing returning id into v_id;
   v_new := v_id is not null;
-  if not v_new then select id into v_id from proj_dp_file_links where target_type = p_target_type and target_id = p_target_id and file_id = p_file_id and role = p_role; end if;
+  if not v_new then select id into v_id from proj_trk_file_links where target_type = p_target_type and target_id = p_target_id and file_id = p_file_id and role = p_role; end if;
   return jsonb_build_object('id', v_id, case when v_new then 'created' else 'existing' end, true);
 end;
 $$;
 
 create or replace function proj_dp_unlink_file(p_link_id uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare k proj_dp_file_links; v proj_projects; v_ok boolean;
+declare k proj_trk_file_links; v proj_projects; v_ok boolean;
 begin
   perform proj_require_user();
-  select * into k from proj_dp_file_links where id = p_link_id;
+  select * into k from proj_trk_file_links where id = p_link_id;
   if not found then raise exception 'You cannot change this file link' using errcode = '42501'; end if;
   v := proj_lock_project(k.project_id);
   perform proj_require_member_or_founder(v);
   perform proj_require_open_project(v);
   v_ok := proj_can_manage(v.id) or (k.linked_by = auth.uid() and proj_dp_can_edit_any(v.id));
   if not v_ok then raise exception 'You cannot change this file link' using errcode = '42501'; end if;
-  delete from proj_dp_file_links where id = k.id;   -- only the link: the stored file and its other links stay
+  delete from proj_trk_file_links where id = k.id;   -- only the link: the stored file and its other links stay
   return jsonb_build_object('id', k.id, 'removed', true);
 end;
 $$;
@@ -602,14 +602,14 @@ begin
         'item_id', m.id, 'item_key', m.item_key, 'item_title', m.title,
         'state', case when sl.item_id is not null and m.id is not null then 'confirmed' when m.id is not null then 'matched' else 'unmatched' end) order by ord)
       from jsonb_array_elements(v_techs) with ordinality as e(t, ord)
-      left join proj_dp_scope_links sl on sl.project_id = p_project_id and sl.source_key = 'tech:' || lower(left(btrim(t->>'name'), 200))
+      left join proj_trk_scope_links sl on sl.project_id = p_project_id and sl.source_key = 'tech:' || lower(left(btrim(t->>'name'), 200))
       left join lateral (select i.id, i.item_key, i.title from proj_dp_items i where i.project_id = p_project_id and i.removed_at is null
                           and (i.id = sl.item_id or i.source_key = 'tech:' || lower(left(btrim(t->>'name'), 200)) or (lower(btrim(i.zone)) = '' and lower(btrim(i.title)) = lower(left(btrim(t->>'name'), 200))))
                           order by (i.id = sl.item_id) desc nulls last limit 1) m on true
       where jsonb_typeof(t) = 'object' and length(btrim(coalesce(t->>'name', ''))) > 0), '[]'::jsonb),
-    'item_langs', coalesce((select jsonb_agg(jsonb_build_object('item_id', il.item_id, 'language', il.language, 'applicable', il.applicable)) from proj_dp_item_langs il where il.project_id = p_project_id), '[]'::jsonb),
+    'item_langs', coalesce((select jsonb_agg(jsonb_build_object('item_id', il.item_id, 'language', il.language, 'applicable', il.applicable)) from proj_trk_item_langs il where il.project_id = p_project_id), '[]'::jsonb),
     'line_ext', coalesce((select jsonb_agg(jsonb_build_object('line_id', x.line_id, 'language', x.language, 'verified_at', x.verified_at,
-        'verified_by_name', case when x.verified_by is null then null else proj_display_name(x.verified_by) end, 'verified_note', x.verified_note)) from proj_dp_line_ext x where x.project_id = p_project_id), '[]'::jsonb),
+        'verified_by_name', case when x.verified_by is null then null else proj_display_name(x.verified_by) end, 'verified_note', x.verified_note)) from proj_trk_line_ext x where x.project_id = p_project_id), '[]'::jsonb),
     'inputs', coalesce((select jsonb_agg(jsonb_build_object(
         'id', n.id, 'item_id', n.item_id, 'line_id', n.line_id, 'title', n.title, 'destination', n.destination, 'format', n.format, 'responsible_kind', n.responsible_kind,
         'responsible_org', n.responsible_org, 'follow_up_owner_id', n.follow_up_owner_id, 'follow_up_owner_name', case when n.follow_up_owner_id is null then null else proj_display_name(n.follow_up_owner_id) end,
@@ -620,12 +620,12 @@ begin
         'events', coalesce((select jsonb_agg(jsonb_build_object('id', ev.id, 'kind', ev.kind, 'body', ev.body, 'version_no', ev.version_no, 'task_id', ev.task_id, 'at', ev.created_at,
             'by_name', case when ev.created_by is null then null else proj_display_name(ev.created_by) end,
             'file_id', case when ev.file_id is not null and proj_file_usable(ev.file_id, p_project_id) then ev.file_id end) order by ev.created_at)
-          from (select * from proj_dp_input_events e2 where e2.input_id = n.id order by e2.created_at desc limit 30) ev), '[]'::jsonb)) order by n.created_at)
-      from (select * from proj_dp_inputs where project_id = p_project_id and removed_at is null order by created_at limit 500) n), '[]'::jsonb),
+          from (select * from proj_trk_input_events e2 where e2.input_id = n.id order by e2.created_at desc limit 30) ev), '[]'::jsonb)) order by n.created_at)
+      from (select * from proj_trk_inputs where project_id = p_project_id and removed_at is null order by created_at limit 500) n), '[]'::jsonb),
     'file_links', coalesce((select jsonb_agg(jsonb_build_object('id', k.id, 'target_type', k.target_type, 'target_id', k.target_id, 'role', k.role, 'file_id', f.id,
         'label', coalesce(nullif(btrim(f.label), ''), f.original_name, 'Link'), 'mime_type', f.mime_type, 'kind', f.kind, 'size_bytes', f.size_bytes, 'linked_at', k.linked_at,
         'linked_by_name', case when k.linked_by is null then null else proj_display_name(k.linked_by) end))
-      from (select * from proj_dp_file_links where project_id = p_project_id order by linked_at desc limit 1000) k
+      from (select * from proj_trk_file_links where project_id = p_project_id order by linked_at desc limit 1000) k
       join proj_files f on f.id = k.file_id and f.deleted_at is null and proj_file_usable(f.id, p_project_id)), '[]'::jsonb)
   ) into v_out;
   return v_out;
