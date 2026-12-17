@@ -42,8 +42,12 @@ export async function createAsset(_prevState: ActionState, formData: FormData): 
   return { error: null };
 }
 
+/** Retires an item. An item someone still holds is refused: it must come back first (return it from that person's Assets tab and choose "Retired"). */
 export async function retireAsset(assetId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
+  const { data: open, error: openError } = await supabase.from("asset_assignments").select("id").eq("asset_id", assetId).is("returned_date", null);
+  if (openError) return { error: "Could not check whether someone still holds this item, so it was not retired. Try again." };
+  if ((open ?? []).length > 0) return { error: "Somebody still holds this item. Return it first from that person's Assets tab (choose Retired there), then it is retired." };
   const { error } = await supabase.from("assets").update({ status: "retired" }).eq("id", assetId);
   revalidatePath("/assets");
   return { error: error?.message ?? null };
@@ -75,6 +79,14 @@ export async function assignAsset(_prevState: ActionState, formData: FormData): 
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in." };
+
+  // Guards (the database has no rule against a second open assignment): the item must be in stock and the person must be in the item's company.
+  const { data: asset, error: assetError } = await supabase.from("assets").select("status, company_id").eq("id", d.assetId).maybeSingle();
+  if (assetError || !asset) return { error: "Could not read this asset, so nothing was assigned. Try again." };
+  if (asset.status !== "in_stock") return { error: "This asset is not in stock, so it cannot be assigned. Return it first if someone holds it." };
+  const { data: person, error: personError } = await supabase.from("employees").select("company_id").eq("id", d.employeeId).maybeSingle();
+  if (personError || !person) return { error: "Could not read this employee, so nothing was assigned. Try again." };
+  if (person.company_id !== asset.company_id) return { error: "This asset belongs to a different company from this employee." };
 
   const { error: assignError } = await supabase.from("asset_assignments").insert({
     asset_id: d.assetId,
@@ -112,11 +124,18 @@ export async function returnAsset(_prevState: ActionState, formData: FormData): 
   const d = parsed.data;
 
   const supabase = await createClient();
-  const { error: returnError } = await supabase
+  // Closes only an assignment that is still open and really is this person's and this asset's: a second return must not overwrite the first
+  // return date (history) or flip the status of an item that has since gone to someone else.
+  const { data: closed, error: returnError } = await supabase
     .from("asset_assignments")
     .update({ returned_date: new Date().toISOString().slice(0, 10), condition_on_return: d.conditionOnReturn || null })
-    .eq("id", d.assignmentId);
+    .eq("id", d.assignmentId)
+    .eq("asset_id", d.assetId)
+    .eq("employee_id", d.employeeId)
+    .is("returned_date", null)
+    .select("id");
   if (returnError) return { error: returnError.message };
+  if ((closed ?? []).length === 0) return { error: "This item was already returned, or is no longer held by this person. Refresh the page." };
 
   const { error: statusError } = await supabase.from("assets").update({ status: d.newStatus }).eq("id", d.assetId);
   if (statusError) {

@@ -5,6 +5,8 @@ import { AssignAssetForm } from "./assign-asset-form";
 import { ReturnAssetControl } from "./return-asset-control";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadError } from "@/components/workspace/states";
+import { Alert } from "@/components/ui/alert";
+import { holderState, type HolderRow } from "../../assets/outstanding";
 
 export async function AssetsSection({
   employeeId,
@@ -27,6 +29,14 @@ export async function AssetsSection({
       : Promise.resolve({ data: [] as never[], error: null }),
   ]);
 
+  // One extra read (this one person): has the employee left, or are they leaving? Then items still out are the offboarding checklist.
+  const openCount = (assignments ?? []).filter((a) => !a.returned_date).length;
+  const { data: person, error: personError } =
+    openCount > 0
+      ? await supabase.from("employees").select("id, first_name, last_name, employment_status, termination_date, deleted_at").eq("id", employeeId).maybeSingle()
+      : { data: null, error: null };
+  const state = openCount > 0 && !personError && person ? holderState(person as HolderRow, new Date().toISOString().slice(0, 10)) : "active";
+
   const assetIds = [...new Set((assignments ?? []).map((a) => a.asset_id))];
   const { data: assets, error: assetsError } =
     assetIds.length > 0 ? await supabase.from("assets").select("id, asset_tag, category").in("id", assetIds) : { data: [] as never[], error: null };
@@ -37,6 +47,16 @@ export async function AssetsSection({
 
   return (
     <div className="space-y-4">
+      {openCount > 0 && (state === "left" || state === "leaving") ? (
+        <Alert variant="warning" role="status">
+          {state === "left" ? "This person has left" : "This person is leaving"}
+          {person?.termination_date ? ` (${person.termination_date})` : ""} and still holds {openCount} {openCount === 1 ? "item" : "items"} from the asset register: they must come back.
+          {" "}{canManage ? "Next: collect them and record each return below." : "Next: HR Admin collects them and records each return."} Equipment issued through Inventory is listed under the table.
+        </Alert>
+      ) : null}
+      {openCount > 0 && personError ? (
+        <LoadError what="whether this person has left" retryHref={here} note="The items below are real; only the leaving check is missing." />
+      ) : null}
       {assetsError ? <LoadError what="the asset tags and categories" retryHref={here} note="The assignments below are real; only the asset names could not be read." /> : null}
       <Table stack>
         <TableHeader>
