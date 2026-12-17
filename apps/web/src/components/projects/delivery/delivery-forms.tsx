@@ -143,7 +143,7 @@ export function LineDialog({ projectId, itemId, line, sections, members, stock, 
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="itemId" value={itemId} />
           {line ? <><input type="hidden" name="lineId" value={line.id} /><input type="hidden" name="expectedVersion" value={line.version} /></> : null}
-          {src?.fromTask ? <><input type="hidden" name="initialAssigneeId" value={src.assignee_id ?? ""} /><input type="hidden" name="initialNeededBy" value={src.needed_by ?? ""} /><input type="hidden" name="initialStartDate" value={src.start_date ?? ""} /></> : null}
+          {src?.fromTask ? <><input type="hidden" name="initialAssigneeId" value={src.assignee_id ?? ""} /><input type="hidden" name="initialNeededBy" value={src.needed_by ?? ""} /><input type="hidden" name="initialStartDate" value={src.start_date ?? ""} /><input type="hidden" name="planAssigneeId" value={line?.assignee_id ?? ""} /><input type="hidden" name="planNeededBy" value={line?.needed_by ?? ""} /><input type="hidden" name="planStartDate" value={line?.start_date ?? ""} /></> : null}
           {line?.booked ? <Alert variant="warning" role="status">This equipment is already with the warehouse. Change it on the Equipment tab; the plan cannot change a booking.</Alert>
             : line?.released ? <Alert role="status">{RELEASED_NOTE}</Alert> : null}
           {line ? <p className="text-sm text-muted-foreground">Section: <span className="font-medium text-foreground">{DP_SECTION_LABELS[line.section]}</span></p> : (

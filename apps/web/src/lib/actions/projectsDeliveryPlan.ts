@@ -73,6 +73,10 @@ export async function savePlanLine(_prev: S, fd: FormData): Promise<S> {
   // The edit form of a released line shows the linked task's live owner and dates and says what it showed ("initial…"): a value left as shown is not a change, so it is not sent
   // (sending it would propose reverting nothing but would compare against the stale plan value and raise a change nobody made). A value the person altered is sent as before.
   const unchanged = (field: string, initial: string) => fd.has(initial) && String(fd.get(field) ?? "") === String(fd.get(initial) ?? "");
+  // Picking the stale PLAN value back (not what the task shows) would compare equal to the plan line in the database, so nothing would be proposed and nothing would change while the save looked fine: say so instead.
+  const backToPlan = (field: string, initial: string, plan: string) => fd.has(initial) && fd.has(plan) && !unchanged(field, initial) && String(fd.get(field) ?? "") === String(fd.get(plan) ?? "");
+  if (backToPlan("assigneeId", "initialAssigneeId", "planAssigneeId") || backToPlan("neededBy", "initialNeededBy", "planNeededBy") || backToPlan("startDate", "initialStartDate", "planStartDate"))
+    return { error: "That is the plan's old value. The task now shows a newer owner or date, set from Work. To change it, pick a different value, or change it on the task itself." };
   if (fd.has("assigneeId") && !unchanged("assigneeId", "initialAssigneeId")) fields.assignee_id = p.data.assigneeId ?? null;
   if (fd.has("invItemId")) fields.inv_item_id = p.data.invItemId ?? null;
   if (fd.has("neededBy") && !unchanged("neededBy", "initialNeededBy")) fields.needed_by = p.data.neededBy ?? null;
@@ -205,7 +209,7 @@ export async function releaseDeliveryPlan(_prev: S, fd: FormData): Promise<S> {
   if (!p.success) return { error: firstIssue(p.error) };
   const { data, error } = await (await createClient()).rpc("proj_dp_release", { p_project_id: p.data.projectId, p_item_ids: p.data.itemId ? [p.data.itemId] : null });
   // The release is one transaction: when a hardware line cannot be requested nothing is committed, so say so plainly and how to retry (retrying after a fix creates nothing twice).
-  if (error) return { error: `Nothing was released. ${error.message}. Fix or remove that equipment line in the plan, then release again: lines already released are never repeated.` };
+  if (error) return { error: `Nothing was released. ${error.message.replace(/\.$/, "")}. If this names an equipment line, fix or remove it in the plan, then release again: lines already released are never repeated.` };
   refreshProjects(p.data.projectId);
   const r = (data ?? {}) as { tasks?: number; equipment?: number; external?: number; skipped?: { line: string; reason: string }[] };
   const tasks = r.tasks ?? 0, equipment = r.equipment ?? 0, external = r.external ?? 0, skipped = r.skipped ?? [];

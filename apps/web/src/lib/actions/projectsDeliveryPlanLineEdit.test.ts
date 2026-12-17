@@ -39,3 +39,11 @@ describe("savePlanLine on a released line whose task was reassigned and moved", 
     expect(f).toMatchObject({ assignee_id: OTHER, needed_by: "2027-03-10", start_date: null });
   });
 });
+
+describe("savePlanLine: choosing the stale plan value back", () => {
+  it("is refused with an explanation instead of silently doing nothing", async () => {
+    const r = await savePlanLine({ error: null }, fd({ ...shown, assigneeId: OTHER, neededBy: "2027-03-24", startDate: "2027-03-15", planAssigneeId: OTHER, planNeededBy: "2027-03-10", planStartDate: "2027-03-01" }));
+    expect(r.error).toContain("plan's old value");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
