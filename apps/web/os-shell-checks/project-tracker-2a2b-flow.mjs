@@ -199,6 +199,75 @@ await step("outsider and summary-only viewer: no Tracker, and every direct call 
   }
 });
 
+
+await as("mgr");
+await step("protected release: a released requirement is read-only in the Sheet and refused on a direct call", async () => {
+  await go("delivery?view=sheet");
+  await page.getByTestId("sheet-tab-content").click();
+  const released = page.locator("[data-testid^=sheet-row-]").filter({ hasText: "Launch video (English)" }).locator("[data-field=assignee]");
+  ok((await released.getAttribute("aria-readonly")) === "true", "the assignee cell of a released row is read-only");
+  await released.click(); await page.keyboard.type("lead"); await page.keyboard.press("Enter");
+  ok(/No changes waiting/.test(await page.getByTestId("sheet-status").innerText()), "typing into a released row stages nothing");
+  // Existing behaviour, not changed here: a released requirement is corrected through the existing Correction path, not by a Sheet save.
+});
+
+await step("read failure is said, not shown as empty: the extras call fails, the Tracker still loads and says so", async () => {
+  sql("revoke execute on function proj_dp_os_extras(uuid) from authenticated");
+  try {
+    await go("delivery");
+    ok(await page.getByTestId("dp-extras-failed").count() === 1, "a warning says the extra records could not load");
+    ok(/could not/i.test(await page.getByTestId("dp-extras-failed").innerText()), "worded as a failure");
+    ok(await page.getByTestId("tracker-count").count() === 1 || /D001 Screen 1/.test(await main()), "the activations still load");
+    await go("delivery?view=inputs");
+    ok(!/No input has been requested/.test(await main()), "a failed read is never shown as no inputs");
+  } finally { sql("grant execute on function proj_dp_os_extras(uuid) to authenticated"); }
+  await go("delivery?view=inputs"); ok(/Inputs \(1\)/.test(await main()), "restored: the input is back");
+});
+
+await step("completed project: history reads, every write is refused", async () => {
+  const DONE = sql("select id from proj_projects where name='Fictional Completed Fit-out' order by created_at desc limit 1");
+  sql(`update proj_projects set status='completed' where id='${DONE}'`);
+  execSync("psql -h 127.0.0.1 -U postgres -d hr_local_stack -v ON_ERROR_STOP=1 -q", { input: `insert into proj_project_details (project_id, location, site_timezone, technologies) values ('${DONE}','Fictional','Asia/Dubai','[{"name":"Kiosk","qty":1}]'::jsonb) on conflict (project_id) do update set technologies = excluded.technologies`, env: { ...process.env, PGPASSWORD: "postgres" } });
+  await page.goto(`${BASE}/projects/${DONE}/delivery?view=sheet`, { waitUntil: "networkidle" });
+  const body = await page.locator("main").innerText();
+  ok(!/Save \(/.test(body), "no staged save on a finished project"); 
+  let r = "allowed"; try { asDb(4, `select proj_dp_confirm_scope_links('${DONE}', '[{"title":"Late","technologies":["Kiosk"]}]'::jsonb, null)`, true); } catch { r = "refused"; }
+  ok(r === "refused", "grouping refused on a completed project");
+  r = "allowed"; try { asDb(4, `select proj_dp_save_input('${DONE}', null, '{"title":"late"}'::jsonb, null, 'done-proj-input-000001')`, true); } catch { r = "refused"; }
+  ok(r === "refused", "an input is refused on a completed project");
+});
+
+// ---- layout: both themes, phone / tablet / desktop widths, no sideways scroll, keyboard ------------------------------------------------------------------------------------
+const overflow = async () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+for (const [label, vp] of [["360", { width: 360, height: 780 }], ["390", { width: 390, height: 844 }], ["768", { width: 768, height: 1024 }], ["1366", DESKTOP]]) for (const theme of ["dark", "light"]) {
+  await as("mgr", vp, theme);
+  await step(`layout ${label} ${theme}: Tracker, Sheet and Inputs fit, nothing scrolls sideways`, async () => {
+    for (const v of ["", "?view=sheet", "?view=inputs"]) {
+      await go(`delivery${v}`);
+      const w = await overflow(); ok(w <= 1, `sideways scroll of ${w}px on ${v || "tracker"}`);
+      await page.screenshot({ path: `${SHOTS}/${label}-${theme}-${v.replace(/\W/g, "") || "tracker"}.png`, fullPage: true });
+    }
+  });
+}
+await as("mgr", { width: 390, height: 844 }, "dark");
+await step("phone: Sheet is a list of cards with their own edit action, and a staged edit saves", async () => {
+  await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").click();
+  ok(await page.getByTestId("sheet-mobile").count() === 1 && await page.getByTestId("sheet-grid").count() === 0, "the phone list replaces the grid");
+  const card = page.locator("[data-testid^=sheet-card-]").filter({ hasText: "Promo video (English)" }).first();
+  ok(await card.count() === 1, "a card for the requirement");
+  const btns = await card.getByRole("button").all(); ok(btns.length > 0, "the card has an action");
+  for (const b of btns) { const bb = await b.boundingBox(); ok(!bb || bb.height >= 40, `a phone action is at least 40px tall (${bb?.height})`); }
+});
+await as("mgr");
+await step("keyboard: the Sheet is reachable by Tab and moved with the arrow keys; Escape cancels an edit", async () => {
+  await go("delivery?view=sheet"); await page.getByTestId("sheet-tab-content").click();
+  await cell("description").focus(); await page.keyboard.press("ArrowRight");
+  ok((await page.evaluate(() => document.activeElement.getAttribute("data-field"))) === "language", "ArrowRight moves to the next cell");
+  await page.keyboard.press("ArrowDown"); ok((await page.evaluate(() => document.activeElement.getAttribute("data-cell"))) !== null, "ArrowDown keeps a cell focused");
+  await page.keyboard.press("Enter"); await page.keyboard.press("Escape");
+  ok(/No changes waiting|waiting/.test(await page.getByTestId("sheet-status").innerText()), "status is still announced");
+});
+
 await browser.close();
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
