@@ -106,6 +106,7 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
   const rows = () => new Map(plan.items.flatMap((item) => item.lines.map((line) => [line.id, { item, line }] as [string, Row])));
   let rowIndex = rows();
   let rereadDone = false;
+  let changedPlan = false;   // an update or language edit of THIS save succeeded: the plan we hold is older than the database
   const reread = async () => { if (rereadDone) return; rereadDone = true; const r = await read(); if ("plan" in r) { plan = r.plan; rowIndex = rows(); } };
   // Functions of the Tracker 2A migration are not in the generated database types yet.
   const loose = supabase as unknown as { rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: DbError | null }> };
@@ -180,7 +181,7 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
     const d = (r.data ?? {}) as { proposed?: string; unchanged?: boolean };
     for (const e of edits) {
       if (d.proposed) set(e.id, { status: "protected", message: "This is already released, so the change was sent as a proposal and nothing changed. Use the Tracker" });
-      else set(e.id, { status: "saved", version: d.unchanged ? g.version : g.version + 1 });
+      else { set(e.id, { status: "saved", version: d.unchanged ? g.version : g.version + 1 }); if (!d.unchanged) changedPlan = true; }
     }
     // A later single retry of the same row must carry the version this save produced, or it would read as someone else's change.
     if (!d.proposed && !d.unchanged) g.version += 1;
@@ -198,8 +199,12 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
       if ((now.value ?? "") !== (e.expectedValue ?? "") && (now.value ?? "") !== (e.value ?? "")) { set(e.id, { status: "conflict", message: "Someone else changed this row since you opened it", current: now, currentVersion: row.line.version }); continue; }
     }
     const { error} = await loose.rpc("proj_dp_set_line_language", { p_line_id: e.targetId, p_language: e.value as string | null, p_expected: e.expectedValue === undefined ? "*" : String(e.expectedValue ?? "") });
-    if (error) { const err = error; if (err.code === "40001") set(e.id, await conflict(e)); else { const f = failure(err); set(e.id, { status: f.status, message: f.message }); } } else set(e.id, { status: "saved", version: row.line.version });
+    if (error) { const err = error; if (err.code === "40001") set(e.id, await conflict(e)); else { const f = failure(err); set(e.id, { status: f.status, message: f.message }); } } else { set(e.id, { status: "saved", version: row.line.version }); changedPlan = true; }
   }
+
+  // A mixed save (edits and new rows together): the new rows are judged against the plan AS IT NOW IS, not as it was when the save began. A rename made in this same save frees
+  // its old name and takes the new one. One fresh read (plan and language data), never one per row.
+  if (adds.length > 0 && changedPlan) { const r = await read(); if ("plan" in r) { plan = r.plan; rowIndex = rows(); } extras = null; }
 
   // 4. New rows: grouped by activation and section; each group is ONE all-or-nothing database call (up to 50 rows), so a refused row refuses its group and names it.
   const addGroups = new Map<string, { item: DpItem; section: DpSection; edits: { e: SheetAdd; row: Record<string, unknown>; language: string | null }[] }>();
@@ -266,6 +271,11 @@ export async function applySheetEdits(input: { projectId: string; edits: SheetEd
       for (const [i, c] of chunk.entries()) {
         const lineId = d.lines?.[i];
         let note: string | undefined;
+        if (raced && lineId) {
+          // The database returned a requirement that already existed for at least one row of this call: which one cannot be told, so nothing was tagged from here and none of them is reported as a clean success.
+          set(c.e.clientKey, { status: "partial", lineId, message: `"${String(c.row.description).trim()}" matched a requirement that already exists in ${g.item.title} (${g.section}), so its other values and language were not applied. Do not add it again: open the saved row and check it` });
+          continue;
+        }
         if (raced) note = "A requirement with this name appeared while saving, so no language was set from here. Reload and check it";
         else if (lineId && c.language) {
           const { error: le } = await loose.rpc("proj_dp_set_line_language", { p_line_id: lineId, p_language: c.language, p_expected: "" });

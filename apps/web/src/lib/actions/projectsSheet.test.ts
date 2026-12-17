@@ -204,7 +204,7 @@ describe("new rows", () => {
     answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 0, existing: 1 } });
     const r = await run([{ kind: "add", itemId: ids.i1, section: "content", clientKey: "k", fields: { description: "Brand new", language: "ar" } }]);
     expect(calls().map(([n]) => n)).toEqual(["proj_dp_add_lines"]);
-    expect(r.results[0]).toMatchObject({ status: "saved", note: expect.stringMatching(/no language was set/) });
+    expect(r.results[0]).toMatchObject({ status: "partial", lineId: ids.l5, message: expect.stringMatching(/already exists.*not applied.*Do not add it again/s) });
   });
   it("a language marked not applicable is caught before insertion: nothing is saved untagged, values are kept, the valid row saves once", async () => {
     naLangs = [{ item_id: ids.i1, language: "ar", applicable: false }];
@@ -217,6 +217,36 @@ describe("new rows", () => {
     expect(adds).toHaveLength(1);
     expect((adds[0]![1].p_rows as { description: string }[]).map((x) => x.description)).toEqual(["Valid extra clip"]);
     expect(calls().some(([n]) => n === "proj_dp_set_line_language")).toBe(false);
+  });
+  describe("a save that renames a row and adds rows together judges the additions against the plan as it now is", () => {
+    const rename = (to: string) => { answers.proj_dp_save_line = () => { current = plan(); const it0 = current.items[0]!; it0.lines = it0.lines.map((l) => (l.id === ids.l3 ? { ...l, description: to, version: l.version + 1 } : l)); return {}; }; };
+    const addC = (key: string, d: string, language: string | null, notes?: string): SheetAdd => ({ kind: "add", itemId: ids.i1, section: "content", clientKey: key, fields: { description: d, ...(notes ? { notes } : {}), ...(language ? { language } : {}) } });
+    const planReads = () => rpc.mock.calls.filter(([n]) => n === "proj_dp_plan").length;
+    it("keeps a conflicting new row staged (invalid), never retags the renamed row, and still saves the distinct row with its language", async () => {
+      rename("Trailer");
+      answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
+      const r = await run([upd({ field: "description", value: "Trailer", targetId: ids.l3, v: 5 }), addC("a", "Trailer", "ar", "Arabic notes"), addC("b", "End card", "ar", "end note")]);
+      expect(by(r, "a")).toMatchObject({ status: "invalid", message: expect.stringMatching(/already exists.*Your values are kept/s) });
+      expect(by(r, "b")).toMatchObject({ status: "saved", lineId: ids.l5, existing: false });
+      const adds = calls().filter(([n]) => n === "proj_dp_add_lines");
+      expect(adds).toHaveLength(1);
+      expect((adds[0]![1].p_rows as { description: string }[]).map((x) => x.description)).toEqual(["End card"]);
+      expect(calls().filter(([n]) => n === "proj_dp_set_line_language")).toEqual([["proj_dp_set_line_language", { p_line_id: ids.l5, p_language: "ar", p_expected: "" }]]);
+      expect(planReads()).toBe(2);                                   // the plan once at the start and once after the rename: one fresh read, not one per row
+    });
+    it("a name freed by a rename in the same save can be added again and really is inserted", async () => {
+      rename("Trailer");
+      answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
+      const r = await run([upd({ field: "description", value: "Trailer", targetId: ids.l3, v: 5 }), addC("a", "Storyboard", "ar")]);
+      expect(by(r, "a")).toMatchObject({ status: "saved", lineId: ids.l5, existing: false });
+      expect(calls().filter(([n]) => n === "proj_dp_add_lines")).toHaveLength(1);
+      expect(calls().some(([n, a]) => n === "proj_dp_set_line_language" && a.p_line_id === ids.l5)).toBe(true);
+    });
+    it("without an edit in the same save the plan is read once", async () => {
+      answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5], created: 1, existing: 0 } });
+      await run([addC("a", "End card", null)]);
+      expect(planReads()).toBe(1);
+    });
   });
   it("a language failure is reported on that row only", async () => {
     answers.proj_dp_add_lines = () => ({ data: { lines: [ids.l5, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6"], created: 2, existing: 0 } });

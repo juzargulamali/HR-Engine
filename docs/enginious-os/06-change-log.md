@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-17 | draft PR 125 mixed Sheet save | not merged
+* Summary: **A Sheet save that renames a row and adds rows now judges the additions against the post-edit plan** (reproduced locally: lost Arabic row, untagged "End card", re-added old name not inserted, all reported as success). One fresh read for a mixed save; conflicts stay staged; a mixed existing/new batch result is `partial` with a visible notice.
+* Files: `lib/actions/projectsSheet.ts`, `projectsSheet.test.ts`, module reference section 3 item 11. No migration, no schema change. Hosted: nothing run; Production not verified.
+
 ### 2026-12-17 | draft PR 125 Sheet save check | not merged
 * Summary: **A Sheet row can no longer be saved without its language and reported as success.** Reproduced (Arabic not applicable, new Arabic row plus a valid row: stored untagged, "Saved 2 changes", no warning after refresh). Now the known N/A choice is refused before insertion with values kept, a genuine partial save returns `partial` and a persistent "saved but need a fix" notice, and the batch never reads as complete success. Tracker toolbar tightened (empty Arabic / Client inputs chips hidden, narrower search) to restore six fully visible activations at 1366x900 (was 5 after the new chips; `main` shows 6).
 * Files: `lib/actions/projectsSheet.ts`, `lib/projects/delivery-plan/sheet/{sheet-types,sheet-state}.ts`, `sheet-view.tsx`, `sheet-conflict.tsx`, `tracker-list.tsx`, their tests, module reference section 3 item 10. No migration. Hosted: nothing run; Production not verified; the hosted behaviour of a failing language call is `Unverified`.
