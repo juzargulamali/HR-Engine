@@ -1,0 +1,45 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+import { finalizeProjectUpload, prepareProjectUpload } from "@/lib/actions/projectsFiles";
+import { checkUpload } from "@/lib/projects/media";
+import { createClient } from "@/lib/supabase/client";
+
+export type UploadPhase = "idle" | "checking" | "uploading" | "verifying";
+export const UPLOAD_PHASE_TEXT: Record<UploadPhase, string> = { idle: "", checking: "Checking the file…", uploading: "Uploading privately…", verifying: "Checking the file's contents…" };
+export type UploadResult = { error: string } | { error: null; fileId: string };
+
+/**
+ * The existing private upload as one reusable step (the same three calls as documents/file-forms.tsx): the file is checked here, the server prepares a one-time signed upload to the private
+ * QUARANTINE bucket, the browser sends the bytes straight there, and the server then re-reads and validates them before the file exists for anyone. Returns the new file's id, or a plain message.
+ * No URL is kept anywhere: the signed upload token lives only inside this call.
+ */
+export function usePrivateUpload(projectId: string) {
+  const [phase, setPhase] = useState<UploadPhase>("idle");
+  const running = useRef(false);
+  const upload = useCallback(async (file: File | null | undefined, opts: { label?: string; purpose?: string; restricted?: boolean } = {}): Promise<UploadResult> => {
+    if (running.current) return { error: "An upload is already running." };
+    const problem = checkUpload(file);
+    if (problem || !file) return { error: problem ?? "Choose a file to upload." };
+    running.current = true;
+    try {
+      setPhase("checking");
+      const prepared = await prepareProjectUpload({ projectId, name: file.name, size: file.size, type: file.type, purpose: opts.purpose ?? "document", label: opts.label?.trim() || file.name, restricted: !!opts.restricted });
+      if (prepared.error !== null) return { error: prepared.error };
+      setPhase("uploading");
+      const { error: upErr } = await createClient().storage.from("proj-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
+      if (upErr) return { error: "The upload did not complete. Check your connection and try again; your other entries are kept." };
+      setPhase("verifying");
+      const fin = await finalizeProjectUpload(prepared.intentId);
+      if (fin.error) return { error: fin.error };
+      const id = (fin as { id?: string }).id;
+      return id ? { error: null, fileId: id } : { error: "The file was added but could not be attached. Choose it from the project's files." };
+    } catch {
+      return { error: "Something went wrong while uploading. Try again." };
+    } finally {
+      running.current = false;
+      setPhase("idle");
+    }
+  }, [projectId]);
+  return { phase, busy: phase !== "idle", phaseText: UPLOAD_PHASE_TEXT[phase], upload };
+}

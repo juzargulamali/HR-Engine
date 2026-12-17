@@ -10,7 +10,7 @@ import { BREAKDOWN_SHEET, DELIVERABLES_SHEET, DP_EXCEL_LIMITS, EXAMPLE_PREFIX } 
  */
 export type DpSheet = typeof DELIVERABLES_SHEET | typeof BREAKDOWN_SHEET;
 export type ItemField = "id" | "zone" | "title" | "specs" | "owner" | "neededBy";
-export type LineField = "id" | "itemId" | "zone" | "title" | "section" | "description" | "qty" | "stockItem" | "assignee" | "neededBy" | "notes";
+export type LineField = "id" | "itemId" | "zone" | "title" | "section" | "description" | "qty" | "stockItem" | "assignee" | "neededBy" | "notes" | "supply";
 
 type RowOf<F extends string> = Record<F, string> & {
   row: number;
@@ -34,9 +34,11 @@ const ITEM_COLUMNS = columns<ItemField>([
 const LINE_COLUMNS = columns<LineField>([
   ["id", ["Line ID"]], ["itemId", ["Deliverable ID"]], ["zone", ["Zone"]], ["title", ["Deliverable", "Deliverable name"]], ["section", ["Section"]],
   ["description", ["Description"]], ["qty", ["Quantity", "Qty"]], ["stockItem", ["Stock item"]], ["assignee", ["Assigned to"]], ["neededBy", ["Needed by"]], ["notes", ["Notes"]],
+  // Added in Tracker 2A/2B and optional: a workbook without this column imports exactly as before (the cell reads as blank, which never changes anything).
+  ["supply", ["Supply", "Supply route"]],
 ]);
 const ITEM_FIELDS: ItemField[] = ["id", "zone", "title", "specs", "owner", "neededBy"];
-const LINE_FIELDS: LineField[] = ["id", "itemId", "zone", "title", "section", "description", "qty", "stockItem", "assignee", "neededBy", "notes"];
+const LINE_FIELDS: LineField[] = ["id", "itemId", "zone", "title", "section", "description", "qty", "stockItem", "assignee", "neededBy", "notes", "supply"];
 
 type SheetRead<F extends string> = { ok: true; rows: RowOf<F>[]; examples: number } | { ok: false; error: string };
 

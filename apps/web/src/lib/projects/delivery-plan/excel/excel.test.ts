@@ -198,7 +198,7 @@ describe("3. export, edit, import again", () => {
     expect((items.getRow(1).values as unknown[]).slice(1)).toEqual([...DELIVERABLE_HEADERS, "Reference image", "Released (read-only)", "Progress (read-only)"]);
     expect((items.getRow(2).values as unknown[]).slice(1)).toEqual(["D001", "Entrance", "Interactive LED welcome wall", "3 m x 2 m", "Ada Fixture", D(2027, 3, 1), undefined, "No", "2 draft lines, nothing released"]);
     const lines = wb.getWorksheet("Breakdown")!;
-    expect((lines.getRow(2).values as unknown[]).slice(1)).toEqual(["L0001", "D001", "Entrance", "Interactive LED welcome wall", "Hardware", "LED panels", 24, "LED panel P2.6", undefined, D(2027, 2, 20), undefined, "No", "Draft: not released"]);
+    expect((lines.getRow(2).values as unknown[]).slice(1)).toEqual(["L0001", "D001", "Entrance", "Interactive LED welcome wall", "Hardware", "LED panels", 24, "LED panel P2.6", undefined, D(2027, 2, 20), undefined, "From stock", "No", "Draft: not released"]);
   });
   it("an untouched export is all Unchanged", async () => {
     const p = await planOf(await editExport(existingPlan(), () => undefined), existingPlan());
@@ -456,7 +456,7 @@ describe("8. the file itself", () => {
   it("ignores the progress, released and reference image columns even when they are edited", async () => {
     const bytes = await editExport(releasedPlan(), (wb) => {
       const d = wb.getWorksheet("Deliverables")!; d.getCell("G2").value = "http://bad.example/image.png"; d.getCell("H2").value = "No"; d.getCell("I2").value = "All done";
-      const b = wb.getWorksheet("Breakdown")!; b.getCell("L2").value = "No"; b.getCell("M2").value = "Returned 24 of 24 sent"; b.getCell("M3").value = "Task done";
+      const b = wb.getWorksheet("Breakdown")!; b.getCell("M2").value = "No"; b.getCell("N2").value = "Returned 24 of 24 sent"; b.getCell("N3").value = "Task done"; b.getCell("O2").value = "Arabic";
     });
     const p = await planOf(bytes, releasedPlan());
     expect(p.summary).toEqual({ add: 0, update: 0, unchanged: 4, attention: 0 });

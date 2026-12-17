@@ -13,7 +13,9 @@ import { parseTrackerFilter } from "@/lib/projects/delivery-plan/tracker";
 import { todayIso } from "@/lib/projects/format";
 import { createClient } from "@/lib/supabase/server";
 import { RegisterView } from "@/components/projects/deliverables/output-views";
-import { loadRegister } from "@/lib/projects/phase2/data";
+import { loadProjectFileChoices, loadRegister } from "@/lib/projects/phase2/data";
+import { loadOsExtras } from "@/lib/projects/delivery-plan/os-data";
+import { trackerNeedsRegister } from "@/lib/projects/delivery-plan/register-need";
 import { filterRegister, parseRegisterFilter, type RegisterFilter } from "@/lib/projects/phase2/model";
 
 export const metadata = { title: "Tracker" };
@@ -52,6 +54,22 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
   const stock: Option[] = (stockRes.data ?? []).map((s) => ({ id: s.id, name: s.name }));
   const images: Option[] = (fileRes.data ?? []).map((f) => ({ id: f.id, name: f.label || f.original_name || "Image" }));
 
+  // Enginious OS 2A + 2B: one bounded read for languages, inputs, handover links and file links. `not_installed` = the plan draws as before; an error is said once on the page.
+  const osRes = await loadOsExtras(id);
+  const extras = osRes.state === "ok" ? osRes.extras : null;
+  // A technology already grouped under an activation (confirmed link) is not "not in the plan yet": the existing pending list does not know about links.
+  const linked = new Set((extras?.scope ?? []).filter((t) => t.state === "confirmed").map((t) => t.name.trim().toLowerCase()));
+  const shownPlan = plan.scope && linked.size > 0
+    ? { ...plan, scope: { ...plan.scope, pending: (plan.scope.pending ?? []).filter((t) => !linked.has(String((t as { name?: string }).name ?? "").trim().toLowerCase())) } }
+    : plan;
+  // The register (Submitted and Approved of the English / Arabic tracks, tagged or not) and the choosable files are read only when something on the page can use them.
+  const trackerView = sp.view === "timeline" || sp.view === "work-schedule" ? "timeline" : sp.view === "deliverables" ? "deliverables" : sp.view === "sheet" && extras ? "sheet" : sp.view === "inputs" && extras ? "inputs" : "breakdown";
+  const needsFiles = !!extras && !readOnly || (!!extras && extras.file_links.length + extras.inputs.length > 0);
+  const [trackRegister, fileChoices] = await Promise.all([
+    trackerNeedsRegister(trackerView, plan, extras) ? loadRegister(id) : Promise.resolve(null),
+    needsFiles && sp.view !== "timeline" ? loadProjectFileChoices(id) : Promise.resolve(null),
+  ]);
+
   // The Deliverables view: the register from the same records as the task panel (one database read, scoped to this person).
   let deliverablesSlot: React.ReactNode = null;
   if (sp.view === "deliverables") {
@@ -73,9 +91,10 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
   return (
     <div className="space-y-4">
       {sp.from === "handover" ? <Alert role="status" data-testid="dp-welcome">This project was created from the accepted handover. Start here: <strong>press Bring in accepted technologies</strong> (the accepted technologies are not added automatically), then assign and schedule what each needs and release it. The <Link href={`/projects/${id}/work`} className="font-medium underline">Work overview</Link> is one click away.</Alert> : null}
-    <DeliveryPlanView projectId={id} plan={plan} userId={ctx.userId} readOnly={readOnly} statusWord={view.project.status} members={members} stock={stock} stockFailed={!!stockRes.error}
+    <DeliveryPlanView projectId={id} plan={shownPlan} userId={ctx.userId} readOnly={readOnly} statusWord={view.project.status} members={members} stock={stock} stockFailed={!!stockRes.error}
       images={images} imagesFailed={!!fileRes.error} nameOfUser={view.nameOf}
-      view={sp.view === "timeline" || sp.view === "work-schedule" ? "timeline" : sp.view === "deliverables" ? "deliverables" : "breakdown"} deliverablesSlot={deliverablesSlot} initialFilter={parseTrackerFilter(sp.show)} initialQuery={typeof sp.q === "string" ? sp.q.slice(0, 100) : ""} openKey={typeof sp.open === "string" && /^D\d{3,}$/.test(sp.open) ? sp.open : null} today={todayIso()} />
+      view={trackerView}
+      extras={extras} extrasFailed={osRes.state === "error" || osRes.state === "denied"} register={trackRegister && trackRegister.state === "ok" ? trackRegister.data.rows : null} fileChoices={fileChoices} deliverablesSlot={deliverablesSlot} initialFilter={parseTrackerFilter(sp.show)} initialQuery={typeof sp.q === "string" ? sp.q.slice(0, 100) : ""} openKey={typeof sp.open === "string" && /^D\d{3,}$/.test(sp.open) ? sp.open : null} today={todayIso()} />
     </div>
   );
 }

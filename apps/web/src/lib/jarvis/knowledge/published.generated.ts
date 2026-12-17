@@ -3293,6 +3293,76 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-tracker-fast-entry",
+    "area": "projects",
+    "title": "Build a project fast on the Tracker: group technologies, paste rows and use the Sheet",
+    "keywords": [
+      "group technologies under one activation",
+      "accepted handover technologies",
+      "paste from Excel",
+      "paste rows from a spreadsheet",
+      "the Sheet",
+      "edit many requirements at once",
+      "fill down",
+      "filter Arabic",
+      "filter hardware",
+      "copy structure of an activation"
+    ],
+    "summary": "The Project Manager can turn an accepted handover into a plan quickly and check it in the Tracker or in the Sheet, which is the same plan drawn as a spreadsheet. Nothing is released by any of these steps.",
+    "steps": [
+      "Open the project's Tracker. In Accepted handover (one line once the plan has activations: press Review or group technologies to open it), tick the technologies that belong to one screen or activation, choose New activation (type its name) or an existing one, press Review grouping and check the list, then press Confirm grouping. Pressing it again changes nothing. Technologies already grouped no longer appear in Bring in accepted technologies.",
+      "Open an activation and press Quick add, then Paste from a spreadsheet. Paste cells copied from Excel or Google Sheets (a header row with Requirement, Quantity, Section, Supply, Notes, Language, Assigned to, Start and Needed by is read when present; otherwise choose each column). Press Preview: it shows how many are new, already in the plan, repeated, unusable or not allowed, and adds nothing. Press Confirm to add only the new ones; pasting the same list again adds nothing.",
+      "To edit many requirements together, open Views and choose Sheet. Choose a tab (Hardware, Content, Apps, Engineering & integration, Site work), change cells, then press Save once. If someone else changed the same cell first, your change is kept and shown beside theirs so you can choose. A requirement that is already released is read-only there; use Correction on the Tracker for that. You can only change the sections you are allowed to edit.",
+      "Use the chips Hardware, Arabic and Client inputs in either view to see the same activations or rows. On a phone the Sheet is a list of cards, each with its own edit action. Press Copy structure on an activation to start another with the same requirements as drafts (no dates, owners, files or tasks are copied).",
+      "If a list says it could not load, it is a loading problem, not an empty plan: reload, and tell an administrator if it keeps happening."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/delivery"
+    ]
+  },
+  {
+    "id": "projects-tracker-languages-inputs-files",
+    "area": "projects",
+    "title": "Track Arabic and English content, client inputs and files on the Tracker",
+    "keywords": [
+      "Arabic version of a video",
+      "English and Arabic content",
+      "arabic revision",
+      "client inputs",
+      "missing asset from the agency",
+      "request an input",
+      "record what was received",
+      "reopen an input",
+      "attach photo to a requirement",
+      "workshop photo",
+      "installation evidence",
+      "mark verified on the device"
+    ],
+    "summary": "Each language of a piece of content is its own requirement, so asking for an Arabic revision never changes the approved English version. The same activation also keeps what you are waiting for from the client or an agency, and the photos that prove the work.",
+    "steps": [
+      "Open an activation and look at Languages. Each requirement shows five answers: received, produced, submitted, approved and verified. Use Set language to mark a requirement English or Arabic. A language an activation does not need can be marked not applicable.",
+      "When Arabic needs a change after English was approved, ask for the revision on the Arabic requirement only. Its own version history shows the change request; the English approval stays as it was.",
+      "Press Mark verified (device test) after the content was played on the real device. Verified is kept apart from approved; only the Project Manager withdraws it, and when a newer version replaces the approved one you verify the new version on a device again. For something you are waiting for (a logo, a script, an access letter), open Views, choose Client inputs and press Request input: say what is needed, who provides it (client, agency or internal), the format, the follow-up owner and the deadline. The card says what is missing and who acts next.",
+      "When it arrives, press Record received (choose the file, or write a note), then Decide: accept it, reject it with a reason, ask a question, or Reopen: ask for it again. It stays one record with its whole history.",
+      "To attach evidence such as a fabrication photo, use Choose an existing file or Upload here on the activation, the requirement or the input, and pick its role. Opening a file checks your access first; a file you may not open is never named to you. Only the Project Manager and the delegate of the section can change these; others on the project can read them, and a finished project is read-only."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/delivery"
+    ]
+  },
+  {
     "id": "sales-overview",
     "area": "sales",
     "title": "How Sales & CRM works",
