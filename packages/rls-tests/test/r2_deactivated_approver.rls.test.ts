@@ -140,4 +140,5 @@ function suite(after: boolean) {
 }
 suite(false);
 suite(true);
-afterAll(() => writeFileSync(process.env.OBSERVED_OUT ?? "/tmp/r2-stack/observed.json", JSON.stringify(OBSERVED, null, 1)));
+// Observations are written only when asked for (OBSERVED_OUT=<file>), so CI needs no local directory.
+afterAll(() => { if (process.env.OBSERVED_OUT) writeFileSync(process.env.OBSERVED_OUT, JSON.stringify(OBSERVED, null, 1)); });
