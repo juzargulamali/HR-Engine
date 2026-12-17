@@ -58,11 +58,11 @@ The same job is open at every step: Prepare, Pick, Send, Receive. Each item show
 Receive starts from what was sent and is still out, so nothing is typed again. You record what came back and its condition; what you leave unticked stays out. Good equipment is available again at once. Damaged equipment, or equipment needing a check, is held and cannot be reserved until warehouse staff at that warehouse inspect it and record the check.
 
 1. Open the job from Today with Receive return, or open the job and choose Receive.
-   Equipment still out on an archived project can still be booked back: pick the project in the Return form (it is labelled "archived, equipment still out"). An archived project with nothing out is not listed, and nothing new can be sent to it.
 2. Tick each unit that is back and choose its condition; type how many counted items came back.
 3. Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out.
 4. Press Receive return, check the list and confirm.
 5. To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition.
+6. Equipment still out on an archived project can be booked back: pick it in the Return form, labelled "archived, equipment still out". An archived project with nothing out is not listed.
 
 ## Send a transfer to another place
 - id: inventory-transfer-send

@@ -308,13 +308,14 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "check condition",
       "inspection"
     ],
-    "summary": "Receive starts from what was sent and is still out, so nothing is typed again. You record what came back and its condition; what you leave unticked stays out. Good equipment is available again at once. Damaged equipment, or equipment needing a check, is held and cannot be reserved until warehouse staff at that warehouse inspect it and record the check. Equipment still out on an archived project can still be booked back: pick the project in the Return form (it is labelled \"archived, equipment still out\"). An archived project with nothing out is not listed, and nothing new can be sent to it.",
+    "summary": "Receive starts from what was sent and is still out, so nothing is typed again. You record what came back and its condition; what you leave unticked stays out. Good equipment is available again at once. Damaged equipment, or equipment needing a check, is held and cannot be reserved until warehouse staff at that warehouse inspect it and record the check.",
     "steps": [
       "Open the job from Today with Receive return, or open the job and choose Receive.",
       "Tick each unit that is back and choose its condition; type how many counted items came back.",
       "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out.",
       "Press Receive return, check the list and confirm.",
-      "To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition."
+      "To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition.",
+      "Equipment still out on an archived project can be booked back: pick it in the Return form, labelled \"archived, equipment still out\". An archived project with nothing out is not listed."
     ],
     "links": [
       {
