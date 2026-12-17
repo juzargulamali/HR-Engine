@@ -754,6 +754,25 @@ export async function requestUnitCandidates(ctx: InventoryContext, requestId: st
 // What the movement forms need
 // ---------------------------------------------------------------------------------------------------------------
 
+type ProjectBrief = { id: string; company_id: string; reference: string; name: string; status: string };
+
+/** Archived projects of these companies that still hold warehouse equipment (a failed read says so, it never reads as "none"). */
+async function loadArchivedHolding(db: Awaited<ReturnType<typeof createClient>>, companyIds: string[]): Promise<ProjectBrief[]> {
+  const { data: archived, error } = await db.from("proj_projects").select("id, company_id, reference, name, status").in("company_id", companyIds).eq("status", "archived").order("name").limit(500);
+  fail("archived projects", error);
+  const list = (archived ?? []) as ProjectBrief[];
+  if (list.length === 0) return [];
+  const ids = list.map((p) => p.id);
+  const [units, balances] = await Promise.all([
+    db.from("inv_units").select("project_id").eq("custody_kind", "project").in("project_id", ids).limit(2000),
+    db.from("inv_balances").select("project_id").eq("holder_kind", "project").gt("qty", 0).in("project_id", ids).limit(2000),
+  ]);
+  fail("equipment still out on archived projects", units.error);
+  fail("equipment still out on archived projects", balances.error);
+  const holding = new Set([...(units.data ?? []), ...(balances.data ?? [])].map((r) => r.project_id));
+  return list.filter((p) => holding.has(p.id));
+}
+
 export async function loadFormContext(ctx: InventoryContext, needs: { projects?: boolean; requests?: boolean; transfers?: boolean; rentals?: boolean }): Promise<FormContext> {
   const db = await createClient();
   const operable = ctx.locations.filter((l) => l.is_active && canOperateLocation(ctx.grants, l.company_id, l.id, ctx.assignedLocationIds));
@@ -780,6 +799,10 @@ export async function loadFormContext(ctx: InventoryContext, needs: { projects?:
     wantTransfers ? loadXIncoming(operable.map((l) => l.id), db) : Promise.resolve([]),
   ]);
   fail("projects", projects.error);
+  // Equipment still out on an ARCHIVED project must be receivable (inv_return_from_project does not check the project's status). Archived projects are listed
+  // only when they hold equipment (a unit in project custody or a counted balance above zero); two batched reads, never one per project. The forms keep them
+  // out of every picker except Return.
+  const archivedHolding = needs.projects && companyIds.length > 0 ? await loadArchivedHolding(db, companyIds) : [];
   fail("requests", requests.error);
   fail("transfers", transfers.error);
   fail("rentals", rentals.error);
@@ -829,7 +852,7 @@ export async function loadFormContext(ctx: InventoryContext, needs: { projects?:
   const ownTransferIds = new Set(trs.map((t) => t.id));
   return {
     locations, destinations: [...destinations, ...sharedDestinations],
-    projects: (projects.data ?? []).map((p) => ({ id: p.id, companyId: p.company_id, reference: p.reference, name: p.name, status: p.status })),
+    projects: [...(projects.data ?? []), ...archivedHolding].map((p) => ({ id: p.id, companyId: p.company_id, reference: p.reference, name: p.name, status: p.status })),
     requests: (requests.data ?? []).map((r) => ({ id: r.id, companyId: r.company_id, code: r.code, kind: r.kind, projectId: r.project_id, employeeId: r.employee_id, title: r.title, status: r.status, expectedReturnAt: r.expected_return_at ?? r.needed_until })),
     transfers: [
       ...trs.map((t) => ({ id: t.id, code: t.code, companyId: t.company_id, fromLocationId: t.from_location_id, fromName: routeName(t.from_location_id, t.company_id), toLocationId: t.to_location_id, toName: routeName(t.to_location_id, t.company_id), expectedAt: t.expected_at, carrier: t.carrier, reference: t.reference, dispatchedAt: t.dispatched_at, held: heldByTransfer.get(t.id) ?? [], sentLines: sentLines.get(t.id) ?? null })),
