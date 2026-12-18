@@ -156,9 +156,9 @@ export async function GET(request: Request) {
   const pageSize = DEFAULT_PAGE_SIZE;
   const couldNotLoad = (message: string) => NextResponse.json({ error: message }, { status: 500 });
 
-  const employeesRead = await fetchAllRows<{ id: string; country_code: string; hire_date: string }>(
+  const employeesRead = await fetchAllRows<{ id: string; country_code: string; hire_date: string; created_at?: string | null }>(
     "employees",
-    (from, to) => admin.from("employees").select("id, country_code, hire_date", { count: "exact" }).eq("employment_status", "active").is("deleted_at", null).order("id").range(from, to),
+    (from, to) => admin.from("employees").select("id, country_code, hire_date, created_at", { count: "exact" }).eq("employment_status", "active").is("deleted_at", null).order("id").range(from, to),
     pageSize,
   );
   if (employeesRead.error !== null) return couldNotLoad(employeesRead.error);
@@ -245,15 +245,21 @@ export async function GET(request: Request) {
   }
 
   const { grantTotalByKey, ambiguousKeys, heldReasonByKey } = classifyLedgerRows(historyRows as unknown as AnnualLeaveLedgerRow[]);
-  // Start of the automatic-accrual period: the earliest cron accrual on
-  // record. An employee who started on/before it and has no recorded grant
-  // history pre-dates automatic accrual, so their true balance is unknown
-  // (held for HR). With no cron accrual on record yet, nobody who started
-  // before their own current month has a trustworthy baseline either.
-  const earliestPolicyRunAccrual = historyRows
-    .filter((r) => r.entry_type === "accrual" && r.reference_type === "policy_run" && r.txn_date)
-    .map((r) => String(r.txn_date).slice(0, 10))
-    .sort()[0];
+  // QA item 3: NO global / cross-employee baseline. Another employee's
+  // ledger row (the earliest policy_run, a rolling first-of-month, another
+  // company's data) says nothing about THIS person's history, so it never
+  // releases anyone. With no grant history, an employee is released only by
+  // their OWN record: it was created on/before their own hire date (so it
+  // cannot pre-date the system) and they have no other ledger row for the
+  // key. Anything else stays held for HR (owner decision pending: an
+  // explicit per-employee accrual-start marker; see the pack notes).
+  const keysWithAnyHistory = new Set(historyRows.map((r) => `${r.employee_id}:${r.leave_type_code}`));
+  const recordCreatedOnOrBeforeHire = (employee: { hire_date: string; created_at?: string | null }) => {
+    if (!employee.created_at) return false;
+    const created = Date.parse(employee.created_at);
+    // One day of slack for a record created late on the eve of the hire date in another timezone.
+    return Number.isFinite(created) && created <= Date.parse(employee.hire_date) + 2 * 24 * 60 * 60 * 1000 - 1;
+  };
   const heldForHr: AmbiguousBaseline[] = [];
   const holdKey = (employeeId: string, leaveTypeCode: string, code: keyof typeof HELD_REASON_TEXT) =>
     heldForHr.push({ employeeId, leaveTypeCode, reasonCode: code, reason: HELD_REASON_TEXT[code] });
@@ -336,8 +342,7 @@ export async function GET(request: Request) {
           // employee who started on/before the automatic-accrual period began
           // has days taken/granted before the system that nobody can see, so
           // the whole lifetime figure must not be granted. Never guess.
-          const periodStart = earliestPolicyRunAccrual ?? `${employeeAccrualMonth}-01`;
-          if (employee.hire_date < periodStart) {
+          if (keysWithAnyHistory.has(key) || !recordCreatedOnOrBeforeHire(employee)) {
             skipped += 1;
             holdKey(employee.id, leaveType.leave_type_code, "no_baseline_existing_employee");
             continue;
