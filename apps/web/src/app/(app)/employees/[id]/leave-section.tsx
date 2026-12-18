@@ -41,7 +41,7 @@ export async function LeaveSection({
   const supabase = await createClient();
   const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, { data: recoveryCreditRequests, error: recoveryError }, openingLeave, openingComp] = await Promise.all([
     supabase.from("leave_balances").select("leave_type_code, balance_days").eq("employee_id", employeeId),
-    supabase.from("comp_day_balances").select("balance_days").eq("employee_id", employeeId).maybeSingle(),
+    supabase.rpc("comp_day_spendable", { p_employee_id: employeeId }),
     supabase
       .from("leave_requests")
       .select("id, leave_type_code, start_date, end_date, total_days, status")
@@ -68,7 +68,7 @@ export async function LeaveSection({
   ]);
 
   // Each part stands alone: a failed read says so (never "0 days" or "No ... yet") and the other parts still show.
-  const balancesFailed = !!(balancesError || compError);
+  const balancesFailed = !!(balancesError || compError || compBalance === null || compBalance === undefined);
   const here = `/employees/${employeeId}`;
 
   return (
@@ -89,7 +89,7 @@ export async function LeaveSection({
           <CardHeader>
             <CardTitle className="text-sm font-medium text-muted-foreground">Comp-off</CardTitle>
           </CardHeader>
-          <CardContent className="text-2xl font-semibold">{compBalance?.balance_days ?? 0} days</CardContent>
+          <CardContent className="text-2xl font-semibold">{Number(compBalance)} days</CardContent>
         </Card>
       </div>
       )}

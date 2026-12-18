@@ -290,31 +290,47 @@ export default async function ApprovalsPage() {
     employeeIds.length > 0 && leaveTypeCodes.length > 0
       ? supabase.from("leave_balances").select("employee_id, leave_type_code, balance_days").in("employee_id", employeeIds).in("leave_type_code", leaveTypeCodes)
       : Promise.resolve({ data: [] as never[], error: null }),
+    // The ONE spendable Recovery figure (comp_day_spendable_many): expired days excluded and cancellations returned to the credit they came from, exactly what the approval itself will use.
+    // At most 500 people per call; the page lists far fewer, but it chunks anyway so the bound holds.
     employeeIds.length > 0
-      ? supabase.from("comp_day_balances").select("employee_id, balance_days").in("employee_id", employeeIds)
-      : Promise.resolve({ data: [] as never[], error: null }),
+      ? (async () => {
+          const out: { employee_id: string; spendable: number | string | null }[] = [];
+          for (let i = 0; i < employeeIds.length; i += 200) {
+            const { data, error } = await supabase.rpc("comp_day_spendable_many", { p_employee_ids: employeeIds.slice(i, i + 200) });
+            if (error) return { data: null, error };
+            out.push(...((data ?? []) as { employee_id: string; spendable: number | string | null }[]));
+          }
+          return { data: out, error: null };
+        })()
+      : Promise.resolve({ data: [] as { employee_id: string; spendable: number | string | null }[], error: null }),
     leaveTypeCodes.length > 0
       ? supabase.from("deduction_priority_rules").select("company_id, country_code, leave_type_code, source_ledger, effective_from").in("leave_type_code", leaveTypeCodes)
       : Promise.resolve({ data: [] as never[], error: null }),
   ]);
   // When a balance read failed the page cannot tell enough from short, so it says that instead of flagging every request.
-  const balanceCheckFailed = !!(leaveBalanceError || compDayError || rulesError);
+  // A person whose spendable figure did not come back (or came back NULL) cannot be checked: that is "could not load", never a zero that flags or clears the request.
+  const compDayMissing = employeeIds.some((id) => !(compDayBalances ?? []).some((b) => b.employee_id === id && b.spendable !== null && b.spendable !== undefined));
+  const balanceCheckFailed = !!(leaveBalanceError || compDayError || rulesError || compDayMissing);
   track("leave balances", leaveBalanceError ?? compDayError ?? rulesError);
   const leaveBalanceByKey = new Map((leaveBalances ?? []).map((b) => [`${b.employee_id}:${b.leave_type_code}`, Number(b.balance_days)]));
-  const compDayBalanceByEmployee = new Map((compDayBalances ?? []).map((b) => [b.employee_id, Number(b.balance_days)]));
+  const compDayBalanceByEmployee = new Map((compDayBalances ?? []).map((b) => [b.employee_id, Number(b.spendable ?? 0)]));
 
   function hasInsufficientBalance(request: { employee_id: string; leave_type_code: string; start_date: string; total_days: number | string }): boolean {
     const employee = employeeById.get(request.employee_id);
     if (!employee || balanceCheckFailed) return false;
     const leaveBalance = leaveBalanceByKey.get(`${request.employee_id}:${request.leave_type_code}`) ?? 0;
-    const usesCompDay = (deductionRules ?? []).some(
+    // Mirrors decide_leave_approval(): only the funding sources CONFIGURED for this leave type (for this employee's company/country as of the
+    // start date) can be spent. A leave type with no configured rule falls back to its own leave ledger (annual, sick); a type that has rules
+    // (Recovery Leave: comp days only) never spends a leave-ledger balance, so a stray ledger balance must not hide the shortfall.
+    const matchingRules = (deductionRules ?? []).filter(
       (r) =>
         r.leave_type_code === request.leave_type_code &&
-        r.source_ledger === "comp_day" &&
         r.effective_from <= request.start_date &&
         (r.company_id === employee.company_id || (r.company_id === null && r.country_code === employee.country_code)),
     );
-    const available = leaveBalance + (usesCompDay ? (compDayBalanceByEmployee.get(request.employee_id) ?? 0) : 0);
+    const usesCompDay = matchingRules.some((r) => r.source_ledger === "comp_day");
+    const usesLeaveLedger = matchingRules.length === 0 || matchingRules.some((r) => r.source_ledger === "leave_ledger");
+    const available = (usesLeaveLedger ? leaveBalance : 0) + (usesCompDay ? (compDayBalanceByEmployee.get(request.employee_id) ?? 0) : 0);
     return Number(request.total_days) > available;
   }
 

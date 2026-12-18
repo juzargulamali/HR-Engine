@@ -18,8 +18,10 @@ import { workModeLabel } from "@/lib/recovery/labels";
 import { RegisterTable } from "./register-table";
 import { BackLink } from "@/components/workspace/list-memory";
 import { InfoHint } from "@/components/ui/info-hint";
-import { reviewFlagLabel } from "@/lib/recovery/labels";
-import type { Colleague, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
+import { formatHoursMinutes, reviewFlagLabel } from "@/lib/recovery/labels";
+import type { Colleague, OpenSessionRef, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
+import { leaveReviewState, overlapNeedsDecision, reviewKey, type LeaveReviewRowFact } from "@/lib/attendance/leave-review-status";
+import { leaveOverlapReason, leaveWorkOverlap } from "@/lib/attendance/open-session";
 
 export const metadata = { title: "Attendance" };
 
@@ -34,9 +36,9 @@ const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "dest
 export default async function AttendancePage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; companyId?: string; q?: string; filter?: string; manual?: string; employee?: string; from?: string }>;
+  searchParams: Promise<{ date?: string; companyId?: string; q?: string; filter?: string; manual?: string; employee?: string; from?: string; resolve?: string }>;
 }) {
-  const { date, companyId: companyIdParam, q: qParam, filter: filterParam, manual: manualParam, employee: employeeParam, from: fromParam } = await searchParams;
+  const { date, companyId: companyIdParam, q: qParam, filter: filterParam, manual: manualParam, employee: employeeParam, from: fromParam, resolve: resolveParam } = await searchParams;
   const session = await getCurrentSession();
   if (!session) return null;
 
@@ -136,7 +138,70 @@ export default async function AttendancePage({
   const colleagues: Colleague[] = (colleagueRows ?? []).map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}` }));
   const nameById = new Map(colleagues.map((c) => [c.id, c.name]));
 
-  const allRows: RegisterRowView[] = (registerData ?? []).map((r) => ({
+  // One batched read each, for the whole register (never per row, never the full history): the id of each clocked-in person's open session (the register
+  // function returns who is clocked in, not which session) and the approved leave of the people with recorded work on a leave day. Both go through the
+  // signed-in user's own row-level security. A failed read is kept apart from "none".
+  const registerRows = registerData ?? [];
+  const clockedInIds = registerRows.filter((r) => r.clock_status === "clocked_in").map((r) => r.employee_id);
+  // Everyone on approved leave that date: their recorded work is judged per LOCAL date from their segments (work that crossed midnight is split), not from the register's total.
+  const workOnLeaveIds = registerRows.filter((r) => r.on_leave).map((r) => r.employee_id);
+  const dayBefore = new Date(Date.parse(`${workDate}T00:00:00Z`) - 2 * 86_400_000).toISOString();
+  const dayAfter = new Date(Date.parse(`${workDate}T00:00:00Z`) + 3 * 86_400_000).toISOString();
+  const [openSessionsRes, leaveRes, leaveSegmentsRes] = await Promise.all([
+    clockedInIds.length > 0
+      ? supabase.from("attendance_sessions").select("id, employee_id, clock_in_at").eq("status", "open").in("employee_id", clockedInIds)
+      : Promise.resolve({ data: [] as { id: string; employee_id: string; clock_in_at: string }[], error: null }),
+    workOnLeaveIds.length > 0
+      ? supabase
+          .from("leave_requests")
+          .select("id, employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end")
+          .eq("status", "approved")
+          .is("deleted_at", null)
+          .in("leave_type_code", ["annual", "recovery"])
+          .in("employee_id", workOnLeaveIds)
+          .lte("start_date", workDate)
+          .gte("end_date", workDate)
+      : Promise.resolve({ data: [] as { id: string; employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
+    workOnLeaveIds.length > 0
+      ? supabase
+          .from("attendance_segments")
+          .select("employee_id, segment_start, segment_end")
+          .in("employee_id", workOnLeaveIds)
+          .lt("segment_start", dayAfter)
+          .or(`segment_end.is.null,segment_end.gte.${dayBefore}`)
+      : Promise.resolve({ data: [] as { employee_id: string; segment_start: string; segment_end: string | null }[], error: null }),
+  ]);
+  const openSessionByEmployee = new Map<string, OpenSessionRef>((openSessionsRes.data ?? []).map((s) => [s.employee_id, { id: s.id, clockIn: s.clock_in_at }]));
+  const leaveByEmployee = new Map<string, { id: string; leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
+  for (const l of leaveRes.data ?? []) {
+    const list = leaveByEmployee.get(l.employee_id) ?? [];
+    list.push({ id: l.id, leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
+    leaveByEmployee.set(l.employee_id, list);
+  }
+  const segmentsByEmployee = new Map<string, { start: string; end: string | null }[]>();
+  for (const sg of leaveSegmentsRes.data ?? []) {
+    const list = segmentsByEmployee.get(sg.employee_id) ?? [];
+    list.push({ start: sg.segment_start, end: sg.segment_end });
+    segmentsByEmployee.set(sg.employee_id, list);
+  }
+  const openSessionsFailed = !!openSessionsRes.error;
+  const leaveReadFailed = !!leaveRes.error || !!leaveSegmentsRes.error;
+
+  // ONE batched read of HR's review decisions for the visible overlap days (never per row), through the signed-in HR user's own row-level security.
+  const overlapByEmployee = new Map(registerRows.map((r) => [r.employee_id, leaveWorkOverlap(workDate, segmentsByEmployee.get(r.employee_id) ?? [], generatedAt, r.timezone, leaveByEmployee.get(r.employee_id) ?? [])]));
+  const overlapRequestIds = [...new Set([...overlapByEmployee.values()].flatMap((o) => (o?.requestId ? [o.requestId] : [])))];
+  let reviewRows: LeaveReviewRowFact[] = [];
+  let reviewReadFailed = false;
+  if (overlapRequestIds.length > 0) {
+    const reviewRes = await (supabase as unknown as { from: (t: string) => { select: (c: string) => { in: (c: string, v: string[]) => Promise<{ data: LeaveReviewRowFact[] | null; error: unknown }> } } })
+      .from("leave_day_reviews")
+      .select("leave_request_id, local_date, status, decision")
+      .in("leave_request_id", overlapRequestIds);
+    if (reviewRes.error) reviewReadFailed = true;
+    else reviewRows = reviewRes.data ?? [];
+  }
+
+  const allRows: RegisterRowView[] = registerRows.map((r) => ({
     employeeId: r.employee_id,
     name: r.employee_name,
     timeZone: r.timezone,
@@ -157,14 +222,18 @@ export default async function AttendancePage({
     onLeave: r.on_leave,
     hrRecorded: r.hr_recorded,
     manualHours: r.manual_hours == null ? null : Number(r.manual_hours),
+    openSession: openSessionByEmployee.get(r.employee_id) ?? null,
+    leaveOverlap: overlapByEmployee.get(r.employee_id) ?? null,
+    leaveReview: leaveReviewState(overlapByEmployee.get(r.employee_id) ?? null, reviewRows, reviewReadFailed),
   }));
+  const needsReviewRow = (r: RegisterRowView) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0 || overlapNeedsDecision(r.leaveOverlap, r.leaveReview ?? null);
 
   // Counts shown above the register. "Clocked in now" is a LIVE clock fact and
   // is deliberately separate from "Present on <date>" (presence stays Present
   // after clock-out). Neither ever infers an absence.
   const clockedInNow = allRows.filter((r) => r.clockStatus === "clocked_in").length;
   const presentOnDate = allRows.filter((r) => r.attendanceStatus === "present" || r.sessionCount > 0).length;
-  const needsReviewCount = allRows.filter((r) => r.recoverySummary === "needs_review" || r.presenceConflict || r.openAlertCount > 0).length;
+  const needsReviewCount = allRows.filter(needsReviewRow).length;
   const notStartedCount = allRows.filter((r) => r.clockStatus === "not_started" && r.attendanceStatus === "not_recorded").length;
 
   const needle = q.toLowerCase();
@@ -182,7 +251,7 @@ export default async function AttendancePage({
       case "leave":
         return r.onLeave || r.attendanceStatus === "leave";
       case "needs_review":
-        return r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0;
+        return needsReviewRow(r);
       default:
         return true;
     }
@@ -358,12 +427,14 @@ export default async function AttendancePage({
   }
 
   // A link from the HR queue or a profile names one employee: that row opens. Only someone in this company's register can be named.
-  const focusEmployeeId = employeeParam && allRows.some((r) => r.employeeId === employeeParam) ? employeeParam : null;
+  const resolveRow = resolveParam ? allRows.find((r) => r.openSession?.id === resolveParam) ?? null : null;
+  const focusEmployeeId = employeeParam && allRows.some((r) => r.employeeId === employeeParam) ? employeeParam : resolveRow?.employeeId ?? null;
   // Needs review leads the page: who, why, and a link straight to that person's row for this date.
-  const reviewRows = allRows.filter((r) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0);
+  const reviewRowsNeeding = allRows.filter(needsReviewRow);
   const reviewReasons = (r: RegisterRowView): string[] => [
     r.presenceConflict ? "Manual entry and clock records differ" : null,
     r.recoverySummary === "needs_review" ? "Recovery window waiting for HR verification" : null,
+    overlapNeedsDecision(r.leaveOverlap, r.leaveReview ?? null) && r.leaveOverlap ? leaveOverlapReason(r.leaveOverlap) : null,
     r.openAlertCount > 0 ? `${r.openAlertCount === 1 ? "1 open HR alert" : `${r.openAlertCount} open HR alerts`}` : null,
     ...r.reviewFlags.map(reviewFlagLabel),
   ].filter((x): x is string => x !== null);
@@ -435,20 +506,23 @@ export default async function AttendancePage({
         </Alert>
       ) : null}
       {registerError ? <Alert variant="destructive">Could not load the register: {registerError.message}</Alert> : null}
+      {openSessionsFailed ? <Alert variant="destructive">Could not load the open sessions, so Resolve is unavailable on this load. Nothing was changed; refresh to try again.</Alert> : null}
+      {reviewReadFailed ? <Alert variant="destructive">Could not load review status for work on leave days. Those days still show as needing a decision; refresh to try again.</Alert> : null}
+      {leaveReadFailed ? <Alert variant="destructive">Could not load approved leave, so the work-on-leave review cue may be missing on this load. Refresh to try again.</Alert> : null}
 
       {!showManual ? (
         <>
-          {reviewRows.length > 0 ? (
+          {reviewRowsNeeding.length > 0 ? (
             <Card data-testid="needs-review">
               <CardHeader>
                 <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle>Needs review ({reviewRows.length})</CardTitle>
+                  <CardTitle>Needs review ({reviewRowsNeeding.length})</CardTitle>
                   <InfoHint label="Needs review" testId="info-hint-needs-review">A day lands here when a manual entry and the clock records differ, a recovery window waits for HR to verify it, or an HR alert is open. Opening a row shows the sessions behind it, and Edit corrects the original record. When the record is corrected, the person leaves this list the next time the page loads.</InfoHint>
                 </div>
               </CardHeader>
               <CardContent>
                 <ul className="divide-y divide-border">
-                  {reviewRows.map((r) => (
+                  {reviewRowsNeeding.map((r) => (
                     <li key={r.employeeId} className="flex flex-wrap items-start justify-between gap-2 py-2" data-testid={`review-${r.employeeId}`}>
                       <div>
                         <p className="font-medium">{r.name} <span className="text-sm font-normal text-muted-foreground">{company.legal_name} · {workDate}</span></p>
@@ -477,7 +551,7 @@ export default async function AttendancePage({
             </CardHeader>
             <CardContent>
               {allRows.length > 0 ? (
-                <RegisterTable rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} />
+                <RegisterTable rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} nowIso={generatedAt} resolveSessionId={resolveParam ?? null} resolveGone={!!resolveParam && !resolveRow} />
               ) : (
                 <p className="text-muted-foreground">No active employees in this company yet.</p>
               )}

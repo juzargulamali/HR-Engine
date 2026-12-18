@@ -667,7 +667,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "new leave request",
       "day off"
     ],
-    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. JARVIS cannot read or change leave: use the screens.",
+    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. JARVIS cannot read or change leave: use the screens.",
     "steps": [
       "Open My Leave.",
       "Press the button for a new request and fill it in."
@@ -1066,6 +1066,11 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "title": "Review an attendance day that needs review",
     "keywords": [
       "attendance register",
+      "resolve",
+      "open session",
+      "forgot to clock out",
+      "never clocked out",
+      "work on leave",
       "needs review",
       "no record",
       "rest day",
@@ -1092,6 +1097,96 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "screens": [
       "/attendance",
       "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-attendance-resolve-open",
+    "area": "people",
+    "title": "Resolve a clock-in that was never closed",
+    "keywords": [
+      "resolve",
+      "open session",
+      "forgot to clock out",
+      "never clocked out",
+      "still clocked in",
+      "missed clock out",
+      "close session",
+      "overnight"
+    ],
+    "summary": "A register row whose clock-in started on an earlier day shows \"Since 14 Dec, 9 AM · Open 4d 2h\" and Resolve, even if it was only last night (for example 11:50 PM, seen after midnight). A clock that started today shows only \"since 09:00\". Resolve opens that session on the same screen.",
+    "steps": [
+      "Choose Resolve (or Resolve the open session on its Alerts row).",
+      "The finish date starts on the original day; for overnight work pick the next day. Enter the actual finish time and a reason. Forgot to clock out fills the reason.",
+      "Choose Close session, then Done. Later dates with no work, record or leave may be offered: choosing one opens Add missing attendance with that date already selected and the times blank. Enter times only if the person really worked that day. If the clock was closed exactly at midnight, the next day is offered too. Once saved, the optional dates refresh and the Resolve panel says the session is now closed."
+    ],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      },
+      {
+        "label": "Alerts",
+        "href": "/alerts"
+      }
+    ],
+    "screens": [
+      "/attendance",
+      "/alerts"
+    ]
+  },
+  {
+    "id": "people-attendance-work-on-leave",
+    "area": "people",
+    "title": "Recorded work on approved leave",
+    "keywords": [
+      "work on leave",
+      "worked on annual leave",
+      "recovery leave overlap",
+      "recorded work leave day",
+      "leave review cue"
+    ],
+    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is \"Open clock\", never counted; half days are not flagged. HR Admin can open Review (next topic). A reviewed row shows \"Reviewed: kept (no leave restored)\", \"Reviewed: restored half a day\" or \"Reviewed: restored one day\" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.",
+    "steps": [],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      }
+    ],
+    "screens": [
+      "/attendance"
+    ]
+  },
+  {
+    "id": "people-attendance-review-work-on-leave",
+    "area": "people",
+    "title": "Review work done on approved leave",
+    "keywords": [
+      "review work on leave",
+      "restore leave",
+      "restore half day",
+      "restore one day",
+      "keep leave charge",
+      "worked on approved leave",
+      "give back annual leave",
+      "leave day review"
+    ],
+    "summary": "Only an HR Admin of the person's company can do this. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.",
+    "steps": [
+      "Choose Review and read the facts.",
+      "If the day can be changed, choose Keep (no leave given back), Restore half (0.5 day) or Restore one day, and enter the reason. The reason is required and kept in the audit history.",
+      "Choose Continue, read the sentence, then Confirm. If the day's records changed after you opened it, reload and review again. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified. The row then says Reviewed (kept, restored half a day or restored one day); it stays in Needs review only if a Recovery window for that day still waits for HR to verify it, which is a separate check.",
+      "If the panel says \"Review only\", no change can be made there. This covers Recovery Leave, half days, any public holiday (even one that was charged), days paid from more than one source, work that may already be covered by Recovery credit (a window with no credit, request or entitlement does not count), an open clock, overlapping or edited records and requests already adjusted. The panel gives each reason in plain words. Speak to the person and use HR's normal adjustment process.",
+      "If the panel says it could not load, try again; do not assume nothing is there."
+    ],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      }
+    ],
+    "screens": [
+      "/attendance"
     ]
   },
   {

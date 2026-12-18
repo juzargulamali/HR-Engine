@@ -1847,6 +1847,8 @@ export interface Database {
       inv_project_note_status: { Row: InvProjectNoteStatusRow; Relationships: [] };
     };
     Functions: {
+      comp_day_spendable: { Args: { p_employee_id: string; p_as_of?: string | null }; Returns: number | null };
+      comp_day_spendable_many: { Args: { p_employee_ids: string[] }; Returns: { employee_id: string; spendable: number | null; review_needed: number }[] };
       employee_set_date_of_birth: { Args: { p_employee_id: string; p_expected: string | null; p_new: string | null }; Returns: string };
       employee_private_fields: { Args: { p_employee_id: string }; Returns: { personal_email: string | null; phone: string | null; date_of_birth: string | null }[] };
       birthdays_today: { Args: Record<string, never>; Returns: { kind: string; display_name: string; given_name: string | null; country_code: string }[] };
@@ -2514,6 +2516,9 @@ export interface Database {
         Args: { p_session_id: string; p_corrected_clock_out_at: string; p_reason: string };
         Returns: undefined;
       };
+      hr_get_leave_day_review: { Args: { p_request_id: string; p_local_date: string }; Returns: unknown };
+      hr_decide_leave_day_review: { Args: { p_request_id: string; p_local_date: string; p_decision: string; p_reason: string; p_evidence_token?: string }; Returns: unknown };
+      hr_list_leave_work_overlaps: { Args: { p_company_id: string; p_from: string; p_to: string }; Returns: unknown };
       terminate_employee: {
         Args: { p_employee_id: string; p_termination_date?: string };
         Returns: undefined;

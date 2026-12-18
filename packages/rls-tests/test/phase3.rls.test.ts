@@ -358,7 +358,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       try {
         await expect(
           db.asUser(USER_PEER, (query) =>
-            query("select submit_leave_request($1, $2, $3, $4, $5, $6, $7)", ["annual", "2026-07-11", "2026-07-11", false, false, 1, null]),
+            query("select submit_leave_request($1, $2, $3, $4, $5, $6, $7)", ["annual", "2026-07-13", "2026-07-13", false, false, 1, null]),
           ),
         ).rejects.toThrow(/No approval workflow is configured/);
       } finally {
@@ -370,7 +370,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       // submit_leave_request()'s own insert along with the routing failure,
       // not just the test harness's outer transaction.
       const after = await db.asUser(USER_HR, (query) =>
-        query("select id from leave_requests where employee_id = $1 and start_date = '2026-07-11'", [EMPLOYEE_PEER]),
+        query("select id from leave_requests where employee_id = $1 and start_date = '2026-07-13'", [EMPLOYEE_PEER]),
       );
       expect(after.rows).toEqual([]);
     });

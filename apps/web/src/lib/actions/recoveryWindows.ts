@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { canSeedPolicyDrafts, localDateTimeToUtcIso, resolveCountryTimeZone, SEED_POLICY_DRAFTS_BLOCKED_REASON } from "@enginious-hr/domain";
+import { canManageAttendance, canSeedPolicyDrafts, getBusinessDateString, isWeekend, localDateTimeToUtcIso, resolveCountryTimeZone, SEED_POLICY_DRAFTS_BLOCKED_REASON } from "@enginious-hr/domain";
+import { addDaysToDate, segmentLocalDates, uncoveredDates } from "@/lib/attendance/open-session";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
@@ -257,4 +258,66 @@ export async function closeMissingClockOut(input: z.input<typeof closeSchema>): 
   });
   revalidateRecoveryPages();
   return { error: error?.message ?? null };
+}
+
+const gapSchema = z.object({ employeeId: z.string().uuid(), finishLocalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+
+export interface UncoveredDatesResult {
+  error: string | null;
+  dates: string[];
+  truncated: boolean;
+}
+
+/**
+ * After HR closes an old open session: the later dates (up to yesterday, in the employee's own time zone) that carry no recorded work, no attendance record
+ * and no approved leave, and were working days. READ ONLY, run once on demand after a save (never per row, never polled), through the signed-in user's own
+ * row-level security: someone who cannot see the employee's attendance gets an error, not a list. It records nothing; the dates only become shortcuts to
+ * the existing "Add missing attendance" form.
+ */
+export async function listUncoveredDatesAfterClose(input: z.input<typeof gapSchema>): Promise<UncoveredDatesResult> {
+  const fail = (error: string): UncoveredDatesResult => ({ error, dates: [], truncated: false });
+  const parsed = gapSchema.safeParse(input);
+  if (!parsed.success) return fail("Invalid input.");
+  const { employeeId, finishLocalDate } = parsed.data;
+  const session = await getCurrentSession();
+  if (!session) return fail("Not signed in.");
+  const supabase = await createClient();
+  const { data: emp, error: empError } = await supabase.from("employees").select("country_code, company_id").eq("id", employeeId).maybeSingle();
+  if (empError) return fail("Could not load the employee.");
+  if (!emp) return fail("Employee not found.");
+  // The same test as the register itself and the database functions: HR Admin of the employee's own company.
+  if (!canManageAttendance(session.grants, emp.company_id)) return fail("Only HR Admin of this company may add or correct attendance.");
+  const timeZone = resolveCountryTimeZone(emp.country_code);
+  const today = getBusinessDateString(timeZone);
+  // The finish date itself is offered when the session really ended before its end of day (e.g. closed exactly at 00:00); coverage comes from the real segment overlap below.
+  const from = finishLocalDate;
+  const to = addDaysToDate(today, -1);
+  if (from > to) return { error: null, dates: [], truncated: false };
+
+  const windowStart = new Date(`${from}T00:00:00Z`).getTime() - 26 * 3600_000;
+  const windowEnd = new Date(`${today}T00:00:00Z`).getTime() + 26 * 3600_000;
+  const [segs, records, leave, holidays, country] = await Promise.all([
+    supabase.from("attendance_segments").select("segment_start, segment_end").eq("employee_id", employeeId).lt("segment_start", new Date(windowEnd).toISOString()).or(`segment_end.is.null,segment_end.gte.${new Date(windowStart).toISOString()}`),
+    supabase.from("attendance_records").select("work_date, status, source").eq("employee_id", employeeId).gte("work_date", from).lte("work_date", to),
+    supabase.from("leave_requests").select("start_date, end_date").eq("employee_id", employeeId).eq("status", "approved").is("deleted_at", null).lte("start_date", to).gte("end_date", from),
+    supabase.from("public_holidays").select("holiday_date").eq("country_code", emp.country_code).gte("holiday_date", from).lte("holiday_date", to),
+    supabase.from("countries").select("week_start_day, working_weekdays").eq("code", emp.country_code).single(),
+  ]);
+  if (segs.error || records.error || leave.error || holidays.error || country.error) return fail("Could not load the later dates. Nothing was changed; try again.");
+
+  const workDates = new Set<string>();
+  for (const s of segs.data ?? []) {
+    for (const d of segmentLocalDates(s.segment_start, s.segment_end, timeZone, today)) workDates.add(d);
+  }
+  const holidaySet = new Set((holidays.data ?? []).map((h) => h.holiday_date));
+  const { dates, truncated } = uncoveredDates({
+    from,
+    to,
+    workDates,
+    // A stale self-clock row reset to not_recorded (migration 20270123000200) is not a record: it must not hide a genuine gap. Manual records of any status count.
+    recordDates: new Set((records.data ?? []).filter((r) => !(r.status === "not_recorded" && r.source === "self_clock")).map((r) => r.work_date)),
+    leave: (leave.data ?? []).map((l) => ({ start: l.start_date, end: l.end_date })),
+    isRestDay: (d) => holidaySet.has(d) || isWeekend(d, country.data?.week_start_day ?? 1, country.data?.working_weekdays),
+  });
+  return { error: null, dates, truncated };
 }

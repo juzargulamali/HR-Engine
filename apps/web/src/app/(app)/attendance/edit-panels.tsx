@@ -79,14 +79,27 @@ export function AddMissingAttendanceForm({
   timeZone,
   defaultDate,
   colleagues,
+  blankTimes = false,
+  onSaved,
 }: {
   employeeId: string;
   timeZone: string;
   defaultDate: string;
   colleagues: Colleague[];
+  /** The later-dates shortcut after Resolve: the chosen DATE is filled in (and can be changed) but the clock-in and clock-out TIMES start empty: hours are never pre-filled for a day nobody has confirmed. */
+  blankTimes?: boolean;
+  /** Called once after a successful save (the Resolve panel re-reads its optional dates). */
+  onSaved?: () => void;
 }) {
-  const [start, setStart] = useState(`${defaultDate}T09:00`);
-  const [end, setEnd] = useState(`${defaultDate}T18:00`);
+  const [start, setStart] = useState(blankTimes ? "" : `${defaultDate}T09:00`);
+  const [end, setEnd] = useState(blankTimes ? "" : `${defaultDate}T18:00`);
+  // blankTimes mode: date and time are separate fields so the date can be pre-selected while the times stay empty.
+  const [startDate, setStartDate] = useState(defaultDate);
+  const [startTime, setStartTime] = useState("");
+  const [endDate, setEndDate] = useState(defaultDate);
+  const [endTime, setEndTime] = useState("");
+  const clockInLocal = blankTimes ? (startDate && startTime ? `${startDate}T${startTime}` : "") : start;
+  const clockOutLocal = blankTimes ? (endDate && endTime ? `${endDate}T${endTime}` : "") : end;
   const [mode, setMode] = useState("office");
   const [project, setProject] = useState("");
   const [lead, setLead] = useState("");
@@ -104,8 +117,8 @@ export function AddMissingAttendanceForm({
         startTransition(async () => {
           const result = await addMissingAttendance({
             employeeId,
-            clockInLocal: start,
-            clockOutLocal: end,
+            clockInLocal,
+            clockOutLocal,
             workMode: mode as "office",
             projectName: project,
             projectLeadEmployeeId: lead,
@@ -113,20 +126,47 @@ export function AddMissingAttendanceForm({
           });
           setError(result.error);
           setOk(!result.error);
-          if (!result.error) setReason("");
+          if (!result.error) {
+            setReason("");
+            onSaved?.();
+          }
         });
       }}
     >
       <p className="text-sm font-medium">Add missing attendance (recorded by HR)</p>
+      {blankTimes ? <p className="text-sm text-muted-foreground">The date {defaultDate} is selected. Enter the real clock-in and clock-out times only if the person worked that day. No times are filled in for you.</p> : null}
       <div className="flex flex-wrap gap-3">
-        <div className="space-y-1.5">
-          <Label htmlFor={`ms-${employeeId}`}>Clock-in ({timeZone})</Label>
-          <Input id={`ms-${employeeId}`} type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`me-${employeeId}`}>Clock-out ({timeZone})</Label>
-          <Input id={`me-${employeeId}`} type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
-        </div>
+        {blankTimes ? (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor={`msd-${employeeId}`}>Clock-in date ({timeZone})</Label>
+              <Input id={`msd-${employeeId}`} type="date" value={startDate} onChange={(e) => { setStartDate(e.target.value); if (endDate === startDate) setEndDate(e.target.value); }} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`ms-${employeeId}`}>Clock-in time</Label>
+              <Input id={`ms-${employeeId}`} type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`med-${employeeId}`}>Clock-out date ({timeZone})</Label>
+              <Input id={`med-${employeeId}`} type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`me-${employeeId}`}>Clock-out time</Label>
+              <Input id={`me-${employeeId}`} type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor={`ms-${employeeId}`}>Clock-in ({timeZone})</Label>
+              <Input id={`ms-${employeeId}`} type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`me-${employeeId}`}>Clock-out ({timeZone})</Label>
+              <Input id={`me-${employeeId}`} type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
+            </div>
+          </>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor={`mm-${employeeId}`}>Work mode</Label>
           <Select id={`mm-${employeeId}`} value={mode} onChange={(e) => setMode(e.target.value)}>

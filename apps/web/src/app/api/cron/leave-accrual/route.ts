@@ -11,7 +11,8 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAuthorizedCronRequest, SYSTEM_ACTOR_ID } from "@/lib/cron/auth";
 import { chunk } from "@/lib/cron/batch";
-import { classifyLedgerRows, type AnnualLeaveLedgerRow, type AmbiguousBaseline } from "@/lib/leaveLedger/classifyLedgerRows";
+import { fetchAllRows, DEFAULT_PAGE_SIZE } from "@/lib/cron/paging";
+import { classifyLedgerRows, HELD_REASON_TEXT, type AnnualLeaveLedgerRow, type AmbiguousBaseline } from "@/lib/leaveLedger/classifyLedgerRows";
 
 // Re-exported for this route's own test file and any other existing
 // importer — the classification logic itself now lives in
@@ -22,11 +23,22 @@ export { classifyLedgerRows, type AnnualLeaveLedgerRow, type AmbiguousBaseline }
 
 const INSERT_BATCH_SIZE = 500;
 
+// amount_days arrives as a numeric string from PostgREST; classifyLedgerRows applies Number().
+type HistoryRow = Omit<AnnualLeaveLedgerRow, "amount_days"> & { amount_days: number | string; txn_date?: string | null };
+
 function daysBetween(from: string, to: string): number {
   return Math.floor((Date.parse(to) - Date.parse(from)) / (24 * 60 * 60 * 1000));
 }
 
 const ENTITLEMENT_TO_DATE_COUNTRIES = new Set(["AE", "SA", "PL"]);
+
+// Owner rule: Recovery Leave never receives annual entitlement. The
+// entitlement-to-date formula is the ANNUAL leave formula; only this leave
+// type may be accrued by it, whatever accrual_method a policy row carries
+// for another leave type (the V2 policy maps 'recovery' to 'annual_grant').
+// Recovery is earned only through approved attendance windows
+// (comp_day_ledger).
+const ENTITLEMENT_FORMULA_LEAVE_TYPE = "annual";
 
 /**
  * Monthly leave accrual run (docs/05-automation-rules.md §5.1).
@@ -137,21 +149,34 @@ export async function GET(request: Request) {
     leaveTypesByCountry.set(policy.country_code, types);
   }
 
-  const { data: employees, error: employeesError } = await admin
-    .from("employees")
-    .select("id, country_code, hire_date")
-    .eq("employment_status", "active")
-    .is("deleted_at", null);
-  if (employeesError) return NextResponse.json({ error: employeesError.message }, { status: 500 });
+  // Every bulk read below is paged (stable order, exact count) and fails
+  // closed: a failed or truncated read returns 500 "could not load" BEFORE
+  // anything is inserted — never a silent empty/partial map that would
+  // bypass the balance cap or re-grant days already posted (Part B F4/F5).
+  const pageSize = DEFAULT_PAGE_SIZE;
+  const couldNotLoad = (message: string) => NextResponse.json({ error: message }, { status: 500 });
+
+  const employeesRead = await fetchAllRows<{ id: string; country_code: string; hire_date: string; created_at?: string | null }>(
+    "employees",
+    (from, to) => admin.from("employees").select("id, country_code, hire_date, created_at", { count: "exact" }).eq("employment_status", "active").is("deleted_at", null).order("id").range(from, to),
+    pageSize,
+  );
+  if (employeesRead.error !== null) return couldNotLoad(employeesRead.error);
+  const employees = employeesRead.data;
 
   // Poland's entitlement calculation needs the employee's WHOLE effective-
   // dated FTE history (every employment_contracts row's start_date +
   // fte_fraction, not just is_current's single current value) so a
   // mid-service FTE change prices only the years it actually affects — see
   // computeAnnualLeaveEntitlementToDate's fteFractionHistory input.
-  const { data: allContracts } = await admin.from("employment_contracts").select("employee_id, start_date, fte_fraction");
+  const contractsRead = await fetchAllRows<{ id: string; employee_id: string; start_date: string; fte_fraction: number | string }>(
+    "employment contracts",
+    (from, to) => admin.from("employment_contracts").select("id, employee_id, start_date, fte_fraction", { count: "exact" }).order("id").range(from, to),
+    pageSize,
+  );
+  if (contractsRead.error !== null) return couldNotLoad(contractsRead.error);
   const fteFractionHistoryByEmployee = new Map<string, FteFractionPeriod[]>();
-  for (const contract of allContracts ?? []) {
+  for (const contract of contractsRead.data) {
     const periods = fteFractionHistoryByEmployee.get(contract.employee_id) ?? [];
     periods.push({ effectiveFrom: contract.start_date, fteFraction: Number(contract.fte_fraction) });
     fteFractionHistoryByEmployee.set(contract.employee_id, periods);
@@ -163,17 +188,30 @@ export async function GET(request: Request) {
   // THIS employee's business-local month," checked per employee below via
   // businessMonthStartForCountry rather than trusting the query window's
   // country-agnostic bounds.
-  const { data: alreadyAccrued } = await admin
-    .from("leave_ledger")
-    .select("employee_id, leave_type_code, txn_date")
-    .eq("entry_type", "accrual")
-    .eq("reference_type", "policy_run")
-    .gte("txn_date", monthStart)
-    .lte("txn_date", today);
-  const alreadyAccruedKeys = new Set((alreadyAccrued ?? []).map((r) => `${r.employee_id}:${r.leave_type_code}:${String(r.txn_date).slice(0, 7)}`));
+  const alreadyAccruedRead = await fetchAllRows<{ id: string; employee_id: string; leave_type_code: string; txn_date: string }>(
+    "this month's accruals",
+    (from, to) =>
+      admin
+        .from("leave_ledger")
+        .select("id, employee_id, leave_type_code, txn_date", { count: "exact" })
+        .eq("entry_type", "accrual")
+        .eq("reference_type", "policy_run")
+        .gte("txn_date", monthStart)
+        .lte("txn_date", today)
+        .order("id")
+        .range(from, to),
+    pageSize,
+  );
+  if (alreadyAccruedRead.error !== null) return couldNotLoad(alreadyAccruedRead.error);
+  const alreadyAccruedKeys = new Set(alreadyAccruedRead.data.map((r) => `${r.employee_id}:${r.leave_type_code}:${String(r.txn_date).slice(0, 7)}`));
 
-  const { data: balances } = await admin.from("leave_balances").select("employee_id, leave_type_code, balance_days");
-  const balanceByKey = new Map((balances ?? []).map((b) => [`${b.employee_id}:${b.leave_type_code}`, Number(b.balance_days)]));
+  const balancesRead = await fetchAllRows<{ employee_id: string; leave_type_code: string; balance_days: number | string }>(
+    "leave balances",
+    (from, to) => admin.from("leave_balances").select("employee_id, leave_type_code, balance_days", { count: "exact" }).order("employee_id").order("leave_type_code").range(from, to),
+    pageSize,
+  );
+  if (balancesRead.error !== null) return couldNotLoad(balancesRead.error);
+  const balanceByKey = new Map(balancesRead.data.map((b) => [`${b.employee_id}:${b.leave_type_code}`, Number(b.balance_days)]));
 
   // Every historical Annual Leave ledger row for the leave-type codes that
   // use entitlement-to-date accrual — not just this cron's own 'policy_run'
@@ -182,27 +220,53 @@ export async function GET(request: Request) {
   // balances, this cron, any future carryover run), never just a slice of
   // them. Never inferred from leave_balances (the net balance): deductions
   // and reversals make a net figure unusable as a lifetime grant total.
+  // Only the ANNUAL leave type is accrued by the entitlement formula (see
+  // ENTITLEMENT_FORMULA_LEAVE_TYPE), so only its history is needed.
+  const usesEntitlementFormula = (leaveTypeCode: string, accrualMethod: string) =>
+    leaveTypeCode === ENTITLEMENT_FORMULA_LEAVE_TYPE && (accrualMethod === "per_service_year" || accrualMethod === "annual_grant");
   const entitlementToDateLeaveTypeCodes = [
-    ...new Set((leaveTypeRows ?? []).filter((t) => t.accrual_method === "per_service_year" || t.accrual_method === "annual_grant").map((t) => t.leave_type_code)),
+    ...new Set((leaveTypeRows ?? []).filter((t) => usesEntitlementFormula(t.leave_type_code, t.accrual_method)).map((t) => t.leave_type_code)),
   ];
-  const { data: historyRows, error: historyError } =
-    entitlementToDateLeaveTypeCodes.length > 0
-      ? await admin
+  let historyRows: HistoryRow[] = [];
+  if (entitlementToDateLeaveTypeCodes.length > 0) {
+    const historyRead = await fetchAllRows<HistoryRow>(
+      "leave ledger history",
+      (from, to) =>
+        admin
           .from("leave_ledger")
-          .select("id, employee_id, leave_type_code, entry_type, amount_days, reference_type, reversal_of_id")
+          .select("id, employee_id, leave_type_code, entry_type, amount_days, reference_type, reversal_of_id, txn_date", { count: "exact" })
           .in("leave_type_code", entitlementToDateLeaveTypeCodes)
-      : { data: [] as AnnualLeaveLedgerRow[], error: null };
-  if (historyError) return NextResponse.json({ error: historyError.message }, { status: 500 });
+          .order("id")
+          .range(from, to),
+      pageSize,
+    );
+    if (historyRead.error !== null) return couldNotLoad(historyRead.error);
+    historyRows = historyRead.data;
+  }
 
-  const { grantTotalByKey, ambiguousKeys } = classifyLedgerRows((historyRows ?? []) as AnnualLeaveLedgerRow[]);
-  const ambiguousReport: AmbiguousBaseline[] = [...ambiguousKeys].map((key) => {
+  const { grantTotalByKey, ambiguousKeys, heldReasonByKey } = classifyLedgerRows(historyRows as unknown as AnnualLeaveLedgerRow[]);
+  // QA item 3: NO global / cross-employee baseline. Another employee's
+  // ledger row (the earliest policy_run, a rolling first-of-month, another
+  // company's data) says nothing about THIS person's history, so it never
+  // releases anyone. With no grant history, an employee is released only by
+  // their OWN record: it was created on/before their own hire date (so it
+  // cannot pre-date the system) and they have no other ledger row for the
+  // key. Anything else stays held for HR (owner decision pending: an
+  // explicit per-employee accrual-start marker; see the pack notes).
+  const keysWithAnyHistory = new Set(historyRows.map((r) => `${r.employee_id}:${r.leave_type_code}`));
+  const recordCreatedOnOrBeforeHire = (employee: { hire_date: string; created_at?: string | null }) => {
+    if (!employee.created_at) return false;
+    const created = Date.parse(employee.created_at);
+    // One day of slack for a record created late on the eve of the hire date in another timezone.
+    return Number.isFinite(created) && created <= Date.parse(employee.hire_date) + 2 * 24 * 60 * 60 * 1000 - 1;
+  };
+  const heldForHr: AmbiguousBaseline[] = [];
+  const holdKey = (employeeId: string, leaveTypeCode: string, code: keyof typeof HELD_REASON_TEXT) =>
+    heldForHr.push({ employeeId, leaveTypeCode, reasonCode: code, reason: HELD_REASON_TEXT[code] });
+  for (const key of ambiguousKeys) {
     const separatorIndex = key.indexOf(":");
-    return {
-      employeeId: key.slice(0, separatorIndex),
-      leaveTypeCode: key.slice(separatorIndex + 1),
-      reason: "an 'adjustment' ledger row exists for this employee/leave-type that isn't tagged 'opening_balance' — the historical baseline can't be trusted, so automatic accrual is blocked until HR confirms it",
-    };
-  });
+    holdKey(key.slice(0, separatorIndex), key.slice(separatorIndex + 1), heldReasonByKey.get(key) ?? "untagged_adjustment");
+  }
 
   // Collect rows and insert them in one bulk call at the end rather than
   // one round trip per employee/leave-type pair — at realistic headcount
@@ -224,11 +288,11 @@ export async function GET(request: Request) {
   // Poland-only: employees whose entitlement can't be computed because
   // there's no FTE history at all, or their contract history is ambiguous
   // (a gap, an overlapping/conflicting row, or an FTE change mid-period) —
-  // a distinct, separately-reported reason from ambiguousReport above
+  // a distinct, separately-reported reason from heldForHr above
   // (which is about historical ledger provenance, not configuration).
   const blockedEntitlementConfig: AmbiguousBaseline[] = [];
 
-  for (const employee of employees ?? []) {
+  for (const employee of employees) {
     // Each employee's OWN business-local "today"/accrual month — never the
     // single global `today`/`monthStart` above, which exist only to bound
     // the two bulk queries. This is what actually decides which calendar
@@ -261,16 +325,28 @@ export async function GET(request: Request) {
         }
         amount = maxBalance !== null ? Math.min(rate, Math.max(0, maxBalance - currentBalance)) : rate;
       } else if (
-        (leaveType.accrual_method === "per_service_year" || leaveType.accrual_method === "annual_grant") &&
+        usesEntitlementFormula(leaveType.leave_type_code, leaveType.accrual_method) &&
         ENTITLEMENT_TO_DATE_COUNTRIES.has(employee.country_code)
       ) {
         if (ambiguousKeys.has(key)) {
           // This employee/leave-type has at least one historical ledger row
           // whose grant-or-not status can't be determined unambiguously —
           // never guess an accrual against an unknown baseline. Reported in
-          // ambiguousReport (always) and surfaced prominently in preflight mode.
+          // heldForHr (always) and surfaced prominently in preflight mode.
           skipped += 1;
           continue;
+        }
+        if (!grantTotalByKey.has(key)) {
+          // No recorded grant history at all. A genuine post-go-live starter
+          // is fine (their first posting is exactly the entitlement); an
+          // employee who started on/before the automatic-accrual period began
+          // has days taken/granted before the system that nobody can see, so
+          // the whole lifetime figure must not be granted. Never guess.
+          if (keysWithAnyHistory.has(key) || !recordCreatedOnOrBeforeHire(employee)) {
+            skipped += 1;
+            holdKey(employee.id, leaveType.leave_type_code, "no_baseline_existing_employee");
+            continue;
+          }
         }
         const entitlementInput = {
           countryCode: employee.country_code as "AE" | "SA" | "PL",
@@ -334,6 +410,12 @@ export async function GET(request: Request) {
     }
   }
 
+  // Log (and return, below) who is held so HR can reconcile them; nothing
+  // is posted for these keys and nothing historical is rewritten.
+  if (heldForHr.length > 0) {
+    console.warn(`[leave-accrual] held_for_hr_reconciliation: ${heldForHr.length} employee/leave-type key(s) held out of automatic accrual`, heldForHr.map((h) => `${h.employeeId}:${h.leaveTypeCode}:${h.reasonCode}`));
+  }
+
   // Read-only mode: report exactly what a real run would do — including
   // every ambiguous-baseline employee/leave-type it would refuse to touch —
   // without inserting anything. Lets HR/engineering review before (or
@@ -344,7 +426,8 @@ export async function GET(request: Request) {
       mode: "preflight",
       wouldPost: rows.length,
       skipped,
-      ambiguousBaselines: ambiguousReport,
+      ambiguousBaselines: heldForHr,
+      held_for_hr_reconciliation: heldForHr,
       blockedEntitlementConfig,
     });
   }
@@ -370,7 +453,7 @@ export async function GET(request: Request) {
   // own monitoring/alerting — returning 200 while `failures` is non-empty
   // would report this run as healthy even though it dropped rows.
   return NextResponse.json(
-    { ranAt: today, entriesPosted: posted, skipped, ambiguousBaselines: ambiguousReport, blockedEntitlementConfig, failures },
+    { ranAt: today, entriesPosted: posted, skipped, ambiguousBaselines: heldForHr, held_for_hr_reconciliation: heldForHr, blockedEntitlementConfig, failures },
     { status: failures.length > 0 ? 500 : 200 },
   );
 }
