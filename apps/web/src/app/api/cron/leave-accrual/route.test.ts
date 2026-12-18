@@ -113,8 +113,11 @@ const BASE_LEAVE_TYPES = {
   error: null,
 };
 
-function employeesStep(hireDate: string) {
-  return { data: [{ id: EMPLOYEE_ID, country_code: "AE", hire_date: hireDate, recognised_prior_service_years: null }], error: null };
+// Default: a genuine hire whose own record was created on its hire date (the
+// only per-employee proof of "no history before the system"); pass
+// createdAt to model a legacy/backfilled record.
+function employeesStep(hireDate: string, createdAt: string = `${hireDate}T08:00:00Z`) {
+  return { data: [{ id: EMPLOYEE_ID, country_code: "AE", hire_date: hireDate, created_at: createdAt, recognised_prior_service_years: null }], error: null };
 }
 const EMPTY = { data: [], error: null };
 // Evidence that automatic accrual has been running since 2020 (another
@@ -372,7 +375,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
 
   function plEmployeeStep(hireDate: string, legacyFields: { recognised_prior_service_years?: number | null; is_first_ever_employment?: boolean | null } = {}) {
     return {
-      data: [{ id: EMPLOYEE_ID, country_code: "PL", hire_date: hireDate, ...legacyFields }],
+      data: [{ id: EMPLOYEE_ID, country_code: "PL", hire_date: hireDate, created_at: `${hireDate}T08:00:00Z`, ...legacyFields }],
       error: null,
     };
   }
@@ -533,8 +536,8 @@ describe("GET /api/cron/leave-accrual — Recovery never receives annual entitle
 describe("GET /api/cron/leave-accrual — held for HR reconciliation (F2/F3)", () => {
   it("holds an existing employee with no grant history (started before automatic accrual) instead of granting the whole lifetime figure", async () => {
     const hireDate = isoDateYearsAgo(2);
-    // Anchor says accrual began in 2020 → hired 2 years ago is AFTER it: posts. Here no anchor at all → first-ever run → held.
-    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, EMPTY]);
+    // A legacy (backfilled) record with no grant history is held.
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate, "2026-01-01T00:00:00Z"), EMPTY, EMPTY, EMPTY, EMPTY]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
     const body = await (await GET(authorizedRequest())).json();
     expect(body.entriesPosted).toBe(0);
@@ -543,7 +546,7 @@ describe("GET /api/cron/leave-accrual — held for HR reconciliation (F2/F3)", (
 
   it("holds an existing employee whose start predates the earliest recorded cron accrual", async () => {
     const hireDate = "2019-03-01";
-    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR]);
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate, "2026-01-01T00:00:00Z"), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
     const body = await (await GET(authorizedRequest())).json();
     expect(body.entriesPosted).toBe(0);
@@ -628,5 +631,65 @@ describe("GET /api/cron/leave-accrual — failed or partial reads never post (F4
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
     const res = await GET(authorizedRequest());
     expect(res.status).toBe(500);
+  });
+});
+
+// QA item 3 (PR #130): a person's history can't be proven by ANOTHER
+// person's ledger row. Fixed dates, fictional in-memory client.
+describe("GET /api/cron/leave-accrual — a per-employee baseline only; nobody else's rows unlock an employee (QA 3)", () => {
+  const STARTER = "44444444-4444-4444-4444-444444444444";
+  const otherRun = (employeeId: string, date: string) => ({
+    data: [{ id: `anchor-${employeeId}`, employee_id: employeeId, leave_type_code: "annual", entry_type: "accrual", amount_days: 1, reference_type: "policy_run", reversal_of_id: null, txn_date: date }],
+    error: null,
+  });
+  const employee = (over: Record<string, unknown>) => ({ data: [{ id: STARTER, country_code: "AE", hire_date: "2026-06-01", ...over }], error: null });
+  const run = async (steps: unknown[], qs = "") => {
+    vi.mocked(createAdminClient).mockReturnValue(createFakeAdmin(steps) as never);
+    return (await GET(authorizedRequest(qs))).json();
+  };
+
+  it("a 1 June starter whose record has no per-employee proof stays held on 1 Dec, with or without an unrelated employee's 1 May policy_run", async () => {
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+    const legacy = employee({ created_at: "2026-11-20T10:00:00Z" });
+    const without = await run([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, legacy, EMPTY, EMPTY, EMPTY, EMPTY]);
+    expect(without.entriesPosted).toBe(0);
+    expect(without.held_for_hr_reconciliation).toEqual([expect.objectContaining({ employeeId: STARTER, reasonCode: "no_baseline_existing_employee" })]);
+    const withUnrelated = await run([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, legacy, EMPTY, EMPTY, EMPTY, otherRun(OTHER_EMPLOYEE_ID, "2026-05-01")]);
+    expect(withUnrelated.entriesPosted).toBe(0);
+    expect(withUnrelated.held_for_hr_reconciliation).toEqual([expect.objectContaining({ employeeId: STARTER, reasonCode: "no_baseline_existing_employee" })]);
+  });
+
+  it("a genuine confirmed hire (record created on/before the hire date) who first becomes eligible months later posts exactly the formula amount, with no other employee's rows", async () => {
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+    const captured: { upsertRows?: Array<{ amount_days: number; employee_id: string }> } = {};
+    const body = await run([
+      BASE_POLICY_VERSIONS,
+      BASE_LEAVE_TYPES,
+      employee({ created_at: "2026-05-25T10:00:00Z" }),
+      EMPTY,
+      EMPTY,
+      EMPTY,
+      EMPTY,
+      (call: { upsertRows?: Array<{ amount_days: number; employee_id: string }> }) => {
+        captured.upsertRows = call.upsertRows;
+        return { error: null, count: call.upsertRows?.length ?? 0 };
+      },
+    ]);
+    expect(body.entriesPosted).toBe(1);
+    expect(captured.upsertRows?.[0]).toEqual(expect.objectContaining({ employee_id: STARTER, amount_days: 12 }));
+  });
+
+  it("a starter who already has ledger rows for the key but no grant stays held even with a created-on-hire record", async () => {
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+    const ded = { id: "d1", employee_id: STARTER, leave_type_code: "annual", entry_type: "deduction", amount_days: -2, reference_type: "leave_request", reversal_of_id: null };
+    const body = await run([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employee({ created_at: "2026-05-25T10:00:00Z" }), EMPTY, EMPTY, EMPTY, { data: [ded], error: null }]);
+    expect(body.entriesPosted).toBe(0);
+    expect(body.held_for_hr_reconciliation).toEqual([expect.objectContaining({ employeeId: STARTER, reasonCode: "no_baseline_existing_employee" })]);
+  });
+
+  it("an unrelated employee's own earlier accrual does not release a different employee, even in another company", async () => {
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+    const body = await run([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employee({ created_at: "2026-11-20T10:00:00Z", company_id: "other" }), EMPTY, EMPTY, EMPTY, otherRun(OTHER_EMPLOYEE_ID, "2026-05-01")]);
+    expect(body.entriesPosted).toBe(0);
   });
 });

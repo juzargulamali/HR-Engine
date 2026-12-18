@@ -60,7 +60,7 @@ export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
     "an 'adjustment' ledger row exists for this employee/leave-type that isn't tagged with a known system reference — the historical baseline can't be trusted, so automatic accrual is blocked until HR confirms it",
   orphan_reversal: "a reversal row exists whose original ledger row could not be found — the historical baseline can't be trusted, so automatic accrual is blocked until HR confirms it",
   no_baseline_existing_employee:
-    "this employee started before automatic accrual began and has no recorded grant history — their historical balance is unknown, so automatic accrual is held until HR records a confirmed baseline",
+    "this employee has no recorded grant history and nothing on their own record proves they joined the system at their hire date (or they already have other leave rows) — their historical balance is unknown, so automatic accrual is held until HR records a confirmed baseline",
 };
 
 export interface AmbiguousBaseline {
