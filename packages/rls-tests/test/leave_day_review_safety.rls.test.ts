@@ -135,8 +135,11 @@ describe("leave day review safety", () => {
     expect(await reasonsOf(spans)).toContain("recovery_credit_overlap");
 
     const verify = await mk("rc6");
-    await window(verify.emp, `${day}T04:00:00Z`, `${day}T12:00:00Z`, { hrv: true });
-    expect(await reasonsOf(verify)).toContain("recovery_credit_overlap");
+    await window(verify.emp, `${day}T04:00:00Z`, `${day}T12:00:00Z`, { hrv: true }); // flag only (engine leave_conflict): no entitlement, request or ledger row -> awards nothing, does not block (20270123000600)
+    expect((await reasonsOf(verify)).filter((x) => x.startsWith("recovery_credit_"))).toEqual([]);
+    const verify2 = await mk("rc6b");
+    await window(verify2.emp, `${day}T04:00:00Z`, `${day}T12:00:00Z`, { hrv: true, ent: 0.5, band: "half" });
+    expect(await reasonsOf(verify2)).toContain("recovery_credit_overlap");
 
     const clean = await mk("rc7"); // adjacent windows that do not overlap this date's work segments, plus a zero-entitlement closed one that does
     await window(clean.emp, `${day}T00:00:00Z`, `${day}T04:00:00Z`, { ent: 1, request: "approved" }); // ends before the work starts

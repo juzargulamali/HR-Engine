@@ -1,6 +1,6 @@
 # attrec: owner SQL package for the Attendance, Leave and Recovery correction round
 
-Draft PR #130 (not merged). Install-order rows 69 to 73 in `docs/launch-refinement-install-order.md`. **Nothing here has been run on any hosted database; the hosted state of these five migrations is not reported and must be treated as "not applied".** The files were run only against throwaway local databases with fictional data (section 7). Production is not verified.
+Draft PR #130 (not merged). Install-order rows 69 to 74 in `docs/launch-refinement-install-order.md`. **Nothing here has been run on any hosted database; the hosted state of these five migrations is not reported and must be treated as "not applied".** The files were run only against throwaway local databases with fictional data (section 7). Production is not verified.
 
 ## 1. What this package is for
 
@@ -24,13 +24,16 @@ The web-side corrections of the same round (accrual route, Recovery expiry route
 | `attrec_00b_preflight_review_readonly.sql` | preflight | read-only | before row 71 |
 | `attrec_00c_preflight_spendable_readonly.sql` | preflight | read-only | before row 72 |
 | `attrec_00d_preflight_review_safety_readonly.sql` | preflight | read-only | before row 73, **after row 71 is installed** (it reads `leave_day_reviews` and `ldr_facts`; on a database without row 71 it stops with an error) |
-| `attrec_20a_verify_ledger_readonly.sql` | verify (rows 69, 70; row 3 describes the row 72 state) | read-only | after ALL of rows 69 to 73 |
-| `attrec_20b_verify_review_readonly.sql` | verify (row 71; row 7 names the five-argument function of row 73) | read-only | after ALL of rows 69 to 73 |
+| `attrec_00e_preflight_engine_window_readonly.sql` | preflight | read-only | before row 74, **after row 73 is installed** (it reads `ldr_facts`; rows 1 and 2 `check` `OK`; rows 3 to 5 information) |
+| `attrec_20a_verify_ledger_readonly.sql` | verify (rows 69, 70; row 3 describes the row 72 state) | read-only | after ALL of rows 69 to 74 |
+| `attrec_20b_verify_review_readonly.sql` | verify (row 71; row 7 names the five-argument function of row 73) | read-only | after ALL of rows 69 to 74 |
 | `attrec_20c_verify_spendable_readonly.sql` | verify (row 72) | read-only | after row 72 |
 | `attrec_20d_verify_review_safety_readonly.sql` | verify (row 73) | read-only | after row 73 |
+| `attrec_20e_verify_engine_window_readonly.sql` | verify (row 74) | read-only | after row 74 (rows 1 to 4 `check` `OK`; row 5 information) |
 | `attrec_30a_report_daycount_readonly.sql` | report (replaces the former `attrec_20c_report_daycount_mismatch_readonly.sql`) | read-only | after row 69 |
 | `attrec_30b_report_held_accrual_readonly.sql` | report (employees held out of automatic Annual accrual) | read-only | any time |
-| `attrec_90a_rollback_row73_review_safety.sql` | rollback of row 73 | **changes the database** | only on the owner's decision, FIRST |
+| `attrec_89_rollback_row74_engine_window.sql` | rollback of row 74 | **changes the database** | only on the owner's decision, FIRST (before 90a) |
+| `attrec_90a_rollback_row73_review_safety.sql` | rollback of row 73 | **changes the database** | SECOND (after 89) |
 | `attrec_90b_rollback_row72_spendable.sql` | rollback of row 72 | **changes the database** | SECOND |
 | `attrec_90c_rollback_row71_review.sql` | rollback of row 71 | **changes the database** | THIRD; refuses while any restoration exists |
 | `attrec_90d_rollback_rows69_70_ledger.sql` | rollback of rows 69 and 70 | **changes the database** | LAST; refuses if its index cannot be restored |
@@ -42,8 +45,8 @@ Each file returns ONE result set (the day-count report returns one set holding a
 1. **Preflight A (read-only):** `attrec_00a`, `attrec_00b`, `attrec_00c`. Keep the output.
 2. **Install** rows 69, 70, 71 in file-name order through the normal install route (row 71 needs `pay_session_active()`, row 56, and `inactive_session_row_guard()`, row 62, and stops with a plain message, changing nothing, if either is missing).
 3. **Preflight B (read-only):** `attrec_00d` (every `check` row `OK`).
-4. **Install** rows 72 and 73 in file-name order.
-5. **Verify (read-only):** `attrec_20a`, `attrec_20b`, `attrec_20c`, `attrec_20d`. Stop on any `check` row that is not `OK`. Do not run `20a` or `20b` between rows 71 and 72/73 and expect all `OK`: `20a` row 3 and `20b` row 7 describe the final state (see section 4); a missing function reads as a FAIL, not an error.
+4. **Install** rows 72, 73 and 74 in file-name order; run `attrec_00e` (read-only, after row 73) before row 74.
+5. **Verify (read-only):** `attrec_20a`, `attrec_20b`, `attrec_20c`, `attrec_20d`, `attrec_20e`. Stop on any `check` row that is not `OK`. Do not run `20a` or `20b` between rows 71 and 72/73 and expect all `OK`: `20a` row 3 and `20b` row 7 describe the final state (see section 4); a missing function reads as a FAIL, not an error.
 6. **Reports (read-only):** `attrec_30a` and `attrec_30b`; review with HR. Do not correct anything to make a list empty.
 7. **Deploy** the new web build (a separate owner decision; this package does not deploy). Deploy it with or before rows 72 and 73 (section 1).
 
@@ -73,8 +76,9 @@ Run every file with `psql -v ON_ERROR_STOP=1` or as one batch in the SQL editor:
 
 ## 5. What each rollback does and does not undo
 
-All four are NOT ADVISED. Each is one transaction and safe to run twice. **No rollback ever deletes or edits a ledger row, a review row, a request or an audit row.** Order is newest first: **90a, then 90b, then 90c, then 90d**. Roll the web app back before (or together with) 90a and 90b.
+All four are NOT ADVISED. Each is one transaction and safe to run twice. **No rollback ever deletes or edits a ledger row, a review row, a request or an audit row.** Order is newest first: **89 (row 74), then 90a, then 90b, then 90c, then 90d**. Roll the web app back before (or together with) 90a and 90b.
 
+* **`attrec_89` (row 74).** Puts back the row 73 `ldr_facts` only; aborts atomically if row 73 is not installed; never touches a ledger, review or audit row. After it the engine's own `leave_conflict` / HR-verification flag (and the 24-hour window spanning other dates) block a day again, so clean Annual days with real clocked work become review-only: the defect row 74 fixes.
 * **`attrec_90a` (row 73).** Puts back the row 71 `ldr_facts` and the four-argument `hr_decide_leave_day_review`. It aborts atomically, changing nothing, if the row 71 restoration guard or helpers are missing. It does not undo any restoration or review row. After it, public holidays and days overlapping Recovery windows become actionable again and a decision no longer checks stale evidence.
 * **`attrec_90b` (row 72).** Restores the row 69 bodies of `comp_day_lapsed_unswept` and `decide_leave_approval` and drops `comp_day_pick_lot`, `comp_day_replay`, `comp_day_spendable`, `comp_day_spendable_many`. It does not undo any approval, redemption, cancellation or expiry posted while installed. After it, a spend can again be charged to an already-expired credit and a cancellation after expiry makes the credit look spendable until the sweep runs.
 * **`attrec_90c` (row 71). SAFE ONLY WHILE NO RESTORATION EXISTS.** It raises an exception and changes nothing if (a) the row 73 five-argument function is still installed (run 90a first), or (b) any leave day restoration exists: a `leave_ledger` row with `reference_type = 'leave_day_review'` or a decided review with restored days. Otherwise it drops the three RPCs, the restoration guard, the helpers and puts back the `20270120000200` `cancel_leave_request`. Once HR has restored any day, this rollback is permanently refused: undoing a restoration is a separate, audited HR correction, never done here.
@@ -95,7 +99,7 @@ All four are NOT ADVISED. Each is one transaction and safe to run twice. **No ro
 
 **Owner decisions and actions still open (not verified results):**
 
-1. Whether and when to install rows 69 to 73 on the hosted database, and to deploy the web build (with or before rows 72 and 73).
+1. Whether and when to install rows 69 to 74 on the hosted database, and to deploy the web build (with or before rows 72 and 73; row 74 needs no web change).
 2. **Held accrual (decision needed before the accrual cron is ever scheduled).** The route no longer lets any global or other-employee evidence release a held employee. Every existing employee without their own grant history stays held (`attrec_30b` lists them). Choose and record an explicit per-employee baseline marker (an HR-confirmed "accrual starts from date X with opening balance Y", or HR posting a tagged opening/carryover grant for each held employee). Do not rely on `created_at` for imported staff; a bulk import that preserves or overwrites it can release someone wrongly or hold someone wrongly. No cutover date was chosen.
 3. Whether to review the `attrec_30a` mismatch and uncheckable rows with HR and what, if anything, to correct (never automatic).
 4. What HR does with employees whose Recovery history is review-needed (`attrec_20c` row 10).
