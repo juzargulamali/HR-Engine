@@ -3,9 +3,6 @@
  * work-on-approved-leave review cue. No database access here: every input is a value the register already has (or reads once, in one batch).
  */
 
-/** A session still open this long is shown with a Resolve cue. A shift that started yesterday evening and is still running overnight stays compact. */
-export const OPEN_CUE_AFTER_HOURS = 16;
-
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function localParts(iso: string, timeZone: string): { y: number; mo: number; d: number; h: number; mi: number } {
@@ -41,13 +38,15 @@ export interface OpenSessionCue {
 }
 
 /**
- * The register's cue for a session that has been open a long time. Computed ONLY from the session's clock-in and the supplied "now": it does not read
- * the work mode, the date filter, a Recovery Leave window or the live clock widget. Returns null for an ordinary (shorter) open session.
+ * The register's cue for a session still open from an EARLIER local day. Computed ONLY from the session's clock-in, the supplied "now" and the employee's
+ * time zone: the clock-in's local date is before today's local date (so 23:50 yesterday is cued at 00:10, however young it is, and a long same-day
+ * session is not). It does not read the work mode, the date filter, a Recovery Leave window or the live clock widget. Returns null for a same-day open session.
  */
 export function openSessionCue(clockInIso: string | null, nowIso: string, timeZone: string): OpenSessionCue | null {
   if (!clockInIso) return null;
   const elapsedMs = Date.parse(nowIso) - Date.parse(clockInIso);
-  if (!Number.isFinite(elapsedMs) || elapsedMs < OPEN_CUE_AFTER_HOURS * 3_600_000) return null;
+  if (!Number.isFinite(elapsedMs)) return null;
+  if (localDateOf(clockInIso, timeZone) >= localDateOf(nowIso, timeZone)) return null;
   return { since: `Since ${formatSince(clockInIso, timeZone)}`, open: `Open ${formatOpenFor(elapsedMs)}`, elapsedMs };
 }
 
@@ -126,19 +125,63 @@ export function uncoveredDates(i: CoverageInput): { dates: string[]; truncated: 
 }
 
 export interface LeaveRequestFact { leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }
-export interface LeaveWorkOverlap { leaveTypeCode: "annual" | "recovery"; label: string }
+/** "recorded": completed work on the leave day. "open": no completed work, but a clock is still running through that day. */
+export interface LeaveWorkOverlap { leaveTypeCode: "annual" | "recovery"; label: string; kind: "recorded" | "open"; recordedSeconds: number; openSeconds: number }
+export interface WorkSegmentFact { start: string; end: string | null }
 
 const OVERLAP_LABELS: Record<string, string> = { annual: "Annual Leave", recovery: "Recovery Leave" };
 
+/** The UTC instant (ms) of local midnight at the start of a local date (a date whose midnight falls in a daylight-saving gap gives the first instant after it). */
+export function localMidnightMs(date: string, timeZone: string): number {
+  const offsetAt = (ms: number) => {
+    const p = localParts(new Date(ms).toISOString(), timeZone);
+    return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi) - Math.floor(ms / 60_000) * 60_000;
+  };
+  const guess = Date.parse(`${date}T00:00:00Z`);
+  let t = guess - offsetAt(guess);
+  const second = guess - offsetAt(t);
+  if (second !== t) t = second;
+  return t;
+}
+
+/** Seconds of [startIso, endIso) that fall on one LOCAL date of the time zone (a 23- or 25-hour day is handled by the real midnights). */
+export function secondsOnLocalDate(startIso: string, endIso: string, date: string, timeZone: string): number {
+  const from = Math.max(Date.parse(startIso), localMidnightMs(date, timeZone));
+  const to = Math.min(Date.parse(endIso), localMidnightMs(addDaysToDate(date, 1), timeZone));
+  return to > from ? (to - from) / 1000 : 0;
+}
+
 /**
- * The review cue for recorded work on a date that is a FULL approved Annual or Recovery Leave day. A half day (the leave's start or end date marked half)
- * is legitimate work and is never flagged, and any other leave type is out of scope. One result per employee and date, never one per segment.
+ * The review cue for work on a date that is a FULL approved Annual or Recovery Leave day, judged on that LOCAL date only: a segment that crosses local
+ * midnight counts just its portion on the leave day (work that started the day before counts what ran into it; work that started on the leave day counts
+ * what ran before midnight). A half day (the leave's start or end date marked half) is legitimate work and is never flagged, and any other leave type is
+ * out of scope. Completed segments give "recorded" work; a segment still open gives the separate "open" clock cue and is NEVER counted as worked hours.
+ * One result per employee and date, never one per segment.
  */
-export function leaveWorkOverlap(date: string, recordedSeconds: number, requests: readonly LeaveRequestFact[]): LeaveWorkOverlap | null {
-  if (!(recordedSeconds > 0)) return null;
+export function leaveWorkOverlap(date: string, segments: readonly WorkSegmentFact[], nowIso: string, timeZone: string, requests: readonly LeaveRequestFact[]): LeaveWorkOverlap | null {
+  let recorded = 0;
+  let open = 0;
+  for (const s of segments) {
+    if (s.end) recorded += secondsOnLocalDate(s.start, s.end, date, timeZone);
+    else open += secondsOnLocalDate(s.start, nowIso, date, timeZone);
+  }
+  if (!(recorded > 0) && !(open > 0)) return null;
   for (const code of ["annual", "recovery"] as const) {
     const fullDay = requests.some((r) => r.leaveTypeCode === code && r.startDate <= date && date <= r.endDate && !((date === r.startDate && r.halfDayStart) || (date === r.endDate && r.halfDayEnd)));
-    if (fullDay) return { leaveTypeCode: code, label: OVERLAP_LABELS[code]! };
+    if (fullDay) return { leaveTypeCode: code, label: OVERLAP_LABELS[code]!, kind: recorded > 0 ? "recorded" : "open", recordedSeconds: recorded, openSeconds: open };
   }
   return null;
+}
+
+const hm = (seconds: number) => {
+  const m = Math.floor(seconds / 60);
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+};
+
+/** The one sentence for a leave-day cue. "Recorded work" is completed time only; an unfinished session is an "Open clock", never worked hours. */
+export function leaveOverlapReason(o: LeaveWorkOverlap): string {
+  const open = o.openSeconds > 0 ? ` Clock also still open on that day (${hm(o.openSeconds)} so far, not counted).` : "";
+  return o.kind === "recorded"
+    ? `Recorded work (${hm(o.recordedSeconds)}) on approved ${o.label}.${open}`
+    : `Open clock (${hm(o.openSeconds)} so far, not counted as worked hours) on approved ${o.label}.`;
 }

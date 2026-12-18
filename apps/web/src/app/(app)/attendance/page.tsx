@@ -20,7 +20,7 @@ import { BackLink } from "@/components/workspace/list-memory";
 import { InfoHint } from "@/components/ui/info-hint";
 import { formatHoursMinutes, reviewFlagLabel } from "@/lib/recovery/labels";
 import type { Colleague, OpenSessionRef, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
-import { leaveWorkOverlap } from "@/lib/attendance/open-session";
+import { leaveOverlapReason, leaveWorkOverlap } from "@/lib/attendance/open-session";
 
 export const metadata = { title: "Attendance" };
 
@@ -142,8 +142,11 @@ export default async function AttendancePage({
   // signed-in user's own row-level security. A failed read is kept apart from "none".
   const registerRows = registerData ?? [];
   const clockedInIds = registerRows.filter((r) => r.clock_status === "clocked_in").map((r) => r.employee_id);
-  const workOnLeaveIds = registerRows.filter((r) => r.on_leave && Number(r.recorded_seconds) > 0).map((r) => r.employee_id);
-  const [openSessionsRes, leaveRes] = await Promise.all([
+  // Everyone on approved leave that date: their recorded work is judged per LOCAL date from their segments (work that crossed midnight is split), not from the register's total.
+  const workOnLeaveIds = registerRows.filter((r) => r.on_leave).map((r) => r.employee_id);
+  const dayBefore = new Date(Date.parse(`${workDate}T00:00:00Z`) - 2 * 86_400_000).toISOString();
+  const dayAfter = new Date(Date.parse(`${workDate}T00:00:00Z`) + 3 * 86_400_000).toISOString();
+  const [openSessionsRes, leaveRes, leaveSegmentsRes] = await Promise.all([
     clockedInIds.length > 0
       ? supabase.from("attendance_sessions").select("id, employee_id, clock_in_at").eq("status", "open").in("employee_id", clockedInIds)
       : Promise.resolve({ data: [] as { id: string; employee_id: string; clock_in_at: string }[], error: null }),
@@ -158,6 +161,14 @@ export default async function AttendancePage({
           .lte("start_date", workDate)
           .gte("end_date", workDate)
       : Promise.resolve({ data: [] as { employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
+    workOnLeaveIds.length > 0
+      ? supabase
+          .from("attendance_segments")
+          .select("employee_id, segment_start, segment_end")
+          .in("employee_id", workOnLeaveIds)
+          .lt("segment_start", dayAfter)
+          .or(`segment_end.is.null,segment_end.gte.${dayBefore}`)
+      : Promise.resolve({ data: [] as { employee_id: string; segment_start: string; segment_end: string | null }[], error: null }),
   ]);
   const openSessionByEmployee = new Map<string, OpenSessionRef>((openSessionsRes.data ?? []).map((s) => [s.employee_id, { id: s.id, clockIn: s.clock_in_at }]));
   const leaveByEmployee = new Map<string, { leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
@@ -166,8 +177,14 @@ export default async function AttendancePage({
     list.push({ leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
     leaveByEmployee.set(l.employee_id, list);
   }
+  const segmentsByEmployee = new Map<string, { start: string; end: string | null }[]>();
+  for (const sg of leaveSegmentsRes.data ?? []) {
+    const list = segmentsByEmployee.get(sg.employee_id) ?? [];
+    list.push({ start: sg.segment_start, end: sg.segment_end });
+    segmentsByEmployee.set(sg.employee_id, list);
+  }
   const openSessionsFailed = !!openSessionsRes.error;
-  const leaveReadFailed = !!leaveRes.error;
+  const leaveReadFailed = !!leaveRes.error || !!leaveSegmentsRes.error;
 
   const allRows: RegisterRowView[] = registerRows.map((r) => ({
     employeeId: r.employee_id,
@@ -191,7 +208,7 @@ export default async function AttendancePage({
     hrRecorded: r.hr_recorded,
     manualHours: r.manual_hours == null ? null : Number(r.manual_hours),
     openSession: openSessionByEmployee.get(r.employee_id) ?? null,
-    leaveOverlap: leaveWorkOverlap(workDate, Number(r.recorded_seconds), leaveByEmployee.get(r.employee_id) ?? []),
+    leaveOverlap: leaveWorkOverlap(workDate, segmentsByEmployee.get(r.employee_id) ?? [], generatedAt, r.timezone, leaveByEmployee.get(r.employee_id) ?? []),
   }));
   const needsReviewRow = (r: RegisterRowView) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0 || !!r.leaveOverlap;
 
@@ -401,7 +418,7 @@ export default async function AttendancePage({
   const reviewReasons = (r: RegisterRowView): string[] => [
     r.presenceConflict ? "Manual entry and clock records differ" : null,
     r.recoverySummary === "needs_review" ? "Recovery window waiting for HR verification" : null,
-    r.leaveOverlap ? `Recorded work (${formatHoursMinutes(r.recordedSeconds)}) on approved ${r.leaveOverlap.label}` : null,
+    r.leaveOverlap ? leaveOverlapReason(r.leaveOverlap) : null,
     r.openAlertCount > 0 ? `${r.openAlertCount === 1 ? "1 open HR alert" : `${r.openAlertCount} open HR alerts`}` : null,
     ...r.reviewFlags.map(reviewFlagLabel),
   ].filter((x): x is string => x !== null);

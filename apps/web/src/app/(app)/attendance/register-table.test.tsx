@@ -188,6 +188,13 @@ describe("RegisterTable", () => {
       expect(screen.getByText(/since 09:00/)).toBeTruthy();
     });
 
+    it("a clock-in at 23:50 yesterday is cued at 00:10 today, even though it is only 20 minutes old", () => {
+      // 23:50 Dubai 17 Dec = 19:50Z; now 00:10 Dubai 18 Dec = 20:10Z
+      renderOld({ ...old, openSince: "2026-12-17T19:50:00.000Z", openSession: { id: "sy", clockIn: "2026-12-17T19:50:00.000Z" } }, { nowIso: "2026-12-17T20:10:00.000Z" });
+      expect(screen.getByTestId("open-cue").textContent).toContain("Since 17 Dec, 11:50 PM · Open 20m");
+      expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+    });
+
     it("shows no Resolve control to a viewer who cannot edit", () => {
       renderOld(old, { canEdit: false });
       expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
@@ -238,10 +245,24 @@ describe("RegisterTable", () => {
       expect(await screen.findByTestId("resolve-saved")).toBeTruthy();
       expect(await screen.findByText(/Add attendance for Tue, 15 Dec|Add attendance for Tue 15 Dec/)).toBeTruthy();
       expect(actions.listUncoveredDatesAfterClose).toHaveBeenCalledWith({ employeeId: "o1", finishLocalDate: "2026-12-15" });
-      // The later-date form opens with EMPTY times, never pre-filled hours.
+      // The later-date form opens with the chosen DATE filled in and EMPTY times, never pre-filled hours.
       fireEvent.click(screen.getAllByRole("button", { name: /Add attendance for/ })[0]!);
-      expect((screen.getByLabelText(/^Clock-in/) as HTMLInputElement).value).toBe("");
-      expect((screen.getByLabelText(/^Clock-out/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(/^Clock-in date/) as HTMLInputElement).value).toBe("2026-12-15");
+      expect((screen.getByLabelText(/^Clock-out date/) as HTMLInputElement).value).toBe("2026-12-15");
+      expect((screen.getByLabelText(/^Clock-in time/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(/^Clock-out time/) as HTMLInputElement).value).toBe("");
+      // Choosing another date shortcut re-targets the form and again leaves the times blank.
+      fireEvent.click(screen.getAllByRole("button", { name: /Add attendance for/ })[1]!);
+      expect((screen.getByLabelText(/^Clock-in date/) as HTMLInputElement).value).toBe("2026-12-16");
+      expect((screen.getByLabelText(/^Clock-in time/) as HTMLInputElement).value).toBe("");
+      // With blank times the form cannot invent hours: submitting sends empty times until HR types them.
+      const add = vi.mocked(actions.addMissingAttendance);
+      add.mockResolvedValue({ error: null });
+      fireEvent.change(screen.getByLabelText(/^Clock-in time/), { target: { value: "08:15" } });
+      fireEvent.change(screen.getByLabelText(/^Clock-out time/), { target: { value: "16:45" } });
+      fireEvent.change(screen.getAllByLabelText(/^Reason/).at(-1)!, { target: { value: "Worked, confirmed with lead" } });
+      fireEvent.submit(screen.getByRole("button", { name: "Add attendance" }).closest("form")!);
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ employeeId: "o1", clockInLocal: "2026-12-16T08:15", clockOutLocal: "2026-12-16T16:45" }));
       fireEvent.click(screen.getByTestId("resolve-done"));
       expect(screen.queryByTestId("resolve-panel")).toBeNull();
     });
@@ -277,11 +298,20 @@ describe("RegisterTable", () => {
   });
 
   it("shows the work-on-approved-leave cue with both facts, once per row", () => {
-    const row: RegisterRowView = { ...base, employeeId: "l1", name: "Lena Leave", clockStatus: "clocked_out", openSince: null, isProvisional: false, onLeave: true, recordedSeconds: 8 * 3600 + 10 * 60, leaveOverlap: { leaveTypeCode: "annual", label: "Annual Leave" } };
+    const row: RegisterRowView = { ...base, employeeId: "l1", name: "Lena Leave", clockStatus: "clocked_out", openSince: null, isProvisional: false, onLeave: true, recordedSeconds: 8 * 3600 + 10 * 60, leaveOverlap: { leaveTypeCode: "annual", label: "Annual Leave", kind: "recorded", recordedSeconds: 8 * 3600 + 10 * 60, openSeconds: 0 } };
     render(<RegisterTable rows={[row]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
     const cues = screen.getAllByTestId("leave-overlap-cue");
     expect(cues).toHaveLength(1);
     expect(cues[0]!.textContent).toContain("8h 10m");
     expect(cues[0]!.textContent).toContain("Annual Leave");
+    expect(cues[0]!.textContent).toContain("Recorded work");
+  });
+
+  it("an open clock on an approved leave day reads as an open clock, never as recorded work", () => {
+    const row: RegisterRowView = { ...base, employeeId: "l2", name: "Omar Open", onLeave: true, leaveOverlap: { leaveTypeCode: "annual", label: "Annual Leave", kind: "open", recordedSeconds: 0, openSeconds: 5 * 3600 } };
+    render(<RegisterTable rows={[row]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+    const cue = screen.getByTestId("leave-overlap-cue").textContent!;
+    expect(cue).toContain("Open clock (5h 00m so far, not counted as worked hours) on approved Annual Leave");
+    expect(cue).not.toContain("Recorded work");
   });
 });

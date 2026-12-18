@@ -10,7 +10,7 @@ import { Alert } from "@/components/ui/alert";
 import { ClockStatus } from "@/components/attendance/clock-status";
 import { AddMissingAttendanceForm, CorrectSessionForm } from "./edit-panels";
 import { ResolveOpenSessionForm } from "./resolve-open-session";
-import { openSessionCue } from "@/lib/attendance/open-session";
+import { leaveOverlapReason, openSessionCue } from "@/lib/attendance/open-session";
 import type { Colleague, RegisterDetail, RegisterRowView } from "./register-types";
 
 
@@ -190,7 +190,7 @@ export function RegisterTable({
                   </div>
                   {r.leaveOverlap ? (
                     <div className="mt-1 text-sm text-warning" data-testid="leave-overlap-cue">
-                      Recorded work {formatHoursMinutes(r.recordedSeconds)} on approved {r.leaveOverlap.label}. HR to review; nothing was changed.
+                      {leaveOverlapReason(r.leaveOverlap)} HR to review; nothing was changed.
                     </div>
                   ) : null}
                   {r.reviewFlags.length > 0 ? <div className="mt-1 text-sm text-muted-foreground">{r.reviewFlags.map(reviewFlagLabel).join(" · ")}</div> : null}

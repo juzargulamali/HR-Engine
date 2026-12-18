@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFinish, closeErrorMessage, formatOpenFor, formatSince, leaveWorkOverlap, openSessionCue, uncoveredDates } from "./open-session";
+import { checkFinish, closeErrorMessage, formatOpenFor, formatSince, leaveOverlapReason, leaveWorkOverlap, localMidnightMs, openSessionCue, secondsOnLocalDate, uncoveredDates } from "./open-session";
 
 const DUBAI = "Asia/Dubai";
 
@@ -15,10 +15,23 @@ describe("openSessionCue", () => {
     expect(formatSince("2026-12-14T20:05:00Z", DUBAI)).toBe("15 Dec, 12:05 AM");
     expect(formatSince("2026-12-14T08:00:00Z", DUBAI)).toBe("14 Dec, 12 PM");
   });
-  it("an ordinary shift, and one running overnight, is not cued", () => {
+  it("a same-day open session is not cued, however long; a previous-day one is, however young", () => {
     expect(openSessionCue("2026-12-18T05:00:00Z", "2026-12-18T07:00:00Z", DUBAI)).toBeNull();
-    expect(openSessionCue("2026-12-17T18:00:00Z", "2026-12-18T07:00:00Z", DUBAI)).toBeNull(); // 13 h
-    expect(openSessionCue("2026-12-17T14:00:00Z", "2026-12-18T07:00:00Z", DUBAI)?.open).toBe("Open 17h 00m");
+    expect(openSessionCue("2026-12-17T20:00:00Z", "2026-12-18T19:00:00Z", DUBAI)).toBeNull(); // 00:00 to 23:00 Dubai, same local day (23 h)
+    const young = openSessionCue("2026-12-17T19:50:00Z", "2026-12-17T20:10:00Z", DUBAI); // 23:50 yesterday, 00:10 today
+    expect(young?.since).toBe("Since 17 Dec, 11:50 PM");
+    expect(young?.open).toBe("Open 20m");
+    expect(openSessionCue("2026-12-17T14:00:00Z", "2026-12-18T07:00:00Z", DUBAI)?.open).toBe("Open 17h 00m"); // 18:00 yesterday
+    expect(openSessionCue("2026-12-17T18:00:00Z", "2026-12-18T07:00:00Z", DUBAI)?.open).toBe("Open 13h 00m"); // 22:00 yesterday: cued below 16 h
+  });
+  it("is judged in the employee's zone and is daylight-saving safe", () => {
+    // 23:30 Warsaw on 27 Mar 2027 (CET) to 00:30 on 28 Mar: same instants are different local dates in UTC terms.
+    expect(openSessionCue("2027-03-27T22:30:00Z", "2027-03-27T23:30:00Z", "Europe/Warsaw")).not.toBeNull(); // 23:30 -> 00:30 Warsaw
+    expect(openSessionCue("2027-03-27T22:30:00Z", "2027-03-27T23:30:00Z", "UTC")).toBeNull();
+    // spring-forward night (clocks 02:00 -> 03:00 on 28 Mar): clock-in 28 Mar 01:30 CET, now 28 Mar 03:30 CEST, still the same local day
+    expect(openSessionCue("2027-03-28T00:30:00Z", "2027-03-28T01:30:00Z", "Europe/Warsaw")).toBeNull();
+    // fall-back (31 Oct 2027): clock-in 30 Oct 23:30 CEST, now 31 Oct 00:10 CEST
+    expect(openSessionCue("2027-10-30T21:30:00Z", "2027-10-30T22:10:00Z", "Europe/Warsaw")).not.toBeNull();
   });
   it("depends on nothing but the clock-in and now", () => {
     expect(openSessionCue(null, "2026-12-18T07:00:00Z", DUBAI)).toBeNull();
@@ -70,21 +83,70 @@ describe("uncoveredDates", () => {
   });
 });
 
+describe("local-date splitting", () => {
+  it("finds real local midnights, including 23 and 25 hour days", () => {
+    expect(localMidnightMs("2026-12-15", DUBAI)).toBe(Date.parse("2026-12-14T20:00:00Z"));
+    expect(localMidnightMs("2027-03-28", "Europe/Warsaw")).toBe(Date.parse("2027-03-27T23:00:00Z"));
+    expect(localMidnightMs("2027-03-29", "Europe/Warsaw")).toBe(Date.parse("2027-03-28T22:00:00Z")); // CEST
+    expect(secondsOnLocalDate("2027-03-27T00:00:00Z", "2027-03-30T00:00:00Z", "2027-03-28", "Europe/Warsaw")).toBe(23 * 3600);
+    expect(secondsOnLocalDate("2027-10-30T00:00:00Z", "2027-11-02T00:00:00Z", "2027-10-31", "Europe/Warsaw")).toBe(25 * 3600);
+  });
+  it("splits a segment across midnight", () => {
+    // 22:00 Dubai 14 Dec to 04:00 Dubai 15 Dec
+    expect(secondsOnLocalDate("2026-12-14T18:00:00Z", "2026-12-15T00:00:00Z", "2026-12-14", DUBAI)).toBe(2 * 3600);
+    expect(secondsOnLocalDate("2026-12-14T18:00:00Z", "2026-12-15T00:00:00Z", "2026-12-15", DUBAI)).toBe(4 * 3600);
+    expect(secondsOnLocalDate("2026-12-14T18:00:00Z", "2026-12-15T00:00:00Z", "2026-12-16", DUBAI)).toBe(0);
+  });
+});
+
 describe("leaveWorkOverlap", () => {
+  const NOW = "2026-12-18T07:00:00Z";
   const annual = { leaveTypeCode: "annual", startDate: "2026-12-14", endDate: "2026-12-16", halfDayStart: false, halfDayEnd: false };
-  it("flags recorded work on a full Annual or Recovery Leave day with the type", () => {
-    expect(leaveWorkOverlap("2026-12-15", 8 * 3600, [annual])).toEqual({ leaveTypeCode: "annual", label: "Annual Leave" });
-    expect(leaveWorkOverlap("2026-12-15", 3600, [{ ...annual, leaveTypeCode: "recovery" }])?.label).toBe("Recovery Leave");
+  // 09:00-17:00 Dubai on 15 Dec
+  const day15 = [{ start: "2026-12-15T05:00:00Z", end: "2026-12-15T13:00:00Z" }];
+  const run = (date: string, segs: { start: string; end: string | null }[], reqs = [annual]) => leaveWorkOverlap(date, segs, NOW, DUBAI, reqs);
+  it("flags completed work on a full Annual or Recovery Leave day with the type and the hours of that date", () => {
+    expect(run("2026-12-15", day15)).toMatchObject({ leaveTypeCode: "annual", label: "Annual Leave", kind: "recorded", recordedSeconds: 8 * 3600, openSeconds: 0 });
+    expect(run("2026-12-15", day15, [{ ...annual, leaveTypeCode: "recovery" }])?.label).toBe("Recovery Leave");
   });
-  it("does not flag a legitimate half day, no recorded work, outside the dates, or another leave type", () => {
-    expect(leaveWorkOverlap("2026-12-14", 4 * 3600, [{ ...annual, halfDayStart: true }])).toBeNull();
-    expect(leaveWorkOverlap("2026-12-16", 4 * 3600, [{ ...annual, halfDayEnd: true }])).toBeNull();
-    expect(leaveWorkOverlap("2026-12-15", 4 * 3600, [{ ...annual, halfDayStart: true, halfDayEnd: true }])).toEqual({ leaveTypeCode: "annual", label: "Annual Leave" });
-    expect(leaveWorkOverlap("2026-12-15", 0, [annual])).toBeNull();
-    expect(leaveWorkOverlap("2026-12-17", 3600, [annual])).toBeNull();
-    expect(leaveWorkOverlap("2026-12-15", 3600, [{ ...annual, leaveTypeCode: "sick" }])).toBeNull();
+  it("does not flag a legitimate half day, no work, outside the dates, or another leave type", () => {
+    expect(run("2026-12-14", [{ start: "2026-12-14T05:00:00Z", end: "2026-12-14T09:00:00Z" }], [{ ...annual, halfDayStart: true }])).toBeNull();
+    expect(run("2026-12-16", [{ start: "2026-12-16T05:00:00Z", end: "2026-12-16T09:00:00Z" }], [{ ...annual, halfDayEnd: true }])).toBeNull();
+    expect(run("2026-12-15", day15, [{ ...annual, halfDayStart: true, halfDayEnd: true }])).not.toBeNull();
+    expect(run("2026-12-15", [])).toBeNull();
+    expect(run("2026-12-17", day15)).toBeNull();
+    expect(run("2026-12-15", day15, [{ ...annual, leaveTypeCode: "sick" }])).toBeNull();
   });
-  it("gives one result per employee and date, however many requests", () => {
-    expect(leaveWorkOverlap("2026-12-15", 3600, [annual, { ...annual, leaveTypeCode: "recovery" }])).toEqual({ leaveTypeCode: "annual", label: "Annual Leave" });
+  it("one result per employee and date, however many segments and requests", () => {
+    const two = [...day15, { start: "2026-12-15T14:00:00Z", end: "2026-12-15T15:00:00Z" }];
+    expect(run("2026-12-15", two, [annual, { ...annual, leaveTypeCode: "recovery" }])).toMatchObject({ leaveTypeCode: "annual", recordedSeconds: 9 * 3600 });
+  });
+  it("overnight work that starts the day BEFORE leave counts only its portion on the leave day", () => {
+    // leave 15-16 Dec; work 22:00 Dubai 14 Dec to 02:00 15 Dec
+    const segs = [{ start: "2026-12-14T18:00:00Z", end: "2026-12-14T22:00:00Z" }];
+    const leave = [{ ...annual, startDate: "2026-12-15", endDate: "2026-12-16" }];
+    expect(run("2026-12-15", segs, leave)).toMatchObject({ recordedSeconds: 2 * 3600 });
+    expect(run("2026-12-14", segs, leave)).toBeNull(); // 14 Dec is not a leave day
+  });
+  it("overnight work that starts ON the leave day and crosses midnight counts only the part before midnight", () => {
+    const segs = [{ start: "2026-12-16T18:00:00Z", end: "2026-12-17T00:00:00Z" }]; // 22:00 16 Dec to 04:00 17 Dec Dubai
+    expect(run("2026-12-16", segs)).toMatchObject({ recordedSeconds: 2 * 3600 });
+    expect(run("2026-12-17", segs)).toBeNull(); // 17 Dec is not leave
+  });
+  it("work that only touches the leave day after midnight is not flagged when the leave day is the earlier date alone", () => {
+    const segs = [{ start: "2026-12-13T18:00:00Z", end: "2026-12-14T00:00:00Z" }]; // 22:00 13 Dec to 04:00 14 Dec
+    expect(run("2026-12-14", segs, [{ ...annual, startDate: "2026-12-13", endDate: "2026-12-13" }])).toBeNull();
+  });
+  it("an open clock is a separate cue and is never counted as recorded hours", () => {
+    const open = [{ start: "2026-12-15T05:00:00Z", end: null }];
+    const o = run("2026-12-15", open)!;
+    expect(o).toMatchObject({ kind: "open", recordedSeconds: 0 });
+    expect(o.openSeconds).toBe(15 * 3600); // 09:00 to local midnight
+    expect(leaveOverlapReason(o)).toMatch(/^Open clock \(15h 00m so far, not counted as worked hours\) on approved Annual Leave\./);
+    expect(leaveOverlapReason(o)).not.toMatch(/Recorded work/);
+    // completed work plus an open clock on the same date: still ONE cue, recorded wording, open part labelled
+    const both = run("2026-12-15", [...day15, { start: "2026-12-15T14:00:00Z", end: null }])!;
+    expect(both.kind).toBe("recorded");
+    expect(leaveOverlapReason(both)).toMatch(/^Recorded work \(8h 00m\) on approved Annual Leave\. Clock also still open/);
   });
 });
