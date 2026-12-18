@@ -222,10 +222,15 @@ html[data-theme="light"] .os-signature .os-surface, html[data-theme="light"] .os
 /* The Enginious band. It follows the theme like the rest of the page (it is NOT a hard-dark island, so every token inside it keeps its own contrast): a luminous pale-teal
    header with dark text in the light theme, a deep petrol header with controlled light in the dark theme. The artwork is an original drawing (public/brand/os-band-*.svg,
    about 5 KB each, cached, a CSS background of this one element: no per-project request, no storage, no query) that carries no project, client or event. */
-.os-band { position: relative; color: hsl(var(--foreground)); border: 1px solid hsl(var(--border)); border-radius: var(--os-r-card); overflow: hidden; isolation: isolate;
+/* The band does NOT clip: the Manage project menu has to open over the tabs and the page below it. The artwork layers clip themselves to the rounded corners instead, and the band
+   rises above the positioned content that follows it only while a menu inside it is open (so its stacking relative to dialogs, which sit in the top layer, is unchanged). */
+.os-band { position: relative; color: hsl(var(--foreground)); border: 1px solid hsl(var(--border)); border-radius: var(--os-r-card); isolation: isolate;
   background: var(--os-band-glow), var(--os-band-base); box-shadow: var(--os-sh-1); }
+.os-band:has([role="menu"]:not([inert])) { z-index: 30; }
+/* A menu that is taller than the space below the header scrolls inside itself, never inside the header. */
+.os-band [role="menu"] { max-height: calc(100dvh - 5rem); overflow-y: auto; overscroll-behavior: contain; }
 /* The artwork lives on its own layer that fades out towards the left, so the title, status and tabs never sit on a line or a node of the drawing. */
-.os-band::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--os-band-art);
+.os-band::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit; background: var(--os-band-art);
   -webkit-mask-image: linear-gradient(90deg, transparent 38%, #000 82%); mask-image: linear-gradient(90deg, transparent 38%, #000 82%); }
 html:not([data-theme="light"]) .os-signature {
   --os-band-base: linear-gradient(118deg, hsl(196 42% 9%) 0%, hsl(194 38% 12.5%) 52%, hsl(190 44% 15.5%) 100%);
@@ -241,7 +246,7 @@ html[data-theme="light"] .os-signature {
 }
 .os-band-inner { position: relative; padding: 0.55rem var(--os-pad) 0.7rem; }
 .os-band-title { font-size: 1.1875rem; letter-spacing: -0.015em; }
-.os-band-tabs { background: var(--os-band-tabs-bg); border-top: 1px solid var(--os-band-line); padding: 0 calc(var(--os-pad) - 0.5rem); backdrop-filter: none; }
+.os-band-tabs { border-radius: 0 0 calc(var(--os-r-card) - 1px) calc(var(--os-r-card) - 1px); background: var(--os-band-tabs-bg); border-top: 1px solid var(--os-band-line); padding: 0 calc(var(--os-pad) - 0.5rem); backdrop-filter: none; }
 .os-band-tabs .os-tabs { border-bottom: 0; }
 .os-band .os-band-actions a, .os-band .os-band-actions button { color: hsl(var(--foreground) / 0.88); }
 .os-band .os-band-actions a:hover, .os-band .os-band-actions button:hover { color: hsl(var(--foreground)); background: hsl(var(--foreground) / 0.09); }
