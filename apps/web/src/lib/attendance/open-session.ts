@@ -124,9 +124,9 @@ export function uncoveredDates(i: CoverageInput): { dates: string[]; truncated: 
   return { dates: out, truncated };
 }
 
-export interface LeaveRequestFact { leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }
+export interface LeaveRequestFact { id?: string; leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }
 /** "recorded": completed work on the leave day. "open": no completed work, but a clock is still running through that day. */
-export interface LeaveWorkOverlap { leaveTypeCode: "annual" | "recovery"; label: string; kind: "recorded" | "open"; recordedSeconds: number; openSeconds: number }
+export interface LeaveWorkOverlap { leaveTypeCode: "annual" | "recovery"; label: string; kind: "recorded" | "open"; recordedSeconds: number; openSeconds: number; /** The matching approved request and the local date, for the HR review panel. */ requestId?: string; localDate?: string }
 export interface WorkSegmentFact { start: string; end: string | null }
 
 const OVERLAP_LABELS: Record<string, string> = { annual: "Annual Leave", recovery: "Recovery Leave" };
@@ -167,8 +167,8 @@ export function leaveWorkOverlap(date: string, segments: readonly WorkSegmentFac
   }
   if (!(recorded > 0) && !(open > 0)) return null;
   for (const code of ["annual", "recovery"] as const) {
-    const fullDay = requests.some((r) => r.leaveTypeCode === code && r.startDate <= date && date <= r.endDate && !((date === r.startDate && r.halfDayStart) || (date === r.endDate && r.halfDayEnd)));
-    if (fullDay) return { leaveTypeCode: code, label: OVERLAP_LABELS[code]!, kind: recorded > 0 ? "recorded" : "open", recordedSeconds: recorded, openSeconds: open };
+    const match = requests.find((r) => r.leaveTypeCode === code && r.startDate <= date && date <= r.endDate && !((date === r.startDate && r.halfDayStart) || (date === r.endDate && r.halfDayEnd)));
+    if (match) return { leaveTypeCode: code, label: OVERLAP_LABELS[code]!, kind: recorded > 0 ? "recorded" : "open", recordedSeconds: recorded, openSeconds: open, requestId: match.id, localDate: date };
   }
   return null;
 }
