@@ -73,7 +73,7 @@ describe("CEO/CTO requests need no approver", () => {
   describe("leave", () => {
     it("a CEO's leave is approved on submission and the balance is deducted exactly as for any approved leave", async () => {
       const before = await annualBalance(ceo);
-      const id = await submitLeave(ceo, "2027-03-02", "2027-03-03", 2);
+      const id = await submitLeave(ceo, "2027-03-03", "2027-03-04", 2);
       const s = await leaveState(id);
       expect(s.status).toBe("approved");
       expect(s.approvals).toHaveLength(1);
