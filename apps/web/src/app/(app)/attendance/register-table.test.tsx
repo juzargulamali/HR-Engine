@@ -277,8 +277,10 @@ describe("RegisterTable", () => {
       fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Forgot to clock out" } });
       fireEvent.submit(screen.getByRole("button", { name: "Close session" }).closest("form")!);
       expect((await screen.findByTestId("resolve-error")).textContent).toContain("no longer open");
-      expect((screen.getByRole("button", { name: "Close session" }) as HTMLButtonElement).disabled).toBe(true);
-      fireEvent.submit(screen.getByRole("button", { name: "Close session" }).closest("form")!);
+      // The error can appear a moment before the pending label ("Saving…") clears, so wait for the button.
+      const closeButton = (await screen.findByRole("button", { name: "Close session" })) as HTMLButtonElement;
+      expect(closeButton.disabled).toBe(true);
+      fireEvent.submit(closeButton.closest("form")!);
       expect(actions.closeMissingClockOut).toHaveBeenCalledTimes(1);
     });
 
