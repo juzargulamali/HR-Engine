@@ -204,19 +204,33 @@ export function attendanceHref(companyId: string, date: string, employeeId: stri
   return `/attendance?${new URLSearchParams({ companyId, date, filter: "needs_review", employee: employeeId }).toString()}`;
 }
 
+/** Adds `resolve=<session id>` so the register opens Resolve on that exact session. Without a match the link is the plain register link. */
+export function resolveHref(href: string, sessionId: string | null): string {
+  return sessionId ? `${href.replace(/#.*$/, "")}&resolve=${sessionId}${href.includes("#") ? href.slice(href.indexOf("#")) : ""}` : href;
+}
+
 export interface RecoveryAlertRow { id: string; company_id: string; employee_id: string; alert_type: string; triggered_at: string; status: "open" | "acknowledged"; acknowledged_at: string | null; acknowledgement_note: string | null }
 
 /** Recovery Leave work alerts keep their own acknowledgement (recovery_alerts.status); open ones need action, acknowledged ones stay listed as seen. */
-export function recoveryAlertItems(rows: readonly RecoveryAlertRow[], c: Ctx, typeLabel: (t: string) => string, localDate: (iso: string, employeeId: string) => string): QueueItem[] {
+export function recoveryAlertItems(
+  rows: readonly RecoveryAlertRow[],
+  c: Ctx,
+  typeLabel: (t: string) => string,
+  localDate: (iso: string, employeeId: string) => string,
+  /** The employee's open session that was already running when the alert fired (id), or null. Lets the alert open Resolve on exactly that session. */
+  openSessionFor: (employeeId: string, triggeredAt: string) => string | null = () => null,
+): QueueItem[] {
   return rows.filter((r) => c.employees.has(r.employee_id)).map((r) => {
     const w = who(c, r.employee_id);
     const date = localDate(r.triggered_at, r.employee_id);
     const ack = r.status === "acknowledged";
+    const sessionId = !ack ? openSessionFor(r.employee_id, r.triggered_at) : null;
     return {
       key: `recovery_alert:${r.id}`, kind: "recovery_alert" as const, sourceId: r.id, sourceDate: date, ...w, issue: `${typeLabel(r.alert_type)} (recovery work)`, dueDate: date, days: daysBetween(c.today, date),
       urgency: "attention" as const, state: stateOf("attention", ack), actsNext: actsNext(c.viewer, w.companyId, w.companyName), canAcknowledge: c.viewer.canActFor(w.companyId) && !ack,
       ...(ack && r.acknowledged_at ? { acknowledged: { at: r.acknowledged_at, note: r.acknowledgement_note } } : {}),
-      href: attendanceHref(w.companyId ?? "", date, r.employee_id), actionLabel: "Review in the register",
+      href: resolveHref(attendanceHref(w.companyId ?? "", date, r.employee_id), sessionId),
+      actionLabel: sessionId ? "Resolve the open session" : "Review in the register",
     };
   });
 }

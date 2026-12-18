@@ -79,14 +79,17 @@ export function AddMissingAttendanceForm({
   timeZone,
   defaultDate,
   colleagues,
+  blankTimes = false,
 }: {
   employeeId: string;
   timeZone: string;
   defaultDate: string;
   colleagues: Colleague[];
+  /** The times start empty (the later-dates shortcut after Resolve): hours are never pre-filled for a day nobody has confirmed. */
+  blankTimes?: boolean;
 }) {
-  const [start, setStart] = useState(`${defaultDate}T09:00`);
-  const [end, setEnd] = useState(`${defaultDate}T18:00`);
+  const [start, setStart] = useState(blankTimes ? "" : `${defaultDate}T09:00`);
+  const [end, setEnd] = useState(blankTimes ? "" : `${defaultDate}T18:00`);
   const [mode, setMode] = useState("office");
   const [project, setProject] = useState("");
   const [lead, setLead] = useState("");
@@ -118,6 +121,7 @@ export function AddMissingAttendanceForm({
       }}
     >
       <p className="text-sm font-medium">Add missing attendance (recorded by HR)</p>
+      {blankTimes ? <p className="text-sm text-muted-foreground">Enter the real clock-in and clock-out for {defaultDate} only if the person worked that day. Nothing is filled in for you.</p> : null}
       <div className="flex flex-wrap gap-3">
         <div className="space-y-1.5">
           <Label htmlFor={`ms-${employeeId}`}>Clock-in ({timeZone})</Label>

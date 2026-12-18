@@ -6,8 +6,11 @@ import { attendanceDayLabel, DAY_LABEL_TONE } from "@/lib/hr/attendance-status";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
 import { ClockStatus } from "@/components/attendance/clock-status";
 import { AddMissingAttendanceForm, CorrectSessionForm } from "./edit-panels";
+import { ResolveOpenSessionForm } from "./resolve-open-session";
+import { openSessionCue } from "@/lib/attendance/open-session";
 import type { Colleague, RegisterDetail, RegisterRowView } from "./register-types";
 
 
@@ -34,6 +37,9 @@ export function RegisterTable({
   canEdit,
   isRestDay = false,
   focusEmployeeId = null,
+  nowIso,
+  resolveSessionId = null,
+  resolveGone = false,
 }: {
   rows: RegisterRowView[];
   details: Record<string, RegisterDetail>;
@@ -44,13 +50,46 @@ export function RegisterTable({
   isRestDay?: boolean;
   /** The employee a link (the HR queue, the profile) asked for: their row is open and marked when the page loads. */
   focusEmployeeId?: string | null;
+  /** The server's "now" for this render: the Resolve cue's age is computed from it and the session's clock-in only. */
+  nowIso: string;
+  /** A link from the missed-clock alert named this session: Resolve opens on it (and only on it) when the page loads. */
+  resolveSessionId?: string | null;
+  /** A link named a session that is no longer open (closed, or replaced by a newer one): a notice, never a different session. */
+  resolveGone?: boolean;
 }) {
-  const [open, setOpen] = useState<string | null>(focusEmployeeId);
+  const initialResolve = resolveSessionId ? rows.find((r) => r.openSession?.id === resolveSessionId) : undefined;
+  // Only a page that LOADED with a stale link says so: after HR's own save the session is of course no longer open, and that must not read as a problem.
+  const [goneAtLoad] = useState(resolveGone);
+  const [open, setOpen] = useState<string | null>(focusEmployeeId ?? initialResolve?.employeeId ?? null);
   const [editing, setEditing] = useState<string | null>(null);
+  // The session being resolved is held here (id and clock-in as they were when Resolve was opened), so the panel survives the register refreshing after the save.
+  // It is shown ABOVE the table, not inside a row: after the save the person may leave a filtered view (for example Needs review) on the refresh, and the panel with Done and
+  // the later-date shortcuts must stay until HR presses Done.
+  type Resolving = { employeeId: string; name: string; timeZone: string; session: { id: string; clockIn: string } };
+  const [resolving, setResolving] = useState<Resolving | null>(
+    initialResolve?.openSession ? { employeeId: initialResolve.employeeId, name: initialResolve.name, timeZone: initialResolve.timeZone, session: initialResolve.openSession } : null,
+  );
 
+  const cue = (r: RegisterRowView) => openSessionCue(r.openSession?.clockIn ?? r.openSince, nowIso, r.timeZone);
   const dayLabel = (r: RegisterRowView) => attendanceDayLabel({ status: r.attendanceStatus, onLeave: r.onLeave, hasClockEvidence: r.sessionCount > 0, isRestDay });
 
   return (
+    <>
+    {resolving ? (
+      <div className="mb-4">
+        <ResolveOpenSessionForm
+          key={resolving.session.id}
+          employeeId={resolving.employeeId}
+          employeeName={resolving.name}
+          session={resolving.session}
+          timeZone={resolving.timeZone}
+          colleagues={colleagues}
+          onDone={() => setResolving(null)}
+        />
+      </div>
+    ) : goneAtLoad ? (
+      <Alert data-testid="resolve-session-gone" className="mb-4">That session is no longer open: it was already closed or replaced, so nothing is shown to resolve. A newer session is never resolved in its place.</Alert>
+    ) : null}
     <Table stack>
       <TableHeader>
         <TableRow>
@@ -88,7 +127,27 @@ export function RegisterTable({
                 <TableCell>
                   <ClockStatus status={r.clockStatus} />
                   {r.clockStatus === "clocked_in" && r.openSince ? (
-                    <div className="text-sm text-muted-foreground">since {fmtTime(r.openSince, r.timeZone)}</div>
+                    cue(r) ? (
+                      <div className="mt-1 flex flex-col items-start gap-1" data-testid="open-cue">
+                        <div className="text-sm text-warning">{cue(r)!.since} · {cue(r)!.open}</div>
+                        {canEdit && r.openSession ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="resolve-button"
+                            onClick={() => {
+                              setOpen(r.employeeId);
+                              setResolving({ employeeId: r.employeeId, name: r.name, timeZone: r.timeZone, session: r.openSession! });
+                            }}
+                          >
+                            Resolve
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-muted-foreground">since {fmtTime(r.openSince, r.timeZone)}</div>
+                    )
                   ) : null}
                 </TableCell>
                 <TableCell>
@@ -129,6 +188,11 @@ export function RegisterTable({
                     )}
                     {r.openAlertCount > 0 ? <Badge variant="warning">HR alert</Badge> : null}
                   </div>
+                  {r.leaveOverlap ? (
+                    <div className="mt-1 text-sm text-warning" data-testid="leave-overlap-cue">
+                      Recorded work {formatHoursMinutes(r.recordedSeconds)} on approved {r.leaveOverlap.label}. HR to review; nothing was changed.
+                    </div>
+                  ) : null}
                   {r.reviewFlags.length > 0 ? <div className="mt-1 text-sm text-muted-foreground">{r.reviewFlags.map(reviewFlagLabel).join(" · ")}</div> : null}
                 </TableCell>
                 <TableCell>
@@ -228,5 +292,6 @@ export function RegisterTable({
         ) : null}
       </TableBody>
     </Table>
+    </>
   );
 }

@@ -179,7 +179,7 @@ Alerts is the HR work queue: contracts ending, probation reviews, document expir
 - id: people-attendance-review
 - area: people
 - status: published
-- keywords: attendance register; needs review; no record; rest day; absent; attendance exception; recovery window; verify recovery window; clock records differ; manual entry differs
+- keywords: attendance register; resolve; open session; forgot to clock out; never clocked out; work on leave; needs review; no record; rest day; absent; attendance exception; recovery window; verify recovery window; clock records differ; manual entry differs
 - links: Attendance register -> /attendance
 - screens: /attendance; /employees/[id]
 
@@ -189,6 +189,30 @@ The attendance register leads with Needs review: days where a manual entry and t
 2. Choose Open this day on a Needs review row. The register opens on that company and date with the person's row open.
 3. Read the sessions behind the day and use Edit to correct the original record.
 4. Reload the page. A corrected day leaves Needs review, and leaves Alerts too.
+
+## Resolve a clock-in that was never closed
+- id: people-attendance-resolve-open
+- area: people
+- status: published
+- keywords: resolve; open session; forgot to clock out; never clocked out; still clocked in; missed clock out; close session; overnight
+- links: Attendance register -> /attendance; Alerts -> /alerts
+- screens: /attendance; /alerts
+
+A register row whose clock-in is over 16 hours old shows "Since 14 Dec, 9 AM · Open 4d 2h" and Resolve. Resolve opens that session on the same screen.
+
+1. Choose Resolve (or Resolve the open session on its Alerts row).
+2. The finish date starts on the original day; for overnight work pick the next day. Enter the actual finish time and a reason. Forgot to clock out fills the reason.
+3. Choose Close session, then Done. Later dates with no work, record or leave may be offered: add one only if the person really worked it.
+
+## Recorded work on approved leave
+- id: people-attendance-work-on-leave
+- area: people
+- status: published
+- keywords: work on leave; worked on annual leave; recovery leave overlap; recorded work leave day; leave review cue
+- links: Attendance register -> /attendance
+- screens: /attendance
+
+A row can say "Recorded work 8h 30m on approved Annual Leave" (or Recovery Leave) and appears in Needs review. It only asks HR to check with the person. Nothing changes: no balance, leave or recorded hours. A half day of leave is never flagged.
 
 ## Finish onboarding a new employee
 - id: people-onboarding

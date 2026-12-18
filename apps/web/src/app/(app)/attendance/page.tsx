@@ -18,8 +18,9 @@ import { workModeLabel } from "@/lib/recovery/labels";
 import { RegisterTable } from "./register-table";
 import { BackLink } from "@/components/workspace/list-memory";
 import { InfoHint } from "@/components/ui/info-hint";
-import { reviewFlagLabel } from "@/lib/recovery/labels";
-import type { Colleague, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
+import { formatHoursMinutes, reviewFlagLabel } from "@/lib/recovery/labels";
+import type { Colleague, OpenSessionRef, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
+import { leaveWorkOverlap } from "@/lib/attendance/open-session";
 
 export const metadata = { title: "Attendance" };
 
@@ -34,9 +35,9 @@ const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "dest
 export default async function AttendancePage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; companyId?: string; q?: string; filter?: string; manual?: string; employee?: string; from?: string }>;
+  searchParams: Promise<{ date?: string; companyId?: string; q?: string; filter?: string; manual?: string; employee?: string; from?: string; resolve?: string }>;
 }) {
-  const { date, companyId: companyIdParam, q: qParam, filter: filterParam, manual: manualParam, employee: employeeParam, from: fromParam } = await searchParams;
+  const { date, companyId: companyIdParam, q: qParam, filter: filterParam, manual: manualParam, employee: employeeParam, from: fromParam, resolve: resolveParam } = await searchParams;
   const session = await getCurrentSession();
   if (!session) return null;
 
@@ -136,7 +137,39 @@ export default async function AttendancePage({
   const colleagues: Colleague[] = (colleagueRows ?? []).map((c) => ({ id: c.id, name: `${c.first_name} ${c.last_name}` }));
   const nameById = new Map(colleagues.map((c) => [c.id, c.name]));
 
-  const allRows: RegisterRowView[] = (registerData ?? []).map((r) => ({
+  // One batched read each, for the whole register (never per row, never the full history): the id of each clocked-in person's open session (the register
+  // function returns who is clocked in, not which session) and the approved leave of the people with recorded work on a leave day. Both go through the
+  // signed-in user's own row-level security. A failed read is kept apart from "none".
+  const registerRows = registerData ?? [];
+  const clockedInIds = registerRows.filter((r) => r.clock_status === "clocked_in").map((r) => r.employee_id);
+  const workOnLeaveIds = registerRows.filter((r) => r.on_leave && Number(r.recorded_seconds) > 0).map((r) => r.employee_id);
+  const [openSessionsRes, leaveRes] = await Promise.all([
+    clockedInIds.length > 0
+      ? supabase.from("attendance_sessions").select("id, employee_id, clock_in_at").eq("status", "open").in("employee_id", clockedInIds)
+      : Promise.resolve({ data: [] as { id: string; employee_id: string; clock_in_at: string }[], error: null }),
+    workOnLeaveIds.length > 0
+      ? supabase
+          .from("leave_requests")
+          .select("employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end")
+          .eq("status", "approved")
+          .is("deleted_at", null)
+          .in("leave_type_code", ["annual", "recovery"])
+          .in("employee_id", workOnLeaveIds)
+          .lte("start_date", workDate)
+          .gte("end_date", workDate)
+      : Promise.resolve({ data: [] as { employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
+  ]);
+  const openSessionByEmployee = new Map<string, OpenSessionRef>((openSessionsRes.data ?? []).map((s) => [s.employee_id, { id: s.id, clockIn: s.clock_in_at }]));
+  const leaveByEmployee = new Map<string, { leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
+  for (const l of leaveRes.data ?? []) {
+    const list = leaveByEmployee.get(l.employee_id) ?? [];
+    list.push({ leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
+    leaveByEmployee.set(l.employee_id, list);
+  }
+  const openSessionsFailed = !!openSessionsRes.error;
+  const leaveReadFailed = !!leaveRes.error;
+
+  const allRows: RegisterRowView[] = registerRows.map((r) => ({
     employeeId: r.employee_id,
     name: r.employee_name,
     timeZone: r.timezone,
@@ -157,14 +190,17 @@ export default async function AttendancePage({
     onLeave: r.on_leave,
     hrRecorded: r.hr_recorded,
     manualHours: r.manual_hours == null ? null : Number(r.manual_hours),
+    openSession: openSessionByEmployee.get(r.employee_id) ?? null,
+    leaveOverlap: leaveWorkOverlap(workDate, Number(r.recorded_seconds), leaveByEmployee.get(r.employee_id) ?? []),
   }));
+  const needsReviewRow = (r: RegisterRowView) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0 || !!r.leaveOverlap;
 
   // Counts shown above the register. "Clocked in now" is a LIVE clock fact and
   // is deliberately separate from "Present on <date>" (presence stays Present
   // after clock-out). Neither ever infers an absence.
   const clockedInNow = allRows.filter((r) => r.clockStatus === "clocked_in").length;
   const presentOnDate = allRows.filter((r) => r.attendanceStatus === "present" || r.sessionCount > 0).length;
-  const needsReviewCount = allRows.filter((r) => r.recoverySummary === "needs_review" || r.presenceConflict || r.openAlertCount > 0).length;
+  const needsReviewCount = allRows.filter(needsReviewRow).length;
   const notStartedCount = allRows.filter((r) => r.clockStatus === "not_started" && r.attendanceStatus === "not_recorded").length;
 
   const needle = q.toLowerCase();
@@ -182,7 +218,7 @@ export default async function AttendancePage({
       case "leave":
         return r.onLeave || r.attendanceStatus === "leave";
       case "needs_review":
-        return r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0;
+        return needsReviewRow(r);
       default:
         return true;
     }
@@ -358,12 +394,14 @@ export default async function AttendancePage({
   }
 
   // A link from the HR queue or a profile names one employee: that row opens. Only someone in this company's register can be named.
-  const focusEmployeeId = employeeParam && allRows.some((r) => r.employeeId === employeeParam) ? employeeParam : null;
+  const resolveRow = resolveParam ? allRows.find((r) => r.openSession?.id === resolveParam) ?? null : null;
+  const focusEmployeeId = employeeParam && allRows.some((r) => r.employeeId === employeeParam) ? employeeParam : resolveRow?.employeeId ?? null;
   // Needs review leads the page: who, why, and a link straight to that person's row for this date.
-  const reviewRows = allRows.filter((r) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0);
+  const reviewRows = allRows.filter(needsReviewRow);
   const reviewReasons = (r: RegisterRowView): string[] => [
     r.presenceConflict ? "Manual entry and clock records differ" : null,
     r.recoverySummary === "needs_review" ? "Recovery window waiting for HR verification" : null,
+    r.leaveOverlap ? `Recorded work (${formatHoursMinutes(r.recordedSeconds)}) on approved ${r.leaveOverlap.label}` : null,
     r.openAlertCount > 0 ? `${r.openAlertCount === 1 ? "1 open HR alert" : `${r.openAlertCount} open HR alerts`}` : null,
     ...r.reviewFlags.map(reviewFlagLabel),
   ].filter((x): x is string => x !== null);
@@ -435,6 +473,8 @@ export default async function AttendancePage({
         </Alert>
       ) : null}
       {registerError ? <Alert variant="destructive">Could not load the register: {registerError.message}</Alert> : null}
+      {openSessionsFailed ? <Alert variant="destructive">Could not load the open sessions, so Resolve is unavailable on this load. Nothing was changed; refresh to try again.</Alert> : null}
+      {leaveReadFailed ? <Alert variant="destructive">Could not load approved leave, so the work-on-leave review cue may be missing on this load. Refresh to try again.</Alert> : null}
 
       {!showManual ? (
         <>
@@ -477,7 +517,7 @@ export default async function AttendancePage({
             </CardHeader>
             <CardContent>
               {allRows.length > 0 ? (
-                <RegisterTable rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} />
+                <RegisterTable rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} nowIso={generatedAt} resolveSessionId={resolveParam ?? null} resolveGone={!!resolveParam && !resolveRow} />
               ) : (
                 <p className="text-muted-foreground">No active employees in this company yet.</p>
               )}

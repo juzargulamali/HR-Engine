@@ -8,6 +8,7 @@ vi.mock("@/lib/actions/recoveryWindows", () => ({
   correctAttendanceSession: vi.fn(),
   closeMissingClockOut: vi.fn(),
   addMissingAttendance: vi.fn(),
+  listUncoveredDatesAfterClose: vi.fn(),
 }));
 
 import { RegisterTable } from "./register-table";
@@ -36,7 +37,10 @@ const base: RegisterRowView = {
   onLeave: false,
   hrRecorded: false,
   manualHours: null,
+  openSession: null,
+  leaveOverlap: null,
 };
+const NOW = "2027-01-12T09:15:00.000Z";
 const rows: RegisterRowView[] = [
   base,
   { ...base, employeeId: "e2", name: "Bob Out", clockStatus: "clocked_out", lastClockOut: "2027-01-12T09:00:00.000Z", isProvisional: false, openSince: null, workModes: ["office", "wfh"], recordedSeconds: 8 * 3600 },
@@ -64,7 +68,7 @@ const details: Record<string, RegisterDetail> = {
 };
 
 function renderTable(canEdit = true) {
-  return render(<RegisterTable rows={rows} details={details} colleagues={[{ id: "l1", name: "Leo Lead" }]} workDate="2027-01-12" canEdit={canEdit} />);
+  return render(<RegisterTable rows={rows} details={details} colleagues={[{ id: "l1", name: "Leo Lead" }]} workDate="2027-01-12" canEdit={canEdit} nowIso={NOW} />);
 }
 
 describe("RegisterTable", () => {
@@ -144,16 +148,140 @@ describe("RegisterTable", () => {
   it("on a rest day, a day with nothing recorded says Rest day (not No record, not absent), and a recorded absence still says Absent", () => {
     const rest = { ...base, employeeId: "e9", name: "Rae Rest", clockStatus: "not_started" as const, attendanceStatus: "not_recorded" as const, sessionCount: 0, firstClockIn: null, openSince: null, recordedSeconds: 0, isProvisional: false };
     const absent = { ...rest, employeeId: "e10", name: "Abe Absent", attendanceStatus: "absent" as const };
-    render(<RegisterTable rows={[rest, absent]} details={{}} colleagues={[]} workDate="2027-01-15" canEdit isRestDay />);
+    render(<RegisterTable rows={[rest, absent]} details={{}} colleagues={[]} workDate="2027-01-15" canEdit isRestDay nowIso={NOW} />);
     expect(within(screen.getByText("Rae Rest").closest("tr")!).getByText("Rest day")).toBeTruthy();
     expect(within(screen.getByText("Abe Absent").closest("tr")!).getByText("Absent")).toBeTruthy();
   });
 
   it("the employee a link asked for is open and marked when the page loads", () => {
-    render(<RegisterTable rows={rows} details={details} colleagues={[]} workDate="2027-01-12" canEdit focusEmployeeId="e1" />);
+    render(<RegisterTable rows={rows} details={details} colleagues={[]} workDate="2027-01-12" canEdit focusEmployeeId="e1" nowIso={NOW} />);
     const alice = screen.getByText("Alice Clocked").closest("tr")!;
     expect(alice.getAttribute("aria-current")).toBe("true");
     expect(alice.getAttribute("id")).toBe("row-e1");
     expect(document.getElementById("detail-e1")).not.toBeNull();
+  });
+
+  describe("old open session: Since ... Open ... Resolve", () => {
+    // 14 Dec 2026 09:00 Dubai = 05:00Z; 18 Dec 2026 11:00 Dubai = 07:00Z.
+    const old: RegisterRowView = { ...base, employeeId: "o1", name: "Olga Old", openSince: "2026-12-14T05:00:00.000Z", firstClockIn: null, recordedSeconds: 0, sessionCount: 0, openSession: { id: "so1", clockIn: "2026-12-14T05:00:00.000Z" } };
+    const renderOld = (r: RegisterRowView, extra: Partial<React.ComponentProps<typeof RegisterTable>> = {}) =>
+      render(<RegisterTable rows={[r]} details={{}} colleagues={[]} workDate="2026-12-18" canEdit nowIso="2026-12-18T07:00:00.000Z" {...extra} />);
+
+    it("shows the cue from the clock-in alone, in the employee's time zone", () => {
+      renderOld(old);
+      expect(screen.getByTestId("open-cue").textContent).toContain("Since 14 Dec, 9 AM · Open 4d 2h");
+      expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+    });
+
+    it("is the same for any work mode (no work mode, or one segment mode) and for a different date filter", () => {
+      renderOld({ ...old, workModes: [] });
+      expect(screen.getByTestId("open-cue").textContent).toContain("Open 4d 2h");
+      cleanup();
+      renderOld({ ...old, workModes: ["site_work"] }, { workDate: "2026-12-16" });
+      expect(screen.getByTestId("open-cue").textContent).toContain("Since 14 Dec, 9 AM · Open 4d 2h");
+    });
+
+    it("keeps an ordinary same-day row compact: no cue, no Resolve", () => {
+      renderOld({ ...old, openSince: "2026-12-18T05:00:00.000Z", openSession: { id: "sn", clockIn: "2026-12-18T05:00:00.000Z" } });
+      expect(screen.queryByTestId("open-cue")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+      expect(screen.getByText(/since 09:00/)).toBeTruthy();
+    });
+
+    it("shows no Resolve control to a viewer who cannot edit", () => {
+      renderOld(old, { canEdit: false });
+      expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+    });
+
+    it("opens the original session on the same screen: date defaults to the original day, finish time is blank, reason is required", () => {
+      renderOld(old);
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      const panel = screen.getByTestId("resolve-panel");
+      expect(panel.getAttribute("data-session-id")).toBe("so1");
+      expect((screen.getByLabelText(/Finish date/) as HTMLInputElement).value).toBe("2026-12-14");
+      expect((screen.getByLabelText(/Actual finish time/) as HTMLInputElement).value).toBe("");
+      const save = screen.getByRole("button", { name: "Close session" }) as HTMLButtonElement;
+      expect(save.disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText(/Actual finish time/), { target: { value: "18:00" } });
+      expect(save.disabled).toBe(true); // still no reason
+      fireEvent.click(screen.getByRole("button", { name: "Forgot to clock out" }));
+      expect((screen.getByLabelText(/^Reason/) as HTMLTextAreaElement).value).toBe("Forgot to clock out");
+      expect(save.disabled).toBe(false);
+      expect(screen.getByTestId("resolve-duration").textContent).toContain("9h");
+    });
+
+    it("refuses a finish before the clock-in and one in the future, in words", () => {
+      renderOld(old);
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      fireEvent.change(screen.getByLabelText(/Actual finish time/), { target: { value: "08:00" } });
+      expect(screen.getByTestId("resolve-check").textContent).toContain("after the clock-in");
+      fireEvent.change(screen.getByLabelText(/Finish date/), { target: { value: "2027-06-01" } });
+      expect(screen.getByTestId("resolve-check").textContent).toContain("future");
+    });
+
+    it("saves once for a double click, closes exactly the original session, then offers Done and optional later dates", async () => {
+      const actions = await import("@/lib/actions/recoveryWindows");
+      let release: (v: { error: null }) => void = () => {};
+      vi.mocked(actions.closeMissingClockOut).mockImplementation(() => new Promise((r) => { release = r; }));
+      vi.mocked(actions.listUncoveredDatesAfterClose).mockResolvedValue({ error: null, dates: ["2026-12-15", "2026-12-16"], truncated: false });
+      renderOld(old);
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      fireEvent.change(screen.getByLabelText(/Finish date/), { target: { value: "2026-12-15" } });
+      fireEvent.change(screen.getByLabelText(/Actual finish time/), { target: { value: "02:30" } });
+      fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Forgot to clock out" } });
+      const form = screen.getByRole("button", { name: "Close session" }).closest("form")!;
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      expect(actions.closeMissingClockOut).toHaveBeenCalledTimes(1);
+      expect(actions.closeMissingClockOut).toHaveBeenCalledWith({ sessionId: "so1", clockOutLocal: "2026-12-15T02:30", reason: "Forgot to clock out" });
+      release({ error: null });
+      expect(await screen.findByTestId("resolve-saved")).toBeTruthy();
+      expect(await screen.findByText(/Add attendance for Tue, 15 Dec|Add attendance for Tue 15 Dec/)).toBeTruthy();
+      expect(actions.listUncoveredDatesAfterClose).toHaveBeenCalledWith({ employeeId: "o1", finishLocalDate: "2026-12-15" });
+      // The later-date form opens with EMPTY times, never pre-filled hours.
+      fireEvent.click(screen.getAllByRole("button", { name: /Add attendance for/ })[0]!);
+      expect((screen.getByLabelText(/^Clock-in/) as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText(/^Clock-out/) as HTMLInputElement).value).toBe("");
+      fireEvent.click(screen.getByTestId("resolve-done"));
+      expect(screen.queryByTestId("resolve-panel")).toBeNull();
+    });
+
+    it("a stale save (the session is no longer open) says so, saves nothing more and cannot be retried into a newer session", async () => {
+      const actions = await import("@/lib/actions/recoveryWindows");
+      vi.mocked(actions.closeMissingClockOut).mockReset();
+      vi.mocked(actions.closeMissingClockOut).mockResolvedValue({ error: "Open attendance session not found." });
+      renderOld(old);
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      fireEvent.change(screen.getByLabelText(/Actual finish time/), { target: { value: "18:00" } });
+      fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Forgot to clock out" } });
+      fireEvent.submit(screen.getByRole("button", { name: "Close session" }).closest("form")!);
+      expect((await screen.findByTestId("resolve-error")).textContent).toContain("no longer open");
+      expect((screen.getByRole("button", { name: "Close session" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.submit(screen.getByRole("button", { name: "Close session" }).closest("form")!);
+      expect(actions.closeMissingClockOut).toHaveBeenCalledTimes(1);
+    });
+
+    it("a link naming a session that is no longer open shows a notice and no panel", () => {
+      renderOld({ ...old, openSession: null, clockStatus: "clocked_out" }, { resolveSessionId: "gone-session", resolveGone: true });
+      expect(screen.getByTestId("resolve-session-gone")).toBeTruthy();
+      expect(screen.queryByTestId("resolve-panel")).toBeNull();
+    });
+
+    it("opens Resolve on the session a missed-clock alert named, and on no other", () => {
+      renderOld(old, { resolveSessionId: "so1" });
+      expect(screen.getByTestId("resolve-panel").getAttribute("data-session-id")).toBe("so1");
+      cleanup();
+      renderOld(old, { resolveSessionId: "some-other-session" });
+      expect(screen.queryByTestId("resolve-panel")).toBeNull();
+    });
+  });
+
+  it("shows the work-on-approved-leave cue with both facts, once per row", () => {
+    const row: RegisterRowView = { ...base, employeeId: "l1", name: "Lena Leave", clockStatus: "clocked_out", openSince: null, isProvisional: false, onLeave: true, recordedSeconds: 8 * 3600 + 10 * 60, leaveOverlap: { leaveTypeCode: "annual", label: "Annual Leave" } };
+    render(<RegisterTable rows={[row]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+    const cues = screen.getAllByTestId("leave-overlap-cue");
+    expect(cues).toHaveLength(1);
+    expect(cues[0]!.textContent).toContain("8h 10m");
+    expect(cues[0]!.textContent).toContain("Annual Leave");
   });
 });

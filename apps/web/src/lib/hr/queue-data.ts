@@ -64,12 +64,22 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
   const localDate = (iso: string, id: string) => new Intl.DateTimeFormat("en-CA", { timeZone: resolveCountryTimeZone(countries.get(id)), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
   const docLabel = (store: "employee" | "identity") => (type: string) => ruleFor(store, type)?.label ?? (type.replace(/_/g, " ").replace(/^./, (ch) => ch.toUpperCase()));
 
+  // The employee's ONE open session (a database rule), read once for every open alert in this load. An alert gets a Resolve link only when that session was
+  // already open when the alert fired, so the link always names the session the alert is about, never a newer one.
+  const alertEmployeeIds = [...new Set((alertsRes.data ?? []).filter((a) => a.status === "open").map((a) => a.employee_id))];
+  const openSessionsRes = alertEmployeeIds.length > 0 ? await supabase.from("attendance_sessions").select("id, employee_id, clock_in_at").eq("status", "open").in("employee_id", alertEmployeeIds) : { data: [] as { id: string; employee_id: string; clock_in_at: string }[], error: null };
+  const openByEmployee = new Map((openSessionsRes.data ?? []).map((s) => [s.employee_id, s]));
+  const openSessionFor = (employee: string, triggeredAt: string) => {
+    const s = openByEmployee.get(employee);
+    return s && Date.parse(s.clock_in_at) <= Date.parse(triggeredAt) ? s.id : null;
+  };
+
   const items = sortItems([
     ...contractItems(contractsRes.data ?? [], ctx),
     ...documentItems("employee_document", (docsRes.data ?? []), ctx, docLabel("employee")),
     ...documentItems("identity_document", (identityRes.data ?? []), ctx, docLabel("identity")),
     ...attendanceItems(conflictsRes.data ?? [], windowsRes.data ?? [], ctx),
-    ...recoveryAlertItems((alertsRes.data ?? []) as never, ctx, (t) => ALERT_TYPE_LABELS[t as keyof typeof ALERT_TYPE_LABELS] ?? t, localDate),
+    ...recoveryAlertItems((alertsRes.data ?? []) as never, ctx, (t) => ALERT_TYPE_LABELS[t as keyof typeof ALERT_TYPE_LABELS] ?? t, localDate, openSessionFor),
     ...aiSuggestionItems(draftsRes.data ?? [], ctx),
   ]);
 

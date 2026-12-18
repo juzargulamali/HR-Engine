@@ -107,6 +107,22 @@ describe("HR queue model", () => {
     expect(items.map((i) => [i.sourceId, i.state, i.canAcknowledge])).toEqual([["x1", "needs_action", true], ["x2", "acknowledged", false]]);
   });
 
+  it("an open missed-clock alert links to Resolve on the exact open session only when that session was already running; others keep the plain link", () => {
+    const rows = [
+      { id: "x1", company_id: "c1", employee_id: "e1", alert_type: "long_work", triggered_at: "2026-11-15T10:00:00Z", status: "open" as const, acknowledged_at: null, acknowledgement_note: null },
+      { id: "x2", company_id: "c1", employee_id: "e1", alert_type: "window_rollover", triggered_at: "2026-11-14T10:00:00Z", status: "acknowledged" as const, acknowledged_at: "2026-11-15T09:00:00Z", acknowledgement_note: null },
+    ];
+    const open = { id: "sess-old", clockIn: "2026-11-14T05:00:00Z" };
+    const lookup = (employee: string, at: string) => (employee === "e1" && Date.parse(open.clockIn) <= Date.parse(at) ? open.id : null);
+    const [a, b] = recoveryAlertItems(rows, ctx(), (t) => t, (iso) => iso.slice(0, 10), lookup);
+    expect(a!.href).toContain("&resolve=sess-old");
+    expect(a!.actionLabel).toBe("Resolve the open session");
+    expect(b!.href).not.toContain("resolve=");
+    // A session that started AFTER the alert fired is a newer session: no Resolve link.
+    const [late] = recoveryAlertItems(rows.slice(0, 1), ctx(), (t) => t, (iso) => iso.slice(0, 10), (e, at) => (Date.parse("2026-11-15T12:00:00Z") <= Date.parse(at) ? "newer" : null));
+    expect(late!.href).not.toContain("resolve=");
+  });
+
   it("AI suggestions carry no payload and link to the existing review screen at that draft", () => {
     const [i] = aiSuggestionItems([{ id: "d1", entity_type: "leave_ledger", proposed_action: "adjust_balance", created_by_agent: "helper", created_at: "2026-11-16T08:00:00Z" }], ctx());
     expect(i).toMatchObject({ state: "needs_action", href: "/ai-suggestions#draft-d1", canAcknowledge: false, actsNext: "HR Admin or System Administrator" });
