@@ -21,9 +21,11 @@ export interface LeaveDayReview {
   recorded_minutes: number;
   open_clock: boolean;
   work_segments: { session_id: string; segment_id: string; work_mode: string; project_name: string | null; minutes_on_date: number; segment_start: string; segment_end: string }[];
-  related_recovery: { window_id: string; window_index: number; window_start: string; window_end: string; recorded_seconds: number; entitlement_days: number; band: string | null; status: string; credited_days: number }[];
+  related_recovery: { overlaps_work?: boolean; blocking?: string | null; window_id: string; window_index: number; window_start: string; window_end: string; recorded_seconds: number; entitlement_days: number; band: string | null; status: string; credited_days: number }[];
   previously_adjusted: boolean;
   restorable_days: number;
+  /** reference to the material evidence HR loaded; sent back with the decision, which the database refuses if the evidence changed */
+  evidence_token: string;
   review: null | { id: string; status: "open" | "decided"; decision: LeaveDayDecision | null; reason: string | null; decided_by: string | null; decided_at: string | null; restored_days: number | null };
   decided: boolean;
 }
@@ -59,6 +61,9 @@ export const REVIEW_ONLY_REASON_TEXT: Record<string, string> = {
   multiple_project_leads: "The recorded time involves more than one project lead.",
   evidence_edited_after_approval: "The attendance record was edited by HR after the leave was approved.",
   previously_adjusted: "The charge for this request was already adjusted.",
+  public_holiday: "This day is a public holiday, so it can only be reviewed, not changed.",
+  recovery_credit_unresolved: "Recovery credit for this work is still open, pending or unresolved.",
+  recovery_credit_overlap: "Recovery credit may already cover this work, or it cannot be tied to this day alone.",
   nothing_left_to_restore: "Nothing is left to restore on this day.",
 };
 
@@ -78,6 +83,8 @@ export const KNOWN_REVIEW_ERRORS: RegExp[] = [
   /^The reason must be 500 characters or fewer\.$/,
   /^This day can only be reviewed, not changed: /,
   /^This day has already been reviewed /,
+  /^Reload this day before deciding: the evidence reference is missing\.$/,
+  /^The evidence for this day has changed since you opened it\. Reload it and review again\.$/,
   /^Not enough charge is left on this day to restore that much\.$/,
 ];
 

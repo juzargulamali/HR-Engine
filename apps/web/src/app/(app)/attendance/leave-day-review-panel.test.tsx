@@ -19,7 +19,7 @@ const review = (over: Partial<LeaveDayReview> = {}): LeaveDayReview => ({
   request_id: REQ, employee_name: "Lena Leave", time_zone: "Asia/Dubai", local_date: "2027-01-12", leave_type_code: "annual", request_status: "approved",
   start_date: "2027-01-11", end_date: "2027-01-13", half_day_start: false, half_day_end: false, request_total_days: 3, eligibility: "actionable", review_only_reasons: [],
   original_charge: 1, funding: [{ source: "leave_ledger", ledger_id: "l1", entry_type: "deduction", amount_days: -3, restored_days: 0, remaining_days: -3 }],
-  recorded_minutes: 490, open_clock: false,
+  recorded_minutes: 490, open_clock: false, evidence_token: "tok-abc",
   work_segments: [{ session_id: "s1", segment_id: "g1", work_mode: "office", project_name: "Atlas", minutes_on_date: 490, segment_start: "2027-01-12T05:00:00Z", segment_end: "2027-01-12T13:10:00Z" }],
   related_recovery: [], previously_adjusted: false, restorable_days: 1, review: null, decided: false, ...over,
 });
@@ -52,7 +52,7 @@ describe("LeaveDayReviewPanel", () => {
     expect(screen.getByTestId("leave-review-confirm").textContent).toContain("Restore 0.5 day of Annual Leave to Lena Leave for Tue, 12 Jan 2027? This cannot be undone.");
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByTestId("leave-review-saved");
-    expect(actions.decideLeaveDayReview).toHaveBeenCalledWith({ requestId: REQ, localDate: "2027-01-12", decision: "restore_half", reason: "Approved by manager" });
+    expect(actions.decideLeaveDayReview).toHaveBeenCalledWith({ requestId: REQ, localDate: "2027-01-12", decision: "restore_half", reason: "Approved by manager", evidenceToken: "tok-abc" });
     expect(screen.getByTestId("leave-review-saved").textContent).toContain("Saved.");
   });
 
