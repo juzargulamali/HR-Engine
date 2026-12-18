@@ -85,7 +85,7 @@ describe("leave day review with engine-created Recovery windows", () => {
       insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status, decided_at) values ('${rid}', '${p.employeeId}', 'annual', '2027-01-11', '2027-01-13', 3, 'approved', '2027-01-04T00:00:00Z');
       insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, reference_id, created_by) values ('${p.employeeId}', 'annual', '2027-01-11', 'deduction', -3, 'leave_request', '${rid}', '${hr.userId}');
       commit;`);
-    await seedSessions(p, [{ start: "2027-01-12T05:00:00Z" }]);
+    await seedSessions(p, [{ start: "2027-01-12T05:00:00Z", end: null }]);
     await recalc(p);
     expect((await get(rid)).review_only_reasons).toContain("open_clock");
   });
