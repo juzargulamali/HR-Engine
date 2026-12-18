@@ -376,7 +376,7 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
   });
 
   describe("Recovery Leave consumption safety (decide_leave_approval leave_request finalization)", () => {
-    async function seedCompDayBalance(employeeId: string, days: number, expiryDate = "2027-01-01") {
+    async function seedCompDayBalance(employeeId: string, days: number, expiryDate = "2099-01-01") {
       await db.seed(
         `insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${employeeId}', '2026-01-01', 'earned', ${days}, 'holiday_worked', '${expiryDate}', '${USER_HR}');`,
       );
@@ -451,8 +451,8 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
       // selectOldestFirstConsumption suite) reads the ledger afterward —
       // this test only needs to confirm the AGGREGATE balance this
       // redemption leaves behind is correct.
-      await seedCompDayBalance(employeeId, 1, "2026-06-01");
-      await seedCompDayBalance(employeeId, 1, "2026-12-01");
+      await seedCompDayBalance(employeeId, 1, "2098-06-01");
+      await seedCompDayBalance(employeeId, 1, "2099-12-01");
       const { approvalId } = await seedSubmittedRecoveryRequest(employeeId, 1.5);
 
       await db.asUser(USER_MANAGER, async (query) => {
