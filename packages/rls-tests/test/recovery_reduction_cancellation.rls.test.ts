@@ -9,7 +9,7 @@ import { computeCompDayExpiry, replayCompDayLedger, type CompDayLedgerEntryLike 
 // (recovery_post_window_ledger for the earn and the reduction, decide_leave_approval for the redemption, cancel_leave_request for the cancellation) and only RE-TIMED afterwards
 // (created_at), so the scenario sits on the calendar of the brief. BEFORE = every migration before the fix (documents the defect), AFTER = all migrations.
 // Timeline (X = the day E expires): X-3 redeem, X-2 reduce, then cancel at X-1 (before expiry) or X+1 (after expiry); a sweep may run on X (an intervening sweep).
-const FIX = "20270123000700_recovery_reduction_cancellation_settlement.sql";
+const FIX = "20270123000700_recovery_reduction_cancellation_settlement.sql"; // BEFORE = pinned up to row 74; the row 76 migration changes only the active-half case (see the AFTER expectation below)
 
 type Variant = "control" | "zero" | "half";
 type Step = { kind: "sweep" | "cancel" | "none"; on: number };
@@ -261,7 +261,7 @@ describe.each([
       expect(E("control_cancel_before")).toMatchObject({ sqlLapsedX1: 1, spendOnX: 25 });
       expect(E("zero_cancel_before")).toMatchObject({ sqlLapsedX1: 1, spendOnX: 24 });
       expect(E("half_cancel_before")).toMatchObject({ sqlLapsedX1: 1.5, spendOnX: 24 });
-      expect(E("half_sweep_between")).toMatchObject({ sqlLapsedX1: 1, spendOnX: 24 }); // a second expiry of the same quantity
+      // (the intervening-sweep case is not asserted here any more: its sweep uses the TypeScript replay, which now carries the row 76 rule while this block runs the pre-row-69 SQL)
       return;
     }
     // AFTER: control 1 / 25, zero 0 / 25, half 0.5 / 25; spendable before expiry 26 (control: the restored day), 25, 25.5.
@@ -272,12 +272,14 @@ describe.each([
     expect(E("control_cancel_after")).toMatchObject({ debit: 1, remaining: 25, spendAfter: 25 });
     expect(E("zero_cancel_after")).toMatchObject({ debit: 0, remaining: 25, spendAfter: 25 });
     expect(E("half_cancel_after")).toMatchObject({ debit: 0.5, remaining: 25, spendAfter: 25 });
-    // an intervening sweep on X: zero posts nothing; half posts 0.5 once; the later cancellation adds no further expiry
+    // an intervening sweep on X: zero posts nothing; half: while R is still ACTIVE the re-issued half is the half R spent, so the sweep on X posts nothing (row 76; row 75 posted 0.5 then and
+    // nothing after the cancellation); the later cancellation returns that half to its credit, whose original expiry has passed, so it expires ONCE (0.5) on the next sweep. Total 0.5 either way.
     expect(E("zero_sweep_between")).toMatchObject({ sweepMid: 0, debit: 0, remaining: 25, spendAfter: 25 });
-    expect(E("half_sweep_between")).toMatchObject({ sweepMid: 0.5, debit: 0, remaining: 25, spendAfter: 25 });
-    // the leave stays ACTIVE: the employee still owes the reduced day (24 / 24.5 before expiry), never an expiry of the voided credit
+    expect(E("half_sweep_between")).toMatchObject({ sweepMid: 0, debit: 0.5, remaining: 25, spendAfter: 25 });
+    // the leave stays ACTIVE: the employee still owes the reduced day, never an expiry of the voided credit. Row 76: the re-issued half of the reduction is the half R already spent, so it does not
+    // expire (24.5 before AND after the expiry day, in both timestamp orders; see recovery_debt_chain.rls.test.ts).
     expect(E("zero_keep_active")).toMatchObject({ debit: 0, remaining: 24, spendBefore: 24, spendAfter: 24 });
-    expect(E("half_keep_active")).toMatchObject({ debit: 0.5, remaining: 24, spendBefore: 24.5, spendAfter: 24 });
+    expect(E("half_keep_active")).toMatchObject({ debit: 0, remaining: 24.5, spendBefore: 24.5, spendOnX: 24.5, spendAfter: 24.5 });
     // the undated 25 survives every cancelled case (remaining 25 includes it) and no case leaves a review flag once settled
     for (const k of ["control_cancel_before", "zero_cancel_before", "half_cancel_before", "control_cancel_after", "zero_cancel_after", "half_cancel_after", "zero_sweep_between", "half_sweep_between"]) {
       expect(E(k).remaining).toBe(25);
