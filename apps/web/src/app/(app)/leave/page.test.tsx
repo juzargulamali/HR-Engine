@@ -25,7 +25,7 @@ const renderNew = async () => renderToStaticMarkup(await NewLeaveRequestPage());
 
 beforeEach(() => {
   session = SESSION;
-  rpcs = { i_am_c_level: row(false), resolve_approver: row("mgr-user") };
+  rpcs = { i_am_c_level: row(false), resolve_approver: row("mgr-user"), comp_day_spendable: row(1) };
   tables = {
     employees: row({ country_code: "AE", company_id: "c1" }),
     approval_workflows: rows([{ id: "w1" }]),
@@ -33,7 +33,6 @@ beforeEach(() => {
     profiles: row({ full_name: "Mona Manager", email: "mona@example.com" }),
     recovery_credit_requests: rows([]),
     leave_balances: rows([{ leave_type_code: "annual", balance_days: 12 }]),
-    comp_day_balances: row({ balance_days: 1 }),
     leave_requests: rows([{ id: "r1", leave_type_code: "annual", start_date: "2026-12-01", end_date: "2026-12-02", total_days: 2, status: "approved", reason: null }]),
   };
 });
@@ -64,7 +63,7 @@ describe("Leave page", () => {
   it("an executive's own leave needs no approver, and a missing manager is said in words", async () => {
     rpcs = { ...rpcs, i_am_c_level: row(true) };
     expect(await renderLeave()).toContain("needs no approver");
-    rpcs = { i_am_c_level: row(false), resolve_approver: row(null) };
+    rpcs = { i_am_c_level: row(false), resolve_approver: row(null), comp_day_spendable: row(1) };
     expect(await renderLeave()).toContain("nobody yet");
   });
 
@@ -88,8 +87,17 @@ describe("Leave page", () => {
     expect(html).toContain("2026-12-01"); // the requests still show
   });
 
+  it("the Recovery Leave card is the shared spendable figure, and a NULL figure (could not be read) is an error, never 0 days", async () => {
+    rpcs = { ...rpcs, comp_day_spendable: row(2.5) };
+    expect(await renderLeave()).toContain("2.5 days");
+    rpcs = { ...rpcs, comp_day_spendable: row(null) };
+    const html = await renderLeave();
+    expect(html).toContain("Could not load your leave balances");
+    expect(html).not.toContain("0 days");
+  });
+
   it("failed Recovery Leave read is the same error, never a zero balance", async () => {
-    tables = { ...tables, comp_day_balances: failing() };
+    rpcs = { ...rpcs, comp_day_spendable: failing() };
     const html = await renderLeave();
     expect(html).toContain("Could not load your leave balances");
     expect(html).not.toContain("0 days");

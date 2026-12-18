@@ -1,15 +1,21 @@
 /**
- * Pure simulation of the comp-day expiry sweep (docs/05-automation-rules.md
- * §5.1) — given an employee's full comp_day_ledger history, works out which
- * "earned" amounts have not yet been consumed by the time they expire.
+ * Recovery Leave (comp-day) credit replay: ONE shared rule for what is spendable, what has lapsed and what the expiry sweep posts. The SQL twin is
+ * comp_day_replay() (supabase/migrations/20270123000400_recovery_spendable_agreement.sql); packages/rls-tests/test/recovery_spendable_agreement.rls.test.ts runs
+ * the same fixtures through both and requires identical answers.
  *
- * FIFO order is by expiry_date first (soonest-expiring earned entries are
- * consumed first), then by when they were earned. Redemptions/negative
- * adjustments are treated as one pool of consumption applied against that
- * FIFO order — the ledger doesn't track which specific earned entry a
- * redemption came from (docs/02-database-schema.md §2.5 explains why: a
- * running SUM is all balance math needs, and FIFO only matters for expiry,
- * which is exactly this function).
+ * The rule (deterministic, append-only history is never rewritten):
+ *  - Credits ("lots") are the earned rows (an expiry_date, or none for an undated opening) and any positive manual adjustment (never expires).
+ *  - Events replay in the order they were POSTED: created_at, then credits before spends on a tie, then txn_date, then id.
+ *  - A spend (redeemed row, or a negative adjustment) is decided on its own posting date in the employee's country time zone (eventDate), NOT on the leave
+ *    start date stored as txn_date. It consumes FIFO from the credits that already existed and were still unexpired on that date: earliest expiry first, then
+ *    earliest txn_date, then id. A credit with expiry_date <= the decision date is expired (same boundary as the sweep).
+ *  - A positive reversal that points (reversal_of_id) at a spend returns the days to the credit(s) that spend consumed, in the order it consumed them, never more
+ *    than the spend consumed. The restored days keep that credit's ORIGINAL expiry: if it has passed they are lapsed at once (spendable 0) and the sweep posts them.
+ *  - A swept 'expired' row that references a credit reduces that credit; a negative reversal that points at a credit (a voided credit) reduces that credit.
+ *  - Spendable(asOf) = remaining days of credits with no expiry or expiry_date > asOf. Lapsed-unswept(asOf) = remaining days of credits with expiry_date <= asOf;
+ *    the sweep posts exactly that, per credit.
+ *  - History that cannot be attributed exactly (a spend that exceeded what was spendable when it was decided, a reversal with no determinable original, an
+ *    unlinked expiry row) is NEVER guessed: it is allocated conservatively (earliest credits first, never creating days) and counted in reviewNeeded.
  */
 export interface CompDayLedgerEntryLike {
   id: string;
@@ -17,6 +23,14 @@ export interface CompDayLedgerEntryLike {
   days: number; // signed: earned positive, redeemed/expired negative
   txnDate: string;
   expiryDate: string | null;
+  /** Posting instant (created_at). Optional only for old callers: without it rows order by txnDate. */
+  createdAt?: string | null;
+  /** Local calendar date of the posting in the employee's country time zone (the decision/consumption date). Default: txnDate. */
+  eventDate?: string | null;
+  /** For 'expired' rows: the earned row the sweep expired (comp_day_ledger.reference_id). */
+  referenceId?: string | null;
+  /** The row this one reverses (comp_day_ledger.reversal_of_id). */
+  reversalOfId?: string | null;
 }
 
 export interface CompDayExpiryPosting {
@@ -24,41 +38,161 @@ export interface CompDayExpiryPosting {
   expiredDays: number;
 }
 
-export function computeCompDayExpiry(entries: readonly CompDayLedgerEntryLike[], asOf: string): CompDayExpiryPosting[] {
-  const earnedEntries = entries
-    .filter((e) => e.entryType === "earned")
+export interface CompDayLot {
+  id: string;
+  size: number;
+  remaining: number;
+  expiryDate: string | null;
+}
+
+export interface CompDayReplay {
+  spendable: number;
+  lapsedUnswept: number;
+  /** Count of ledger rows whose allocation could not be determined exactly (surfaced for HR review, never guessed). */
+  reviewNeeded: number;
+  lots: CompDayLot[];
+}
+
+const NO_EXPIRY = "9999-12-31";
+const cents = (n: number) => Math.round(n * 100);
+const days = (c: number) => c / 100;
+
+interface Lot {
+  id: string;
+  size: number;
+  rem: number;
+  expiry: string | null;
+  txn: string;
+}
+
+function isLotRow(e: CompDayLedgerEntryLike): boolean {
+  return e.entryType === "earned" || (e.entryType === "adjustment" && e.days > 0);
+}
+
+function postedAt(e: CompDayLedgerEntryLike): number {
+  return Date.parse(e.createdAt ?? `${e.txnDate}T00:00:00Z`);
+}
+
+export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], asOf: string): CompDayReplay {
+  const ordered = entries
+    .filter((e) => e.entryType === "earned" || e.days !== 0)
     .slice()
     .sort((a, b) => {
-      const expiryA = a.expiryDate ?? "9999-12-31";
-      const expiryB = b.expiryDate ?? "9999-12-31";
-      if (expiryA !== expiryB) return expiryA < expiryB ? -1 : 1;
-      return a.txnDate < b.txnDate ? -1 : a.txnDate > b.txnDate ? 1 : 0;
+      const ta = postedAt(a);
+      const tb = postedAt(b);
+      if (ta !== tb) return ta - tb;
+      const ra = isLotRow(a) ? 0 : 1;
+      const rb = isLotRow(b) ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      if (a.txnDate !== b.txnDate) return a.txnDate < b.txnDate ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
-  // Consumption = every negative non-earned row (redeemed, expired, negative
-  // adjustment), NET of positive 'reversal' rows: a reversal returns days a
-  // redemption consumed (cancel before start), so it must give those days
-  // back to the pool. The restored day then sits on the same earned entry
-  // the redemption drew from and keeps that entry's ORIGINAL expiry (it is
-  // swept when that expiry passes; it never becomes a non-expiring day).
-  // Positive 'adjustment' rows are not netted (they are not a restoration).
-  const consumed = entries.filter((e) => e.entryType !== "earned").reduce((sum, e) => sum + Math.max(0, -e.days), 0);
-  const restored = entries.filter((e) => e.entryType === "reversal").reduce((sum, e) => sum + Math.max(0, e.days), 0);
-  let consumptionPool = Math.max(0, consumed - restored);
+  const lots: Lot[] = [];
+  const lotById = new Map<string, Lot>();
+  const alloc = new Map<string, { lot: Lot; left: number }[]>(); // per spend: what it consumed and has not yet had returned
+  let deficit = 0;
+  let review = 0;
 
-  const postings: CompDayExpiryPosting[] = [];
+  const lotOrder = (a: Lot, b: Lot) => {
+    const ea = a.expiry ?? NO_EXPIRY;
+    const eb = b.expiry ?? NO_EXPIRY;
+    if (ea !== eb) return ea < eb ? -1 : 1;
+    if (a.txn !== b.txn) return a.txn < b.txn ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  };
+  const take = (need: number, eligible: (l: Lot) => boolean, into: { lot: Lot; left: number }[]) => {
+    for (const lot of lots.slice().sort(lotOrder)) {
+      if (need <= 0) break;
+      if (lot.rem <= 0 || !eligible(lot)) continue;
+      const t = Math.min(need, lot.rem);
+      lot.rem -= t;
+      need -= t;
+      into.push({ lot, left: t });
+    }
+    return need;
+  };
 
-  for (const entry of earnedEntries) {
-    let remaining = entry.days;
-    if (consumptionPool > 0) {
-      const consumed = Math.min(consumptionPool, remaining);
-      remaining -= consumed;
-      consumptionPool -= consumed;
+  for (const e of ordered) {
+    const c = cents(e.days);
+    const eventDate = e.eventDate ?? e.txnDate;
+    if (isLotRow(e)) {
+      const lot: Lot = { id: e.id, size: c, rem: c, expiry: e.entryType === "earned" ? e.expiryDate : null, txn: e.txnDate };
+      if (deficit > 0) {
+        const t = Math.min(deficit, lot.rem);
+        lot.rem -= t;
+        deficit -= t;
+        review += 1;
+      }
+      lots.push(lot);
+      lotById.set(lot.id, lot);
+      continue;
     }
-    if (remaining > 0 && entry.expiryDate !== null && entry.expiryDate <= asOf) {
-      postings.push({ earnedEntryId: entry.id, expiredDays: remaining });
+    if (e.entryType === "earned") continue;
+    if (e.entryType === "reversal" && c > 0) {
+      const original = e.reversalOfId ? alloc.get(e.reversalOfId) : undefined;
+      if (!original) {
+        review += 1; // no determinable original spend: never invent a credit
+        continue;
+      }
+      let give = c;
+      for (const a of original) {
+        if (give <= 0) break;
+        const t = Math.min(give, a.left);
+        a.lot.rem += t;
+        a.left -= t;
+        give -= t;
+      }
+      if (give > 0) review += 1;
+      continue;
     }
+    if (c >= 0) {
+      review += 1; // a positive row of a kind that has no replay meaning (e.g. positive 'expired'): ignored, never guessed
+      continue;
+    }
+    const out = -c;
+    if (e.entryType === "expired" || e.entryType === "reversal") {
+      const target = (e.entryType === "expired" ? e.referenceId : e.reversalOfId) ?? null;
+      const lot = target ? lotById.get(target) : undefined;
+      if (lot) {
+        const t = Math.min(out, lot.rem);
+        lot.rem -= t;
+        if (t < out) {
+          deficit += out - t;
+          review += 1;
+        }
+        continue;
+      }
+    }
+    // A spend (redeemed / negative adjustment) or an unlinked expiry/reversal outflow.
+    const mine: { lot: Lot; left: number }[] = [];
+    let need = out;
+    if (e.entryType === "expired") {
+      need = take(need, (l) => l.expiry !== null && l.expiry <= eventDate, mine); // an unlinked sweep row consumes lapsed credits first
+    } else {
+      need = take(need, (l) => l.expiry === null || l.expiry > eventDate, mine);
+    }
+    if (need > 0) {
+      review += 1; // exceeded what was spendable on its decision date: place it on the earliest remaining credits, flagged
+      need = take(need, () => true, mine);
+    }
+    if (need > 0) deficit += need;
+    alloc.set(e.id, mine);
   }
 
-  return postings;
+  const out: CompDayLot[] = lots.slice().sort(lotOrder).map((l) => ({ id: l.id, size: days(l.size), remaining: days(l.rem), expiryDate: l.expiry }));
+  let spendable = 0;
+  let lapsed = 0;
+  for (const l of lots) {
+    if (l.expiry !== null && l.expiry <= asOf) lapsed += l.rem;
+    else spendable += l.rem;
+  }
+  return { spendable: days(Math.max(0, spendable - deficit)), lapsedUnswept: days(lapsed), reviewNeeded: review, lots: out };
+}
+
+/** What the expiry sweep must post today: every credit whose original expiry has passed and that still holds days (including days restored by a cancellation). */
+export function computeCompDayExpiry(entries: readonly CompDayLedgerEntryLike[], asOf: string): CompDayExpiryPosting[] {
+  return replayCompDayLedger(entries, asOf)
+    .lots.filter((l) => l.expiryDate !== null && l.expiryDate <= asOf && l.remaining > 0)
+    .map((l) => ({ earnedEntryId: l.id, expiredDays: l.remaining }));
 }

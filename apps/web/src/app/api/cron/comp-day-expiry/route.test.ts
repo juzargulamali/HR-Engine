@@ -81,9 +81,9 @@ describe("GET /api/cron/comp-day-expiry", () => {
 
   it("a restored credit keeps its original expiry: the cancelled redemption no longer consumes it, so the sweep expires it", async () => {
     const rows = [
-      { id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-06-29", reference_id: null },
-      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reference_id: null },
-      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-02-02", expiry_date: null, reference_id: null },
+      { id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-06-29", reversal_of_id: null, created_at: "2020-01-01T08:00:00Z", reference_id: null },
+      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reversal_of_id: null, created_at: "2020-02-01T08:00:00Z", reference_id: null },
+      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-02-02", expiry_date: null, reversal_of_id: "r", created_at: "2020-02-02T08:00:00Z", reference_id: null },
     ];
     const inserted: Array<Record<string, unknown>> = [];
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 3 }], inserted) as never);
@@ -94,10 +94,10 @@ describe("GET /api/cron/comp-day-expiry", () => {
 
   it("a second expiry for the same earned entry (partial expiry, then a late cancellation) gets a distinct idempotency key", async () => {
     const rows = [
-      { id: "g", employee_id: "e", entry_type: "earned", days: 2, txn_date: "2020-01-01", expiry_date: "2020-06-29", reference_id: null },
-      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reference_id: null },
-      { id: "x", employee_id: "e", entry_type: "expired", days: -1, txn_date: "2020-06-30", expiry_date: null, reference_id: "g" },
-      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-07-05", expiry_date: null, reference_id: null },
+      { id: "g", employee_id: "e", entry_type: "earned", days: 2, txn_date: "2020-01-01", expiry_date: "2020-06-29", reversal_of_id: null, created_at: "2020-01-01T08:00:00Z", reference_id: null },
+      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reversal_of_id: null, created_at: "2020-02-01T08:00:00Z", reference_id: null },
+      { id: "x", employee_id: "e", entry_type: "expired", days: -1, txn_date: "2020-06-30", expiry_date: null, reversal_of_id: null, created_at: "2020-06-30T08:00:00Z", reference_id: "g" },
+      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-07-05", expiry_date: null, reversal_of_id: "r", created_at: "2020-07-05T08:00:00Z", reference_id: null },
     ];
     const inserted: Array<Record<string, unknown>> = [];
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 4 }], inserted) as never);
@@ -105,9 +105,22 @@ describe("GET /api/cron/comp-day-expiry", () => {
     expect(inserted).toEqual([expect.objectContaining({ days: -1, idempotency_key: "expiry:g:1" })]);
   });
 
+  it("QA item 1: a day that expired before the spend was decided is scheduled for expiry; the spend consumed the valid day", async () => {
+    const rows = [
+      { id: "lapsed", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-06-29", reference_id: null, reversal_of_id: null, created_at: "2020-01-01T08:00:00Z" },
+      { id: "valid", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-02", expiry_date: "2099-01-01", reference_id: null, reversal_of_id: null, created_at: "2020-01-02T08:00:00Z" },
+      // approved on 2020-07-01 (after the first day expired); the leave itself starts much later, which must not change which credit it consumed
+      { id: "spend", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-09-01", expiry_date: null, reference_id: null, reversal_of_id: null, created_at: "2020-07-01T08:00:00Z" },
+    ];
+    const inserted: Array<Record<string, unknown>> = [];
+    vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 3 }], inserted) as never);
+    await GET(authorizedRequest());
+    expect(inserted).toEqual([expect.objectContaining({ days: -1, reference_id: "lapsed", idempotency_key: "expiry:lapsed" })]);
+  });
+
   it("returns 500 and posts nothing when the ledger read is truncated", async () => {
     const inserted: Array<Record<string, unknown>> = [];
-    const pages = [{ data: [{ id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-02-01", reference_id: null }], error: null, count: 9 }, { data: [], error: null, count: 9 }];
+    const pages = [{ data: [{ id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-02-01", reversal_of_id: null, created_at: "2020-01-01T08:00:00Z", reference_id: null }], error: null, count: 9 }, { data: [], error: null, count: 9 }];
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin(pages, inserted) as never);
     const response = await GET(authorizedRequest());
     expect(response.status).toBe(500);

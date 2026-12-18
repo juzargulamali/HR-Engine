@@ -290,18 +290,30 @@ export default async function ApprovalsPage() {
     employeeIds.length > 0 && leaveTypeCodes.length > 0
       ? supabase.from("leave_balances").select("employee_id, leave_type_code, balance_days").in("employee_id", employeeIds).in("leave_type_code", leaveTypeCodes)
       : Promise.resolve({ data: [] as never[], error: null }),
+    // The ONE spendable Recovery figure (comp_day_spendable_many): expired days excluded and cancellations returned to the credit they came from, exactly what the approval itself will use.
+    // At most 500 people per call; the page lists far fewer, but it chunks anyway so the bound holds.
     employeeIds.length > 0
-      ? supabase.from("comp_day_balances").select("employee_id, balance_days").in("employee_id", employeeIds)
-      : Promise.resolve({ data: [] as never[], error: null }),
+      ? (async () => {
+          const out: { employee_id: string; spendable: number | string | null }[] = [];
+          for (let i = 0; i < employeeIds.length; i += 200) {
+            const { data, error } = await supabase.rpc("comp_day_spendable_many", { p_employee_ids: employeeIds.slice(i, i + 200) });
+            if (error) return { data: null, error };
+            out.push(...((data ?? []) as { employee_id: string; spendable: number | string | null }[]));
+          }
+          return { data: out, error: null };
+        })()
+      : Promise.resolve({ data: [] as { employee_id: string; spendable: number | string | null }[], error: null }),
     leaveTypeCodes.length > 0
       ? supabase.from("deduction_priority_rules").select("company_id, country_code, leave_type_code, source_ledger, effective_from").in("leave_type_code", leaveTypeCodes)
       : Promise.resolve({ data: [] as never[], error: null }),
   ]);
   // When a balance read failed the page cannot tell enough from short, so it says that instead of flagging every request.
-  const balanceCheckFailed = !!(leaveBalanceError || compDayError || rulesError);
+  // A person whose spendable figure did not come back (or came back NULL) cannot be checked: that is "could not load", never a zero that flags or clears the request.
+  const compDayMissing = employeeIds.some((id) => !(compDayBalances ?? []).some((b) => b.employee_id === id && b.spendable !== null && b.spendable !== undefined));
+  const balanceCheckFailed = !!(leaveBalanceError || compDayError || rulesError || compDayMissing);
   track("leave balances", leaveBalanceError ?? compDayError ?? rulesError);
   const leaveBalanceByKey = new Map((leaveBalances ?? []).map((b) => [`${b.employee_id}:${b.leave_type_code}`, Number(b.balance_days)]));
-  const compDayBalanceByEmployee = new Map((compDayBalances ?? []).map((b) => [b.employee_id, Number(b.balance_days)]));
+  const compDayBalanceByEmployee = new Map((compDayBalances ?? []).map((b) => [b.employee_id, Number(b.spendable ?? 0)]));
 
   function hasInsufficientBalance(request: { employee_id: string; leave_type_code: string; start_date: string; total_days: number | string }): boolean {
     const employee = employeeById.get(request.employee_id);

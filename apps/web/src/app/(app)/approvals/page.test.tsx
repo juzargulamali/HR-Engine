@@ -26,14 +26,13 @@ const healthy = (): Record<string, FakeResult> => ({
   leave_requests: rows([{ id: "lr1", employee_id: "e1", leave_type_code: "annual", start_date: "2026-12-01", end_date: "2026-12-05", total_days: 5, reason: "Trip" }]),
   employees: rows([{ id: "e1", first_name: "Aisha", last_name: "Khan", company_id: "c1", country_code: "AE" }]),
   leave_balances: rows([{ employee_id: "e1", leave_type_code: "annual", balance_days: 2 }]),
-  comp_day_balances: rows([]),
   deduction_priority_rules: rows([]),
   recovery_credit_requests: rows([]),
   profiles: row({ is_active: true, account_status: "active" }),
 });
 const render = async () => renderToStaticMarkup(await ApprovalsPage());
 
-beforeEach(() => { tables = healthy(); rpcs = {}; grants = []; });
+beforeEach(() => { tables = healthy(); rpcs = { comp_day_spendable_many: rows([{ employee_id: "e1", spendable: 0, review_needed: 0 }]) }; grants = []; });
 
 describe("Approvals page", () => {
   it("healthy: lists the request and flags a balance that does not cover it", async () => {
@@ -41,6 +40,19 @@ describe("Approvals page", () => {
     expect(html).toContain("Aisha Khan");
     expect(html).toContain("Insufficient balance");
     expect(html).not.toContain("Could not load");
+  });
+
+  it("a Recovery request is checked against the shared spendable figure, not the raw ledger sum; an unreadable figure says it could not be checked", async () => {
+    const recovery = rows([{ id: "lr1", employee_id: "e1", leave_type_code: "recovery", start_date: "2026-12-01", end_date: "2026-12-01", total_days: 1, reason: "Rest" }]);
+    const rules = rows([{ company_id: null, country_code: "AE", leave_type_code: "recovery", source_ledger: "comp_day", effective_from: "2026-01-01" }]);
+    tables = { ...healthy(), leave_requests: recovery, deduction_priority_rules: rules };
+    expect(await render()).toContain("Insufficient balance"); // spendable 0 (the ledger may hold a lapsed day; it is not spendable)
+    rpcs = { comp_day_spendable_many: rows([{ employee_id: "e1", spendable: 1, review_needed: 0 }]) };
+    expect(await render()).not.toContain("Insufficient balance");
+    rpcs = { comp_day_spendable_many: rows([{ employee_id: "e1", spendable: null, review_needed: 0 }]) };
+    const html = await render();
+    expect(html).toContain("Balance could not be checked");
+    expect(html).not.toContain("Insufficient balance");
   });
 
   it("each row says how long it has waited on the person (the step's own creation time)", async () => {
