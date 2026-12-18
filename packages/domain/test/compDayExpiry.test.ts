@@ -198,4 +198,89 @@ describe("computeCompDayExpiry", () => {
       expect(replayCompDayLedger(entries.slice().reverse(), "2026-12-18")).toEqual(replayCompDayLedger(entries, "2026-12-18"));
     });
   });
+
+  describe("a reduced credit whose redemption is later cancelled settles once (closeout item 1)", () => {
+    const row = (id: string, entryType: CompDayLedgerEntryLike["entryType"], days: number, createdAt: string, extra: Partial<CompDayLedgerEntryLike> = {}): CompDayLedgerEntryLike => ({
+      id, entryType, days, txnDate: createdAt.slice(0, 10), expiryDate: null, createdAt: `${createdAt}T08:00:00Z`, eventDate: createdAt.slice(0, 10), ...extra,
+    });
+    // 25 undated, E (1 day, expires 2026-12-17) spent by R on 14 Dec for a leave on 28 Dec, HR reduces on 15 Dec, the leave is cancelled on 16 Dec (or kept).
+    const base = (): CompDayLedgerEntryLike[] => [
+      row("open", "earned", 25, "2026-01-01"),
+      row("E", "earned", 1, "2026-06-20", { expiryDate: "2026-12-17" }),
+      row("R", "redeemed", -1, "2026-12-14", { txnDate: "2026-12-28" }),
+    ];
+    const reduceZero = (): CompDayLedgerEntryLike[] => [row("revE", "reversal", -1, "2026-12-15", { reversalOfId: "E" })];
+    const reduceHalf = (): CompDayLedgerEntryLike[] => [row("revE", "reversal", -1, "2026-12-15", { reversalOfId: "E" }), row("E2", "earned", 0.5, "2026-12-15", { expiryDate: "2026-12-17", txnDate: "2026-06-20" })];
+    const cancel = (on = "2026-12-16"): CompDayLedgerEntryLike[] => [row("cancelR", "reversal", 1, on, { reversalOfId: "R", txnDate: on })];
+
+    it("control (no reduction): the cancelled day lapses once, 25 remain", () => {
+      const e = [...base(), ...cancel()];
+      expect(replayCompDayLedger(e, "2026-12-16")).toMatchObject({ spendable: 26, lapsedUnswept: 0 });
+      expect(computeCompDayExpiry(e, "2026-12-18")).toEqual([{ earnedEntryId: "E", expiredDays: 1 }]);
+      expect(replayCompDayLedger(e, "2026-12-18")).toMatchObject({ spendable: 25, reviewNeeded: 0 });
+    });
+
+    it("reduced to zero then cancelled: nothing is expired, 25 remain, nothing to review", () => {
+      const e = [...base(), ...reduceZero(), ...cancel()];
+      expect(replayCompDayLedger(e, "2026-12-16")).toMatchObject({ spendable: 25, lapsedUnswept: 0, reviewNeeded: 0 });
+      expect(computeCompDayExpiry(e, "2026-12-18")).toEqual([]);
+      expect(replayCompDayLedger(e, "2026-12-18")).toMatchObject({ spendable: 25, lapsedUnswept: 0, reviewNeeded: 0 });
+    });
+
+    it("reduced to half then cancelled: 25.5 before expiry, only the half day expires (original expiry), 25 remain", () => {
+      const e = [...base(), ...reduceHalf(), ...cancel()];
+      expect(replayCompDayLedger(e, "2026-12-16")).toMatchObject({ spendable: 25.5, reviewNeeded: 0 });
+      expect(computeCompDayExpiry(e, "2026-12-18")).toEqual([{ earnedEntryId: "E2", expiredDays: 0.5 }]);
+      const after = [...e, row("x", "expired", -0.5, "2026-12-18", { referenceId: "E2" })];
+      expect(replayCompDayLedger(after, "2026-12-18")).toMatchObject({ spendable: 25, lapsedUnswept: 0 });
+      expect(computeCompDayExpiry(after, "2026-12-19")).toEqual([]); // retry adds nothing
+    });
+
+    it("cancelled after expiry and after an intervening sweep: still settled once", () => {
+      const half = [...base(), ...reduceHalf(), row("sw", "expired", -0.5, "2026-12-17", { referenceId: "E2" }), ...cancel("2026-12-19")];
+      expect(computeCompDayExpiry(half, "2026-12-20")).toEqual([]);
+      expect(replayCompDayLedger(half, "2026-12-20")).toMatchObject({ spendable: 25, reviewNeeded: 0 });
+      const zero = [...base(), ...reduceZero(), ...cancel("2026-12-19")];
+      expect(computeCompDayExpiry(zero, "2026-12-20")).toEqual([]);
+      expect(replayCompDayLedger(zero, "2026-12-20")).toMatchObject({ spendable: 25 });
+    });
+
+    it("the leave kept ACTIVE: the outstanding debt stays (24 / 24.5), the voided credit is never expired, review is raised", () => {
+      expect(replayCompDayLedger([...base(), ...reduceZero()], "2026-12-16")).toMatchObject({ spendable: 24, reviewNeeded: 1 });
+      expect(computeCompDayExpiry([...base(), ...reduceZero()], "2026-12-18")).toEqual([]);
+      const half = [...base(), ...reduceHalf()];
+      expect(replayCompDayLedger(half, "2026-12-16").spendable).toBe(24.5);
+      expect(computeCompDayExpiry(half, "2026-12-18")).toEqual([{ earnedEntryId: "E2", expiredDays: 0.5 }]);
+      expect(replayCompDayLedger([...half, row("x", "expired", -0.5, "2026-12-18", { referenceId: "E2" })], "2026-12-18").spendable).toBe(24);
+    });
+
+    it("a later credit that absorbed part of the debt is refunded by the cancellation, keeping its own expiry (never E's)", () => {
+      const absorbed = [
+        ...base(),
+        row("revE", "reversal", -1, "2026-12-15", { reversalOfId: "E" }),
+        { ...row("L", "earned", 1, "2026-12-15", { expiryDate: "2027-06-01" }), createdAt: "2026-12-15T12:00:00Z" },
+      ];
+      expect(replayCompDayLedger(absorbed, "2026-12-18").spendable).toBe(25); // L (posted after the reversal) absorbed the debt: 25 + 0
+      const cancelled = [...absorbed, ...cancel("2026-12-16")].map((x) => (x.id === "cancelR" ? { ...x, createdAt: "2026-12-16T08:00:00Z" } : x));
+      const rep = replayCompDayLedger(cancelled, "2026-12-18");
+      expect(rep.spendable).toBe(26);
+      expect(rep.lots.find((l) => l.id === "E")?.remaining).toBe(0);
+      expect(rep.lots.find((l) => l.id === "L")).toMatchObject({ remaining: 1, expiryDate: "2027-06-01" });
+      expect(computeCompDayExpiry(cancelled, "2026-12-18")).toEqual([]);
+    });
+
+    it("provenance unknown (a spend placed on an already-lapsed credit): that credit is suspect and is not expired speculatively; other credits are processed normally", () => {
+      const e = [
+        row("a", "earned", 1, "2026-10-01", { expiryDate: "2026-12-01" }),
+        row("s", "redeemed", -1, "2026-12-10"), // nothing was spendable on 10 Dec: placed on the lapsed credit, flagged
+        row("d", "earned", 2, "2026-10-04", { expiryDate: "2026-12-07" }),
+      ];
+      const rep = replayCompDayLedger(e, "2026-12-18");
+      expect(rep.reviewNeeded).toBe(1);
+      expect(rep.lots.find((l) => l.id === "a")).toMatchObject({ remaining: 0, suspect: true });
+      expect(computeCompDayExpiry(e, "2026-12-18")).toEqual([{ earnedEntryId: "d", expiredDays: 2 }]);
+      const lapsedOnly = [row("a", "earned", 1, "2026-10-01", { expiryDate: "2026-12-01" }), row("s", "redeemed", -1, "2026-12-10"), row("a2", "earned", 1, "2026-10-02", { expiryDate: "2026-12-02" })];
+      expect(computeCompDayExpiry(lapsedOnly, "2026-12-18")).toEqual([{ earnedEntryId: "a2", expiredDays: 1 }]);
+    });
+  });
 });
