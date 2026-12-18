@@ -1,16 +1,16 @@
 -- READ-ONLY preflight for 20270123000100_leave_ledger_correctness and 20270123000200_attendance_presence_stale_clear (db1 fragment). Changes nothing.
 -- Rows 1-4 say which old definitions are still installed (so the migration is needed). Rows 5-9 are INFORMATION about data the fixes will behave differently on; no row is ever changed by the migrations.
-select 1 as row_no, 'migration 000100 needed: decide_leave_approval still sums every comp-day row (no lapsed-credit exclusion)' as check_name,
-       case when pg_get_functiondef('public.decide_leave_approval(uuid,approval_decision,text)'::regprocedure) !~ 'comp_day_lapsed_unswept' then 'yes (migration needed)' else 'no (already installed)' end as result
+select 1 as row_no, 'migration 000100 needed: decide_leave_approval still sums every comp-day row (no lapsed-credit exclusion; after row 72 it names comp_day_spendable instead, which also counts as installed)' as check_name,
+       case when pg_get_functiondef('public.decide_leave_approval(uuid,approval_decision,text)'::regprocedure) !~ 'comp_day_lapsed_unswept|comp_day_spendable' then 'yes (migration needed)' else 'no (already installed)' end as result
 union all select 2, 'migration 000100 needed: submit_leave_request still stores p_total_days unchecked',
        case when pg_get_functiondef('public.submit_leave_request(text,date,date,boolean,boolean,numeric,text)'::regprocedure) !~ 'leave_expected_total_days' then 'yes (migration needed)' else 'no (already installed)' end
 union all select 3, 'migration 000100 needed: the one-adjustment-per-window index still counts approved rows',
        case when exists (select 1 from pg_indexes where indexname = 'recovery_credit_requests_active_adjustment_per_window' and indexdef ~ 'cancelled') then 'yes (migration needed)' else 'no (already installed or index missing: stop and ask if missing)' end
 union all select 4, 'migration 000200 needed: sync_attendance_presence_for_day does not yet clear a vacated self-clock date',
        case when pg_get_functiondef('public.sync_attendance_presence_for_day(uuid,date)'::regprocedure) !~ 'F10' then 'yes (migration needed)' else 'no (already installed)' end
-union all select 5, 'information: Recovery credits already past their expiry date with no expiry row yet (these become unspendable at approval; the sweep still posts them)',
+union all select 5, 'information (APPROXIMATE, a conservative candidate count, not the exact figure): earned Recovery credits whose own expiry date has passed and that no expiry row names yet. A spend may already have used some of them and one credit does not hide another; the exact days per employee come from attrec_20c_verify_spendable_readonly.sql row 9 after row 72 is installed',
        (select count(*)::text from public.comp_day_ledger l where l.entry_type = 'earned' and l.expiry_date is not null and l.expiry_date <= current_date
-          and not exists (select 1 from public.comp_day_ledger x where x.employee_id = l.employee_id and x.entry_type = 'expired'))
+          and not exists (select 1 from public.comp_day_ledger x where x.entry_type = 'expired' and x.reference_id = l.id))
 union all select 6, 'information: approved window top-up/reduction requests (the index change lets a later correction raise a new one)',
        (select count(*)::text from public.recovery_credit_requests where event_type in ('window_top_up','window_reduction') and status = 'approved')
 union all select 7, 'information: self-clock presence rows that are present with no clock segment on that local date (what the F10 fix clears when a date is next synced)',

@@ -1,11 +1,11 @@
 -- READ-ONLY verification for 20270123000100 and 20270123000200 (db1 fragment). Changes nothing. Every `check` row must say OK. `information` rows are for reading.
--- The report of EXISTING requests whose stored total disagrees with the calculation is in attrec_20c_report_daycount_mismatch_readonly.sql (report only).
+-- Run this after ALL of rows 69 to 73 are installed (row 3 describes the row 72 state: row 72 changed which helper approval names). The day-count report is attrec_30a_report_daycount_readonly.sql (report only).
 select 1 as row_no, 'check' as kind, 'helper comp_day_lapsed_unswept(uuid,date) exists, security definer, not executable by anon/authenticated' as check_name,
        case when (select prosecdef from pg_proc where oid = to_regprocedure('public.comp_day_lapsed_unswept(uuid,date)')) and not has_function_privilege('authenticated', 'public.comp_day_lapsed_unswept(uuid,date)', 'execute') and not has_function_privilege('anon', 'public.comp_day_lapsed_unswept(uuid,date)', 'execute') then 'OK' else 'NOT OK' end as result
 union all select 2, 'check', 'helper leave_expected_total_days(text,date,date,boolean,boolean) exists, security definer, not executable by anon/authenticated',
        case when (select prosecdef from pg_proc where oid = to_regprocedure('public.leave_expected_total_days(text,date,date,boolean,boolean)')) and not has_function_privilege('authenticated', 'public.leave_expected_total_days(text,date,date,boolean,boolean)', 'execute') and not has_function_privilege('anon', 'public.leave_expected_total_days(text,date,date,boolean,boolean)', 'execute') then 'OK' else 'NOT OK' end
-union all select 3, 'check', 'decide_leave_approval excludes lapsed comp-day credits (names comp_day_lapsed_unswept)',
-       case when pg_get_functiondef('public.decide_leave_approval(uuid,approval_decision,text)'::regprocedure) like '%comp_day_lapsed_unswept(v_leave_request.employee_id)%' then 'OK' else 'NOT OK' end
+union all select 3, 'check', 'decide_leave_approval excludes lapsed comp-day credits through the shared spendable figure (names comp_day_spendable; row 72, 20270123000400, supersedes the row 69 wording that named comp_day_lapsed_unswept)',
+       case when pg_get_functiondef('public.decide_leave_approval(uuid,approval_decision,text)'::regprocedure) like '%comp_day_spendable(v_leave_request.employee_id)%' then 'OK' else 'NOT OK' end
 union all select 4, 'check', 'decide_leave_approval is still security definer with search_path = public',
        case when (select prosecdef and proconfig @> array['search_path=public'] from pg_proc where oid = 'public.decide_leave_approval(uuid,approval_decision,text)'::regprocedure) then 'OK' else 'NOT OK' end
 union all select 5, 'check', 'decide_leave_approval still has the unchanged approver, queue-role, hard-stop and insufficient-balance logic',

@@ -1,48 +1,35 @@
--- ROLLBACK (NOT ADVISED) for 20270123000100 and 20270123000200 (db1 fragment). One transaction, safe to run twice. Touches NO data row.
--- Restores the previous function bodies (decide_leave_approval, submit_leave_request, recovery_sync_window_requests, sync_attendance_presence_for_day), drops the two helpers and recreates the previous adjustment index.
--- Does NOT undo: reduction/top-up requests created or approved while the fix was installed; stale self-clock rows cleared to not_recorded (they would be re-created only by the next sync of a date that still has a segment); leave requests submitted with a checked total.
--- After rollback the defects return: a lapsed unswept credit is spendable, a stored day count is trusted as sent, 0.5 -> 1 -> 0.5 leaves the credit at 1, a vacated self-clock presence row stays.
+-- ROLLBACK (NOT ADVISED) for 20270123000400_recovery_spendable_agreement.sql (row 72). One transaction, safe to run twice. Touches NO data row.
+-- Restores the 20270123000100 bodies of comp_day_lapsed_unswept (old pooled FIFO) and decide_leave_approval (ledger sum minus the old lapsed helper), then drops the four new helpers
+-- (comp_day_pick_lot, comp_day_replay, comp_day_spendable, comp_day_spendable_many).
+-- ORDER (newest first): attrec_90a (row 73) first, then THIS file, then attrec_90c and attrec_90d. Roll the web app back FIRST (or together): the Leave card, Approvals warning, team balances and employee profile call comp_day_spendable / comp_day_spendable_many and will say
+-- "could not load" once they are dropped, and the expiry sweep (domain replay) would again disagree with the database.
+-- Does NOT undo: any approval, redemption, cancellation or expiry posting made while the fix was installed (they remain, correctly linked); it does not re-credit or remove a day.
+-- After rollback the defects return: a spend can be charged to an already-expired credit, so the valid credit looks spendable again; a cancellation after expiry makes the credit look spendable until the sweep runs.
 begin;
-create or replace function submit_leave_request(
-  p_leave_type_code text,
-  p_start_date date,
-  p_end_date date,
-  p_half_day_start boolean,
-  p_half_day_end boolean,
-  p_total_days numeric,
-  p_reason text
-)
-returns uuid
-language plpgsql
+create or replace function comp_day_lapsed_unswept(p_employee_id uuid, p_as_of date default null)
+returns numeric
+language sql
+stable
 security definer
 set search_path = public
 as $$
-declare
-  v_employee_id uuid;
-  v_request_id uuid;
-begin
-  select id into v_employee_id from employees where user_id = auth.uid() and deleted_at is null;
-  if v_employee_id is null then
-    raise exception 'No employee record is linked to your account.';
-  end if;
-
-  insert into leave_requests (employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end, total_days, reason)
-  values (v_employee_id, p_leave_type_code, p_start_date, p_end_date, coalesce(p_half_day_start, false), coalesce(p_half_day_end, false), p_total_days, p_reason)
-  returning id into v_request_id;
-
-  -- Same function the old two-call path used for its second call — reused
-  -- here rather than duplicated, so routing stays the single implementation
-  -- every other entity type (reimbursement_claim, timesheet, ...) shares.
-  -- Calling it from inside this function, rather than as a separate RPC,
-  -- is what makes the two writes atomic: a plpgsql function body runs
-  -- inside the same transaction as its own invoking statement, so an
-  -- exception raised here unwinds the insert above too.
-  perform create_initial_approval('leave_request', v_request_id);
-
-  return v_request_id;
-end;
+  with asof as (
+    select coalesce(p_as_of, (now() at time zone country_timezone(e.country_code))::date) as d
+    from employees e where e.id = p_employee_id
+  ),
+  pool as (
+    select coalesce(sum(greatest(0, -l.days)), 0) as p from comp_day_ledger l where l.employee_id = p_employee_id and l.entry_type <> 'earned'
+  ),
+  ordered as (
+    select l.days, l.expiry_date,
+           coalesce(sum(l.days) over (order by coalesce(l.expiry_date, date '9999-12-31'), l.txn_date, l.id rows between unbounded preceding and 1 preceding), 0) as before_days
+    from comp_day_ledger l where l.employee_id = p_employee_id and l.entry_type = 'earned'
+  )
+  select coalesce(sum(o.days - least(o.days, greatest(0, pool.p - o.before_days))), 0)::numeric
+  from ordered o cross join pool cross join asof
+  where o.expiry_date is not null and o.expiry_date <= asof.d;
 $$;
-
+revoke all on function comp_day_lapsed_unswept(uuid, date) from public, anon, authenticated;
 create or replace function decide_leave_approval(p_approval_id uuid, p_decision approval_decision, p_comments text default null)
 returns void
 language plpgsql
@@ -327,7 +314,11 @@ begin
         -- cron posts a negative 'expired' row whenever an earned entry's
         -- remaining balance lapses, so this sum is already the correct
         -- CURRENTLY-AVAILABLE (unexpired) balance, not a raw lifetime total.
-        select coalesce(sum(days), 0) into v_available from comp_day_ledger where employee_id = v_leave_request.employee_id;
+        -- F7 (owner rule: expired credits cannot be spent even when the expiry job is late):
+        -- the ledger sum is reduced by what the expiry sweep WOULD post today but has not posted yet
+        -- (an earned remainder whose expiry_date has passed in the employee's country time zone). Never consumes
+        -- a lapsed credit, never assigns an expiry to an earned row that has none.
+        select coalesce(sum(days), 0) - comp_day_lapsed_unswept(v_leave_request.employee_id) into v_available from comp_day_ledger where employee_id = v_leave_request.employee_id;
         if v_available > 0 then
           v_draw := least(v_remaining, v_available);
           -- A single aggregate 'redeemed' entry, not linked to one specific
@@ -463,263 +454,8 @@ begin
   end if;
 end;
 $$;
-
-create or replace function recovery_sync_window_requests(p_window_id uuid, p_actor uuid, p_reason text, p_origin text)
-returns int
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  w recovery_windows%rowtype;
-  v_emp record;
-  v_orig recovery_credit_requests%rowtype;
-  v_adj recovery_credit_requests%rowtype;
-  v_credited numeric;
-  v_target numeric;
-  v_delta numeric;
-  v_anchor record;
-  v_route text;
-  v_request_id uuid;
-  v_created int := 0;
-  v_creator uuid;
-  v_material boolean;
-  v_kind text;
-begin
-  select * into w from recovery_windows where id = p_window_id;
-  if not found or w.status <> 'closed' then return 0; end if;
-  select e.id, e.employment_status into v_emp from employees e where e.id = w.employee_id;
-  if v_emp.employment_status = 'terminated' then return 0; end if;
-
-  v_creator := coalesce(p_actor, auth.uid(), '00000000-0000-0000-0000-000000000000'::uuid);
-  v_target := w.entitlement_days;
-  v_credited := recovery_window_credited_days(w.id);
-
-  select * into v_orig from recovery_credit_requests
-  where recovery_window_id = w.id and event_type = 'window' and status not in ('cancelled', 'rejected');
-
-  if v_orig.id is null then
-    -- A rejected/cancelled request for this exact (or a later) revision is a
-    -- final answer: never re-request the same evidence in a loop.
-    if v_target > 0 and not exists (
-      select 1 from recovery_credit_requests
-      where recovery_window_id = w.id and event_type = 'window' and status in ('rejected', 'cancelled') and window_revision_no >= w.revision_no
-    ) then
-      select a.segment_id, a.work_mode, a.project_name, a.project_lead_employee_id into v_anchor
-      from recovery_window_allocations a
-      where a.window_id = w.id
-      order by (a.work_mode = 'site_work') desc, (a.project_lead_employee_id is not null) desc, a.alloc_start asc, a.segment_id
-      limit 1;
-      if v_anchor.segment_id is null then return 0; end if;
-      v_route := recovery_route_for_employee(w.employee_id, v_anchor.project_lead_employee_id);
-
-      insert into recovery_credit_requests (
-        employee_id, segment_id, work_date, event_type, proposed_days, created_by,
-        work_mode, project_name, project_lead_employee_id, applicant_route, awaiting_project_lead, needs_policy_review,
-        recovery_window_id, window_revision_no
-      )
-      values (
-        w.employee_id, v_anchor.segment_id, w.starting_local_date, 'window', v_target, v_creator,
-        v_anchor.work_mode, v_anchor.project_name, v_anchor.project_lead_employee_id, v_route, v_route is null, w.hr_verification_required,
-        w.id, w.revision_no
-      )
-      returning id into v_request_id;
-      v_created := v_created + 1;
-      if v_route is not null then
-        perform recovery_route_request(v_request_id);
-      end if;
-    end if;
-    return v_created;
-  end if;
-
-  if v_orig.status in ('submitted', 'pending_approval') then
-    if v_target = 0 then
-      perform recovery_cancel_request(v_orig.id, 'Cancelled: the corrected evidence no longer earns a Recovery Leave day.');
-      return 0;
-    end if;
-    v_material := v_orig.proposed_days is distinct from v_target or v_orig.window_revision_no is distinct from w.revision_no;
-    if v_material then
-      perform 1 from approvals where entity_type = 'recovery_credit' and entity_id = v_orig.id for update;
-      perform 1 from recovery_credit_requests where id = v_orig.id for update;
-      update recovery_credit_requests
-      set proposed_days = v_target,
-          window_revision_no = w.revision_no,
-          needs_policy_review = w.hr_verification_required,
-          correction_reason = coalesce(p_reason, 'Evidence recalculated'),
-          corrected_by = case when v_creator = '00000000-0000-0000-0000-000000000000'::uuid then corrected_by else v_creator end,
-          corrected_at = now()
-      where id = v_orig.id;
-      -- A MATERIAL change after the project lead already approved needs the
-      -- lead's renewed approval before anything can be credited.
-      if v_orig.applicant_route = 'employee_lead_then_hr' then
-        update approvals
-        set decision = 'pending', decided_at = null,
-            comments = coalesce(comments || ' — ', '') || 'Reset for renewed approval after the evidence changed.'
-        where entity_type = 'recovery_credit' and entity_id = v_orig.id and step_order = 1 and decision = 'approved';
-      end if;
-    elsif v_orig.needs_policy_review is distinct from w.hr_verification_required then
-      update recovery_credit_requests set needs_policy_review = w.hr_verification_required where id = v_orig.id;
-    end if;
-    return 0;
-  end if;
-
-  -- Approved: compare with what the ledger really holds for this window.
-  v_delta := v_target - v_credited;
-  v_kind := case when v_delta > 0 then 'window_top_up' else 'window_reduction' end;
-  select * into v_adj from recovery_credit_requests
-  where recovery_window_id = w.id and event_type in ('window_top_up', 'window_reduction') and status not in ('cancelled', 'rejected');
-
-  if v_delta = 0 then
-    if v_adj.id is not null and v_adj.status in ('submitted', 'pending_approval') then
-      perform recovery_cancel_request(v_adj.id, 'Cancelled: no difference remains between the evidence and the credit already posted.');
-    end if;
-    return 0;
-  end if;
-
-  if v_adj.id is not null and v_adj.status in ('submitted', 'pending_approval') then
-    if v_adj.event_type = v_kind and v_adj.proposed_days = abs(v_delta) then
-      return 0; -- already requesting exactly this
-    end if;
-    perform recovery_cancel_request(v_adj.id, 'Superseded by a newer calculation of the difference.');
-  elsif v_adj.id is not null then
-    return 0; -- an approved adjustment is already reflected in v_credited
-  end if;
-
-  if exists (
-    select 1 from recovery_credit_requests
-    where recovery_window_id = w.id and event_type = v_kind
-      and status in ('rejected', 'cancelled') and window_revision_no >= w.revision_no
-  ) then
-    return 0; -- this exact revision's difference was already answered
-  end if;
-
-  insert into recovery_credit_requests (
-    employee_id, segment_id, work_date, event_type, proposed_days, created_by,
-    work_mode, project_name, project_lead_employee_id, applicant_route, awaiting_project_lead, needs_policy_review,
-    recovery_window_id, window_revision_no, adjusts_request_id
-  )
-  values (
-    w.employee_id, v_orig.segment_id, w.starting_local_date,
-    v_kind,
-    abs(v_delta), v_creator,
-    v_orig.work_mode, v_orig.project_name, v_orig.project_lead_employee_id, v_orig.applicant_route, false, true,
-    w.id, w.revision_no, v_orig.id
-  )
-  returning id into v_request_id;
-  v_created := v_created + 1;
-  perform recovery_route_request(v_request_id);
-  return v_created;
-end;
-$$;
-
--- previous index (counts approved rows too). Skipped with a notice if approved adjustments created while the fix was installed would now violate it.
-drop index if exists recovery_credit_requests_active_adjustment_per_window;
-do $idx$
-begin
-  create unique index recovery_credit_requests_active_adjustment_per_window
-    on recovery_credit_requests(recovery_window_id, event_type)
-    where event_type in ('window_top_up', 'window_reduction') and status not in ('cancelled', 'rejected');
-exception when unique_violation then
-  raise notice 'previous adjustment index NOT recreated: more than one non-cancelled adjustment of one kind exists for a window; resolve them first.';
-end
-$idx$;
-
-create or replace function sync_attendance_presence_for_day(p_employee_id uuid, p_work_date date)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_country_code text;
-  v_tz text;
-  v_total_hours numeric;
-  v_is_open boolean;
-  v_latest_work_mode text;
-  v_mapped_work_mode text;
-  v_existing attendance_records%rowtype;
-begin
-  select country_code into v_country_code from employees where id = p_employee_id and deleted_at is null;
-  if v_country_code is null then
-    return;
-  end if;
-  v_tz := country_timezone(v_country_code);
-
-  -- Hours worked so far today, from CLOSED segments only -- while a segment
-  -- is still open, no partial/live figure is shown at all (see v_is_open
-  -- below), only "Clocked in", per this feature's own requirement.
-  select coalesce(sum(extract(epoch from (segment_end - segment_start))), 0) / 3600.0
-  into v_total_hours
-  from attendance_segments
-  where employee_id = p_employee_id and segment_end is not null
-    and (segment_start at time zone v_tz)::date = p_work_date;
-
-  -- Whether THIS DATE'S OWN segment is still open — segment_end is null is
-  -- the authoritative "still open" signal (schema.sql's own check
-  -- constraint and its one-open-segment-per-session partial unique index
-  -- both key off exactly this), never the overall session's status: a
-  -- session stays 'open' as a whole for as long as ANY of its segments is,
-  -- which is a different question from whether the specific segment that
-  -- started on p_work_date is the one still open (a switch across local
-  -- midnight closes the OLD date's own segment while the session as a whole
-  -- keeps going into the new date).
-  select exists (
-    select 1 from attendance_segments s
-    where s.employee_id = p_employee_id and s.segment_end is null
-      and (s.segment_start at time zone v_tz)::date = p_work_date
-  ) into v_is_open;
-
-  -- Representative work mode for this day: the most recently STARTED
-  -- segment touching this local date (open or closed) -- "what they're
-  -- doing right now", or what they were last doing before clocking out.
-  select work_mode into v_latest_work_mode
-  from attendance_segments
-  where employee_id = p_employee_id and (segment_start at time zone v_tz)::date = p_work_date
-  order by segment_start desc limit 1;
-
-  if v_latest_work_mode is null then
-    -- Nothing (left) on this local date for this employee -- e.g. a
-    -- corrected/removed segment left no trace here. Nothing to sync.
-    return;
-  end if;
-
-  -- attendance_records.work_mode predates this feature and uses its own
-  -- vocabulary (bulk-attendance-form.tsx's manual-entry options) --
-  -- attendance_segments.work_mode is never widened or renamed to match it.
-  v_mapped_work_mode := case v_latest_work_mode
-    when 'office' then 'office'
-    when 'wfh' then 'work_from_home'
-    when 'site_work' then 'client_site'
-    when 'client_meeting' then 'field_work'
-    when 'business_travel' then 'business_travel'
-    else null
-  end;
-
-  select * into v_existing from attendance_records
-  where employee_id = p_employee_id and work_date = p_work_date
-  for update;
-
-  if v_existing.id is not null and v_existing.source <> 'self_clock' and v_existing.status <> 'not_recorded' then
-    if v_existing.presence_conflict is null then
-      update attendance_records
-      set presence_conflict = 'Self-clock activity exists for this day, which was already recorded as ''' || v_existing.status || ''' (source: ' || v_existing.source || '). Not overwritten -- review and re-save manually if this should change.'
-      where id = v_existing.id;
-    end if;
-    return;
-  end if;
-
-  insert into attendance_records (employee_id, work_date, status, work_mode, hours_worked, source)
-  values (p_employee_id, p_work_date, 'present', v_mapped_work_mode, case when v_is_open then null else nullif(v_total_hours, 0) end, 'self_clock')
-  on conflict (employee_id, work_date) do update
-  set status = 'present',
-      work_mode = excluded.work_mode,
-      hours_worked = excluded.hours_worked,
-      source = 'self_clock',
-      presence_conflict = null
-  where attendance_records.source = 'self_clock' or attendance_records.status = 'not_recorded';
-end;
-$$;
-
-drop function if exists comp_day_lapsed_unswept(uuid, date);
-drop function if exists leave_expected_total_days(text, date, date, boolean, boolean);
+drop function if exists comp_day_spendable_many(uuid[]);
+drop function if exists comp_day_spendable(uuid, date);
+drop function if exists comp_day_replay(uuid, date);
+drop function if exists comp_day_pick_lot(numeric[], date[], date[], uuid[], int, date);
 commit;

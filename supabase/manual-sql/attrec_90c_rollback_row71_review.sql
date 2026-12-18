@@ -1,12 +1,25 @@
--- ROLLBACK for 20270123000300_leave_day_work_review (NOT ADVISED once HR has restored any day). One transaction, safe to run twice.
+-- ROLLBACK for 20270123000300_leave_day_work_review (row 71; NOT ADVISED). ONE transaction, safe to run twice. SAFE ONLY while NO leave day restoration exists: it ABORTS ATOMICALLY (raises an exception, nothing changed) if any restoration ledger row or decided restored review exists, or if row 73 is still installed (run attrec_90a_rollback_row73_review_safety.sql and attrec_90b first).
 -- WHAT IT DOES: removes the three RPCs, the restoration guard on leave_ledger and the helpers, and puts back the 20270120000200 definition of cancel_leave_request.
 -- WHAT IT CANNOT DO (by design): it does NOT delete or reverse any ledger row and does NOT drop leave_day_reviews. Restorations already posted stay in leave_ledger (they are ordinary, linked
 --   'reversal' rows; the balance already includes them) and the review rows and their audit history stay as the record. Undoing a restoration is a separate, audited correction decided by HR, never done here.
--- WARNING: the restored (old) cancel_leave_request treats ANY existing reversal as "fully reversed", so after a half restoration a later cancel would NOT return the remaining charge. Do not roll back
---   while an approved future request with a restoration exists (preflight below shows them).
-select 'approved requests that already have a leave day restoration (rolling back cancel_leave_request affects these)' as note, count(distinct r.reference_id) as requests
-from public.leave_ledger r where r.reference_type = 'leave_day_review';
+-- WHY THE GUARD: the restored (old) cancel_leave_request treats ANY existing reversal as "fully reversed", so after a half restoration a later cancel would NOT return the remaining charge, and the restoration guard on leave_ledger would be gone.
 begin;
+-- GUARD (aborts the whole script, nothing changed, if it is unsafe). Raises an exception, so the transaction is rolled back; it is never only a notice.
+do $guard$
+declare v_restored int; v_reviews int := 0;
+begin
+  if to_regprocedure('public.hr_decide_leave_day_review(uuid,date,text,text,text)') is not null then
+    raise exception 'Rollback refused: the row 73 (20270123000500) five-argument hr_decide_leave_day_review is still installed. Run attrec_90a_rollback_row73_review_safety.sql first. Nothing was changed.';
+  end if;
+  select count(*) into v_restored from public.leave_ledger where reference_type = 'leave_day_review';
+  if to_regclass('public.leave_day_reviews') is not null then
+    execute 'select count(*) from public.leave_day_reviews where status = ''decided'' and restored_days > 0' into v_reviews;
+  end if;
+  if v_restored > 0 or v_reviews > 0 then
+    raise exception 'Rollback refused: % leave day restoration ledger row(s) and % decided review(s) with restored days exist. Removing the restoration guard and putting back the old cancel_leave_request would let a later cancellation of a part-restored request miss the remaining charge. Nothing was changed. Undo of a restoration is a separate audited HR correction; do not roll back.', v_restored, v_reviews;
+  end if;
+end
+$guard$;
 drop function if exists public.hr_get_leave_day_review(uuid, date);
 drop function if exists public.hr_decide_leave_day_review(uuid, date, text, text);
 drop function if exists public.hr_list_leave_work_overlaps(uuid, date, date);

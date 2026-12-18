@@ -10,7 +10,7 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 - links: My Leave -> /leave; New leave request -> /leave/new
 - screens: /leave; /leave/new
 
-Your own leave balances and requests are on the My Leave page, and a new request starts from there. JARVIS cannot read or change leave: use the screens.
+Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. JARVIS cannot read or change leave: use the screens.
 
 1. Open My Leave.
 2. Press the button for a new request and fill it in.
@@ -202,7 +202,7 @@ A register row whose clock-in started on an earlier day shows "Since 14 Dec, 9 A
 
 1. Choose Resolve (or Resolve the open session on its Alerts row).
 2. The finish date starts on the original day; for overnight work pick the next day. Enter the actual finish time and a reason. Forgot to clock out fills the reason.
-3. Choose Close session, then Done. Later dates with no work, record or leave may be offered: choosing one opens Add missing attendance with that date already selected and the times blank. Enter times only if the person really worked that day.
+3. Choose Close session, then Done. Later dates with no work, record or leave may be offered: choosing one opens Add missing attendance with that date already selected and the times blank. Enter times only if the person really worked that day. If the clock was closed exactly at midnight, the next day is offered too. Once saved, the optional dates refresh and the Resolve panel says the session is now closed.
 
 ## Recorded work on approved leave
 - id: people-attendance-work-on-leave
@@ -212,7 +212,7 @@ A register row whose clock-in started on an earlier day shows "Since 14 Dec, 9 A
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work past midnight counts on each day it falls on. A clock still open that day is shown as "Open clock" and is never counted as work. A half day is never flagged. On an Annual Leave day HR Admin can open Review (next topic); nothing changes until a decision is saved.
+A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is "Open clock", never counted; half days are not flagged. HR Admin can open Review (next topic). A reviewed row shows "Reviewed: kept (no leave restored)", "Reviewed: restored half a day" or "Reviewed: restored one day" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.
 
 ## Review work done on approved leave
 - id: people-attendance-review-work-on-leave
@@ -226,8 +226,8 @@ Only an HR Admin of the person's company can do this. On a register row that say
 
 1. Choose Review and read the facts.
 2. If the day can be changed, choose Keep (no leave given back), Restore half (0.5 day) or Restore one day, and enter the reason. The reason is required and kept in the audit history.
-3. Choose Continue, read the sentence, then Confirm. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified.
-4. If the panel says "Review only", no change can be made there. This covers Recovery Leave, half days, holidays, days paid from more than one source, an open clock, overlapping or edited records and requests already adjusted. Speak to the person and use HR's normal adjustment process.
+3. Choose Continue, read the sentence, then Confirm. If the day's records changed after you opened it, reload and review again. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified.
+4. If the panel says "Review only", no change can be made there. This covers Recovery Leave, half days, any public holiday (even one that was charged), days paid from more than one source, work that may already be covered by Recovery credit, an open clock, overlapping or edited records and requests already adjusted. The panel gives each reason in plain words. Speak to the person and use HR's normal adjustment process.
 5. If the panel says it could not load, try again; do not assume nothing is there.
 
 ## Finish onboarding a new employee
