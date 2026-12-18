@@ -153,14 +153,14 @@ export default async function AttendancePage({
     workOnLeaveIds.length > 0
       ? supabase
           .from("leave_requests")
-          .select("employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end")
+          .select("id, employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end")
           .eq("status", "approved")
           .is("deleted_at", null)
           .in("leave_type_code", ["annual", "recovery"])
           .in("employee_id", workOnLeaveIds)
           .lte("start_date", workDate)
           .gte("end_date", workDate)
-      : Promise.resolve({ data: [] as { employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
+      : Promise.resolve({ data: [] as { id: string; employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
     workOnLeaveIds.length > 0
       ? supabase
           .from("attendance_segments")
@@ -171,10 +171,10 @@ export default async function AttendancePage({
       : Promise.resolve({ data: [] as { employee_id: string; segment_start: string; segment_end: string | null }[], error: null }),
   ]);
   const openSessionByEmployee = new Map<string, OpenSessionRef>((openSessionsRes.data ?? []).map((s) => [s.employee_id, { id: s.id, clockIn: s.clock_in_at }]));
-  const leaveByEmployee = new Map<string, { leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
+  const leaveByEmployee = new Map<string, { id: string; leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
   for (const l of leaveRes.data ?? []) {
     const list = leaveByEmployee.get(l.employee_id) ?? [];
-    list.push({ leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
+    list.push({ id: l.id, leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
     leaveByEmployee.set(l.employee_id, list);
   }
   const segmentsByEmployee = new Map<string, { start: string; end: string | null }[]>();

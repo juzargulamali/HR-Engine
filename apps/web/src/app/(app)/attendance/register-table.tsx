@@ -10,6 +10,7 @@ import { Alert } from "@/components/ui/alert";
 import { ClockStatus } from "@/components/attendance/clock-status";
 import { AddMissingAttendanceForm, CorrectSessionForm } from "./edit-panels";
 import { ResolveOpenSessionForm } from "./resolve-open-session";
+import { LeaveDayReviewPanel } from "./leave-day-review-panel";
 import { leaveOverlapReason, openSessionCue } from "@/lib/attendance/open-session";
 import type { Colleague, RegisterDetail, RegisterRowView } from "./register-types";
 
@@ -70,6 +71,9 @@ export function RegisterTable({
     initialResolve?.openSession ? { employeeId: initialResolve.employeeId, name: initialResolve.name, timeZone: initialResolve.timeZone, session: initialResolve.openSession } : null,
   );
 
+  // The leave day under review (request and local date), held here and shown above the table like the Resolve panel, so the register's date, filters and scroll stay.
+  const [reviewing, setReviewing] = useState<{ requestId: string; localDate: string } | null>(null);
+
   const cue = (r: RegisterRowView) => openSessionCue(r.openSession?.clockIn ?? r.openSince, nowIso, r.timeZone);
   const dayLabel = (r: RegisterRowView) => attendanceDayLabel({ status: r.attendanceStatus, onLeave: r.onLeave, hasClockEvidence: r.sessionCount > 0, isRestDay });
 
@@ -89,6 +93,11 @@ export function RegisterTable({
       </div>
     ) : goneAtLoad ? (
       <Alert data-testid="resolve-session-gone" className="mb-4">That session is no longer open: it was already closed or replaced, so nothing is shown to resolve. A newer session is never resolved in its place.</Alert>
+    ) : null}
+    {reviewing ? (
+      <div className="mb-4">
+        <LeaveDayReviewPanel key={`${reviewing.requestId}:${reviewing.localDate}`} requestId={reviewing.requestId} localDate={reviewing.localDate} onDone={() => setReviewing(null)} />
+      </div>
     ) : null}
     <Table stack>
       <TableHeader>
@@ -191,6 +200,18 @@ export function RegisterTable({
                   {r.leaveOverlap ? (
                     <div className="mt-1 text-sm text-warning" data-testid="leave-overlap-cue">
                       {leaveOverlapReason(r.leaveOverlap)} HR to review; nothing was changed.
+                      {canEdit && r.leaveOverlap.requestId && r.leaveOverlap.localDate ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="ml-2 pointer-coarse:min-h-11"
+                          data-testid="leave-review-open"
+                          onClick={() => setReviewing({ requestId: r.leaveOverlap!.requestId!, localDate: r.leaveOverlap!.localDate! })}
+                        >
+                          Review
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                   {r.reviewFlags.length > 0 ? <div className="mt-1 text-sm text-muted-foreground">{r.reviewFlags.map(reviewFlagLabel).join(" · ")}</div> : null}
