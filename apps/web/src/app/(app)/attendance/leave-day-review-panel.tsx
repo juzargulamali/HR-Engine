@@ -82,7 +82,7 @@ export function LeaveDayReviewPanel({ requestId, localDate, onDone }: { requestI
     submitting.current = true;
     setError(null);
     startTransition(async () => {
-      const out = await decideLeaveDayReview({ requestId, localDate, decision: choice, reason });
+      const out = await decideLeaveDayReview({ requestId, localDate, decision: choice, reason, evidenceToken: r.evidence_token });
       if (out.error || !out.result) {
         setError(out.error ?? "Could not save the decision.");
         // A decision that is already recorded cannot be retried; anything else may be.

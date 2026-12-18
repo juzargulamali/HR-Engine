@@ -52,8 +52,12 @@ describe("HR review of work during approved leave", () => {
     return s;
   }
   const get = (uid: string | null, rid: string, d: string) => db.asUser(uid, async (q) => (await q("select hr_get_leave_day_review($1, $2) as v", [rid, d])).rows[0].v as Row);
-  const decide = (uid: string | null, rid: string, d: string, dec: string, reason: string | null = "Fixture reason") =>
-    db.asUserCommit(uid, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, $4) as v", [rid, d, dec, reason])).rows[0].v as Row);
+  // the evidence token the HR user loaded (hr_get_leave_day_review) is passed back; callers that cannot load it (denied users) pass "unavailable"
+  const decide = async (uid: string | null, rid: string, d: string, dec: string, reason: string | null = "Fixture reason") => {
+    let token = "unavailable";
+    try { token = (await get(uid, rid, d)).evidence_token as string; } catch { /* denied or not found: the decision call reports it */ }
+    return db.asUserCommit(uid, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, $4, $5) as v", [rid, d, dec, reason, token])).rows[0].v as Row);
+  };
   const balance = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id = '${emp}' and leave_type_code = 'annual'`))[0]!.v);
   const reversals = (rid: string) => admin(`select id, amount_days::float8 as amt, reversal_of_id, reference_type, reference_id, idempotency_key, entry_type, leave_type_code, txn_date from leave_ledger where entry_type = 'reversal' and employee_id = (select employee_id from leave_requests where id = '${rid}') order by created_at, id`);
 

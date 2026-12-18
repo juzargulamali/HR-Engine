@@ -2515,7 +2515,7 @@ export interface Database {
         Returns: undefined;
       };
       hr_get_leave_day_review: { Args: { p_request_id: string; p_local_date: string }; Returns: unknown };
-      hr_decide_leave_day_review: { Args: { p_request_id: string; p_local_date: string; p_decision: string; p_reason: string }; Returns: unknown };
+      hr_decide_leave_day_review: { Args: { p_request_id: string; p_local_date: string; p_decision: string; p_reason: string; p_evidence_token?: string }; Returns: unknown };
       hr_list_leave_work_overlaps: { Args: { p_company_id: string; p_from: string; p_to: string }; Returns: unknown };
       terminate_employee: {
         Args: { p_employee_id: string; p_termination_date?: string };

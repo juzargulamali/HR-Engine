@@ -9,6 +9,7 @@ import { mapReviewError, type LeaveDayDecision, type LeaveDayDecisionResult, typ
 const idSchema = z.object({ requestId: z.string().uuid(), localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 const decideSchema = idSchema.extend({
   decision: z.enum(["keep", "restore_half", "restore_one"]),
+  evidenceToken: z.string().min(1, "Reload this day before deciding.").max(64),
   reason: z.string().trim().min(1, "A reason is required for this decision.").max(500, "The reason must be 500 characters or fewer."),
 });
 
@@ -48,7 +49,7 @@ export async function decideLeaveDayReview(input: z.input<typeof decideSchema>):
   const session = await getCurrentSession();
   if (!session) return { error: "Not signed in.", result: null };
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("hr_decide_leave_day_review", { p_request_id: d.requestId, p_local_date: d.localDate, p_decision: d.decision as LeaveDayDecision, p_reason: d.reason });
+  const { data, error } = await supabase.rpc("hr_decide_leave_day_review", { p_request_id: d.requestId, p_local_date: d.localDate, p_decision: d.decision as LeaveDayDecision, p_reason: d.reason, p_evidence_token: d.evidenceToken });
   if (error || !data) return { error: mapReviewError(error?.message, "Could not save the decision. Nothing was changed that you can rely on; reload and check before trying again."), result: null };
   revalidatePath("/attendance");
   revalidatePath("/leave");
