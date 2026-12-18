@@ -1,0 +1,18 @@
+-- READ-ONLY preflight for 20270122000900 (private_document_buckets_active_session). Changes nothing. Run before the migration.
+-- Expect: row 1 OK (install 20270120000100 first), rows 2 to 5 = 4 permissive policies per bucket, rows 6 to 9 OK (bucket exists and is private; this pack never changes
+-- visibility), row 10 = 0 before (1 = already installed, re-applying is safe), rows 11 to 14 are file counts for information. The letters guard (row 67) is independent.
+select 1 as row_no, 'pay_session_active() exists (20270120000100)' as check_name, case when to_regprocedure('public.pay_session_active()') is not null then 'OK' else 'MISSING: install 20270120000100 first' end as result
+union all select 2, 'permissive policies of employee-documents (expect 4)', count(*)::text from pg_policies where schemaname='storage' and tablename='objects' and permissive='PERMISSIVE' and policyname like 'employee\_documents\_%'
+union all select 3, 'permissive policies of identity-documents (expect 4)', count(*)::text from pg_policies where schemaname='storage' and tablename='objects' and permissive='PERMISSIVE' and policyname like 'identity\_documents\_%'
+union all select 4, 'permissive policies of insurance-documents (expect 4)', count(*)::text from pg_policies where schemaname='storage' and tablename='objects' and permissive='PERMISSIVE' and policyname like 'insurance\_documents\_%'
+union all select 5, 'permissive policies of receipts (expect 4)', count(*)::text from pg_policies where schemaname='storage' and tablename='objects' and permissive='PERMISSIVE' and policyname like 'receipts\_%'
+union all select 6, 'employee-documents bucket exists and is private', case when exists (select 1 from storage.buckets where id='employee-documents' and not public) then 'OK' when exists (select 1 from storage.buckets where id='employee-documents') then 'NOT OK: PUBLIC (decide separately; never changed by this pack)' else 'NOT OK: missing' end
+union all select 7, 'identity-documents bucket exists and is private', case when exists (select 1 from storage.buckets where id='identity-documents' and not public) then 'OK' when exists (select 1 from storage.buckets where id='identity-documents') then 'NOT OK: PUBLIC (decide separately; never changed by this pack)' else 'NOT OK: missing' end
+union all select 8, 'insurance-documents bucket exists and is private', case when exists (select 1 from storage.buckets where id='insurance-documents' and not public) then 'OK' when exists (select 1 from storage.buckets where id='insurance-documents') then 'NOT OK: PUBLIC (decide separately; never changed by this pack)' else 'NOT OK: missing' end
+union all select 9, 'receipts bucket exists and is private', case when exists (select 1 from storage.buckets where id='receipts' and not public) then 'OK' when exists (select 1 from storage.buckets where id='receipts') then 'NOT OK: PUBLIC (decide separately; never changed by this pack)' else 'NOT OK: missing' end
+union all select 10, 'private_documents_active_session already installed (0 = not yet)', count(*)::text from pg_policies where schemaname='storage' and tablename='objects' and policyname='private_documents_active_session'
+union all select 11, 'employee-documents files (information)', count(*)::text from storage.objects where bucket_id='employee-documents'
+union all select 12, 'identity-documents files (information)', count(*)::text from storage.objects where bucket_id='identity-documents'
+union all select 13, 'insurance-documents files (information)', count(*)::text from storage.objects where bucket_id='insurance-documents'
+union all select 14, 'receipts files (information)', count(*)::text from storage.objects where bucket_id='receipts'
+order by 1;

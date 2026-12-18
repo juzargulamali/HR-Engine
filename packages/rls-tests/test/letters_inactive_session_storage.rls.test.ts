@@ -7,7 +7,7 @@ import { RlsTestDatabase } from "../src/harness";
 // (generated_letters) was already hidden from such a session, but only by accident (its policy subqueries employees, which an inactive session cannot read); the stored
 // FILE (storage.objects) had no such protection.
 // Expected behaviour (migration 20270122000800_letters_storage_active_session): every letters-bucket policy also needs an ACTIVE signed-in session (pay_session_active()).
-// Role, company scope, folder and issue-state rules are unchanged. Other buckets are NOT touched by this change.
+// Role, company scope, folder and issue-state rules are unchanged. Other buckets are handled by migration 20270122000900 (row 68), not by this one.
 // Each assertion is labelled with caller, state, object and operation. The SAME caller (same user id, same grants, same employee link) is read before and after
 // deactivating only their profile. Fixtures use the privileged connection; every protected read or write goes through the normal `authenticated` role with row security enforced.
 
@@ -135,11 +135,6 @@ describe("Letters bucket: an INACTIVE signed-in session gets nothing, an active 
     try { expect(await rows(U.hr)).toEqual([]); note("ROW generated_letters HR inactive | 0 rows (already contained via employees)"); } finally { await activate(U.hr); }
   });
 
-  it("an UNRELATED bucket is untouched by this change: HR reads an employee-documents object whether active or not (reported separately, not changed here)", async () => {
-    const n = `${CO.a}/${E.emp}/contract.pdf`;
-    const read = () => db.asUser(U.hr, async (q) => (await q("select name from storage.objects where bucket_id = 'employee-documents' and name = $1", [n])).rows.length);
-    expect(await read()).toBe(1);
-    await deactivate(U.hr);
-    try { const r = await read(); note(`SELECT employee-documents HR Admin inactive | rows = ${r} (unrelated bucket, out of scope)`); expect(r).toBe(1); } finally { await activate(U.hr); }
-  });
+  // The former last test pinned that a deactivated HR Admin still read employee-documents (a documented gap at 5d919826). That was BEFORE evidence only. The four other private
+  // buckets are now tested, and closed, in private_buckets_inactive_session_storage.rls.test.ts (migration 20270122000900).
 });
