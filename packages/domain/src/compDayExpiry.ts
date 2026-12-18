@@ -35,9 +35,16 @@ export function computeCompDayExpiry(entries: readonly CompDayLedgerEntryLike[],
       return a.txnDate < b.txnDate ? -1 : a.txnDate > b.txnDate ? 1 : 0;
     });
 
-  let consumptionPool = entries
-    .filter((e) => e.entryType !== "earned")
-    .reduce((sum, e) => sum + Math.max(0, -e.days), 0);
+  // Consumption = every negative non-earned row (redeemed, expired, negative
+  // adjustment), NET of positive 'reversal' rows: a reversal returns days a
+  // redemption consumed (cancel before start), so it must give those days
+  // back to the pool. The restored day then sits on the same earned entry
+  // the redemption drew from and keeps that entry's ORIGINAL expiry (it is
+  // swept when that expiry passes; it never becomes a non-expiring day).
+  // Positive 'adjustment' rows are not netted (they are not a restoration).
+  const consumed = entries.filter((e) => e.entryType !== "earned").reduce((sum, e) => sum + Math.max(0, -e.days), 0);
+  const restored = entries.filter((e) => e.entryType === "reversal").reduce((sum, e) => sum + Math.max(0, e.days), 0);
+  let consumptionPool = Math.max(0, consumed - restored);
 
   const postings: CompDayExpiryPosting[] = [];
 
