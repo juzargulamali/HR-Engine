@@ -300,10 +300,10 @@ describe.each([
     const p = await newPerson(COMPANY_AE, "AE");
     const other = await newPerson(COMPANY_AE, "AE");
     await lot(p, 1, 90, 5);
-    const own = (await asCommit<{ v: string }>(p, "select comp_day_spendable($1) as v", [p.employeeId]))[0].v;
-    const asHr = (await asCommit<{ v: string }>(hr, "select comp_day_spendable($1) as v", [p.employeeId]))[0].v;
-    const nosy = (await asCommit<{ v: string | null }>(other, "select comp_day_spendable($1) as v", [p.employeeId]))[0].v;
-    const unknown = (await asCommit<{ v: string | null }>(hr, "select comp_day_spendable($1) as v", [randomUUID()]))[0].v;
+    const own = (await asCommit<{ v: string }>(p, "select comp_day_spendable($1) as v", [p.employeeId]))[0]!.v;
+    const asHr = (await asCommit<{ v: string }>(hr, "select comp_day_spendable($1) as v", [p.employeeId]))[0]!.v;
+    const nosy = (await asCommit<{ v: string | null }>(other, "select comp_day_spendable($1) as v", [p.employeeId]))[0]!.v;
+    const unknown = (await asCommit<{ v: string | null }>(hr, "select comp_day_spendable($1) as v", [randomUUID()]))[0]!.v;
     expect(Number(own)).toBe(1);
     expect(Number(asHr)).toBe(1);
     expect(nosy === null || Number(nosy) === 0).toBe(true); // other cannot see the ledger rows (RLS): never more than their own access
