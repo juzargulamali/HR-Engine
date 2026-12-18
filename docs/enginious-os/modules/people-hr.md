@@ -114,7 +114,7 @@ Derived by `computeSetup` from counts of existing records, so reopening the prof
 
 ### 4.6 Opening balances (`Leave` tab, `?step=opening-balances`)
 
-`opening-balances-form.tsx`, action `recordOpeningBalances` (`web/lib/actions/employeeSetup.ts`). HR Admin of the employee's company only. Annual leave days and/or comp days; recorded **once**: the action first checks for an existing opening-balance row, and the partial unique indexes make a repeat or a simultaneous second click impossible. A second attempt answers that balances were already recorded and writes nothing.
+`opening-balances-form.tsx`, action `recordOpeningBalances` (`web/lib/actions/employeeSetup.ts`). HR Admin of the employee's company only. Annual leave days and/or comp days; recorded **once**: the action first checks for an existing opening-balance row, and the partial unique indexes make a repeat or a simultaneous second click impossible. A second attempt answers that balances were already recorded and writes nothing. **Meaning (owner rule of the correction round, section 20): an opening balance is the REMAINING entitlement, not days granted to date.** The automatic accrual route therefore never counts it as a grant and holds that employee and leave type for HR reconciliation (section 20.4).
 
 ### 4.7 Documents (`Documents` tab, `?add=<type>`, `?renew=1&docId=`)
 
@@ -388,3 +388,35 @@ Apply only adds rights, re-reads what is held first, and returns per-item result
 * **Separate existing bug:** the comp-day branch of `cancel_leave_request()` (migration `20261027000000`) inserts a `note` column that `comp_day_ledger` does not have, so cancelling an approved leave that redeemed comp days would error.
 
 **Not verified:** anything on live Production data (volumes and what the audit counts are; Production counts are sent to the owner by running step 1, not produced here); behaviour in the actual Supabase SQL editor (the files were run through psql and node-pg on a local database; they rely on `begin`/`commit`, a final select and session temp tables in one session); the `postgres` role's privileges in Production (assumed). "Future leave" is judged on the database's current UTC date.
+
+
+## 20. Attendance, Leave and Recovery correction round (draft PR #130; not merged; migrations `20270123000100` to `…300` not applied hosted; Production not verified; code read at `f4587f04`; no hosted run)
+
+Scope here is what HR sees and does. The flows and calculation rules are in `../04-flows-sales-to-warehouse-and-others.md` section 3.1a; the owner SQL package is `supabase/manual-sql/attrec_README.md`. Coverage rows HR-54 to HR-60; action `people.leave.day_review`.
+
+### 20.1 Register cues (`/attendance`)
+
+* **Open clock.** Any open session that started on an earlier local day shows "Since 14 Dec, 9 AM · Open 4d 2h" and Resolve; a clock that started today shows "since 09:00" and no Resolve (`lib/attendance/open-session.ts`, `openSessionCue`). The earlier 16-hour threshold is gone.
+* **Work on approved leave.** Needs review lists a full approved Annual or Recovery Leave day on which work was recorded. Time is split per local date from `attendance_segments` (so overnight work counts on each date it falls on; 23- and 25-hour DST days are handled). Wording: "Recorded work (8h 10m) on approved Annual Leave. HR to review; nothing was changed." If a clock is also running that day: "... Clock also still open on that day (2h 00m so far, not counted)"; if only an open clock: "Open clock (5h 00m so far, not counted as worked hours) on approved Annual Leave. ..." Half days and other leave types are not flagged. A failed read of the segments uses the existing "Could not load approved leave" alert. The cue also appears on Recovery Leave days (the panel there is review-only).
+* **Add missing attendance after Resolve.** The date chosen is prefilled and editable (Clock-in date and Clock-out date, with the time zone), times are left blank, and the hint says no times are filled in.
+
+### 20.2 Review panel (HR Admin of the company only)
+
+* **Open:** Review in the cue. The panel opens above the table (the date, filters and scroll are kept), heading "Work on approved leave: <name>, <date>". It loads `hr_get_leave_day_review` (read only); a failed load says "Could not load this review. Try again." (never an empty panel).
+* **Facts shown:** original charge for that date, funding source, recorded time on that date in the employee's time zone, and related Recovery windows labelled "for information, this recorded time is not proof of an earned credit".
+* **Decide (actionable days only):** Keep, Restore half (0.5 day) or Restore one day; reason label "Reason (required, kept in the audit history)"; Continue; the confirmation sentence ("Restore 0.5 day of Annual Leave to <name> for <date>? This cannot be undone.", or for Keep "No leave is restored"); Confirm or Back; Cancel; after saving, "Saved." and Done. A decided day shows what was decided and that a decision cannot be changed. Restore buttons are disabled when less than that amount can still be restored. The panel shows "by HR", not a name.
+* **Review only:** "Review only — no change can be made here" and the reasons in plain words (`lib/attendance/leave-day-review.ts`, 20 reason codes: not approved, Recovery Leave, other leave type, outside the request, not one clear Annual deduction, mixed funding, Recovery credit funding, total mismatch, charge not derivable, no charge (holiday or non-working day), partial charge, half-day boundary, no recorded work, open clock, overlapping sessions, business travel, several project leads, edited by HR after approval, already adjusted, nothing left).
+* **Effects:** a restore posts one linked `reversal` row to the annual leave ledger and nothing else; Keep records the decision only; no one is notified; no past charge or historical balance is modified; nothing is refunded from clocked hours automatically. The `hr_list_leave_work_overlaps` list RPC exists (93-day range, 200 rows) but no screen uses it.
+* **Errors shown exactly:** "Only HR Admin may review work during approved leave.", "Leave request not found.", "A reason is required for this decision.", "The reason must be 500 characters or fewer.", "This day can only be reviewed, not changed: <reasons>", "This day has already been reviewed (decision: <d>). A decision cannot be changed.", "Not enough charge is left on this day to restore that much." Any other failure: "Could not save the decision. Nothing was changed that you can rely on; reload and check before trying again."
+
+### 20.3 Cancelling approved leave after a restoration
+
+`cancel_leave_request` returns the net remaining charge of each deduction (the charge minus restorations already posted), so a request restored by half and then cancelled returns the other half.
+
+### 20.4 Leave accrual: employees held for HR reconciliation (no screen yet)
+
+The monthly accrual route holds out of automatic posting any employee and leave type with an opening balance, an untagged adjustment, an orphan reversal, or no grant history although hired before automatic accrual began. It reports them (`held_for_hr_reconciliation`) in its response and log only. **There is no HR list and no action to confirm a baseline yet; accrual stays held until the owner decides one** (open decision). Recovery Leave never receives annual entitlement. Scheduling the route is not decided.
+
+### 20.5 Outstanding risks and verification gaps
+
+F11 legacy eligibility unchanged. Cancel after expiry restores a day until the next sweep; ledger-summing balance displays can show a lapsed credit until the sweep. F8 checks new submissions only (existing mismatches: `attrec_20c`). "Recorded hours" and Recovery logic still attribute a whole segment to its start date. The Review cue also shows on Recovery days. Hosted row cap unverified; cron routes verified in-process only. `Unverified` by this documentation pass: every test, build and browser behaviour above (the integrated runs are in the pull request); hosted database, Vercel and Production.

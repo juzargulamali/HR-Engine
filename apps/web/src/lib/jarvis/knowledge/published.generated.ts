@@ -1113,11 +1113,11 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "close session",
       "overnight"
     ],
-    "summary": "A register row whose clock-in is over 16 hours old shows \"Since 14 Dec, 9 AM · Open 4d 2h\" and Resolve. Resolve opens that session on the same screen.",
+    "summary": "A register row whose clock-in started on an earlier day shows \"Since 14 Dec, 9 AM · Open 4d 2h\" and Resolve, even if it was only last night (for example 11:50 PM, seen after midnight). A clock that started today shows only \"since 09:00\". Resolve opens that session on the same screen.",
     "steps": [
       "Choose Resolve (or Resolve the open session on its Alerts row).",
       "The finish date starts on the original day; for overnight work pick the next day. Enter the actual finish time and a reason. Forgot to clock out fills the reason.",
-      "Choose Close session, then Done. Later dates with no work, record or leave may be offered: add one only if the person really worked it."
+      "Choose Close session, then Done. Later dates with no work, record or leave may be offered: choosing one opens Add missing attendance with that date already selected and the times blank. Enter times only if the person really worked that day."
     ],
     "links": [
       {
@@ -1145,8 +1145,40 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "recorded work leave day",
       "leave review cue"
     ],
-    "summary": "A row can say \"Recorded work 8h 30m on approved Annual Leave\" (or Recovery Leave) and appears in Needs review. It only asks HR to check with the person. Nothing changes: no balance, leave or recorded hours. A half day of leave is never flagged.",
+    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work that runs past midnight counts on each day it falls on. If a clock is still open that day the row says so (\"Open clock (5h 00m so far, not counted as worked hours)\"): open time is never counted as work. The cue asks HR to check with the person. A half day of leave is never flagged. On an Annual Leave day HR Admin can open Review (see the next topic); nothing changes until a decision is saved.",
     "steps": [],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      }
+    ],
+    "screens": [
+      "/attendance"
+    ]
+  },
+  {
+    "id": "people-attendance-review-work-on-leave",
+    "area": "people",
+    "title": "Review work done on approved leave",
+    "keywords": [
+      "review work on leave",
+      "restore leave",
+      "restore half day",
+      "restore one day",
+      "keep leave charge",
+      "worked on approved leave",
+      "give back annual leave",
+      "leave day review"
+    ],
+    "summary": "Only an HR Admin of the person's company can do this. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.",
+    "steps": [
+      "Choose Review and read the facts.",
+      "If the day can be changed, choose Keep (no leave given back), Restore half (0.5 day) or Restore one day, and enter the reason. The reason is required and kept in the audit history.",
+      "Choose Continue, read the sentence, then Confirm. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified.",
+      "If the panel says \"Review only\", no change can be made there. This covers Recovery Leave, half days, holidays, days paid from more than one source, an open clock, overlapping or edited records and requests already adjusted. Speak to the person and use HR's normal adjustment process.",
+      "If the panel says it could not load, try again; do not assume nothing is there."
+    ],
     "links": [
       {
         "label": "Attendance register",
