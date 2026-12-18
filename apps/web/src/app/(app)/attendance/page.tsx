@@ -20,6 +20,7 @@ import { BackLink } from "@/components/workspace/list-memory";
 import { InfoHint } from "@/components/ui/info-hint";
 import { formatHoursMinutes, reviewFlagLabel } from "@/lib/recovery/labels";
 import type { Colleague, OpenSessionRef, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
+import { leaveReviewState, overlapNeedsDecision, reviewKey, type LeaveReviewRowFact } from "@/lib/attendance/leave-review-status";
 import { leaveOverlapReason, leaveWorkOverlap } from "@/lib/attendance/open-session";
 
 export const metadata = { title: "Attendance" };
@@ -186,6 +187,20 @@ export default async function AttendancePage({
   const openSessionsFailed = !!openSessionsRes.error;
   const leaveReadFailed = !!leaveRes.error || !!leaveSegmentsRes.error;
 
+  // ONE batched read of HR's review decisions for the visible overlap days (never per row), through the signed-in HR user's own row-level security.
+  const overlapByEmployee = new Map(registerRows.map((r) => [r.employee_id, leaveWorkOverlap(workDate, segmentsByEmployee.get(r.employee_id) ?? [], generatedAt, r.timezone, leaveByEmployee.get(r.employee_id) ?? [])]));
+  const overlapRequestIds = [...new Set([...overlapByEmployee.values()].flatMap((o) => (o?.requestId ? [o.requestId] : [])))];
+  let reviewRows: LeaveReviewRowFact[] = [];
+  let reviewReadFailed = false;
+  if (overlapRequestIds.length > 0) {
+    const reviewRes = await (supabase as unknown as { from: (t: string) => { select: (c: string) => { in: (c: string, v: string[]) => Promise<{ data: LeaveReviewRowFact[] | null; error: unknown }> } } })
+      .from("leave_day_reviews")
+      .select("leave_request_id, local_date, status, decision")
+      .in("leave_request_id", overlapRequestIds);
+    if (reviewRes.error) reviewReadFailed = true;
+    else reviewRows = reviewRes.data ?? [];
+  }
+
   const allRows: RegisterRowView[] = registerRows.map((r) => ({
     employeeId: r.employee_id,
     name: r.employee_name,
@@ -208,9 +223,10 @@ export default async function AttendancePage({
     hrRecorded: r.hr_recorded,
     manualHours: r.manual_hours == null ? null : Number(r.manual_hours),
     openSession: openSessionByEmployee.get(r.employee_id) ?? null,
-    leaveOverlap: leaveWorkOverlap(workDate, segmentsByEmployee.get(r.employee_id) ?? [], generatedAt, r.timezone, leaveByEmployee.get(r.employee_id) ?? []),
+    leaveOverlap: overlapByEmployee.get(r.employee_id) ?? null,
+    leaveReview: leaveReviewState(overlapByEmployee.get(r.employee_id) ?? null, reviewRows, reviewReadFailed),
   }));
-  const needsReviewRow = (r: RegisterRowView) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0 || !!r.leaveOverlap;
+  const needsReviewRow = (r: RegisterRowView) => r.recoverySummary === "needs_review" || !!r.presenceConflict || r.openAlertCount > 0 || overlapNeedsDecision(r.leaveOverlap, r.leaveReview ?? null);
 
   // Counts shown above the register. "Clocked in now" is a LIVE clock fact and
   // is deliberately separate from "Present on <date>" (presence stays Present
@@ -414,11 +430,11 @@ export default async function AttendancePage({
   const resolveRow = resolveParam ? allRows.find((r) => r.openSession?.id === resolveParam) ?? null : null;
   const focusEmployeeId = employeeParam && allRows.some((r) => r.employeeId === employeeParam) ? employeeParam : resolveRow?.employeeId ?? null;
   // Needs review leads the page: who, why, and a link straight to that person's row for this date.
-  const reviewRows = allRows.filter(needsReviewRow);
+  const reviewRowsNeeding = allRows.filter(needsReviewRow);
   const reviewReasons = (r: RegisterRowView): string[] => [
     r.presenceConflict ? "Manual entry and clock records differ" : null,
     r.recoverySummary === "needs_review" ? "Recovery window waiting for HR verification" : null,
-    r.leaveOverlap ? leaveOverlapReason(r.leaveOverlap) : null,
+    overlapNeedsDecision(r.leaveOverlap, r.leaveReview ?? null) && r.leaveOverlap ? leaveOverlapReason(r.leaveOverlap) : null,
     r.openAlertCount > 0 ? `${r.openAlertCount === 1 ? "1 open HR alert" : `${r.openAlertCount} open HR alerts`}` : null,
     ...r.reviewFlags.map(reviewFlagLabel),
   ].filter((x): x is string => x !== null);
@@ -491,21 +507,22 @@ export default async function AttendancePage({
       ) : null}
       {registerError ? <Alert variant="destructive">Could not load the register: {registerError.message}</Alert> : null}
       {openSessionsFailed ? <Alert variant="destructive">Could not load the open sessions, so Resolve is unavailable on this load. Nothing was changed; refresh to try again.</Alert> : null}
+      {reviewReadFailed ? <Alert variant="destructive">Could not load review status for work on leave days. Those days still show as needing a decision; refresh to try again.</Alert> : null}
       {leaveReadFailed ? <Alert variant="destructive">Could not load approved leave, so the work-on-leave review cue may be missing on this load. Refresh to try again.</Alert> : null}
 
       {!showManual ? (
         <>
-          {reviewRows.length > 0 ? (
+          {reviewRowsNeeding.length > 0 ? (
             <Card data-testid="needs-review">
               <CardHeader>
                 <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle>Needs review ({reviewRows.length})</CardTitle>
+                  <CardTitle>Needs review ({reviewRowsNeeding.length})</CardTitle>
                   <InfoHint label="Needs review" testId="info-hint-needs-review">A day lands here when a manual entry and the clock records differ, a recovery window waits for HR to verify it, or an HR alert is open. Opening a row shows the sessions behind it, and Edit corrects the original record. When the record is corrected, the person leaves this list the next time the page loads.</InfoHint>
                 </div>
               </CardHeader>
               <CardContent>
                 <ul className="divide-y divide-border">
-                  {reviewRows.map((r) => (
+                  {reviewRowsNeeding.map((r) => (
                     <li key={r.employeeId} className="flex flex-wrap items-start justify-between gap-2 py-2" data-testid={`review-${r.employeeId}`}>
                       <div>
                         <p className="font-medium">{r.name} <span className="text-sm font-normal text-muted-foreground">{company.legal_name} · {workDate}</span></p>

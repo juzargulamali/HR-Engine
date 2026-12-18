@@ -80,6 +80,7 @@ export function AddMissingAttendanceForm({
   defaultDate,
   colleagues,
   blankTimes = false,
+  onSaved,
 }: {
   employeeId: string;
   timeZone: string;
@@ -87,6 +88,8 @@ export function AddMissingAttendanceForm({
   colleagues: Colleague[];
   /** The later-dates shortcut after Resolve: the chosen DATE is filled in (and can be changed) but the clock-in and clock-out TIMES start empty: hours are never pre-filled for a day nobody has confirmed. */
   blankTimes?: boolean;
+  /** Called once after a successful save (the Resolve panel re-reads its optional dates). */
+  onSaved?: () => void;
 }) {
   const [start, setStart] = useState(blankTimes ? "" : `${defaultDate}T09:00`);
   const [end, setEnd] = useState(blankTimes ? "" : `${defaultDate}T18:00`);
@@ -123,7 +126,10 @@ export function AddMissingAttendanceForm({
           });
           setError(result.error);
           setOk(!result.error);
-          if (!result.error) setReason("");
+          if (!result.error) {
+            setReason("");
+            onSaved?.();
+          }
         });
       }}
     >

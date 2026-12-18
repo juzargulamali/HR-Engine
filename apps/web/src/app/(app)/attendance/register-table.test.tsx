@@ -297,6 +297,34 @@ describe("RegisterTable", () => {
       renderOld(old, { resolveSessionId: "some-other-session" });
       expect(screen.queryByTestId("resolve-panel")).toBeNull();
     });
+  describe("Resolve: after save", () => {
+    it("drops the still-open prompt after a successful save and re-reads the optional dates after a successful Add", async () => {
+      const actions = await import("@/lib/actions/recoveryWindows");
+      vi.mocked(actions.closeMissingClockOut).mockReset().mockResolvedValue({ error: null });
+      const gaps = vi.mocked(actions.listUncoveredDatesAfterClose).mockReset();
+      gaps.mockResolvedValueOnce({ error: null, dates: ["2026-12-15", "2026-12-16"], truncated: false });
+      gaps.mockResolvedValueOnce({ error: null, dates: ["2026-12-17"], truncated: false });
+      vi.mocked(actions.addMissingAttendance).mockReset().mockResolvedValue({ error: null });
+      renderOld(old);
+      fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+      expect(screen.getByTestId("resolve-panel").textContent).toContain("still open for");
+      fireEvent.change(screen.getByLabelText(/Finish date/), { target: { value: "2026-12-15" } });
+      fireEvent.change(screen.getByLabelText(/Actual finish time/), { target: { value: "00:00" } });
+      fireEvent.change(screen.getByLabelText(/^Reason/), { target: { value: "Forgot to clock out" } });
+      fireEvent.submit(screen.getByRole("button", { name: "Close session" }).closest("form")!);
+      await screen.findByTestId("resolve-saved");
+      expect(screen.getByTestId("resolve-panel").textContent).not.toContain("still open for");
+      fireEvent.click((await screen.findAllByRole("button", { name: /Add attendance for/ }))[0]!);
+      expect((screen.getByLabelText(/^Clock-in time/) as HTMLInputElement).value).toBe("");
+      fireEvent.change(screen.getByLabelText(/^Clock-in time/), { target: { value: "22:00" } });
+      fireEvent.change(screen.getByLabelText(/^Clock-out date/), { target: { value: "2026-12-16" } });
+      fireEvent.change(screen.getByLabelText(/^Clock-out time/), { target: { value: "06:00" } });
+      fireEvent.change(screen.getAllByLabelText(/^Reason/).at(-1)!, { target: { value: "Worked overnight" } });
+      fireEvent.submit(screen.getByRole("button", { name: "Add attendance" }).closest("form")!);
+      await vi.waitFor(() => expect(gaps).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(screen.queryByRole("button", { name: /Add attendance for Wed, 16 Dec|Add attendance for Wed 16 Dec/ })).toBeNull());
+      expect(screen.getByRole("button", { name: /Add attendance for Thu, 17 Dec|Add attendance for Thu 17 Dec/ })).toBeTruthy();
+    });
   });
 
   it("shows the work-on-approved-leave cue with both facts, once per row", () => {
@@ -315,5 +343,29 @@ describe("RegisterTable", () => {
     const cue = screen.getByTestId("leave-overlap-cue").textContent!;
     expect(cue).toContain("Open clock (5h 00m so far, not counted as worked hours) on approved Annual Leave");
     expect(cue).not.toContain("Recorded work");
+  });
+
+  describe("reviewed work-on-leave days", () => {
+    const ov = { leaveTypeCode: "annual" as const, label: "Annual Leave", kind: "recorded" as const, recordedSeconds: 3600, openSeconds: 0, requestId: "r1", localDate: "2027-01-12" };
+    const mk = (leaveReview: RegisterRowView["leaveReview"]): RegisterRowView => ({ ...base, employeeId: "l3", name: "Rita Reviewed", onLeave: true, leaveOverlap: ov, leaveReview });
+    it("shows a decided review as reviewed, keeps the history line and offers no Review button", () => {
+      render(<RegisterTable rows={[mk({ kind: "decided", decision: "restore_half" })]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+      expect(screen.getByTestId("leave-reviewed").textContent).toContain("Reviewed: restored half a day");
+      expect(screen.queryByTestId("leave-overlap-cue")).toBeNull();
+      expect(screen.queryByTestId("leave-review-open")).toBeNull();
+    });
+    it("an open review keeps the cue and the Review button; an unreadable status says it could not load", () => {
+      render(<RegisterTable rows={[mk({ kind: "unknown" })]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+      expect(screen.getByTestId("leave-overlap-cue")).toBeTruthy();
+      expect(screen.getByTestId("leave-review-unknown").textContent).toContain("Could not load review status");
+      expect(screen.getByTestId("leave-review-open")).toBeTruthy();
+    });
+    it("a reviewed day keeps unrelated alerts", () => {
+      render(<RegisterTable rows={[{ ...mk({ kind: "decided", decision: "keep" }), openAlertCount: 1 }]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+      expect(screen.getByText("HR alert")).toBeTruthy();
+      expect(screen.getByTestId("leave-reviewed").textContent).toContain("Reviewed: kept");
+    });
+  });
+
   });
 });

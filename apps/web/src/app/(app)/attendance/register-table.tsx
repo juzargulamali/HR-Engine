@@ -10,6 +10,7 @@ import { Alert } from "@/components/ui/alert";
 import { ClockStatus } from "@/components/attendance/clock-status";
 import { AddMissingAttendanceForm, CorrectSessionForm } from "./edit-panels";
 import { ResolveOpenSessionForm } from "./resolve-open-session";
+import { REVIEWED_LABELS, REVIEW_STATUS_UNKNOWN_TEXT } from "@/lib/attendance/leave-review-status";
 import { LeaveDayReviewPanel } from "./leave-day-review-panel";
 import { leaveOverlapReason, openSessionCue } from "@/lib/attendance/open-session";
 import type { Colleague, RegisterDetail, RegisterRowView } from "./register-types";
@@ -197,9 +198,14 @@ export function RegisterTable({
                     )}
                     {r.openAlertCount > 0 ? <Badge variant="warning">HR alert</Badge> : null}
                   </div>
-                  {r.leaveOverlap ? (
+                  {r.leaveOverlap && r.leaveReview?.kind === "decided" ? (
+                    <div className="mt-1 text-sm text-muted-foreground" data-testid="leave-reviewed">
+                      {REVIEWED_LABELS[r.leaveReview.decision]}. {leaveOverlapReason(r.leaveOverlap)}
+                    </div>
+                  ) : r.leaveOverlap ? (
                     <div className="mt-1 text-sm text-warning" data-testid="leave-overlap-cue">
                       {leaveOverlapReason(r.leaveOverlap)} HR to review; nothing was changed.
+                      {r.leaveReview?.kind === "unknown" ? <span className="ml-1" data-testid="leave-review-unknown">{REVIEW_STATUS_UNKNOWN_TEXT}</span> : null}
                       {canEdit && r.leaveOverlap.requestId && r.leaveOverlap.localDate ? (
                         <Button
                           type="button"

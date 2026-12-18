@@ -124,6 +124,21 @@ export function uncoveredDates(i: CoverageInput): { dates: string[]; truncated: 
   return { dates: out, truncated };
 }
 
+/**
+ * Every employee-local date a clock segment really overlaps. The end is EXCLUSIVE: a segment that ends exactly at local midnight does not touch the
+ * new day. An open segment (no end) runs through `today`. Works from real instants, so it is daylight-saving safe.
+ */
+export function segmentLocalDates(startIso: string, endIso: string | null, timeZone: string, today: string): string[] {
+  const first = localDateOf(startIso, timeZone);
+  let last: string;
+  if (!endIso) last = today;
+  else if (Date.parse(endIso) > Date.parse(startIso)) last = localDateOf(new Date(Date.parse(endIso) - 1).toISOString(), timeZone);
+  else last = first;
+  const out: string[] = [];
+  for (let d = first; d <= last && out.length < 400; d = addDaysToDate(d, 1)) out.push(d);
+  return out;
+}
+
 export interface LeaveRequestFact { id?: string; leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }
 /** "recorded": completed work on the leave day. "open": no completed work, but a clock is still running through that day. */
 export interface LeaveWorkOverlap { leaveTypeCode: "annual" | "recovery"; label: string; kind: "recorded" | "open"; recordedSeconds: number; openSeconds: number; /** The matching approved request and the local date, for the HR review panel. */ requestId?: string; localDate?: string }

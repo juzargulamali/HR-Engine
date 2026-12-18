@@ -61,6 +61,10 @@ export function ResolveOpenSessionForm({
     finishTyped: finishLocal !== "",
     nowIso: new Date().toISOString(),
   });
+  const refreshGaps = async () => {
+    const g = await listUncoveredDatesAfterClose({ employeeId, finishLocalDate: finishDate });
+    setGaps({ loading: false, error: g.error, dates: g.dates, truncated: g.truncated });
+  };
   const canSave = check.ok && reason.trim().length > 0 && !pending && !stale && !saved;
 
   return (
@@ -68,8 +72,14 @@ export function ResolveOpenSessionForm({
       <div>
         <p className="text-sm font-medium">Resolve {employeeName}&apos;s open session</p>
         <p className="text-sm text-muted-foreground">
-          Clocked in {formatSince(session.clockIn, timeZone)} ({timeZone}), still open for {formatOpenFor(openedAtMs - Date.parse(session.clockIn))}. Enter when the work really finished.
-          The original clock-in is kept; the finish and your reason are saved with it.
+          {saved ? (
+            <>Clocked in {formatSince(session.clockIn, timeZone)} ({timeZone}). The session is now closed.</>
+          ) : (
+            <>
+              Clocked in {formatSince(session.clockIn, timeZone)} ({timeZone}), still open for {formatOpenFor(openedAtMs - Date.parse(session.clockIn))}. Enter when the work really finished.
+              The original clock-in is kept; the finish and your reason are saved with it.
+            </>
+          )}
         </p>
       </div>
 
@@ -92,8 +102,7 @@ export function ResolveOpenSessionForm({
               }
               setSaved({ finishLocal });
               setGaps({ loading: true, error: null, dates: [], truncated: false });
-              const g = await listUncoveredDatesAfterClose({ employeeId, finishLocalDate: finishDate });
-              setGaps({ loading: false, error: g.error, dates: g.dates, truncated: g.truncated });
+              await refreshGaps();
             });
           }}
         >
@@ -139,9 +148,9 @@ export function ResolveOpenSessionForm({
           </div>
           {gaps?.loading ? <p className="text-sm text-muted-foreground">Checking later dates…</p> : null}
           {gaps?.error ? <Alert variant="destructive">{gaps.error}</Alert> : null}
-          {gaps && !gaps.loading && !gaps.error && gaps.dates.length > 0 ? (
+          {gaps && !gaps.loading && !gaps.error && (gaps.dates.length > 0 || addFor) ? (
             <div className="space-y-2" data-testid="resolve-gap-dates">
-              <p className="text-sm font-medium">Optional: these later dates have no work, no record and no approved leave.</p>
+              {gaps.dates.length > 0 ? <p className="text-sm font-medium">Optional: these later dates have no work, no record and no approved leave.</p> : null}
               <p className="text-sm text-muted-foreground">Add attendance only for a day the person genuinely worked. Skipping a date records nothing and does not mark an absence.</p>
               <div className="flex flex-wrap gap-2">
                 {gaps.dates.map((d) => (
@@ -151,7 +160,7 @@ export function ResolveOpenSessionForm({
                 ))}
               </div>
               {gaps.truncated ? <p className="text-sm text-muted-foreground">Only the first {gaps.dates.length} dates are listed. Use Edit, then Add missing attendance, for any other date.</p> : null}
-              {addFor ? <AddMissingAttendanceForm key={addFor} employeeId={employeeId} timeZone={timeZone} defaultDate={addFor} colleagues={colleagues} blankTimes /> : null}
+              {addFor ? <AddMissingAttendanceForm key={addFor} employeeId={employeeId} timeZone={timeZone} defaultDate={addFor} colleagues={colleagues} blankTimes onSaved={() => void refreshGaps()} /> : null}
             </div>
           ) : null}
         </div>

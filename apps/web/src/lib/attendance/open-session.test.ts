@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFinish, closeErrorMessage, formatOpenFor, formatSince, leaveOverlapReason, leaveWorkOverlap, localMidnightMs, openSessionCue, secondsOnLocalDate, uncoveredDates } from "./open-session";
+import { segmentLocalDates, checkFinish, closeErrorMessage, formatOpenFor, formatSince, leaveOverlapReason, leaveWorkOverlap, localMidnightMs, openSessionCue, secondsOnLocalDate, uncoveredDates } from "./open-session";
 
 const DUBAI = "Asia/Dubai";
 
@@ -148,5 +148,21 @@ describe("leaveWorkOverlap", () => {
     const both = run("2026-12-15", [...day15, { start: "2026-12-15T14:00:00Z", end: null }])!;
     expect(both.kind).toBe("recorded");
     expect(leaveOverlapReason(both)).toMatch(/^Recorded work \(8h 00m\) on approved Annual Leave\. Clock also still open/);
+  });
+});
+
+describe("segmentLocalDates (real overlap, exclusive end)", () => {
+  it("a segment ending exactly at local midnight does not touch the new day", () => {
+    expect(segmentLocalDates("2026-12-14T05:00:00Z", "2026-12-14T20:00:00Z", DUBAI, "2026-12-18")).toEqual(["2026-12-14"]);
+  });
+  it("one minute past midnight touches the new day", () => {
+    expect(segmentLocalDates("2026-12-14T05:00:00Z", "2026-12-14T20:01:00Z", DUBAI, "2026-12-18")).toEqual(["2026-12-14", "2026-12-15"]);
+  });
+  it("Dubai 22:00-06:00 covers two days; an open segment runs through today", () => {
+    expect(segmentLocalDates("2026-12-14T18:00:00Z", "2026-12-15T02:00:00Z", DUBAI, "2026-12-18")).toEqual(["2026-12-14", "2026-12-15"]);
+    expect(segmentLocalDates("2026-12-16T05:00:00Z", null, DUBAI, "2026-12-18")).toEqual(["2026-12-16", "2026-12-17", "2026-12-18"]);
+  });
+  it("is daylight-saving safe (Warsaw 25-hour day)", () => {
+    expect(segmentLocalDates("2026-10-24T22:00:00Z", "2026-10-25T23:00:00Z", "Europe/Warsaw", "2026-11-01")).toEqual(["2026-10-25"]);
   });
 });

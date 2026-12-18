@@ -1,5 +1,6 @@
 import type { AttendanceRegisterRow } from "@/types/database.types";
 import type { LeaveWorkOverlap } from "@/lib/attendance/open-session";
+import type { LeaveReviewState } from "@/lib/attendance/leave-review-status";
 
 /** One registered employee for the selected date, ready for the client table (plain serializable data). */
 export interface RegisterRowView {
@@ -27,6 +28,8 @@ export interface RegisterRowView {
   openSession: OpenSessionRef | null;
   /** Recorded work on a full approved Annual or Recovery Leave day, or null. HR review cue only: nothing is changed by it. */
   leaveOverlap: LeaveWorkOverlap | null;
+  /** HR's review of that overlap day (decided / open / could not load), or null when there is no overlap. */
+  leaveReview?: LeaveReviewState | null;
 }
 
 export interface OpenSessionRef {
