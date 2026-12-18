@@ -3,7 +3,7 @@
 /* ------------------------------------------------------------------ project workspace header (stage S5, V3.1.1 section 9)
    Layers, back to front: the theme's base and glow, the S1 drawing (os-band-*.svg, in os-signature.css), then .os-band-art: a faint plan grid and rings whose centre moves a little
    with the project reference (bandSeed in project-header.tsx). Everything is CSS or a local SVG: no project image, no request, no storage. On a phone the band stays one row. */
-.os-signature .os-band-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.os-signature .os-band-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .os-signature .os-band-art::before, .os-signature .os-band-art::after { content: ""; position: absolute; inset: 0; transition: transform 900ms var(--os-ease), opacity 400ms var(--os-ease); }
 html:not([data-theme="light"]) .os-signature { --os-band-grid: hsl(184 70% 62% / 0.075); --os-band-ring: hsl(184 75% 62% / 0.15); --os-band-edge: hsl(184 80% 80% / 0.16); }
 html[data-theme="light"] .os-signature { --os-band-grid: hsl(191 58% 27% / 0.07); --os-band-ring: hsl(191 58% 27% / 0.13); --os-band-edge: hsl(0 0% 100% / 0.9); }

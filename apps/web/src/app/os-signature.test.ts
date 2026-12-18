@@ -108,6 +108,12 @@ describe("Project header (band) regression guards", () => {
     expect(sig).toMatch(/\.os-band::before \{[^}]*mask-image: linear-gradient/s);
     expect(sig).toMatch(/\.os-band \.os-band-actions a, \.os-band \.os-band-actions button \{ color: hsl\(var\(--foreground\)/);
   });
+  it("the band does not clip (the Manage project menu must open over the tabs and page); the artwork clips itself and the band rises only while a menu is open", () => {
+    const band = sig.match(/\n\.os-band \{[^}]*\}/s)?.[0] ?? "";
+    expect(band).not.toMatch(/overflow\s*:/);
+    expect(sig).toMatch(/\.os-band:has\(\[role="menu"\]:not\(\[inert\]\)\) \{ z-index: \d+; \}/);
+    expect(sig).toMatch(/\.os-band::before \{[^}]*border-radius: inherit/s);
+  });
   it("phone: the details control exists and is hidden from sm up", () => {
     expect(header).toContain('data-testid="project-details-toggle"');
     expect(header).toContain("aria-expanded");
