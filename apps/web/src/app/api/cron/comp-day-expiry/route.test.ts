@@ -58,4 +58,59 @@ describe("GET /api/cron/comp-day-expiry", () => {
     // in comp_day_ledger was ever read or written.
     expect(fromCalls).toEqual(["employees"]);
   });
+
+  function ledgerAdmin(pages: unknown[], inserted: Array<Record<string, unknown>>) {
+    let page = 0;
+    return {
+      from(table: string) {
+        if (table === "employees") return { select: () => Promise.resolve({ data: [{ id: "e", country_code: "AE" }], error: null }) };
+        const b: Record<string, unknown> = {
+          select: () => b,
+          order: () => b,
+          range: () => b,
+          upsert: (rows: Array<Record<string, unknown>>) => {
+            inserted.push(...rows);
+            return Promise.resolve({ error: null, count: rows.length });
+          },
+          then: (resolve: (v: unknown) => unknown) => Promise.resolve(pages[page++]).then(resolve),
+        };
+        return b;
+      },
+    };
+  }
+
+  it("a restored credit keeps its original expiry: the cancelled redemption no longer consumes it, so the sweep expires it", async () => {
+    const rows = [
+      { id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-06-29", reference_id: null },
+      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reference_id: null },
+      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-02-02", expiry_date: null, reference_id: null },
+    ];
+    const inserted: Array<Record<string, unknown>> = [];
+    vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 3 }], inserted) as never);
+    const response = await GET(authorizedRequest());
+    expect(response.status).toBe(200);
+    expect(inserted).toEqual([expect.objectContaining({ days: -1, reference_id: "g", idempotency_key: "expiry:g" })]);
+  });
+
+  it("a second expiry for the same earned entry (partial expiry, then a late cancellation) gets a distinct idempotency key", async () => {
+    const rows = [
+      { id: "g", employee_id: "e", entry_type: "earned", days: 2, txn_date: "2020-01-01", expiry_date: "2020-06-29", reference_id: null },
+      { id: "r", employee_id: "e", entry_type: "redeemed", days: -1, txn_date: "2020-02-01", expiry_date: null, reference_id: null },
+      { id: "x", employee_id: "e", entry_type: "expired", days: -1, txn_date: "2020-06-30", expiry_date: null, reference_id: "g" },
+      { id: "v", employee_id: "e", entry_type: "reversal", days: 1, txn_date: "2020-07-05", expiry_date: null, reference_id: null },
+    ];
+    const inserted: Array<Record<string, unknown>> = [];
+    vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 4 }], inserted) as never);
+    await GET(authorizedRequest());
+    expect(inserted).toEqual([expect.objectContaining({ days: -1, idempotency_key: "expiry:g:1" })]);
+  });
+
+  it("returns 500 and posts nothing when the ledger read is truncated", async () => {
+    const inserted: Array<Record<string, unknown>> = [];
+    const pages = [{ data: [{ id: "g", employee_id: "e", entry_type: "earned", days: 1, txn_date: "2020-01-01", expiry_date: "2020-02-01", reference_id: null }], error: null, count: 9 }, { data: [], error: null, count: 9 }];
+    vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin(pages, inserted) as never);
+    const response = await GET(authorizedRequest());
+    expect(response.status).toBe(500);
+    expect(inserted).toEqual([]);
+  });
 });

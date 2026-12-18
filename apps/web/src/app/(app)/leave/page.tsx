@@ -108,7 +108,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
         <LoadError what="your leave balances" retryHref="/leave" note="This is a problem loading the information, not zero days." />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(leaveBalances ?? []).map((b) => (
+          {/* Recovery Leave is spent only from the Recovery Leave (comp day) balance shown below; a stray 'recovery' leave-ledger balance is not spendable, so it gets no card of its own. */}
+          {(leaveBalances ?? []).filter((b) => b.leave_type_code !== "recovery").map((b) => (
             <OsStatCard key={b.leave_type_code} label={sentenceCase(b.leave_type_code.replace(/_/g, " "))} value={`${b.balance_days} days`} icon={CalendarDays} edge={Number(b.balance_days) > 0 ? "cyan" : "muted"} compact={false} />
           ))}
           <OsStatCard label="Recovery Leave" value={`${compBalance?.balance_days ?? 0} days`} icon={Clock} edge={Number(compBalance?.balance_days ?? 0) > 0 ? "blue" : "muted"} compact={false} />

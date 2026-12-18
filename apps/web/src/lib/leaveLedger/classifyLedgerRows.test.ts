@@ -101,3 +101,26 @@ describe("classifyLedgerRows — Round G/H: a system-generated 'termination_sett
     expect(delta).toBe(0); // nothing left to (re-)grant
   });
 });
+
+describe("classifyLedgerRows — opening balance is remaining entitlement, never a grant", () => {
+  it("does not count an opening_balance row as a grant and holds the key with a reason code", () => {
+    const rows = [row({ id: "o1", entry_type: "adjustment", amount_days: 5, reference_type: "opening_balance" })];
+    const { grantTotalByKey, ambiguousKeys, heldReasonByKey } = classifyLedgerRows(rows);
+    expect(grantTotalByKey.has(KEY)).toBe(false);
+    expect(ambiguousKeys.has(KEY)).toBe(true);
+    expect(heldReasonByKey.get(KEY)).toBe("opening_balance_unconfirmed");
+  });
+
+  it("an untagged adjustment and an orphan reversal carry their own reason codes", () => {
+    expect(classifyLedgerRows([row({ id: "m", entry_type: "adjustment", amount_days: 2, reference_type: "manual_adjustment" })]).heldReasonByKey.get(KEY)).toBe("untagged_adjustment");
+    expect(classifyLedgerRows([row({ id: "r", entry_type: "reversal", amount_days: 1, reversal_of_id: "missing" })]).heldReasonByKey.get(KEY)).toBe("orphan_reversal");
+  });
+
+  it("a reversal of an opening_balance row also holds the key", () => {
+    const rows = [
+      row({ id: "o1", entry_type: "adjustment", amount_days: 5, reference_type: "opening_balance" }),
+      row({ id: "r1", entry_type: "reversal", amount_days: -5, reversal_of_id: "o1" }),
+    ];
+    expect(classifyLedgerRows(rows).ambiguousKeys.has(KEY)).toBe(true);
+  });
+});

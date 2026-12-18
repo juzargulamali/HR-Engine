@@ -3,8 +3,10 @@ import { computeCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } f
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAuthorizedCronRequest, SYSTEM_ACTOR_ID } from "@/lib/cron/auth";
 import { chunk } from "@/lib/cron/batch";
+import { fetchAllRows, DEFAULT_PAGE_SIZE } from "@/lib/cron/paging";
 
 const INSERT_BATCH_SIZE = 500;
+const pageSize = DEFAULT_PAGE_SIZE;
 
 /**
  * Daily comp-day expiry sweep (docs/05-automation-rules.md §5.1). Re-derives
@@ -45,13 +47,27 @@ export async function GET(request: Request) {
   // calculation input.
   const today = getBusinessDateString(resolveCountryTimeZone(null), now);
 
-  const { data: entries, error } = await admin
-    .from("comp_day_ledger")
-    .select("id, employee_id, entry_type, days, txn_date, expiry_date");
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // Paged, stable-ordered, exact-count read: a row-capped (truncated) read
+  // would hide earned/redeemed rows and mis-compute expiry. Fails closed.
+  const ledgerRead = await fetchAllRows<{ id: string; employee_id: string; entry_type: "earned" | "redeemed" | "expired" | "adjustment" | "reversal"; days: number | string; txn_date: string; expiry_date: string | null; reference_id: string | null }>(
+    "the Recovery Leave ledger",
+    (from, to) => admin.from("comp_day_ledger").select("id, employee_id, entry_type, days, txn_date, expiry_date, reference_id", { count: "exact" }).order("id").range(from, to),
+    pageSize,
+  );
+  if (ledgerRead.error !== null) return NextResponse.json({ error: ledgerRead.error }, { status: 500 });
+  const entries = ledgerRead.data;
+
+  // How many sweep 'expired' rows already exist per earned entry: a credit
+  // restored by a cancellation after a partial expiry can need a SECOND
+  // expiry posting for the same earned entry; its key must differ from the
+  // first (the first keeps the legacy `expiry:<id>` key).
+  const priorExpiryRows = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.entry_type === "expired" && entry.reference_id) priorExpiryRows.set(entry.reference_id, (priorExpiryRows.get(entry.reference_id) ?? 0) + 1);
+  }
 
   const byEmployee = new Map<string, typeof entries>();
-  for (const entry of entries ?? []) {
+  for (const entry of entries) {
     const list = byEmployee.get(entry.employee_id) ?? [];
     list.push(entry);
     byEmployee.set(entry.employee_id, list);
@@ -105,7 +121,7 @@ export async function GET(request: Request) {
         reference_type: "comp_day_expiry_sweep",
         reference_id: posting.earnedEntryId,
         created_by: SYSTEM_ACTOR_ID,
-        idempotency_key: `expiry:${posting.earnedEntryId}`,
+        idempotency_key: (priorExpiryRows.get(posting.earnedEntryId) ?? 0) === 0 ? `expiry:${posting.earnedEntryId}` : `expiry:${posting.earnedEntryId}:${priorExpiryRows.get(posting.earnedEntryId)}`,
       });
     }
   }

@@ -48,8 +48,14 @@ function createFakeAdmin(queue: Array<unknown | ((call: { table: string; upsertR
   return {
     from(table: string) {
       const call: { table: string; upsertRows?: unknown[] } = { table };
+      let wantsCount = false;
       const builder = {
-        select: () => builder,
+        select: (_cols?: string, opts?: { count?: string }) => {
+          wantsCount = opts?.count === "exact";
+          return builder;
+        },
+        order: () => builder,
+        range: () => builder,
         eq: () => builder,
         in: () => builder,
         is: () => builder,
@@ -62,7 +68,11 @@ function createFakeAdmin(queue: Array<unknown | ((call: { table: string; upsertR
         },
         then(resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) {
           const entry = queue[i++];
-          const result = typeof entry === "function" ? (entry as (c: typeof call) => unknown)(call) : entry;
+          let result = typeof entry === "function" ? (entry as (c: typeof call) => unknown)(call) : entry;
+          // Paged reads ask for count: "exact"; a canned page that carries
+          // no explicit count is a complete (single) page.
+          const r = result as { data?: unknown[] | null; count?: number | null } | undefined;
+          if (wantsCount && r && Array.isArray(r.data) && r.count === undefined) result = { ...r, count: r.data.length };
           return Promise.resolve(result).then(resolve, reject);
         },
       };
@@ -107,6 +117,15 @@ function employeesStep(hireDate: string) {
   return { data: [{ id: EMPLOYEE_ID, country_code: "AE", hire_date: hireDate, recognised_prior_service_years: null }], error: null };
 }
 const EMPTY = { data: [], error: null };
+// Evidence that automatic accrual has been running since 2020 (another
+// employee's cron accrual): an employee hired after it with no grant rows is
+// a genuine post-go-live starter, not an existing employee with an unknown
+// balance (which is held for HR — see the "held for HR reconciliation" tests).
+const OTHER_EMPLOYEE_ID = "99999999-9999-9999-9999-999999999999";
+const PERIOD_ANCHOR = {
+  data: [{ id: "anchor", employee_id: OTHER_EMPLOYEE_ID, leave_type_code: "annual", entry_type: "accrual", amount_days: 1, reference_type: "policy_run", reversal_of_id: null, txn_date: "2020-01-31" }],
+  error: null,
+};
 
 // Pinned to a safe midday UTC instant — comfortably mid-day in every one of
 // AE/SA/PL's own business-local timezones too, so none of this file's
@@ -170,39 +189,27 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
     expect(body.ambiguousBaselines).toEqual([]);
   });
 
-  it("counts an existing onboarding opening-balance grant ('opening_balance') toward the baseline", async () => {
+  it("never counts an onboarding opening balance as a lifetime grant: 30 granted / 25 used / opening 5 posts nothing and is held for HR", async () => {
     const hireDate = isoDateYearsAgo(2);
-    const openingGrant: AnnualLeaveLedgerRow = {
+    const openingBalance: AnnualLeaveLedgerRow = {
       id: "a2",
       employee_id: EMPLOYEE_ID,
       leave_type_code: "annual",
       entry_type: "adjustment",
-      amount_days: 5,
+      amount_days: 5, // REMAINING entitlement, not granted-to-date
       reference_type: "opening_balance",
       reversal_of_id: null,
     };
-    const captured: { upsertRows?: Array<{ amount_days: number }> } = {};
-    const admin = createFakeAdmin([
-      BASE_POLICY_VERSIONS,
-      BASE_LEAVE_TYPES,
-      employeesStep(hireDate),
-      EMPTY,
-      EMPTY,
-      EMPTY,
-      { data: [openingGrant], error: null },
-      (call: { upsertRows?: Array<{ amount_days: number }> }) => {
-        captured.upsertRows = call.upsertRows;
-        return { error: null, count: call.upsertRows?.length ?? 0 };
-      },
-    ]);
+    // Queue has no upsert step: any insert attempt would fail the test.
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, { data: [openingBalance], error: null }]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
 
     const res = await GET(authorizedRequest());
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.entriesPosted).toBe(1);
-    expect(captured.upsertRows?.[0]?.amount_days).toBe(60 - 5);
+    expect(body.entriesPosted).toBe(0);
+    expect(body.held_for_hr_reconciliation).toEqual([expect.objectContaining({ employeeId: EMPLOYEE_ID, leaveTypeCode: "annual", reasonCode: "opening_balance_unconfirmed" })]);
   });
 
   it("never lets a prior deduction (or the resulting net balance) reduce the granted baseline", async () => {
@@ -327,7 +334,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
     const committedKeys = new Set<string>();
     const upsertStep = dedupingUpsertStep(committedKeys);
 
-    const firstRun = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, EMPTY, upsertStep]);
+    const firstRun = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR, upsertStep]);
     vi.mocked(createAdminClient).mockReturnValueOnce(firstRun as never);
     const firstRes = await GET(authorizedRequest());
     const firstBody = await firstRes.json();
@@ -335,7 +342,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
     // Second, overlapping/retried invocation reads the SAME (stale, pre-post)
     // state — its own app-level "already accrued this month" check can't see
     // the first run's insert, exactly the race idempotency_key exists for.
-    const secondRun = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, EMPTY, upsertStep]);
+    const secondRun = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR, upsertStep]);
     vi.mocked(createAdminClient).mockReturnValueOnce(secondRun as never);
     const secondRes = await GET(authorizedRequest());
     const secondBody = await secondRes.json();
@@ -393,7 +400,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
       contractsStep,
       EMPTY,
       EMPTY,
-      EMPTY,
+      PERIOD_ANCHOR,
       (call: { upsertRows?: Array<{ amount_days: number }> }) => {
         captured.upsertRows = call.upsertRows;
         return { error: null, count: call.upsertRows?.length ?? 0 };
@@ -426,7 +433,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
       contractsStep,
       EMPTY,
       EMPTY,
-      EMPTY,
+      PERIOD_ANCHOR,
       (call: { upsertRows?: Array<{ amount_days: number }> }) => {
         captured.upsertRows = call.upsertRows;
         return { error: null, count: call.upsertRows?.length ?? 0 };
@@ -446,7 +453,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
     const hireYear = new Date().getUTCFullYear() - 2;
     const hireDate = `${hireYear}-01-01`;
     const contractsStep = { data: [{ employee_id: EMPLOYEE_ID, start_date: `${hireYear}-06-01`, fte_fraction: 1 }], error: null }; // starts AFTER hireDate
-    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(hireDate), contractsStep, EMPTY, EMPTY, EMPTY]);
+    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(hireDate), contractsStep, EMPTY, EMPTY, PERIOD_ANCHOR]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
 
     const res = await GET(authorizedRequest());
@@ -466,7 +473,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
       ],
       error: null,
     };
-    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(hireDate), contractsStep, EMPTY, EMPTY, EMPTY]);
+    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(hireDate), contractsStep, EMPTY, EMPTY, PERIOD_ANCHOR]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
 
     const res = await GET(authorizedRequest());
@@ -477,7 +484,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
   });
 
   it("never mentions is_first_ever_employment or recognisedPriorServiceYears in a block reason — those gates were removed", async () => {
-    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(`${new Date().getUTCFullYear()}-01-01`), EMPTY, EMPTY, EMPTY, EMPTY]);
+    const admin = createFakeAdmin([PL_POLICY_VERSIONS, PL_LEAVE_TYPES, plEmployeeStep(`${new Date().getUTCFullYear()}-01-01`), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR]);
     vi.mocked(createAdminClient).mockReturnValue(admin as never);
 
     const res = await GET(authorizedRequest());
@@ -487,5 +494,139 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
     const reason = body.blockedEntitlementConfig?.[0]?.reason ?? "";
     expect(reason).not.toMatch(/is_first_ever_employment/);
     expect(reason).not.toMatch(/recognisedPriorServiceYears/);
+  });
+});
+
+describe("GET /api/cron/leave-accrual — Recovery never receives annual entitlement (F1)", () => {
+  it("posts only the annual leave type even when the policy maps recovery to annual_grant/per_service_year", async () => {
+    const hireDate = isoDateYearsAgo(2);
+    const leaveTypes = {
+      data: [
+        ...BASE_LEAVE_TYPES.data,
+        { policy_version_id: POLICY_VERSION_ID, leave_type_code: "recovery", accrual_method: "annual_grant", accrual_rate_per_period: null, max_balance_days: null, min_service_days_to_accrue: 0 },
+      ],
+      error: null,
+    };
+    const captured: { upsertRows?: Array<{ leave_type_code: string; amount_days: number }> } = {};
+    const admin = createFakeAdmin([
+      BASE_POLICY_VERSIONS,
+      leaveTypes,
+      employeesStep(hireDate),
+      EMPTY,
+      EMPTY,
+      EMPTY,
+      PERIOD_ANCHOR,
+      (call: { upsertRows?: Array<{ leave_type_code: string; amount_days: number }> }) => {
+        captured.upsertRows = call.upsertRows;
+        return { error: null, count: call.upsertRows?.length ?? 0 };
+      },
+    ]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+
+    const body = await (await GET(authorizedRequest())).json();
+
+    expect(body.entriesPosted).toBe(1);
+    expect(captured.upsertRows?.map((r) => r.leave_type_code)).toEqual(["annual"]);
+  });
+});
+
+describe("GET /api/cron/leave-accrual — held for HR reconciliation (F2/F3)", () => {
+  it("holds an existing employee with no grant history (started before automatic accrual) instead of granting the whole lifetime figure", async () => {
+    const hireDate = isoDateYearsAgo(2);
+    // Anchor says accrual began in 2020 → hired 2 years ago is AFTER it: posts. Here no anchor at all → first-ever run → held.
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, EMPTY]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.entriesPosted).toBe(0);
+    expect(body.held_for_hr_reconciliation).toEqual([expect.objectContaining({ employeeId: EMPLOYEE_ID, reasonCode: "no_baseline_existing_employee" })]);
+  });
+
+  it("holds an existing employee whose start predates the earliest recorded cron accrual", async () => {
+    const hireDate = "2019-03-01";
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(hireDate), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.entriesPosted).toBe(0);
+    expect(body.held_for_hr_reconciliation).toEqual([expect.objectContaining({ reasonCode: "no_baseline_existing_employee" })]);
+  });
+
+  it("an untagged manual adjustment is held with its own reason code", async () => {
+    const adj: AnnualLeaveLedgerRow = { id: "m", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "adjustment", amount_days: 2, reference_type: "manual_adjustment", reversal_of_id: null };
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(isoDateYearsAgo(2)), EMPTY, EMPTY, EMPTY, { data: [adj], error: null }]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.held_for_hr_reconciliation).toEqual([expect.objectContaining({ reasonCode: "untagged_adjustment" })]);
+  });
+
+  it("legitimate prior grant: posts the exact delta only (60 entitled, 30 granted, 12 used -> +30); capped employee posts 0", async () => {
+    const grant: AnnualLeaveLedgerRow = { id: "g", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "accrual", amount_days: 30, reference_type: "policy_run", reversal_of_id: null };
+    const ded: AnnualLeaveLedgerRow = { id: "d", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "deduction", amount_days: -12, reference_type: "leave_request", reversal_of_id: null };
+    const captured: { upsertRows?: Array<{ amount_days: number }> } = {};
+    const admin = createFakeAdmin([
+      BASE_POLICY_VERSIONS,
+      BASE_LEAVE_TYPES,
+      employeesStep(isoDateYearsAgo(2)),
+      EMPTY,
+      EMPTY,
+      EMPTY,
+      { data: [grant, ded], error: null },
+      (call: { upsertRows?: Array<{ amount_days: number }> }) => {
+        captured.upsertRows = call.upsertRows;
+        return { error: null, count: call.upsertRows?.length ?? 0 };
+      },
+    ]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.entriesPosted).toBe(1);
+    expect(captured.upsertRows?.[0]?.amount_days).toBe(30);
+    expect(body.held_for_hr_reconciliation).toEqual([]);
+
+    // capped employee: max_balance 60 at balance 60 -> nothing posted
+    const cappedTypes = { data: [{ ...BASE_LEAVE_TYPES.data[0], max_balance_days: 60 }], error: null };
+    const balances = { data: [{ employee_id: EMPLOYEE_ID, leave_type_code: "annual", balance_days: 60 }], error: null };
+    const admin2 = createFakeAdmin([BASE_POLICY_VERSIONS, cappedTypes, employeesStep(isoDateYearsAgo(2)), EMPTY, EMPTY, balances, { data: [grant], error: null }]);
+    vi.mocked(createAdminClient).mockReturnValue(admin2 as never);
+    const body2 = await (await GET(authorizedRequest())).json();
+    expect(body2.entriesPosted).toBe(0);
+  });
+});
+
+describe("GET /api/cron/leave-accrual — failed or partial reads never post (F4/F5)", () => {
+  // Read order: policies, leave types, employees, contracts, alreadyAccrued, balances, history.
+  const failing = (index: number) => {
+    const steps: unknown[] = [BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(isoDateYearsAgo(2)), EMPTY, EMPTY, EMPTY, PERIOD_ANCHOR];
+    steps[index] = { data: null, error: { message: "boom" } };
+    return createFakeAdmin(steps); // no upsert step: an insert attempt would throw
+  };
+  it.each([
+    [2, "employees"],
+    [3, "employment contracts"],
+    [4, "this month's accruals"],
+    [5, "leave balances"],
+    [6, "leave ledger history"],
+  ])("returns 500 'could not load' and inserts nothing when the %i-th read (%s) fails", async (index, label) => {
+    vi.mocked(createAdminClient).mockReturnValue(failing(index) as never);
+    const res = await GET(authorizedRequest());
+    const body = await res.json();
+    expect(res.status).toBe(500);
+    expect(body.error).toContain(`Could not load ${label}`);
+  });
+
+  it("a truncated history read (rows returned fewer than the exact count, empty follow-up page) fails closed instead of posting", async () => {
+    const truncated = { data: [PERIOD_ANCHOR.data[0]], error: null, count: 57 };
+    const emptyNext = { data: [], error: null, count: 57 };
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(isoDateYearsAgo(2)), EMPTY, EMPTY, EMPTY, truncated, emptyNext]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const res = await GET(authorizedRequest());
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toContain("Could not load leave ledger history");
+  });
+
+  it("a missing row count fails closed", async () => {
+    const noCount = { data: [], error: null, count: null };
+    const admin = createFakeAdmin([BASE_POLICY_VERSIONS, BASE_LEAVE_TYPES, employeesStep(isoDateYearsAgo(2)), EMPTY, EMPTY, noCount]);
+    vi.mocked(createAdminClient).mockReturnValue(admin as never);
+    const res = await GET(authorizedRequest());
+    expect(res.status).toBe(500);
   });
 });

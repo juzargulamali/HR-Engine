@@ -307,14 +307,18 @@ export default async function ApprovalsPage() {
     const employee = employeeById.get(request.employee_id);
     if (!employee || balanceCheckFailed) return false;
     const leaveBalance = leaveBalanceByKey.get(`${request.employee_id}:${request.leave_type_code}`) ?? 0;
-    const usesCompDay = (deductionRules ?? []).some(
+    // Mirrors decide_leave_approval(): only the funding sources CONFIGURED for this leave type (for this employee's company/country as of the
+    // start date) can be spent. A leave type with no configured rule falls back to its own leave ledger (annual, sick); a type that has rules
+    // (Recovery Leave: comp days only) never spends a leave-ledger balance, so a stray ledger balance must not hide the shortfall.
+    const matchingRules = (deductionRules ?? []).filter(
       (r) =>
         r.leave_type_code === request.leave_type_code &&
-        r.source_ledger === "comp_day" &&
         r.effective_from <= request.start_date &&
         (r.company_id === employee.company_id || (r.company_id === null && r.country_code === employee.country_code)),
     );
-    const available = leaveBalance + (usesCompDay ? (compDayBalanceByEmployee.get(request.employee_id) ?? 0) : 0);
+    const usesCompDay = matchingRules.some((r) => r.source_ledger === "comp_day");
+    const usesLeaveLedger = matchingRules.length === 0 || matchingRules.some((r) => r.source_ledger === "leave_ledger");
+    const available = (usesLeaveLedger ? leaveBalance : 0) + (usesCompDay ? (compDayBalanceByEmployee.get(request.employee_id) ?? 0) : 0);
     return Number(request.total_days) > available;
   }
 
