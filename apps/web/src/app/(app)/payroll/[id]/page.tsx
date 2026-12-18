@@ -5,6 +5,9 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-totals";
+import { ENCASHMENT_PENDING_NOTE, isAffectedRun, isAutoEncashmentLine } from "@/lib/actions/payroll-encashment-hold";
+import { Alert } from "@/components/ui/alert";
 import { RunActions } from "./run-actions";
 import { EditPayrollLineForm } from "./edit-payroll-line-form";
 import { DeletePayrollLineButton } from "./delete-payroll-line-button";
@@ -51,7 +54,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }] = await Promise.all([
     supabase
       .from("payroll_export_lines")
-      .select("id, employee_id, component_code, amount, currency, label, is_manual")
+      .select("id, employee_id, component_code, amount, currency, label, is_manual, source_reference_type")
       .eq("run_id", id),
     supabase.from("employees").select("id, first_name, last_name").eq("company_id", run.company_id).is("deleted_at", null).order("first_name"),
     supabase.from("companies").select("default_currency").eq("id", run.company_id).single(),
@@ -72,7 +75,11 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const employeeIds = [...linesByEmployee.keys()].sort((a, b) =>
     (employeeName.get(a) ?? "").localeCompare(employeeName.get(b) ?? ""),
   );
-  const grandTotal = (lines ?? []).reduce((sum, l) => sum + Number(l.amount), 0);
+  const affected = !linesError && isAffectedRun(lines ?? []);
+  // A run already sent is history, not a hold: it shows its original sent date and explains the day quantity. Approved-but-unsent affected runs stay held.
+  const historical = affected && Boolean(run.sent_at);
+  const onHold = affected && !run.sent_at;
+  const grandTotal = runTotalText(lines ?? [], historical);
 
   return (
     <div className="space-y-6">
@@ -89,10 +96,22 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         <Badge>{run.status.replace(/_/g, " ")}</Badge>
       </div>
 
+      {onHold ? (
+        <Alert>
+          <strong>On hold.</strong> {ENCASHMENT_PENDING_NOTE} This run contains leave encashment recorded in days, which is not money. You can review it, but it cannot be submitted, approved or marked as sent until that is settled. Totals below are partial and leave out the days.
+        </Alert>
+      ) : null}
+
+      {historical ? (
+        <Alert>
+          <strong>Sent on {new Date(run.sent_at as string).toLocaleDateString()}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
+        </Alert>
+      ) : null}
+
       <Card>
         <CardHeader>
           <CardTitle>
-            {linesError ? "Payroll table" : `Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal.toFixed(2)}`}
+            {linesError ? "Payroll table" : `Payroll table (${employeeIds.length} employee${employeeIds.length === 1 ? "" : "s"}) — net total ${grandTotal}`}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -101,13 +120,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           {!linesError && employeeIds.length === 0 ? <p className="text-center text-sm text-muted-foreground">No lines yet.</p> : null}
           {employeeIds.map((employeeId) => {
             const empLines = linesByEmployee.get(employeeId) ?? [];
-            const subtotal = empLines.reduce((sum, l) => sum + Number(l.amount), 0);
             return (
               <div key={employeeId} className="space-y-2 rounded-md border border-border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-medium">{employeeName.get(employeeId) ?? (employeesError ? "Name could not load" : "—")}</h3>
                   <span className="text-sm font-medium">
-                    Subtotal: {empLines[0]?.currency} {subtotal.toFixed(2)}
+                    Subtotal: {employeeSubtotalText(empLines, historical)}
                   </span>
                 </div>
                 <div className="space-y-1.5">
@@ -123,7 +141,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                         ) : null}
                       </div>
                       <div className="flex items-center gap-3">
-                        {isDraft && canManage ? (
+                        {isAutoEncashmentLine(l) ? (
+                          <>
+                            <span>{encashmentLineText(l.amount, historical, l.is_manual)}</span>
+                            {isDraft && canManage ? <span className="text-sm text-muted-foreground">Kept while on hold</span> : null}
+                          </>
+                        ) : isDraft && canManage ? (
                           <>
                             <EditPayrollLineForm lineId={l.id} runId={run.id} currentAmount={Number(l.amount)} />
                             <DeletePayrollLineButton lineId={l.id} runId={run.id} />
@@ -142,7 +165,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           })}
           {linesError ? null : (
           <div className="flex justify-end border-t border-border pt-3">
-            <span className="text-base font-semibold">Grand total: {grandTotal.toFixed(2)}</span>
+            <span className="text-base font-semibold">Grand total: {grandTotal}</span>
           </div>
           )}
         </CardContent>
@@ -168,7 +191,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       ) : null}
 
       {canManage ? (
-        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} />
+        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} onHold={onHold} />
       ) : null}
     </div>
   );

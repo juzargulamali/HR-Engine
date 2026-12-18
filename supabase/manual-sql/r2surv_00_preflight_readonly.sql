@@ -1,0 +1,9 @@
+-- READ-ONLY preflight for 20270122000600_surviving_session_active_checks. Changes nothing. Counts only.
+-- Needs 20270120000100 (pay_session_active), 20270122000200 (HR Suggestions scope) and 20270122000300 (inactive-session guards) installed first.
+select 1 as row_no, 'check' as kind, 'pay_session_active() installed (20270120000100)' as check_name, case when to_regprocedure('public.pay_session_active()') is not null then 'OK' else 'MISSING: install 20270120000100' end as result
+union all select 2, 'check', 'ai_draft_hr_in_scope installed (20270122000200)', case when to_regprocedure('public.ai_draft_hr_in_scope(text,uuid,jsonb)') is not null then 'OK' else 'MISSING: install 20270122000200' end
+union all select 3, 'check', 'inactive_session_row_guard installed (20270122000300)', case when to_regprocedure('public.inactive_session_row_guard()') is not null then 'OK' else 'MISSING: install 20270122000300' end
+union all select 4, 'check', 'hr_queue_acknowledgements has exactly one policy (Phase 2 verifier requirement)', case when (select count(*) from pg_policies where schemaname='public' and tablename='hr_queue_acknowledgements')=1 then 'OK' else 'STOP: policy count differs, ask' end
+union all select 5, 'information', 'already installed? (employee_onboarding_plans read policy present)', case when exists (select 1 from pg_policies where schemaname='public' and tablename='employee_onboarding_plans' and policyname='inactive_session_read') then 'yes (re-apply is safe)' else 'not yet' end
+union all select 6, 'information', 'deactivated accounts holding a role (count; no names)', (select count(distinct p.id) from public.profiles p join public.user_roles r on r.user_id=p.id and r.revoked_at is null where p.is_active is not true or p.account_status::text='deactivated')::text
+order by 1;

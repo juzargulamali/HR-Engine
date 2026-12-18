@@ -66,24 +66,32 @@ export async function createCompany(_prevState: ActionState, formData: FormData)
  * purely cosmetic. deleted_at is the column RLS genuinely enforces, same
  * soft-delete pattern as employees, so that's what "deactivate" uses here.
  */
+/** An update that RLS filters out raises no error and changes no row: that is a refusal, not a success. */
+function changedResult(data: { id: string }[] | null, error: { message: string } | null): { error: string | null } {
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { error: "Only a System Administrator can change company details." };
+  return { error: null };
+}
+
 export async function softDeleteCompany(companyId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("companies")
     .update({ deleted_at: new Date().toISOString(), deleted_by: user?.id ?? null })
-    .eq("id", companyId);
+    .eq("id", companyId)
+    .select("id");
   revalidatePath("/admin/companies");
-  return { error: error?.message ?? null };
+  return changedResult(data, error);
 }
 
 export async function restoreCompany(companyId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("companies").update({ deleted_at: null, deleted_by: null }).eq("id", companyId);
+  const { data, error } = await supabase.from("companies").update({ deleted_at: null, deleted_by: null }).eq("id", companyId).select("id");
   revalidatePath("/admin/companies");
-  return { error: error?.message ?? null };
+  return changedResult(data, error);
 }
 
 // ---- Issuer details (the company's own profile; quotations read these, nothing is hard-coded) --------------------------------------------

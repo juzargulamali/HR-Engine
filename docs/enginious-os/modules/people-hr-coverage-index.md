@@ -70,7 +70,7 @@
 | # | Link | From | To | Evidence |
 |---|---|---|---|---|
 | HR-35 | People & Access for this person | Overview card, setup step | `/people-access?person=u:<user>|e:<employee>&tab=` | `Flow` |
-| HR-36 | Inventory custody (employee equipment) | Assets tab | existing link, unchanged | `Not run` (not touched) |
+| HR-36 | Employee assets (not warehouse Inventory): Assets tab, Outstanding returns on `/assets` and the leaver banner | Assets tab; `/assets` | delivered in Round 2: outstanding returns for a leaver, assign / return / retire report failure honestly, one open assignment per asset, cross-company assignment refused; Inventory pointer only (`apps/web/src/app/(app)/assets/`, `employees/[id]/assets-section.tsx`, `lib/actions/assets.ts`) | `RLS` (`r2_assets_visibility`, `r2_money_assets_packs`), `Flow` (`r2-people-assets-settlement-flow.mjs`, local, fictional) |
 | HR-37 | My Day, My Leave, Approvals | their own pages | unchanged; Phase 1 edits none of them | `Not run` |
 
 ## 7. Counts

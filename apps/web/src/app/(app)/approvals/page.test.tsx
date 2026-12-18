@@ -3,7 +3,7 @@
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { failing, fakeSupabase, rows, type FakeResult } from "@/test/fake-supabase";
+import { failing, fakeSupabase, row, rows, type FakeResult } from "@/test/fake-supabase";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -29,6 +29,7 @@ const healthy = (): Record<string, FakeResult> => ({
   comp_day_balances: rows([]),
   deduction_priority_rules: rows([]),
   recovery_credit_requests: rows([]),
+  profiles: row({ is_active: true, account_status: "active" }),
 });
 const render = async () => renderToStaticMarkup(await ApprovalsPage());
 
@@ -50,6 +51,20 @@ describe("Approvals page", () => {
   it("an empty successful read still says nothing is waiting", async () => {
     tables = { ...healthy(), approvals: rows([]) };
     expect(await render()).toContain("Nothing waiting on you right now.");
+  });
+
+  it("an empty list for a DEACTIVATED account says the account is not active, never 'nothing waiting'", async () => {
+    tables = { ...healthy(), approvals: rows([]), profiles: row({ is_active: false, account_status: "deactivated" }) };
+    const html = await render();
+    expect(html).toContain("This account is not active, so approvals are not shown.");
+    expect(html).not.toContain("Nothing waiting on you");
+  });
+
+  it("an empty list whose account status cannot be read says it could not load, never 'nothing waiting'", async () => {
+    tables = { ...healthy(), approvals: rows([]), profiles: failing() };
+    const html = await render();
+    expect(html).toContain("Could not load your account status");
+    expect(html).not.toContain("Nothing waiting on you");
   });
 
   it("a failed approvals read is an error with a retry, never 'Nothing waiting on you'", async () => {

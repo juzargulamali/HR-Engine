@@ -77,7 +77,11 @@ export async function authorizeAiDraft(draftId: string): Promise<{ error: string
 
 export async function rejectAiDraft(draftId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("ai_drafts").update({ status: "rejected" }).eq("id", draftId);
+  // Reject only a pending draft, and report success only when exactly one row changed (a zero-row update is not a rejection).
+  const { data, error } = await supabase.from("ai_drafts").update({ status: "rejected" }).eq("id", draftId).eq("status", "draft").select("id");
+  if (error || !data || data.length !== 1) {
+    return { error: "Could not reject this suggestion. It may already have been decided, or you may not have access to it." };
+  }
   revalidatePath("/ai-suggestions");
-  return { error: error?.message ?? null };
+  return { error: null };
 }

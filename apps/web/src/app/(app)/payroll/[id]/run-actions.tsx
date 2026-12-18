@@ -11,11 +11,13 @@ export function RunActions({
   companyId,
   status,
   sentAt,
+  onHold = false,
 }: {
   runId: string;
   companyId: string;
   status: string;
   sentAt: string | null;
+  onHold?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,8 @@ export function RunActions({
                 {pending ? "Refreshing…" : "Re-check for new lines"}
               </Button>
               <Button
-                disabled={pending}
+                disabled={pending || onHold}
+                title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : undefined}
                 onClick={() =>
                   startTransition(async () => {
                     const result = await submitPayrollRun(runId, companyId);
@@ -66,7 +69,8 @@ export function RunActions({
           ) : null}
           {status === "approved" && !sentAt ? (
             <Button
-              disabled={pending}
+              disabled={pending || onHold}
+              title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : undefined}
               onClick={() => {
                 if (!window.confirm("Mark this run as sent? This confirms the file has actually gone to the payroll provider.")) return;
                 startTransition(async () => {
@@ -79,6 +83,9 @@ export function RunActions({
             </Button>
           ) : null}
         </div>
+        {onHold && (status === "draft" || (status === "approved" && !sentAt)) ? (
+          <p className="text-sm text-muted-foreground">On hold: an approved monetary basis for leave encashment is pending, so this run cannot {status === "draft" ? "be submitted" : "be marked as sent"} yet.</p>
+        ) : null}
         {error ? <Alert variant="destructive">{error}</Alert> : null}
       </CardContent>
     </Card>

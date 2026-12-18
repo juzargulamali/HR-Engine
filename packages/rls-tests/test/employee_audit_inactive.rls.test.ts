@@ -267,9 +267,9 @@ describe("Stages B and B3: audit rows (every listed category), HR employee edits
       const before = await stored();
       let out; let after;
       try { out = await attempt(EMP_SELF, `update employees set ${field} = '${ATTEMPT[field]}' where id = '${E_TARGET}'`); after = await stored(); } finally { await restoreTarget(); }
-      if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
-      expect(out.code).toBe("42501");
-      expect(out.message).toMatch(field === "date_of_birth" ? DOB_UPDATE_MESSAGE : GUARD_MESSAGE);
+      // Since 20270122000300 a deactivated employee cannot even SEE their own row, so the update matches nothing (rowCount 0); the stored row is unchanged either way.
+      if (out.ok) expect(out).toEqual({ ok: true, rowCount: 0 });
+      else { expect(out.code).toBe("42501"); expect(out.message).toMatch(field === "date_of_birth" ? DOB_UPDATE_MESSAGE : GUARD_MESSAGE); }
       expect(after).toEqual(before);
     });
   }
@@ -313,7 +313,8 @@ describe("Stages B and B3: audit rows (every listed category), HR employee edits
     const out = await attempt(HR_DEACT, plain);
     if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
     expect(out.code).toBe("42501");
-    expect(out.message).toMatch(RLS_INSERT_MESSAGE);
+    // Since 20270122000300 the active-session row guard fires before the insert policy's check.
+    expect(out.message).toMatch(/^(new row violates row-level security policy for table "employees"|This account is not active, so it cannot change this record\.)$/);
     expect((await db.seed(`select count(*)::int as n from employees where id = '${E_NEW}'`)).rows[0].n).toBe(0);
     try {
       expect(await attempt(HR, plain)).toEqual({ ok: true, rowCount: 1 });
@@ -337,9 +338,8 @@ describe("Stages B and B3: audit rows (every listed category), HR employee edits
       await setActive(EMP_SELF, false);
       const before = await stored();
       const out = await attempt(EMP_SELF, `update employees set phone = '+000 111 3333' where id = '${E_TARGET}'`);
-      if (out.ok) throw new Error(`UNEXPECTED SUCCESS (rowCount ${out.rowCount})`);
-      expect(out.code).toBe("42501");
-      expect(out.message).toMatch(GUARD_MESSAGE);
+      if (out.ok) expect(out).toEqual({ ok: true, rowCount: 0 });   // the deactivated employee no longer sees their own row (20270122000300)
+      else { expect(out.code).toBe("42501"); expect(out.message).toMatch(GUARD_MESSAGE); }
       expect(await stored()).toEqual(before);
     } finally { await restoreTarget(); }
   });

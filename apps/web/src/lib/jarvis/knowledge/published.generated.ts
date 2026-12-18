@@ -1166,6 +1166,70 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "people-payroll-hold",
+    "area": "people",
+    "title": "A payroll run says it is on hold",
+    "keywords": [
+      "payroll on hold",
+      "payroll hold",
+      "leave encashment",
+      "days amount pending",
+      "cannot submit payroll",
+      "cannot approve payroll",
+      "cannot mark as sent",
+      "re-check for new lines",
+      "payroll run cannot be approved"
+    ],
+    "summary": "A payroll run is held when it has a leave-encashment line, which is a number of days and not money yet, or when an eligible leave-encashment entry for the month has no line on the run. A held run cannot be submitted, approved at either step or marked as sent. The page and the Approvals screen say which case it is. JARVIS cannot change payroll: use the screens.",
+    "steps": [
+      "Open the run. Days of leave encashment are shown as \"N days - amount pending\" and are left out of every money total; the totals say \"partial\". Re-checking does not turn those days into money.",
+      "If the message says a leave entry was added after the run was generated and the run is a draft, press Re-check for new lines. It adds the missing line once. Pressing it again adds nothing.",
+      "If the run is already submitted or approved, Re-check is not offered. While it still waits for approval, reject it so that Finance can start again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.",
+      "The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again. Rejecting or deleting only restarts the run. The money value of leave encashment needs a separate rule that has not been agreed, so ask the owner.",
+      "A run that was already marked as sent stays as history, with its original sent date. Days on it are a quantity, not a payment, and this page does not confirm that anything was paid."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]",
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-leaver-asset-returns",
+    "area": "people",
+    "title": "Things a leaver has not handed back",
+    "keywords": [
+      "leaver",
+      "outstanding returns",
+      "laptop return",
+      "final settlement",
+      "settlement rate",
+      "handed back"
+    ],
+    "summary": "A laptop, phone or card issued to one person is tracked on the Assets page, which is separate from stock and project equipment. A leaver's profile shows what has not been handed back.",
+    "steps": [
+      "Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner.",
+      "Press Return when it is handed back. The page reports the result only after it is saved; a refusal is shown as a refusal.",
+      "In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows \"Total not available\" instead of one combined total.",
+      "The leave-encashment daily rate shows who saved it and when; a later rate replaces it and both stay in the audit history."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/assets",
+      "/employees/[id]"
+    ]
+  },
+  {
     "id": "projects-where",
     "area": "projects",
     "title": "Projects and tasks",
