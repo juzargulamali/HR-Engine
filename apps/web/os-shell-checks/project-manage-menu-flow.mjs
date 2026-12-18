@@ -140,8 +140,11 @@ try {
     await ctx.close();
   }
 } finally {
-  psql(`update proj_projects set name='${originalName.replace(/'/g, "''")}' where id='${projectId}'`);
-  console.log("RESTORED name:", psql(`select name from proj_projects where id='${projectId}'`));
-  writeFileSync(`${SHOTS}/${PREFIX}-measurements.json`, JSON.stringify(measures, null, 1));
-  await browser.close(); console.log(`RESULT pass=${pass} fail=${fail}`); process.exit(fail ? 1 : 0);
+  // Cleanup only. An unexpected error from the try block keeps propagating with its own stack; nothing here exits the process or prints a summary.
+  try { psql(`update proj_projects set name='${originalName.replace(/'/g, "''")}' where id='${projectId}'`); console.log("RESTORED name:", psql(`select name from proj_projects where id='${projectId}'`)); } catch (e) { process.exitCode = 1; console.log("CLEANUP FAILED (name not restored):", e.message); }
+  try { writeFileSync(`${SHOTS}/${PREFIX}-measurements.json`, JSON.stringify(measures, null, 1)); } catch (e) { process.exitCode = 1; console.log("CLEANUP FAILED (measurements not written):", e.message); }
+  try { await browser.close(); } catch (e) { process.exitCode = 1; console.log("CLEANUP FAILED (browser not closed):", e.message); }
 }
+// Reached only after the whole flow completed and cleanup ran.
+console.log(`RESULT pass=${pass} fail=${fail}`);
+if (fail) process.exitCode = 1;
