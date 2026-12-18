@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { computeCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
+import { COUNTRY_TIMEZONES, computeCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAuthorizedCronRequest, SYSTEM_ACTOR_ID } from "@/lib/cron/auth";
 import { chunk } from "@/lib/cron/batch";
@@ -34,13 +34,15 @@ export async function GET(request: Request) {
   // sensitive "has this day already passed?" check — a single UTC `today`
   // wrongly treats it as not-yet-expired (or already-expired) for up to a
   // few hours around a country's own midnight, depending on the direction.
-  const { data: employeeCountries, error: employeeCountriesError } = await admin.from("employees").select("id, country_code");
-  // A failed query here must never fall through to an empty map — every
-  // employee would then silently resolve to DASHBOARD_TIMEZONE (Dubai) via
-  // resolveCountryTimeZone's unrecognised-country fallback, which is wrong
-  // for every non-UAE employee rather than a visible failure.
-  if (employeeCountriesError) return NextResponse.json({ error: employeeCountriesError.message }, { status: 500 });
-  const countryByEmployee = new Map((employeeCountries ?? []).map((e) => [e.id, e.country_code]));
+  // Paged, stable-ordered, exact-count read (same helper as the ledger): a single capped read
+  // would silently drop employees, and a missing one must never fall through to the Dubai default.
+  const employeesRead = await fetchAllRows<{ id: string; country_code: string | null }>(
+    "employee countries",
+    (from, to) => admin.from("employees").select("id, country_code", { count: "exact" }).order("id").range(from, to),
+    pageSize,
+  );
+  if (employeesRead.error !== null) return NextResponse.json({ error: employeesRead.error }, { status: 500 });
+  const countryByEmployee = new Map(employeesRead.data.map((e) => [e.id, e.country_code]));
   const businessDateForCountry = (countryCode: string | null | undefined) => getBusinessDateString(resolveCountryTimeZone(countryCode), now);
   // Used only for the response payload's `ranAt` — an approximate,
   // human-readable "when did this run happen" figure, never a per-employee
@@ -71,6 +73,20 @@ export async function GET(request: Request) {
     const list = byEmployee.get(entry.employee_id) ?? [];
     list.push(entry);
     byEmployee.set(entry.employee_id, list);
+  }
+
+  // Every employee being processed needs a KNOWN country with a known time zone. Never guess
+  // (the resolver's Dubai fallback is for display, not for deciding who has lost a day). One
+  // incomplete lookup stops the whole run before any write, so a retry sees a complete picture.
+  const unresolved = [...byEmployee.keys()].filter((id) => {
+    const code = countryByEmployee.get(id);
+    return !code || !Object.prototype.hasOwnProperty.call(COUNTRY_TIMEZONES, code);
+  });
+  if (unresolved.length > 0) {
+    return NextResponse.json(
+      { error: `Could not resolve the country and time zone for ${unresolved.length} employee(s) with Recovery Leave history (${unresolved.slice(0, 5).join(", ")}${unresolved.length > 5 ? ", ..." : ""}); nothing was posted` },
+      { status: 500 },
+    );
   }
 
   // One bulk insert for the whole run rather than one round trip per

@@ -360,6 +360,17 @@ describe("RegisterTable", () => {
       expect(screen.getByTestId("leave-review-unknown").textContent).toContain("Could not load review status");
       expect(screen.getByTestId("leave-review-open")).toBeTruthy();
     });
+    it("a completed Annual decision removes only the Annual action: the independent Recovery verification stays in Needs review", () => {
+      const row = { ...mk({ kind: "decided", decision: "keep" }), recoverySummary: "needs_review" as const };
+      render(<RegisterTable rows={[row]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
+      const tr = screen.getByText("Rita Reviewed").closest("tr")!;
+      // The reviewed work-on-leave reason is gone: no open cue, no Review action, only the history line.
+      expect(screen.queryByTestId("leave-overlap-cue")).toBeNull();
+      expect(screen.queryByTestId("leave-review-open")).toBeNull();
+      expect(screen.getByTestId("leave-reviewed").textContent).toContain("Reviewed: kept");
+      // The Recovery verification reason remains.
+      expect(within(tr).getByText("Needs review")).toBeTruthy();
+    });
     it("a reviewed day keeps unrelated alerts", () => {
       render(<RegisterTable rows={[{ ...mk({ kind: "decided", decision: "keep" }), openAlertCount: 1 }]} details={{}} colleagues={[]} workDate="2027-01-12" canEdit nowIso={NOW} />);
       expect(screen.getByText("HR alert")).toBeTruthy();
