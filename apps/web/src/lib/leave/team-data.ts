@@ -42,7 +42,14 @@ export async function loadLeaveTeam(supabase: Client, viewer: { employeeId: stri
   const ids = employees.map((e) => e.id);
   const [balances, comp, requests] = await Promise.all([
     inChunks<BalanceRow>(ids, (p) => supabase.from("leave_balances").select("employee_id, leave_type_code, balance_days").in("employee_id", p)),
-    inChunks<CompRow>(ids, (p) => supabase.from("comp_day_balances").select("employee_id, balance_days").in("employee_id", p)),
+    // The ONE spendable Recovery figure (comp_day_spendable_many), chunked so each call stays small. A NULL figure is a failed column, never a zero.
+    inChunks<CompRow>(ids, async (p) => {
+      const { data, error } = await supabase.rpc("comp_day_spendable_many", { p_employee_ids: p });
+      if (error) return { data: null, error };
+      const list = (data ?? []) as { employee_id: string; spendable: number | string | null }[];
+      if (list.some((r) => r.spendable === null || r.spendable === undefined) || p.some((id) => !list.some((r) => r.employee_id === id))) return { data: null, error: new Error("spendable Recovery figure could not be read") };
+      return { data: list.map((r) => ({ employee_id: r.employee_id, balance_days: Number(r.spendable) })) as CompRow[], error: null };
+    }),
     // Waiting requests (whatever their dates) and approved leave that has not ended yet.
     inChunks<RequestRow>(ids, (p) => supabase.from("leave_requests").select("employee_id, status, start_date, end_date").in("employee_id", p).or(`status.in.(submitted,pending_approval),and(status.eq.approved,end_date.gte.${today})`).limit(5000)),
   ]);

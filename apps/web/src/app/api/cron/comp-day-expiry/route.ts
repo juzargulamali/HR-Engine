@@ -49,9 +49,9 @@ export async function GET(request: Request) {
 
   // Paged, stable-ordered, exact-count read: a row-capped (truncated) read
   // would hide earned/redeemed rows and mis-compute expiry. Fails closed.
-  const ledgerRead = await fetchAllRows<{ id: string; employee_id: string; entry_type: "earned" | "redeemed" | "expired" | "adjustment" | "reversal"; days: number | string; txn_date: string; expiry_date: string | null; reference_id: string | null }>(
+  const ledgerRead = await fetchAllRows<{ id: string; employee_id: string; entry_type: "earned" | "redeemed" | "expired" | "adjustment" | "reversal"; days: number | string; txn_date: string; expiry_date: string | null; reference_id: string | null; reversal_of_id: string | null; created_at: string }>(
     "the Recovery Leave ledger",
-    (from, to) => admin.from("comp_day_ledger").select("id, employee_id, entry_type, days, txn_date, expiry_date, reference_id", { count: "exact" }).order("id").range(from, to),
+    (from, to) => admin.from("comp_day_ledger").select("id, employee_id, entry_type, days, txn_date, expiry_date, reference_id, reversal_of_id, created_at", { count: "exact" }).order("id").range(from, to),
     pageSize,
   );
   if (ledgerRead.error !== null) return NextResponse.json({ error: ledgerRead.error }, { status: 500 });
@@ -92,6 +92,9 @@ export async function GET(request: Request) {
 
   for (const [employeeId, employeeEntries] of byEmployee) {
     const employeeToday = businessDateForCountry(countryByEmployee.get(employeeId));
+    const employeeTimeZone = resolveCountryTimeZone(countryByEmployee.get(employeeId));
+    // The same shared rule the approval uses (comp_day_replay in the database): a spend is decided on the day it was POSTED in the employee's time zone, a cancellation
+    // returns to the credit its spend consumed and keeps that credit's original expiry, so the sweep posts exactly the lapsed remainder of each credit.
     const postings = computeCompDayExpiry(
       employeeEntries.map((e) => ({
         id: e.id,
@@ -99,6 +102,10 @@ export async function GET(request: Request) {
         days: Number(e.days),
         txnDate: e.txn_date,
         expiryDate: e.expiry_date,
+        createdAt: e.created_at,
+        eventDate: getBusinessDateString(employeeTimeZone, new Date(e.created_at)),
+        referenceId: e.reference_id,
+        reversalOfId: e.reversal_of_id,
       })),
       employeeToday,
     );

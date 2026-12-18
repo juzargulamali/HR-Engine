@@ -67,7 +67,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
   // Each part stands alone: one that cannot be read says so and the rest still show. The approver and the team are read through the person's own session.
   const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, recoveryRes, approverRes, team] = await Promise.all([
     supabase.from("leave_balances").select("leave_type_code, balance_days").eq("employee_id", employeeId),
-    supabase.from("comp_day_balances").select("balance_days").eq("employee_id", employeeId).maybeSingle(),
+    // The ONE spendable Recovery figure (expired days excluded, cancellations returned to the credit they came from): the same number the approver and the approval itself use.
+    supabase.rpc("comp_day_spendable", { p_employee_id: employeeId }),
     requestsQuery,
     supabase.from("recovery_credit_requests").select("id, work_date, event_type, proposed_days, status").eq("employee_id", employeeId).in("status", ["submitted", "pending_approval"]).order("work_date", { ascending: false }).limit(20),
     me?.company_id ? loadLeaveApprover(supabase, { companyId: me.company_id, employeeId, userId: session.userId }).then((v): { ok: LeaveApprover } | { failed: true } => ({ ok: v })).catch((e) => { console.error("[leave] approver could not be loaded", e); return { failed: true as const }; }) : Promise.resolve({ failed: true as const }),
@@ -78,7 +79,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
   const approver = "ok" in approverRes ? approverRes.ok : null;
 
   // A failed read is never "0 days" or "No leave requests yet": each part says it could not load.
-  const balancesFailed = !!(balancesError || compError);
+  // A NULL spendable figure means it could not be read: never shown as 0.
+  const balancesFailed = !!(balancesError || compError || compBalance === null || compBalance === undefined);
   const requestsFailed = !!(requestsError || meError);
   if (balancesFailed) console.error("[leave] balances could not be loaded", balancesError ?? compError);
   if (requestsFailed) console.error("[leave] requests could not be loaded", requestsError ?? meError);
@@ -112,7 +114,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
           {(leaveBalances ?? []).filter((b) => b.leave_type_code !== "recovery").map((b) => (
             <OsStatCard key={b.leave_type_code} label={sentenceCase(b.leave_type_code.replace(/_/g, " "))} value={`${b.balance_days} days`} icon={CalendarDays} edge={Number(b.balance_days) > 0 ? "cyan" : "muted"} compact={false} />
           ))}
-          <OsStatCard label="Recovery Leave" value={`${compBalance?.balance_days ?? 0} days`} icon={Clock} edge={Number(compBalance?.balance_days ?? 0) > 0 ? "blue" : "muted"} compact={false} />
+          <OsStatCard label="Recovery Leave" value={`${Number(compBalance)} days`} icon={Clock} edge={Number(compBalance) > 0 ? "blue" : "muted"} compact={false} />
         </div>
       )}
 
