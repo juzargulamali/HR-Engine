@@ -212,7 +212,7 @@ A register row whose clock-in started on an earlier day shows "Since 14 Dec, 9 A
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work that runs past midnight counts on each day it falls on. If a clock is still open that day the row says so ("Open clock (5h 00m so far, not counted as worked hours)"): open time is never counted as work. The cue asks HR to check with the person. A half day of leave is never flagged. On an Annual Leave day HR Admin can open Review (see the next topic); nothing changes until a decision is saved.
+A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work past midnight counts on each day it falls on. A clock still open that day is shown as "Open clock" and is never counted as work. A half day is never flagged. On an Annual Leave day HR Admin can open Review (next topic); nothing changes until a decision is saved.
 
 ## Review work done on approved leave
 - id: people-attendance-review-work-on-leave

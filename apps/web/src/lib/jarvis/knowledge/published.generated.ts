@@ -1145,7 +1145,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "recorded work leave day",
       "leave review cue"
     ],
-    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work that runs past midnight counts on each day it falls on. If a clock is still open that day the row says so (\"Open clock (5h 00m so far, not counted as worked hours)\"): open time is never counted as work. The cue asks HR to check with the person. A half day of leave is never flagged. On an Annual Leave day HR Admin can open Review (see the next topic); nothing changes until a decision is saved.",
+    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) and appears in Needs review. The hours are the time worked on that day only, so work past midnight counts on each day it falls on. A clock still open that day is shown as \"Open clock\" and is never counted as work. A half day is never flagged. On an Annual Leave day HR Admin can open Review (next topic); nothing changes until a decision is saved.",
     "steps": [],
     "links": [
       {
