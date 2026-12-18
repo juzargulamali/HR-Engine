@@ -1,6 +1,6 @@
 /**
  * Recovery Leave (comp-day) credit replay: ONE shared rule for what is spendable, what has lapsed and what the expiry sweep posts. The SQL twin is
- * comp_day_replay() (supabase/migrations/20270123000400_recovery_spendable_agreement.sql); packages/rls-tests/test/recovery_spendable_agreement.rls.test.ts runs
+ * comp_day_replay() (supabase/migrations/20270123000400_recovery_spendable_agreement.sql, replaced by 20270123000700_recovery_reduction_cancellation_settlement.sql); packages/rls-tests/test/recovery_spendable_agreement.rls.test.ts runs
  * the same fixtures through both and requires identical answers.
  *
  * The rule (deterministic, append-only history is never rewritten):
@@ -12,8 +12,13 @@
  *  - A positive reversal that points (reversal_of_id) at a spend returns the days to the credit(s) that spend consumed, in the order it consumed them, never more
  *    than the spend consumed. The restored days keep that credit's ORIGINAL expiry: if it has passed they are lapsed at once (spendable 0) and the sweep posts them.
  *  - A swept 'expired' row that references a credit reduces that credit; a negative reversal that points at a credit (a voided credit) reduces that credit.
+ *    If the voided credit's days were already SPENT, the shortfall is a DEBT tied to that credit (not a debt on the pool): the credit stays voided. A later positive
+ *    reversal of that spend (the redemption was cancelled) first PAYS that debt (and refunds any later credit that absorbed part of it); only what is left over, if any,
+ *    returns to the credit with its original expiry. So a cancelled, reduced redemption is settled exactly once: a voided award is never revived and never expired again.
  *  - Spendable(asOf) = remaining days of credits with no expiry or expiry_date > asOf. Lapsed-unswept(asOf) = remaining days of credits with expiry_date <= asOf;
  *    the sweep posts exactly that, per credit.
+ *  - A credit that holds ambiguously placed days (an overspend, or days absorbed by an untraceable debt) is SUSPECT: the sweep posts nothing for it (no speculative write),
+ *    the rest of the history is processed normally. Suspect credits are excluded from lapsedUnswept.
  *  - History that cannot be attributed exactly (a spend that exceeded what was spendable when it was decided, a reversal with no determinable original, an
  *    unlinked expiry row) is NEVER guessed: it is allocated conservatively (earliest credits first, never creating days) and counted in reviewNeeded.
  */
@@ -43,6 +48,8 @@ export interface CompDayLot {
   size: number;
   remaining: number;
   expiryDate: string | null;
+  /** Holds days whose placement could not be determined exactly: reported for HR review, never expired speculatively. */
+  suspect: boolean;
 }
 
 export interface CompDayReplay {
@@ -63,6 +70,14 @@ interface Lot {
   rem: number;
   expiry: string | null;
   txn: string;
+  suspect: boolean;
+}
+
+/** An unpaid shortfall: `lot` is the voided credit whose spent days were reversed (null = untraceable). `paidBy` records later credits that absorbed part of it. */
+interface Debt {
+  lot: Lot | null;
+  open: number;
+  paidBy: { lot: Lot; amount: number }[];
 }
 
 function isLotRow(e: CompDayLedgerEntryLike): boolean {
@@ -91,7 +106,8 @@ export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], 
   const lots: Lot[] = [];
   const lotById = new Map<string, Lot>();
   const alloc = new Map<string, { lot: Lot; left: number }[]>(); // per spend: what it consumed and has not yet had returned
-  let deficit = 0;
+  const debts: Debt[] = [];
+  const openDebt = () => debts.reduce((a, d) => a + d.open, 0);
   let review = 0;
 
   const lotOrder = (a: Lot, b: Lot) => {
@@ -117,12 +133,18 @@ export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], 
     const c = cents(e.days);
     const eventDate = e.eventDate ?? e.txnDate;
     if (isLotRow(e)) {
-      const lot: Lot = { id: e.id, size: c, rem: c, expiry: e.entryType === "earned" ? e.expiryDate : null, txn: e.txnDate };
-      if (deficit > 0) {
-        const t = Math.min(deficit, lot.rem);
+      const lot: Lot = { id: e.id, size: c, rem: c, expiry: e.entryType === "earned" ? e.expiryDate : null, txn: e.txnDate, suspect: false };
+      for (const d of debts) {
+        if (lot.rem <= 0) break;
+        if (d.open <= 0) continue;
+        const t = Math.min(d.open, lot.rem);
         lot.rem -= t;
-        deficit -= t;
-        review += 1;
+        d.open -= t;
+        d.paidBy.push({ lot, amount: t });
+        if (d.lot === null) {
+          lot.suspect = true; // absorbed an untraceable debt: not expired speculatively
+          review += 1;
+        }
       }
       lots.push(lot);
       lotById.set(lot.id, lot);
@@ -138,10 +160,25 @@ export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], 
       let give = c;
       for (const a of original) {
         if (give <= 0) break;
-        const t = Math.min(give, a.left);
-        a.lot.rem += t;
+        let t = Math.min(give, a.left);
         a.left -= t;
         give -= t;
+        // The consumed credit was voided after this spend: the returned days pay THAT debt once (then refund a later credit that absorbed part of it).
+        for (const d of debts) {
+          if (t <= 0) break;
+          if (d.lot !== a.lot) continue;
+          const own = Math.min(t, d.open);
+          d.open -= own;
+          t -= own;
+          for (const pb of d.paidBy) {
+            if (t <= 0) break;
+            const back = Math.min(t, pb.amount);
+            pb.lot.rem += back;
+            pb.amount -= back;
+            t -= back;
+          }
+        }
+        a.lot.rem += t;
       }
       if (give > 0) review += 1;
       continue;
@@ -158,8 +195,7 @@ export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], 
         const t = Math.min(out, lot.rem);
         lot.rem -= t;
         if (t < out) {
-          deficit += out - t;
-          review += 1;
+          debts.push({ lot, open: out - t, paidBy: [] }); // the credit's days were already spent: a debt tied to this voided credit (counted for review only while unsettled)
         }
         continue;
       }
@@ -174,25 +210,30 @@ export function replayCompDayLedger(entries: readonly CompDayLedgerEntryLike[], 
     }
     if (need > 0) {
       review += 1; // exceeded what was spendable on its decision date: place it on the earliest remaining credits, flagged
-      need = take(need, () => true, mine);
+      const flagged: { lot: Lot; left: number }[] = [];
+      need = take(need, () => true, flagged);
+      for (const f of flagged) f.lot.suspect = true;
+      mine.push(...flagged);
     }
-    if (need > 0) deficit += need;
+    if (need > 0) debts.push({ lot: null, open: need, paidBy: [] });
     alloc.set(e.id, mine);
   }
 
-  const out: CompDayLot[] = lots.slice().sort(lotOrder).map((l) => ({ id: l.id, size: days(l.size), remaining: days(l.rem), expiryDate: l.expiry }));
+  for (const d of debts) if (d.lot !== null && (d.open > 0 || d.paidBy.some((x) => x.amount > 0))) review += 1;
+  const out: CompDayLot[] = lots.slice().sort(lotOrder).map((l) => ({ id: l.id, size: days(l.size), remaining: days(l.rem), expiryDate: l.expiry, suspect: l.suspect }));
   let spendable = 0;
   let lapsed = 0;
   for (const l of lots) {
-    if (l.expiry !== null && l.expiry <= asOf) lapsed += l.rem;
-    else spendable += l.rem;
+    if (l.expiry !== null && l.expiry <= asOf) {
+      if (!l.suspect) lapsed += l.rem;
+    } else spendable += l.rem;
   }
-  return { spendable: days(Math.max(0, spendable - deficit)), lapsedUnswept: days(lapsed), reviewNeeded: review, lots: out };
+  return { spendable: days(Math.max(0, spendable - openDebt())), lapsedUnswept: days(lapsed), reviewNeeded: review, lots: out };
 }
 
 /** What the expiry sweep must post today: every credit whose original expiry has passed and that still holds days (including days restored by a cancellation). */
 export function computeCompDayExpiry(entries: readonly CompDayLedgerEntryLike[], asOf: string): CompDayExpiryPosting[] {
   return replayCompDayLedger(entries, asOf)
-    .lots.filter((l) => l.expiryDate !== null && l.expiryDate <= asOf && l.remaining > 0)
+    .lots.filter((l) => l.expiryDate !== null && l.expiryDate <= asOf && l.remaining > 0 && !l.suspect)
     .map((l) => ({ earnedEntryId: l.id, expiredDays: l.remaining }));
 }
