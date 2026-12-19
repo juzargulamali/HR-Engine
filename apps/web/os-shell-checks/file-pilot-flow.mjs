@@ -351,7 +351,7 @@ await step("E2 Revision chain: V1 accepted, Sales sends V2 and later V3 for V1, 
   const vid = await sess("vid", { width: 390, height: 844 }); await vid.goto(taskUrl(T.en), { waitUntil: "networkidle" });
   const inputsText = await vid.getByTestId("task-inputs").innerText(); expect(/Technical extract V3/.test(inputsText) && !/Technical extract V2|\(no prices\)/.test(inputsText), "the task lists a replaced file as current: " + inputsText);
   await vid.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); await fitsOn(vid, 390, "member Files from Sales", []); await shot(vid, "E2-member-390-one-current"); await vid.context().close();
-  return "chain V1<-V2<-V3 (V3 joined the end), reviewed V3 then V2: one current (V3) for PM and member, task inputs list only V3, all three on record";
+  return `chain V1<-V2<-V3 (V3 joined the end), reviewed V3 then V2: one current (V3) for PM and member on Documents, task and Tracker; the PM pending count (database = My Work = Tracker) went ${n0} -> ${n0 - 1} -> ${n0 - 2}; a member sees no count; all three on record`;
 });
 
 await step("F0 Creator finds the folder from My Work with NO project-manager step: it was prepared at acceptance, the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
