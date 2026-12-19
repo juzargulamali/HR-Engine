@@ -44,6 +44,12 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     return db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v",
       [emp, f.confirmed_through, JSON.stringify({ figure, mode: "imported_balance", basis_id: basis.basis_id }), reason, f.evidence_token, id()])).rows[0].v as Row);
   }
+  /** HR confirms the Recovery balance as the shared spendable figure (posts nothing; records the baseline). */
+  async function confirmRecovery(emp: string) {
+    const f = await facts(U.hr, emp);
+    const sp = Number((await admin(`select comp_day_spendable('${emp}') as v`))[0]!.v);
+    return db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, null, $3::jsonb, null, $4, $5) as v", [emp, f.confirmed_through, JSON.stringify({ figure: sp }), f.evidence_token, id()])).rows[0].v as Row);
+  }
   /** What the planner puts on every Annual row: the evidence it was planned from, read from the same tables the batch re-reads. */
   async function evidenceFor(emp: string) {
     const r = (await admin(`select hire_date::text as h, country_code as c, lbc_fte_signature(id) as sig, lbc_active_leave_policy_id(country_code, current_date) as pol from employees where id = '${emp}'`))[0]!;
@@ -169,20 +175,20 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       }
     });
 
-    it("refusals: Recovery is never accrued; an unconfirmed employee with an opening balance or an adjustment is held; an unconfirmed valid record posts only if nothing moved", async () => {
+    it("refusals: Recovery is never accrued; an unconfirmed employee is held whatever the ledger looks like (row 81 safeguard); a needs-review confirmation is held too", async () => {
       const { emp: e } = await employee({ annual: 10 });
       const rec = await accrual([arow(e, null, { leave_type_code: "recovery" })]);
       expect(rec.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/Recovery Leave is never accrued/) });
-      // unconfirmed, valid record (an accrual only): needs the ledger count it was planned on
-      const noCount = await accrual([arow(e, null, { expected_grants: undefined, entitlement_to_date: undefined })]); 
-      expect(noCount.rows[0]).toMatchObject({ outcome: "stale" });
-      const ok = await accrual([arow(e, null, { expected_ledger_count: 1, amount_days: 2.5 })]);
-      expect(ok.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 2.5 });
-      const moved = await accrual([arow(e, null, { expected_ledger_count: 1, idempotency_key: "k2" })]);
-      expect(moved.rows[0]).toMatchObject({ outcome: "stale", reason: expect.stringMatching(/ledger changed/i) });
+      // unconfirmed, a clean record (an accrual only): row 79 posted this on its safe path; since row 81 it is held (confirmation_pending), with or without the ledger count
+      for (const [i, o] of [{ expected_grants: undefined, entitlement_to_date: undefined }, { expected_ledger_count: 1, amount_days: 2.5 }, { expected_ledger_count: 1 }].entries()) {
+        const r = await accrual([arow(e, null, { ...o, idempotency_key: `pending-${i}` })]);
+        expect(r.rows[0]).toMatchObject({ outcome: "refused", reason_code: "confirmation_pending" });
+        expect(r.counts).toMatchObject({ refused: 1, confirmation_pending: 1, posted: 0 });
+      }
+      expect(await net(e)).toBe(10);
       const { emp: h } = await employee({ annual: 18, opening: true });
       const held = await accrual([arow(h, null, { expected_ledger_count: 1 })]);
-      expect(held.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/HR must confirm/) });
+      expect(held.rows[0]).toMatchObject({ outcome: "refused", reason_code: "confirmation_pending" });
       // a needs-review confirmation is held too
       const { emp: nr } = await employee({ country: "PL" }); // Poland with no contract history: the calculator (and the database) cannot decide
       const f = await facts(U.hr, nr);
@@ -243,6 +249,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     const lapsed = async (days: number, expiry = addDays(today, -1)) => {
       const { emp } = await employee({ comp: 2 });
       const credit = (await admin(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${emp}', '${addDays(today, -200)}', 'earned', ${days}, 'holiday_worked', '${expiry}', '${SYSTEM}') returning id`))[0]!.id as string;
+      await confirmRecovery(emp); // since row 81 an expiry is posted only for a person whose Recovery balance HR has confirmed
       return { emp, credit };
     };
     it("posts exactly the lapsed remainder once; repeats and stale rows post nothing", async () => {

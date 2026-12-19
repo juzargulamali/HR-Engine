@@ -20,6 +20,27 @@ export function overallBalanceStatus(annual: BalanceStatus, recovery: BalanceSta
   return "confirmed";
 }
 
+export type BalanceKind = "annual" | "recovery";
+export const BALANCE_KIND_LABEL: Record<BalanceKind, string> = { annual: "Annual Leave", recovery: "Recovery Leave" };
+
+/** The kind HR should deal with next: a Needs review kind first, then a Pending one (Annual before Recovery); null when both are confirmed. The other kind's status is never hidden by this. */
+export function nextUnresolvedKind(annual: BalanceStatus, recovery: BalanceStatus): BalanceKind | null {
+  if (annual === "needs_review") return "annual";
+  if (recovery === "needs_review") return "recovery";
+  if (annual === "pending") return "annual";
+  if (recovery === "pending") return "recovery";
+  return null;
+}
+
+/** The accessible name of the Employees-list status shortcut: the visible word, the person, and the kind that needs action. */
+export function balanceShortcutLabel(name: string, annual: BalanceStatus, recovery: BalanceStatus): string {
+  const overall = overallBalanceStatus(annual, recovery);
+  const kind = nextUnresolvedKind(annual, recovery);
+  if (!kind) return `${BALANCE_STATUS_LABEL[overall]}. Open leave balances for ${name}: Annual and Recovery Leave are confirmed; review or correct.`;
+  const st = kind === "annual" ? annual : recovery;
+  return `${BALANCE_STATUS_LABEL[overall]}. Open leave balances for ${name}: ${BALANCE_KIND_LABEL[kind]} ${st === "needs_review" ? "needs review" : "needs confirming"}.`;
+}
+
 export interface ConfirmationRecord {
   id: string;
   confirmed_through: string;

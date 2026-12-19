@@ -88,8 +88,7 @@ await step("add an employee once (identity and job only): double click creates o
   if (!/^E\d{3,}$/.test(EMPNO)) throw new Error(`the new hire was not given a number of the shared series: ${EMPNO}`);
   if (one(`select count(*) from employees where company_id = '${AE}' and employee_number = '${EMPNO}'`) !== "1") throw new Error("a double click created more than one employee");
   await page.getByTestId("setup-checklist").waitFor();
-  for (const k of ["contract", "compensation", "documents", "account"]) if (!/To do/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} should be to do`);
-  if (!/Optional/.test(await page.getByTestId("setup-status-opening_balances").innerText())) throw new Error("opening balances should be optional");
+  for (const k of ["contract", "compensation", "documents", "account", "opening_balances"]) if (!/To do/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} should be to do`);
   await page.screenshot({ path: `${SHOTS}/profile-setup-phone.png`, fullPage: true });
   await noHScroll("the profile");
 });

@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Alert } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
+import { LeaveAutomationSection } from "./leave-automation-section";
 
 export const metadata = { title: "Background processing" };
 
@@ -10,16 +11,32 @@ export const metadata = { title: "Background processing" };
  * Administration (the layout above admits System Administrators only). The HR queue keeps one line when the processor is late. The status function itself still checks the caller's role.
  */
 export default async function BackgroundProcessingPage() {
-  const supabase = await createClient();
-  const { data: s, error } = await supabase.rpc("recovery_scheduler_status");
-  if (error || !s) return <LoadError what="the background processing status" retryHref="/admin/background-processing" />;
-  const warn = s.stale || s.open_failures > 0 || (s.windows_policy_active && !s.scheduler_ready.ready);
+  // Each section is an async function that catches its own failures and returns its own JSX (a "could not load" message, never a throw), so one cannot take the other down.
+  const [leave, processor] = await Promise.all([LeaveAutomationSection(), RecoveryProcessorSection()]);
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Background processing</h1>
-        <p className="text-muted-foreground">Health of the Recovery Leave processor and the database this app is connected to.</p>
+        <p className="text-muted-foreground">Health of the Recovery Leave processor and the database this app is connected to, and the owner&rsquo;s leave automation controls.</p>
       </div>
+      {/* Two independent sections: each reads only its own data and shows its own "could not load". A failure in one never hides the other (the owner's Pause must stay reachable). */}
+      {leave}
+      {processor}
+    </div>
+  );
+}
+
+async function RecoveryProcessorSection() {
+  let s: Awaited<ReturnType<typeof readStatus>> = null;
+  try {
+    s = await readStatus();
+  } catch {
+    s = null;
+  }
+  if (!s) return <LoadError what="the background processing status" retryHref="/admin/background-processing" />;
+  const warn = s.stale || s.open_failures > 0 || (s.windows_policy_active && !s.scheduler_ready.ready);
+  return (
+    <div className="space-y-6">
       <Card>
         <CardHeader><CardTitle>Recovery Leave background processing</CardTitle></CardHeader>
         <CardContent>
@@ -48,4 +65,10 @@ export default async function BackgroundProcessingPage() {
       </Card>
     </div>
   );
+}
+
+async function readStatus() {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("recovery_scheduler_status");
+  return error || !data ? null : data;
 }

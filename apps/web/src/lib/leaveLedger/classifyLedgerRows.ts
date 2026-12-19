@@ -71,9 +71,11 @@ export type HeldReasonCode =
   | "no_baseline_existing_employee"
   | "confirmation_needs_review"
   | "reversal_of_covered_grant"
-  | "amount_exceeds_single_posting";
+  | "amount_exceeds_single_posting"
+  | "confirmation_pending";
 
 export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
+  confirmation_pending: "HR has not confirmed this employee's Annual balance yet, so nothing is added automatically until they do",
   opening_balance_unconfirmed:
     "an opening balance is recorded for this employee/leave-type; it represents remaining entitlement, not granted-to-date, so the lifetime baseline is unknown — automatic accrual is held until HR confirms it",
   untagged_adjustment:

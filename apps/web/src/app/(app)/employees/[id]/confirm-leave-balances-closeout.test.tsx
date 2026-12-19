@@ -230,6 +230,8 @@ describe("B4: the screen after a replay says Already saved with the saved figure
     await waitFor(() => T("confirm-error"));
     expect(text("confirm-error")).toMatch(/connection was lost/i);
     expect(text("confirm-error")).toMatch(/Press Confirm again/);
+    // The button is disabled while the lost save is still settling; under load a click made too early is ignored.
+    await waitFor(() => { if ((T("confirm-submit") as HTMLButtonElement).disabled) throw new Error("still settling"); });
     fireEvent.click(T("confirm-submit"));
     await waitFor(() => T("confirm-saved"));
     expect(text("confirm-saved")).toMatch(/Already saved/);

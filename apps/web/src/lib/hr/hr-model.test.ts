@@ -11,10 +11,10 @@ const base: SetupInput = {
 };
 
 describe("computeSetup", () => {
-  it("a fresh employee has contract, pay, documents and account to do; opening balances are optional", () => {
+  it("a fresh employee has contract, pay, documents and account to do; opening balances are to do too (outstanding until confirmed)", () => {
     const steps = computeSetup(base);
-    expect(steps.map((s) => [s.key, s.status])).toEqual([["contract", "todo"], ["compensation", "todo"], ["documents", "todo"], ["opening_balances", "optional"], ["account", "todo"]]);
-    expect(setupSummary(steps)).toMatchObject({ remaining: 4, total: 4, text: "4 of 4 setup steps to do" });
+    expect(steps.map((s) => [s.key, s.status])).toEqual([["contract", "todo"], ["compensation", "todo"], ["documents", "todo"], ["opening_balances", "todo"], ["account", "todo"]]);
+    expect(setupSummary(steps)).toMatchObject({ remaining: 5, total: 5, text: "5 of 5 setup steps to do" });
     expect(steps.find((s) => s.key === "contract")!.href).toBe("/employees/e1?tab=employment&step=contract");
   });
   it("derives done from existing records; leave balances are done only when both kinds are confirmed", () => {
@@ -38,7 +38,7 @@ describe("computeSetup", () => {
     const hr = computeSetup(base).find((s) => s.key === "account")!;
     expect(hr.href).toBe("/employees/e1/onboarding");
     expect(hr.detail).toMatch(/System Administrator/);
-    expect(remainingSteps(computeSetup(base)).length).toBe(4);
+    expect(remainingSteps(computeSetup(base)).length).toBe(5);
   });
   it("people access links name the person by login when there is one", () => {
     expect(peopleAccessHref("u9", "e1", "modules")).toBe("/people-access?person=u%3Au9&tab=modules");
@@ -46,7 +46,7 @@ describe("computeSetup", () => {
 });
 
 describe("computeExceptions", () => {
-  const ex = { employeeId: "e1", employmentStatus: "active" as const, removed: false, jobTitle: "Tech", managerId: "m", managerNotExpected: false, steps: computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0 }, linkedUserId: "u" }), expiredDocuments: 0, expiringDocuments: 0, scheduledChanges: 0 };
+  const ex = { employeeId: "e1", employmentStatus: "active" as const, removed: false, jobTitle: "Tech", managerId: "m", managerNotExpected: false, steps: computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0 }, linkedUserId: "u", leaveBalances: { annual: "confirmed", recovery: "confirmed" } }), expiredDocuments: 0, expiringDocuments: 0, scheduledChanges: 0 };
   it("is quiet for a complete record", () => expect(computeExceptions(ex)).toEqual([]));
   it("names what needs action and links to it", () => {
     const e = computeExceptions({ ...ex, managerId: null, jobTitle: null, expiredDocuments: 2, scheduledChanges: 1, steps: computeSetup(base) });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-import { companyCounts, parseBatchResult, postRows, POST_BATCH_SIZE, readJobSwitch, sanitizeReason } from "./automationJob";
+import { companyCounts, parseBatchResult, postRows, POST_BATCH_SIZE, readJobSwitch, sanitizeReason, tallyOutcomes } from "./automationJob";
 
 // Pure helpers plus a MOCK rpc client (no database).
 describe("automationJob helpers", () => {
@@ -26,7 +26,8 @@ describe("automationJob helpers", () => {
     expect(posted).toHaveLength(1);
   });
   it("parses the database answer ({rows:[...]}, {results:[...]} or an array) and rejects a length or outcome mismatch", () => {
-    expect(parseBatchResult({ rows: [{ outcome: "stale", reason: "x" }] }, 1)).toEqual({ ok: true, results: [{ outcome: "stale", reason: "x" }] });
+    expect(parseBatchResult({ rows: [{ outcome: "stale", reason: "x" }] }, 1)).toEqual({ ok: true, results: [{ outcome: "stale", reason: "x", reasonCode: null }] });
+    expect(parseBatchResult({ rows: [{ outcome: "refused", reason: "Held", reason_code: "confirmation_pending" }] }, 1)).toEqual({ ok: true, results: [{ outcome: "refused", reason: "Held", reasonCode: "confirmation_pending" }] });
     expect(parseBatchResult([{ outcome: "posted" }], 1).ok).toBe(true);
     expect(parseBatchResult({ rows: [] }, 1).ok).toBe(false);
     expect(parseBatchResult({ rows: [{ outcome: "maybe" }] }, 1).ok).toBe(false);
@@ -42,8 +43,17 @@ describe("automationJob helpers", () => {
     expect((await readJobSwitch({ rpc: async () => { throw new Error("net"); } }, "comp_day_expiry")).state).toBe("unreadable");
   });
   it("counts are numbers per company only; reasons lose ids and tokens", () => {
-    const c = companyCounts([{ row: { c: "A" }, outcome: "posted", reason: null }, { row: { c: "A" }, outcome: "stale", reason: null }], (r) => r.c, { held: [{ companyId: "B" }] });
+    const c = companyCounts([{ row: { c: "A" }, outcome: "posted", reason: null, reasonCode: null }, { row: { c: "A" }, outcome: "stale", reason: null, reasonCode: null }], (r) => r.c, { held: [{ companyId: "B" }] });
     expect(c).toEqual({ by_company: { A: { posted: 1, stale: 1 }, B: { held: 1 } }, total: { posted: 1, stale: 1, held: 1 } });
+    // a refusal only because nobody confirmed that kind is a HOLD: tallied as held, never a failure and never "refused"
+    const failures: string[] = [];
+    const rows = [
+      { row: { c: "A" }, outcome: "refused" as const, reason: "Held", reasonCode: "confirmation_pending" },
+      { row: { c: "A" }, outcome: "refused" as const, reason: "Other", reasonCode: null },
+    ];
+    expect(tallyOutcomes(rows, failures)).toEqual({ posted: 0, duplicate: 0, stale: 0, refused: 1, held: 1 });
+    expect(failures).toEqual(["A posting was refused: Other"]);
+    expect(companyCounts(rows, (r) => r.c).by_company).toEqual({ A: { held: 1, refused: 1 } });
     expect(sanitizeReason("employee 11111111-1111-1111-1111-111111111111 failed with Bearer abc.def")).toBe("employee [id] failed with [removed]");
     expect(sanitizeReason(null)).toBeNull();
   });
