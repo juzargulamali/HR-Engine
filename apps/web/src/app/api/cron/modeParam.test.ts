@@ -26,7 +26,8 @@ function world() {
       employment_contracts: [],
       leave_balances: [],
       leave_ledger: [],
-      leave_balance_confirmations: [],
+      // The employee is confirmed for both kinds (the future-hire safeguard would otherwise hold them): Annual boundary long ago covering 0, Recovery any current row.
+      leave_balance_confirmations: (f) => [{ id: "c0000001-0000-0000-0000-000000000000", employee_id: E1, boundary_at: "2000-01-01T00:00:00Z", entitlement_covered: f.eq.some(([c, v]) => c === "leave_kind" && v === "annual") ? 0 : null, basis_missing_reason: null }],
       comp_day_ledger: [{ id: "c1", employee_id: E1, entry_type: "earned", days: 3, txn_date: "2026-01-01", expiry_date: "2026-06-30", reference_id: null, reversal_of_id: null, created_at: "2026-01-01T08:00:00Z" }],
     },
     rpc: {

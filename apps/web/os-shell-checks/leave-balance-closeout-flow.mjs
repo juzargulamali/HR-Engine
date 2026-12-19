@@ -125,7 +125,7 @@ async function lostResponse(label, viewport) {
     const dropped = await dropReply(/./);
     await page.getByTestId("confirm-submit").click();
     await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${E.id}' and leave_kind='annual' and status='superseded'`) === "1");
-    if (dropped() !== 1) throw new Error("the reply was not dropped, the test proved nothing");
+    await until(() => dropped() === 1).catch(() => {}); if (dropped() !== 1) throw new Error("the reply was not dropped, the test proved nothing");
     await page.getByTestId("confirm-error").waitFor();
     if (/nothing (was )?saved/i.test(await page.getByTestId("confirm-error").innerText())) throw new Error("the screen claims nothing saved after a commit");
     await page.unroute("**/*");
@@ -157,7 +157,7 @@ async function lostResponse(label, viewport) {
     const dropped = await dropReply(/./);
     await T("save").click();
     await until(() => one(`select count(*) from recovery_credit_classifications where employee_id='${Q.id}'`) === "1");
-    if (dropped() !== 1) throw new Error("the reply was not dropped");
+    await until(() => dropped() === 1).catch(() => {}); if (dropped() !== 1) throw new Error("the reply was not dropped");
     await page.unroute("**/*");
     const spend = one(`select comp_day_spendable('${Q.id}')::float8`);
     const rowsAfter = one(`select count(*) from comp_day_ledger where employee_id='${Q.id}'`);

@@ -12,8 +12,8 @@ import { displayMayReach, isDisplayUser, TV_PATH } from "@/lib/operations-tv/gat
 // same reason /login is.
 //
 // /api/cron/crm-reminders and /api/cron/employment-changes are called by the scheduler with no session cookie, so the sign-in redirect would swallow them.
-// Each authenticates itself with CRON_SECRET (lib/cron/auth.ts) and returns 401 without it. /api/cron/leave-accrual and /api/cron/comp-day-expiry are listed so that, when the
-// owner registers them (not registered in this build: apps/web/vercel.json is unchanged) and switches them on in the database, the scheduler's session-less call reaches the route.
+// Each authenticates itself with CRON_SECRET (lib/cron/auth.ts) and returns 401 without it. /api/cron/leave-accrual and /api/cron/comp-day-expiry are listed so that the
+// scheduler's session-less call (registered in apps/web/vercel.json) reaches the route; the database switches stay OFF until the owner enables each job in the app.
 // Listing a path only lets the request past the sign-in redirect: the route still refuses without the secret, and a second database switch keeps posting off. The other older /api/cron/* routes are
 // deliberately left exactly as they were.
 // /api/release-capability is a public, read-only statement of the build's capabilities (no data): the Stage C gate check asks every listed deployment for it.

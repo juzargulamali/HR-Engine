@@ -47,7 +47,13 @@ export function stubAdmin(config: { tables?: Record<string, Resolver>; rpc?: Rec
             return Promise.resolve({ error: null, count: writeRows.length }).then(resolve, reject);
           }
           calls.reads.push(table);
-          const r = config.tables?.[table];
+          let r = config.tables?.[table];
+          // Fixtures that predate the future-hire safeguard: unless a test sets the table, every employee has a current RECOVERY confirmation (Annual: nobody). A test about the safeguard sets it explicitly.
+          if (r === undefined && table === "leave_balance_confirmations") {
+            const emps = config.tables?.employees;
+            const list = Array.isArray(emps) ? (emps as Array<{ id: string }>) : [];
+            r = (f: Filters) => (f.eq.some(([c, v]) => c === "leave_kind" && v === "recovery") ? list.map((e) => ({ id: `rc-${e.id}`, employee_id: e.id })) : []);
+          }
           if (r === undefined) throw new Error(`stubAdmin: unexpected read of "${table}"`);
           const res = typeof r === "function" ? r(filters) : r;
           if (!Array.isArray(res)) return Promise.resolve({ data: null, error: { message: res.error }, count: null }).then(resolve, reject);

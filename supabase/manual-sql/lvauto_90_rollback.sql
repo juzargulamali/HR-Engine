@@ -1,11 +1,11 @@
--- GUARDED ROLLBACK (NOT ADVISED) for 20270123000900, 20270123001000 and 20270123001100 (rows 77 to 79). One transaction, safe to run twice. Roll the web app and the scheduled routes back FIRST or together:
+-- GUARDED ROLLBACK (NOT ADVISED) for 20270123000900, 20270123001000 and 20270123001100 (rows 77 to 79) AND, when installed, 20270124000100 and 20270124000200 (rows 80 and 81). There is no partial rollback of rows 80 and 81 alone: rows 80/81 replace the two posting batches, so removing them means removing rows 77 to 79 too. One transaction, safe to run twice. Roll the web app and the scheduled routes back FIRST or together:
 -- they call the functions this file drops.
 -- WHAT IT DOES (only when nothing was ever posted): drops the HR RPCs, the posting batches, the lbc_* helpers, comp_day_replay_lots and the four tables (confirmations, classifications, switches, runs). It touches NO ledger row,
 -- NO employee, NO balance, and it edits no earlier migration's object.
 -- IT REFUSES (ABORT, nothing changes) as soon as ANY of these is true, because dropping the records would leave posted balances with no explanation and no way to find them:
 --   1. any ledger row was posted by a confirmation or a classification (reference_type 'balance_confirmation' or 'recovery_classification', annual or Recovery ledger);
 --   2. any Recovery classification exists;
---   3. any automation run was recorded, or either automation switch is ON now, or either switch was EVER switched on (the audit trail has an update that set enabled = true). A switch that was never on cannot have posted a row.
+--   3. any automation run was recorded, or either automation switch is ON now, or either switch was EVER switched on (the audit trail has an update that set enabled = true, or the change log of row 80 records an enable). A switch that was never on cannot have posted a row.
 -- A confirmation that posted nothing (an exact match, or needs_review) is only dropped if you deliberately run, in this same session BEFORE this file:   set lvauto.accept_drop_unposted_confirmations = 'yes';
 -- (dropping it puts those people back to "held": the scheduled run will not accrue them until HR confirms again).
 -- FORWARD RECOVERY once anything was posted (this file will refuse, by design): NEVER delete or undo a staff balance and never edit a posted row. Switch both jobs OFF (lvauto_71_disable_jobs.sql),
@@ -51,6 +51,10 @@ begin
     end if;
   end if;
 
+  if to_regclass('public.automation_job_changes') is not null and exists (select 1 from public.automation_job_changes where action in ('enable', 'sql_enable')) then
+    raise exception 'ABORT: the change log records that a job was switched on, so a scheduled run may have posted rows. Use forward recovery (see the header). Nothing changed.';
+  end if;
+
   if to_regclass('public.leave_balance_confirmations') is not null and exists (select 1 from public.leave_balance_confirmations)
      and coalesce(current_setting('lvauto.accept_drop_unposted_confirmations', true), '') <> 'yes' then
     raise exception 'ABORT: confirmations exist that posted nothing. Dropping them puts those people back to held. If that is intended run: set lvauto.accept_drop_unposted_confirmations = ''yes''; in this session first. Nothing changed.';
@@ -62,6 +66,18 @@ declare r record;
 begin
   if to_regclass('public.leave_balance_confirmations') is null and to_regclass('public.recovery_credit_classifications') is null and to_regclass('public.automation_job_settings') is null then return; end if;
   drop trigger if exists leave_ledger_employee_lock on public.leave_ledger;
+  -- rows 80 and 81 (only reachable here when nothing was ever switched on, see the guard above): the change log, the owner binding and their functions go first.
+  drop table if exists public.automation_job_changes cascade;
+  drop table if exists public.automation_job_reviews cascade;
+  drop function if exists public.leave_automation_record_review(uuid, text, integer, text, text);
+  drop function if exists public.leave_automation_authorise_review(uuid, text, integer, text, text);
+  drop table if exists public.leave_automation_operators cascade;
+  drop function if exists public.owner_leave_automation_set(text, boolean, integer, text, text, uuid);
+  drop function if exists public.owner_leave_automation_state();
+  drop function if exists public.leave_automation_readiness();
+  drop function if exists public.leave_automation_is_operator();
+  drop function if exists public.automation_job_changes_immutable();
+  drop function if exists public.leave_automation_operators_audit();
   drop table if exists public.leave_entitlement_bases cascade;
   for r in
     select p.oid::regprocedure as sig from pg_proc p
@@ -70,7 +86,8 @@ begin
         'hr_leave_balance_facts', 'hr_confirm_leave_balances', 'hr_preview_recovery_classification', 'hr_classify_recovery_credit', 'hr_leave_balance_status', 'hr_leave_automation_status',
         'hr_replay_receipt', 'hr_preview_recovery_breakdown',
         'leave_accrual_post_batch', 'comp_expiry_post_batch', 'automation_job_enabled', 'automation_record_run', 'comp_day_replay_lots', 'leave_ledger_employee_lock',
-        'leave_balance_confirmations_immutable', 'recovery_credit_classifications_immutable', 'automation_job_settings_audit'))
+        'leave_balance_confirmations_immutable', 'recovery_credit_classifications_immutable', 'automation_job_settings_audit',
+        'automation_job_settings_version_bump', 'automation_job_settings_log_change'))
   loop
     execute format('drop function if exists %s cascade', r.sig);
   end loop;

@@ -219,12 +219,15 @@ describe("confirming one person leaves everyone else untouched; other companies;
     const stub = world({ employees: [...held, opening, adjusted, newHire, other], ledger, confirmations: [confirmation(opening.id, 60)] });
     const body = await (await get(stub, "?mode=preview")).json();
     const posted = body.postings.map((p: { employeeId: string }) => p.employeeId).sort();
-    expect(posted).toEqual([opening.id, newHire.id].sort());
+    // The genuine new hire used to post on the clean-history path; without a current confirmation they are now held (confirmation_pending), like everyone else unconfirmed.
+    expect(posted).toEqual([opening.id]);
     const heldIds = body.held_for_hr_reconciliation.map((h: { employeeId: string }) => h.employeeId).sort();
-    expect(heldIds).toEqual([...held, adjusted, other].map((e) => e.id).sort());
+    expect(heldIds).toEqual([...held, adjusted, newHire, other].map((e) => e.id).sort());
+    expect(body.held_for_hr_reconciliation.find((h: { employeeId: string }) => h.employeeId === newHire.id)?.reasonCode).toBe("confirmation_pending");
     expect(body.confirmedAccounts).toBe(1);
     expect(body.unconfirmed.map((u: { employeeId: string }) => u.employeeId).sort()).toEqual([...held, adjusted, newHire, other].map((e) => e.id).sort());
     expect(body.unconfirmed.find((u: { employeeId: string }) => u.employeeId === other.id)).toMatchObject({ companyId: B, outcome: "held" });
+    expect(body.unconfirmed.find((u: { employeeId: string }) => u.employeeId === newHire.id)).toMatchObject({ outcome: "held", reasonCode: "confirmation_pending" });
     expect(stub.calls.rpcs.filter((r) => r.fn === "leave_accrual_post_batch")).toEqual([]); // preview wrote nothing
   });
 });
@@ -250,13 +253,20 @@ describe("gating, bookkeeping and failure (mock admin client)", () => {
     expect(stub.calls.rpcs).toEqual([]);
   });
 
-  it("switch OFF: 200 status 'disabled' with the preview body, nothing posted, nothing recorded", async () => {
+  it("switch OFF: a scheduled call answers 200 'disabled' CHEAPLY: it reads no employee, policy or ledger data, plans nothing, posts nothing and records no run; the preview still works", async () => {
     const stub = confirmedWorld({ rpc: { automation_job_enabled: () => ({ data: false, error: null }) } });
     const res = await get(stub);
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body).toMatchObject({ status: "disabled", entriesPosted: 0, wouldPost: 1 });
+    expect(body).toMatchObject({ status: "disabled", entriesPosted: 0 });
+    expect(body.wouldPost).toBeUndefined();
+    expect(stub.calls.reads).toEqual([]);
     expect(stub.calls.rpcs.map((r) => r.fn)).toEqual(["automation_job_enabled"]);
+    expect(stub.calls.inserts).toEqual([]);
+    expect(stub.calls.upserts).toEqual([]);
+    const preview = world({ employees: [E], ledger: oldRows, confirmations: [confirmation(E.id, 60)], rpc: { automation_job_enabled: () => ({ data: false, error: null }) } });
+    expect((await (await get(preview, "?mode=preview")).json()).mode).toBe("preview");
+    expect(preview.calls.rpcs).toEqual([]);
   });
 
   it("switch unreadable (error, or an answer that is not a boolean): 500, no reads, no writes", async () => {

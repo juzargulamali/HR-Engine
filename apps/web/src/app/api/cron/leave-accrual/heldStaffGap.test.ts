@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 describe("GAP REPRODUCTION (mock admin client): the eight held staff today", () => {
-  it("holds all eight with their reason codes, posts only the genuine new hire, never touches another company's employee's decision, and writes nothing in preflight", async () => {
+  it("holds all eight with their reason codes, holds the genuine new hire as confirmation_pending (nothing posts), never touches another company's employee's decision, and writes nothing in preflight", async () => {
     const stub = admin();
     vi.mocked(createAdminClient).mockReturnValue(stub.client as never);
     const body = await (await get("?mode=preflight")).json();
@@ -72,11 +72,12 @@ describe("GAP REPRODUCTION (mock admin client): the eight held staff today", () 
     for (const e of held) expect(reasonOf(e.id)).toBe("no_baseline_existing_employee");
     expect(reasonOf(withOpening.id)).toBe("opening_balance_unconfirmed");
     expect(reasonOf(withAdjustment.id)).toBe("untagged_adjustment");
-    expect(reasonOf(newHire.id)).toBeUndefined();
+    // FUTURE-HIRE SAFEGUARD (DESIGN4): the genuine new hire used to post on the clean-history path; without a current confirmation they are now held too.
+    expect(reasonOf(newHire.id)).toBe("confirmation_pending");
     expect(reasonOf(otherCompany.id)).toBe("no_baseline_existing_employee");
-    expect(body.held_for_hr_reconciliation).toHaveLength(9);
-    // Only the genuine new hire would post (one row), for exactly the calculator figure.
-    expect(body.wouldPost).toBe(1);
+    expect(body.held_for_hr_reconciliation).toHaveLength(10);
+    // Nobody posts until HR confirms (the genuine new hire included), though the calculator would owe the new hire a figure.
+    expect(body.wouldPost).toBe(0);
     expect(computeAnnualLeaveEntitlementToDate({ countryCode: "AE", hireDate: "2026-01-01", asOfDate: "2026-12-19" })).toBeGreaterThan(0);
     expect(stub.calls.upserts).toEqual([]);
     expect(stub.calls.inserts).toEqual([]);
@@ -89,12 +90,12 @@ describe("GAP REPRODUCTION (mock admin client): the eight held staff today", () 
     expect(body.held_for_hr_reconciliation.map((h: { employeeId: string }) => h.employeeId)).toContain(withOpening.id);
   });
 
-  it("GAP: an UNCONFIRMED employee with a valid grant history is topped up to the LIFETIME entitlement today (60 less the 10 already granted = 50), which a confirmed employee must never be", async () => {
+  it("an UNCONFIRMED employee with a valid grant history is no longer topped up to the lifetime entitlement: held as confirmation_pending until HR confirms", async () => {
     const e = held[0]!;
     const stub = admin([{ id: "G1", employee_id: e.id, leave_type_code: "annual", entry_type: "accrual", amount_days: 10, reference_type: "policy_run", reversal_of_id: null, txn_date: "2025-12-31", created_at: "2025-12-31T08:00:00Z" }]);
     vi.mocked(createAdminClient).mockReturnValue(stub.client as never);
     const body = await (await get("?mode=preflight")).json();
-    expect(body.held_for_hr_reconciliation.map((h: { employeeId: string }) => h.employeeId)).not.toContain(e.id);
-    expect(body.wouldPost).toBe(2); // the new hire and this person
+    expect(body.held_for_hr_reconciliation.find((h: { employeeId: string }) => h.employeeId === e.id)?.reasonCode).toBe("confirmation_pending");
+    expect(body.wouldPost).toBe(0);
   });
 });

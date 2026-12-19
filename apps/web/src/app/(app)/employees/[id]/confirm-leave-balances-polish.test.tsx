@@ -72,3 +72,19 @@ describe("both kinds unreconstructable: nothing can be previewed", () => {
     expect(T("basis-recovery-unknown").textContent).toMatch(/Recovery note/);
   });
 });
+
+describe("card summary (closed): both kinds' status stay visible and the next unresolved kind is named", () => {
+  it("Annual confirmed, Recovery pending: next is Recovery Leave and the Annual status is not lost", () => {
+    renderCard(makeFacts({ annual: { status: "confirmed" }, recovery: { status: "pending" } }));
+    expect(T("summary-annual").dataset.status).toBe("confirmed");
+    expect(T("summary-recovery").dataset.status).toBe("pending");
+    expect(T("next-balance").textContent).toBe("Next: Recovery Leave");
+  });
+  it("needs review outranks pending; both confirmed names no next kind", () => {
+    renderCard(makeFacts({ annual: { status: "pending" }, recovery: { status: "needs_review" } }));
+    expect(T("next-balance").textContent).toBe("Next: Recovery Leave");
+    cleanup();
+    renderCard(makeFacts({ annual: { status: "confirmed" }, recovery: { status: "confirmed" } }));
+    expect(Q("next-balance")).toBeNull();
+  });
+});

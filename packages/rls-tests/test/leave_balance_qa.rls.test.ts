@@ -521,7 +521,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       expect([f.annual.safe_unconfirmed_path, f.automation_next.annual]).toEqual([false, expect.stringMatching(/^Held: a manual adjustment without a known source/)]);
     });
 
-    it("the posting batch applies the same safe path at write time: an unconfirmed employee whose only rows are deductions, created long after hire, stays held", async () => {
+    it("the posting batch holds an unconfirmed employee whose only rows are deductions, created long after hire (row 81: held as confirmation_pending before any ledger rule is looked at)", async () => {
       if (!hasBasis) return;
       await setSwitch("leave_accrual", true);
       try {
@@ -531,7 +531,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
         const row = { employee_id: e, leave_type_code: "annual", amount_days: 2, txn_date: today, idempotency_key: `held:${e}`, max_balance_days: null, expected_confirmation_id: null, expected_ledger_count: 1,
           expected_hire_date: ev.h, expected_country: ev.c, expected_fte_signature: ev.sig, expected_policy_version_id: ev.pol };
         const out = (await admin(`select leave_accrual_post_batch('${id()}', '${JSON.stringify([row])}'::jsonb) as v`))[0]!.v.rows[0] as Row;
-        expect(out).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/nothing proves a valid starting history/) });
+        expect(out).toMatchObject({ outcome: "refused", reason_code: "confirmation_pending", reason: expect.stringMatching(/not confirmed yet/) });
         expect(await net(e)).toBe(-2);
       } finally {
         await setSwitch("leave_accrual", false);
@@ -589,6 +589,9 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
         const exp = async (o: Row) => ((await admin(`select comp_expiry_post_batch('${id()}', '${JSON.stringify([{ employee_id: rc, credit_id: credit, days: 2, txn_date: today, idempotency_key: `x:${id()}`, ...o }])}'::jsonb) as v`))[0]!.v.rows as Row[])[0]!;
         expect(await exp({ expected_country: "PL" })).toMatchObject({ outcome: "stale", reason: expect.stringMatching(/country changed/) });
         expect(await exp({})).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/does not carry the country/) });
+        // row 81: an expiry is posted only for a person whose Recovery balance HR has confirmed
+        expect(await exp({ expected_country: "AE" })).toMatchObject({ outcome: "refused", reason_code: "confirmation_pending" });
+        await confirm(U.hr, rc, { recovery: { figure: Number((await admin(`select comp_day_spendable('${rc}') as v`))[0]!.v) } });
         expect(await exp({ expected_country: "AE" })).toMatchObject({ outcome: "posted" });
       } finally {
         await setSwitch("leave_accrual", false);

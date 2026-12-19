@@ -3,7 +3,7 @@
 import { useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { classifyRecoveryCredit, confirmLeaveBalances, loadLeaveBalanceFacts, previewLeaveBalanceConfirmation, previewRecoveryClassification, type ConfirmResult } from "@/lib/actions/leaveBalanceConfirmation";
-import { confirmationDifference, connectionLostMessage, days, lapsedSweepText, MAX_FIGURE, parseFigure, reversedDatesProblem, reviewedOfPart, signed, NO_TEST_APPROVAL_NOTE, type ClassificationPreview, type ConfirmMode, type KindPreview, type LeaveBalanceFacts, type LeaveBalancePreview, type RecoveryCredit } from "@/lib/hr/leaveBalances";
+import { BALANCE_KIND_LABEL, nextUnresolvedKind, confirmationDifference, connectionLostMessage, days, lapsedSweepText, MAX_FIGURE, parseFigure, reversedDatesProblem, reviewedOfPart, signed, NO_TEST_APPROVAL_NOTE, type ClassificationPreview, type ConfirmMode, type KindPreview, type LeaveBalanceFacts, type LeaveBalancePreview, type RecoveryCredit } from "@/lib/hr/leaveBalances";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,6 +99,7 @@ export function ConfirmLeaveBalancesCard({
   // Shortcut rules come only from the database's facts: never offered when it says a fresh start is not allowed, or when a confirmation already exists; the Recovery zero is only
   // filled in when Recovery has no history at all (a zero would otherwise try to overwrite existing Recovery days).
   const recoveryHasHistory = facts.recovery.fresh_zero_allowed !== undefined ? !facts.recovery.fresh_zero_allowed : !!(facts.recovery.has_ledger_history || facts.recovery.credits.length > 0 || facts.recovery.spendable !== 0 || facts.recovery.current);
+  const nextKind = nextUnresolvedKind(facts.annual.status, facts.recovery.status);
   const showShortcut = facts.annual.fresh_start_allowed && !facts.annual.current && !facts.recovery.current;
 
   /** Every edit calls this first: it makes any preview that is in flight or shown obsolete. */
@@ -255,6 +256,11 @@ export function ConfirmLeaveBalancesCard({
       <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
         Confirm leave balances{" "}
         <BalanceStatusBadge status={facts.annual.status === "needs_review" || facts.recovery.status === "needs_review" ? "needs_review" : facts.annual.status === "confirmed" && facts.recovery.status === "confirmed" ? "confirmed" : "pending"} testId="status-overall" />
+        <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-muted-foreground" data-testid="summary-kinds">
+          <BalanceStatusBadge status={facts.annual.status} label="Annual" testId="summary-annual" />
+          <BalanceStatusBadge status={facts.recovery.status} label="Recovery" testId="summary-recovery" />
+          {nextKind ? <span data-testid="next-balance">Next: {BALANCE_KIND_LABEL[nextKind]}</span> : null}
+        </span>
       </summary>
       <div className="mt-3 space-y-4">
         <p className="text-sm text-muted-foreground" data-testid="opening-balances-context">

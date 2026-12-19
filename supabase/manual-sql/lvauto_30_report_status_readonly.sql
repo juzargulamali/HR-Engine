@@ -1,7 +1,7 @@
 -- READ-ONLY aggregate report: how far the leave balance confirmation has got, by company. Changes nothing. Counts only: no names, no per-person days.
 -- WOULD-POST TOTALS ARE NOT AVAILABLE FROM SQL: the amount a scheduled run would post is computed by the application from the policy engine, the confirmation and the dates.
 -- Do not read the counts below as "days that will be posted". They say how many people are waiting for HR, not how much will be credited.
--- Eligible = active, not deleted. annual_status / recovery_status follow hr_leave_balance_status(): the application shows pending, confirmed or needs_review.
+-- Eligible = active, not deleted (the readiness review in the app also requires the hire date to be today or earlier in the person's own calendar and explains the exclusions). annual_status / recovery_status follow hr_leave_balance_status(): the application shows pending, confirmed or needs_review.
 -- hr_leave_balance_status() needs an HR session, so this report recomputes the three counts from the tables the SQL editor can read.
 with elig as (
   select e.id, e.company_id from employees e where e.employment_status = 'active' and e.deleted_at is null
@@ -15,7 +15,7 @@ select 2, c.legal_name, 'annual leave: confirmed', count(*)::text from elig e jo
 union all
 select 3, c.legal_name, 'annual leave: confirmed but needs review (entitlement basis missing)', count(*)::text from elig e join companies c on c.id = e.company_id join cur on cur.employee_id = e.id and cur.leave_kind = 'annual' and cur.outcome = 'needs_review' group by c.id, c.legal_name
 union all
-select 4, c.legal_name, 'annual leave: no confirmation yet (includes people whose clean ledger the scheduled run accrues without one; see the held-reason rows)', count(*)::text from elig e join companies c on c.id = e.company_id where not exists (select 1 from cur where cur.employee_id = e.id and cur.leave_kind = 'annual') group by c.id, c.legal_name
+select 4, c.legal_name, 'annual leave: no confirmation yet (since row 81 the scheduled run HOLDS every one of them until HR confirms; the held-reason rows say why the ledger cannot be trusted)', count(*)::text from elig e join companies c on c.id = e.company_id where not exists (select 1 from cur where cur.employee_id = e.id and cur.leave_kind = 'annual') group by c.id, c.legal_name
 union all
 select 5, c.legal_name, 'Recovery: confirmed', count(*)::text from elig e join companies c on c.id = e.company_id join cur on cur.employee_id = e.id and cur.leave_kind = 'recovery' group by c.id, c.legal_name
 union all

@@ -14,7 +14,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { InfoHint } from "@/components/ui/info-hint";
 import { loadDirectoryExceptions } from "@/lib/hr/directory-data";
 import { idsWithStatus, readAutomationStatus, readBalanceStatuses, rowOverall, type RpcClient } from "@/lib/hr/leaveBalanceData";
-import { automationLine, BALANCE_FILTER_VALUES, filterToStatus, type BalanceFilter } from "@/lib/hr/leaveBalances";
+import { automationLine, balanceShortcutLabel, BALANCE_FILTER_VALUES, filterToStatus, type BalanceFilter } from "@/lib/hr/leaveBalances";
 import { BalanceStatusBadge } from "./[id]/balance-status-badge";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -244,7 +244,12 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                   {statusByEmployee ? (
                     <TableCell data-testid="employee-balance-status">
                       {statusByEmployee.get(e.id) ? (
-                        <Link href={`/employees/${e.id}?tab=leave&step=opening-balances#opening-balances`} className="inline-flex min-h-11 items-center hover:underline">
+                        <Link
+                          href={`/employees/${e.id}?tab=leave&step=opening-balances#opening-balances`}
+                          className="inline-flex min-h-11 min-w-11 items-center hover:underline"
+                          aria-label={balanceShortcutLabel(`${e.first_name} ${e.last_name}`, statusByEmployee.get(e.id)!.annual_status, statusByEmployee.get(e.id)!.recovery_status)}
+                          data-testid="balance-shortcut"
+                        >
                           <BalanceStatusBadge status={rowOverall(statusByEmployee.get(e.id)!)} />
                         </Link>
                       ) : <span className="text-sm text-muted-foreground">—</span>}
