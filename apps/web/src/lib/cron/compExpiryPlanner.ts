@@ -34,6 +34,8 @@ export interface ExpiryPosting {
   partial: boolean;
   txnDate: string;
   idempotencyKey: string;
+  /** The country the plan resolved the time zone from; the posting function refuses the row as stale when the employee's country changed since (QA PR #131, D3). */
+  expectedCountry: string;
 }
 export interface ExpiryPlan {
   postings: ExpiryPosting[];
@@ -122,6 +124,7 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
         partial: p.partial,
         txnDate: employeeToday,
         idempotencyKey: prior === 0 ? `expiry:${p.earnedEntryId}` : `expiry:${p.earnedEntryId}:${prior}`,
+        expectedCountry: countryByEmployee.get(employeeId) as string, // resolved above: every employee here has a known country
       });
     }
   }

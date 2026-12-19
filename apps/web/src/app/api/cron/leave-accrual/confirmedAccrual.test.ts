@@ -38,7 +38,7 @@ function world(w: World) {
   const countries = w.countries ?? ["AE"];
   return stubAdmin({
     tables: {
-      policy_versions: countries.map((c) => ({ id: POLICY(c), country_code: c })),
+      policy_versions: countries.map((c) => ({ id: POLICY(c), country_code: c, effective_from: "2020-01-01", effective_to: null })),
       policy_leave_types: countries.map((c) => ({ policy_version_id: POLICY(c), leave_type_code: "annual", accrual_method: c === "PL" ? "annual_grant" : "per_service_year", accrual_rate_per_period: null, max_balance_days: w.maxBalance ?? null, min_service_days_to_accrue: 0 })),
       employees: w.employees,
       employment_contracts: w.contracts ?? [],
@@ -273,7 +273,7 @@ describe("gating, bookkeeping and failure (mock admin client)", () => {
     at("2027-01-01T12:00:00Z");
     const broken = stubAdmin({
       tables: {
-        policy_versions: [{ id: POLICY("AE"), country_code: "AE" }],
+        policy_versions: [{ id: POLICY("AE"), country_code: "AE", effective_from: "2020-01-01", effective_to: null }],
         policy_leave_types: [{ policy_version_id: POLICY("AE"), leave_type_code: "annual", accrual_method: "per_service_year", accrual_rate_per_period: null, max_balance_days: null, min_service_days_to_accrue: 0 }],
         employees: [E],
         employment_contracts: [],
@@ -295,7 +295,7 @@ describe("gating, bookkeeping and failure (mock admin client)", () => {
     at("2027-01-01T12:00:00Z");
     const broken = stubAdmin({
       tables: {
-        policy_versions: [{ id: POLICY("AE"), country_code: "AE" }],
+        policy_versions: [{ id: POLICY("AE"), country_code: "AE", effective_from: "2020-01-01", effective_to: null }],
         policy_leave_types: [{ policy_version_id: POLICY("AE"), leave_type_code: "annual", accrual_method: "per_service_year", accrual_rate_per_period: null, max_balance_days: null, min_service_days_to_accrue: 0 }],
         employees: [E], employment_contracts: [], leave_balances: [], leave_ledger: [],
         leave_balance_confirmations: () => ({ error: "relation does not exist" }),

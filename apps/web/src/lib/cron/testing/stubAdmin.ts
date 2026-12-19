@@ -3,7 +3,7 @@
  * It serves canned rows (paged, with an exact count, like the real paged reads) and records every write and rpc so a test can prove "nothing was written".
  * It does not run any SQL: the real-PostgreSQL planner/posting tests live in the rls-tests package and exercise the actual functions.
  */
-export type Filters = { eq: Array<[string, unknown]>; in: Array<[string, unknown[]]>; select: string; table: string };
+export type Filters = { eq: Array<[string, unknown]>; in: Array<[string, unknown[]]>; gte: Array<[string, unknown]>; lte: Array<[string, unknown]>; or: string[]; select: string; table: string };
 type Resolver = unknown[] | ((f: Filters) => unknown[] | { error: string });
 export interface StubCalls {
   upserts: Array<{ table: string; rows: unknown[] }>;
@@ -17,7 +17,7 @@ export function stubAdmin(config: { tables?: Record<string, Resolver>; rpc?: Rec
   const calls: StubCalls = { upserts: [], inserts: [], rpcs: [], reads: [] };
   const client = {
     from(table: string) {
-      const filters: Filters = { eq: [], in: [], select: "", table };
+      const filters: Filters = { eq: [], in: [], gte: [], lte: [], or: [], select: "", table };
       let range: [number, number] | null = null;
       let wantsCount = false;
       let write: "upsert" | "insert" | null = null;
@@ -36,9 +36,9 @@ export function stubAdmin(config: { tables?: Record<string, Resolver>; rpc?: Rec
         eq: (c: string, v: unknown) => (filters.eq.push([c, v]), b),
         in: (c: string, v: unknown[]) => (filters.in.push([c, v]), b),
         is: () => b,
-        gte: () => b,
-        lte: () => b,
-        or: () => b,
+        gte: (c: string, v: unknown) => (filters.gte.push([c, v]), b),
+        lte: (c: string, v: unknown) => (filters.lte.push([c, v]), b),
+        or: (expr: string) => (filters.or.push(expr), b),
         upsert: (rows: unknown[]) => ((write = "upsert"), (writeRows = rows), b),
         insert: (rows: unknown[]) => ((write = "insert"), (writeRows = rows), b),
         then(resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) {
