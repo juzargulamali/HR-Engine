@@ -104,6 +104,16 @@ describe("mapConfirmError", () => {
   });
 });
 
+describe("automation status (database shape)", () => {
+  it("reads { jobs: [...] } as hr_leave_automation_status returns it, and passes P0001 messages through", () => {
+    const jobs = parseAutomationStatus({ jobs: [{ job_key: "leave_accrual", enabled: false, last_run: null }], confirmations: { eligible: 3 } })!;
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.job).toBe("leave_accrual");
+    expect(mapConfirmError({ code: "P0001", message: "The Annual figure is not valid." }).message).toBe("The Annual figure is not valid.");
+    expect(mapConfirmError({ code: "XX000", message: "internal secret detail" }).message).not.toContain("secret");
+  });
+});
+
 describe("automation status", () => {
   it("parses an array or an object keyed by job; says off plainly; never needs secrets", () => {
     const jobs = parseAutomationStatus([{ job_key: "leave_accrual", enabled: false }, { job_key: "comp_day_expiry", enabled: true, last_run: { finished_at: "2026-12-18T01:00:00Z", outcome: "completed", reason: null, counts: { held: 3 } } }])!;

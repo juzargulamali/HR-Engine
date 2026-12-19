@@ -266,7 +266,8 @@ export function mapConfirmError(error: { message?: string | null; code?: string 
   if (code === "40001" || /balances changed since you opened/i.test(message)) return { message: STALE_MESSAGE, stale: true };
   if (code === "42501" || /permission denied|row-level security|not authori[sz]ed/i.test(message)) return { message: "Only an active HR Admin of this employee's company can confirm leave balances.", stale: false };
   if (code === "23505" || /idempotency|already used/i.test(message)) return { message: "This confirmation was already saved with different figures. Reload and review the current balances.", stale: false };
-  if (KNOWN.some((re) => re.test(message))) return { message, stale: false };
+  // P0001 is a message this application's own functions raised in plain words for HR; any other database error is never echoed.
+  if (code === "P0001" || KNOWN.some((re) => re.test(message))) return { message, stale: false };
   return { message: fallback, stale: false };
 }
 
@@ -289,6 +290,9 @@ const JOB_LABEL: Record<string, string> = { leave_accrual: "Annual Leave accrual
 /** Reads the status defensively (array of jobs or an object keyed by job); returns null when the shape is not understood so the screen says it could not load. */
 export function parseAutomationStatus(data: unknown): AutomationJobStatus[] | null {
   if (!data || typeof data !== "object") return null;
+  // The database answers { jobs: [...], confirmations: {...} } (hr_leave_automation_status); older shapes stay accepted.
+  const jobsField = (data as { jobs?: unknown }).jobs;
+  if (Array.isArray(jobsField)) data = jobsField;
   const entries: [string, Record<string, unknown>][] = Array.isArray(data)
     ? (data as Record<string, unknown>[]).filter((x) => x && typeof x === "object").map((x) => [String(x.job_key ?? x.job ?? ""), x])
     : Object.entries(data as Record<string, unknown>).filter(([, v]) => v && typeof v === "object").map(([k, v]) => [k, v as Record<string, unknown>]);
