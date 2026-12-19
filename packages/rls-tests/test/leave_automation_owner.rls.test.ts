@@ -94,9 +94,15 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     const r = await readiness();
     return ((await asService("select leave_automation_record_review($1, $2, $3, $4, $5) as v", [o.actor ?? U.owner, job, r.jobs[job].state_version, r.fingerprint, hash]))[0] as Row).v as Row;
   };
+  /** the final decision the app takes at the moment of the click, after recomputing the effect (service role only) */
+  const authorise = async (job: string, hash: string, o: { actor?: string } = {}) => {
+    const r = await readiness();
+    return ((await asService("select leave_automation_authorise_review($1, $2, $3, $4, $5) as v", [o.actor ?? U.owner, job, r.jobs[job].state_version, r.fingerprint, hash]))[0] as Row).v as Row;
+  };
   /** record a genuine review, then enable with the CURRENT version and fingerprint, exactly what the app does after a fresh review */
   async function enableFresh(job: string, request = id()) {
     expect((await recordReview(job, "reviewed-effect")).status).toBe("recorded");
+    expect((await authorise(job, "reviewed-effect")).status).toBe("authorised");
     const r = await readiness();
     return setJob(job, true, { version: r.jobs[job].state_version, fp: r.fingerprint, hash: "reviewed-effect", request });
   }
@@ -274,6 +280,7 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     const r = await readiness();
     const req = id();
     expect((await recordReview("leave_accrual", "effect-1")).status).toBe("recorded");
+    expect((await authorise("leave_accrual", "effect-1")).status).toBe("authorised");
     const first = await setJob("leave_accrual", true, { version: r.jobs.leave_accrual.state_version, fp: r.fingerprint, hash: "effect-1", request: req });
     expect(first).toMatchObject({ status: "enabled", job: "leave_accrual", enabled: true, state_version: 1, request_id: req });
     // the double click: same request id, original result, no second change
@@ -561,5 +568,44 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     await expect(db.asUser(U.owner, async (q) => q("insert into leave_automation_operators (user_id) values ($1)", [U.hrA]))).rejects.toThrow(/row-level security|permission denied/i);
     expect((await admin(`select count(*)::int as c from leave_automation_operators where user_id = '${U.hrA}'`))[0]!.c).toBe(0);
     expect(await unrelatedFingerprint()).toBe(unrelatedBefore);
+  });
+
+  it("the final decision needs the CURRENT effect: a recorded review that was never authorised, or authorised more than 2 minutes ago, or authorised for a different effect, does not enable or resume; a fresh authorisation enables exactly once", async () => {
+    expect(await setJob("leave_accrual", false, { version: null, fp: null, hash: null })).toMatchObject({ status: "paused" });
+    const go = (hash: string, request = id()) => {
+      return readiness().then((r) => setJob("leave_accrual", true, { version: r.jobs.leave_accrual.state_version, fp: r.fingerprint, hash, request }));
+    };
+    // an earlier test left a leaver's Recovery credit that blocks readiness: remove lapsed dated credits that were never expired, so the owner's gate is open here
+    await admin(`delete from comp_day_ledger where entry_type = 'earned' and expiry_date < current_date and not exists (select 1 from comp_day_ledger x where x.employee_id = comp_day_ledger.employee_id and x.entry_type = 'expired')`);
+    // 1. recorded but never authorised (the planner effect was not re-checked at the click): the old reviewed effect cannot switch it on directly
+    expect((await recordReview("leave_accrual", "effect-A")).status).toBe("recorded");
+    expect(await go("effect-A")).toMatchObject({ status: "review_again" });
+    expect((await sw("leave_accrual")).enabled).toBe(false);
+    // 2. the effect changed (the same totals and statuses, so the fingerprint is unchanged, but another dated credit is due): the app finds effect-B at the click and cannot authorise effect-A
+    expect((await authorise("leave_accrual", "effect-B")).status).toBe("review_again");
+    expect(await go("effect-B")).toMatchObject({ status: "review_again" });
+    expect((await sw("leave_accrual")).enabled).toBe(false);
+    // 3. an authorisation older than 2 minutes does not count
+    expect((await authorise("leave_accrual", "effect-A")).status).toBe("authorised");
+    await admin(`update automation_job_reviews set authorised_at = now() - interval '3 minutes' where effect_hash = 'effect-A' and consumed_at is null`);
+    expect(await go("effect-A")).toMatchObject({ status: "review_again" });
+    expect((await sw("leave_accrual")).enabled).toBe(false);
+    // 4. a stale switch version cannot be authorised
+    const r = await readiness();
+    const staleVersion = ((await asService("select leave_automation_authorise_review($1, $2, $3, $4, $5) as v", [U.owner, "leave_accrual", r.jobs.leave_accrual.state_version - 1, r.fingerprint, "effect-A"]))[0] as Row).v as Row;
+    expect(staleVersion.status).toBe("review_again");
+    // 5. a fresh review, authorised now: resumes exactly once; a replay returns the original result and a later pause is untouched
+    expect((await recordReview("leave_accrual", "effect-A")).status).toBe("recorded");
+    expect((await authorise("leave_accrual", "effect-A")).status).toBe("authorised");
+    const req = id();
+    const resumed = await go("effect-A", req);
+    expect(resumed).toMatchObject({ status: "enabled", enabled: true });
+    expect(await go("effect-A", req)).toMatchObject({ status: "enabled", replayed: true });
+    expect((await changes()).filter((c) => c.request_id === req)).toHaveLength(1);
+    expect(await setJob("leave_accrual", false, { version: null, fp: null, hash: null })).toMatchObject({ status: "paused" });
+    expect(await go("effect-A", req)).toMatchObject({ status: "enabled", replayed: true });
+    expect((await sw("leave_accrual")).enabled).toBe(false);
+    // the consumed review cannot be used again
+    expect(await go("effect-A")).toMatchObject({ status: "review_again" });
   });
 });

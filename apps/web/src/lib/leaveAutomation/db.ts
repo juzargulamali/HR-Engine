@@ -238,3 +238,24 @@ export function recordReview(serviceClient: DbClient, a: { actorUserId: string; 
     parseRecordReview,
   );
 }
+
+export type AuthoriseReviewResult = { status: "authorised" } | { status: "review_again" };
+export function parseAuthoriseReview(data: unknown): AuthoriseReviewResult | null {
+  const o = obj(data);
+  if (!o) return null;
+  if (o.status === "authorised" && typeof o.review_id === "string" && o.review_id) return { status: "authorised" };
+  if (o.status === "review_again") return { status: "review_again" };
+  return null;
+}
+/**
+ * leave_automation_authorise_review(...): SERVICE ROLE ONLY. The final decision: called at the moment the owner presses Enable or Resume, after the server has recomputed the planned effect NOW and found it equal to the
+ * reviewed one. The database refuses the owner's own enable unless a review was authorised within the last 2 minutes, so a stale review cannot be replayed by a direct call.
+ */
+export function authoriseReview(serviceClient: DbClient, a: { actorUserId: string; job: JobKey; stateVersion: number; readinessFingerprint: string; effectHash: string }): Promise<DbResult<AuthoriseReviewResult>> {
+  return call(
+    serviceClient,
+    "leave_automation_authorise_review",
+    { p_actor: a.actorUserId, p_job: a.job, p_state_version: a.stateVersion, p_readiness_fingerprint: a.readinessFingerprint, p_effect_hash: a.effectHash },
+    parseAuthoriseReview,
+  );
+}

@@ -158,15 +158,97 @@ describe("Leave automation panel", () => {
     await waitFor(() => expect(actions.enableLeaveAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ reviewHash: "h2" })));
   });
 
-  it("Enable is disabled and the reasons are shown while the job is not ready (for example people left to check, or the server needs setup)", async () => {
+  it("while the job is not ready the reasons are shown and there is NO Enable (a Review again button instead), for example people left to check, or the server needs setup", async () => {
     actions.reviewLeaveAutomation.mockResolvedValue({ status: "ok", view: view("leave_accrual", "h1", { ready: false, reasons: ["2 employees still need their balances checked."], needsSetup: ["The scheduler's secret (CRON_SECRET) is not set on the server, so scheduled runs would be refused."] }) });
     render(<LeaveAutomationPanel rows={rowsOff} checks={{ ...checks, left: 2, confirmed: 6 }} />);
     fireEvent.click(tid("leave-automation-review-leave_accrual"));
-    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
-    expect((tid("leave-automation-enable-leave_accrual") as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => tid("leave-automation-reasons-leave_accrual"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    expect(tid("leave-automation-review-leave_accrual").textContent).toBe("Review again");
     expect(tid("leave-automation-reasons-leave_accrual").textContent).toContain("2 employees still need their balances checked.");
     expect(tid("leave-automation-setup-leave_accrual").textContent).toContain("Needs setup:");
     expect(tid("leave-automation-setup-leave_accrual").textContent).toContain("CRON_SECRET");
+  });
+
+  it("a revised summary that could not be recorded (not ready) shows no Enable, only Review again; the owner is never offered a button that cannot work", async () => {
+    actions.reviewLeaveAutomation.mockResolvedValue({ status: "ok", view: view("leave_accrual") });
+    actions.enableLeaveAutomation.mockResolvedValue({ status: "review_again", view: view("leave_accrual", "h2", { ready: false, reasons: ["The review could not be recorded. Press Review again."] }), message: "Something changed since you reviewed. Check the new summary before switching on." });
+    render(<LeaveAutomationPanel rows={rowsOff} checks={checks} />);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-enable-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-reasons-leave_accrual").textContent).toContain("could not be recorded"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    expect(actions.enableLeaveAutomation).toHaveBeenCalledTimes(1); // no automatic second attempt
+  });
+
+  it("a successful Review followed by a FAILED Review leaves no stale Enable on screen", async () => {
+    actions.reviewLeaveAutomation.mockResolvedValueOnce({ status: "ok", view: view("leave_accrual") }).mockResolvedValueOnce({ status: "failed", message: "Could not load what this job would do today. Nothing was changed." });
+    render(<LeaveAutomationPanel rows={rowsOff} checks={checks} />);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("Could not load"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    expect(screen.queryByTestId("leave-automation-review-panel-leave_accrual")).toBeNull();
+  });
+
+  it("a Review whose request is REJECTED (lost connection) is handled inline: no stale Enable, a plain message, the state is re-read", async () => {
+    actions.reviewLeaveAutomation.mockResolvedValueOnce({ status: "ok", view: view("leave_accrual") }).mockRejectedValueOnce(new Error("network"));
+    render(<LeaveAutomationPanel rows={rowsOff} checks={checks} />);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("did not get through"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("a not-ready or denied Enable drops the review: no Enable stays on screen", async () => {
+    actions.reviewLeaveAutomation.mockResolvedValue({ status: "ok", view: view("leave_accrual") });
+    actions.enableLeaveAutomation.mockResolvedValueOnce({ status: "not_ready", reasons: ["2 left"] }).mockResolvedValueOnce({ status: "denied" });
+    render(<LeaveAutomationPanel rows={rowsOff} checks={checks} />);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-enable-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("2 left"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-enable-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("Only the system owner"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+  });
+
+  it("a dropped response after Enable: inline message, no Enable, the SAME request id is kept for a retry, nothing is retried automatically", async () => {
+    actions.reviewLeaveAutomation.mockResolvedValue({ status: "ok", view: view("leave_accrual") });
+    actions.enableLeaveAutomation.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({ status: "enabled", replayed: true });
+    render(<LeaveAutomationPanel rows={rowsOff} checks={checks} />);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-enable-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("did not get through"));
+    expect(screen.queryByTestId("leave-automation-enable-leave_accrual")).toBeNull();
+    expect(actions.enableLeaveAutomation).toHaveBeenCalledTimes(1);
+    fireEvent.click(tid("leave-automation-review-leave_accrual"));
+    await waitFor(() => tid("leave-automation-enable-leave_accrual"));
+    fireEvent.click(tid("leave-automation-enable-leave_accrual"));
+    await waitFor(() => expect(actions.enableLeaveAutomation).toHaveBeenCalledTimes(2));
+    const ids = actions.enableLeaveAutomation.mock.calls.map((c) => c[0].requestId);
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("a dropped response after Pause: inline message, Pause stays available, the state is re-read, and a second explicit press reuses the request id", async () => {
+    actions.pauseLeaveAutomation.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({ status: "paused", replayed: true });
+    render(<LeaveAutomationPanel rows={{ leave_accrual: on("leave_accrual"), comp_day_expiry: off("comp_day_expiry") }} checks={checks} />);
+    fireEvent.click(tid("leave-automation-pause-leave_accrual"));
+    await waitFor(() => expect(tid("leave-automation-message-leave_accrual").textContent).toContain("did not get through"));
+    expect(tid("leave-automation-pause-leave_accrual")).toBeTruthy();
+    expect(refresh).toHaveBeenCalled();
+    fireEvent.click(tid("leave-automation-pause-leave_accrual"));
+    await waitFor(() => expect(actions.pauseLeaveAutomation).toHaveBeenCalledTimes(2));
+    const ids = actions.pauseLeaveAutomation.mock.calls.map((c) => c[0].requestId);
+    expect(ids[0]).toBe(ids[1]);
   });
 
   it("while a job is on there is Pause (no Review, no Enable, no Run now); Pause sends one request and the other job is untouched", async () => {

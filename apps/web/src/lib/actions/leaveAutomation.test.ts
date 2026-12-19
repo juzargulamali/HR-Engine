@@ -36,7 +36,8 @@ const recorded = () => admin.rpc.mock.calls.filter((c) => c[0] === "leave_automa
 beforeEach(() => {
   admin.create.mockReset();
   admin.rpc.mockReset();
-  admin.rpc.mockResolvedValue({ data: { status: "recorded", review_id: "r-1" }, error: null });
+  admin.rpc.mockImplementation(async (fn: string) =>
+    fn === "leave_automation_authorise_review" ? { data: { status: "authorised", review_id: "r-1" }, error: null } : { data: { status: "recorded", review_id: "r-1" }, error: null });
   build.mockReset();
   build.mockResolvedValue(good());
   vi.stubEnv("CRON_SECRET", "x");
@@ -108,11 +109,52 @@ describe("Enable", () => {
     expect(res).toMatchObject({ status: "review_again", view: { review: { effectHash: "h2" } } });
     expect(sets(f)).toEqual([]);
   });
-  it("a forged or stale request is refused: an old state version or fingerprint reaches the database, which answers review_again, and the app passes on the fresh review", async () => {
-    const f = use({ ...baseAnswers(), owner_leave_automation_set: ok({ status: "review_again", readiness: readinessJson({ fingerprint: "fp-9" }) }) });
+  it("a forged or stale request is refused: an old state version or fingerprint reaches the database, which answers review_again; the app re-reads the CURRENT state, records that fresh review once, and leaves the job off for an explicit second click", async () => {
+    const f = use({ ...baseAnswers(), leave_automation_readiness: ok(readinessJson({ fingerprint: "fp-9" })), owner_leave_automation_set: ok({ status: "review_again", readiness: readinessJson({ fingerprint: "fp-9" }) }) });
     const res = await enableLeaveAutomation(enableInput({ readinessFingerprint: "forged", stateVersion: 1 }));
-    expect(res).toMatchObject({ status: "review_again", view: { readinessFingerprint: "fp-9" } });
+    expect(res).toMatchObject({ status: "review_again", view: { readinessFingerprint: "fp-9", ready: true } });
+    expect(sets(f)).toHaveLength(1); // the app never retries the write by itself
+    expect(recorded()).toHaveLength(1);
+    expect(recorded()[0]![1]).toMatchObject({ p_readiness_fingerprint: "fp-9" });
+  });
+  it("an EXPIRED review (the database answers review_again although the effect still matches): the revised summary is recorded once, the job stays off, and the explicit second click then works from that new review", async () => {
+    const f = use({ ...baseAnswers(), owner_leave_automation_set: ok({ status: "review_again", readiness: null }) });
+    const first = await enableLeaveAutomation(enableInput());
+    expect(first).toMatchObject({ status: "review_again", view: { ready: true, review: { effectHash: "h1" } } });
+    expect(recorded()).toHaveLength(1);
     expect(sets(f)).toHaveLength(1);
+    // the second explicit click: the database now finds the review it was just given
+    use(baseAnswers());
+    expect(await enableLeaveAutomation(enableInput())).toEqual({ status: "enabled", replayed: false });
+    expect(admin.rpc.mock.calls.filter((c) => c[0] === "leave_automation_authorise_review")).toHaveLength(2); // one per explicit click, never an automatic retry
+    expect(recorded()).toHaveLength(1); // the second click recorded nothing new
+  });
+  it("a CHANGED effect with the same totals: the hash differs, the new summary is recorded, nothing is authorised and nothing is switched; the next click needs the owner to confirm the revised summary", async () => {
+    const f = use(baseAnswers());
+    build.mockResolvedValue(good("h2"));
+    const res = await enableLeaveAutomation(enableInput({ reviewHash: "h1" }));
+    expect(res).toMatchObject({ status: "review_again", view: { ready: true, review: { effectHash: "h2" } } });
+    expect(recorded()).toHaveLength(1);
+    expect(recorded()[0]![1]).toMatchObject({ p_effect_hash: "h2" });
+    expect(admin.rpc.mock.calls.filter((c) => c[0] === "leave_automation_authorise_review")).toEqual([]);
+    expect(sets(f)).toEqual([]);
+  });
+  it("when the revised review cannot be recorded, the view is NOT ready (no actionable Enable), says to press Review again, and never loops", async () => {
+    const f = use(baseAnswers());
+    build.mockResolvedValue(good("h2"));
+    admin.rpc.mockImplementation(async () => ({ data: null, error: { message: "boom" } }));
+    const res = await enableLeaveAutomation(enableInput({ reviewHash: "h1" }));
+    expect(res).toMatchObject({ status: "review_again", view: { ready: false } });
+    expect(JSON.stringify(res)).toContain("Press Review again");
+    expect(sets(f)).toEqual([]);
+    expect(admin.rpc.mock.calls.filter((c) => c[0] === "leave_automation_record_review")).toHaveLength(1);
+  });
+  it("the final decision is authorised at the click: if the authorisation cannot be made, nothing is switched", async () => {
+    const f = use(baseAnswers());
+    admin.rpc.mockImplementation(async (fn: string) => (fn === "leave_automation_authorise_review" ? { data: null, error: { message: "boom" } } : { data: { status: "recorded", review_id: "r" }, error: null }));
+    const res = await enableLeaveAutomation(enableInput());
+    expect(JSON.stringify(res)).toContain("Nothing was changed");
+    expect(sets(f)).toEqual([]);
   });
   it("the database's 'not ready' (for example people still unchecked) is passed on with its reasons", async () => {
     use({ ...baseAnswers(), owner_leave_automation_set: ok({ status: "not_ready", reasons: ["2 left"], readiness: null }) });

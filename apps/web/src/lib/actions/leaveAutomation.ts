@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readOwnerState, readReadiness, recordReview, setSwitch, type DbClient, type DbResult, type OwnerJobState, type Readiness } from "@/lib/leaveAutomation/db";
+import { authoriseReview, readOwnerState, readReadiness, recordReview, setSwitch, type DbClient, type DbResult, type OwnerJobState, type Readiness } from "@/lib/leaveAutomation/db";
 import { buildLeaveAutomationReview } from "@/lib/leaveAutomation/review";
 import { checkLeaveAutomationSetup } from "@/lib/leaveAutomation/setup";
 import { checksView } from "@/lib/leaveAutomation/server";
@@ -108,11 +108,25 @@ export async function reviewLeaveAutomation(input: { job: string }): Promise<Rev
   const recorded = await recordReview(admin as unknown as DbClient, { actorUserId: userId, job, stateVersion: composed.view.stateVersion, readinessFingerprint: composed.view.readinessFingerprint, effectHash: composed.view.review.effectHash });
   if (!recorded.ok) return { status: "failed", message: "Could not record the review. Nothing was changed. Try again." };
   if (recorded.value.status === "review_again") {
-    const again = await ownerAndReadiness(client, job);
-    const fresh = again.ok ? await composeView(job, again.state, again.readiness, admin) : null;
-    return { status: "review_again", view: fresh && fresh.ok ? fresh.view : null, message: REVIEW_AGAIN };
+    return { status: "review_again", view: await refreshAndRecord(client, admin, userId, job), message: REVIEW_AGAIN };
   }
   return { status: "ok", view: composed.view };
+}
+
+/**
+ * After a review is found stale (expired, a changed effect, a moved switch version): do what Review does ONCE with the current state so the next click can work: re-read the state, compose the current summary and, only if it is ready,
+ * record it. The job stays off and the owner must still press Enable on the revised summary themselves. If the review cannot be recorded the summary is returned NOT ready (no Enable is offered, only Review again). Never loops.
+ */
+async function refreshAndRecord(client: DbClient, admin: ReturnType<typeof createAdminClient>, userId: string | null, job: Job): Promise<ReviewView | null> {
+  const again = await ownerAndReadiness(client, job);
+  if (!again.ok) return null;
+  const composed = await composeView(job, again.state, again.readiness, admin);
+  if (!composed.ok) return null;
+  const view = composed.view;
+  if (!view.ready) return view;
+  const recorded = userId ? await recordReview(admin as unknown as DbClient, { actorUserId: userId, job, stateVersion: view.stateVersion, readinessFingerprint: view.readinessFingerprint, effectHash: view.review.effectHash }) : null;
+  if (recorded && recorded.ok && recorded.value.status === "recorded") return view;
+  return { ...view, ready: false, reasons: [...view.reasons, "The review could not be recorded. Press Review again."] };
 }
 
 const UNCERTAIN_ENABLE: Record<Now, string> = {
@@ -136,7 +150,8 @@ export async function enableLeaveAutomation(input: unknown): Promise<EnableRespo
   const parsed = enableSchema.safeParse(input);
   if (!parsed.success) return { status: "failed", message: "That request was not valid. Nothing was changed." };
   const a = parsed.data;
-  const client = (await createClient()) as unknown as DbClient;
+  const supabase = await createClient();
+  const client = supabase as unknown as DbClient;
   const base = await ownerAndReadiness(client, a.job);
   if (!base.ok) return fail<EnableResponse>(base.res);
 
@@ -144,11 +159,17 @@ export async function enableLeaveAutomation(input: unknown): Promise<EnableRespo
   if (!base.state.enabled) {
     const setup = checkLeaveAutomationSetup();
     if (setup.needsSetup.length > 0) return { status: "not_ready", reasons: setup.needsSetup };
+    const userId = await sessionUserId(supabase as never);
+    if (!userId) return { status: "denied" };
     admin = createAdminClient();
     const composed = await composeView(a.job, base.state, base.readiness, admin);
     if (!composed.ok) return { status: "failed", message: composed.message };
-    if (composed.view.review.effectHash !== a.reviewHash) return { status: "review_again", view: composed.view, message: REVIEW_AGAIN };
+    if (composed.view.review.effectHash !== a.reviewHash) return { status: "review_again", view: await refreshAndRecord(client, admin, userId, a.job), message: REVIEW_AGAIN };
     if (!composed.view.ready) return { status: "not_ready", reasons: [...composed.view.needsSetup, ...composed.view.reasons] };
+    // The FINAL DECISION, taken now from the effect just recomputed: the database enables only a review authorised this minute (a stale or replayed review cannot be used by a direct call either).
+    const authorised = await authoriseReview(admin as unknown as DbClient, { actorUserId: userId, job: a.job, stateVersion: a.stateVersion, readinessFingerprint: a.readinessFingerprint, effectHash: a.reviewHash });
+    if (!authorised.ok) return { status: "failed", message: "Could not confirm the review. Nothing was changed." };
+    if (authorised.value.status === "review_again") return { status: "review_again", view: await refreshAndRecord(client, admin, userId, a.job), message: REVIEW_AGAIN };
   }
 
   const res = await setSwitch(client, { job: a.job, enable: true, stateVersion: a.stateVersion, readinessFingerprint: a.readinessFingerprint, reviewHash: a.reviewHash, requestId: a.requestId });
@@ -161,8 +182,8 @@ export async function enableLeaveAutomation(input: unknown): Promise<EnableRespo
   }
   const r = res.value;
   if (r.status === "review_again") {
-    const fresh = r.readiness && admin ? await composeView(a.job, base.state, r.readiness, admin) : null;
-    return { status: "review_again", view: fresh && fresh.ok ? fresh.view : null, message: REVIEW_AGAIN };
+    const uid = admin ? await sessionUserId(supabase as never) : null;
+    return { status: "review_again", view: admin ? await refreshAndRecord(client, admin, uid, a.job) : null, message: REVIEW_AGAIN };
   }
   if (r.status === "not_ready") return { status: "not_ready", reasons: r.reasons };
   revalidatePath("/admin/background-processing");

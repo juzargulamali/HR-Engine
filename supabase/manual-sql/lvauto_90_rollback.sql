@@ -70,6 +70,7 @@ begin
   drop table if exists public.automation_job_changes cascade;
   drop table if exists public.automation_job_reviews cascade;
   drop function if exists public.leave_automation_record_review(uuid, text, integer, text, text);
+  drop function if exists public.leave_automation_authorise_review(uuid, text, integer, text, text);
   drop table if exists public.leave_automation_operators cascade;
   drop function if exists public.owner_leave_automation_set(text, boolean, integer, text, text, uuid);
   drop function if exists public.owner_leave_automation_state();

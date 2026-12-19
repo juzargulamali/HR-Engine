@@ -131,6 +131,8 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
   /** What the server does after it has verified the owner on the user client and computed the effect: records the review (service role only). */
   const recordRaw = (actor: string, job: string, version: number, fp: string, hash: string) =>
     asRole("service_role", "select leave_automation_record_review($1, $2, $3, $4, $5) as v", [actor, job, version, fp, hash]).then((x) => (x as Row[])[0]!.v as Row);
+  const authoriseRaw = (actor: string, job: string, version: number, fp: string, hash: string) =>
+    asRole("service_role", "select leave_automation_authorise_review($1, $2, $3, $4, $5) as v", [actor, job, version, fp, hash]).then((x) => (x as Row[])[0]!.v as Row);
   const record = async (job: string, o: { actor?: string; version?: number; fp?: string; hash?: string } = {}) => {
     const r = await readiness();
     return recordRaw(o.actor ?? U.owner, job, o.version ?? r.jobs[job].state_version, o.fp ?? r.fingerprint, o.hash ?? `effect-${job}`);
@@ -140,6 +142,7 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
   async function enableReviewed(job: string, hash = `effect-${job}`, request = id()) {
     const rec = await record(job, { hash });
     expect(rec.status).toBe("recorded");
+    expect(((await authoriseRaw(U.owner, job, (await readiness()).jobs[job].state_version, (await readiness()).fingerprint, hash)).status)).toBe("authorised");
     const r = await readiness();
     return setJob(job, true, { version: r.jobs[job].state_version, fp: r.fingerprint, hash, request });
   }
@@ -297,6 +300,7 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
     await admin(`update automation_job_reviews set review_day = (now() at time zone 'utc')::date, actor_user_id = '${U.ops2}' where effect_hash = 'aging'`);
     expect((await go()).status).toBe("review_again"); // recorded for ANOTHER owner
     await admin(`update automation_job_reviews set actor_user_id = '${U.owner}' where effect_hash = 'aging'`);
+    expect((await authoriseRaw(U.owner, "comp_day_expiry", r.jobs.comp_day_expiry.state_version, r.fingerprint, "aging")).status).toBe("authorised");
     expect((await go()).status).toBe("enabled"); // 29 minutes old, same day, same owner: valid
     expect(await pause("comp_day_expiry")).toBe("paused");
     await admin(`delete from automation_job_reviews`);
@@ -316,6 +320,7 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
     expect((await sw("leave_accrual")).enabled).toBe(false);
     expect((await reviewRows()).every((x) => x.consumed_at === null)).toBe(true);
     // access restored: the same unused review still enables (it is the owner's own, current, unconsumed)
+    expect((await authoriseRaw(U.owner, "leave_accrual", args.version, args.fp, "access")).status).toBe("authorised");
     expect((await setJob("leave_accrual", true, { ...args, request: id() })).status).toBe("enabled");
     expect(await pause("leave_accrual")).toBe("paused");
     await admin(`delete from automation_job_reviews`);

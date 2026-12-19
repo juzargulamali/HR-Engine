@@ -174,8 +174,10 @@ create table if not exists public.automation_job_reviews (
   effect_hash           text not null,
   review_day            date not null,
   created_at            timestamptz not null default now(),
+  authorised_at         timestamptz,
   consumed_at           timestamptz
 );
+alter table public.automation_job_reviews add column if not exists authorised_at timestamptz;
 create index if not exists automation_job_reviews_lookup on public.automation_job_reviews (job_key, actor_user_id, created_at desc);
 alter table public.automation_job_reviews enable row level security;
 revoke all on public.automation_job_reviews from public, anon, authenticated;
@@ -217,6 +219,47 @@ begin
 end;
 $$;
 revoke all on function public.leave_automation_record_review(uuid, text, integer, text, text) from public, anon, authenticated;
+
+-- SERVICE ROLE ONLY. The FINAL DECISION step: called by the web server at the moment the owner presses Enable or Resume, AFTER it has recomputed the planned effect now and found it equal to the reviewed one. It stamps the matching, unconsumed,
+-- still-valid review as authorised. The owner function below refuses an enable whose review was not authorised within the last 2 minutes, so an old review (or a direct call by the signed-in owner, who cannot call this) cannot enable a job after the
+-- material inputs (for example which dated credit is due) changed underneath it. Nothing here duplicates the planner: the planner's answer arrives as the effect hash.
+create or replace function public.leave_automation_authorise_review(p_actor uuid, p_job text, p_state_version integer, p_readiness_fingerprint text, p_effect_hash text)
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  s public.automation_job_settings%rowtype;
+  v_fp text;
+  v_id uuid;
+begin
+  if p_actor is null or not exists (
+       select 1 from public.leave_automation_operators o
+       join public.profiles p on p.id = o.user_id
+       where o.user_id = p_actor and o.active and p.is_active and p.account_status = 'active'
+         and exists (select 1 from public.user_roles ur where ur.user_id = o.user_id and ur.role = 'sys_admin' and ur.company_id is null and ur.country_code is null and ur.revoked_at is null)) then
+    raise exception 'Only the system owner may do this.' using errcode = '42501';
+  end if;
+  if p_job is null or p_job not in ('leave_accrual', 'comp_day_expiry') then raise exception 'Unknown automation job.'; end if;
+  select * into s from public.automation_job_settings where job_key = p_job;
+  if s.job_key is null then raise exception 'The leave automation switches are not installed.'; end if;
+  v_fp := public.lbc_readiness_compute() ->> 'fingerprint';
+  if p_state_version is distinct from s.state_version or p_readiness_fingerprint is distinct from v_fp then
+    return jsonb_build_object('status', 'review_again');
+  end if;
+  select r.id into v_id from public.automation_job_reviews r
+  where r.effect_hash = p_effect_hash and r.actor_user_id = p_actor and r.job_key = p_job and r.state_version = s.state_version and r.readiness_fingerprint = v_fp
+    and r.consumed_at is null and r.created_at > now() - interval '30 minutes' and r.review_day = (now() at time zone 'utc')::date
+  order by r.created_at desc limit 1
+  for update;
+  if v_id is null then return jsonb_build_object('status', 'review_again'); end if;
+  update public.automation_job_reviews set authorised_at = now() where id = v_id;
+  return jsonb_build_object('status', 'authorised', 'review_id', v_id);
+end;
+$$;
+revoke all on function public.leave_automation_authorise_review(uuid, text, integer, text, text) from public, anon, authenticated;
 
 -- 2. Owner state ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.owner_leave_automation_state()
@@ -333,6 +376,7 @@ begin
   select r.id into v_review from public.automation_job_reviews r
   where p_review_hash is not null and r.effect_hash = p_review_hash and r.actor_user_id = v_actor and r.job_key = p_job and r.state_version = s.state_version
     and r.readiness_fingerprint = (v_ready ->> 'fingerprint') and r.consumed_at is null and r.created_at > now() - interval '30 minutes' and r.review_day = (now() at time zone 'utc')::date
+    and r.authorised_at is not null and r.authorised_at > now() - interval '2 minutes'
   order by r.created_at desc limit 1
   for update;
   if v_review is null then
@@ -655,6 +699,7 @@ revoke all on function public.comp_expiry_post_batch(uuid, jsonb) from public, a
 revoke all on function public.lbc_accrual_one(uuid, jsonb) from public, anon, authenticated;
 revoke all on function public.lbc_expiry_one(uuid, jsonb) from public, anon, authenticated;
 revoke all on function public.leave_automation_record_review(uuid, text, integer, text, text) from public, anon, authenticated;
+revoke all on function public.leave_automation_authorise_review(uuid, text, integer, text, text) from public, anon, authenticated;
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
@@ -662,6 +707,7 @@ begin
     grant execute on function public.comp_expiry_post_batch(uuid, jsonb) to service_role;
     grant execute on function public.leave_automation_readiness() to service_role;
     grant execute on function public.leave_automation_record_review(uuid, text, integer, text, text) to service_role;
+    grant execute on function public.leave_automation_authorise_review(uuid, text, integer, text, text) to service_role;
   end if;
 end $$;
 

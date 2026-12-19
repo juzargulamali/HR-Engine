@@ -237,6 +237,73 @@ async function ninthHire() {
 
 await ownerBefore("desktop", DESK);
 sql(`update profiles set account_status='active' where email='admin@e2e.local'`); // the owner has signed in and is active (the local seed leaves accounts 'invited')
+async function reviewExpiryAndRetry() {
+  await as(OWNER, DESK);
+  const msg = (j) => page.getByTestId(`leave-automation-message-${j}`);
+  const reviews = () => Number(one(`select count(*) from automation_job_reviews`));
+  const J = "comp_day_expiry";
+  await step("E1 an expired review: Enable shows the revised summary once, records it, keeps the job off and offers no loop; the next explicit Enable succeeds exactly once (Resume)", async () => {
+    await openOwnerPage();
+    await page.getByTestId(`leave-automation-review-${J}`).click();
+    await page.getByTestId(`leave-automation-review-panel-${J}`).waitFor();
+    sql(`update automation_job_reviews set created_at = now() - interval '31 minutes' where consumed_at is null`); // the owner waited too long
+    const c0 = changes(); const r0 = reviews();
+    await page.getByTestId(`leave-automation-enable-${J}`).click();
+    await until(async () => /Something changed/.test(await msg(J).innerText().catch(() => "")));
+    if (sw(J) !== "f") throw new Error("an expired review switched the job on");
+    if (changes() !== c0) throw new Error("an expired review wrote a change");
+    if (reviews() !== r0 + 1) throw new Error(`the revised summary was not recorded exactly once (${r0} -> ${reviews()})`);
+    // the explicit second click now works from the newly recorded review: one change, one consumption
+    await page.getByTestId(`leave-automation-enable-${J}`).click();
+    await until(() => sw(J) === "t");
+    if (changes() !== String(Number(c0) + 1)) throw new Error("the second click did not log exactly one change");
+    if (reviews() !== r0 + 1) throw new Error("a second click recorded another review");
+    await until(async () => (await page.getByTestId(`leave-automation-pause-${J}`).count()) > 0);
+    await page.getByTestId(`leave-automation-pause-${J}`).click();
+    await until(() => sw(J) === "f");
+  });
+  await step("E2 a changed effect between Review and Enable: the revised summary is shown and recorded, the job stays off, the owner confirms it with a second click, and Resume works the same way", async () => {
+    await openOwnerPage();
+    await page.getByTestId(`leave-automation-review-${J}`).click();
+    await page.getByTestId(`leave-automation-review-panel-${J}`).waitFor();
+    const before = await page.getByTestId(`leave-automation-review-panel-${J}`).innerText();
+    sql(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${eight[2].id}', (current_date - 100), 'earned', 2, 'recovery_credit', (current_date - 1), '00000000-0000-0000-0000-000000000000')`);
+    const c0 = changes();
+    await page.getByTestId(`leave-automation-enable-${J}`).click();
+    await until(async () => /Something changed/.test(await msg(J).innerText().catch(() => "")));
+    if (sw(J) !== "f" || changes() !== c0) throw new Error("a changed effect switched the job on");
+    const after = await page.getByTestId(`leave-automation-review-panel-${J}`).innerText();
+    if (after === before) throw new Error("the revised summary was not shown");
+    await page.getByTestId(`leave-automation-enable-${J}`).click();
+    await until(() => sw(J) === "t");
+    await until(async () => (await page.getByTestId(`leave-automation-pause-${J}`).count()) > 0);
+    await page.getByTestId(`leave-automation-pause-${J}`).click();
+    await until(() => sw(J) === "f");
+  });
+  await step("E3 failed requests leave no stale control: a Review that does not get through removes the earlier Enable; an Enable that does not get through removes Enable and writes nothing; Pause stays available while on", async () => {
+    await openOwnerPage();
+    await page.getByTestId(`leave-automation-review-${J}`).click();
+    await page.getByTestId(`leave-automation-review-panel-${J}`).waitFor();
+    await page.route("**/admin/background-processing", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+    await page.getByTestId(`leave-automation-review-${J}`).click();                                  // a failed re-review
+    await until(async () => /did not get through/.test(await msg(J).innerText().catch(() => "")));
+    if (await page.getByTestId(`leave-automation-enable-${J}`).count()) throw new Error("a stale Enable stayed after a failed Review");
+    await page.unroute("**/admin/background-processing");
+    await page.getByTestId(`leave-automation-review-${J}`).click();
+    await page.getByTestId(`leave-automation-review-panel-${J}`).waitFor();
+    await page.route("**/admin/background-processing", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+    const c0 = changes();
+    await page.getByTestId(`leave-automation-enable-${J}`).click();                                   // an Enable that never reaches the server
+    await until(async () => /did not get through/.test(await msg(J).innerText().catch(() => "")));
+    if (await page.getByTestId(`leave-automation-enable-${J}`).count()) throw new Error("a stale Enable stayed after a dropped Enable");
+    if (sw(J) !== "f" || changes() !== c0) throw new Error("a dropped Enable changed something");
+    await page.unroute("**/admin/background-processing");
+    // Annual is on: its Pause is still there and works from the same page
+    await openOwnerPage();
+    if (!(await page.getByTestId("leave-automation-pause-leave_accrual").count())) throw new Error("Pause is not available for the running job");
+  });
+}
+
 // the one-time owner pack step: provision the owner (the real lvauto_80 file, the email typed in the same session)
 { const { execSync } = await import("node:child_process"); const { fileURLToPath } = await import("node:url");
   const f = fileURLToPath(new URL("../../../supabase/manual-sql/lvauto_80_provision_operator.sql", import.meta.url));
@@ -247,6 +314,7 @@ await ownerEnables("desktop", DESK);
 await scheduledCalls();
 await ninthHire();
 await pauseAndDisabledCheap("desktop", DESK);
+await reviewExpiryAndRetry();
 // ---- phone width (390 px, touch): the owner and HR paths stay usable without sideways scrolling
 await as(OWNER, PHONE);
 await step("P1 phone 390: owner section has no sideways scroll, Review/Resume/Pause are at least 44 px tall, the review opens and shows Resume", async () => {

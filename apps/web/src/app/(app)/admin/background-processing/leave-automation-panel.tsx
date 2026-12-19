@@ -40,6 +40,12 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
     startTransition(async () => {
       try {
         await fn();
+      } catch {
+        // The browser-to-server request itself failed (lost connection, server error): whatever the owner was looking at is stale, the real state is re-read, and nothing is retried automatically.
+        // The same request id is kept, so pressing the button again is a safe retry of the same request.
+        dropReview(job);
+        say(job, "error", "The request did not get through, so we could not confirm what happened. The status below is re-read. Press Review before trying again; Pause is always available.");
+        router.refresh();
       } finally {
         inFlight.current[job] = false;
         setBusy((b) => ({ ...b, [job]: false }));
@@ -55,8 +61,13 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
       else if (res.status === "review_again") {
         setViews((v) => ({ ...v, [job]: res.view ?? undefined }));
         say(job, "info", res.view ? res.message : `${res.message} Press Review again.`);
-      } else if (res.status === "denied") say(job, "error", "Only the system owner can do this.");
-      else say(job, "error", res.message);
+      } else if (res.status === "denied") {
+        dropReview(job);
+        say(job, "error", "Only the system owner can do this.");
+      } else {
+        dropReview(job); // a failed re-review: the earlier summary is stale, so no Enable stays on screen
+        say(job, "error", res.message);
+      }
     });
 
   /** After a failed or uncertain request the review that Enable belonged to is stale: it is dropped (no Enable until Review is pressed again) and the authoritative state is re-read. */
@@ -87,8 +98,13 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
       } else if (res.status === "review_again") {
         setViews((v) => ({ ...v, [job]: res.view ?? undefined }));
         say(job, "info", res.view ? res.message : `${res.message} Press Review again.`);
-      } else if (res.status === "not_ready") say(job, "error", res.reasons.length ? res.reasons.join(" ") : "This is not ready to switch on yet.");
-      else say(job, "error", "Only the system owner can do this.");
+      } else if (res.status === "not_ready") {
+        dropReview(job);
+        say(job, "error", `${res.reasons.length ? res.reasons.join(" ") : "This is not ready to switch on yet."} Press Review again once it is fixed.`);
+      } else {
+        dropReview(job);
+        say(job, "error", "Only the system owner can do this.");
+      }
     });
   };
 
@@ -104,7 +120,7 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
         return;
       }
       forget(job, "pause");
-      if (res.status === "denied") return say(job, "error", "Only the system owner can do this.");
+      if (res.status === "denied") { dropReview(job); return say(job, "error", "Only the system owner can do this."); }
       dropReview(job);
       say(job, "info", res.status === "paused" ? "Paused. Nothing more will be posted; what was already posted stays." : "Already off.");
       router.refresh();
@@ -179,9 +195,11 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
                 {!view.ready ? (
                   <p className="text-muted-foreground" data-testid={`leave-automation-reasons-${job}`}>Not ready to switch on yet. {view.reasons.join(" ")}</p>
                 ) : null}
-                <Button type="button" className="min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] w-full sm:min-h-9 sm:w-auto" disabled={isBusy || !view.ready} onClick={() => enable(job)} data-testid={`leave-automation-enable-${job}`}>
+                {view.ready ? (
+                  <Button type="button" className="min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] w-full sm:min-h-9 sm:w-auto" disabled={isBusy} onClick={() => enable(job)} data-testid={`leave-automation-enable-${job}`}>
                   {busy[job] ? "Working…" : row.status?.paused ? "Resume" : "Enable"}
                 </Button>
+                ) : null}
               </div>
             ) : null}
           </section>

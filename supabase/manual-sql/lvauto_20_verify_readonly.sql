@@ -46,6 +46,7 @@ with fn(sig, role_ok, role_no, what, definer) as (values
   ('public.lbc_leave_review_rows()',                                                 null,            'internal reviewed-population rows', true),
   ('public.lbc_employee_in_scope(uuid)',                                            null,            'internal scope rule (active, not deleted, started)', true),
   ('public.leave_automation_record_review(uuid,text,integer,text,text)',             null,            'service-only record of a genuine review', true),
+  ('public.leave_automation_authorise_review(uuid,text,integer,text,text)',          null,            'service-only final decision for an enable', true),
   ('public.automation_job_settings_log_change()',                                    null,            'switch change logger', true)
 ), fnrows2 as (
   select row_number() over () as n, f.*, to_regprocedure(f.sig) as oid from fn2 f
@@ -149,6 +150,12 @@ union all select 89, 'check', 'leave_automation_record_review is executable by t
             when has_function_privilege('anon', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') or has_function_privilege('authenticated', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') then 'NOT OK (an API role can execute it)'
             when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
             when has_function_privilege('service_role', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') then 'OK' else 'NOT OK (service_role cannot execute it)' end
+union all select 92, 'check', 'leave_automation_authorise_review is executable by the service role ONLY and the owner switch function requires a review authorised in the last 2 minutes',
+       case when to_regprocedure('public.leave_automation_authorise_review(uuid,text,integer,text,text)') is null then 'NOT OK (row 81 is not installed)'
+            when has_function_privilege('anon', 'public.leave_automation_authorise_review(uuid,text,integer,text,text)', 'execute') or has_function_privilege('authenticated', 'public.leave_automation_authorise_review(uuid,text,integer,text,text)', 'execute') then 'NOT OK (an API role can execute it)'
+            when pg_get_functiondef('public.owner_leave_automation_set(text,boolean,integer,text,text,uuid)'::regprocedure) not like '%authorised_at%' then 'NOT OK (row 81 is an older copy)'
+            when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
+            when has_function_privilege('service_role', 'public.leave_automation_authorise_review(uuid,text,integer,text,text)', 'execute') then 'OK' else 'NOT OK (service_role cannot execute it)' end
 union all select 90, 'check', 'both posting batches re-read the ONE scope rule under the employee locks (not_in_scope) and the owner switch function requires a recorded review',
        case when to_regprocedure('public.lbc_employee_in_scope(uuid)') is null or to_regprocedure('public.lbc_accrual_one(uuid,jsonb)') is null or to_regprocedure('public.lbc_expiry_one(uuid,jsonb)') is null then 'NOT OK (row 81 is not installed)'
             when pg_get_functiondef('public.lbc_accrual_one(uuid,jsonb)'::regprocedure) like '%lbc_employee_in_scope%' and pg_get_functiondef('public.lbc_expiry_one(uuid,jsonb)'::regprocedure) like '%lbc_employee_in_scope%'
