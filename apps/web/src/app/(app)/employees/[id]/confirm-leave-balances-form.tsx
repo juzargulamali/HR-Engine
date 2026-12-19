@@ -85,7 +85,7 @@ export function ConfirmLeaveBalancesCard({
   const corrected = !!(facts.annual.current || facts.recovery.current);
   // Shortcut rules come only from the database's facts: never offered when it says a fresh start is not allowed, or when a confirmation already exists; the Recovery zero is only
   // filled in when Recovery has no history at all (a zero would otherwise try to overwrite existing Recovery days).
-  const recoveryHasHistory = !!(facts.recovery.has_ledger_history || facts.recovery.credits.length > 0 || facts.recovery.spendable !== 0 || facts.recovery.current);
+  const recoveryHasHistory = facts.recovery.fresh_zero_allowed !== undefined ? !facts.recovery.fresh_zero_allowed : !!(facts.recovery.has_ledger_history || facts.recovery.credits.length > 0 || facts.recovery.spendable !== 0 || facts.recovery.current);
   const showShortcut = facts.annual.fresh_start_allowed && !facts.annual.current && !facts.recovery.current;
 
   /** Every edit calls this first: it makes any preview that is in flight or shown obsolete. */
@@ -102,6 +102,7 @@ export function ConfirmLeaveBalancesCard({
       const r = await loadLeaveBalanceFacts({ employeeId: facts.employee.id, confirmedThrough: forDate });
       if (mine !== factsSeq.current) return; // a newer date or load exists: this reply is obsolete
       if (r.error || !r.facts) { setError(r.error ?? "Could not load the leave balances."); return; }
+      editVersion.current += 1; // new facts make any preview computed from the old ones obsolete
       setFacts(r.facts);
       setDate(r.facts.confirmed_through);
       setStale(false);

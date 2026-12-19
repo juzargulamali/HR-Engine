@@ -113,6 +113,12 @@ describe("1c: the fresh/zero shortcut and the correction path", () => {
     expect((T("recovery-figure") as HTMLInputElement).value).toBe("");
     expect(T("confirm-notice").textContent).toMatch(/Recovery Leave already has history/);
   });
+  it("the database's own fresh_zero_allowed=false overrides everything: no Recovery zero is filled", () => {
+    renderCard(starter({ recovery: { spendable: 0, credits: [], undated_days: 0, has_ledger_history: false, fresh_zero_allowed: false } }));
+    fireEvent.click(T("fresh-start-shortcut"));
+    expect((T("annual-figure") as HTMLInputElement).value).toBe("0");
+    expect((T("recovery-figure") as HTMLInputElement).value).toBe("");
+  });
   it("a correction works: saved 0/0, Done, the form reopens as a correction that needs a reason and posts the difference", async () => {
     const facts = starter();
     const current = { id: "c1", confirmed_through: "2026-12-19", hr_figure: 0, posted_delta: 0, resulting_balance: 0, created_at: "2026-12-19T08:00:00Z" };

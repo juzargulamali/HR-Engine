@@ -429,6 +429,13 @@ describe("previewRecoveryClassification and classifyRecoveryCredit (3)", () => {
       { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, acknowledge_lapsed: true },
     ]);
   });
+  it("reads the per-part needs_acknowledge_lapsed field the database now returns", async () => {
+    s.facts = { data: unclassified(), error: null };
+    const pieces = [{ days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", needs_acknowledge_lapsed: false }, { days: 2, earned_date: null, expiry_date: "2026-06-01", needs_acknowledge_lapsed: true }];
+    s.classPreview = { data: dbPreview({ pieces }), error: null };
+    const r = await previewRecoveryClassification({ employeeId: E, creditId: CREDIT, breakdown: rows });
+    expect(r.preview!.parts.map((p) => p.lapsed)).toEqual([false, true]);
+  });
   it("an acknowledgement on a part that is NOT lapsed is dropped, never forwarded", async () => {
     s.facts = { data: unclassified(), error: null };
     s.classPreview = { data: dbPreview(), error: null };

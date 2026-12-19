@@ -72,6 +72,8 @@ export interface LeaveBalanceFacts {
     lapsing_days?: number;
     review_needed?: number;
     has_ledger_history?: boolean;
+    /** The database's own answer: a zero Recovery confirmation is allowed only when there is no Recovery history at all. */
+    fresh_zero_allowed?: boolean;
     credits: RecoveryCredit[];
     reconstructable: boolean;
     reconstruct_note: string | null;

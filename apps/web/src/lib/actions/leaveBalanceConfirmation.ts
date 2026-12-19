@@ -354,7 +354,9 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
   return { error: null, stale: false, result: data as ConfirmResult };
 }
 
-type DbPiece = { days: number; earned_date: string | null; expiry_date: string; note?: string | null; will_expire_at_next_run?: boolean };
+type DbPiece = { days: number; earned_date: string | null; expiry_date: string; note?: string | null; will_expire_at_next_run?: boolean; needs_acknowledge_lapsed?: boolean };
+/** A part that has expired and so needs the person's own tick. The database names it per part; the older field is read when the newer one is absent. */
+const isLapsed = (p: DbPiece | undefined) => (p?.needs_acknowledge_lapsed ?? p?.will_expire_at_next_run) === true;
 interface DbClassPreview { valid?: boolean; problems?: unknown; credit_remaining?: number; pieces?: DbPiece[]; lapsing_days?: number; spendable_now?: number; spendable_after?: number; evidence_token?: string }
 
 const LAPSED_PROBLEM = /acknowledge_lapsed|would not be spendable/i;
@@ -391,7 +393,7 @@ export async function previewRecoveryClassification(input: z.input<typeof classi
   const probs = Array.isArray(db.problems) ? (db.problems as unknown[]).filter((x): x is string => typeof x === "string") : [];
   const other = probs.filter((x) => !LAPSED_PROBLEM.test(x));
   if (typeof db.spendable_now !== "number" || typeof db.spendable_after !== "number" || typeof db.evidence_token !== "string") return { error: "Could not prepare the classification preview. Nothing was changed. Try again.", preview: null };
-  const parts: ClassificationPart[] = pieces.map((p) => ({ days: Number(p.days), earnedDate: p.earned_date ?? null, expiryDate: String(p.expiry_date), note: p.note ?? null, lapsed: p.will_expire_at_next_run === true }));
+  const parts: ClassificationPart[] = pieces.map((p) => ({ days: Number(p.days), earnedDate: p.earned_date ?? null, expiryDate: String(p.expiry_date), note: p.note ?? null, lapsed: isLapsed(p) }));
   // Fewer parts than rows means the database refused a row for another reason: that reason is in `other`; there is nothing safe to tick yet.
   return {
     error: null,
@@ -427,7 +429,7 @@ export async function classifyRecoveryCredit(input: z.input<typeof classifySchem
   if (cents(Number(r.db.lapsing_days ?? 0)) !== cents(d.reviewed.lapsingDays) || cents(Number(r.db.spendable_after ?? NaN)) !== cents(d.reviewed.spendableAfter)) return { error: RESULT_CHANGED_MESSAGE, stale: true, result: null };
   const rows: Record<string, unknown>[] = [];
   for (const [i, x] of d.breakdown.entries()) {
-    const lapsed = pieces[i]!.will_expire_at_next_run === true;
+    const lapsed = isLapsed(pieces[i]);
     if (lapsed && x.acknowledge_lapsed !== true) {
       return { error: `Part ${i + 1} expired on ${pieces[i]!.expiry_date}. It would not be spendable, and the next expiry run would record its expiry. Tick that part to confirm you accept this, or change its dates.`, stale: false, result: null };
     }
