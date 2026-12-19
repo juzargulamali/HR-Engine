@@ -117,6 +117,7 @@ export async function GET(request: Request) {
 
   if (isPreview) return NextResponse.json({ mode: modeParam, ...previewBody });
   if (switchState === "disabled") {
+    console.info(`[leave-accrual] switch is OFF: nothing posted (a run would post ${plan.postings.length}, hold ${plan.held.length})`);
     return NextResponse.json({ status: "disabled", mode: "run", message: "The leave_accrual automation switch is off: nothing was posted. This is what a run would do.", entriesPosted: 0, ...previewBody });
   }
 
@@ -150,6 +151,7 @@ export async function GET(request: Request) {
   });
   if (recordError) failures.push(recordError);
 
+  console.info(`[leave-accrual] run ${runId} ${failures.length > 0 ? "FAILED" : "completed"}: posted=${counts.posted} duplicate=${counts.duplicate} stale=${counts.stale} refused=${counts.refused} held=${plan.held.length} unconfirmed=${unconfirmed.length} blocked=${plan.blocked.length}`);
   // A non-2xx status is what makes a real failure visible to Vercel Cron's own monitoring/alerting.
   return NextResponse.json(
     { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ...previewBody, wouldPost: undefined, wouldPostDays: undefined, postings: undefined, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, refused: counts.refused, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },

@@ -71,6 +71,7 @@ export async function GET(request: Request) {
   };
   if (isPreview) return NextResponse.json({ mode: "preview", ...previewBody });
   if (switchState === "disabled") {
+    console.info(`[comp-day-expiry] switch is OFF: nothing posted (a run would expire ${plan.postings.length} credit(s))`);
     return NextResponse.json({ status: "disabled", mode: "run", message: "The comp_day_expiry automation switch is off: nothing was posted. This is what a run would do.", entriesPosted: 0, ...previewBody });
   }
 
@@ -99,6 +100,7 @@ export async function GET(request: Request) {
   });
   if (recordError) failures.push(recordError);
 
+  console.info(`[comp-day-expiry] run ${runId} ${failures.length > 0 ? "FAILED" : "completed"}: posted=${counts.posted} duplicate=${counts.duplicate} stale=${counts.stale} refused=${counts.refused} held=${plan.held.length}`);
   // A non-2xx status is what makes a real failure visible to Vercel Cron's own monitoring/alerting.
   return NextResponse.json(
     { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ranAt, employeesSwept: plan.employeesSwept, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, refused: counts.refused, skipped: plan.skipped, heldForReview: plan.held, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },
