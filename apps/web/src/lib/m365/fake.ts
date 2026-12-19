@@ -39,6 +39,12 @@ export class FakeDrive implements CloudFilePort {
     this.items.set(id, { item, versions: [{ v: { id: v, size: bytes.length, modifiedAt: item.modifiedAt }, bytes }] });
     return item;
   }
+  /** Metadata only: an item that REPORTS a size (e.g. 300 MB or 1 GB) without holding the bytes. Reads of it are refused as too large before any byte is read. */
+  putMeta(parentId: string, name: string, size: number): CloudItem {
+    const it = this.put(parentId, name, new Uint8Array([0]));
+    const s = this.items.get(it.id)!; s.item = { ...s.item, size }; s.versions[0]!.v.size = size;
+    return s.item;
+  }
   edit(id: string, bytes: Uint8Array): CloudItem {
     const s = this.items.get(id)!; const v = this.id("v");
     s.item = { ...s.item, size: bytes.length, etag: this.id("e"), contentTag: this.id("ct"), versionId: v, modifiedAt: this.now() };

@@ -14,8 +14,9 @@ import { displayMayReach, isDisplayUser, TV_PATH } from "@/lib/operations-tv/gat
 // /api/cron/crm-reminders and /api/cron/employment-changes are called by the scheduler with no session cookie, so the sign-in redirect would swallow them.
 // Each authenticates itself with CRON_SECRET (lib/cron/auth.ts) and returns 401 without it. Only these two routes are
 // listed; the older /api/cron/* routes are deliberately left exactly as they were.
+// /api/test/m365-cloud is listed so the local browser proof can reach it without a session; the route itself answers 404 unless the local test adapter flag is set, VERCEL is unset and the x-local-test header matches CRON_SECRET.
 // /api/release-capability is a public, read-only statement of the build's capabilities (no data): the Stage C gate check asks every listed deployment for it.
-const PUBLIC_PATHS = ["/login", "/set-password", "/forgot-password", "/reset-password", "/api/cron/crm-reminders", "/api/cron/employment-changes", "/api/release-capability"];
+const PUBLIC_PATHS = ["/login", "/set-password", "/forgot-password", "/reset-password", "/api/cron/crm-reminders", "/api/cron/employment-changes", "/api/release-capability", "/api/test/m365-cloud"];
 
 export async function proxy(request: NextRequest) {
   // An environment without the Supabase settings (for example a Preview whose variables are not enabled) cannot authenticate
