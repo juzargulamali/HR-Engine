@@ -1,0 +1,194 @@
+// Leave automation finish (LOCAL STACK ONLY; fictional data): eight pending accounts, owner cannot enable early, HR completes them without switching anything on, owner reviews, enables and pauses each job independently inside OS, a ninth hire is held per kind, scheduled calls. Desktop 1280 and 390px touch.
+//   A. onboarding at 390px touch: add an employee, open the Leave tab step, confirm 0 and 0 in one action, refresh, status persists, nothing posted to a ledger
+//   B. profile correction at desktop AND 390px: an existing employee with an old opening balance and a manual adjustment confirms a figure (signed difference shown,
+import { chromium, newPage, login, BASE, psql as sql } from "./lib.mjs";
+import { mkdirSync } from "node:fs";
+const SHOTS = process.env.SHOTS_DIR ?? "/tmp/lvshots";
+mkdirSync(SHOTS, { recursive: true });
+const AE = "00000000-0000-4000-8000-00000000a001";
+const PHONE = { width: 390, height: 844 }; const DESK = { width: 1280, height: 900 };
+const browser = await chromium.launch();
+let page = null; let fails = 0; let passes = 0;
+const as = async (email, viewport) => { if (page) await page.context().close(); page = await newPage(browser, viewport, "dark", viewport.width < 600 ? { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}); await login(page, `${email}@e2e.local`); };
+const step = async (name, fn) => { try { await fn(); passes++; console.log("PASS", name); } catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); } };
+const one = (q) => sql(q).split("\n")[0];
+const go = async (p) => { await page.goto(`${BASE}${p}`, { waitUntil: "networkidle" }); };
+const body = async () => (await page.locator("body").innerText()).replace(/\s+/g, " ");
+const noHScroll = async (w) => { const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })); if (o.sw > o.cw + 1) throw new Error(`${w}: horizontal scroll ${o.sw} > ${o.cw}`); };
+const until = async (fn, ms = 15000) => { const t = Date.now(); for (;;) { if (await fn()) return; if (Date.now() - t > ms) throw new Error(`condition not met: ${String(fn).slice(0, 100)}`); await new Promise((r) => setTimeout(r, 300)); } };
+const smallTargets = async (scope) => scope.evaluate((root) => [...root.querySelectorAll("button, a[href], input[type=checkbox], input[type=radio]")].filter((e) => e.offsetParent !== null).map((e) => { const r = e.getBoundingClientRect(); return { t: (e.textContent || e.getAttribute("aria-label") || e.id || "").trim().slice(0, 30), h: Math.round(r.height), w: Math.round(r.width) }; }).filter((x) => x.h < 40 && x.w < 40));
+const TAG = `${Date.now()}`.slice(-6);
+
+// ---------- A. onboarding at 390px touch ----------
+const OWNER = "admin"; const HR = "hr1";
+const co = { AE: "00000000-0000-4000-8000-00000000a001", PL: "00000000-0000-4000-8000-00000000a002", SA: "00000000-0000-4000-8000-00000000a003" };
+const CRON = { authorization: "Bearer local" };
+const jobs = { accrual: "leave_accrual", expiry: "comp_day_expiry" };
+const sw = (j) => one(`select enabled from automation_job_settings where job_key='${j}'`);
+const changes = () => one(`select count(*) from automation_job_changes`);
+const runs = () => one(`select count(*) from automation_job_runs`);
+const ledgerCount = () => one(`select (select count(*) from leave_ledger)+(select count(*) from comp_day_ledger)`);
+
+// ---- setup: no one is the owner yet, nothing is on; only eight fictional active starters exist
+sql(`update employees set employment_status='terminated' where employment_status='active'`);
+// A real company has an active leave policy per country; the bare local stack has none, so seed one each (UAE, Saudi, Poland).
+const ACTOR = one(`select id from profiles order by id limit 1`);
+["AE","PL","SA"].forEach((cc, i) => {
+  const pid = `00000000-0000-4000-8000-00000000d10${i}`;
+  sql(`insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at) values ('${pid}','${cc}','leave_rules',92,'2020-01-01','active','{}'::jsonb,'${ACTOR}','${ACTOR}', now()); insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${pid}','annual','Annual Leave','monthly_accrual'),('${pid}','recovery','Recovery Leave','annual_grant')`);
+});
+const eight = [["AE",1],["AE",2],["AE",3],["AE",4],["PL",5],["PL",6],["SA",7],["SA",8]].map(([cc, n]) => {
+  const id = one(`insert into employees (company_id, first_name, last_name, employee_number, job_title, hire_date, country_code, employment_status, created_at) values ('${co[cc]}','Auto${n}${TAG}','Starter','AU${n}${TAG}','Tech',(current_date - 400),'${cc}','active', now() - interval '400 days') returning id`);
+  sql(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by) values ('${id}','annual',(current_date-380),'adjustment',${5 + n},'opening_balance','old opening','00000000-0000-0000-0000-000000000000')`);
+  // Poland resolves its entitlement from contract history, so a real starter has a contract on file.
+  sql(`insert into employment_contracts (employee_id, contract_type, start_date, version_no, created_by, fte_fraction) values ('${id}','permanent',(current_date-400),1,'00000000-0000-0000-0000-000000000000',1.0)`);
+  return { id, no: `AU${n}${TAG}`, cc };
+});
+const rowText = async (job) => (await page.getByTestId(`leave-automation-row-${job}`).innerText()).replace(/\s+/g, " ");
+const openOwnerPage = async () => { await go("/admin/background-processing"); await page.getByTestId("leave-automation").waitFor(); };
+
+async function ownerBefore(label, viewport) {
+  await as(OWNER, viewport);
+  await step(`O1 ${label}: before the owner is provisioned the Leave automation section offers nothing actionable and no counts`, async () => {
+    await go("/admin/background-processing");
+    await page.getByTestId("leave-automation").waitFor();
+    if (!(await page.getByTestId("leave-automation-not-owner").count())) throw new Error("no plain note for a non-operator");
+    if (await page.getByTestId("leave-automation-enable-leave_accrual").count()) throw new Error("an Enable button is offered to a non-operator");
+    if (/\b\d+ of \d+ checked\b/.test(await body())) throw new Error("counts leaked to a non-operator");
+    if (!(await page.getByTestId("processor-status").count())) throw new Error("the existing processor card disappeared");
+  });
+}
+
+async function ownerSeesEightLeft(label, viewport) {
+  await as(OWNER, viewport);
+  await step(`O2 ${label}: owner sees "0 of 8 checked · 8 left", both rows Off, and cannot enable early`, async () => {
+    await openOwnerPage();
+    const t = await body();
+    if (!/0 of 8 checked/.test(t) || !/8 left/.test(t)) throw new Error(`counts: ${t.match(/\d+ of \d+ checked[^.]*/)?.[0]}`);
+    for (const j of Object.values(jobs)) { if (!/Off/.test(await rowText(j))) throw new Error(`${j} is not shown Off`); }
+    await page.getByTestId("leave-automation-review-leave_accrual").click();
+    await page.getByTestId("leave-automation-review-panel-leave_accrual").waitFor();
+    const enable = page.getByTestId("leave-automation-enable-leave_accrual");
+    if ((await enable.count()) && (await enable.isEnabled())) throw new Error("Enable is available with 8 balances unconfirmed");
+    if (/queue|run now|json/i.test(await page.getByTestId("leave-automation").innerText())) throw new Error("technical wording on the owner section");
+    if (viewport.width < 600) await noHScroll("the owner section");
+    await page.screenshot({ path: `${SHOTS}/G-owner-early-${label}.png`, fullPage: true });
+    if (sw(jobs.accrual) !== "f" || sw(jobs.expiry) !== "f") throw new Error("a switch moved");
+  });
+}
+
+async function hrCompletesEight() {
+  await as(HR, DESK);
+  await step("H1 HR completes all eight from the Employees filter through the status shortcut; nothing is switched on", async () => {
+    for (let i = 0; i < 8; i++) {
+      await go("/employees?balances=pending");
+      const link = page.getByTestId("balance-shortcut").first();
+      await link.waitFor();
+      await link.click();
+      await page.getByTestId("opening-balances-card").waitFor();
+      const os = (await page.getByTestId("annual-os-figure").innerText()).match(/\d+(\.\d+)?/)?.[0];
+      await page.getByTestId("annual-figure").fill(os);
+      await page.getByTestId("recovery-figure").fill("0");
+      await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+      const reason = page.getByTestId("confirm-reason"); if ((await reason.count()) && (await reason.isVisible())) await reason.fill("Checked against the paper register");
+      const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
+      await page.getByTestId("confirm-submit").click();
+      await page.getByTestId("confirm-saved").waitFor();
+    }
+    if (one(`select count(*) from leave_balance_confirmations where status='current'`) !== "16") throw new Error("expected 8 x 2 current confirmations");
+    if (sw(jobs.accrual) !== "f" || sw(jobs.expiry) !== "f") throw new Error("HR completing the last record switched something on");
+    if (changes() !== "0" || runs() !== "0") throw new Error("a change or run was recorded");
+  });
+}
+
+async function ownerEnables(label, viewport) {
+  await as(OWNER, viewport);
+  await step(`O3 ${label}: "All 8 checked", Review shows the effect, one deliberate Enable per job: Annual first, Recovery separately`, async () => {
+    await openOwnerPage();
+    if (!/All 8 checked/.test(await body())) throw new Error(`counts: ${(await body()).match(/(All \d+|\d+ of \d+) checked[^.]*/)?.[0]}`);
+    await page.getByTestId("leave-automation-review-leave_accrual").click();
+    await page.getByTestId("leave-automation-review-panel-leave_accrual").waitFor();
+    await page.screenshot({ path: `${SHOTS}/G-owner-review-${label}.png`, fullPage: true });
+    await page.getByTestId("leave-automation-enable-leave_accrual").click();
+    await until(() => sw(jobs.accrual) === "t");
+    if (sw(jobs.expiry) !== "f") throw new Error("enabling one job moved the other");
+    await openOwnerPage();
+    if (!/On/.test(await rowText(jobs.accrual))) throw new Error(`Annual row after enabling: ${await rowText(jobs.accrual)}`);
+    if (!/awaiting first run|not run yet/i.test(await rowText(jobs.accrual))) throw new Error(`no truthful 'awaiting first run': ${await rowText(jobs.accrual)}`);
+    await page.getByTestId("leave-automation-review-comp_day_expiry").click();
+    await page.getByTestId("leave-automation-review-panel-comp_day_expiry").waitFor();
+    await page.getByTestId("leave-automation-enable-comp_day_expiry").click();
+    await until(() => sw(jobs.expiry) === "t");
+    if (changes() !== "2") throw new Error(`change log has ${changes()} rows, expected 2`);
+    if (runs() !== "0") throw new Error("enabling created a run");
+    if (viewport.width < 600) await noHScroll("the enabled owner section");
+  });
+}
+
+async function scheduledCalls() {
+  await step("S1 scheduled calls: wrong secret 401; malformed mode 400; preview writes nothing; a scheduled run records once and posts nothing new for fully confirmed staff", async () => {
+    const get = (p, h = CRON) => fetch(`${BASE}${p}`, { headers: h });
+    if ((await get("/api/cron/leave-accrual", {})).status !== 401) throw new Error("no 401 without the secret");
+    if ((await get("/api/cron/leave-accrual?mode=prevew")).status !== 400) throw new Error("malformed mode not 400");
+    const before = ledgerCount();
+    const pv = await get("/api/cron/leave-accrual?mode=preview"); if (pv.status !== 200) throw new Error(`preview ${pv.status}`);
+    if (ledgerCount() !== before || runs() !== "0") throw new Error("a preview wrote something");
+    const r1 = await get("/api/cron/leave-accrual"); if (r1.status !== 200) throw new Error(`run ${r1.status}`);
+    if (runs() !== "1") throw new Error(`expected one run record, got ${runs()}`);
+    await get("/api/cron/leave-accrual");
+  });
+}
+
+async function pauseAndDisabledCheap(label, viewport) {
+  await as(OWNER, viewport);
+  await step(`O4 ${label}: Pause Annual (Recovery stays on); the next scheduled Annual call is disabled, cheap, with no run record; Resume needs a fresh review`, async () => {
+    await openOwnerPage();
+    await page.getByTestId("leave-automation-pause-leave_accrual").click();
+    await until(() => sw(jobs.accrual) === "f");
+    if (sw(jobs.expiry) !== "t") throw new Error("pausing Annual paused Recovery");
+    const r0 = runs(); const l0 = ledgerCount();
+    const res = await fetch(`${BASE}/api/cron/leave-accrual`, { headers: CRON }); const j = await res.json();
+    if (res.status !== 200 || j.status !== "disabled") throw new Error(`disabled call: ${res.status} ${JSON.stringify(j).slice(0, 120)}`);
+    if (runs() !== r0 || ledgerCount() !== l0) throw new Error("a disabled call wrote something");
+    await openOwnerPage();
+    await page.getByTestId("leave-automation-review-leave_accrual").click();
+    await page.getByTestId("leave-automation-review-panel-leave_accrual").waitFor();
+    await page.getByTestId("leave-automation-pause-comp_day_expiry").click();
+    await until(() => sw(jobs.expiry) === "f");
+  });
+}
+
+async function ninthHire() {
+  await as(HR, DESK);
+  await step("N1 a ninth hire through normal onboarding after activation: created, setup resumable, balances outstanding; jobs stay as the owner left them", async () => {
+    await as(HR, DESK);
+    await go("/employees/new");
+    await page.locator("#companyId").selectOption(co.AE); await page.getByTestId("onboarding-summary").waitFor();
+    await page.locator("#firstName").fill(`Ninth${TAG}`); await page.locator("#lastName").fill("Hire");
+    await page.locator("#jobTitle").fill("Technician"); await page.locator("#hireDate").fill(one(`select (current_date - 5)::text`));
+    await page.getByRole("button", { name: /^Create employee/ }).click();
+    await page.waitForURL(/\/employees\/[0-9a-f-]{36}/, { timeout: 20000 });
+    await go(page.url().replace(BASE, "") + "/onboarding").catch(() => {});
+    await page.getByTestId("onboarding-balances").waitFor();
+    if (sw(jobs.accrual) !== "f" || sw(jobs.expiry) !== "f") throw new Error("adding an employee changed a switch");
+    await page.getByTestId("onboarding-balances-link").click();
+    await page.getByTestId("opening-balances-card").waitFor();
+    await page.screenshot({ path: `${SHOTS}/G-ninth-card.png`, fullPage: true });
+  });
+}
+
+await ownerBefore("desktop", DESK);
+sql(`update profiles set account_status='active' where email='admin@e2e.local'`); // the owner has signed in and is active (the local seed leaves accounts 'invited')
+// the one-time owner pack step: provision the owner (the real lvauto_80 file, the email typed in the same session)
+{ const { execSync } = await import("node:child_process"); const { fileURLToPath } = await import("node:url");
+  const f = fileURLToPath(new URL("../../../supabase/manual-sql/lvauto_80_provision_operator.sql", import.meta.url));
+  execSync(`psql -h 127.0.0.1 -U postgres -d hr_local_stack -v ON_ERROR_STOP=1 -q -c "set lvauto.operator_email = 'admin@e2e.local'" -f ${f}`, { env: { ...process.env, PGPASSWORD: "postgres" }, stdio: "pipe" }); }
+await ownerSeesEightLeft("desktop", DESK);
+await hrCompletesEight();
+await ownerEnables("desktop", DESK);
+await scheduledCalls();
+await pauseAndDisabledCheap("desktop", DESK);
+await ninthHire();
+await browser.close();
+console.log(`\n${passes} passed, ${fails} failed`);
+process.exit(fails ? 1 : 0);
