@@ -491,3 +491,4 @@ The sensitive-data boundary of section 18 is unchanged: salary, identity numbers
 * Writes are unchanged: `budget_note` stays on the owner/founder allowlist. Free text (notes, scope, chat) can carry prices typed by staff.
 * JARVIS may not choose, clear or share files with the project, nor open a working folder or submit a file: these are screen actions with their own checks. It may explain the steps from staff guidance topics `sales-commercial-access`, `sales-file-checklist`, `projects-handover` and `projects-working-files`.
 
+> **Guidance change (PR #132, second pass):** the staff topics `sales-file-checklist` (Add file, Missing, optional Check now) and `projects-working-files` (task-based Open working folder, one Submit for review, Prepare working folder, Review update) were rewritten. JARVIS still only reads the published guidance; it sends, shows and may do nothing new: no JARVIS action touches files, folders or Microsoft.

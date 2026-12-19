@@ -1532,13 +1532,13 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "files from sales",
       "later change from sales"
     ],
-    "summary": "Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later change from Sales waits for the Project Manager's Review this change; until then everyone keeps the accepted file. On a task, Working files has an English and an Arabic folder, each with its own submission.",
+    "summary": "Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review update; until then everyone keeps the accepted file. Your task shows what is needed, the one language that applies and the accepted inputs.",
     "steps": [
-      "Open the task, choose English folder or Arabic folder and save your file in that folder.",
-      "Open the folder again and press Submit for review next to the version you want reviewed.",
-      "If it says the file changed, choose it again: the review always gets exactly the file you chose.",
-      "Wait for Verified: the reviewer cannot approve a version whose protected copy is not verified.",
-      "Files over the size limit stay in Microsoft and cannot be submitted here yet. If the folder is not open yet, the Project Manager opens it once with Open working folder."
+      "From My Work open your task and press Open working folder (English folder or Arabic folder when both apply). Hardware-only tasks have no folder.",
+      "Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.",
+      "Back on the task press Refresh list, then Submit for review next to the file you want reviewed, once.",
+      "If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.",
+      "Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder."
     ],
     "links": [
       {
@@ -4486,12 +4486,14 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "working folder",
       "open folder",
       "check now",
-      "choose existing"
+      "choose existing",
+      "add file",
+      "missing"
     ],
-    "summary": "On the enquiry's Proposals tab, Documents to collect lists what you asked the client for, where each document stands, who is chasing it and what happens next. Small files are still uploaded on the same screen. If your company has the Microsoft folder switched on, Open working folder creates the one folder for this enquiry and Check now shows what the cloud currently holds; neither button appears when it is off.",
+    "summary": "On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder goes to the enquiry's folder and Check now is an optional refresh; neither appears when it is off.",
     "steps": [
       "Add each document you need under Documents to collect, with who chases it.",
-      "When the client sends it, choose the file already uploaded under Mark received: it is not uploaded twice.",
+      "For a missing document press Add file, then upload the file or choose one already on the enquiry. The list updates by itself: there is no second upload and no separate Mark received.",
       "If it is wrong, press Needs revision; if it is not needed, press Not needed.",
       "Only the owner or a founder changes the list; everyone in Sales can read it."
     ],

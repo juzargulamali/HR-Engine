@@ -71,13 +71,13 @@ Each project has one group in Chat, named by the project's reference and name. I
 - links: My Work -> /projects/work
 - screens: /projects/[id]/work/tasks/[taskId]
 
-Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later change from Sales waits for the Project Manager's Review this change; until then everyone keeps the accepted file. On a task, Working files has an English and an Arabic folder, each with its own submission.
+Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review update; until then everyone keeps the accepted file. Your task shows what is needed, the one language that applies and the accepted inputs.
 
-1. Open the task, choose English folder or Arabic folder and save your file in that folder.
-2. Open the folder again and press Submit for review next to the version you want reviewed.
-3. If it says the file changed, choose it again: the review always gets exactly the file you chose.
-4. Wait for Verified: the reviewer cannot approve a version whose protected copy is not verified.
-5. Files over the size limit stay in Microsoft and cannot be submitted here yet. If the folder is not open yet, the Project Manager opens it once with Open working folder.
+1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply). Hardware-only tasks have no folder.
+2. Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.
+3. Back on the task press Refresh list, then Submit for review next to the file you want reviewed, once.
+4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
+5. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
 
 ## Accept a Sales handover
 - id: projects-handover

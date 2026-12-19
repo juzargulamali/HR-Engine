@@ -355,14 +355,14 @@ Everyone with Sales access in your company can view the company's enquiries, inc
 - id: sales-file-checklist
 - area: sales
 - status: published
-- keywords: documents to collect; checklist; client brief; drawing; site photos; chase client; waiting for the client; needs revision; working folder; open folder; check now; choose existing
+- keywords: documents to collect; checklist; client brief; drawing; site photos; chase client; waiting for the client; needs revision; working folder; open folder; check now; choose existing; add file; missing
 - links: Enquiries -> /sales/opportunities
 - screens: /sales/opportunities/[id]
 
-On the enquiry's Proposals tab, Documents to collect lists what you asked the client for, where each document stands, who is chasing it and what happens next. Small files are still uploaded on the same screen. If your company has the Microsoft folder switched on, Open working folder creates the one folder for this enquiry and Check now shows what the cloud currently holds; neither button appears when it is off.
+On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder goes to the enquiry's folder and Check now is an optional refresh; neither appears when it is off.
 
 1. Add each document you need under Documents to collect, with who chases it.
-2. When the client sends it, choose the file already uploaded under Mark received: it is not uploaded twice.
+2. For a missing document press Add file, then upload the file or choose one already on the enquiry. The list updates by itself: there is no second upload and no separate Mark received.
 3. If it is wrong, press Needs revision; if it is not needed, press Not needed.
 4. Only the owner or a founder changes the list; everyone in Sales can read it.
 
