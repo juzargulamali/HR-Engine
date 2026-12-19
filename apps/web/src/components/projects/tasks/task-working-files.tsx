@@ -35,6 +35,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
       {!folder ? <p className="text-xs text-muted-foreground">Open the English or the Arabic folder. Each language has its own folder and its own submission.</p> : !folder.ok ? <Alert variant="destructive" role="alert">{folder.message}</Alert> : (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{folder.path}</span>. Save your file there; submitting for review is a separate step below.</p>
+          {folder.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Move older files out of it, or open it in Microsoft to see the rest.</Alert> : null}
           {folder.items?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
             <ul className="divide-y rounded-md border">
               {folder.items?.map((i) => (

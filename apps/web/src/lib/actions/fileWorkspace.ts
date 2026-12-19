@@ -9,7 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getRuntime, type Runtime } from "@/lib/m365/runtime";
 import { checkNow, ensureWorkspace, protectExport, verifyEvidence, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { CloudError } from "@/lib/m365/types";
+import { CloudError, type CloudItem } from "@/lib/m365/types";
 
 // The staff-facing cloud-file actions. Each one: reads the scope as the signed-in person (the database decides who may), asks the runtime for the adapter (OFF means no
 // adapter and no network call), and returns a plain state the screen shows. A cloud failure is a "retry", never a thrown error, and never an invented success.
@@ -106,7 +106,7 @@ async function projectClassifier(client: SupabaseClient, rt: Exclude<Runtime, { 
   return (item) => { const hit = item.parentId ? map.get(item.parentId) : undefined; return hit ? { purpose: "working_file", taskId: hit.taskId, language: hit.language } : null; };
 }
 
-export type TaskFolderView = { ok: boolean; message: string; path?: string; items?: { id: string; name: string; sizeBytes: number; versionId: string | null; modifiedAt: string | null; tooLarge: boolean }[]; maxBytes?: number };
+export type TaskFolderView = { ok: boolean; message: string; incomplete?: boolean; path?: string; items?: { id: string; name: string; sizeBytes: number; versionId: string | null; modifiedAt: string | null; tooLarge: boolean }[]; maxBytes?: number };
 
 /** The person's working folder for ONE task and language: the path to show, and the files in it right now (identity from the folder, versions from the service). */
 export async function openTaskFolder(projectId: string, taskId: string, language: "en" | "ar"): Promise<TaskFolderView> {
@@ -118,19 +118,24 @@ export async function openTaskFolder(projectId: string, taskId: string, language
   if ("off" in rt) return { ok: false, message: rt.reason };
   const opened = await ensureWorkspace(rt.deps, "project", projectId, scope.segments);
   if (opened.status === "off") return { ok: false, message: "The Microsoft file integration is switched off." };
-  if (opened.status === "retry") return { ok: false, message: `The working folder could not be prepared (${opened.message}). Try again.` };
+  if (opened.status === "retry") return { ok: false, message: `The working folder could not be prepared (${opened.message}). Try again. If the project's working folder has never been opened, the Project Manager opens it once with Open working folder on the project Files page; it then appears here for everyone on the project.` };
   try {
     const ws = opened.workspace;
     const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work");
     const tf = await rt.deps.port.ensureFolder(work.id, taskId);
     const lf = await rt.deps.port.ensureFolder(tf.id, language);
-    const page = await rt.deps.port.listChildren(lf.id, null);
+    // Read every page the cloud returns, up to a bound; if the folder is bigger than that, say so instead of silently showing part of it.
+    const listed: CloudItem[] = []; let cursor: string | null = null; let pages = 0; let incomplete = false;
+    do {
+      const pg = await rt.deps.port.listChildren(lf.id, cursor); listed.push(...pg.items); cursor = pg.nextCursor; pages++;
+      if (cursor && (pages >= 10 || listed.length >= 300)) { incomplete = true; break; }
+    } while (cursor);
     const items = [];
-    for (const it of page.items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId)) {
+    for (const it of listed.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId)) {
       const full = await rt.deps.port.getItem(it.id);
       items.push({ id: it.id, name: it.name, sizeBytes: it.size, versionId: full?.versionId ?? null, modifiedAt: it.modifiedAt, tooLarge: it.size > Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES) });
     }
-    return { ok: true, message: "", path: `${ws.pathKey}/Work/${taskId}/${language}`, items, maxBytes: Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES) };
+    return { ok: true, message: "", incomplete, path: `${ws.pathKey}/Work/${taskId}/${language}`, items, maxBytes: Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES) };
   } catch (e) {
     return { ok: false, message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Your files were not changed. Try again.` };
   }

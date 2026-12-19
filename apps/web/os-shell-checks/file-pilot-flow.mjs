@@ -1,7 +1,7 @@
 // Connected browser proof of the Sales to Projects file pilot on the LOCAL STACK (production build, real local database and data API, local sign-in stand-in, in-memory cloud
 // stand-in labelled "Test adapter"). Fictional data only. Every result is labelled: real-local (database and screens), simulated (cloud stand-in), unverified (needs the tenant).
 import fs from "node:fs";
-import { chromium, newPage, login, BASE, sql, rpc, rows, uid, cloud, pdf, putObject } from "./file-pilot-lib.mjs";
+import { chromium, newPage, login, BASE, sql, rpc, rows, uid, cloud, pdf, putObject, SERVICE, API } from "./file-pilot-lib.mjs";
 
 const OUT = process.env.EVIDENCE_DIR ?? "/tmp/pilot-evidence"; fs.mkdirSync(OUT, { recursive: true });
 const S = JSON.parse(fs.readFileSync(process.env.PILOT_STATE, "utf8"));
@@ -185,8 +185,127 @@ await step("E1 Sales sends a revised drawing after acceptance: team keeps the ac
   expect(/stand-drawing-v2|Stand drawing v2/.test(vid2), "member does not see the reviewed change"); expect(/stand-drawing-v1|Stand drawing v1/.test(vid2), "old accepted file was not preserved");
   await shot(pm, "E1-after-review"); await pm.context().close();
 });
-fs.writeFileSync(`${OUT}/results-partA.json`, JSON.stringify({ results }, null, 1));
-fs.writeFileSync(`${OUT}/results-partA.json`, JSON.stringify({ results, counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
+
+// ---------------------------------------------------------------- F. task working files and deliverables (cloud files simulated by the local test adapter; the database and screens are real)
+const taskUrl = (t) => `${BASE}/projects/${P}/work/tasks/${t}`;
+const folderPath = async (page, lang) => { await page.getByRole("button", { name: lang === "en" ? "English folder" : "Arabic folder" }).click(); const el = page.getByTestId("task-folder-path").locator("span"); await el.waitFor(); return (await el.innerText()).split("/").filter(Boolean); };
+const versions = (t) => sql(`select string_agg(version_no || ':' || status, ',' order by version_no) from proj_task_output_versions where task_id = '${t}'`);
+const vId = (t, n) => sql(`select id from proj_task_output_versions where task_id = '${t}' and version_no = ${n}`);
+const evState = (v) => sql(`select coalesce((select state from proj_output_protected_copies where version_id = '${v}'), 'none')`);
+await step("F0 Only the Project Manager can open the project working folder; a member is told so, and after the PM opens it once it is there for the team", "simulated", async () => {
+  const mem = await sess("vid"); await mem.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await mem.getByRole("button", { name: "English folder" }).click();
+  await mem.getByText("Project Manager opens it once", { exact: false }).first().waitFor(); await mem.context().close();
+  const pm = await sess("pm"); await pm.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await pm.getByRole("button", { name: "Open working folder" }).first().click(); await pm.getByTestId("workspace-path").first().waitFor();
+  expect(sql(`select count(*) from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`) === "1", "project workspace not bound once"); await pm.context().close();
+});
+const enPage = await sess("vid"); await enPage.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+let enPath;
+await step("F1 English working folder opens; a file saved in it appears; Submit makes version 1 with a verified protected copy of the exact bytes", "simulated", async () => {
+  enPath = await folderPath(enPage, "en");
+  expect(enPath.includes(T.en) && enPath.includes("en"), "folder path not per task and language: " + enPath.join("/"));
+  const r = await cloud({ op: "put", path: enPath, name: "opening-en-script.pdf", text: pdf("english take one") }); expect(r.status === 200, "put " + JSON.stringify(r.body));
+  await enPage.getByRole("button", { name: "English folder" }).click(); await enPage.getByTestId("working-file-opening-en-script.pdf").waitFor();
+  await enPage.getByTestId("working-file-opening-en-script.pdf").getByRole("button", { name: "Submit for review" }).click(); await enPage.getByTestId("submit-result").waitFor();
+  const t = await enPage.getByTestId("submit-result").innerText(); expect(/verified|protected/i.test(t), "result: " + t);
+  expect(versions(T.en) === "1:awaiting", "versions " + versions(T.en)); expect(evState(vId(T.en, 1)) === "verified", "evidence " + evState(vId(T.en, 1)));
+  await shot(enPage, "F1-task-working-files-submitted");
+});
+await step("F2 Editing the working file after submission does not change the submitted version or its evidence", "simulated", async () => {
+  const sha1 = sql(`select sha256 from proj_output_protected_copies where version_id = '${vId(T.en, 1)}'`);
+  const item = sql(`select source_item_id from proj_output_protected_copies where version_id = '${vId(T.en, 1)}'`);
+  expect((await cloud({ op: "edit", id: item, text: pdf("english take TWO edited after submission") })).status === 200, "edit");
+  expect(sql(`select sha256 from proj_output_protected_copies where version_id = '${vId(T.en, 1)}'`) === sha1, "evidence changed with the working file"); expect(evState(vId(T.en, 1)) === "verified", "state");
+});
+await step("F3 PM requests changes on the exact version with a time-coded note (00:12); the version is not approved", "real-local", async () => {
+  expect(!(await rpc("pm", "proj_decide_task_output", { p_version_id: vId(T.en, 1), p_decision: "changes_requested", p_note: "00:12 the logo is cut off" })).error, "decide");
+  expect(versions(T.en) === "1:changes_requested", "versions " + versions(T.en)); expect(/00:12/.test(sql(`select decision_note from proj_task_output_versions where id = '${vId(T.en, 1)}'`)), "note");
+});
+await step("F4 A working edit between choosing and submitting is refused with a reason; reselect, then version 2 is submitted from the current file", "simulated", async () => {
+  await enPage.reload({ waitUntil: "networkidle" }); await enPage.getByRole("button", { name: "English folder" }).click(); await enPage.getByTestId("working-file-opening-en-script.pdf").waitFor();
+  const item = sql(`select source_item_id from proj_output_protected_copies where version_id = '${vId(T.en, 1)}'`);
+  expect((await cloud({ op: "edit", id: item, text: pdf("english take THREE edited while screen open") })).status === 200, "edit");
+  await enPage.getByTestId("working-file-opening-en-script.pdf").getByRole("button", { name: "Submit for review" }).click(); await enPage.getByTestId("submit-result").waitFor();
+  const refused = await enPage.getByTestId("submit-result").innerText(); expect(/changed|choose it again|reselect|select/i.test(refused) && versions(T.en) === "1:changes_requested", "not refused: " + refused + " / " + versions(T.en));
+  await shot(enPage, "F4-working-file-changed-refusal");
+  await enPage.getByRole("button", { name: "English folder" }).click(); await enPage.waitForTimeout(500);
+  await enPage.getByTestId("working-file-opening-en-script.pdf").getByRole("button", { name: "Submit for review" }).click(); await enPage.waitForFunction(() => /verified|protected/i.test(document.querySelector('[data-testid="submit-result"]')?.textContent ?? ""));
+  expect(versions(T.en) === "1:changes_requested,2:awaiting", "versions " + versions(T.en)); expect(evState(vId(T.en, 2)) === "verified", "v2 evidence");
+});
+await step("F5 Version 2 is approved once; approving again changes nothing; version 1 stays on record as changes requested; its protected copy stays unchanged", "real-local", async () => {
+  must(await rpc("pm", "proj_decide_task_output", { p_version_id: vId(T.en, 2), p_decision: "approved", p_note: "approved" }), "approve");
+  const again = await rpc("pm", "proj_decide_task_output", { p_version_id: vId(T.en, 2), p_decision: "approved", p_note: "approved" }); expect(again.ok && again.data?.unchanged === true, "second approve not idempotent: " + JSON.stringify(again));
+  expect(versions(T.en) === "1:changes_requested,2:approved", "versions " + versions(T.en)); expect(sql(`select count(*) from proj_task_output_versions where task_id = '${T.en}' and status = 'approved'`) === "1", "approved more than once");
+});
+await step("F6 Deliverable presents the exact submitted file: snapshot is the submitted bytes, not the later edit", "real-local", async () => {
+  const snap = sql(`select f.storage_path from proj_task_output_versions v join proj_files f on f.id = v.file_id where v.id = '${vId(T.en, 2)}'`);
+  const r = await fetch(`${API}/storage/v1/object/proj-files/${snap}`, { headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` } });
+  const body = await r.text(); expect(body === pdf("english take THREE edited while screen open"), "snapshot bytes: " + body.slice(0, 60));
+  const v1 = sql(`select f.storage_path from proj_task_output_versions v join proj_files f on f.id = v.file_id where v.id = '${vId(T.en, 1)}'`);
+  const b1 = await (await fetch(`${API}/storage/v1/object/proj-files/${v1}`, { headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}` } })).text(); expect(b1 === pdf("english take one"), "v1 snapshot bytes: " + b1.slice(0, 60));
+});
+await step("F7 A file linked to an approved output cannot be removed", "real-local", async () => {
+  const f = sql(`select file_id from proj_task_output_versions where id = '${vId(T.en, 2)}'`); expect(/^[0-9a-f-]{36}$/.test(f), "no linked file found");
+  const r = await rpc("pm", "proj_remove_file", { p_file_id: f }); expect(!r.ok, "removal was allowed"); expect(!/invalid input/.test(r.error), "refused for the wrong reason: " + r.error); return r.error;
+});
+const arPage = await sess("arb"); await arPage.goto(taskUrl(T.ar), { waitUntil: "networkidle" });
+let arV;
+await step("F8 Arabic work is independent: its own folder and review; English approval did not touch it", "simulated", async () => {
+  const path = await folderPath(arPage, "ar"); expect(path.includes(T.ar) && path.includes("ar") && !path.includes(T.en), "path " + path.join("/"));
+  await cloud({ op: "put", path, name: "opening-ar-script.pdf", text: pdf("arabic take one") });
+  await arPage.getByRole("button", { name: "Arabic folder" }).click(); await arPage.getByTestId("working-file-opening-ar-script.pdf").waitFor();
+  await arPage.getByTestId("working-file-opening-ar-script.pdf").getByRole("button", { name: "Submit for review" }).click(); await arPage.waitForFunction(() => /verified|protected/i.test(document.querySelector('[data-testid="submit-result"]')?.textContent ?? ""));
+  arV = vId(T.ar, 1); expect(versions(T.ar) === "1:awaiting" && evState(arV) === "verified", versions(T.ar));
+  await shot(arPage, "F8-arabic-task-submitted");
+});
+await step("F9 Approval is blocked while evidence is changed, withdrawn or pending; it works again when verified (evidence states set directly in the local database to simulate the server check)", "simulated", async () => {
+  const bad = [];
+  for (const st of ["changed", "withdrawn"]) { sql(`update proj_output_protected_copies set state = '${st}' where version_id = '${arV}'`); const r = await rpc("pm", "proj_decide_task_output", { p_version_id: arV, p_decision: "approved", p_note: "x" }); if (r.ok) bad.push(`approved while ${st}`); }
+  const saved = sql(`select row_to_json(c) from proj_output_protected_copies c where version_id = '${arV}'`);
+  sql(`delete from proj_output_protected_copies where version_id = '${arV}'`); const r = await rpc("pm", "proj_decide_task_output", { p_version_id: arV, p_decision: "approved", p_note: "x" }); if (r.ok) bad.push("approved while pending");
+  sql(`insert into proj_output_protected_copies select * from json_populate_record(null::proj_output_protected_copies, '${saved.replace(/'/g, "''")}')`); sql(`update proj_output_protected_copies set state = 'verified' where version_id = '${arV}'`);
+  const ok = await rpc("pm", "proj_decide_task_output", { p_version_id: arV, p_decision: "approved", p_note: "ok" }); if (!ok.ok) bad.push("could not approve verified: " + ok.error);
+  expect(bad.length === 0, bad.join("; ")); expect(versions(T.en) === "1:changes_requested,2:approved", "English changed by Arabic approval");
+});
+await step("F10 Large files stay in Microsoft: 300 MB and 1 GB items (metadata only, no bytes held) are listed but cannot be submitted", "simulated", async () => {
+  await cloud({ op: "meta", path: enPath, name: "full-render-300MB.mov", size: 300 * 1024 * 1024 }); await cloud({ op: "meta", path: enPath, name: "master-1GB.mov", size: 1024 * 1024 * 1024 });
+  const page = await sess("vid"); await page.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await page.getByRole("button", { name: "English folder" }).click(); await page.getByTestId("working-file-master-1GB.mov").waitFor();
+  for (const n of ["full-render-300MB.mov", "master-1GB.mov"]) { const row = page.getByTestId(`working-file-${n}`); const t = await row.innerText(); expect(/stays in Microsoft|too large|large/i.test(t), `${n}: ${t}`); expect(await row.getByRole("button", { name: "Submit for review" }).isDisabled(), `${n} can be submitted`); }
+  await shot(page, "F10-large-files-stay-in-microsoft"); await page.context().close();
+});
+await step("F11 Evidence panel on the deliverable screens shows the verified state to the PM; the unrelated user cannot load it", "real-local", async () => {
+  const pm = await sess("pm"); let seen = false;
+  for (const u of [`${BASE}/projects/${P}/delivery`, taskUrl(T.en), `${BASE}/projects/${P}/work`]) { await pm.goto(u, { waitUntil: "networkidle" }); await pm.waitForTimeout(800); if ((await pm.locator('[data-testid^="evidence-"]').count()) > 0) { seen = true; await shot(pm, "F11-evidence-panel"); break; } }
+  await pm.context().close(); expect(seen, "evidence panel not visible on any deliverable screen");
+  expect(!(await rpc("out", "proj_pilot_evidence_state", { p_version: vId(T.en, 2) })).ok || (await rpc("out", "proj_pilot_evidence_state", { p_version: vId(T.en, 2) })).data == null, "outsider read evidence");
+});
+await step("F12 Phone width (390 px): task folder, Files from Sales and the enquiry checklist render without horizontal overflow", "real-local", async () => {
+  const bad = [];
+  for (const [who, url, nm] of [["vid", taskUrl(T.en), "task"], ["pm", `${BASE}/projects/${P}/documents`, "files-from-sales"], ["omar", `${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, "enquiry-files"]]) {
+    const page = await sess(who, { width: 390, height: 844 }); await page.goto(url, { waitUntil: "networkidle" }); await page.waitForTimeout(600);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); if (over > 2) bad.push(`${nm} overflows by ${over}px`);
+    await shot(page, `F12-390px-${nm}`); await page.context().close();
+  }
+  expect(bad.length === 0, bad.join("; "));
+});
+await enPage.context().close(); await arPage.context().close();
+
+// ---------------------------------------------------------------- G. reassignment: a peer keeps read access before and after, and gains nothing else
+await step("G1 Peer reads the quote before and after the enquiry is reassigned; the former owner still reads; nobody gains edit, handover or approval rights from reading", "real-local", async () => {
+  // an OPEN enquiry (a won one cannot be reassigned), with a quote
+  S.OPP2 = sql(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, value, currency) select company_id, 'OPP-FP-0003', 'Open enquiry for reassignment', 'qualified', 'direct_client', client_org_id, owner_id, owner_id, 12000, 'AED' from crm_opportunities where id = '${S.OPP}' returning id`).split("\n")[0];
+  const prop2 = sql(`insert into crm_proposals (opportunity_id, company_id, version, status, created_by) values ('${S.OPP2}', '${S.CO}', 1, 'draft', '${uid("omar")}') returning id`).split("\n")[0];
+  sql(`insert into crm_quotations (proposal_id, opportunity_id, company_id, reference, currency) values ('${prop2}', '${S.OPP2}', '${S.CO}', 'Q-FP-0003', 'AED')`);
+  const readQ = async (who) => (await rows(who, `crm_quotations?opportunity_id=eq.${S.OPP2}&select=reference`)).rows.length;
+  expect((await readQ("sara")) === 1, "peer cannot read before");
+  must(await rpc("jz", "crm_assign_owner", { p_id: S.OPP2, p_new_owner: uid("lina"), p_reason: "workload" }), "reassign");
+  expect((await readQ("sara")) === 1 && (await readQ("omar")) === 1 && (await readQ("lina")) === 1, "read changed after reassignment");
+  const bad = [];
+  for (const who of ["sara", "omar"]) { const a = await rpc(who, "crm_assign_owner", { p_id: S.OPP2, p_new_owner: uid(who), p_reason: "x" }); if (a.ok) bad.push(`${who} (not the owner, no assign right) reassigned the enquiry`); const b = await rpc(who, "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "x", p_kind: "other", p_state: "awaiting_client" }); if (b.ok) bad.push(`${who} saved a request`); }
+  expect(bad.length === 0, bad.join("; "));
+  const ok = await rpc("lina", "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_state: "awaiting_client" }); expect(ok.ok, "new owner cannot act: " + ok.error);
+});
+fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ results }, null, 1));
+fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ results, counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} passed`);
 process.exit(results.every((r) => r.pass) ? 0 : 1);
