@@ -11,6 +11,10 @@ export interface ExpiryEmployee {
   id: string;
   country_code: string | null;
   company_id?: string | null;
+  /** Used only to tell the reviewed population (active, started, not deleted) from people outside it. Absent = treated as active. */
+  employment_status?: string | null;
+  hire_date?: string | null;
+  deleted_at?: string | null;
 }
 export interface ExpiryLedgerRow {
   id: string;
@@ -42,13 +46,18 @@ export interface ExpiryPlan {
   skipped: number;
   employeesSwept: number;
   /** Lapsed credits held for HR review (ambiguous placement): not posted. */
-  held: { employeeId: string; companyId: string | null; earnedEntryId: string; remaining: number; expiryDate: string }[];
+  held: { employeeId: string; companyId: string | null; earnedEntryId: string; remaining: number; expiryDate: string; reasonCode?: "confirmation_pending" | "ambiguous_placement" }[];
   undatedDays: number;
+  /** Lapses held because the person has no current Recovery confirmation (twin of comp_expiry_post_batch's confirmation_pending refusal). */
+  pendingConfirmation: { people: number; days: number };
+  /** Of those, the people OUTSIDE the reviewed population (not active, not started or deleted): Recovery scans ledger history beyond the active directory, so these are shown, never posted. */
+  outsideReviewed: { people: number; days: number };
   incompleteRead?: string;
 }
 
-export function planCompDayExpiry(input: { now: Date; employees: readonly ExpiryEmployee[]; entries: readonly ExpiryLedgerRow[] }): ExpiryPlan {
-  const { now, employees, entries } = input;
+export function planCompDayExpiry(input: { now: Date; employees: readonly ExpiryEmployee[]; entries: readonly ExpiryLedgerRow[]; confirmedEmployeeIds: ReadonlySet<string> }): ExpiryPlan {
+  const { now, employees, entries, confirmedEmployeeIds } = input;
+  const employeeById = new Map(employees.map((e) => [e.id, e]));
   const countryByEmployee = new Map(employees.map((e) => [e.id, e.country_code]));
   const companyByEmployee = new Map(employees.map((e) => [e.id, e.company_id ?? null]));
 
@@ -77,6 +86,8 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
       employeesSwept: 0,
       held: [],
       undatedDays: 0,
+      pendingConfirmation: { people: 0, days: 0 },
+      outsideReviewed: { people: 0, days: 0 },
       incompleteRead: `Could not resolve the country and time zone for ${unresolved.length} employee(s) with Recovery Leave history (${unresolved.slice(0, 5).join(", ")}${unresolved.length > 5 ? ", ..." : ""}); nothing was posted`,
     };
   }
@@ -85,6 +96,10 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
   const held: ExpiryPlan["held"] = [];
   let skipped = 0;
   let undatedDays = 0;
+  const pendingPeople = new Set<string>();
+  const outsidePeople = new Set<string>();
+  let pendingDays = 0;
+  let outsideDays = 0;
   for (const [employeeId, employeeEntries] of byEmployee) {
     const timeZone = resolveCountryTimeZone(countryByEmployee.get(employeeId));
     const employeeToday = getBusinessDateString(timeZone, now);
@@ -106,11 +121,24 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
       employeeToday,
     );
     undatedDays += explained.undatedDays;
-    for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate });
+    for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate, reasonCode: "ambiguous_placement" });
+    const person = employeeById.get(employeeId);
+    const outside = !!person && (person.employment_status !== undefined && person.employment_status !== null && person.employment_status !== "active" || !!person.deleted_at || (!!person.hire_date && person.hire_date > employeeToday));
     for (const p of explained.postings) {
       // NaN fails every comparison inside the replay's pure maths; guard it here rather than let a NaN `days` reach the database.
       if (!Number.isFinite(p.expiredDays) || p.expiredDays <= 0) {
         skipped += 1;
+        continue;
+      }
+      if (!confirmedEmployeeIds.has(employeeId)) {
+        // Held, not posted: no current Recovery confirmation (the future-hire safeguard). Nothing is invented and nothing is lost: the lapse is re-derived from the ledger once HR confirms.
+        held.push({ employeeId, companyId, earnedEntryId: p.earnedEntryId, remaining: p.expiredDays, expiryDate: p.expiryDate, reasonCode: "confirmation_pending" });
+        pendingPeople.add(employeeId);
+        pendingDays += p.expiredDays;
+        if (outside) {
+          outsidePeople.add(employeeId);
+          outsideDays += p.expiredDays;
+        }
         continue;
       }
       const prior = priorExpiryRows.get(p.earnedEntryId) ?? 0;
@@ -128,5 +156,14 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
       });
     }
   }
-  return { postings, skipped, employeesSwept: byEmployee.size, held, undatedDays };
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    postings,
+    skipped,
+    employeesSwept: byEmployee.size,
+    held,
+    undatedDays,
+    pendingConfirmation: { people: pendingPeople.size, days: round2(pendingDays) },
+    outsideReviewed: { people: outsidePeople.size, days: round2(outsideDays) },
+  };
 }

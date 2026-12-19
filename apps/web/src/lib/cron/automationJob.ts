@@ -34,7 +34,11 @@ export async function readJobSwitch(admin: RpcClient, job: JobKey): Promise<{ st
 export interface BatchRowResult {
   outcome: RowOutcome;
   reason: string | null;
+  /** Machine reason on a refused row (reason_code in the posting function's answer). `confirmation_pending` is a HOLD, never a failure. */
+  reasonCode: string | null;
 }
+/** A refused row whose reason is the future-hire safeguard: the person has no current confirmation of that kind. It is counted as held and does not fail the run. */
+export const isConfirmationPendingRefusal = (r: { outcome: RowOutcome; reasonCode?: string | null }) => r.outcome === "refused" && r.reasonCode === "confirmation_pending";
 const OUTCOMES = new Set<string>(["posted", "duplicate", "stale", "refused"]);
 
 /** Accepts the posting function's answer as an array, or as an object holding the per-row array under results/rows/outcomes. Anything else is unreadable (a failure, never a guess). */
@@ -47,7 +51,8 @@ export function parseBatchResult(data: unknown, expectedRows: number): { ok: tru
     const o = item && typeof item === "object" ? ((item as Record<string, unknown>).outcome ?? (item as Record<string, unknown>).status) : item;
     const reason = item && typeof item === "object" && typeof (item as Record<string, unknown>).reason === "string" ? ((item as Record<string, unknown>).reason as string) : null;
     if (typeof o !== "string" || !OUTCOMES.has(o)) return { ok: false, error: "the posting function returned an outcome that is not posted, duplicate, stale or refused" };
-    results.push({ outcome: o as RowOutcome, reason });
+    const reasonCode = item && typeof item === "object" && typeof (item as Record<string, unknown>).reason_code === "string" ? ((item as Record<string, unknown>).reason_code as string) : null;
+    results.push({ outcome: o as RowOutcome, reason, reasonCode });
   }
   return { ok: true, results };
 }
@@ -56,6 +61,7 @@ export interface PostedRow<T> {
   row: T;
   outcome: RowOutcome;
   reason: string | null;
+  reasonCode: string | null;
 }
 /** Posts rows through the batch RPC one chunk at a time. A failed chunk is recorded as failures and does not stop the other chunks (each row is idempotent, a retry is safe). */
 export async function postRows<T>(admin: RpcClient, fn: "leave_accrual_post_batch" | "comp_expiry_post_batch", runId: string, rows: readonly T[], toWire: (row: T) => Record<string, unknown>): Promise<{ posted: PostedRow<T>[]; failures: string[] }> {
@@ -78,7 +84,7 @@ export async function postRows<T>(admin: RpcClient, fn: "leave_accrual_post_batc
       failures.push(parsed.error);
       continue;
     }
-    parsed.results.forEach((r, i) => posted.push({ row: batch[i]!, outcome: r.outcome, reason: r.reason }));
+    parsed.results.forEach((r, i) => posted.push({ row: batch[i]!, outcome: r.outcome, reason: r.reason, reasonCode: r.reasonCode }));
   }
   return { posted, failures };
 }
@@ -88,8 +94,23 @@ export interface OutcomeCounts {
   duplicate: number;
   stale: number;
   refused: number;
+  /** Rows the posting function refused only because the person has no current confirmation of that kind (a HOLD: not counted in `refused`, never a failure). */
+  held: number;
 }
-export const emptyCounts = (): OutcomeCounts => ({ posted: 0, duplicate: 0, stale: 0, refused: 0 });
+export const emptyCounts = (): OutcomeCounts => ({ posted: 0, duplicate: 0, stale: 0, refused: 0, held: 0 });
+/** Tallies posting outcomes: a confirmation_pending refusal is a hold; any other refusal is returned as a failure message. */
+export function tallyOutcomes<T>(posted: readonly PostedRow<T>[], failures: string[]): OutcomeCounts {
+  const counts = emptyCounts();
+  for (const r of posted) {
+    if (isConfirmationPendingRefusal(r)) {
+      counts.held += 1;
+      continue;
+    }
+    counts[r.outcome] += 1;
+    if (r.outcome === "refused") failures.push(`A posting was refused: ${sanitizeReason(r.reason) ?? "no reason given"}`);
+  }
+  return counts;
+}
 
 /** Aggregate-only counts per company for the run record (hr_leave_automation_status reads counts.by_company and shows an HR Admin only their own companies). Keys are company ids, values are numbers: no employee ids, names, secrets or free text. */
 export function companyCounts<T>(
@@ -103,7 +124,7 @@ export function companyCounts<T>(
     const c = (companies[k] ??= {});
     c[field] = (c[field] ?? 0) + 1;
   };
-  for (const r of results) bump(companyOf(r.row), r.outcome);
+  for (const r of results) bump(companyOf(r.row), isConfirmationPendingRefusal(r) ? "held" : r.outcome);
   for (const h of extra.held ?? []) bump(h.companyId, "held");
   for (const u of extra.unconfirmed ?? []) bump(u.companyId, "unconfirmed");
   const total: Record<string, number> = {};

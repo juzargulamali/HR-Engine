@@ -49,9 +49,21 @@ describe("automation cron routes: proxy and secret (mocked session and admin cli
     }
   });
 
-  it("neither route is registered in apps/web/vercel.json in this build (the scheduler stays off; activation is an owner step)", () => {
-    const { crons } = JSON.parse(readFileSync(path.join(REPO, "apps/web/vercel.json"), "utf8")) as { crons: { path: string }[] };
-    for (const r of ROUTES) expect(crons.map((c) => c.path)).not.toContain(r);
+  it("both routes are registered in apps/web/vercel.json at the activation guide's UTC schedules, employment-changes is unchanged, and registering a schedule does not switch anything on (the database switches stay OFF)", () => {
+    const { crons } = JSON.parse(readFileSync(path.join(REPO, "apps/web/vercel.json"), "utf8")) as { crons: { path: string; schedule: string }[] };
+    expect(crons).toEqual([
+      { path: "/api/cron/employment-changes", schedule: "45 0 * * *" },
+      { path: "/api/cron/leave-accrual", schedule: "30 2 1 * *" },
+      { path: "/api/cron/comp-day-expiry", schedule: "20 1 * * *" },
+    ]);
     for (const r of ROUTES) expect(existsSync(path.join(REPO, `apps/web/src/app${r}/route.ts`))).toBe(true);
+    // Fail closed: every registered route refuses a call without the cron secret (the 401 tests above) and asks the owner's database switch before reading anything.
+    for (const r of ROUTES) {
+      const src = readFileSync(path.join(REPO, `apps/web/src/app${r}/route.ts`), "utf8");
+      expect(src.indexOf("isAuthorizedCronRequest(request)")).toBeGreaterThan(-1);
+      expect(src.indexOf("isAuthorizedCronRequest(request)")).toBeLessThan(src.indexOf("parseCronMode(request.url)"));
+      expect(src.indexOf("parseCronMode(request.url)")).toBeLessThan(src.indexOf("readJobSwitch("));
+      expect(src.indexOf("readJobSwitch(")).toBeLessThan(src.indexOf("await loadAndPlan(") === -1 ? src.indexOf("await loadExpiryPlan(") : src.indexOf("await loadAndPlan("));
+    }
   });
 });

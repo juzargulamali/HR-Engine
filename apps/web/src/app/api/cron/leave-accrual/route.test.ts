@@ -16,6 +16,12 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 const CRON_SECRET = "test-cron-secret";
 let confirmedRows: unknown[] = [];
+/**
+ * These fixtures predate the future-hire safeguard (an employee without a current Annual confirmation is held, confirmation_pending). A confirmation whose boundary is long
+ * before any fixture row and that covers 0 days makes the confirmed formula (entitlement - covered - grants after the boundary) equal the old lifetime delta, so each test keeps
+ * proving the same baseline arithmetic for a CONFIRMED employee. Tests about the safeguard itself are in pendingConfirmationHold.test.ts.
+ */
+const legacyConfirmed = (...employeeIds: string[]) => employeeIds.map((employee_id, n) => ({ id: `c000000${n}-0000-0000-0000-000000000000`, employee_id, boundary_at: "2000-01-01T00:00:00Z", entitlement_covered: 0, basis_missing_reason: null }));
 
 function authorizedRequest(qs = ""): Request {
   return new Request(`https://example.test/api/cron/leave-accrual${qs}`, {
@@ -183,6 +189,7 @@ describe("GET /api/cron/leave-accrual — authorization", () => {
 
 describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocker 1)", () => {
   it("counts a legacy accrual entry not tagged 'policy_run' toward the baseline, then posts only the remaining delta", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const hireDate = isoDateYearsAgo(2); // UAE: 2 completed years => 60 days entitlement-to-date
     const legacyAccrual: AnnualLeaveLedgerRow = {
       id: "a1",
@@ -237,6 +244,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
   });
 
   it("never lets a prior deduction (or the resulting net balance) reduce the granted baseline", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const hireDate = isoDateYearsAgo(2);
     const rows: AnnualLeaveLedgerRow[] = [
       { id: "a3", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "accrual", amount_days: 10, reference_type: "policy_run", reversal_of_id: null },
@@ -316,6 +324,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
   });
 
   it("a reversal of a DEDUCTION (e.g. a cancelled leave request) does not inflate the granted baseline", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const hireDate = isoDateYearsAgo(2);
     const rows: AnnualLeaveLedgerRow[] = [
       { id: "a4", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "accrual", amount_days: 10, reference_type: "policy_run", reversal_of_id: null },
@@ -354,6 +363,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
   });
 
   it("does not double-post across a retried/overlapping invocation for the same employee/leave-type/month", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const hireDate = isoDateYearsAgo(2);
     const committedKeys = new Set<string>();
     const upsertStep = dedupingUpsertStep(committedKeys);
@@ -444,6 +454,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
   });
 
   it("a brand-new starter is prorated by whole calendar months of the hire year, not blocked pending is_first_ever_employment confirmation (that gate no longer exists)", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     // Hired 1 January of the current year: the full calendar year isn't
     // complete yet if asOfDate falls mid-year, but Art. 1551's "immediately
     // available, not accrued progressively" proration still prices the
@@ -525,6 +536,7 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
 
 describe("GET /api/cron/leave-accrual — Recovery never receives annual entitlement (F1)", () => {
   it("posts only the annual leave type even when the policy maps recovery to annual_grant/per_service_year", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const hireDate = isoDateYearsAgo(2);
     const leaveTypes = {
       data: [
@@ -585,6 +597,7 @@ describe("GET /api/cron/leave-accrual — held for HR reconciliation (F2/F3)", (
   });
 
   it("legitimate prior grant: posts the exact delta only (60 entitled, 30 granted, 12 used -> +30); capped employee posts 0", async () => {
+    confirmedRows = legacyConfirmed(EMPLOYEE_ID);
     const grant: AnnualLeaveLedgerRow = { id: "g", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "accrual", amount_days: 30, reference_type: "policy_run", reversal_of_id: null };
     const ded: AnnualLeaveLedgerRow = { id: "d", employee_id: EMPLOYEE_ID, leave_type_code: "annual", entry_type: "deduction", amount_days: -12, reference_type: "leave_request", reversal_of_id: null };
     const captured: { upsertRows?: Array<{ amount_days: number }> } = {};
@@ -683,6 +696,7 @@ describe("GET /api/cron/leave-accrual — a per-employee baseline only; nobody e
   });
 
   it("a genuine confirmed hire (record created on/before the hire date) who first becomes eligible months later posts exactly the formula amount, with no other employee's rows", async () => {
+    confirmedRows = legacyConfirmed(STARTER);
     vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
     const captured: { upsertRows?: Array<{ amount_days: number; employee_id: string }> } = {};
     const body = await run([

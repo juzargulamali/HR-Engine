@@ -3,11 +3,10 @@ import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/dom
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAuthorizedCronRequest } from "@/lib/cron/auth";
 import { parseCronMode } from "@/lib/cron/mode";
-import { fetchAllRows, DEFAULT_PAGE_SIZE } from "@/lib/cron/paging";
-import { companyCounts, emptyCounts, postRows, readJobSwitch, recordRun, sanitizeReason, type RpcClient } from "@/lib/cron/automationJob";
-import { planCompDayExpiry, type ExpiryEmployee, type ExpiryLedgerRow, type ExpiryPlan } from "@/lib/cron/compExpiryPlanner";
+import { companyCounts, postRows, readJobSwitch, recordRun, sanitizeReason, tallyOutcomes, type RpcClient } from "@/lib/cron/automationJob";
+import { type ExpiryPlan } from "@/lib/cron/compExpiryPlanner";
+import { loadExpiryPlan } from "@/lib/cron/compExpiryLoad";
 
-const pageSize = DEFAULT_PAGE_SIZE;
 const JOB = "comp_day_expiry" as const;
 
 /**
@@ -17,7 +16,7 @@ const JOB = "comp_day_expiry" as const;
  *
  * ?mode=preview (legacy alias ?mode=preflight) is read-only and built by the same planner (lib/cron/compExpiryPlanner.ts) as the real run: what would expire (partial or whole), what is held for review
  * and how many undated days are untouched. A real run first asks the database switch automation_job_enabled('comp_day_expiry') (off by default): disabled => 200
- * {status:"disabled"} with the preview body and no writes; unreadable => 500, no writes. When on it posts through comp_expiry_post_batch (per-employee lock, re-verified
+ * {status:"disabled"} answered BEFORE any employee or ledger read (no planning, no writes, no run record); unreadable => 500, no writes. When on it posts through comp_expiry_post_batch (per-employee lock, re-verified
  * with the SQL replay at write time: stale rows are skipped, the next run recomputes) and records the run with automation_record_run (aggregate counts per company).
  * Incomplete country data or any incomplete read returns 500 with nothing posted. Never creates, approves or credits Recovery days.
  */
@@ -39,28 +38,20 @@ export async function GET(request: Request) {
     const sw = await readJobSwitch(rpcClient, JOB);
     if (sw.state === "unreadable") return NextResponse.json({ status: "failed", error: sw.error }, { status: 500 });
     switchState = sw.state;
+    // OFF: answer here, cheaply. Nothing below runs for a disabled scheduled call: no employee or ledger read, no planning, no posting, no run record.
+    if (switchState === "disabled") {
+      console.info("[comp-day-expiry] switch is OFF: nothing read, nothing posted");
+      return NextResponse.json({ status: "disabled", mode: "run", message: "The comp_day_expiry automation switch is off: nothing was read or posted. Use ?mode=preview to see what a run would do.", entriesPosted: 0 });
+    }
   }
   const fail = async (error: string) => {
     if (!isPreview && switchState === "enabled") await recordRun(rpcClient, JOB, "failed", error, {});
     return NextResponse.json({ error }, { status: 500 });
   };
 
-  // Paged, stable-ordered, exact-count reads (a capped read would drop employees or hide earned/redeemed rows and mis-compute expiry). Both fail closed.
-  const employeesRead = await fetchAllRows<ExpiryEmployee>(
-    "employee countries",
-    (from, to) => admin.from("employees").select("id, company_id, country_code", { count: "exact" }).order("id").range(from, to),
-    pageSize,
-  );
-  if (employeesRead.error !== null) return fail(employeesRead.error);
-  const ledgerRead = await fetchAllRows<ExpiryLedgerRow>(
-    "the Recovery Leave ledger",
-    (from, to) => admin.from("comp_day_ledger").select("id, employee_id, entry_type, days, txn_date, expiry_date, reference_id, reversal_of_id, created_at", { count: "exact" }).order("id").range(from, to),
-    pageSize,
-  );
-  if (ledgerRead.error !== null) return fail(ledgerRead.error);
-
-  const plan = planCompDayExpiry({ now, employees: employeesRead.data, entries: ledgerRead.data });
-  if (plan.incompleteRead) return fail(plan.incompleteRead);
+  const loaded = await loadExpiryPlan(admin, now);
+  if (!loaded.ok) return fail(loaded.error);
+  const { plan } = loaded;
 
   // Used only for the response payload's `ranAt` — approximate, never a per-employee calculation input.
   const ranAt = getBusinessDateString(resolveCountryTimeZone(null), now);
@@ -72,13 +63,11 @@ export async function GET(request: Request) {
     skipped: plan.skipped,
     undatedDaysNeverExpire: plan.undatedDays,
     heldForReview: plan.held,
+    pendingConfirmation: plan.pendingConfirmation,
+    outsideReviewedPopulation: plan.outsideReviewed,
     postings: plan.postings.map((p) => ({ employeeId: p.employeeId, companyId: p.companyId, creditId: p.earnedEntryId, days: p.days, expiryDate: p.expiryDate, creditSize: p.creditSize, partial: p.partial, txnDate: p.txnDate })),
   };
   if (isPreview) return NextResponse.json({ mode: modeParam, ...previewBody });
-  if (switchState === "disabled") {
-    console.info(`[comp-day-expiry] switch is OFF: nothing posted (a run would expire ${plan.postings.length} credit(s))`);
-    return NextResponse.json({ status: "disabled", mode: "run", message: "The comp_day_expiry automation switch is off: nothing was posted. This is what a run would do.", entriesPosted: 0, ...previewBody });
-  }
 
   const runId = crypto.randomUUID();
   const { posted, failures } = await postRows(rpcClient, "comp_expiry_post_batch", runId, plan.postings, (p) => ({
@@ -94,11 +83,7 @@ export async function GET(request: Request) {
     idempotency_key: p.idempotencyKey,
     expected_country: p.expectedCountry,
   }));
-  const counts = emptyCounts();
-  for (const r of posted) {
-    counts[r.outcome] += 1;
-    if (r.outcome === "refused") failures.push(`A posting was refused: ${sanitizeReason(r.reason) ?? "no reason given"}`);
-  }
+  const counts = tallyOutcomes(posted, failures);
   const failed = failures.length > 0;
   const recordError = await recordRun(rpcClient, JOB, failed ? (counts.posted > 0 ? "partial" : "failed") : "success", failed ? failures[0]! : null, {
     ...companyCounts(posted, (p) => p.companyId, { held: plan.held }),
@@ -106,10 +91,10 @@ export async function GET(request: Request) {
   });
   if (recordError) failures.push(recordError);
 
-  console.info(`[comp-day-expiry] run ${runId} ${failures.length > 0 ? "FAILED" : "completed"}: posted=${counts.posted} duplicate=${counts.duplicate} stale=${counts.stale} refused=${counts.refused} held=${plan.held.length}`);
+  console.info(`[comp-day-expiry] run ${runId} ${failures.length > 0 ? "FAILED" : "completed"}: posted=${counts.posted} duplicate=${counts.duplicate} stale=${counts.stale} refused=${counts.refused} held_by_database=${counts.held} held=${plan.held.length}`);
   // A non-2xx status is what makes a real failure visible to Vercel Cron's own monitoring/alerting.
   return NextResponse.json(
-    { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ranAt, employeesSwept: plan.employeesSwept, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, staleReasons: staleReasons(posted), refused: counts.refused, skipped: plan.skipped, heldForReview: plan.held, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },
+    { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ranAt, employeesSwept: plan.employeesSwept, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, staleReasons: staleReasons(posted), refused: counts.refused, heldByDatabase: counts.held, skipped: plan.skipped, heldForReview: plan.held, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },
     { status: failures.length > 0 ? 500 : 200 },
   );
 }

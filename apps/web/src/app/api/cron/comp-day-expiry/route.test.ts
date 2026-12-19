@@ -49,6 +49,13 @@ function cappedEmployees(all: Array<{ id: string; country_code: string | null }>
   return employeesBuilder((from, to) => ({ data: all.slice(from, Math.min(to + 1, from + cap)), error: null, count: all.length }));
 }
 
+/** MOCK of the Recovery confirmations read: these fixtures predate the future-hire safeguard, so every fixture employee has a current Recovery confirmation. */
+function confirmedAll() {
+  const rows = ["e", "ae", "pl", "x"].map((id) => ({ id: `rc-${id}`, employee_id: id }));
+  const b: Record<string, unknown> = { select: () => b, eq: () => b, order: () => b, range: () => b, then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null, count: rows.length }).then(resolve) };
+  return b;
+}
+
 describe("GET /api/cron/comp-day-expiry", () => {
   it("returns HTTP 500 and never reads or posts any expiry row when the employees id/country_code lookup fails", async () => {
     // Before the fix, a failed query here silently fell through to an empty
@@ -89,6 +96,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
       },
       from(table: string) {
         if (table === "employees") return cappedEmployees([{ id: "e", country_code: "AE" }], 1000);
+        if (table === "leave_balance_confirmations") return confirmedAll();
         const b: Record<string, unknown> = {
           select: () => b,
           order: () => b,
@@ -168,6 +176,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
         },
         from(table: string) {
           if (table === "employees") return employees;
+          if (table === "leave_balance_confirmations") return confirmedAll();
           const b: Record<string, unknown> = {
             select: () => b,
             order: () => b,
