@@ -103,6 +103,10 @@ node os-shell-checks/screenshots.mjs out-dir                 # dashboard, Sales 
 translucent layers), and fails anything under 4.5:1 (3:1 for large text). It also records how strongly input borders stand out.
 The token-level guard that runs in CI is `src/app/theme-contrast.test.ts`.
 
+## Usability check for every new flow (release criterion)
+
+Before a flow is called done, walk its common path as the staff member who owns the task, on desktop and at 390 px, and record the steps taken. Start from their existing task and show the next useful action in context; reuse what OS already knows and ask for each fact once; do routine validation in the background and show exceptions in plain language with a direct way to fix them; no technical steps. Before adding a screen, question or confirmation, check that it removes work or prevents a specific error, and remove repeated inputs and detours before handoff.
+
 ## Projects & Tasks seed (local stack only)
 
 `projects-flow.mjs` expects, in the throwaway local database: the Sales grants of the CRM seed (ceo@ founder; mgr@ and emp@ plain), a Sales
