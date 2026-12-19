@@ -313,11 +313,17 @@ export function reductionRefusal(facts: LeaveBalanceFacts, reduction: number): s
  * Whether HR must give a reason: always when a current confirmation exists for a kind being confirmed (a correction), and when a non-zero change would post to a
  * kind that already has ledger history. A first confirmation with no history, or one that changes nothing, needs none.
  */
+/** The database rule (`has_ledger_history`): any Recovery ledger row at all, so a fully used or expired credit with nothing remaining still counts. */
+export function recoveryHasHistory(facts: LeaveBalanceFacts): boolean {
+  if (typeof facts.recovery.has_ledger_history === "boolean") return facts.recovery.has_ledger_history;
+  return facts.recovery.credits.length > 0 || facts.recovery.spendable !== 0; // an older reply without the flag
+}
+
 export function reasonNeeded(facts: LeaveBalanceFacts, annual: KindPreview | null, recovery: KindPreview | null): { required: boolean; why: string | null } {
   if (annual && facts.annual.current) return { required: true, why: "Annual Leave already has a confirmation, so this is a correction." };
   if (recovery && facts.recovery.current) return { required: true, why: "Recovery Leave already has a confirmation, so this is a correction." };
   if (annual && annual.difference !== 0 && facts.annual.has_ledger_history) return { required: true, why: "This changes an Annual Leave balance that already has history." };
-  if (recovery && recovery.difference !== 0 && (facts.recovery.credits.length > 0 || facts.recovery.spendable !== 0)) return { required: true, why: "This changes a Recovery Leave balance that already has history." };
+  if (recovery && recovery.difference !== 0 && recoveryHasHistory(facts)) return { required: true, why: "This changes a Recovery Leave balance that already has history." };
   return { required: false, why: null };
 }
 

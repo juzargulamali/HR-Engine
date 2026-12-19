@@ -92,6 +92,20 @@ describe("reasonNeeded", () => {
   });
 });
 
+describe("reasonNeeded: Recovery follows the database has_ledger_history rule", () => {
+  const rec = (difference: number) => ({ kind: "recovery", difference } as unknown as Parameters<typeof reasonNeeded>[2]);
+  it("a fully used (or expired) credit with nothing remaining still counts as history", () => {
+    const used = makeFacts({ recovery: { has_ledger_history: true, spendable: 0, credits: [] } });
+    expect(reasonNeeded(used, null, rec(2))).toMatchObject({ required: true });
+  });
+  it("no Recovery ledger row at all: no reason for a first confirmation; no change: no reason", () => {
+    const none = makeFacts({ recovery: { has_ledger_history: false, spendable: 0, credits: [] } });
+    expect(reasonNeeded(none, null, rec(2)).required).toBe(false);
+    const used = makeFacts({ recovery: { has_ledger_history: true, spendable: 0, credits: [] } });
+    expect(reasonNeeded(used, null, rec(0)).required).toBe(false);
+  });
+});
+
 describe("mapConfirmError", () => {
   it("40001 and the stale message are stale, with the database's sentence", () => {
     expect(mapConfirmError({ code: "40001", message: "x" })).toEqual({ message: STALE_MESSAGE, stale: true });

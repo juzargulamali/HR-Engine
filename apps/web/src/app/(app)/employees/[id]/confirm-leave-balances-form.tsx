@@ -83,13 +83,18 @@ export function ConfirmLeaveBalancesCard({
   const atToday = facts.confirmed_through === today;
   const freshAllowed = facts.annual.fresh_start_allowed && date === hire;
   const effectiveMode: ConfirmMode | "" = freshAllowed ? mode : "imported_balance";
-  const aFig = parseFigure(annualFigure);
-  const rFig = parseFigure(recoveryFigure);
+  // A kind whose figure cannot be worked out for the chosen date shows no numbers at all and cannot be entered; the other kind is unaffected.
+  const annualOk = facts.annual.reconstructable !== false && facts.annual.figure_as_of_date !== null && facts.annual.figure_as_of_date !== undefined;
+  const recoveryOk = facts.recovery.reconstructable !== false;
+  const annualWhy = facts.annual.reconstruct_note || `The Annual Leave balance through ${fmtDate(facts.confirmed_through)} could not be worked out reliably. Choose another date, such as today.`;
+  const recoveryWhy = facts.recovery.reconstruct_note || `The Recovery Leave balance on ${fmtDate(facts.confirmed_through)} could not be worked out reliably. Choose another date, such as today.`;
+  const aFig = annualOk ? parseFigure(annualFigure) : undefined;
+  const rFig = recoveryOk ? parseFigure(recoveryFigure) : undefined;
   const increase = typeof rFig === "number" ? Math.round((rFig - facts.recovery.spendable) * 100) / 100 : 0;
   const needsBreakdown = increase > 0;
   const pastDate = date < today;
   const pastNote = pastDate && (!facts.annual.reconstructable ? facts.annual.reconstruct_note : !facts.recovery.reconstructable ? facts.recovery.reconstruct_note : null);
-  const annualKnown = facts.annual.figure_as_of_date !== null && facts.annual.figure_as_of_date !== undefined;
+  const annualKnown = annualOk;
   const corrected = !!(facts.annual.current || facts.recovery.current);
   // Shortcut rules come only from the database's facts: never offered when it says a fresh start is not allowed, or when a confirmation already exists; the Recovery zero is only
   // filled in when Recovery has no history at all (a zero would otherwise try to overwrite existing Recovery days).
@@ -260,10 +265,10 @@ export function ConfirmLeaveBalancesCard({
         <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2" data-testid="balance-facts">
           <div><dt className="text-muted-foreground">Hire date</dt><dd data-testid="fact-hire-date">{fmtDate(hire)}</dd></div>
           <div><dt className="text-muted-foreground">Country</dt><dd data-testid="fact-country">{facts.employee.country_code}</dd></div>
-          <div><dt className="text-muted-foreground">{atToday ? "Annual Leave available now" : `Annual Leave available on ${asOf}`}</dt><dd data-testid="fact-annual-net">{days(facts.annual.ledger_net)}</dd></div>
-          <div><dt className="text-muted-foreground">{atToday ? "Recovery Leave spendable now" : `Recovery Leave spendable on ${asOf}`}</dt><dd data-testid="fact-recovery-spendable">{days(facts.recovery.spendable)}</dd></div>
-          <div><dt className="text-muted-foreground">Annual Leave already reserved for future approved leave</dt><dd data-testid="fact-future-deducted">{days(facts.annual.future_deducted_days)}</dd></div>
-          <div><dt className="text-muted-foreground">Annual Leave pending requests (separate: not reserved yet, not counted)</dt><dd data-testid="fact-pending-days">{days(facts.annual.pending_request_days)}</dd></div>
+          <div><dt className="text-muted-foreground">{atToday ? "Annual Leave available now" : `Annual Leave available on ${asOf}`}</dt><dd data-testid="fact-annual-net">{annualOk ? days(facts.annual.ledger_net) : "Not available for this date"}</dd></div>
+          <div><dt className="text-muted-foreground">{atToday ? "Recovery Leave spendable now" : `Recovery Leave spendable on ${asOf}`}</dt><dd data-testid="fact-recovery-spendable">{recoveryOk ? days(facts.recovery.spendable) : "Not available for this date"}</dd></div>
+          <div><dt className="text-muted-foreground">Annual Leave already reserved for future approved leave</dt><dd data-testid="fact-future-deducted">{annualOk ? days(facts.annual.future_deducted_days) : "Not available for this date"}</dd></div>
+          <div><dt className="text-muted-foreground">Annual Leave pending requests (separate: not reserved yet, not counted)</dt><dd data-testid="fact-pending-days">{annualOk ? days(facts.annual.pending_request_days) : "Not available for this date"}</dd></div>
           {statusRow("Annual Leave", "annual")}
           {statusRow("Recovery Leave", "recovery")}
         </dl>
@@ -392,19 +397,19 @@ export function ConfirmLeaveBalancesCard({
                 <p className="text-sm" data-testid="annual-explainer">Enter the balance left after leave already taken and before approved future leave. That is the days credited, minus the days already used. Leave approved for later dates is not taken off it.</p>
                 <dl className="space-y-1 text-sm" data-testid="annual-basis" aria-label="Annual Leave: what OS shows through the chosen date">
                   {!annualKnown ? (
-                    <div className="text-warning" data-testid="basis-annual-unknown">The Annual Leave balance through {asOf} could not be worked out reliably, so Annual cannot be confirmed for this date. Try the date of today.</div>
+                    <div className="text-warning" data-testid="basis-annual-unknown">{annualWhy} Annual cannot be confirmed for this date.</div>
                   ) : hasHistory ? (
                     basisRow(`OS shows left through ${asOf} (after leave taken, before approved future leave)`, "basis-annual-earned", days(earned as number))
                   ) : (
                     <div className="text-warning" data-testid="basis-annual-nohistory">OS holds no leave history for this person, so the starting figure is unknown. Check your own records (contract, last payslip or leave card) and enter what the person had. OS suggests no number.</div>
                   )}
-                  {basisRow("Already reserved for future approved leave", "basis-annual-reserved", days(a.future_deducted_days))}
-                  {basisRow(atToday ? "Available now" : `Available on ${asOf}`, "basis-annual-available", days(a.ledger_net))}
-                  {basisRow("Pending requests (separate, not reserved, not counted)", "basis-annual-pending", days(a.pending_request_days))}
+                  {annualOk ? basisRow("Already reserved for future approved leave", "basis-annual-reserved", days(a.future_deducted_days)) : null}
+                  {annualOk ? basisRow(atToday ? "Available now" : `Available on ${asOf}`, "basis-annual-available", days(a.ledger_net)) : null}
+                  {annualOk ? basisRow("Pending requests (separate, not reserved, not counted)", "basis-annual-pending", days(a.pending_request_days)) : null}
                 </dl>
                 <div className="space-y-1.5">
                   <Label htmlFor={`${uid}-annual`}>Annual Leave balance through {asOf} (after leave taken, before approved future leave)</Label>
-                  <Input id={`${uid}-annual`} className={input} type="number" inputMode="decimal" min={0} max={MAX_FIGURE} step={0.5} placeholder="Blank = not confirmed" value={annualFigure} disabled={!annualKnown} onChange={(e) => { edited(); setAnnualFigure(e.target.value); }} data-testid="annual-figure" aria-describedby={`${uid}-annual-hint`} />
+                  <Input id={`${uid}-annual`} className={input} type="number" inputMode="decimal" min={0} max={MAX_FIGURE} step={0.5} placeholder="Blank = not confirmed" value={annualOk ? annualFigure : ""} disabled={!annualKnown} onChange={(e) => { edited(); setAnnualFigure(e.target.value); }} data-testid="annual-figure" aria-describedby={`${uid}-annual-hint`} />
                   {annualKnown && hasHistory ? <p className="text-sm" data-testid="annual-os-figure">OS figure to compare: <span className="font-medium">{days(earned as number)}</span> through {asOf}.</p> : null}
                   {annualKnown && hasHistory && typeof aFig === "number" ? (
                     <p className="text-sm font-medium" role="status" aria-live="polite" data-testid="annual-difference">
@@ -423,14 +428,15 @@ export function ConfirmLeaveBalancesCard({
               <fieldset className="space-y-3 rounded-md border border-border p-3" data-testid="recovery-entry">
                 <legend className="px-1 text-sm font-semibold">Recovery Leave</legend>
                 <dl className="space-y-1 text-sm" data-testid="recovery-basis" aria-label="Recovery Leave: what the ledger shows through the chosen date">
-                  {basisRow(atToday ? "Spendable now" : `Spendable on ${asOf}`, "basis-recovery-spendable", days(facts.recovery.spendable))}
-                  {facts.recovery.unclassified_days > 0 ? basisRow("Without dates (unclassified)", "basis-recovery-unclassified", days(facts.recovery.unclassified_days)) : null}
-                  {(facts.recovery.lapsing_days ?? 0) > 0 ? basisRow("Already lapsed, not spendable", "basis-recovery-lapsing", days(facts.recovery.lapsing_days as number), "(the next expiry run records them)") : null}
+                  {!recoveryOk ? <div className="text-warning" data-testid="basis-recovery-unknown">{recoveryWhy} Recovery cannot be confirmed for this date.</div> : null}
+                  {recoveryOk ? basisRow(atToday ? "Spendable now" : `Spendable on ${asOf}`, "basis-recovery-spendable", days(facts.recovery.spendable)) : null}
+                  {recoveryOk && facts.recovery.unclassified_days > 0 ? basisRow("Without dates (unclassified)", "basis-recovery-unclassified", days(facts.recovery.unclassified_days)) : null}
+                  {recoveryOk && (facts.recovery.lapsing_days ?? 0) > 0 ? basisRow("Already lapsed, not spendable", "basis-recovery-lapsing", days(facts.recovery.lapsing_days as number), "(the next expiry run records them)") : null}
                 </dl>
                 <div className="space-y-1.5">
                   <Label htmlFor={`${uid}-recovery`}>Recovery Leave days spendable {atToday ? "now" : `on ${asOf}`}</Label>
-                  <Input id={`${uid}-recovery`} className={input} type="number" inputMode="decimal" min={0} max={MAX_FIGURE} step={0.5} placeholder="Blank = not confirmed" value={recoveryFigure} onChange={(e) => { edited(); setRecoveryFigure(e.target.value); }} data-testid="recovery-figure" />
-                  <p className="text-sm text-muted-foreground">Type the days the person can spend. This is separate from Annual Leave.</p>
+                  <Input id={`${uid}-recovery`} className={input} type="number" inputMode="decimal" min={0} max={MAX_FIGURE} step={0.5} placeholder="Blank = not confirmed" value={recoveryOk ? recoveryFigure : ""} disabled={!recoveryOk} onChange={(e) => { edited(); setRecoveryFigure(e.target.value); }} data-testid="recovery-figure" />
+                  <p className="text-sm text-muted-foreground">{recoveryOk ? "Type the days the person can spend. This is separate from Annual Leave." : "Not available for this date."}</p>
                 </div>
               </fieldset>
             </div>
@@ -461,7 +467,7 @@ export function ConfirmLeaveBalancesCard({
             {notice ? <Alert data-testid="confirm-notice">{notice}</Alert> : null}
             {error ? <Alert variant="destructive" data-testid="confirm-error">{error}</Alert> : null}
             <p className="text-sm text-muted-foreground">Nothing is saved yet. Preview shows the exact difference first.</p>
-            <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending || blocked} data-testid="preview-submit">{pending ? "Working…" : corrected ? "Preview correction" : "Preview"}</Button>
+            <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending || blocked || (!annualOk && !recoveryOk)} data-testid="preview-submit">{pending ? "Working…" : corrected ? "Preview correction" : "Preview"}</Button>
           </form>
         )}
 
