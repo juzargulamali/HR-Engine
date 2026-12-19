@@ -57,10 +57,17 @@ describe("Recovery expiry holds a person without a current Recovery confirmation
     expect(run.calls.rpcs.filter((r) => r.fn === "comp_expiry_post_batch").flatMap((r) => r.args.p_rows as Array<{ employee_id: string }>).map((r) => r.employee_id)).toEqual([e1]);
   });
 
-  it("a proposed expiry for someone who is not active is held and counted as outside the reviewed population", async () => {
+  it("a proposed expiry for someone who is not active is held and counted as outside the scope (even when they HAVE a current Recovery confirmation)", async () => {
     const preview = await (await get(world([employee(e1), employee(e3, { employment_status: "terminated" })], [{ employee_id: e1 }], [lapsed(e1, "c1"), lapsed(e3, "c3")]), "?mode=preview")).json();
     expect(preview.postings.map((p: { employeeId: string }) => p.employeeId)).toEqual([e1]);
-    expect(preview.outsideReviewedPopulation).toEqual({ people: 1, days: 2 });
+    expect(preview.outsideScope).toEqual({ people: 1, lots: 1, days: 2, heldForReview: 0 });
+    // the same leaver WITH a current confirmation: still never a posting
+    const confirmedLeaver = await (await get(world([employee(e1), employee(e3, { employment_status: "terminated" })], [{ employee_id: e1 }, { employee_id: e3 }], [lapsed(e1, "c1"), lapsed(e3, "c3")]), "?mode=preview")).json();
+    expect(confirmedLeaver.postings.map((p: { employeeId: string }) => p.employeeId)).toEqual([e1]);
+    expect(confirmedLeaver.outsideScope).toEqual({ people: 1, lots: 1, days: 2, heldForReview: 0 });
+    const run = world([employee(e1), employee(e3, { employment_status: "terminated" })], [{ employee_id: e1 }, { employee_id: e3 }], [lapsed(e1, "c1"), lapsed(e3, "c3")]);
+    await get(run);
+    expect(run.calls.rpcs.filter((r) => r.fn === "comp_expiry_post_batch").flatMap((r) => r.args.p_rows as Array<{ employee_id: string }>).map((r) => r.employee_id)).toEqual([e1]);
   });
 });
 
@@ -80,6 +87,11 @@ describe("the database's confirmation_pending refusal is a HOLD, not a failure",
     const res = await get(held);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "completed", entriesPosted: 0, refused: 0, heldByDatabase: 1 });
+    const outside = world([employee(e1)], [{ employee_id: e1 }], [lapsed(e1, "c1")], (rows) => rows.map(() => ({ outcome: "refused", reason: "Held: not in scope.", reason_code: "not_in_scope" })));
+    const oRes = await get(outside);
+    expect(oRes.status).toBe(200);
+    expect(await oRes.json()).toMatchObject({ status: "completed", entriesPosted: 0, refused: 0, heldByDatabase: 1 });
+    expect((outside.calls.rpcs.find((r) => r.fn === "automation_record_run")!.args.p_counts as { total: Record<string, number> }).total).toMatchObject({ held: 1 });
     const other = world([employee(e1)], [{ employee_id: e1 }], [lapsed(e1, "c1")], (rows) => rows.map(() => ({ outcome: "refused", reason: "No." })));
     expect((await get(other)).status).toBe(500);
   });

@@ -35,15 +35,17 @@ export function rowText(row: RowView, checks: ChecksView | null): RowText {
     return { chip: s.paused ? "Paused" : "Off", tone: "off", line: `${where}${ready}` };
   }
   const run = s.lastRun;
+  const date = run ? shortDate(run.at) : "";
+  const result = run ? (run.posted === null || run.held === null ? "Result not available" : `posted ${run.posted} · ${run.held} held`) : "";
   switch (s.state) {
     case "enabled_awaiting_first_run":
       return { chip: "On", tone: "on", line: "Awaiting first run." };
     case "last_ok":
-      return { chip: "On", tone: "on", line: run ? `Last run: ${shortDate(run.at)}, posted ${run.posted} · ${run.held} held` : "Last run completed." };
+      return { chip: "On", tone: run && result === "Result not available" ? "unknown" : "on", line: run ? `Last run: ${date}, ${result}` : "Last run completed." };
     case "last_partial":
-      return { chip: "On", tone: "warn", line: run ? `Last run: ${shortDate(run.at)}, only partly done: posted ${run.posted} · ${run.held} held` : "Last run was only partly done." };
+      return { chip: "On", tone: "warn", line: run ? `Partly done on ${date}: ${result}` : "Partly done: the last run did not finish everything." };
     case "last_failed":
-      return { chip: "On", tone: "warn", line: run ? `Last run failed (${shortDate(run.at)}).` : "Last run failed." };
+      return { chip: "On", tone: "warn", line: run ? `Last run failed (${date}).` : "Last run failed." };
     default:
       return { chip: "On", tone: "unknown", line: "On, but the last result could not be read." };
   }
@@ -65,6 +67,7 @@ export function excludedLines(v: ReviewView): string[] {
     else lines.push(`${plural(e.count, "person is", "people are")} not counted (${e.reason.replace(/_/g, " ")}).`);
   }
   if (v.review.excludedUndatedDays > 0) lines.push(`${v.review.excludedUndatedDays} undated Recovery ${v.review.excludedUndatedDays === 1 ? "day is" : "days are"} left alone: they never expire.`);
-  if (v.review.outsideReviewed.people > 0) lines.push(`${plural(v.review.outsideReviewed.people, "person", "people")} outside the checked group would have ${v.review.outsideReviewed.days} Recovery ${v.review.outsideReviewed.days === 1 ? "day" : "days"} expire. They are held, not posted.`);
+  const out = v.review.outsideScope;
+  if (out.people > 0) lines.push(`${plural(out.people, "person who is", "people who are")} no longer active or ${out.people === 1 ? "has" : "have"} not started ${out.people === 1 ? "has" : "have"} ${out.days} Recovery ${out.days === 1 ? "day" : "days"} that would expire. They are held and nothing is posted for them.`);
   return lines;
 }

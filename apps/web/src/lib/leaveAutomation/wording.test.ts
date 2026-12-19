@@ -21,7 +21,7 @@ describe("plain wording for the Leave automation section", () => {
     expect(rowText(row("leave_accrual", { paused: true }), checks())).toMatchObject({ chip: "Paused" });
     expect(rowText(row("leave_accrual", { enabled: true, state: "enabled_awaiting_first_run" }), checks()).line).toBe("Awaiting first run.");
     expect(rowText(row("leave_accrual", { enabled: true, state: "last_ok", lastRun: { status: "success", at: "2026-12-19T02:30:00Z", posted: 12, held: 2 } }), checks()).line).toBe("Last run: 19 Dec, posted 12 · 2 held");
-    expect(rowText(row("leave_accrual", { enabled: true, state: "last_partial", lastRun: { status: "partial", at: "2026-12-19T02:30:00Z", posted: 3, held: 0 } }), checks())).toMatchObject({ tone: "warn", line: expect.stringContaining("only partly done") });
+    expect(rowText(row("leave_accrual", { enabled: true, state: "last_partial", lastRun: { status: "partial", at: "2026-12-19T02:30:00Z", posted: 3, held: 0 } }), checks())).toMatchObject({ tone: "warn", line: "Partly done on 19 Dec: posted 3 · 0 held" });
     expect(rowText(row("comp_day_expiry", { enabled: true, state: "last_failed", lastRun: { status: "failed", at: "2026-12-19T01:20:00Z", posted: 0, held: 0 } }), checks()).line).toBe("Last run failed (19 Dec).");
     expect(rowText(row("comp_day_expiry", { enabled: true, state: "unknown" }), checks()).tone).toBe("unknown");
     expect(rowText(row("comp_day_expiry", null), checks())).toMatchObject({ chip: "Unknown", line: expect.stringContaining("Could not load") });
@@ -34,15 +34,16 @@ describe("plain wording for the Leave automation section", () => {
     expect(shortDate("2026-12-31T23:59:00Z")).toBe("31 Dec");
   });
   it("the review sentence uses the job's own unit; exclusions are explained with counts", () => {
-    const v = (job: ReviewView["job"], people: number, days: number, extra: Partial<ReviewView["review"]> = {}): ReviewView => ({ job, review: { asOf: "2026-12-19", wouldPost: { people, days }, held: [], heldTotal: 0, needsAttention: 0, excludedUndatedDays: 0, outsideReviewed: { people: 0, days: 0 }, effectHash: "h", ...extra }, readinessFingerprint: "f", stateVersion: 1, checks: checks(), excluded: [{ reason: "future_hire", count: 1 }, { reason: "not_active", count: 3 }], ready: true, reasons: [], needsSetup: [] });
+    const v = (job: ReviewView["job"], people: number, days: number, extra: Partial<ReviewView["review"]> = {}): ReviewView => ({ job, review: { asOf: "2026-12-19", wouldPost: { people, days }, held: [], heldTotal: 0, needsAttention: 0, excludedUndatedDays: 0, outsideScope: { people: 0, lots: 0, days: 0, heldForReview: 0 }, effectHash: "h", ...extra }, readinessFingerprint: "f", stateVersion: 1, checks: checks(), excluded: [{ reason: "future_hire", count: 1 }, { reason: "not_active", count: 3 }], ready: true, reasons: [], needsSetup: [] });
     expect(effectLine(v("leave_accrual", 5, 12))).toBe("Would add 12 days of Annual leave for 5 people today.");
     expect(effectLine(v("comp_day_expiry", 1, 1))).toBe("Would take off 1 day of expired Recovery leave for 1 person today.");
     expect(effectLine(v("leave_accrual", 0, 0))).toBe("Nothing would change today.");
-    expect(excludedLines(v("comp_day_expiry", 0, 0, { excludedUndatedDays: 6, outsideReviewed: { people: 2, days: 4 } }))).toEqual([
+    expect(excludedLines(v("comp_day_expiry", 0, 0, { excludedUndatedDays: 6, outsideScope: { people: 2, lots: 2, days: 4, heldForReview: 0 } }))).toEqual([
       "1 person starts later and is not counted yet.",
       "3 people are no longer active and are not counted.",
       "6 undated Recovery days are left alone: they never expire.",
-      "2 people outside the checked group would have 4 Recovery days expire. They are held, not posted.",
+      "2 people who are no longer active or have not started have 4 Recovery days that would expire. They are held and nothing is posted for them.",
     ]);
+    expect(excludedLines(v("comp_day_expiry", 0, 0, { outsideScope: { people: 1, lots: 1, days: 1, heldForReview: 0 } })).at(-1)).toBe("1 person who is no longer active or has not started has 1 Recovery day that would expire. They are held and nothing is posted for them.");
   });
 });

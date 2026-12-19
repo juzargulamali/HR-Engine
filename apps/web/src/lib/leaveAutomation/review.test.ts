@@ -63,14 +63,15 @@ describe("the owner's review is the scheduled run's preview, aggregated", () => 
     expect(JSON.stringify(built.review)).not.toMatch(/0000-0000-0000|employeeId|aaaaaaaa/);
   });
 
-  it("Recovery: the same people and days as ?mode=preview; pending people are held; undated days and the outside-population count are reported", async () => {
+  it("Recovery: the same people and days as ?mode=preview; pending people are held; undated days and the outside-scope count are reported (and the leaver blocks enabling)", async () => {
     const e = [emp(1), emp(2), emp(3, { employment_status: "terminated" })];
     const ledger = [credit(id(1), "c1"), credit(id(2), "c2"), credit(id(3), "c3", 4), { ...credit(id(1), "u1", 6), expiry_date: null }];
     const world = () => expiryWorld(e, [id(1)], ledger);
     vi.mocked(createAdminClient).mockReturnValue(world().client as never);
     const preview = await (await expiryRoute(new Request("https://x.test/api/cron/comp-day-expiry?mode=preview", { headers: { authorization: "Bearer s" } }))).json();
     const built = await buildLeaveAutomationReview("comp_day_expiry", world().client as never, NOW);
-    expect(built.ok && built.review).toMatchObject({ wouldPost: { people: 1, days: preview.wouldExpireDays }, excludedUndatedDays: 6, outsideReviewed: { people: 1, days: 4 }, held: [{ code: "confirmation_pending", count: 2 }], needsAttention: 0 });
+    expect(built.ok && built.review).toMatchObject({ wouldPost: { people: 1, days: preview.wouldExpireDays }, excludedUndatedDays: 6, outsideScope: { people: 1, lots: 1, days: 4, heldForReview: 0 }, held: [{ code: "confirmation_pending", count: 1 }], needsAttention: 1 });
+    expect(preview.outsideScope).toEqual({ people: 1, lots: 1, days: 4, heldForReview: 0 }); // the preview and the owner's review show the same people/lots/days
   });
 
   it("the effect hash is stable for the same effect and changes when anyone's result changes", async () => {
@@ -119,5 +120,19 @@ describe("the owner's review is the scheduled run's preview, aggregated", () => 
     const r = await buildLeaveAutomationReview("leave_accrual", w.client as never, NOW);
     expect(r.ok && r.review.needsAttention).toBe(1);
     expect(r.ok && r.review.held.map((g) => g.code)).toEqual(["untagged_adjustment"]);
+  });
+
+  it("a CONFIRMED leaver's Recovery credit is not a posting and is visible in the outside count; the hash changes with it", async () => {
+    const run = async (employees: ReturnType<typeof emp>[]) => buildLeaveAutomationReview("comp_day_expiry", expiryWorld(employees, [id(1), id(3)], [credit(id(1), "c1"), credit(id(3), "c3", 4)]).client as never, NOW);
+    const withLeaver = await run([emp(1), emp(3, { employment_status: "terminated" })]);
+    expect(withLeaver.ok && withLeaver.review).toMatchObject({ wouldPost: { people: 1, days: 2 }, outsideScope: { people: 1, lots: 1, days: 4, heldForReview: 0 }, needsAttention: 1 });
+    const stillHere = await run([emp(1), emp(3)]);
+    expect(stillHere.ok && stillHere.review).toMatchObject({ wouldPost: { people: 2, days: 6 }, outsideScope: { people: 0, lots: 0, days: 0, heldForReview: 0 }, needsAttention: 0 });
+    expect(withLeaver.ok && stillHere.ok && withLeaver.review.effectHash).not.toBe(stillHere.ok && stillHere.review.effectHash);
+  });
+
+  it("Annual: a future starter is not counted as a person or a policy gap; a leaver's old ambiguous record does not need attention", async () => {
+    const r = await buildLeaveAutomationReview("leave_accrual", accrualWorld([emp(1), emp(2, { country_code: "KE", hire_date: "2027-02-01" })], [id(1)]).client as never, NOW);
+    expect(r.ok && r.review).toMatchObject({ wouldPost: { people: 1 }, needsAttention: 0, held: [] });
   });
 });

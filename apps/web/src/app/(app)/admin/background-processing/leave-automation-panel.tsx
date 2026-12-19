@@ -52,20 +52,37 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
       say(job, "info", "");
       const res = await reviewLeaveAutomation({ job });
       if (res.status === "ok") setViews((v) => ({ ...v, [job]: res.view }));
-      else if (res.status === "denied") say(job, "error", "Only the system owner can do this.");
+      else if (res.status === "review_again") {
+        setViews((v) => ({ ...v, [job]: res.view ?? undefined }));
+        say(job, "info", res.view ? res.message : `${res.message} Press Review again.`);
+      } else if (res.status === "denied") say(job, "error", "Only the system owner can do this.");
       else say(job, "error", res.message);
     });
+
+  /** After a failed or uncertain request the review that Enable belonged to is stale: it is dropped (no Enable until Review is pressed again) and the authoritative state is re-read. */
+  const dropReview = (job: JobKey) => setViews((v) => ({ ...v, [job]: undefined }));
 
   const enable = (job: JobKey) => {
     const view = views[job];
     if (!view) return;
     guard(job, async () => {
       const res = await enableLeaveAutomation({ job, stateVersion: view.stateVersion, readinessFingerprint: view.readinessFingerprint, reviewHash: view.review.effectHash, requestId: requestId(job, "enable") });
-      if (res.status === "failed") return say(job, "error", res.message); // keep the request id: a retry is the same request
+      if (res.status === "failed") {
+        dropReview(job);
+        return say(job, "error", `${res.message} Press Review again.`); // keep the request id: nothing definite is known
+      }
+      if (res.status === "uncertain") {
+        // Only when the state could not be read is the same request id kept (a retry is then the same request); a read answer, on or off, settles this one.
+        if (res.now !== "unknown") forget(job, "enable");
+        dropReview(job);
+        say(job, res.now === "on" ? "info" : "error", res.message);
+        router.refresh();
+        return;
+      }
       forget(job, "enable");
       if (res.status === "enabled" || res.status === "already_on") {
-        setViews((v) => ({ ...v, [job]: undefined }));
-        say(job, "info", res.replayed ? "That request was already handled. Nothing changed." : "Switched on. Nothing is posted until the next scheduled run.");
+        dropReview(job);
+        say(job, "info", res.replayed ? "That request was already handled: the job is already on." : "Switched on. Nothing is posted until the next scheduled run.");
         router.refresh();
       } else if (res.status === "review_again") {
         setViews((v) => ({ ...v, [job]: res.view ?? undefined }));
@@ -79,9 +96,16 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
     guard(job, async () => {
       const res = await pauseLeaveAutomation({ job, requestId: requestId(job, "pause") });
       if (res.status === "failed") return say(job, "error", res.message);
+      if (res.status === "uncertain") {
+        if (res.now !== "unknown") forget(job, "pause");
+        dropReview(job);
+        say(job, res.now === "off" ? "info" : "error", res.message);
+        router.refresh();
+        return;
+      }
       forget(job, "pause");
       if (res.status === "denied") return say(job, "error", "Only the system owner can do this.");
-      setViews((v) => ({ ...v, [job]: undefined }));
+      dropReview(job);
       say(job, "info", res.status === "paused" ? "Paused. Nothing more will be posted; what was already posted stays." : "Already off.");
       router.refresh();
     });

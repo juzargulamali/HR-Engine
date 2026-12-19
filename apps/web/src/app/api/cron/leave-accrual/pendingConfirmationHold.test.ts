@@ -69,7 +69,7 @@ describe("Annual accrual holds an employee without a current confirmation (confi
     expect(preview.held_for_hr_reconciliation.map((h: { employeeId: string }) => h.employeeId)).toEqual([id(1)]);
   });
 
-  it("a future hire is not reported as held (nothing is due and they are not an eligible employee yet)", async () => {
+  it("a future hire is not reported as held and is not even loaded (nothing is due and they are not an eligible employee yet)", async () => {
     const stub = world([emp(3, { hire_date: "2027-02-01", created_at: "2026-12-01T08:00:00Z" })], []);
     const preview = await (await get(stub, "?mode=preview")).json();
     expect(preview.wouldPost).toBe(0);
@@ -89,6 +89,16 @@ describe("the database's own confirmation_pending refusal is a HOLD, not a failu
     const record = stub.calls.rpcs.find((r) => r.fn === "automation_record_run")!;
     expect(record.args).toMatchObject({ p_outcome: "success", p_reason: null });
     expect((record.args.p_counts as { total: Record<string, number> }).total).toMatchObject({ held: 1 });
+  });
+
+  it("a row refused with reason_code not_in_scope (left, deleted or not started between planning and posting) is a HOLD too: HTTP 200, counted ONCE as held, recorded as a success", async () => {
+    const stub = world([emp(2)], [confirmation(id(2), 0)], refuse("not_in_scope"));
+    const res = await get(stub);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "completed", entriesPosted: 0, refused: 0, heldByDatabase: 1 });
+    const record = stub.calls.rpcs.find((r) => r.fn === "automation_record_run")!;
+    expect(record.args).toMatchObject({ p_outcome: "success", p_reason: null });
+    expect((record.args.p_counts as { total: Record<string, number> }).total).toEqual({ held: 1 });
   });
 
   it("any other refusal is still a failure (HTTP 500, run recorded as failed)", async () => {

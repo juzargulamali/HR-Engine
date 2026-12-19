@@ -54,7 +54,8 @@ export interface Readiness {
   needsReview: number;
   companies: number | null;
   excluded: Array<{ reason: string; count: number }>;
-  postingOutsideReviewed: { annual: number; recovery: number; recoveryDays: number; heldForReview: number };
+  /** DISTINCT PEOPLE outside the scope (any state, a current Recovery confirmation included) that a run would otherwise post for; lots and days are the credits behind them. */
+  postingOutsideReviewed: { annual: number; recovery: number; recoveryLots: number; recoveryDays: number; heldForReview: number };
   undatedDaysExcluded: number;
   anomalies: number;
   firstActivation: boolean;
@@ -87,7 +88,7 @@ export function parseReadiness(data: unknown): Readiness | null {
     needsReview: num(o.needs_review) ?? 0,
     companies: num(o.companies),
     excluded: Array.isArray(o.excluded) ? o.excluded.flatMap((e) => (obj(e) && typeof obj(e)!.reason === "string" && num(obj(e)!.count) !== null ? [{ reason: obj(e)!.reason as string, count: obj(e)!.count as number }] : [])) : [],
-    postingOutsideReviewed: { annual: num(outside.annual) ?? 0, recovery: num(outside.recovery) ?? 0, recoveryDays: num(outside.recovery_days) ?? 0, heldForReview: num(outside.held_for_review) ?? 0 },
+    postingOutsideReviewed: { annual: num(outside.annual) ?? 0, recovery: num(outside.recovery) ?? 0, recoveryLots: num(outside.recovery_lots) ?? 0, recoveryDays: num(outside.recovery_days) ?? 0, heldForReview: num(outside.held_for_review) ?? 0 },
     undatedDaysExcluded: num(o.intentionally_undated_days_excluded) ?? 0,
     anomalies: num(o.anomalies) ?? 0,
     firstActivation: o.first_activation === true,
@@ -103,6 +104,52 @@ export function readReadiness(client: DbClient): Promise<DbResult<Readiness>> {
 
 export type JobRunState = "disabled" | "enabled_awaiting_first_run" | "last_ok" | "last_partial" | "last_failed" | "unknown";
 const RUN_STATES = new Set<string>(["disabled", "enabled_awaiting_first_run", "last_ok", "last_partial", "last_failed", "unknown"]);
+/** The result of the last recorded run, as the owner sees it: how many postings and how many holds. `null` (see parseRunCounts) means the stored result is missing or cannot be read: never shown as zero. */
+export interface RunCounts {
+  posted: number;
+  /** Every hold counted ONCE: the route's own `held` (planner holds and the database's confirmation_pending / not_in_scope refusals are folded into it). Never held + unconfirmed. */
+  held: number;
+}
+const OUTCOME_KEYS = ["posted", "duplicate", "stale", "refused", "held", "confirmation_pending", "not_in_scope", "unconfirmed"] as const;
+
+/**
+ * What a run record's `counts` holds. The two routes store `{ by_company: {...}, total: { posted, duplicate, stale, refused, held, unconfirmed }, skipped, ... }` (lib/cron/automationJob.ts
+ * companyCounts); the owner's state function strips `by_company` and keeps the nested `total`. Older records hold the same fields flat. A nested `total` (even an empty one: a run with nothing
+ * to do) is a genuine result; anything else that is not a recognisable set of counts is `null` ("Result not available"), never zeros.
+ */
+export function parseRunCounts(raw: unknown): RunCounts | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const read = (src: Record<string, unknown>, requireKnown: boolean): RunCounts | null => {
+    let known = 0;
+    for (const k of OUTCOME_KEYS) {
+      if (src[k] === undefined) continue;
+      if (num(src[k]) === null || (src[k] as number) < 0) return null;
+      known += 1;
+    }
+    if (requireKnown && known === 0) return null;
+    const n = (k: string) => (num(src[k]) ?? 0);
+    return { posted: n("posted"), held: n("held") + n("confirmation_pending") + n("not_in_scope") };
+  };
+  if (o.total !== undefined) {
+    const t = obj(o.total);
+    return t ? read(t, false) : null;
+  }
+  if (o.by_company !== undefined) {
+    const by = obj(o.by_company);
+    if (!by) return null;
+    let sum: RunCounts = { posted: 0, held: 0 };
+    for (const c of Object.values(by)) {
+      const one = obj(c);
+      const r = one ? read(one, false) : null;
+      if (!r) return null;
+      sum = { posted: sum.posted + r.posted, held: sum.held + r.held };
+    }
+    return sum;
+  }
+  return read(o, true);
+}
+
 export interface OwnerJobState {
   job: JobKey;
   enabled: boolean;
@@ -110,7 +157,7 @@ export interface OwnerJobState {
   stateVersion: number;
   enabledAt: string | null;
   lastChange: { action: string; actorLabel: string | null; at: string } | null;
-  lastRun: { status: string; reasonCode: string | null; at: string; counts: Record<string, number> } | null;
+  lastRun: { status: string; reasonCode: string | null; at: string; counts: RunCounts | null } | null;
 }
 
 export function parseOwnerState(data: unknown): Record<JobKey, OwnerJobState> | null {
@@ -123,8 +170,7 @@ export function parseOwnerState(data: unknown): Record<JobKey, OwnerJobState> | 
     if (typeof row.enabled !== "boolean" || typeof row.state !== "string" || !RUN_STATES.has(row.state) || num(row.state_version) === null) return null;
     const change = obj(row.last_change);
     const run = obj(row.last_run);
-    const counts: Record<string, number> = {};
-    for (const [k, v] of Object.entries(obj(run?.counts) ?? {})) if (typeof v === "number") counts[k] = v;
+    const counts = parseRunCounts(run?.counts);
     out[row.job] = {
       job: row.job,
       enabled: row.enabled,
@@ -167,5 +213,28 @@ export function setSwitch(client: DbClient, a: { job: JobKey; enable: boolean; s
     "owner_leave_automation_set",
     { p_job: a.job, p_enable: a.enable, p_state_version: a.stateVersion, p_readiness_fingerprint: a.readinessFingerprint, p_review_hash: a.reviewHash, p_request_id: a.requestId },
     parseSetResult,
+  );
+}
+
+export type RecordReviewResult = { status: "recorded" } | { status: "review_again" };
+export function parseRecordReview(data: unknown): RecordReviewResult | null {
+  const o = obj(data);
+  if (!o) return null;
+  if (o.status === "recorded" && typeof o.review_id === "string" && o.review_id) return { status: "recorded" };
+  if (o.status === "review_again") return { status: "review_again" };
+  return null;
+}
+
+/**
+ * leave_automation_record_review(p_actor, p_job, p_state_version, p_readiness_fingerprint, p_effect_hash): SERVICE ROLE ONLY. The database refuses to switch a job on unless it holds an unconsumed record
+ * of a genuine review of exactly this state version, readiness fingerprint and effect hash by this owner, made today and within 30 minutes. `p_actor` is the owner's user id read from the VERIFIED session by the
+ * caller (never from the browser). It is `review_again` when the state version or the fingerprint is no longer current; nothing is recorded then.
+ */
+export function recordReview(serviceClient: DbClient, a: { actorUserId: string; job: JobKey; stateVersion: number; readinessFingerprint: string; effectHash: string }): Promise<DbResult<RecordReviewResult>> {
+  return call(
+    serviceClient,
+    "leave_automation_record_review",
+    { p_actor: a.actorUserId, p_job: a.job, p_state_version: a.stateVersion, p_readiness_fingerprint: a.readinessFingerprint, p_effect_hash: a.effectHash },
+    parseRecordReview,
   );
 }

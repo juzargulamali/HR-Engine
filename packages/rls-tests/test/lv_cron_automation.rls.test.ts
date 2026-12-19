@@ -332,6 +332,116 @@ describe("real PostgreSQL: Recovery expiry route", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// PR #133 corrections: ONE scope rule (active, not deleted, hire date reached on the country's local date), proven through the real routes and the real posting functions.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+describe("real PostgreSQL: the scope rule (a leaver, a deleted person and a future starter are never posted for, even with a current confirmation)", () => {
+  const dubaiYesterday = async () => (await q(`select ((now() at time zone 'Asia/Dubai')::date - 1)::text as d`))[0]!.d as string;
+  async function lapsed(emp: string, days = 3) {
+    const y = await dubaiYesterday();
+    return (await q(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at)
+      values ('${emp}', (now() - interval '100 days')::date, 'earned', ${days}, 'recovery_credit', '${y}', '00000000-0000-0000-0000-000000000000', now() - interval '100 days') returning id`))[0]!.id as string;
+  }
+  const expired = async (emp: string) => Number((await q(`select count(*) as n from comp_day_ledger where employee_id='${emp}' and entry_type='expired'`))[0]!.n);
+  const lastRunCounts = async (job: string) => (await q(`select outcome, counts from automation_job_runs where job_key = '${job}' order by finished_at desc limit 1`))[0]!;
+  const parseRunCounts = async (raw: unknown) => {
+    const mod = (await import(/* @vite-ignore */ path.resolve(import.meta.dirname, "../../../apps/web/src/lib/leaveAutomation/db.ts"))) as { parseRunCounts: (r: unknown) => { posted: number; held: number } | null };
+    return mod.parseRunCounts(raw);
+  };
+
+  it("Recovery: the CONFIRMED leaver, the deleted person and the future starter are not planned, not posted and are counted as outside the scope; the active control still expires", async () => {
+    const control = await person(co.a, "AE", "2024-01-01");
+    const leaver = await person(co.a, "AE", "2024-01-01", { status: "terminated" });
+    const deleted = await person(co.a, "AE", "2024-01-01");
+    await db.seed(`update employees set deleted_at = now() where id = '${deleted}'`);
+    const tomorrow = (await q(`select ((now() at time zone 'Asia/Dubai')::date + 1)::text as d`))[0]!.d as string;
+    const future = await person(co.a, "AE", tomorrow);
+    for (const e of [control, leaver, deleted, future]) {
+      await confirmRecovery(e, co.a);
+      await lapsed(e);
+    }
+    const preview = await route("comp-day-expiry", "?mode=preview");
+    expect(preview.body.postings.map((p: any) => p.employeeId)).toEqual(expect.arrayContaining([control]));
+    for (const e of [leaver, deleted, future]) expect(preview.body.postings.map((p: any) => p.employeeId)).not.toContain(e);
+    expect(preview.body.outsideScope.people).toBeGreaterThanOrEqual(3);
+    await setSwitch("comp_day_expiry", true);
+    const run = await route("comp-day-expiry");
+    expect(run.status).toBe(200);
+    expect(await expired(control)).toBe(1);
+    for (const e of [leaver, deleted, future]) expect(await expired(e)).toBe(0);
+    const rec = await lastRunCounts("comp_day_expiry");
+    expect(rec.outcome).toBe("success");
+    const read = await parseRunCounts(rec.counts); // the stored { by_company, total } is read, not shown as zeros
+    expect(read?.posted).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+
+  it("Annual: a confirmed leaver and a confirmed future starter are not planned or posted; the active confirmed control still accrues; the stored counts read back", async () => {
+    const today = await localToday("Asia/Dubai");
+    const hire = (await q(`select ('${today}'::date - 400)::text as d`))[0]!.d as string;
+    const control = await person(co.a, "AE", hire, { createdAt: `${hire}T07:00:00Z` });
+    const leaver = await person(co.a, "AE", hire, { createdAt: `${hire}T07:00:00Z`, status: "terminated" });
+    const tomorrow = (await q(`select ('${today}'::date + 1)::text as d`))[0]!.d as string;
+    const future = await person(co.a, "AE", tomorrow, { createdAt: `${today}T07:00:00Z` });
+    await confirmAnnualFromHire(control, co.a, hire);
+    await confirmAnnualFromHire(leaver, co.a, hire);
+    await confirmAnnualFromHire(future, co.a, tomorrow);
+    const preview = await route("leave-accrual", "?mode=preview");
+    const ids = preview.body.postings.map((p: any) => p.employeeId);
+    expect(ids).toContain(control);
+    expect(ids).not.toContain(leaver);
+    expect(ids).not.toContain(future);
+    expect(JSON.stringify(preview.body.unconfirmed ?? []) + JSON.stringify(preview.body.confirmed ?? [])).not.toContain(leaver);
+    await setSwitch("leave_accrual", true);
+    const run = await route("leave-accrual");
+    expect(run.status).toBe(200);
+    expect(await accruals(control)).toBe(1);
+    expect(await accruals(leaver)).toBe(0);
+    expect(await accruals(future)).toBe(0);
+    const rec = await lastRunCounts("leave_accrual");
+    const read = await parseRunCounts(rec.counts);
+    expect(read?.posted).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+
+  it("eligibility changes BETWEEN planning and posting (the person leaves, or is deleted, after the planner read): the database refuses the row as not_in_scope, which is a HOLD (HTTP 200, counted once as held), and nothing posts", async () => {
+    const control = await person(co.a, "AE", "2024-01-01");
+    const leaving = await person(co.a, "AE", "2024-01-01");
+    for (const e of [control, leaving]) {
+      await confirmRecovery(e, co.a);
+      await lapsed(e);
+    }
+    await setSwitch("comp_day_expiry", true);
+    beforeRpc = async (fn) => {
+      if (fn === "comp_expiry_post_batch") await db.seed(`update employees set employment_status = 'terminated' where id = '${leaving}'`);
+    };
+    const run = await route("comp-day-expiry");
+    beforeRpc = null;
+    expect(run.status).toBe(200);
+    expect(run.body.refused).toBe(0);
+    expect(run.body.heldByDatabase).toBeGreaterThanOrEqual(1);
+    expect(await expired(leaving)).toBe(0);
+    expect(await expired(control)).toBe(1);
+    const read = await parseRunCounts((await lastRunCounts("comp_day_expiry")).counts);
+    expect(read?.held).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+
+  it("the same for Annual: a person deleted after the planner read is held by the database (not_in_scope), HTTP 200, nothing posted", async () => {
+    const today = await localToday("Asia/Dubai");
+    const hire = (await q(`select ('${today}'::date - 400)::text as d`))[0]!.d as string;
+    const leaving = await person(co.a, "AE", hire, { createdAt: `${hire}T07:00:00Z` });
+    await confirmAnnualFromHire(leaving, co.a, hire);
+    await setSwitch("leave_accrual", true);
+    beforeRpc = async (fn) => {
+      if (fn === "leave_accrual_post_batch") await db.seed(`update employees set deleted_at = now() where id = '${leaving}'`);
+    };
+    const run = await route("leave-accrual");
+    beforeRpc = null;
+    expect(run.status).toBe(200);
+    expect(run.body.refused).toBe(0);
+    expect(run.body.heldByDatabase).toBeGreaterThanOrEqual(1);
+    expect(await accruals(leaving)).toBe(0);
+  }, 120_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // QA PR #131 (W-C): explicit modes, FTE signature parity, evidence that changes between the plan and the post, expiry country.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 describe("real PostgreSQL: an explicit malformed mode never posts (switch ON)", () => {

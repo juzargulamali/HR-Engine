@@ -64,7 +64,7 @@ export async function GET(request: Request) {
     undatedDaysNeverExpire: plan.undatedDays,
     heldForReview: plan.held,
     pendingConfirmation: plan.pendingConfirmation,
-    outsideReviewedPopulation: plan.outsideReviewed,
+    outsideScope: plan.outsideScope,
     postings: plan.postings.map((p) => ({ employeeId: p.employeeId, companyId: p.companyId, creditId: p.earnedEntryId, days: p.days, expiryDate: p.expiryDate, creditSize: p.creditSize, partial: p.partial, txnDate: p.txnDate })),
   };
   if (isPreview) return NextResponse.json({ mode: modeParam, ...previewBody });

@@ -34,11 +34,12 @@ export async function readJobSwitch(admin: RpcClient, job: JobKey): Promise<{ st
 export interface BatchRowResult {
   outcome: RowOutcome;
   reason: string | null;
-  /** Machine reason on a refused row (reason_code in the posting function's answer). `confirmation_pending` is a HOLD, never a failure. */
+  /** Machine reason on a refused row (reason_code in the posting function's answer). `confirmation_pending` and `not_in_scope` are HOLDS, never failures. */
   reasonCode: string | null;
 }
-/** A refused row whose reason is the future-hire safeguard: the person has no current confirmation of that kind. It is counted as held and does not fail the run. */
-export const isConfirmationPendingRefusal = (r: { outcome: RowOutcome; reasonCode?: string | null }) => r.outcome === "refused" && r.reasonCode === "confirmation_pending";
+/** The database's two deliberate holds: the person has no current confirmation of that kind (`confirmation_pending`, the future-hire safeguard), or is outside the scope at write time (`not_in_scope`: left, deleted or not started). Each is counted as held, once, and never fails the run. */
+export const HOLD_REASON_CODES: ReadonlySet<string> = new Set(["confirmation_pending", "not_in_scope"]);
+export const isHoldRefusal = (r: { outcome: RowOutcome; reasonCode?: string | null }) => r.outcome === "refused" && typeof r.reasonCode === "string" && HOLD_REASON_CODES.has(r.reasonCode);
 const OUTCOMES = new Set<string>(["posted", "duplicate", "stale", "refused"]);
 
 /** Accepts the posting function's answer as an array, or as an object holding the per-row array under results/rows/outcomes. Anything else is unreadable (a failure, never a guess). */
@@ -94,15 +95,15 @@ export interface OutcomeCounts {
   duplicate: number;
   stale: number;
   refused: number;
-  /** Rows the posting function refused only because the person has no current confirmation of that kind (a HOLD: not counted in `refused`, never a failure). */
+  /** Rows the posting function refused as a deliberate HOLD (confirmation_pending or not_in_scope): not counted in `refused`, never a failure, counted once. */
   held: number;
 }
 export const emptyCounts = (): OutcomeCounts => ({ posted: 0, duplicate: 0, stale: 0, refused: 0, held: 0 });
-/** Tallies posting outcomes: a confirmation_pending refusal is a hold; any other refusal is returned as a failure message. */
+/** Tallies posting outcomes: a confirmation_pending or not_in_scope refusal is a hold; any other refusal is returned as a failure message. */
 export function tallyOutcomes<T>(posted: readonly PostedRow<T>[], failures: string[]): OutcomeCounts {
   const counts = emptyCounts();
   for (const r of posted) {
-    if (isConfirmationPendingRefusal(r)) {
+    if (isHoldRefusal(r)) {
       counts.held += 1;
       continue;
     }
@@ -124,7 +125,7 @@ export function companyCounts<T>(
     const c = (companies[k] ??= {});
     c[field] = (c[field] ?? 0) + 1;
   };
-  for (const r of results) bump(companyOf(r.row), isConfirmationPendingRefusal(r) ? "held" : r.outcome);
+  for (const r of results) bump(companyOf(r.row), isHoldRefusal(r) ? "held" : r.outcome);
   for (const h of extra.held ?? []) bump(h.companyId, "held");
   for (const u of extra.unconfirmed ?? []) bump(u.companyId, "unconfirmed");
   const total: Record<string, number> = {};
