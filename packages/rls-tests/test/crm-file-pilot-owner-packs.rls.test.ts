@@ -43,8 +43,14 @@ describe("File pilot owner packs rehearsal", () => {
     expect(text).not.toMatch(/@packs\.test|jz|sara|omar/);
     expect(JSON.stringify(await counts())).toBe(JSON.stringify(before));
     const rows = (Array.isArray(out) ? out : [out]).flatMap((r) => (r as { rows?: Record<string, unknown>[] }).rows ?? []);
-    const a = rows.filter((r) => String(r.section).startsWith("A "));
-    expect(a.map((r) => `${r.pattern}:${r.members}`).sort()).toEqual(["delegate:1", "founder:1", "salesperson:2"]);
+    expect(Array.isArray(out) ? out.length : 1).toBe(1);                                       // ONE result set
+    const g = rows.filter((r) => r.kind === "grants");
+    expect(g.map((r) => `${r.pattern}:${r.grant_holders}`).sort()).toEqual(["delegate:1", "founder:1", "salesperson:2"]);
+    const d = g.find((r) => r.pattern === "delegate")!;
+    expect(String(d.owner_decision)).toMatch(/support-only/);                                  // the smallest decision is named for the ambiguous grant
+    const tot = rows.find((r) => r.kind === "total")!;
+    expect(Number(tot.grant_holders)).toBe(4);
+    expect(String(tot.owner_decision)).toMatch(/1\./);                                         // the revoked grant reads nothing
   });
 
   it("the migrations apply to the populated database without touching a row; verify says ok everywhere; the read check still returns the same patterns", async () => {
