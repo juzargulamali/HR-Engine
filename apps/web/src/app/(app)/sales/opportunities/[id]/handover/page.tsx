@@ -334,7 +334,7 @@ async function HandoverInputsSection({ opportunityId, handoverId, canAct, status
         ? <LoadError what="the files for delivery" retryHref={retry} note="Nothing can be chosen or withdrawn until this loads. Nothing was changed." />
         : <HandoverInputsChooser opportunityId={opportunityId} handoverId={handoverId} offerable={offer.files} chosen={inputs.inputs}
             receivers={pm ? `${pm} (Project Manager), then everyone assigned to the project once the handover is accepted` : "the Project Manager once named, then everyone assigned to the project once the handover is accepted"}
-            editable={canAct && (status === "draft" || status === "clarification_requested")} readOnlyReason={canAct ? null : "Only the enquiry owner or a founder can choose or withdraw files."} />}
+            editable={canAct && (status === "draft" || status === "clarification_requested" || status === "accepted")} readOnlyReason={canAct ? null : "Only the enquiry owner or a founder can choose or withdraw files."} />}
     </Panel>
   );
 }

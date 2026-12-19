@@ -14,14 +14,14 @@ const BUCKET = "crm-files";
 const uuid = z.string().uuid();
 const db = async () => (await createClient()) as unknown as SupabaseClient;
 
-export async function selectHandoverInput(opportunityId: string, handoverId: string, fileId: string, audienceConfirmed: boolean): Promise<ActionState> {
+export async function selectHandoverInput(opportunityId: string, handoverId: string, fileId: string, audienceConfirmed: boolean, language: "en" | "ar" | "both" = "both", replaces: string | null = null): Promise<ActionState> {
   const ids = z.object({ o: uuid, h: uuid, f: uuid }).safeParse({ o: opportunityId, h: handoverId, f: fileId });
   if (!ids.success) return { error: "Missing file." };
   if (audienceConfirmed !== true) return { error: "Confirm that everyone assigned to the project may see this file." };
   const client = await db();
   const cleared = await client.rpc("crm_file_clear_for_project", { p_file_id: ids.data.f, p_audience_confirmed: true });
   if (cleared.error) return { error: friendlyCrmError(cleared.error.message) };
-  const { error } = await client.rpc("crm_handover_select_input", { p_handover_id: ids.data.h, p_file_id: ids.data.f, p_audience_confirmed: true });
+  const { error } = await client.rpc("crm_handover_select_input", { p_handover_id: ids.data.h, p_file_id: ids.data.f, p_audience_confirmed: true, p_language: language, p_replaces: replaces && uuid.safeParse(replaces).success ? replaces : null });
   if (error) return { error: friendlyCrmError(error.message) };
   revalidatePath(`/sales/opportunities/${ids.data.o}/handover`);
   return { error: null };
@@ -41,6 +41,15 @@ export async function receiveHandoverInput(inputId: string, note?: string): Prom
   const { error } = await (await db()).rpc("proj_handover_receive_input", { p_input_id: inputId, p_note: note?.trim().slice(0, 1000) || null });
   if (error) return { error: friendlyCrmError(error.message) };
   revalidatePath("/projects/handovers");
+  return { error: null };
+}
+
+/** The project manager's deliberate review of a later Sales file (a change after acceptance). */
+export async function reviewHandoverInput(inputId: string, note?: string): Promise<ActionState> {
+  if (!uuid.safeParse(inputId).success) return { error: "Missing file." };
+  const { error } = await (await db()).rpc("proj_handover_review_input", { p_input_id: inputId, p_note: note?.trim().slice(0, 1000) || null });
+  if (error) return { error: friendlyCrmError(error.message) };
+  revalidatePath("/projects", "layout");
   return { error: null };
 }
 

@@ -194,6 +194,22 @@ begin
 end;
 $$;
 
+-- What the OS has recorded for a workspace (identity only: no URL, no token). Readable by whoever may read the workspace's scope.
+create or replace function file_item_refs_list(p_workspace uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare w file_workspaces;
+begin
+  select * into w from file_workspaces where id = p_workspace;
+  if not found or auth.uid() is null or not file_scope_can(w.scope_kind, w.scope_id, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('drive_item_id', r.drive_item_id, 'name', r.observed_name, 'purpose', r.purpose, 'task_id', r.task_id, 'language', r.language, 'state', r.state,
+                                                    'size', r.observed_size, 'observed_at', r.observed_at) order by r.observed_at, r.id)
+                   from file_item_refs r where r.workspace_id = w.id), '[]'::jsonb);
+end;
+$$;
+
 -- Server-only (service role): the trusted server has itself read the source revision, copied it, read the protected copy back and calculated its SHA-256. An ordinary
 -- client cannot call these, so it cannot attest evidence for itself. The caller identity is passed in and checked here against the task.
 create or replace function proj_pilot_submission_begin(p_version uuid, p_workspace uuid, p_actor uuid)
@@ -300,9 +316,9 @@ end;
 $$;
 
 revoke all on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
 grant execute on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
 
 revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_guard() from public, anon, authenticated;
 do $$ begin

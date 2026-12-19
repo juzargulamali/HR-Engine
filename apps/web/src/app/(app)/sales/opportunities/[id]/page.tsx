@@ -11,6 +11,7 @@ import { buildContactPicker } from "./contact-helpers";
 import { CommercialPanel } from "./commercial-panel";
 import { DetailTabs, type DetailTab } from "./detail-tabs";
 import { FilesPanel } from "./files-panel";
+import { FileChecklistPanel } from "./file-checklist-panel";
 import { OverviewPanel } from "./overview-panel";
 import { ProposalsPanel } from "./proposals-panel";
 import { QuotationsPanel } from "./quotations-panel";
@@ -71,7 +72,7 @@ export default async function OpportunityPage({ params, searchParams }: { params
     { id: "overview", label: "Overview", content: <OverviewPanel view={view} picker={picker} /> },
     { id: "scope", label: "Scope & dates", content: <ScopePanel view={view} /> },
     { id: "activity", label: "Activity & history", content: <ActivityPanel view={view} /> },
-    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FilesPanel view={view} /></div> },
+    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FileChecklistPanel view={view} /><FilesPanel view={view} /></div> },
     { id: "quotations", label: "Estimates", content: <QuotationsPanel view={view} /> },
     { id: "commercial", label: "Commercial", content: <CommercialPanel view={view} /> },
   ];

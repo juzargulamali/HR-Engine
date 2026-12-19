@@ -1,0 +1,32 @@
+"use server";
+
+import { z } from "zod";
+import { revalidatePath } from "next/cache";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/server";
+import { friendlyCrmError } from "@/lib/crm/errors";
+import type { ActionState } from "./companies";
+
+// The enquiry document checklist (migration 20270124000600). The database decides who may change it (the enquiry owner or a founder); a peer can read it.
+const uuid = z.string().uuid();
+const db = async () => (await createClient()) as unknown as SupabaseClient;
+const KINDS = ["client_brief", "purchase_order", "technical_drawing", "site_photos", "other"] as const;
+const STATES = ["awaiting_client", "received", "needs_revision", "not_needed"] as const;
+
+export async function saveFileRequest(input: { opportunityId: string; label: string; kind: string; state: string; nextAction?: string; fileId?: string | null; ownerId?: string | null }): Promise<ActionState> {
+  const p = z.object({ opportunityId: uuid, label: z.string().trim().min(1, "Name the document.").max(120), kind: z.enum(KINDS), state: z.enum(STATES), nextAction: z.string().trim().max(300).optional(), fileId: uuid.nullish(), ownerId: uuid.nullish() }).safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Check the details." };
+  if (p.data.state === "received" && !p.data.fileId) return { error: "Choose the file that was received. It must already be on this enquiry, so nothing is uploaded twice." };
+  const { error } = await (await db()).rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: p.data.state, p_next_action: p.data.nextAction ?? null, p_file_id: p.data.fileId ?? null, p_owner: p.data.ownerId ?? null });
+  if (error) return { error: friendlyCrmError(error.message) };
+  revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
+  return { error: null };
+}
+
+export async function removeFileRequest(opportunityId: string, requestId: string): Promise<ActionState> {
+  if (!uuid.safeParse(opportunityId).success || !uuid.safeParse(requestId).success) return { error: "Missing item." };
+  const { error } = await (await db()).rpc("crm_file_request_remove", { p_request_id: requestId });
+  if (error) return { error: friendlyCrmError(error.message) };
+  revalidatePath(`/sales/opportunities/${opportunityId}`);
+  return { error: null };
+}

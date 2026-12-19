@@ -268,6 +268,27 @@ begin
 end;
 $$;
 
+-- The handover whose chosen inputs belong to a project: its accepted handover, for an active member of that project. Null when there is none.
+create or replace function proj_project_handover_id(p_project_id uuid)
+returns uuid
+language sql stable security definer
+set search_path = public
+as $$
+  select h.id from proj_handovers h where h.project_id = p_project_id and h.status = 'accepted' and proj_is_active_member(p_project_id) order by h.created_at desc limit 1;
+$$;
+
+-- For the Project Manager: how many later Sales files wait for review, per project (My Work and the project pages show it).
+create or replace function proj_sales_inputs_awaiting_review()
+returns table (project_id uuid, project_name text, awaiting integer)
+language sql stable security definer
+set search_path = public
+as $$
+  select h.project_id, p.name, count(*)::integer
+  from crm_handover_inputs i join proj_handovers h on h.id = i.handover_id join proj_projects p on p.id = h.project_id
+  where h.pm_user_id = auth.uid() and h.status = 'accepted' and h.project_id is not null and i.after_acceptance and i.reviewed_at is null and i.withdrawn_at is null
+  group by h.project_id, p.name;
+$$;
+
 -- Receipt by the project manager: a separate fact from accepting the handover. Idempotent.
 create or replace function proj_handover_receive_input(p_input_id uuid, p_note text default null)
 returns void
@@ -303,5 +324,5 @@ begin
 end;
 $$;
 
-revoke all on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text) from public, anon;
-grant execute on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text) to authenticated;
+revoke all on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text), proj_project_handover_id(uuid), proj_sales_inputs_awaiting_review() from public, anon;
+grant execute on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text), proj_project_handover_id(uuid), proj_sales_inputs_awaiting_review() to authenticated;

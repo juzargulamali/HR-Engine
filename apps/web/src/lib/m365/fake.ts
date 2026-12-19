@@ -13,8 +13,9 @@ export class FakeDrive implements CloudFilePort {
   pageSize = 2;
   copyPollsUntilDone = 1;
   readonly driveId: string;
+  readonly rootId: string;
   constructor(driveId = "drive-test", rootId = "root") {
-    this.driveId = driveId;
+    this.driveId = driveId; this.rootId = rootId;
     this.items.set(rootId, { item: { id: rootId, name: "root", parentId: null, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e0", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
   }
   private id(p: string) { return `${p}-${++this.seq}`; }

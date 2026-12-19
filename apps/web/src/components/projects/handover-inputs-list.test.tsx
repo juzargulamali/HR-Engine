@@ -17,20 +17,20 @@ describe("Sales chooser", () => {
     fireEvent.click(screen.getByRole("checkbox"));
     expect(btn.disabled).toBe(false);
     fireEvent.click(btn);
-    expect(select).toHaveBeenCalledWith("o", "h", "f1", true);
+    expect(select).toHaveBeenCalledWith("o", "h", "f1", true, "both", null);
   });
   it("offers no choosing once the handover is submitted, and says why", () => {
     render(<HandoverInputsChooser opportunityId="o" handoverId="h" offerable={offer} chosen={[]} receivers="Pat" editable={false} />);
     expect(screen.queryByRole("button", { name: "Share with project" })).toBeNull();
-    expect(screen.getByText(/draft or waiting for clarification/)).toBeTruthy();
+    expect(screen.getByText(/draft, waiting for clarification, or accepted/)).toBeTruthy();
   });
 });
 
 describe("PM list", () => {
   it("shows unavailable and not-received states and offers receipt only when the person may record it", () => {
     const inputs = [
-      { id: "1", fileId: "f", label: "Brief", name: "brief.pdf", mimeType: "application/pdf", sizeBytes: 100, selectedAt: "2027-03-01T08:00:00Z", receivedAt: null, state: "available" as const },
-      { id: "2", fileId: "g", label: "Old plan", name: "old.pdf", mimeType: "application/pdf", sizeBytes: 100, selectedAt: "2027-03-01T08:00:00Z", receivedAt: null, state: "unavailable" as const },
+      { id: "1", fileId: "f", label: "Brief", name: "brief.pdf", mimeType: "application/pdf", sizeBytes: 100, selectedAt: "2027-03-01T08:00:00Z", receivedAt: null, state: "available" as const, language: "en" as const, reviewState: "with_handover" as const, replaces: null, replacedBy: null },
+      { id: "2", fileId: "g", label: "Old plan", name: "old.pdf", mimeType: "application/pdf", sizeBytes: 100, selectedAt: "2027-03-01T08:00:00Z", receivedAt: null, state: "unavailable" as const, language: "both" as const, reviewState: "with_handover" as const, replaces: null, replacedBy: null },
     ];
     const { rerender } = render(<HandoverInputsList inputs={inputs} canReceive />);
     expect(screen.getAllByRole("button", { name: "Mark received" })).toHaveLength(1);
@@ -41,5 +41,18 @@ describe("PM list", () => {
   it("says Sales has chosen nothing rather than showing a blank", () => {
     render(<HandoverInputsList inputs={[]} canReceive />);
     expect(screen.getByText(/has not chosen any files/)).toBeTruthy();
+  });
+  it("shows language, preserves a replaced file, and offers the review button only to the PM for a later change", () => {
+    const base = { mimeType: "application/pdf", sizeBytes: 100, selectedAt: "2027-03-01T08:00:00Z", receivedAt: null, state: "available" as const, name: null };
+    const inputs = [
+      { ...base, id: "old", fileId: "f1", label: "Drawing v1", language: "en" as const, reviewState: "with_handover" as const, replaces: null, replacedBy: "new" },
+      { ...base, id: "new", fileId: "f2", label: "Drawing v2", language: "ar" as const, reviewState: "awaiting_review" as const, replaces: "old", replacedBy: null },
+    ];
+    const { rerender } = render(<HandoverInputsList inputs={inputs} canReceive={false} canReview />);
+    expect(screen.getAllByRole("button", { name: "Review this change" })).toHaveLength(1);
+    expect(screen.getByTestId("input-replaced").textContent).toMatch(/kept for reference/);
+    expect(screen.getByText("Arabic")).toBeTruthy();
+    rerender(<HandoverInputsList inputs={inputs} canReceive={false} />);
+    expect(screen.queryByRole("button", { name: "Review this change" })).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ vi.mock("@/components/sales/company-memory", () => ({ SalesCompanyMemory: ({ com
 vi.mock("./activity-panel", () => ({ ActivityPanel: mark("panel-activity") }));
 vi.mock("./commercial-panel", () => ({ CommercialPanel: mark("panel-commercial") }));
 vi.mock("./files-panel", () => ({ FilesPanel: mark("panel-files") }));
+vi.mock("./file-checklist-panel", () => ({ FileChecklistPanel: mark("panel-checklist") }));
 vi.mock("./overview-panel", () => ({ OverviewPanel: mark("panel-overview") }));
 vi.mock("./proposals-panel", () => ({ ProposalsPanel: mark("panel-proposals") }));
 vi.mock("./quotations-panel", () => ({ QuotationsPanel: mark("panel-quotations") }));

@@ -1,0 +1,37 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { checkWorkspaceNow, openWorkspace, type CheckView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
+
+/** The cloud working folder of an enquiry or a project. When the integration is off the whole control is absent (nothing to press, nothing to explain to a salesperson). */
+export function WorkspaceControls({ kind, scopeId, view }: { kind: "enquiry" | "project"; scopeId: string; view: WorkspaceView }) {
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [check, setCheck] = useState<CheckView | null>(null);
+  const [mode, setMode] = useState(view.mode);
+  const [path, setPath] = useState(view.mode === "ready" ? view.path : "");
+  const [pending, start] = useTransition();
+  if (view.mode === "off") return null;
+  if (view.mode === "failed") return <Alert variant="destructive" role="alert">{view.message}</Alert>;
+  const open = () => start(async () => { setMsg(null); const r = await openWorkspace(kind, scopeId); setMsg({ ok: r.ok, text: r.message }); if (r.ok) { setMode("ready"); setPath(r.path ?? ""); } });
+  const run = () => start(async () => { setMsg(null); const r = await checkWorkspaceNow(kind, scopeId); setCheck(r); if (!r.ok) setMsg({ ok: false, text: r.message }); });
+  return (
+    <section aria-label="Working folder" className="space-y-2 rounded-md border p-3 text-sm" data-testid="workspace-controls">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">Working folder <span className="text-xs font-normal text-muted-foreground">({view.label})</span>{view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
+        <div className="flex gap-2">
+          {mode === "ready" ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={run}>Check now</Button> : <Button type="button" size="sm" disabled={pending} onClick={open}>Open working folder</Button>}
+        </div>
+      </div>
+      {mode === "ready" ? <p className="text-xs text-muted-foreground" data-testid="workspace-path">Folder: <span className="font-mono">{path}</span>. Files you add there appear here after Check now.</p> : <p className="text-xs text-muted-foreground">No working folder yet. Opening it creates one folder for this record, once.</p>}
+      {msg ? <Alert variant={msg.ok ? "default" : "destructive"} role={msg.ok ? "status" : "alert"}>{msg.text}</Alert> : null}
+      {check?.ok ? (
+        <div className="space-y-1 text-xs" data-testid="workspace-check" role="status">
+          <p>The cloud showed this at {new Date(check.observedAt ?? "").toLocaleTimeString()}. Files not yet synced from a computer are not included.</p>
+          <p>Found {check.matched?.length ?? 0}{check.unmatched?.length ? `, ${check.unmatched.length} not matched to anything (${check.unmatched.join(", ")})` : ""}{check.missing?.length ? `, ${check.missing.length} no longer there (${check.missing.join(", ")})` : ""}{check.incomplete ? ". The folder is large, so only part was read." : "."}</p>
+        </div>
+      ) : null}
+    </section>
+  );
+}

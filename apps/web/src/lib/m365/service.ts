@@ -20,12 +20,17 @@ export interface WorkspaceStore {
   /** The database switch (file_integration_enabled). The service asks it BEFORE any cloud call, in addition to the environment switch. */
   isEnabled(): Promise<boolean>;
   getProtectedCopy(versionId: string): Promise<ProtectedCopy | null>;
+  /** Server-only: open the pilot submission for a version BEFORE any copy, so approval is blocked while the evidence is pending. */
+  beginSubmission?(versionId: string, workspaceId: string): Promise<void>;
+  /** Evidence no longer matches or no longer exists: recorded so approval is blocked (server-only in the database). */
+  markEvidence?(versionId: string, state: "changed" | "withdrawn"): Promise<void>;
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
 
 export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
 const off = { status: "off" as const };
 const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
+const CHANGED_WHILE_COPYING = "The working file changed after you chose this version, so that exact version cannot be copied. Choose the current version and submit again. Your working file was not changed.";
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
 export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scopeId: string, pathSegments: string[]) {
@@ -111,12 +116,13 @@ export type SubmitResult =
  * Submit one export for review: copy the chosen version (not "the latest"), wait for the copy to finish, verify the bytes, then bind. Anything short of a verified, bound
  * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
  */
-export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; protectedFolderId: string; maxBytes: number }): Promise<SubmitResult> {
+export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; expectedSha256?: string; protectedFolderId: string; maxBytes: number }): Promise<SubmitResult> {
   if (!d.enabled || !(await d.store.isEnabled())) return off;
   const now = d.now ?? (() => new Date());
   try {
     const done = await d.store.getProtectedCopy(o.versionId);
-    if (done) return { status: "verified", copy: done, reused: true };                      // double click / retry after a lost answer: no second copy
+    if (done) return { status: "verified", copy: done, reused: true };
+    await d.store.beginSubmission?.(o.versionId, ws.id);                                     // from here the version cannot be approved until verified evidence is bound                      // double click / retry after a lost answer: no second copy
     const src = await d.port.getItem(o.sourceItemId);
     if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };
     if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
@@ -131,6 +137,7 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
     const name = `${safeName(o.versionId)}__${safeName(src.name)}`;                         // unique per submission: a protected item is never overwritten
     const sourceBytes = await d.port.readVersion(src.id, versionId, o.maxBytes);
     const want = sha256Hex(sourceBytes);
+    if (o.expectedSha256 && o.expectedSha256 !== want) return { status: "unavailable", message: "The working file changed while it was being submitted. Nothing was submitted as evidence." };
 
     let copyItemId: string | null = null;
     const existing = (await listAll(d, o.protectedFolderId)).find((i) => i.name === name && !i.isShortcut);
@@ -153,7 +160,7 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
 
     await d.store.recordProtectedCopy(ws.id, { versionId: o.versionId, sourceItemId: src.id, sourceVersionId: versionId, protectedItemId: copy.id, protectedVersionId: copy.versionId, sha256: want, sizeBytes: copyBytes.length });
     return { status: "verified", copy: { versionId: o.versionId, protectedItemId: copy.id, protectedVersionId: copy.versionId, sha256: want, sizeBytes: copyBytes.length, verifiedAt: now().toISOString() }, reused: false };
-  } catch (e) { return retry(e); }
+  } catch (e) { return e instanceof CloudError && e.kind === "conflict" && /no longer the current/.test(e.message) ? { status: "unavailable", message: CHANGED_WHILE_COPYING } : retry(e); }
 }
 
 async function listAll(d: Deps, folderId: string): Promise<CloudItem[]> {
@@ -171,11 +178,11 @@ export async function verifyEvidence(d: Deps, versionId: string, maxBytes: numbe
     const c = await d.store.getProtectedCopy(versionId);
     if (!c) return { status: "missing", message: "No verified copy was bound to this version." };
     const item = await d.port.getItem(c.protectedItemId);
-    if (!item) return { status: "unavailable", message: "The protected copy is no longer available." };
+    if (!item) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected copy is no longer available." }; }
     const versions = await d.port.listVersions(item.id);
-    if (!versions.some((v) => v.id === c.protectedVersionId)) return { status: "unavailable", message: "The protected version no longer exists." };
+    if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected version no longer exists." }; }
     const bytes = await d.port.readVersion(item.id, c.protectedVersionId, maxBytes);
-    if (sha256Hex(bytes) !== c.sha256) return { status: "mismatch", message: "The protected copy no longer matches what was submitted." };
+    if (sha256Hex(bytes) !== c.sha256) { await d.store.markEvidence?.(versionId, "changed"); return { status: "mismatch", message: "The protected copy no longer matches what was submitted." }; }
     return { status: "ok", bytes, copy: c };
   } catch (e) { const r = retry(e); return { status: "retry", message: r.message }; }
 }
