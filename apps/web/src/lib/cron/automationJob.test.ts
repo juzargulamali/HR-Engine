@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
 import { companyCounts, parseBatchResult, postRows, POST_BATCH_SIZE, readJobSwitch, sanitizeReason } from "./automationJob";
 
 // Pure helpers plus a MOCK rpc client (no database).
