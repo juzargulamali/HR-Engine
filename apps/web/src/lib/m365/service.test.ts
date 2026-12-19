@@ -277,6 +277,15 @@ describe("the Protected destination must be PROVEN restricted", () => {
     expect(await run(deps, ws, item.id, prot)).toMatchObject({ status: "unavailable", message: expect.stringContaining("changed") });
     expect(store.copies.size).toBe(0);
   });
+  it("a NEW version of the protected copy (someone edited it) blocks approval as changed, even though the recorded version's bytes are intact", async () => {
+    const { drive, store, deps, ws, root, prot } = await ready();
+    const item = drive.put(root, "a.mp4", enc("DATA"));
+    expect(await run(deps, ws, item.id, prot)).toMatchObject({ status: "verified" });
+    const copy = (await drive.listChildren(prot, null)).items[0]!;
+    drive.edit(copy.id, enc("EDITED COPY"));
+    expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "mismatch", message: expect.stringContaining("edited after it was made") });
+    expect(store.copies.size).toBe(1);
+  });
   it("the decision-time check fails when the Protected folder stops being provably restricted, even though the bytes still match", async () => {
     const { drive, store, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "a.mp4", enc("DATA"));

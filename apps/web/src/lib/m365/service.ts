@@ -190,6 +190,8 @@ export async function verifyEvidence(d: Deps, versionId: string, maxBytes: numbe
     const item = await d.port.getItem(c.protectedItemId);
     if (!item) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected copy is no longer available." }; }
     if (item.isFolder || item.isShortcut || item.driveId !== d.driveId) return { status: "unavailable", message: "The protected copy is not where it should be." };
+    // the protected copy is made once and never edited: a newer version of it means someone changed it, even if the recorded version's bytes are intact
+    if (item.versionId !== c.protectedVersionId) { await d.store.markEvidence?.(versionId, "changed"); return { status: "mismatch", message: "The protected copy was edited after it was made, so it no longer matches what was submitted." }; }
     // the destination is proven restricted AGAIN at the decision, not only when the copy was made
     const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
     if (!parent || !(parent.id === d.protectedRootId || (await isUnderRoot(d, parent, d.protectedRootId!))) || (await d.port.protectionOf(parent.id)) !== "restricted") return { status: "unavailable", message: "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes." };

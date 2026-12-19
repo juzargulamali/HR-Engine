@@ -45,7 +45,7 @@ await step("B1 Sales: the checklist shows what is Missing; Add file attaches an 
   const brief = omar.locator("li", { hasText: "Client brief" });
   await brief.getByRole("button", { name: "Add file" }).click(); clk("Sales attaches an existing brief", "Add file");
   await shot(omar, "B1b-add-file-open");
-  await omar.getByLabel("File received for Client brief").selectOption({ label: "client-brief-en-ar.pdf" }); clk("Sales attaches an existing brief", "choose client-brief-en-ar.pdf");
+  await omar.getByLabel("File received for Client brief").selectOption({ label: "Client brief (English and Arabic)" }); clk("Sales attaches an existing brief", "choose the brief already on the enquiry");
   await brief.getByText("Received").first().waitFor();
   expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`) === filesBefore, "a second upload appeared for an existing file");
   expect(sql(`select state || ':' || (file_id is not null) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Client brief'`) === "received:true", "the checklist did not update itself");
@@ -248,9 +248,9 @@ const reviewInUi = async (task, decision, note = "") => {
 
 await step("F0 Creator finds the folder from My Work with NO project-manager step: it was prepared at acceptance, the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
   const mem = await sess("vid"); await mem.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" });
-  await mem.getByText("English opening video").first().click(); clk("Creator opens the working folder", "My Work, open the task"); await mem.waitForURL(/tasks\//);
+  await mem.getByRole("link", { name: "English opening video", exact: true }).first().click(); clk("Creator opens the working folder", "My Work, open the task"); await mem.waitForURL(/task=/);
   await mem.getByTestId("task-working-files").waitFor();
-  expect(/English only/.test(await mem.getByTestId("task-language").innerText()), "language not shown"); expect((await mem.getByTestId("task-needs").innerText()).includes("Needed:"), "need not shown");
+  expect(/English only/.test(await mem.getByTestId("task-needs").getByTestId("task-language").innerText()), "language not shown"); expect((await mem.getByTestId("task-needs").innerText()).includes("Needed:"), "need not shown");
   expect(/Client brief|Stand drawing|Technical extract/i.test(await mem.getByTestId("task-inputs").innerText()), "accepted inputs not shown on the task");
   expect((await mem.getByRole("button", { name: "Open Arabic folder" }).count()) === 0 && (await mem.getByRole("button", { name: "Open English folder" }).count()) === 0, "language chooser shown for a one-language task");
   await mem.getByRole("button", { name: "Open working folder" }).click(); clk("Creator opens the working folder", "Open working folder"); await mem.getByTestId("task-folder-path").waitFor();
@@ -330,7 +330,7 @@ await step("F7 A file linked to an approved output cannot be removed", "real-loc
 const arPage = await sess("arb"); await arPage.goto(taskUrl(T.ar), { waitUntil: "networkidle" });
 let arPath;
 await step("F8 Arabic work is independent: its own task, folder and review; English approval did not touch it", "simulated", async () => {
-  expect(/Arabic only/.test(await arPage.getByTestId("task-language").innerText()), "Arabic language not shown");
+  expect(/Arabic only/.test(await arPage.getByTestId("task-needs").getByTestId("task-language").innerText()), "Arabic language not shown");
   arPath = await openFolder(arPage); expect(arPath.includes(T.ar) && arPath.includes("ar") && !arPath.includes(T.en), "path " + arPath.join("/"));
   await cloud({ op: "put", path: arPath, name: "opening-ar-script.pdf", text: pdf("arabic take one") });
   await arPage.getByRole("button", { name: "Refresh list" }).click(); await arPage.getByTestId("working-file-opening-ar-script.pdf").waitFor();
@@ -394,6 +394,7 @@ await step("F13 Real disabled mode on an EXISTING workspace: working-file contro
   await cloud({ op: "edit", id: item, text: pdf("english take FOUR") });
   await enPage.reload({ waitUntil: "networkidle" }); await openFolder(enPage); await enPage.getByTestId("working-file-opening-en-script.pdf").getByRole("button", { name: "Submit for review" }).click();
   await enPage.waitForFunction(() => /verified|protected/i.test(document.querySelector('[data-testid="submit-result"]')?.textContent ?? "")); const v3 = vId(T.en, 3);
+  await enPage.waitForLoadState("networkidle"); await enPage.waitForTimeout(2500);   // the list refresh after a submit must finish before the switch is turned off
   const calls0 = await cloudCalls();
   sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
   const vid = await sess("vid"); await vid.goto(taskUrl(T.en), { waitUntil: "networkidle" });
