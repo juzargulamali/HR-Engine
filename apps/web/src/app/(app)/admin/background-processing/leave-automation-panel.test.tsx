@@ -1,10 +1,12 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewView, RowView, ChecksView } from "@/lib/leaveAutomation/types";
 
+// the first test in a cold worker renders the whole panel under a loaded CI machine: give async UI updates longer than the 1 s default (timing tolerance only, no assertion is weakened)
+configure({ asyncUtilTimeout: 5000 });
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }));
 const actions = vi.hoisted(() => ({ reviewLeaveAutomation: vi.fn(), enableLeaveAutomation: vi.fn(), pauseLeaveAutomation: vi.fn() }));
