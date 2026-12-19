@@ -6,7 +6,7 @@ Aggregate only: no file prints a name or a per-person amount. Read-only files ar
 
 ## What this installs
 
-Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). Rows 80 and 81 are installed too (owner-reported after #133 merged: 71 OK, 0 failing, both switches OFF). **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
+Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). Rows 80 and 81 are installed too. Owner-reported (not seen by Claude), and BEFORE #133 merged: rows 77 to 81 installed, `lvauto_20_verify_readonly.sql` 71 OK and 0 failing, both switches OFF, zero recorded runs and switch changes at verification, `lvauto_80` completed (one active operator, one binding ever). That is installation evidence, separate from post-deployment Production verification, which is still `Unverified`. **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
 
 | Row | Migration | Adds |
 |---|---|---|
