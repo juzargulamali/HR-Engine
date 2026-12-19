@@ -40,10 +40,10 @@ describe("Handover inputs: chosen, cleared, received", () => {
     OPP = (await admin<{ id: string }>(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, value, currency, evidence_type, evidence_reference, evidence_date, closed_at)
       values ('${CO}', 'OPP-HI-0001', 'Fictional bilingual exhibition', 'won', 'direct_client', '${org}', '${U.sara}', '${U.sara}', 90000, 'AED', 'purchase_order', 'PO-9981', current_date, now()) returning id`))[0]!.id;
     F_BRIEF = await file("brief", "client-brief.pdf");
-    F_DRAWING = await file("other", "stand-drawing-v1.pdf");
+    F_DRAWING = await file("brief", "stand-drawing-v1.pdf");
     F_PO = await file("purchase_order", "priced-po.pdf");
     F_SHEET = await file("other", "priced-boq.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    F_CLEAN = await file("other", "technical-boq.pdf");
+    F_CLEAN = await file("brief", "technical-boq.pdf");
     F_DUAL = await file("brief", "proposal-as-brief.pdf");
     H = await call<string>(U.sara, `proj_save_handover('${OPP}', '{"scope": "Bilingual exhibition stand: build, install, two language videos"}'::jsonb, null)`);
   });
@@ -62,7 +62,7 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await expect(call(U.sara, `crm_handover_select_input('${H}', '${F_BRIEF}', true)`)).rejects.toThrow(/has not been cleared/);
     await expect(clear(U.sara, F_BRIEF, false)).rejects.toThrow(/Confirm that everyone/);
     await expect(clear(U.sara, F_PO)).rejects.toThrow(/priced, proposal-linked or authorising/);
-    await expect(clear(U.sara, F_SHEET)).rejects.toThrow(/Only a PDF or a picture/);
+    await expect(clear(U.sara, F_SHEET)).rejects.toThrow(/Only a file classified as the client brief/);
     await admin(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 1, 'draft', '${F_DUAL}', '${U.sara}')`);
     await expect(clear(U.sara, F_DUAL)).rejects.toThrow(/priced, proposal-linked or authorising/);        // tagged brief, but it is the proposal
     await expect(call(U.sara, `crm_handover_select_input('${H}', '${F_DUAL}', true)`)).rejects.toThrow(/has not been cleared/);
@@ -116,7 +116,7 @@ describe("Handover inputs: chosen, cleared, received", () => {
   });
 
   it("a changed drawing is a NEW file and needs a NEW decision; the old one can be withdrawn and then cannot be opened", async () => {
-    F_DRAWING2 = await file("other", "stand-drawing-v2.pdf");
+    F_DRAWING2 = await file("brief", "stand-drawing-v2.pdf");
     await clear(U.sara, F_DRAWING2);
     const before = await call<{ file_id: string }[]>(U.pm, `proj_handover_inputs('${H}')`);
     expect(before.map((i) => i.file_id)).not.toContain(F_DRAWING2);
@@ -140,10 +140,11 @@ describe("Handover inputs: chosen, cleared, received", () => {
   });
 
   it("a later file after acceptance is a CHANGE: members do not see it until the PM reviews it; the file it replaces stays available; language is recorded", async () => {
-    const F3 = await file("other", "stand-drawing-v3.pdf");
+    const F3 = await file("brief", "stand-drawing-v3.pdf");
     await clear(U.sara, F3);
     await expect(call(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'fr', null)`)).rejects.toThrow(/Language must be/);
     const cur = (await admin<{ id: string }>(`select id from crm_handover_inputs where file_id = '${F_DRAWING2}' and withdrawn_at is null`))[0]!.id;
+    await admin(`update crm_handover_inputs set language = 'ar' where id = '${cur}'`);       // the file it replaces is the Arabic one; a replacement keeps that language
     const in3 = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'ar', '${cur}')`);
     const asMember = await call<{ id: string; state: string }[]>(U.eng, `proj_handover_inputs('${H}')`);
     expect(asMember.find((i) => i.id === in3)).toBeUndefined();                                  // not yet reviewed
@@ -178,10 +179,36 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await admin(`update crm_files set purpose = 'proposal' where id = '${F_DRAWING2}'`);
     await expect(call(U.pm, `proj_handover_input_access('${in2}')`)).rejects.toThrow(/no longer available/);
     expect((await call<{ state: string; file_id: string }[]>(U.pm, `proj_handover_inputs('${H}')`)).find((i) => i.file_id === F_DRAWING2)?.state).toBe("unavailable");
-    await admin(`update crm_files set purpose = 'other' where id = '${F_DRAWING2}'`);
+    await admin(`update crm_files set purpose = 'brief' where id = '${F_DRAWING2}'`);
     expect(await call(U.pm, `proj_handover_input_access('${in2}')`)).toBeTruthy();
     await call(U.sara, `crm_file_clearance_revoke('${F_DRAWING2}')`);
     await expect(call(U.pm, `proj_handover_input_access('${in2}')`)).rejects.toThrow(/no longer available/);
+  });
+
+  it("one eligibility rule: an unclassified Other file, an unlinked BOQ left as Other, a quotation image, linked originals are refused to clear AND are not offered; the safe export (brief, exact file, audience confirmed) works", async () => {
+    const other = await file("other", "unclassified-notes.pdf"); const boq = await file("other", "boq-unclear-pricing.pdf"); const qimg = await file("brief", "quote-line-image.png", "image/png");
+    const authorised = await file("authorised_email", "client-ok-email.pdf");
+    const q = (await admin<{ id: string }>(`insert into crm_proposals (opportunity_id, company_id, version, status, created_by) values ('${OPP}', '${CO}', 9, 'draft', '${U.sara}') returning id`))[0]!.id;
+    await admin(`insert into crm_quotations (proposal_id, opportunity_id, company_id, reference, currency) values ('${q}', '${OPP}', '${CO}', 'Q-HI-0009', 'AED')`);
+    const sec = (await admin<{ id: string }>(`insert into crm_quotation_sections (proposal_id, company_id, title) values ('${q}', '${CO}', 'Fictional') returning id`))[0]!.id;
+    await admin(`insert into crm_quotation_lines (proposal_id, section_id, company_id, description, quantity, unit_price, image_file_id) values ('${q}', '${sec}', '${CO}', 'Fictional line', 1, 10, '${qimg}')`);
+    for (const f of [other, boq, authorised, qimg]) { await expect(clear(U.sara, f)).rejects.toThrow(/Only a file classified|priced, proposal-linked/); await expect(call(U.sara, `crm_handover_select_input('${H}', '${f}', true)`)).rejects.toThrow(/has not been cleared/); }
+    const safe = await file("brief", "technical-export-clean.pdf");
+    const c = await clear(U.sara, safe); expect(c).toBeTruthy();
+    const ok = await call<string>(U.sara, `crm_handover_select_input('${H}', '${safe}', true, 'en')`); expect(ok).toBeTruthy();
+    await call(U.sara, `crm_handover_withdraw_input('${ok}')`);
+  });
+
+  it("an English replacement cannot silently supersede a separate Arabic (or both-language) input", async () => {
+    const ar = await file("brief", "arabic-brief.pdf"); const en = await file("brief", "english-brief-v2.pdf");
+    await clear(U.sara, ar); await clear(U.sara, en);
+    const arIn = await call<string>(U.sara, `crm_handover_select_input('${H}', '${ar}', true, 'ar')`);
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${en}', true, 'en', '${arIn}')`)).rejects.toThrow(/same language/);
+    const enIn = await call<string>(U.sara, `crm_handover_select_input('${H}', '${en}', true, 'en')`);   // a separate input, replaces nothing
+    expect(enIn).toBeTruthy();
+    const ins = await admin<{ supersedes_input_id: string | null }>(`select supersedes_input_id from crm_handover_inputs where id = '${enIn}'`);
+    expect(ins[0]!.supersedes_input_id).toBeNull();
+    await call(U.sara, `crm_handover_withdraw_input('${arIn}')`); await call(U.sara, `crm_handover_withdraw_input('${enIn}')`);
   });
 
   it("when Sales ownership changes, the previous owner keeps READING (as a peer) but can no longer choose, clear or withdraw", async () => {
@@ -199,4 +226,5 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await expect(call(U.sara, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
     await expect(call(U.outsider, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
   });
+
 });

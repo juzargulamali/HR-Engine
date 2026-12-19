@@ -59,7 +59,7 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
   const withdraw = (id: string) => start(async () => { setError(null); const r = await withdrawHandoverInput(opportunityId, id); if (r.error) setError(r.error); });
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Receiving: {receivers}. Choose only files that are safe for the whole project team: a drawing, the client brief or a technical specification. Priced orders, quotations, proposals and authorising emails stay on the enquiry, even if a file is labelled brief. Nothing is chosen unless you choose it, and a changed drawing needs a new choice.</p>
+      <p className="text-sm text-muted-foreground">Receiving: {receivers}. Only files classified as the client brief or a technical document appear here, and you choose only ones that are safe for the whole project team. Unclassified files, priced orders, quotations, proposals and authorising emails stay on the enquiry. Nothing is chosen unless you choose it, and a changed drawing needs a new choice.</p>
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       {chosen.filter((c) => c.state !== "withdrawn").length > 0 ? (
         <ul className="divide-y rounded-md border">
@@ -72,7 +72,7 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
         </ul>
       ) : <p className="text-sm text-muted-foreground">No files chosen yet.</p>}
       {editable ? (
-        offerable.filter((f) => !chosenFiles.has(f.id)).length === 0 ? <p className="text-sm text-muted-foreground">No other uploaded drawing, brief or picture is available. Upload a separately prepared technical copy on the Files tab first.</p> : (
+        offerable.filter((f) => !chosenFiles.has(f.id)).length === 0 ? <p className="text-sm text-muted-foreground">No other file classified as a brief is available. Upload a separately prepared technical copy on the Files tab and classify it as a brief first.</p> : (
           <ul className="divide-y rounded-md border">
             {offerable.filter((f) => !chosenFiles.has(f.id)).map((f) => (
               <li key={f.id} className="space-y-2 p-3 text-sm">

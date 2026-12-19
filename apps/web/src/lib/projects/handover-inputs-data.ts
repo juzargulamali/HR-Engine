@@ -36,7 +36,7 @@ export async function loadOfferableFiles(opportunityId: string, client?: Supabas
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
     const [files, proposals] = await Promise.all([
       db.from("crm_files").select("id, label, original_name, size_bytes, purpose, mime_type, kind, deleted_at")
-        .eq("opportunity_id", opportunityId).eq("kind", "file").is("deleted_at", null).not("purpose", "in", "(purchase_order,proposal,authorised_email)")
+        .eq("opportunity_id", opportunityId).eq("kind", "file").is("deleted_at", null).eq("purpose", "brief")
         .in("mime_type", ["application/pdf", "image/jpeg", "image/png", "image/webp"]).order("created_at", { ascending: false }),
       db.from("crm_proposals").select("file_id").eq("opportunity_id", opportunityId).not("file_id", "is", null),
     ]);

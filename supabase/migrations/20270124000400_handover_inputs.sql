@@ -47,6 +47,20 @@ as $$
 $$;
 revoke all on function crm_file_is_commercial_original(uuid) from public, anon, authenticated;
 
+-- THE one eligibility rule for a project hand-over, used to offer, clear, select, open and receive: an uploaded, undeleted PDF or picture that Sales has EXPLICITLY classified
+-- as the technical brief (purpose 'brief') and that is not a commercial original. An unclassified ('other') file, an ambiguous BOQ, a quotation image, a proposal, a purchase order
+-- or an authorising email is never eligible: it stays inside Sales. A clean technical export is a separate file classified as a brief, with the owner's exact-file audience confirmation.
+create or replace function crm_file_is_handover_eligible(p_file_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select exists (select 1 from crm_files f where f.id = p_file_id and f.kind = 'file' and f.deleted_at is null and f.purpose = 'brief'
+                   and f.mime_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp'))
+     and not crm_file_is_commercial_original(p_file_id);
+$$;
+revoke all on function crm_file_is_handover_eligible(uuid) from public, anon, authenticated;
+
 create table if not exists crm_file_clearances (
   id                 uuid primary key default gen_random_uuid(),
   file_id            uuid not null references crm_files(id),
@@ -78,7 +92,7 @@ as $$
     select 1 from crm_file_clearances c join crm_files f on f.id = c.file_id
     where c.id = p_clearance_id and c.file_id = p_file_id and c.revoked_at is null
       and f.deleted_at is null and f.kind = 'file' and f.storage_path = c.storage_path and f.size_bytes = c.size_bytes and f.mime_type = c.mime_type
-      and not crm_file_is_commercial_original(f.id));
+      and crm_file_is_handover_eligible(f.id));
 $$;
 revoke all on function crm_input_still_cleared(uuid, uuid) from public, anon, authenticated;
 
@@ -95,10 +109,9 @@ begin
   if not crm_handover_can_act(f.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can clear a file for the project' using errcode = '42501'; end if;
   if not coalesce(p_audience_confirmed, false) then raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514'; end if;
   if f.kind <> 'file' then raise exception 'Only an uploaded file can be handed over, not a link' using errcode = '23514'; end if;
-  if crm_file_is_commercial_original(f.id) then
-    raise exception 'A priced, proposal-linked or authorising document stays on the enquiry. Upload a separately prepared technical copy instead' using errcode = '23514';
+  if not crm_file_is_handover_eligible(f.id) then
+    raise exception 'Only a file classified as the client brief or a technical document, never a priced, proposal-linked or authorising original and never an unclassified file, can be handed over. Upload a separately prepared technical copy and classify it as a brief' using errcode = '23514';
   end if;
-  if f.mime_type not in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp') then raise exception 'Only a PDF or a picture can be handed over' using errcode = '23514'; end if;
   select id into v_id from crm_file_clearances where file_id = f.id and revoked_at is null;
   if v_id is not null then return v_id; end if;
   insert into crm_file_clearances (file_id, opportunity_id, company_id, storage_path, size_bytes, mime_type, cleared_by, audience_confirmed)
@@ -208,6 +221,9 @@ begin
   if h.status not in ('draft', 'clarification_requested', 'accepted') then raise exception 'Inputs can be chosen while the handover is a draft, waiting for clarification, or accepted (a later file is a change the project manager reviews)' using errcode = '23514'; end if;
   if p_language not in ('en', 'ar', 'both') then raise exception 'Language must be English, Arabic or both' using errcode = '23514'; end if;
   if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id) then raise exception 'The file to replace is not on this handover' using errcode = '23514'; end if;
+  if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id and r.language = p_language) then
+    raise exception 'A replacement must be in the same language as the file it replaces, so an English file never takes the place of an Arabic one' using errcode = '23514';
+  end if;
   if not coalesce(p_audience_confirmed, false) then
     raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514';
   end if;
