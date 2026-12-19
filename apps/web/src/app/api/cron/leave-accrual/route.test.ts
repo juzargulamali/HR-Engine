@@ -436,9 +436,11 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.entriesPosted).toBe(1);
+    // 78 days in one posting is a lifetime backlog, not a month's accrual: the posting function refuses more than 60 at once, so the planner holds it visibly until HR confirms the balance.
+    expect(body.entriesPosted).toBe(0);
     expect(body.blockedEntitlementConfig).toEqual([]);
-    expect(captured.upsertRows?.[0]?.amount_days).toBe(78);
+    expect(captured.upsertRows).toBeUndefined();
+    expect(JSON.stringify(body.held_for_hr_reconciliation)).toContain("amount_exceeds_single_posting");
   });
 
   it("a brand-new starter is prorated by whole calendar months of the hire year, not blocked pending is_first_ever_employment confirmation (that gate no longer exists)", async () => {

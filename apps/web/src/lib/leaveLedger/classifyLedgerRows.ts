@@ -70,7 +70,8 @@ export type HeldReasonCode =
   | "orphan_reversal"
   | "no_baseline_existing_employee"
   | "confirmation_needs_review"
-  | "reversal_of_covered_grant";
+  | "reversal_of_covered_grant"
+  | "amount_exceeds_single_posting";
 
 export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
   opening_balance_unconfirmed:
@@ -82,6 +83,8 @@ export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
     "this employee has no recorded grant history and nothing on their own record proves they joined the system at their hire date (or they already have other leave rows) — their historical balance is unknown, so automatic accrual is held until HR records a confirmed baseline",
   confirmation_needs_review:
     "HR confirmed this Annual balance, but the entitlement already covered could not be worked out from the contract history, so automatic accrual stays held until HR resolves it",
+  amount_exceeds_single_posting:
+    "the automatic run would have to add more than 60 days at once, which is more than one month's accrual can be — the historical balance is unknown, so it is held until HR confirms this employee's balance",
   reversal_of_covered_grant:
     "a grant that the HR confirmation already covers was reversed after the confirmation — the entitlement covered can't be trusted, so automatic accrual is held until HR re-confirms",
 };

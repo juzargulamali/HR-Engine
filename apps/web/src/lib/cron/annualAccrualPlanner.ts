@@ -244,6 +244,13 @@ export function planAnnualAccrual(input: {
         finish("nothing_due");
         continue;
       }
+      // The posting function refuses a single row above 60 days. That only happens for someone with no confirmed baseline (a lifetime backlog): hold them visibly instead of failing the run each month.
+      if (amount > 60) {
+        skipped += 1;
+        holdKey(employee.id, leaveType.leave_type_code, "amount_exceeds_single_posting");
+        finish("held", "amount_exceeds_single_posting");
+        continue;
+      }
       postings.push({
         employeeId: employee.id,
         companyId: employee.company_id ?? null,
