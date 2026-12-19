@@ -17,6 +17,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
   const db = new RlsTestDatabase();
   let n = 0;
   let today = "";
+  let todayPL = ""; // Warsaw's business date (named zone): Dubai is a calendar day ahead for part of every evening
   const admin = async (text: string) => (await db.seed(text)).rows as Row[];
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
@@ -80,6 +81,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
         values ('${POLICY_PL}', 'PL', 'leave_rules', 1, '2020-01-01', 'active', '{}'::jsonb, '${U.hr}', '${U.hr}', now());
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY_PL}', 'annual', 'Annual Leave', 'monthly_accrual')`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
+    todayPL = (await admin(`select (now() at time zone 'Europe/Warsaw')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -195,7 +197,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const nb = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${nr}', '${f.confirmed_through}', 'imported_balance', null, 0, '{}'::jsonb, 'No FTE history') as v`))[0]!.v as Row;
       const c = (await db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, null, $4, $5) as v",
         [nr, f.confirmed_through, JSON.stringify({ figure: 5, mode: "imported_balance", basis_id: nb.basis_id }), f.evidence_token, id()])).rows[0].v as Row)).annual.confirmation_id as string;
-      const review = await accrual([arow(nr, c)]);
+      const review = await accrual([arow(nr, c, { txn_date: todayPL, idempotency_key: `accrual:${nr}:annual:${todayPL.slice(0, 7)}` })]); // a Polish row carries Poland's business date and month
       expect(review.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/held for review/) });
     });
 

@@ -19,7 +19,10 @@ const VERIFY_SQL = readFileSync(path.resolve(import.meta.dirname, "../../../supa
 describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis ownership, replay receipts, AE v2 calendar days", () => {
   const db = new RlsTestDatabase();
   let n = 0;
-  let today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+  // One reference instant. Each country's business date is read in its OWN named time zone: Dubai and Warsaw differ by a calendar day for part of every evening, and Warsaw's offset changes with daylight saving.
+  const NOW = Date.now();
+  let today = new Date(NOW).toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+  let todayPL = new Date(NOW).toLocaleDateString("en-CA", { timeZone: "Europe/Warsaw" });
   const admin = async (text: string) => (await db.seed(text)).rows as Row[];
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
   const USR: Record<string, string> = {};
@@ -109,6 +112,7 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
         values ('${pl}', 'PL', 'leave_rules', 1, '2020-01-01', 'active', '{}'::jsonb, '${U.hr}', '${U.hr}', now());
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${pl}', 'annual', 'Annual Leave', 'annual_grant')`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
+    todayPL = (await admin(`select (now() at time zone 'Europe/Warsaw')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -188,7 +192,7 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
   // =====================================================================================================================================================================
   describe("A2 owner verifier check 62", () => {
     // Poland, constant full-time contract starting on 1 January of this year: 26 days are due on the joining date
-    const jan1 = () => `${today.slice(0, 4)}-01-01`;
+    const jan1 = () => `${todayPL.slice(0, 4)}-01-01`; // Polish scenarios: Warsaw's year and date
     const pl = async (key: string) => {
       const e = await employee(key, { country: "PL", hire: jan1(), created: `${jan1()}T07:00:00Z` });
       await contract(e, jan1(), 1);
@@ -204,7 +208,7 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
       const r = await confirm(U.hr, e, { through: jan1(), annual: await annualArg(e, 0, jan1(), "fresh_start") });
       expect([Number(r.annual.posted_delta), Number(r.annual.resulting_balance), Number(r.annual.grant_due)]).toEqual([26, 26, 26]);
       expect(await verifierRow(62)).toBe("OK");
-      const c = await confirm(U.hr, e, { annual: await annualArg(e, 24, today), reason: "Two days taken before the system" });
+      const c = await confirm(U.hr, e, { annual: await annualArg(e, 24, todayPL), reason: "Two days taken before the system" });
       expect(c.annual.kind).toBe("correction");
       expect(Number(c.annual.posted_delta)).toBe(-2);
       expect(await net(e)).toBe(24);
@@ -215,7 +219,7 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
       const r = await confirm(U.hr, e, { through: jan1(), annual: await annualArg(e, 2, jan1(), "fresh_start") });
       expect([Number(r.annual.posted_delta), Number(r.annual.resulting_balance), Number(r.annual.grant_due)]).toEqual([28, 28, 26]);
       expect(await verifierRow(62)).toBe("OK");
-      const c = await confirm(U.hr, e, { annual: await annualArg(e, 27, today), reason: "One brought-forward day was already used" });
+      const c = await confirm(U.hr, e, { annual: await annualArg(e, 27, todayPL), reason: "One brought-forward day was already used" });
       expect(Number(c.annual.posted_delta)).toBe(-1);
       expect(await verifierRow(62)).toBe("OK");
     });
