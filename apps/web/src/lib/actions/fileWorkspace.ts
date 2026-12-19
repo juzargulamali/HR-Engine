@@ -150,12 +150,38 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
     item = await g.rt.deps.port.getItem(p.data.itemId);
     if (!item || item.isFolder || item.isShortcut || item.driveId !== ws.driveRef || !(await isUnderRoot(g.rt.deps, item, ws.rootItemId))) return { ok: false, message: "That file is not in this enquiry's folder any more. Refresh the list and choose it again." };
     if (item.versionId !== p.data.versionId) return { ok: false, message: "This file changed. Select the latest version." };
-    if (!ATTACH_EXT.test(item.name) || !item.webUrl) return { ok: false, message: "That kind of file cannot be attached here." };
+    if (!ATTACH_EXT.test(item.name)) return { ok: false, message: "That kind of file cannot be attached here." };
   } catch (e) { return { ok: false, message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
-  const { data: au } = await client.auth.getUser();
-  const made = await adm.rpc("crm_file_attach_cloud", { p_actor: au.user?.id ?? null, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_name: item.name, p_size: item.size, p_web_url: item.webUrl, p_kind: p.data.kind });
+  const { data: au } = await client.auth.getUser(); const me = au.user?.id ?? null;
+  // The same revision attached again is the same file: nothing is stored twice.
+  const prior = await adm.from("crm_file_cloud_items").select("file_id, crm_files!inner(deleted_at)").eq("workspace_id", ws.id).eq("drive_item_id", item.id).eq("version_id", p.data.versionId).is("crm_files.deleted_at", null).maybeSingle();
+  let fileId = (prior.data as { file_id?: string } | null)?.file_id ?? null;
+  if (!fileId) {
+    // Read the EXACT revision once and keep it as the person's own private upload (same size, type and content checks as any upload): no second upload by the person, no link to a folder others cannot open.
+    let bytes: Uint8Array;
+    try { bytes = await g.rt.deps.port.readVersion(item.id, p.data.versionId, CRM_MAX_FILE_BYTES); }
+    catch (e) { return { ok: false, message: e instanceof CloudError && e.kind === "conflict" ? "This file changed. Select the latest version." : `The file could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+    const mime = /\.pdf$/i.test(item.name) ? "application/pdf" : /\.png$/i.test(item.name) ? "image/png" : /\.jpe?g$/i.test(item.name) ? "image/jpeg" : /\.webp$/i.test(item.name) ? "image/webp" : /\.docx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : /\.xlsx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : /\.pptx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : /\.csv$/i.test(item.name) ? "text/csv" : "text/plain";
+    const metaError = validateCrmFileMeta({ name: item.name, size: bytes.length, type: mime }) ?? inspectCrmFileBytes(bytes, fileExtension(item.name));
+    if (metaError) return { ok: false, message: metaError };
+    const purpose = p.data.kind === "client_brief" ? "brief" : p.data.kind === "purchase_order" ? "purchase_order" : "other";
+    const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: p.data.label });
+    const intent = (intentRes.data as { intent_id: string }[] | null)?.[0];
+    if (intentRes.error || !intent) return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
+    const got = await client.rpc("crm_get_upload_intent", { p_intent_id: intent.intent_id });
+    const row = (got.data as { id: string; final_path: string }[] | null)?.[0];
+    if (!row) return { ok: false, message: "The file could not be stored. Nothing was changed." };
+    const put = await adm.storage.from("crm-files").upload(row.final_path, bytes, { contentType: mime, upsert: false });
+    if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
+    const mark = await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
+    if (mark.error) { await adm.storage.from("crm-files").remove([row.final_path]); return { ok: false, message: "The upload expired. Try again." }; }
+    const reg = await client.rpc("crm_register_uploaded_file", { p_intent_id: row.id });
+    if (reg.error || !reg.data) { await adm.storage.from("crm-files").remove([row.final_path]); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }
+    fileId = String(reg.data);
+  }
+  const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size });
   if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
-  const saved = await client.rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: "received", p_next_action: null, p_file_id: made.data, p_owner: p.data.ownerId ?? null });
+  const saved = await client.rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: "received", p_next_action: null, p_file_id: fileId, p_owner: p.data.ownerId ?? null });
   if (saved.error) return { ok: false, message: saved.error.message.replace(/^.*?:\s*/, "") };
   revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
   return { ok: true, message: `${item.name} is attached.` };

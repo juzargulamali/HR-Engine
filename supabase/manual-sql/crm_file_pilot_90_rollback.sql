@@ -7,7 +7,7 @@ do $$ begin
     raise exception 'Pilot records exist. Export and review them first; this script does not delete evidence.';
   end if;
 end $$;
-drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid), crm_file_attach_cloud(uuid, uuid, uuid, text, text, text, bigint, text, text), crm_file_cloud_states(uuid);
+drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid), crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint), crm_file_cloud_states(uuid);
 drop table if exists crm_file_cloud_items, crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),

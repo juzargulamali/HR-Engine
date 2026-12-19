@@ -19,10 +19,10 @@ const file = async (opp, purpose, name, text, label) => {
 const F = {
   po: await file(OPP, "purchase_order", "po-9981-priced.pdf", pdf("priced PO AED 184,500"), "Client purchase order (priced)"),
   dual: await file(OPP, "brief", "boq-priced-brief.pdf", pdf("priced BOQ tagged brief"), "BOQ with prices (tagged brief)"),
-  extract: await file(OPP, "other", "technical-extract-en-ar.pdf", pdf("technical extract, no prices"), "Technical extract (no prices)"),
-  drawing1: await file(OPP, "other", "stand-drawing-v1.pdf", pdf("stand drawing v1"), "Stand drawing v1"),
+  extract: await file(OPP, "brief", "technical-extract-en-ar.pdf", pdf("technical extract, no prices"), "Technical extract (no prices)"),
+  drawing1: await file(OPP, "brief", "stand-drawing-v1.pdf", pdf("stand drawing v1"), "Stand drawing v1"),
   brief: await file(OPP, "brief", "client-brief-en-ar.pdf", pdf("client brief"), "Client brief (English and Arabic)"),
-  hwSpec: await file(OPP_HW, "other", "hardware-spec.pdf", pdf("hardware spec"), "Hardware specification"),
+  hwSpec: await file(OPP_HW, "brief", "hardware-spec.pdf", pdf("hardware spec"), "Hardware specification"),
 };
 sql(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 1, 'draft', '${F.dual}', '${U("omar")}')`);
 // handovers (real functions, as the people who do this work)

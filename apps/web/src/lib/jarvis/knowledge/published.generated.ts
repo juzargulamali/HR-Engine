@@ -1534,7 +1534,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review update; until then everyone keeps the accepted file. Your task shows what is needed, the one language that applies and the accepted inputs.",
     "steps": [
-      "From My Work open your task and press Open working folder (English folder or Arabic folder when both apply). Hardware-only tasks have no folder.",
+      "From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.",
       "Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.",
       "Back on the task press Refresh list, then Submit for review next to the file you want reviewed, once.",
       "If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.",
@@ -4493,7 +4493,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder goes to the enquiry's folder and Check now is an optional refresh; neither appears when it is off.",
     "steps": [
       "Add each document you need under Documents to collect, with who chases it.",
-      "For a missing document press Add file, then upload the file or choose one already on the enquiry. The list updates by itself: there is no second upload and no separate Mark received.",
+      "For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so and shows it as missing if it is moved or deleted; choose the latest file again.",
       "If it is wrong, press Needs revision; if it is not needed, press Not needed.",
       "Only the owner or a founder changes the list; everyone in Sales can read it."
     ],

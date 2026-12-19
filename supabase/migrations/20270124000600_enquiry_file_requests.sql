@@ -68,11 +68,11 @@ $$;
 revoke all on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) from public, anon;
 grant execute on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) to authenticated;
 
--- A brief that was saved in the enquiry's Microsoft folder (through Windows or SharePoint) can be attached to a checklist row BEFORE it has any CRM file row. The trusted server has read the
--- item itself (it is inside this enquiry's own folder, in the configured library) and passes the person it authenticated; the database decides whether that person may change the
--- checklist (the owner or a founder), makes the ordinary LINK row (an employee's own Microsoft sign-in opens it; no token or download address is stored) and records the EXACT revision
--- once. A later edit of the Microsoft file never replaces it: the row keeps showing the revision it was attached with, and says "changed" or "missing" after the next observation.
--- SERVICE ROLE ONLY. Needs migration 20270124000500 (workspaces and item records).
+-- A brief that was saved in the enquiry's Microsoft folder (through Windows or SharePoint) can be attached to a checklist row BEFORE it has any CRM file row. The trusted server has read
+-- the item itself (it is inside this enquiry's own folder, in the configured library), stored the EXACT revision's bytes through the ordinary private file checks and registered it as
+-- the person's own upload (no second upload by the person), and now asks the database to record which Microsoft revision that file is. The database decides whether the person may change
+-- the checklist (the owner or a founder). A later edit of the Microsoft file never replaces it: the row keeps the revision it was attached with and says "changed" or "missing" after
+-- the next observation. SERVICE ROLE ONLY. Needs migration 20270124000500 (workspaces and item records).
 create table if not exists crm_file_cloud_items (
   file_id        uuid primary key references crm_files(id),
   workspace_id   uuid not null references file_workspaces(id),
@@ -86,12 +86,12 @@ create table if not exists crm_file_cloud_items (
 alter table crm_file_cloud_items enable row level security;
 revoke all on table crm_file_cloud_items from public, anon, authenticated;
 
-create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_name text, p_size bigint, p_web_url text, p_kind text)
+create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint)
 returns uuid
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare o crm_opportunities; w file_workspaces; v_id uuid;
+declare o crm_opportunities; w file_workspaces; f crm_files;
 begin
   perform file_act_as(p_actor);
   select * into o from crm_opportunities where id = p_opportunity;
@@ -99,22 +99,21 @@ begin
   select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry' and scope_id = o.id;
   if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
   if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
-  if p_item is null or p_version is null or p_web_url is null or p_web_url !~* '^https://[^\s]+$' then raise exception 'The file could not be linked' using errcode = '23514'; end if;
-  select c.file_id into v_id from crm_file_cloud_items c join crm_files f on f.id = c.file_id where c.workspace_id = w.id and c.drive_item_id = p_item and c.version_id = p_version and f.deleted_at is null;
-  if v_id is not null then return v_id; end if;                                   -- the same revision attached again: the same row (no duplicate)
-  insert into crm_files (opportunity_id, company_id, kind, label, original_name, url, purpose, uploaded_by)
-  values (o.id, o.company_id, 'link', left(btrim(p_name), 200), left(btrim(p_name), 200), p_web_url, case when p_kind = 'client_brief' then 'brief' else 'other' end, p_actor) returning id into v_id;
-  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (v_id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor);
+  if p_item is null or p_version is null then raise exception 'The file could not be recorded' using errcode = '23514'; end if;
+  select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and uploaded_by = p_actor;
+  if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
+  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor)
+  on conflict (file_id) do nothing;
   insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, observed_size, state, recorded_by)
   values (w.id, p_item, 'enquiry_file', left(btrim(p_name), 200), p_version, greatest(coalesce(p_size, 0), 0), 'matched', p_actor)
   on conflict (workspace_id, drive_item_id) do update set observed_name = excluded.observed_name, observed_version = excluded.observed_version, observed_size = excluded.observed_size, observed_at = now(), state = 'matched', recorded_by = excluded.recorded_by;
-  return v_id;
+  return f.id;
 end;
 $$;
-revoke all on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, text, bigint, text, text) from public, anon, authenticated;
+revoke all on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, text, bigint, text, text) to service_role;
+    grant execute on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) to service_role;
   end if;
 end $$;
 

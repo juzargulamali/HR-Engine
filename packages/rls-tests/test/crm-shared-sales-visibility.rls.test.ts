@@ -118,7 +118,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
   const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
   const count = async (user: string, sql: string) => ((await db.asUser(user, async (q) => (await q(sql)).rows)) as unknown[]).length;
   const A = id(), B = id(), CO2 = id(), OWN = id(), PEER = id(), OUT = id();
-  let OPP = "", FILE = "", WSID = "";
+  let OPP = "", FILE = "", WSID = "", UP = "";
   beforeAll(async () => {
     await db.setup();
     await db.seed(`
@@ -147,8 +147,9 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
   });
 
   it("a file saved in the Microsoft folder attaches as ONE link row with its exact revision; changed and missing are reported; a peer or an off switch cannot attach", async () => {
-    const att = (who: string, ver: string, item = "cloud-1") => admin<{ v: string }>(`select crm_file_attach_cloud('${who}', '${OPP}', '${WSID}', '${item}', '${ver}', 'brief.pdf', 1234, 'https://fake-sharepoint.test/open/${item}', 'client_brief') as v`);
+    const att = (who: string, ver: string, item = "cloud-1", file = UP) => admin<{ v: string }>(`select crm_file_attach_cloud('${who}', '${OPP}', '${WSID}', '${item}', '${ver}', '${file}', 'brief.pdf', 1234) as v`);
     await admin(`grant select, insert, update, delete on all tables in schema public to authenticated`);
+    UP = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'brief.pdf', 'brief.pdf', '${CO2}/${OPP}/${id()}-brief.pdf', 'application/pdf', 1234, 'brief', '${OWN}') returning id`))[0]!.id;
     await expect(att(OWN, "current:v1")).rejects.toThrow();                                    // no workspace yet, switch off
     await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref) values ('${CO2}', true, 't', 's', 'd')`);
     const path = (await admin<{ p: string }>(`select file_canonical_path('enquiry', '${OPP}') as p`))[0]!.p;
@@ -156,7 +157,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     await expect(att(PEER, "current:v1")).rejects.toThrow(/Not allowed|owner/i);                 // a peer reads, never attaches
     const first = (await att(OWN, "current:v1"))[0]!.v; const again = (await att(OWN, "current:v1"))[0]!.v;
     expect(again).toBe(first);                                                                   // the same revision twice is one file
-    expect(await admin(`select 1 from crm_files where id = '${first}' and kind = 'link' and purpose = 'brief'`)).toHaveLength(1);
+    expect(await admin(`select 1 from crm_files where id = '${first}' and kind = 'file' and purpose = 'brief'`)).toHaveLength(1);
     expect(await admin(`select 1 from crm_file_cloud_items where file_id = '${first}' and version_id = 'current:v1'`)).toHaveLength(1);
     await call(OWN, `crm_file_request_save('${OPP}', 'Cloud brief', 'client_brief', 'received', null, '${first}', null)`);
     const st = async () => (await call<{ file_id: string; state: string }[] | null>(PEER, `(select json_agg(s) from crm_file_cloud_states('${OPP}') s)`))?.map((x) => x.state);

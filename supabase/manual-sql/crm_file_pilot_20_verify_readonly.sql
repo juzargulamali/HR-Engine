@@ -36,6 +36,11 @@ union all select 'one submission, one claim: the claim table has no client privi
              and to_regprocedure('public.proj_pilot_submission_claim(uuid,text,uuid,text)') is not null
              and to_regprocedure('public.proj_pilot_submit_task_output(uuid,uuid,integer,text,text,integer,uuid,text)') is not null
              and not has_function_privilege('anon', 'public.proj_pilot_submission_claim(uuid,text,uuid,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'a file saved in the Microsoft folder attaches only through the trusted server (no client privilege; the cloud-item table is closed)',
+       case when to_regprocedure('public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint)') is not null
+             and to_regclass('public.crm_file_cloud_items') is not null
+             and not has_function_privilege('authenticated', 'public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint)', 'execute')
+             and not has_table_privilege('authenticated', 'public.crm_file_cloud_items', 'select') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'a refused decision leaves no usable approval check (discard is service-only)',
        case when to_regprocedure('public.proj_pilot_approval_check_discard(uuid,uuid)') is not null
              and not has_function_privilege('authenticated', 'public.proj_pilot_approval_check_discard(uuid,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end

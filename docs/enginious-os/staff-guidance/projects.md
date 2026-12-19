@@ -73,7 +73,7 @@ Each project has one group in Chat, named by the project's reference and name. I
 
 Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review update; until then everyone keeps the accepted file. Your task shows what is needed, the one language that applies and the accepted inputs.
 
-1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply). Hardware-only tasks have no folder.
+1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.
 2. Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.
 3. Back on the task press Refresh list, then Submit for review next to the file you want reviewed, once.
 4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.

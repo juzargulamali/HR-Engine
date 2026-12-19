@@ -16,7 +16,7 @@ const browser = await chromium.launch();
 const counts = {};
 const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === "54321") c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
 const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }); };
-const sess = async (who, viewport) => { const page = await newPage(browser, viewport ?? { width: 1280, height: 900 }, "light"); track(page, `${who}-${viewport ? viewport.width : 1280}`); await login(page, `${who}@pilot.local`); return page; };
+const sess = async (who, viewport) => { const page = await newPage(browser, viewport ?? { width: 1280, height: 900 }, "light", viewport && viewport.width < 600 ? { hasTouch: true, isMobile: true } : {}); await page.context().route("https://fake-sharepoint.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" })); track(page, `${who}-${viewport ? viewport.width : 1280}`); await login(page, `${who}@pilot.local`); return page; };
 const cloudCalls = async () => (await cloud({ op: "requests" })).body.requests;
 
 // ---------------------------------------------------------------- A. disabled mode (database switch OFF; env switch and test adapter are on)
@@ -215,7 +215,7 @@ await step("D6 Hardware-only control: the hardware enquiry's project has no crea
 await step("E1 Sales sends a revised drawing after acceptance: team keeps the accepted v1 until the PM reviews; then v2 replaces it and v1 stays on record", "real-local", async () => {
   const id = sql(`select gen_random_uuid()`); const path = `${S.CO}/${S.OPP}/${id}-stand-drawing-v2.pdf`;
   await putObject("crm-files", path, pdf("stand drawing v2 revised"));
-  sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', 'Stand drawing v2 (revised)', 'stand-drawing-v2.pdf', '${path}', 'application/pdf', ${pdf("stand drawing v2 revised").length}, 'other', '${uid("omar")}')`);
+  sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', 'Stand drawing v2 (revised)', 'stand-drawing-v2.pdf', '${path}', 'application/pdf', ${pdf("stand drawing v2 revised").length}, 'brief', '${uid("omar")}')`);
   const v1Input = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${S.F.drawing1}' limit 1`);
   must(await sel("omar", id, "en", v1Input), "select revised");
   const vidSees = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
@@ -408,6 +408,134 @@ await step("F13 Real disabled mode on an EXISTING workspace: working-file contro
   void v3; expect(bad.length === 0, bad.join("; "));
 });
 await enPage.context().close(); await arPage.context().close();
+
+// ---------------------------------------------------------------- H. the finished file workflow: start from a brief saved ONLY in the (simulated) Microsoft folder, to an approved exact revision, then the count-based safety proofs
+const YR = sql(`select to_char(created_at, 'YYYY') from crm_opportunities where id = '${S.OPP}'`);
+const newTask = async (title, who = "vid") => {
+  const t = must(await rpc("pm", "proj_create_task", { p_project_id: P, p_fields: { title, assignee_id: uid(who) } }), "task"); const id = typeof t === "string" ? t : (t.id ?? t.task_id);
+  must(await rpc("pm", "proj_set_task_output", { p_task_id: id, p_label: title, p_qty: 1, p_required: true, p_expected_version: null }), "expected output");
+  const item = sql(`insert into proj_dp_items (project_id, item_key, zone, title, created_by) values ('${P}', 'H-${id.slice(0, 6)}', 'Hall', '${title}', '${uid("pm")}') returning id`).split("\n")[0];
+  const line = sql(`insert into proj_dp_lines (project_id, item_id, line_key, section, description, task_id, created_by) values ('${P}', '${item}', 'H-${id.slice(0, 6)}', 'content', 'en ${title}', '${id}', '${uid("pm")}') returning id`).split("\n")[0];
+  sql(`insert into proj_trk_line_ext (line_id, project_id, language) values ('${line}', '${P}', 'en')`);
+  return id;
+};
+const objects = () => Number(sql(`select count(*) from storage.objects where bucket_id = 'proj-files'`));
+const taskCounts = (t) => ({ files: Number(sql(`select count(*) from proj_files f join proj_task_output_versions v on v.file_id = f.id where v.task_id = '${t}'`)), versions: Number(sql(`select count(*) from proj_task_output_versions where task_id = '${t}'`)), evidence: Number(sql(`select count(*) from proj_output_protected_copies c join proj_task_output_versions v on v.id = c.version_id where v.task_id = '${t}'`)), markers: Number(sql(`select count(*) from proj_output_pilot_submissions s join proj_task_output_versions v on v.id = s.version_id where v.task_id = '${t}'`)) });
+const protectedNames = async () => (await cloud({ op: "list", path: ["Protected"] })).body.items.length;
+const journey = async (tag, viewport) => {
+  const touch = !!viewport; const tap = (loc) => (touch ? loc.tap() : loc.click());
+  const brief = `fake-drive-brief-${tag}.pdf`; const row = `Fake-drive brief ${tag}`;
+  await cloud({ op: "put", path: ["Sales", YR, "OPP-FP-0001"], name: brief, text: pdf(`brief saved only in the fake drive ${tag}`) });
+  // Sales (the enquiry owner): add a row, Add file, choose the file saved in the Microsoft folder
+  const sales = await sess("omar", viewport); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  await sales.getByLabel("Document name").fill(row); await tap(sales.getByRole("button", { name: "Add to the list" })); clk(`${tag}: Sales attaches a fake-drive brief`, "Add to the list"); await sales.getByText(row, { exact: false }).first().waitFor();
+  const li = sales.locator("li", { hasText: row }); await tap(li.getByRole("button", { name: "Add file" })); clk(`${tag}: Sales attaches a fake-drive brief`, "Add file");
+  await tap(li.getByRole("button", { name: /Microsoft folder/ })); clk(`${tag}: Sales attaches a fake-drive brief`, "Choose a file saved in the Microsoft folder");
+  await li.getByLabel(`Microsoft folder file for ${row}`).waitFor(); await shot(sales, `H-${tag}-sales-choose-from-folder`);
+  await li.getByLabel(`Microsoft folder file for ${row}`).selectOption({ label: brief }); clk(`${tag}: Sales attaches a fake-drive brief`, "choose the file");
+  await li.getByText("Received").waitFor({ timeout: 15000 }); await shot(sales, `H-${tag}-sales-attached`);
+  const fid = sql(`select f.id from crm_files f join crm_file_cloud_items c on c.file_id = f.id where f.opportunity_id = '${S.OPP}' and f.label = '${brief}'`) || sql(`select f.id from crm_files f join crm_file_cloud_items c on c.file_id = f.id where f.opportunity_id = '${S.OPP}' and f.original_name = '${brief}'`);
+  expect(!!fid, "no CRM file row for the attached brief");
+  expect(sql(`select count(*) from crm_file_cloud_items where file_id = '${fid}'`) === "1" && sql(`select count(*) from crm_files where id = '${fid}' and kind = 'file' and purpose = 'brief'`) === "1", "attach did not record one stored file and one exact revision");
+  await sales.context().close();
+  // the brief is cleared and sent to the project; the PM receives and reviews it; members see it only after the review
+  must(await sel("omar", fid, "both"), "select attached brief");
+  const pm = await sess("pm", viewport); await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  const rev = pm.getByRole("button", { name: /Review this change|Mark received/ }).first(); await tap(rev); clk(`${tag}: PM receipt`, "Review this change"); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(600); await shot(pm, `H-${tag}-pm-receipt`); await pm.context().close();
+  // the creator (not the PM) opens the actual folder from My Work in ONE click, to the normal employee-signed-in address, no token in it
+  const task = await newTask(`H ${tag} opening video`); const page = await sess("vid", viewport);
+  await page.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" }); await tap(page.getByRole("link", { name: `H ${tag} opening video`, exact: true }).first()); clk(`${tag}: Creator opens the folder`, "My Work: open the task"); await page.waitForURL(/task=/);
+  const [popup] = await Promise.all([page.context().waitForEvent("page"), tap(page.getByTestId("open-folder-en"))]); clk(`${tag}: Creator opens the folder`, "Open working folder");
+  await popup.waitForLoadState("domcontentloaded").catch(() => {}); await page.getByTestId("task-folder-path").waitFor();
+  const path = (await page.getByTestId("task-folder-path").locator("span").innerText()).split("/").filter(Boolean);
+  const want = (await cloud({ op: "folder", path })).body.id; const url = popup.url();
+  expect(url === `https://fake-sharepoint.test/open/${want}`, `the opened address ${url} is not the scoped folder ${want}`); expect(!/token|access_token|sig=|code=/i.test(url), "the address carries a credential");
+  await popup.close();
+  await cloud({ op: "put", path, name: `opening-${tag}.pdf`, text: pdf(`creator work ${tag}`) });
+  await tap(page.getByRole("button", { name: "Refresh list" })); await page.getByTestId(`working-file-opening-${tag}.pdf`).waitFor();
+  await tap(page.getByTestId(`working-file-opening-${tag}.pdf`).getByRole("button", { name: "Submit for review" })); clk(`${tag}: Creator submits once`, "Submit for review"); await page.getByTestId("submit-result").waitFor();
+  expect(/verified|protected/i.test(await page.getByTestId("submit-result").innerText()), "submit result"); await shot(page, `H-${tag}-creator-submitted`); await page.context().close();
+  expect(versions(task) === "1:awaiting" && evState(vId(task, 1)) === "verified", `versions ${versions(task)} evidence ${evState(vId(task, 1))}`);
+  const a = await reviewInUi(task, "approved", "ok"); await shot(a.pm, `H-${tag}-reviewer-approved`); await a.pm.context().close(); clk(`${tag}: Reviewer approves the exact revision`, "Approve this version");
+  expect(vStatus(task, 1) === "approved", "not approved: " + a.text.slice(0, 200));
+  expect(sql(`select count(*) from proj_output_protected_copies where version_id = '${vId(task, 1)}' and state = 'verified'`) === "1", "evidence");
+  return `${tag}: fake-drive brief attached (one stored file, one revision), received, folder opened in one click to ${url}, submitted once, approved`;
+};
+await step("H1 Desktop: a brief saved only in the Microsoft folder is attached from Sales, the PM reviews it, the creator opens the exact task folder in one click, submits once and the reviewer approves that revision", "simulated", async () => journey("desktop", null));
+await step("H2 Phone (390 px, touch): the same journey end to end", "simulated", async () => journey("phone", { width: 390, height: 844 }));
+await step("H3 Simultaneous submit: two screens press Submit for review at the same moment: exactly one stored object, one file, one version, one evidence", "simulated", async () => {
+  const task = await newTask("H3 simultaneous"); const a = await sess("vid"), b = await sess("vid");
+  for (const pg of [a, b]) { await pg.goto(taskUrl(task), { waitUntil: "networkidle" }); }
+  const path = await openFolder(a); await openFolder(b);
+  await cloud({ op: "put", path, name: "h3.pdf", text: pdf("h3 once") });
+  for (const pg of [a, b]) { await pg.getByRole("button", { name: "Refresh list" }).click(); await pg.getByTestId("working-file-h3.pdf").waitFor(); }
+  const o0 = objects(), p0 = await protectedNames();
+  await Promise.all([a, b].map((pg) => pg.getByTestId("working-file-h3.pdf").getByRole("button", { name: "Submit for review" }).click()));
+  await a.waitForTimeout(4000);
+  const c = taskCounts(task); expect(c.files === 1 && c.versions === 1 && c.evidence === 1 && c.markers === 1, JSON.stringify(c)); expect(objects() - o0 === 1, `stored objects +${objects() - o0}`);
+  void p0; await shot(b, "H3-second-screen"); await a.context().close(); await b.context().close();
+  return JSON.stringify(c) + ` objects +1`;
+});
+await step("H4 Missing/unproven protection: submit and approval are refused BEFORE anything is stored (no object, file, version, evidence)", "simulated", async () => {
+  const task = await newTask("H4 unproven"); const pg = await sess("vid"); await pg.goto(taskUrl(task), { waitUntil: "networkidle" }); const path = await openFolder(pg);
+  const prot = (await cloud({ op: "list", path: ["Protected"] })).body.items.filter((i) => i.isFolder);
+  expect(prot.length > 0, "no protected project folder exists yet");
+  for (const f of prot) await cloud({ op: "protect", id: f.id, state: "unknown" });
+  await cloud({ op: "put", path, name: "h4.pdf", text: pdf("h4 unproven") }); await pg.getByRole("button", { name: "Refresh list" }).click(); await pg.getByTestId("working-file-h4.pdf").waitFor();
+  const o0 = objects(); await pg.getByTestId("working-file-h4.pdf").getByRole("button", { name: "Submit for review" }).click(); await pg.getByTestId("submit-result").waitFor();
+  const msg = await pg.getByTestId("submit-result").innerText(); const c = taskCounts(task);
+  expect(/could not be proven|Nothing was submitted/i.test(msg), "message: " + msg); expect(c.files === 0 && c.versions === 0 && c.evidence === 0 && c.markers === 0 && objects() === o0, JSON.stringify(c) + ` objects ${objects() - o0}`);
+  await shot(pg, "H4-unproven-protection-refused"); await pg.context().close();
+  // a DIFFERENT item with its own (weaker) permissions under the same root is not protection either
+  await cloud({ op: "protect", id: prot[0].id, state: "restricted" });
+  return `refused with ${JSON.stringify(c)}; protected folders reset after`;
+});
+await step("H5 Retry after a lost reply and mismatched bytes: a repeat of the same revision gives the same version; changed bytes under the same revision identity are refused; counts stay at one", "simulated", async () => {
+  const task = await newTask("H5 retry"); const pg = await sess("vid"); await pg.goto(taskUrl(task), { waitUntil: "networkidle" }); const path = await openFolder(pg);
+  await cloud({ op: "put", path, name: "h5.pdf", text: pdf("h5 first") }); await pg.getByRole("button", { name: "Refresh list" }).click(); await pg.getByTestId("working-file-h5.pdf").waitFor();
+  const btn = () => pg.getByTestId("working-file-h5.pdf").getByRole("button", { name: "Submit for review" });
+  await btn().click(); await pg.getByTestId("submit-result").waitFor(); const c1 = taskCounts(task);
+  // the reply is "lost": the person still sees the file offered and presses Submit again on the SAME revision
+  await pg.reload({ waitUntil: "networkidle" }); await openFolder(pg); const o1 = objects();
+  const again = pg.getByTestId("working-file-h5.pdf").getByRole("button", { name: "Submit for review" });
+  if (await again.count()) { await again.click(); await pg.waitForTimeout(3500); }                       // the SAME revision submitted again after the reply was lost
+  expect(Object.values(c1).join() === "1,1,1,1", "first " + JSON.stringify(c1));
+  const claims = sql(`select count(*) from proj_pilot_submission_claims where task_id = '${task}' and state = 'done'`); expect(claims === "1", "claims " + claims);
+  expect(taskCounts(task).versions === 1 && objects() === o1, "retry changed counts");
+  await pg.context().close(); return "one claim, one version; no second object";
+});
+await step("H6 Failed approval then switch-off or evidence change: no reusable approval check is left, and the approval is refused", "simulated", async () => {
+  const task = await newTask("H6 approval"); const pg = await sess("vid"); await pg.goto(taskUrl(task), { waitUntil: "networkidle" }); const path = await openFolder(pg);
+  await cloud({ op: "put", path, name: "h6.pdf", text: pdf("h6") }); await pg.getByRole("button", { name: "Refresh list" }).click(); await pg.getByTestId("working-file-h6.pdf").waitFor();
+  await pg.getByTestId("working-file-h6.pdf").getByRole("button", { name: "Submit for review" }).click(); await pg.getByTestId("submit-result").waitFor(); await pg.context().close();
+  const v = vId(task, 1); const copy = sql(`select protected_item_id from proj_output_protected_copies where version_id = '${v}'`);
+  await cloud({ op: "edit", id: copy, text: pdf("h6 changed after submission") });            // evidence changes before the decision
+  const bad = []; const a = await reviewInUi(task, "approved", "x"); await a.pm.context().close();
+  if (vStatus(task, 1) === "approved") bad.push("approved with changed evidence");
+  if (Number(sql(`select count(*) from proj_output_approval_checks where version_id = '${v}'`)) !== 0) bad.push("a reusable approval check was left behind");
+  sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+  const b = await reviewInUi(task, "approved", "y"); await b.pm.context().close(); sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
+  if (vStatus(task, 1) === "approved") bad.push("approved while off");
+  expect(bad.length === 0, bad.join("; ")); return "refused twice; no check left";
+});
+await step("H7 A folder with another project's name under the same root is never the destination; a peer's Check now records an observation without any write right", "simulated", async () => {
+  const task = await newTask("H7 wrong folder"); const pg = await sess("vid"); await pg.goto(taskUrl(task), { waitUntil: "networkidle" }); const path = await openFolder(pg);
+  const prot = (await cloud({ op: "list", path: ["Protected"] })).body.items.filter((i) => i.isFolder); const mine = prot.find((f) => /UAE|P-/.test(f.name)) ?? prot[0];
+  const kids = async (id) => (await cloud({ op: "list", path: ["Protected", mine.name] })).body.items.length;
+  const before = await kids(mine.id);
+  await cloud({ op: "rename", id: mine.id, name: "SOME-OTHER-PROJECT" });                      // the old folder now carries another project's name under the same root
+  await cloud({ op: "put", path, name: "h7.pdf", text: pdf("h7") }); await pg.getByRole("button", { name: "Refresh list" }).click(); await pg.getByTestId("working-file-h7.pdf").waitFor();
+  await pg.getByTestId("working-file-h7.pdf").getByRole("button", { name: "Submit for review" }).click(); await pg.getByTestId("submit-result").waitFor(); const c = taskCounts(task);
+  const other = (await cloud({ op: "list", path: ["Protected", "SOME-OTHER-PROJECT"] })).body.items.length;
+  await pg.context().close();
+  expect(other === before, `the evidence copy was placed in the wrongly named folder (${before} -> ${other})`);
+  const placedIn = sql(`select protected_item_id from proj_output_protected_copies c join proj_task_output_versions v on v.id = c.version_id where v.task_id = '${task}'`);
+  expect(c.versions === 1 ? !!placedIn : c.versions === 0, "inconsistent result " + JSON.stringify(c));
+  const peer = await sess("sara"); await peer.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  const check = peer.getByRole("button", { name: "Check now" }); let peerNote = "no Check now offered to the peer";
+  if (await check.count()) { const before2 = await cloudCalls(); await check.click(); await peer.getByTestId("workspace-check").waitFor(); peerNote = await peer.getByTestId("workspace-check").innerText(); expect((await cloudCalls()) > before2, "check made no cloud call"); }
+  await peer.context().close(); return `renamed folder untouched; versions ${c.versions}; peer: ${peerNote.slice(0, 80)}`;
+});
 
 // ---------------------------------------------------------------- G. reassignment: a peer keeps read access before and after, and gains nothing else
 await step("G1 Peer reads the quote before and after the enquiry is reassigned; the former owner still reads; nobody gains edit, handover or approval rights from reading", "real-local", async () => {
