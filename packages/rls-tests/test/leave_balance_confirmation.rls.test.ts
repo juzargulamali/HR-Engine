@@ -66,7 +66,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
   const imported = (figure: number, covered = 60, extra: Row = {}) => ({ figure, mode: "imported_balance", entitlement_covered: covered, grant_due: 0, basis: { calculator: "fixture" }, ...extra });
   const annualNet = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`))[0]!.v);
   const spendable = async (emp: string) => Number((await admin(`select comp_day_spendable('${emp}') as v`))[0]!.v);
-  const confs = (emp: string) => admin(`select id, leave_kind, kind, status, outcome, posted_delta::float8 as posted_delta, resulting_balance::float8 as resulting, supersedes_id, mode, entitlement_covered::float8 as covered, grant_due::float8 as grant_due, unclassified_days::float8 as unclassified, reason from leave_balance_confirmations where employee_id='${emp}' order by created_at, id`);
+  const confs = (emp: string) => admin(`select id, leave_kind, kind, status, outcome, posted_delta::float8 as posted_delta, resulting_balance::float8 as resulting, supersedes_id, mode, entitlement_covered::float8 as covered, grant_due::float8 as grant_due, unclassified_days::float8 as unclassified, reason from leave_balance_confirmations where employee_id='${emp}' order by created_at, leave_kind, id`);
   const ledgerRows = (emp: string) => admin(`select entry_type, amount_days::float8 as amt, reference_type, reference_id, idempotency_key from leave_ledger where employee_id='${emp}' order by created_at, id`);
   const compRows = (emp: string) => admin(`select id, entry_type, days::float8 as days, source, expiry_date::text as expiry, reference_type, reference_id, reversal_of_id, txn_date::text as txn from comp_day_ledger where employee_id='${emp}' order by created_at, id`);
   /** everything but one employee: ledgers, requests, confirmations, in a stable order */
@@ -370,6 +370,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       expect(Number(r.recovery.posted_delta)).toBe(3);
       const rows = (await compRows(e)).filter((x) => x.source === "confirmation_dated");
       expect(rows).toHaveLength(2);
+      rows.sort((a, b) => Number(b.days) - Number(a.days)); // rows made in one transaction share a timestamp: order by size, not by insertion
       expect(rows[0]).toMatchObject({ days: 2, txn: d1, expiry: addDays(d1, 180) }); // 180 = the existing window length (platform default; no period snapshot in the fixture)
       expect(rows[1]).toMatchObject({ days: 1, expiry: exp2 });
       expect(await spendable(e)).toBe(28);
