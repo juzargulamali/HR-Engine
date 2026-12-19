@@ -19,10 +19,13 @@ import {
   MAX_FIGURE,
   reasonNeeded,
   recoveryPreview,
+  reviewedOfPart,
+  reviewedPartMatches,
   reductionRefusal,
   RESULT_CHANGED_MESSAGE,
   BASIS_STALE_MESSAGE,
   REPLAY_CONFLICT_MESSAGE,
+  PARTS_CHANGED_MESSAGE,
   type BreakdownRow,
   type KindPreview,
   type LeaveBalanceFacts,
@@ -44,7 +47,10 @@ import {
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date the figures are through.");
 const figure = z.number({ message: "Enter days as a number." }).min(0, "Days cannot be negative.").max(MAX_FIGURE, `Days must be between 0 and ${MAX_FIGURE}.`);
+const reviewedPart = z.object({ days: z.number(), earned_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), lapsed: z.boolean() });
 const row = z.object({
+  /** What the preview showed for this part (effective dates, amount, lapse state). The save compares it with what the database derives under the lock. */
+  reviewed: reviewedPart.nullish(),
   days: z.number().positive("Each row needs more than 0 days."),
   earned_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
@@ -189,6 +195,11 @@ function recoveryProblem(r: z.infer<typeof recoverySchema>, facts: LeaveBalanceF
   return breakdownProblem(r.breakdown as BreakdownRow[], increase, facts.employee.local_today);
 }
 
+/** A Recovery figure above the spendable balance with dated rows (not the "I have no dates" choice): the case that carries per-part dates. */
+function hasDatedParts(r: z.infer<typeof recoverySchema>, facts: LeaveBalanceFacts): boolean {
+  return !r.acknowledgeUnclassified && r.breakdown.length > 0 && Math.round((r.figure - facts.recovery.spendable) * 100) > 0;
+}
+
 function reviewedOf(p: KindPreview | null): ReviewedKind | null {
   return p ? { difference: p.difference, resultingBalance: p.resultingBalance, entitlementCovered: p.entitlementCovered, grantDue: p.grantDue ?? 0 } : null;
 }
@@ -211,9 +222,10 @@ function buildPreview(
   d: z.infer<typeof previewSchema>,
   annualBasisResult: ReturnType<typeof computeConfirmationBasis> | null,
   basis: { id: string; expiresAt: string } | null,
+  parts: ClassificationPart[] | null = null,
 ): LeaveBalancePreview {
   const annual = d.annual && annualBasisResult ? annualPreview(facts, d.annual, annualBasisResult.ok ? { ok: true, entitlementCovered: annualBasisResult.entitlementCovered, grantDue: annualBasisResult.grantDue } : annualBasisResult) : null;
-  const recovery = d.recovery ? recoveryPreview(facts, { figure: d.recovery.figure, breakdown: d.recovery.breakdown as BreakdownRow[], acknowledgeUnclassified: d.recovery.acknowledgeUnclassified }) : null;
+  const recovery = d.recovery ? recoveryPreview(facts, { figure: d.recovery.figure, breakdown: d.recovery.breakdown as BreakdownRow[], acknowledgeUnclassified: d.recovery.acknowledgeUnclassified }, parts) : null;
   const exceptions: string[] = [];
   if (d.annual) for (const r of facts.annual.reasons) exceptions.push(`Annual Leave: ${r}`);
   if (d.recovery) for (const r of facts.recovery.reasons) exceptions.push(`Recovery Leave: ${r}`);
@@ -266,6 +278,38 @@ async function issueBasis(p: Prepared, mode: "fresh_start" | "imported_balance",
   }
 }
 
+type DbPiece = { part?: number; days: number; earned_date: string | null; expiry_date: string; note?: string | null; lapsed?: boolean; will_expire_at_next_run?: boolean; needs_acknowledge_lapsed?: boolean };
+/** A part that has expired and so needs the person's own tick. The database names it per part; the older field is read when the newer one is absent. */
+const isLapsed = (p: DbPiece | undefined) => (p?.needs_acknowledge_lapsed ?? p?.lapsed ?? p?.will_expire_at_next_run) === true;
+const toPart = (p: DbPiece): ClassificationPart => ({ days: Number(p.days), earnedDate: p.earned_date ?? null, expiryDate: String(p.expiry_date), note: p.note ?? null, lapsed: isLapsed(p) });
+
+/**
+ * The dated parts of a Recovery increase as the database derives them NOW (hr_preview_recovery_breakdown, read-only): the effective earned and expiry date of each part (an earned-only part
+ * takes its expiry from the Recovery window rule), its amount and whether it has already expired. A part that has a problem of its own is refused here, in words, never saved.
+ */
+async function readBreakdownParts(prep: Prepared, confirmedThrough: string, rows: BreakdownRow[]): Promise<Failure | { parts: ClassificationPart[] }> {
+  const { data, error } = await prep.rpc.rpc("hr_preview_recovery_breakdown", {
+    p_employee_id: prep.employee.id,
+    p_confirmed_through: confirmedThrough,
+    p_breakdown: rows.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null })),
+  });
+  if (error || !data || typeof data !== "object") return { error: mapConfirmError(error, "Could not check the dates of the Recovery parts. Nothing was saved. Try again.").message };
+  const db = data as { problems?: unknown; pieces?: DbPiece[] };
+  const probs = Array.isArray(db.problems) ? (db.problems as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  if (probs.length > 0) {
+    // The database's wording about an acknowledgement belongs to the classification form: here an expired part simply cannot be added.
+    const first = probs[0]!;
+    const n = /^Part (\d+)/.exec(first)?.[1];
+    return { error: /acknowledge_lapsed|would not be spendable/i.test(first) ? `Part ${n ?? "?"} has already expired and cannot be added here. Change its dates.` : first };
+  }
+  const pieces = Array.isArray(db.pieces) ? db.pieces : [];
+  if (pieces.length !== rows.length) return { error: "Check each row: a date or an amount was not accepted." };
+  const parts = pieces.map(toPart);
+  const lapsed = parts.findIndex((p) => p.lapsed);
+  if (lapsed >= 0) return { error: `Part ${lapsed + 1} expired on ${parts[lapsed]!.expiryDate}, so it cannot be added here. Change its dates.` };
+  return { parts };
+}
+
 /** Loads the facts for an employee and date (the form calls this when the date changes or after a stale refusal). Read-only. */
 export async function loadLeaveBalanceFacts(input: { employeeId: string; confirmedThrough?: string | null }): Promise<FactsOutcome> {
   const p = z.object({ employeeId: z.string().uuid(), confirmedThrough: date.nullish() }).safeParse(input);
@@ -293,6 +337,15 @@ export async function previewLeaveBalanceConfirmation(input: z.input<typeof prev
     const rp = recoveryProblem(d.recovery, prep.facts);
     if (rp) return { error: rp, preview: null };
   }
+  // Dated Recovery parts: the database derives each part's effective dates now; the preview shows them and the frozen payload carries them back as `reviewed`.
+  let parts: ClassificationPart[] | null = null;
+  let pd = d;
+  if (d.recovery && hasDatedParts(d.recovery, prep.facts)) {
+    const rb = await readBreakdownParts(prep, d.confirmedThrough, d.recovery.breakdown as BreakdownRow[]);
+    if ("error" in rb) return { error: rb.error, preview: null };
+    parts = rb.parts;
+    pd = { ...d, recovery: { ...d.recovery, breakdown: d.recovery.breakdown.map((r, i) => ({ ...r, reviewed: reviewedOfPart(parts![i]!) })) } };
+  }
   let basis: ReturnType<typeof computeConfirmationBasis> | null = null;
   let issued: { id: string; expiresAt: string } | null = null;
   if (d.annual) {
@@ -304,7 +357,7 @@ export async function previewLeaveBalanceConfirmation(input: z.input<typeof prev
     if ("error" in i) return { error: i.error, preview: null };
     issued = i;
   }
-  return { error: null, preview: buildPreview(prep.facts, d, basis, issued) };
+  return { error: null, preview: buildPreview(prep.facts, pd, basis, issued, parts) };
 }
 
 /** The request as the database compares it for a retry (hr_replay_receipt): the figures, the mode, the date and the reason. Never the basis id or the evidence token (those change per preview). */
@@ -373,10 +426,17 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
     return { error: RESULT_CHANGED_MESSAGE, stale: true, result: null };
   }
 
+  // Each reviewed part is derived again now: a different effective date, amount or lapse state (for example a changed Recovery window rule) needs a new preview, with nothing sent.
+  if (d.recovery && hasDatedParts(d.recovery, prep.facts)) {
+    const rb = await readBreakdownParts(prep, d.confirmedThrough, d.recovery.breakdown as BreakdownRow[]);
+    if ("error" in rb) return { error: rb.error, stale: false, result: null };
+    if (rb.parts.some((p, i) => !reviewedPartMatches(d.recovery!.breakdown[i]?.reviewed, p))) return { error: PARTS_CHANGED_MESSAGE, stale: true, result: null };
+  }
+
   const pRecovery = d.recovery
     ? {
         figure: d.recovery.figure,
-        breakdown: d.recovery.acknowledgeUnclassified ? [] : d.recovery.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null })),
+        breakdown: d.recovery.acknowledgeUnclassified ? [] : d.recovery.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null, ...(r.reviewed ? { reviewed: r.reviewed } : {}) })),
         acknowledge_unclassified: d.recovery.acknowledgeUnclassified,
       }
     : null;
@@ -405,9 +465,6 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
   return { error: null, stale: false, result: data as ConfirmResult };
 }
 
-type DbPiece = { days: number; earned_date: string | null; expiry_date: string; note?: string | null; will_expire_at_next_run?: boolean; needs_acknowledge_lapsed?: boolean };
-/** A part that has expired and so needs the person's own tick. The database names it per part; the older field is read when the newer one is absent. */
-const isLapsed = (p: DbPiece | undefined) => (p?.needs_acknowledge_lapsed ?? p?.will_expire_at_next_run) === true;
 interface DbClassPreview { valid?: boolean; problems?: unknown; credit_remaining?: number; pieces?: DbPiece[]; lapsing_days?: number; spendable_now?: number; spendable_after?: number; evidence_token?: string }
 
 const LAPSED_PROBLEM = /acknowledge_lapsed|would not be spendable/i;
@@ -444,7 +501,7 @@ export async function previewRecoveryClassification(input: z.input<typeof classi
   const probs = Array.isArray(db.problems) ? (db.problems as unknown[]).filter((x): x is string => typeof x === "string") : [];
   const other = probs.filter((x) => !LAPSED_PROBLEM.test(x));
   if (typeof db.spendable_now !== "number" || typeof db.spendable_after !== "number" || typeof db.evidence_token !== "string") return { error: "Could not prepare the classification preview. Nothing was changed. Try again.", preview: null };
-  const parts: ClassificationPart[] = pieces.map((p) => ({ days: Number(p.days), earnedDate: p.earned_date ?? null, expiryDate: String(p.expiry_date), note: p.note ?? null, lapsed: isLapsed(p) }));
+  const parts: ClassificationPart[] = pieces.map(toPart);
   // Fewer parts than rows means the database refused a row for another reason: that reason is in `other`; there is nothing safe to tick yet.
   return {
     error: null,
@@ -483,13 +540,16 @@ export async function classifyRecoveryCredit(input: z.input<typeof classifySchem
   if (other.length > 0 || pieces.length !== d.breakdown.length) return { error: other[0] ?? "Check each row: a date or an amount was not accepted.", stale: false, result: null };
   if (typeof r.db.evidence_token === "string" && r.db.evidence_token !== d.evidenceToken) return { error: "The balances changed since you opened this. Reload and confirm again.", stale: true, result: null };
   if (cents(Number(r.db.lapsing_days ?? 0)) !== cents(d.reviewed.lapsingDays) || cents(Number(r.db.spendable_after ?? NaN)) !== cents(d.reviewed.spendableAfter)) return { error: RESULT_CHANGED_MESSAGE, stale: true, result: null };
+  // Each part's effective dates, amount and lapse state as the database derives them now must be what HR reviewed (a changed Recovery window rule shows up here): otherwise preview again, nothing sent.
+  const nowParts = pieces.map(toPart);
+  if (nowParts.some((p, i) => !reviewedPartMatches(d.breakdown[i]?.reviewed, p))) return { error: PARTS_CHANGED_MESSAGE, stale: true, result: null };
   const rows: Record<string, unknown>[] = [];
   for (const [i, x] of d.breakdown.entries()) {
     const lapsed = isLapsed(pieces[i]);
     if (lapsed && x.acknowledge_lapsed !== true) {
       return { error: `Part ${i + 1} expired on ${pieces[i]!.expiry_date}. It would not be spendable, and the next expiry run would record its expiry. Tick that part to confirm you accept this, or change its dates.`, stale: false, result: null };
     }
-    rows.push({ days: x.days, earned_date: x.earned_date || null, expiry_date: x.expiry_date || null, note: x.note || null, ...(lapsed ? { acknowledge_lapsed: true } : {}) });
+    rows.push({ days: x.days, earned_date: x.earned_date || null, expiry_date: x.expiry_date || null, note: x.note || null, reviewed: reviewedOfPart(nowParts[i]!), ...(lapsed ? { acknowledge_lapsed: true } : {}) });
   }
   const { data, error } = await prep.rpc.rpc("hr_classify_recovery_credit", {
     p_employee_id: d.employeeId,

@@ -3,7 +3,7 @@
 import { useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { classifyRecoveryCredit, confirmLeaveBalances, loadLeaveBalanceFacts, previewLeaveBalanceConfirmation, previewRecoveryClassification, type ConfirmResult } from "@/lib/actions/leaveBalanceConfirmation";
-import { confirmationDifference, connectionLostMessage, days, lapsedSweepText, MAX_FIGURE, parseFigure, reversedDatesProblem, signed, NO_TEST_APPROVAL_NOTE, type ClassificationPreview, type ConfirmMode, type KindPreview, type LeaveBalanceFacts, type LeaveBalancePreview, type RecoveryCredit } from "@/lib/hr/leaveBalances";
+import { confirmationDifference, connectionLostMessage, days, lapsedSweepText, MAX_FIGURE, parseFigure, reversedDatesProblem, reviewedOfPart, signed, NO_TEST_APPROVAL_NOTE, type ClassificationPreview, type ConfirmMode, type KindPreview, type LeaveBalanceFacts, type LeaveBalancePreview, type RecoveryCredit } from "@/lib/hr/leaveBalances";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -212,6 +212,15 @@ export function ConfirmLeaveBalancesCard({
         {p.alreadyDeducted !== null ? <div><dt className="text-muted-foreground">Already reserved for future approved leave</dt><dd data-testid="preview-already-deducted">{days(p.alreadyDeducted)} (already deducted, not subtracted again)</dd></div> : null}
         {p.grantDue !== null ? <div><dt className="text-muted-foreground">Granted by this confirmation (joining-date entitlement)</dt><dd data-testid="preview-grant-due">{days(p.grantDue)}</dd></div> : null}
       </dl>
+      {p.parts && p.parts.length > 0 ? (
+        <ul className="space-y-1 text-sm" data-testid="preview-recovery-parts">
+          {p.parts.map((part, i) => (
+            <li key={i} data-testid={`preview-recovery-part-${i}`}>
+              <span className="font-medium">Part {i + 1}: {days(part.days)}</span>{part.earnedDate ? `, earned ${fmtDate(part.earnedDate)}` : ""}, expires {fmtDate(part.expiryDate)}{!part.earnedDate ? " (the documented date)" : preview?.payload.recovery?.breakdown[i]?.expiry_date ? " (the documented date)" : " (from the Recovery window rule)"}.
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>
       <p className="text-sm" data-testid={`preview-${p.kind}-next`}><span className="font-medium">What automation does next: </span>{p.automationNext}</p>
     </section>
@@ -528,7 +537,7 @@ function ClassifyCredit({ credit, employeeId, today, onDone }: { credit: Recover
         out = await classifyRecoveryCredit({
         employeeId,
         creditId: credit.id,
-        breakdown: pv.rows.map((r, i) => ({ days: r.days, earned_date: r.earned_date ?? null, expiry_date: r.expiry_date ?? null, note: r.note ?? null, ...(pv.parts[i]?.lapsed && acks[i] ? { acknowledge_lapsed: true } : {}) })),
+        breakdown: pv.rows.map((r, i) => ({ days: r.days, earned_date: r.earned_date ?? null, expiry_date: r.expiry_date ?? null, note: r.note ?? null, reviewed: reviewedOfPart(pv.parts[i]!), ...(pv.parts[i]?.lapsed && acks[i] ? { acknowledge_lapsed: true } : {}) })),
         reason: reason.trim(),
         evidenceToken: pv.evidenceToken,
         idempotencyKey: frozen.key,

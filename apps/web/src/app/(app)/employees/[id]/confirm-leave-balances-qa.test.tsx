@@ -248,8 +248,8 @@ describe("3: Recovery classification is preview-driven with an explicit tick per
     await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
     const sent = classify.mock.calls[0]![0];
     expect(sent.breakdown).toEqual([
-      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null },
-      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, acknowledge_lapsed: true },
+      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null, reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } },
+      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, reviewed: { days: 2, earned_date: null, expiry_date: "2026-06-01", lapsed: true }, acknowledge_lapsed: true },
     ]);
     expect(sent).toMatchObject({ creditId: CREDIT, evidenceToken: "tok-1", reviewed: { lapsingDays: 2, spendableAfter: 28 } });
   });

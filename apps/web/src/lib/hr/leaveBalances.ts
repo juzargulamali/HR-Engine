@@ -83,7 +83,9 @@ export interface LeaveBalanceFacts {
   automation_next: { annual: string; recovery: string };
 }
 
-export interface BreakdownRow { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null }
+/** What the database showed for one Recovery part at the preview: the EFFECTIVE dates (an earned-only part takes its expiry from the Recovery window rule), the amount and the lapse state. Sent back unchanged; the save derives them again under the lock and refuses any difference. */
+export interface ReviewedPart { days: number; earned_date: string | null; expiry_date: string; lapsed: boolean }
+export interface BreakdownRow { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null; reviewed?: ReviewedPart | null }
 
 export const num = (n: number) => String(Number(Number(n).toFixed(2)));
 export const signed = (n: number) => (n > 0 ? `+${num(n)}` : n < 0 ? `-${num(Math.abs(n))}` : "0");
@@ -158,6 +160,8 @@ export interface KindPreview {
   mode: ConfirmMode | null;
   notes: string[];
   automationNext: string;
+  /** Recovery with dated parts: each part with its effective dates as the database derived them (what the save compares against). */
+  parts?: ClassificationPart[] | null;
 }
 
 /** What HR saw for one kind, kept with the frozen preview so the save can refuse if the computed result or basis is different by then. */
@@ -233,7 +237,7 @@ export function annualPreview(
   };
 }
 
-export function recoveryPreview(facts: LeaveBalanceFacts, input: { figure: number; breakdown: BreakdownRow[]; acknowledgeUnclassified: boolean }): KindPreview {
+export function recoveryPreview(facts: LeaveBalanceFacts, input: { figure: number; breakdown: BreakdownRow[]; acknowledgeUnclassified: boolean }, parts: ClassificationPart[] | null = null): KindPreview {
   const r = facts.recovery;
   const difference = confirmationDelta(input.figure, r.spendable);
   const notes: string[] = [];
@@ -261,6 +265,7 @@ export function recoveryPreview(facts: LeaveBalanceFacts, input: { figure: numbe
     mode: null,
     notes,
     automationNext: facts.automation_next.recovery,
+    parts,
   };
 }
 
@@ -324,6 +329,7 @@ export const STALE_MESSAGE = "The balances changed since you opened this. Reload
 export const BASIS_STALE_MESSAGE = "The entitlement figures changed or expired since the preview. Preview again before confirming.";
 export const REPLAY_CONFLICT_MESSAGE = "This request was already used for different figures: open the Leave card to check what was saved before trying again.";
 export const connectionLostMessage = (button: string) => `The connection was lost, so it is not known whether this was saved. Nothing is posted twice. Press ${button} again to find out, or open the Leave card to check.`;
+export const PARTS_CHANGED_MESSAGE = "The dates or amount of a Recovery part changed since you previewed it (for example the Recovery window rule). Preview again before confirming.";
 export const RESULT_CHANGED_MESSAGE = "The result changed since you previewed it. Preview again before confirming.";
 
 /** Database messages that are safe and meant to be shown exactly (written for HR). Anything else is mapped to a generic sentence. */
@@ -442,3 +448,12 @@ export interface ClassificationPreview {
 
 /** What the later expiry run records for a lapsed part, in words HR can read. */
 export const lapsedSweepText = (p: ClassificationPart) => `Not spendable: the next expiry run records the expiry of ${days(p.days)} (expired on ${p.expiryDate}).`;
+
+/** The reviewed record for one part, exactly as the database derived it. */
+export const reviewedOfPart = (p: ClassificationPart): ReviewedPart => ({ days: p.days, earned_date: p.earnedDate, expiry_date: p.expiryDate, lapsed: p.lapsed });
+
+/** True when the part the database derives now is the part HR reviewed: same amount, same effective earned and expiry date, same lapse state. Anything else needs a new preview. */
+export function reviewedPartMatches(reviewed: ReviewedPart | null | undefined, now: ClassificationPart): boolean {
+  if (!reviewed) return false;
+  return cents(reviewed.days) === cents(now.days) && (reviewed.earned_date ?? null) === (now.earnedDate ?? null) && reviewed.expiry_date === now.expiryDate && reviewed.lapsed === now.lapsed;
+}

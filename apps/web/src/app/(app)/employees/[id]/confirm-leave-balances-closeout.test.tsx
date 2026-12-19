@@ -239,3 +239,31 @@ describe("B4: the screen after a replay says Already saved with the saved figure
     expect(Q("confirm-saved")).toBeNull();
   });
 });
+
+describe("B3: the preview of dated Recovery parts shows each part's effective dates", () => {
+  it("an earned-only part shows the expiry the database derived, marked as coming from the Recovery window rule", async () => {
+    const facts = makeFacts();
+    const pv: LeaveBalancePreview = {
+      confirmedThrough: "2026-12-19", evidenceToken: "tok-1", reasonRequired: true, reasonWhy: "This changes a Recovery Leave balance that already has history.", exceptions: [], deductionStatement: "x", facts, annual: null, basis: null,
+      recovery: { kind: "recovery", title: "Recovery Leave", current: 25, hrFigure: 30, difference: 5, effectiveDate: "2026-12-19", resultingBalance: 30, alreadyDeducted: null, grantDue: null, entitlementCovered: null, basisMissingReason: null, mode: null, notes: [], automationNext: "x",
+        parts: [{ days: 5, earnedDate: "2026-11-20", expiryDate: "2027-05-19", note: null, lapsed: false }] },
+      payload: { employeeId: facts.employee.id, confirmedThrough: "2026-12-19", annual: null, recovery: { figure: 30, breakdown: [{ days: 5, earned_date: "2026-11-20", expiry_date: null, note: null, reviewed: { days: 5, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } }], acknowledgeUnclassified: false } },
+      reviewed: { annual: null, recovery: { difference: 5, resultingBalance: 30 } },
+    };
+    preview.mockResolvedValue({ error: null, preview: pv });
+    renderCard(facts);
+    typeInto("recovery-figure", "30");
+    typeInto("recovery-days-0", "5");
+    typeInto("recovery-earned-0", "2026-11-20");
+    fireEvent.click(T("preview-submit"));
+    await waitFor(() => T("preview-recovery-part-0"));
+    expect(text("preview-recovery-part-0")).toMatch(/Part 1: 5 days, earned 20 Nov 2026, expires 19 May 2027 \(from the Recovery window rule\)/);
+    // the save sends the frozen payload, which carries the reviewed dates
+    confirm.mockResolvedValue({ error: null, stale: false, result: { replayed: false, confirmed_through: "2026-12-19", annual: null, recovery: { confirmation_id: "c", kind: "recovery", posted_delta: 5, resulting_balance: 30, ledger_entry_id: "l", status: "confirmed" } } });
+    typeInto("confirm-reason", "Paper record.");
+    fireEvent.click(T("confirm-understood"));
+    fireEvent.click(T("confirm-submit"));
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0]![0].recovery.breakdown[0].reviewed).toEqual({ days: 5, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false });
+  });
+});

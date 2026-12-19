@@ -13,14 +13,14 @@ const BASIS = "99999999-9999-4999-8999-999999999999";
 
 type Call = { name: string; args: Record<string, unknown> };
 interface Committed { key: string; kind: "confirm" | "classify"; request: Record<string, unknown>; result: Record<string, unknown> }
-const db: { facts: unknown; classPreview: unknown; committed: Committed[]; calls: Call[]; loseReply: boolean; writes: number; receiptOverride: unknown | undefined } = {
-  facts: null, classPreview: null, committed: [], calls: [], loseReply: false, writes: 0, receiptOverride: undefined,
+const db: { breakdown: unknown; facts: unknown; classPreview: unknown; committed: Committed[]; calls: Call[]; loseReply: boolean; writes: number; receiptOverride: unknown | undefined } = {
+  breakdown: null, facts: null, classPreview: null, committed: [], calls: [], loseReply: false, writes: 0, receiptOverride: undefined,
 };
 const requestOfConfirm = (a: Record<string, unknown>) => {
   const an = a.p_annual as { figure: number; mode: string } | null;
-  return { confirmed_through: a.p_confirmed_through, annual: an ? { figure: an.figure, mode: an.mode } : null, recovery: a.p_recovery, reason: a.p_reason ?? null };
+  return { confirmed_through: a.p_confirmed_through, annual: an ? { figure: an.figure, mode: an.mode } : null, recovery: a.p_recovery ? { ...(a.p_recovery as object), breakdown: ((a.p_recovery as { breakdown: Record<string, unknown>[] }).breakdown).map(({ reviewed: _r, ...rest }) => rest) } : null, reason: a.p_reason ?? null };
 };
-const requestOfClassify = (a: Record<string, unknown>) => ({ credit_id: a.p_credit_id, breakdown: a.p_breakdown, reason: a.p_reason });
+const requestOfClassify = (a: Record<string, unknown>) => ({ credit_id: a.p_credit_id, breakdown: (a.p_breakdown as Record<string, unknown>[]).map(({ reviewed: _r, ...rest }) => rest), reason: a.p_reason }); // the reviewed dates are evidence, not part of the request (as in the database)
 const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as object).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, canon(x)])) : v);
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
@@ -31,6 +31,7 @@ vi.mock("@/lib/supabase/server", () => ({
     rpc: async (name: string, args: Record<string, unknown>) => {
       db.calls.push({ name, args });
       if (name === "hr_leave_balance_facts") return { data: db.facts, error: null };
+      if (name === "hr_preview_recovery_breakdown") return { data: db.breakdown, error: null };
       if (name === "hr_preview_recovery_classification") return { data: db.classPreview, error: null };
       if (name === "hr_replay_receipt") {
         if (db.receiptOverride !== undefined) return { data: db.receiptOverride, error: null };
@@ -40,7 +41,7 @@ vi.mock("@/lib/supabase/server", () => ({
       }
       if (name === "hr_confirm_leave_balances" || name === "hr_classify_recovery_credit") {
         const confirm = name === "hr_confirm_leave_balances";
-        const result = confirm ? (args.p_annual as { figure: number }) && { replayed: false, confirmed_through: args.p_confirmed_through, annual: { confirmation_id: "c-2", kind: "annual", posted_delta: 2, resulting_balance: 12, ledger_entry_id: "l-2", status: "confirmed" }, recovery: null } : { ok: true, classified_days: 5 };
+        const result = confirm ? { replayed: false, confirmed_through: args.p_confirmed_through, annual: !args.p_annual ? null : { confirmation_id: "c-2", kind: "annual", posted_delta: 2, resulting_balance: 12, ledger_entry_id: "l-2", status: "confirmed" }, recovery: args.p_recovery ? { confirmation_id: "c-3", kind: "recovery", posted_delta: 5, resulting_balance: 30, ledger_entry_id: "l-3", status: "confirmed" } : null } : { ok: true, classified_days: 5 };
         db.writes += 1;
         db.committed.push({ key: String(args.p_idempotency_key), kind: confirm ? "confirm" : "classify", request: confirm ? requestOfConfirm(args) : requestOfClassify(args), result: result as Record<string, unknown> });
         // The write is committed. The reply may be lost on the way back.
@@ -59,7 +60,7 @@ const base = { employeeId: E, confirmedThrough: "2026-12-19" };
 
 beforeEach(() => {
   session.grants = [{ role: "hr_admin", companyId: "c1", countryCode: null }];
-  db.committed = []; db.calls = []; db.loseReply = false; db.writes = 0; db.receiptOverride = undefined;
+  db.breakdown = null; db.committed = []; db.calls = []; db.loseReply = false; db.writes = 0; db.receiptOverride = undefined;
   db.facts = before10();
 });
 
@@ -119,7 +120,7 @@ describe("B4 (i): Annual correction 10 -> 12, commit then lost response, identic
 describe("B4 (ii): Recovery classification, commit then lost response, identical retry", () => {
   const unclassified = () => makeFacts({ recovery: { spendable: 30, unclassified_days: 5, credits: [{ id: CREDIT, remaining: 5, earned_date: null, expiry_date: null, undated: true, unclassified: true }, { id: "33333333-3333-4333-8333-333333333333", remaining: 25, earned_date: null, expiry_date: null, undated: true, unclassified: false }] } });
   const classified = () => makeFacts({ recovery: { spendable: 30, unclassified_days: 0, credits: [{ id: "33333333-3333-4333-8333-333333333333", remaining: 25, earned_date: null, expiry_date: null, undated: true, unclassified: false }] } });
-  const rows = [{ days: 3, earned_date: "2026-11-20" }, { days: 2, earned_date: "2026-11-25" }];
+  const rows = [{ days: 3, earned_date: "2026-11-20", reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } }, { days: 2, earned_date: "2026-11-25", reviewed: { days: 2, earned_date: "2026-11-25", expiry_date: "2027-05-24", lapsed: false } }];
   const pieces = [{ days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", needs_acknowledge_lapsed: false }, { days: 2, earned_date: "2026-11-25", expiry_date: "2027-05-24", needs_acknowledge_lapsed: false }];
   const dbPreview = { valid: true, problems: [], credit_remaining: 5, lapsing_days: 0, spendable_now: 30, spendable_after: 30, evidence_token: "tok-1", pieces };
   async function firstAttempt() {
@@ -144,7 +145,7 @@ describe("B4 (ii): Recovery classification, commit then lost response, identical
   });
   it("a changed request under the same key is refused with the check-the-Leave-card sentence", async () => {
     const req = await firstAttempt();
-    const r = await classifyRecoveryCredit({ ...req, breakdown: [{ days: 3, earned_date: "2026-11-20" }, { days: 2, earned_date: "2026-11-26" }] });
+    const r = await classifyRecoveryCredit({ ...req, breakdown: [rows[0]!, { ...rows[1]!, earned_date: "2026-11-26" }] });
     expect(r.result).toBeNull();
     expect(r.error).toMatch(/Leave card/);
   });
@@ -180,5 +181,67 @@ describe("B3: reversed dates (earned after expiry) are refused in the web checks
     db.classPreview = { valid: true, problems: [], credit_remaining: 5, lapsing_days: 0, spendable_now: 25, spendable_after: 30, evidence_token: "tok-1", pieces: [{ days: 5, earned_date: null, expiry_date: "2027-03-01", needs_acknowledge_lapsed: false }] };
     const p = await previewRecoveryClassification({ employeeId: E, creditId: CREDIT, breakdown: [{ days: 5, expiry_date: "2027-03-01" }] });
     expect(p.error).toBeNull();
+  });
+});
+
+describe("B3: each reviewed part's effective dates travel with the frozen preview and are re-derived before the save", () => {
+  const earnedOnly = (expiry: string) => ({ valid: true, problems: [], sum: 5, pieces: [{ part: 1, days: 5, earned_date: "2026-11-20", expiry_date: expiry, expiry_source: "recovery_window", lapsed: false, note: null }] });
+  const recov = { figure: 30, breakdown: [{ days: 5, earned_date: "2026-11-20" }], acknowledgeUnclassified: false };
+  beforeEach(() => { db.facts = makeFacts(); });
+
+  it("the preview shows the effective expiry of an earned-only part and puts it in the payload as reviewed", async () => {
+    db.breakdown = earnedOnly("2027-05-19");
+    const r = await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: recov });
+    expect(r.error).toBeNull();
+    expect(r.preview!.recovery!.parts).toEqual([{ days: 5, earnedDate: "2026-11-20", expiryDate: "2027-05-19", note: null, lapsed: false }]);
+    expect(r.preview!.payload.recovery!.breakdown[0]).toMatchObject({ reviewed: { days: 5, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } });
+  });
+  it("the save sends the reviewed part to the database; the window rule unchanged = it saves", async () => {
+    db.breakdown = earnedOnly("2027-05-19");
+    const pv = (await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: recov })).preview!;
+    const r = await confirmLeaveBalances({ ...pv.payload, reason: "Paper record.", evidenceToken: pv.evidenceToken, basisId: null, reviewed: pv.reviewed, idempotencyKey: "key-part-0001", understood: true });
+    expect(r.error).toBeNull();
+    const sent = db.calls.find((c) => c.name === "hr_confirm_leave_balances")!.args.p_recovery as { breakdown: unknown[] };
+    expect(sent.breakdown[0]).toMatchObject({ days: 5, earned_date: "2026-11-20", expiry_date: null, reviewed: { expiry_date: "2027-05-19", lapsed: false } });
+  });
+  it("the Recovery window rule changes between preview and save while both dates stay in the future: stale, nothing written", async () => {
+    db.breakdown = earnedOnly("2027-05-19");
+    const pv = (await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: recov })).preview!;
+    db.breakdown = earnedOnly("2027-02-17"); // the rule now gives 90 days: same total, a different stored expiry
+    const r = await confirmLeaveBalances({ ...pv.payload, reason: "Paper record.", evidenceToken: pv.evidenceToken, basisId: null, reviewed: pv.reviewed, idempotencyKey: "key-part-0002", understood: true });
+    expect(r.result).toBeNull();
+    expect(r.stale).toBe(true);
+    expect(r.error).toMatch(/Preview again/);
+    expect(db.writes).toBe(0);
+    expect(db.calls.map((c) => c.name)).not.toContain("hr_confirm_leave_balances");
+  });
+  it("a part sent without its reviewed dates is stale (nothing written)", async () => {
+    db.breakdown = earnedOnly("2027-05-19");
+    const pv = (await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: recov })).preview!;
+    const r = await confirmLeaveBalances({ ...pv.payload, recovery: { ...pv.payload.recovery!, breakdown: [{ days: 5, earned_date: "2026-11-20" }] }, reason: "x", evidenceToken: pv.evidenceToken, basisId: null, reviewed: pv.reviewed, idempotencyKey: "key-part-0003", understood: true });
+    expect(r.stale).toBe(true);
+    expect(db.writes).toBe(0);
+  });
+  it("a reversed part from the database is refused at preview in its own words; an expired part cannot be added here", async () => {
+    db.breakdown = { valid: false, problems: ["Part 1 is not valid: its earned date is after its expiry date. Check the two dates."], pieces: [], sum: 0 };
+    expect((await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: { ...recov, breakdown: [{ days: 5, earned_date: "2026-11-20", expiry_date: "2026-11-21" }] } })).error).toMatch(/earned date is after its expiry date/);
+    db.breakdown = { valid: false, problems: ["Part 1 expired on 2026-06-01. It would not be spendable. Confirm that part explicitly (acknowledge_lapsed) to continue."], pieces: [], sum: 0 };
+    const r = await previewLeaveBalanceConfirmation({ ...base, annual: null, recovery: { ...recov, breakdown: [{ days: 5, expiry_date: "2026-06-01" }] } });
+    expect(r.error).toBe("Part 1 has already expired and cannot be added here. Change its dates.");
+  });
+  it("classification: the window rule changed after the preview, same totals: stale, nothing sent to the classify function", async () => {
+    const facts = makeFacts({ recovery: { spendable: 30, unclassified_days: 5, credits: [{ id: CREDIT, remaining: 5, earned_date: null, expiry_date: null, undated: true, unclassified: true }] } });
+    db.facts = facts;
+    const piece = (expiry: string) => ({ part: 1, days: 5, earned_date: "2026-11-20", expiry_date: expiry, lapsed: false, needs_acknowledge_lapsed: false });
+    const dbPrev = (expiry: string) => ({ valid: true, problems: [], credit_remaining: 5, lapsing_days: 0, spendable_now: 30, spendable_after: 30, evidence_token: "tok-1", pieces: [piece(expiry)] });
+    db.classPreview = dbPrev("2027-05-19");
+    const pv = (await previewRecoveryClassification({ employeeId: E, creditId: CREDIT, breakdown: [{ days: 5, earned_date: "2026-11-20" }] })).preview!;
+    expect(pv.parts[0]).toMatchObject({ earnedDate: "2026-11-20", expiryDate: "2027-05-19" });
+    db.classPreview = dbPrev("2027-02-17");
+    const reviewed = { days: 5, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false };
+    const r = await classifyRecoveryCredit({ employeeId: E, creditId: CREDIT, breakdown: [{ days: 5, earned_date: "2026-11-20", reviewed }], reason: "Dates found.", evidenceToken: "tok-1", idempotencyKey: "key-part-0004", reviewed: { lapsingDays: 0, spendableAfter: 30 } });
+    expect(r.result).toBeNull();
+    expect(r.stale).toBe(true);
+    expect(db.writes).toBe(0);
   });
 });
