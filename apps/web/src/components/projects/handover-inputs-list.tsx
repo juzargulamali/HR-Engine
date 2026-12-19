@@ -12,10 +12,10 @@ const STATE_NOTE = { withdrawn: "Withdrawn by Sales", unavailable: "File no long
 const LANG = { en: "English", ar: "Arabic", both: "English and Arabic" } as const;
 
 /** Read side: the chosen inputs for the receiving project manager and, after acceptance, every member. Open issues a short link only after the database allows it. */
-export function HandoverInputsList({ inputs, canReceive, canReview = false }: { inputs: HandoverInput[]; canReceive: boolean; canReview?: boolean }) {
+export function HandoverInputsList({ inputs, canReceive, canReview = false, asProject = false }: { inputs: HandoverInput[]; canReceive: boolean; canReview?: boolean; asProject?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const open = (id: string) => start(async () => { setError(null); const r = await getHandoverInputUrl(id); if (r.url) window.open(r.url, "_blank", "noopener"); else setError(r.error ?? "The file could not be opened."); });
+  const open = (id: string) => start(async () => { setError(null); const r = await getHandoverInputUrl(id, asProject); if (r.url) window.open(r.url, "_blank", "noopener"); else setError(r.error ?? "The file could not be opened."); });
   const review = (id: string) => start(async () => { setError(null); const r = await reviewHandoverInput(id); if (r.error) setError(r.error); });
   const receive = (id: string) => start(async () => { setError(null); const r = await receiveHandoverInput(id); if (r.error) setError(r.error); });
   if (inputs.length === 0) return <p className="text-sm text-muted-foreground">Sales has not chosen any files for this handover. Ask Sales for the drawings and brief you need.</p>;
@@ -78,7 +78,7 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
               <li key={f.id} className="space-y-2 p-3 text-sm">
                 <p className="font-medium">{f.label} <span className="text-xs font-normal text-muted-foreground">{size(f.sizeBytes)}</span></p>
                 <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!confirm[f.id]} onChange={(e) => setConfirm((p) => ({ ...p, [f.id]: e.target.checked }))} />
-                  <span>I confirm this file is safe for everyone assigned to the project to see. It is not a priced or commercial original.</span></label>
+                  <span>I confirm this exact file ({f.name}, {size(f.sizeBytes)}) is a clean technical copy with no prices, and everyone assigned to the project ({receivers}) may see it. I have checked its contents: the system cannot detect prices inside a file.</span></label>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <label>Language <select aria-label={`Language of ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={lang[f.id] ?? "both"} onChange={(e) => setLang((p) => ({ ...p, [f.id]: e.target.value as "en" | "ar" | "both" }))}><option value="both">English and Arabic</option><option value="en">English</option><option value="ar">Arabic</option></select></label>
                   {chosen.some((c) => c.state !== "withdrawn") ? <label>Replaces <select aria-label={`Replaced by ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={repl[f.id] ?? ""} onChange={(e) => setRepl((p) => ({ ...p, [f.id]: e.target.value }))}><option value="">A new file (replaces nothing)</option>{chosen.filter((c) => c.state !== "withdrawn").map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label> : null}

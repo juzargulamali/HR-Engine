@@ -11,13 +11,13 @@ drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid
 drop table if exists crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),
-  proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_pilot_submission_begin(uuid, uuid, uuid),
+  proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_pilot_submission_begin(uuid, uuid, uuid), proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid), proj_pilot_approval_check_record(uuid, uuid, text, text),
   file_item_refs_list(uuid), file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_workspace_get(text, uuid), file_workspace_bind(text, uuid, text, text, text, text, text),
   file_scope_can(text, uuid, boolean), file_scope_company(text, uuid), file_integration_enabled(uuid);
-drop table if exists proj_output_protected_copies, proj_output_pilot_submissions, file_item_refs, file_workspaces, file_integration_settings;
+drop table if exists proj_output_approval_checks, proj_output_protected_copies, proj_output_pilot_submissions, file_item_refs, file_workspaces, file_integration_settings;
 drop table if exists crm_handover_inputs, crm_file_clearances;
-drop function if exists proj_project_handover_id(uuid), proj_sales_inputs_awaiting_review(), proj_handover_review_input(uuid, text), crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid),
-  proj_handover_receive_input(uuid, text), crm_handover_input_viewer(uuid), crm_file_clear_for_project(uuid, boolean), crm_file_clearance_revoke(uuid),
+drop function if exists proj_project_handover_id(uuid), proj_sales_inputs_awaiting_review(), proj_handover_review_input(uuid, text), crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid, boolean), proj_handover_input_access(uuid, boolean),
+  proj_handover_receive_input(uuid, text), crm_handover_input_viewer(uuid, boolean), crm_handover_input_is_pm(uuid), crm_file_clear_for_project(uuid, boolean), crm_file_clearance_revoke(uuid),
   crm_input_still_cleared(uuid, uuid), crm_file_is_commercial_original(uuid), crm_handover_can_act(uuid), crm_handover_can_read(uuid);
 drop trigger if exists proj_files_reference_guard on proj_files;
 drop trigger if exists proj_file_ref_lock_guard on proj_completions;

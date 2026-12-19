@@ -16,7 +16,7 @@ export async function SalesInputsPanel({ projectId, isPm, retryHref }: { project
   return (
     <Panel title="Files from Sales" description="The drawings and brief Sales handed over. Active for the whole team since the handover was accepted. Priced and commercial documents are never here.">
       {awaiting > 0 && isPm ? <p className="mb-2 text-sm font-medium text-amber-900" role="status" data-testid="sales-inputs-awaiting">{awaiting} later change{awaiting === 1 ? "" : "s"} from Sales {awaiting === 1 ? "is" : "are"} waiting for your review. The earlier files stay available until you review.</p> : null}
-      {r.inputs.length === 0 ? <Muted>Sales has not shared any files for this project.</Muted> : <HandoverInputsList inputs={r.inputs} canReceive={isPm} canReview={isPm} />}
+      {r.inputs.length === 0 ? <Muted>Sales has not shared any files for this project.</Muted> : <HandoverInputsList asProject inputs={r.inputs} canReceive={isPm} canReview={isPm} />}
     </Panel>
   );
 }

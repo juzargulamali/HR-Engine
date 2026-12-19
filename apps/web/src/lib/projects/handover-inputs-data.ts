@@ -11,10 +11,11 @@ export type HandoverInputsResult = { kind: "ok"; inputs: HandoverInput[] } | { k
 
 type Raw = { id: string; file_id: string; label: string | null; name: string | null; mime_type: string | null; size_bytes: number | null; language: "en" | "ar" | "both"; selected_at: string; received_at: string | null; state: HandoverInputState; review_state: ReviewState; replaces: string | null; replaced_by: string | null };
 
-export async function loadHandoverInputs(handoverId: string, client?: SupabaseClient): Promise<HandoverInputsResult> {
+/** asProject = the project screens: a person who is also in Sales is then read as the project audience only (approved inputs, nothing about unavailable files). */
+export async function loadHandoverInputs(handoverId: string, client?: SupabaseClient, asProject = false): Promise<HandoverInputsResult> {
   try {
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
-    const { data, error } = await db.rpc("proj_handover_inputs", { p_handover_id: handoverId });
+    const { data, error } = await db.rpc("proj_handover_inputs", { p_handover_id: handoverId, p_as_project: asProject });
     if (error) {
       if (/not allowed|42501/i.test(`${error.code ?? ""} ${error.message}`)) return { kind: "denied" };
       console.error("[projects] handover inputs read failed", error.message);
@@ -52,7 +53,7 @@ export async function loadProjectSalesInputs(projectId: string, client?: Supabas
     const h = await db.rpc("proj_project_handover_id", { p_project_id: projectId });
     if (h.error) { console.error("[projects] project handover lookup failed", h.error.message); return { kind: "failed" }; }
     if (!h.data) return { kind: "none" };
-    const r = await loadHandoverInputs(String(h.data), db);
+    const r = await loadHandoverInputs(String(h.data), db, true);
     if (r.kind === "failed") return { kind: "failed" };
     if (r.kind === "denied") return { kind: "none" };
     return { kind: "ok", handoverId: String(h.data), inputs: r.inputs };

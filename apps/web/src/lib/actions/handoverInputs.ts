@@ -54,9 +54,9 @@ export async function reviewHandoverInput(inputId: string, note?: string): Promi
 }
 
 /** A 60-second link to one chosen input. The database decides first; the link is for that one object only. Already issued links and downloaded copies cannot be recalled. */
-export async function getHandoverInputUrl(inputId: string): Promise<{ url: string | null; error: string | null }> {
+export async function getHandoverInputUrl(inputId: string, asProject = false): Promise<{ url: string | null; error: string | null }> {
   if (!uuid.safeParse(inputId).success) return { url: null, error: "Missing file." };
-  const { data, error } = await (await db()).rpc("proj_handover_input_access", { p_input_id: inputId });
+  const { data, error } = await (await db()).rpc("proj_handover_input_access", { p_input_id: inputId, p_as_project: asProject });
   if (error || !data) return { url: null, error: friendlyCrmError(error?.message ?? "The file could not be opened.") };
   const { storage_path, name } = data as { storage_path: string; name: string | null };
   const signed = await createAdminClient().storage.from(BUCKET).createSignedUrl(storage_path, 60, { download: name ?? true });

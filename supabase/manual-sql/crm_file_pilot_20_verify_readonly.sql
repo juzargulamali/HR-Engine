@@ -15,6 +15,18 @@ union all select 'ordinary users cannot attest evidence (no execute for authenti
        case when not has_function_privilege('authenticated', 'public.proj_protected_copy_attest(uuid,text,text,text,text,text,bigint)', 'execute')
              and not has_function_privilege('authenticated', 'public.proj_pilot_submission_begin(uuid,uuid,uuid)', 'execute')
              and not has_function_privilege('anon', 'public.proj_protected_copy_attest(uuid,text,text,text,text,text,bigint)', 'execute') then 'ok' else 'EXPOSED' end
+union all select 'approval check table exists and has no client privileges',
+       case when to_regclass('public.proj_output_approval_checks') is not null
+             and not has_table_privilege('authenticated', 'public.proj_output_approval_checks', 'select')
+             and not has_table_privilege('authenticated', 'public.proj_output_approval_checks', 'insert')
+             and not has_table_privilege('anon', 'public.proj_output_approval_checks', 'select') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'approval check recorder is service-only',
+       case when to_regprocedure('public.proj_pilot_approval_check_record(uuid,uuid,text,text)') is not null
+             and not has_function_privilege('authenticated', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute')
+             and not has_function_privilege('anon', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'atomic pilot submit exists and is for signed-in users only',
+       case when exists (select 1 from pg_proc where proname = 'proj_pilot_submit_task_output' and pronamespace = 'public'::regnamespace)
+             and not has_function_privilege('anon', (select oid from pg_proc where proname = 'proj_pilot_submit_task_output' and pronamespace = 'public'::regnamespace limit 1), 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'no stored token or temporary link columns',
        case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name in ('file_workspaces', 'file_item_refs', 'file_integration_settings', 'proj_output_protected_copies')
                                and column_name ~* '(token|secret|password|download_url|upload_url)') then 'ok' else 'REVIEW' end

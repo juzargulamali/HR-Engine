@@ -263,19 +263,82 @@ begin
 end;
 $$;
 
--- Approval is refused while a pilot submission has no verified, unchanged, unwithdrawn protected copy. Versions that are not pilot submissions are untouched.
+-- A fresh server check, bound to ONE decision: the trusted server re-reads the source and the protected copy at the moment a reviewer decides, and only then records this row for
+-- that reviewer and that exact copy. It is single use and short lived. A signed-in user cannot write it (service role only), so approval cannot be reached by calling the decision
+-- function directly, and it cannot be reached while the integration is off or unreachable, because no fresh check can then be made.
+create table if not exists proj_output_approval_checks (
+  id                   uuid primary key default gen_random_uuid(),
+  version_id           uuid not null references proj_output_pilot_submissions(version_id),
+  checked_by           uuid not null references auth.users(id),
+  protected_version_id text not null,
+  sha256               text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  checked_at           timestamptz not null default now(),
+  consumed_at          timestamptz
+);
+alter table proj_output_approval_checks enable row level security;
+revoke all on table proj_output_approval_checks from public, anon, authenticated;
+
+create or replace function proj_pilot_approval_check_record(p_version uuid, p_actor uuid, p_protected_version text, p_sha256 text)
+returns uuid
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare c proj_output_protected_copies; v_id uuid;
+begin
+  select * into c from proj_output_protected_copies where version_id = p_version for share;
+  if not found or c.state <> 'verified' then raise exception 'The protected copy is not verified' using errcode = '23514'; end if;
+  if c.protected_version_id <> p_protected_version or c.sha256 <> lower(p_sha256) then raise exception 'The fresh check does not match the recorded copy' using errcode = '23514'; end if;
+  insert into proj_output_approval_checks (version_id, checked_by, protected_version_id, sha256) values (p_version, p_actor, p_protected_version, lower(p_sha256)) returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- ONE transaction: the output version and the mandatory pending evidence marker. A failure, a timeout or a lost answer can never leave a pilot version that looks like an ordinary
+-- approvable one. The same client key returns the same version (no duplicate, no stray review file after a retry). The caller must be the task's assignee or the project manager,
+-- and the workspace must be the project's own.
+create or replace function proj_pilot_submit_task_output(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare t proj_tasks; w file_workspaces; r jsonb; v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
+  select * into t from proj_tasks where id = p_task;
+  if not found then raise exception 'Task not found' using errcode = 'P0002'; end if;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'project' and scope_id = t.project_id;
+  if not found then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
+  if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  if not (t.assignee_id = auth.uid() or exists (select 1 from proj_projects p where p.id = t.project_id and p.pm_user_id = auth.uid())) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
+  v_id := (r->>'id')::uuid;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by) values (v_id, w.id, auth.uid()) on conflict (version_id) do nothing;
+  return r;
+end;
+$$;
+
+-- Approval is refused while a pilot submission has no verified, unchanged, unwithdrawn protected copy AND no fresh server check for this reviewer and this exact copy.
+-- Versions that are not pilot submissions are untouched. The copy row is locked, so a concurrent change of the evidence and a decision are serialised.
 create or replace function proj_pilot_approval_guard()
 returns trigger
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare st text;
+declare c proj_output_protected_copies; k proj_output_approval_checks;
 begin
   if new.status = 'approved' and old.status is distinct from 'approved' and exists (select 1 from proj_output_pilot_submissions s where s.version_id = new.id) then
-    select c.state into st from proj_output_protected_copies c where c.version_id = new.id;
-    if st is distinct from 'verified' then
-      raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(st, 'pending') using errcode = '23514';
+    select * into c from proj_output_protected_copies where version_id = new.id for update;
+    if not found or c.state <> 'verified' then
+      raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(c.state, 'pending') using errcode = '23514';
     end if;
+    select * into k from proj_output_approval_checks
+      where version_id = new.id and checked_by = auth.uid() and consumed_at is null and checked_at > now() - interval '2 minutes' and sha256 = c.sha256 and protected_version_id = c.protected_version_id
+      order by checked_at desc limit 1 for update;
+    if not found then
+      raise exception 'The exact submitted file was not freshly checked. Check it again, then approve' using errcode = '23514';
+    end if;
+    update proj_output_approval_checks set consumed_at = now() where id = k.id;
   end if;
   return new;
 end;
@@ -320,9 +383,11 @@ revoke all on function file_workspace_bind(text, uuid, text, text, text, text, t
 grant execute on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
   file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
 
-revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_guard() from public, anon, authenticated;
+revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_guard() from public, anon, authenticated;
+revoke all on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid) from public, anon;
+grant execute on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid) to authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text) to service_role;
+    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text) to service_role;
   end if;
 end $$;

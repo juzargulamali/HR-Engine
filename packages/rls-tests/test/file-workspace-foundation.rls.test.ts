@@ -17,7 +17,7 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
   const db = new RlsTestDatabase();
   const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
   const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
-  let OPP = "", P = "", TASK = "", WS = "", V1 = "", V2 = "";
+  let OPP = "", P = "", TASK = "", WS = "", V1 = "", V2 = "", V4 = "";
   const ws = (user: string, kind: string, scope: string, drive = "drive-1", root = "root-1") => call<string>(user, `file_workspace_bind('${kind}', '${scope}', 'tenant-1', 'site-1', '${drive}', '${root}', 'Projects/2027/UAE-P-0001')`);
 
   beforeAll(async () => {
@@ -127,10 +127,66 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
     await admin(`select proj_protected_copy_mark('${V1}', 'withdrawn')`);
     await expect(approve(V1)).rejects.toThrow(/not verified \(withdrawn\)/);
     await admin(`update proj_output_protected_copies set state = 'verified' where version_id = '${V1}'`);   // restored only by an operator in this fixture
-    await approve(V1);
-    expect(await admin(`select 1 from proj_task_output_versions where id = '${V1}' and status = 'approved'`)).toHaveLength(1);
+    await expect(approve(V1)).rejects.toThrow(/not freshly checked/);                           // verified evidence alone is not enough: a fresh server check is needed too
     const plain = (await admin<{ id: string }>(`insert into proj_task_output_versions (project_id, task_id, version_no, file_id, submitted_by) values ('${P}', '${TASK}', 3, '${f2}', '${U.eng}') returning id`))[0]!.id;
     await approve(plain);                                                                       // not a pilot submission: existing path unchanged
+  });
+
+  // ---- atomic submission, fresh checks bound to the decision, concurrency (real PostgreSQL connections)
+  const newVersionFile = async (name: string) => (await admin<{ id: string }>(`insert into proj_files (project_id, kind, label, original_name, storage_path, mime_type, size_bytes, uploaded_by) values ('${P}', 'file', '${name}', '${name}.pdf', '${P}/${id()}/${id()}-${name}.pdf', 'application/pdf', 100, '${U.eng}') returning id`))[0]!.id;
+  const check = (v: string, actor: string, protectedVer: string, sha = SHA) => admin(`select proj_pilot_approval_check_record('${v}', '${actor}', '${protectedVer}', '${sha}')`);
+  const decide = (user: string, v: string) => call<{ id: string }>(user, `proj_decide_task_output('${v}', 'approved', 'ok')`);
+
+  it("ONE transaction creates the version and its pending marker: a pilot version is never an ordinary approvable one; a retry returns the same version; a wrong workspace creates nothing", async () => {
+    await call(U.pm, `proj_set_task_output('${TASK}', 'Fictional video', 1, true, null)`);
+    const f = await newVersionFile("atomic");
+    const before = (await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length;
+    await expect(call(U.crew, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`)).rejects.toThrow(/Not allowed/);
+    await expect(call(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${id()}')`)).rejects.toThrow(/does not belong to this project/);
+    expect((await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length).toBe(before);   // nothing was created by the refusals
+    const r1 = await call<{ id: string; version_no: number }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`);
+    const r2 = await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`);
+    expect(r2.id).toBe(r1.id);                                                                                     // retry, double click: the same version
+    expect((await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length).toBe(before + 1);
+    expect(await admin(`select 1 from proj_output_pilot_submissions where version_id = '${r1.id}'`)).toHaveLength(1);
+    expect(await call(U.pm, `proj_pilot_evidence_state('${r1.id}')`)).toBe("pending");
+    await expect(decide(U.pm, r1.id)).rejects.toThrow(/not verified \(pending\)/);                                // the reviewer's own decision is blocked straight away
+    V4 = r1.id;
+  });
+
+  it("approval needs a FRESH server check bound to this reviewer and this exact copy; it is single use, expires, and cannot be made by a signed-in user", async () => {
+    await attest(V4, "prot-4", "p-v4");
+    await expect(decide(U.pm, V4)).rejects.toThrow(/not freshly checked/);                                          // verified, but no fresh check
+    await expect(call(U.pm, `proj_pilot_approval_check_record('${V4}', '${U.pm}', 'p-v4', '${SHA}')`)).rejects.toThrow(/permission denied/);
+    await expect(check(V4, U.pm, "p-other")).rejects.toThrow(/does not match/);
+    await check(V4, U.eng, "p-v4");                                                                                 // a check for somebody else
+    await expect(decide(U.pm, V4)).rejects.toThrow(/not freshly checked/);
+    const stale = await check(V4, U.pm, "p-v4");
+    await admin(`update proj_output_approval_checks set checked_at = now() - interval '5 minutes' where checked_by = '${U.pm}' and version_id = '${V4}'`);
+    await expect(decide(U.pm, V4)).rejects.toThrow(/not freshly checked/);                                          // stale
+    void stale;
+    await check(V4, U.pm, "p-v4");
+    await decide(U.pm, V4);
+    expect(await admin(`select 1 from proj_task_output_versions where id = '${V4}' and status = 'approved'`)).toHaveLength(1);
+    expect(await admin(`select 1 from proj_output_approval_checks where version_id = '${V4}' and checked_by = '${U.pm}' and consumed_at is not null`)).toHaveLength(1);
+    expect(await decide(U.pm, V4)).toMatchObject({ unchanged: true });                                              // a second approve changes nothing and needs no new check
+  });
+
+  it("concurrent connections: evidence that becomes changed while a decision is in flight is refused; nothing is approved on stale evidence", async () => {
+    const f = await newVersionFile("race");
+    const r = await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'race-key-00001', null, '${WS}')`);
+    await attest(r.id, "prot-5", "p-v5"); await check(r.id, U.pm, "p-v5");
+    let release!: () => void; const hold = new Promise<void>((res) => { release = res; });
+    let marked!: () => void; const markedP = new Promise<void>((res) => { marked = res; });
+    const writer = db.asUserCommit(U.pm, async (q) => { await q("reset role"); await q(`select proj_protected_copy_mark('${r.id}', 'changed')`); marked(); await hold; });   // a second connection, uncommitted
+    await markedP;
+    let settled = false;
+    const reviewer = decide(U.pm, r.id).then(() => { settled = true; return "approved"; }, (e: Error) => { settled = true; return e.message; });
+    await new Promise((res) => setTimeout(res, 400));
+    expect(settled).toBe(false);                                                                                    // the decision waits for the evidence change; it does not race past it
+    release(); await writer;
+    expect(await reviewer).toMatch(/not verified \(changed\)/);
+    expect(await admin(`select 1 from proj_task_output_versions where id = '${r.id}' and status = 'approved'`)).toHaveLength(0);
   });
 
   it("the settings, workspaces, items and copies are closed to direct reads and writes", async () => {
