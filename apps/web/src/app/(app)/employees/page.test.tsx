@@ -73,6 +73,13 @@ describe("employees directory: leave balance indicator and filter (HR Admin)", (
     expect(cells[3]).toContain("Pending");   // one kind confirmed, one pending is pending overall
     expect(html).toContain('href="/employees/e2?tab=leave&amp;step=opening-balances#opening-balances"');
   });
+  it("the status is an accessible shortcut: a link of at least 44px with the person and the kind that needs action in its name", async () => {
+    const html = await render();
+    const links = [...html.matchAll(/<a [^>]*data-testid="balance-shortcut"[^>]*>/g)].map((m) => m[0]);
+    expect(links).toHaveLength(4);
+    for (const l of links) { expect(l).toContain("min-h-11"); expect(l).toContain("min-w-11"); expect(l).toMatch(/aria-label="(Pending|Confirmed|Needs review)\. Open leave balances for /); }
+    expect(links[1]).toMatch(/aria-label="Pending\. Open leave balances for [^"]+: Annual Leave needs confirming\."/);
+  });
   it("offers the filter and passes the status map to the setup flags (one read)", async () => {
     const html = await render();
     expect(html).toContain("balances:|pending|confirmed|review");

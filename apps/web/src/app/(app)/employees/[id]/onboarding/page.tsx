@@ -60,6 +60,18 @@ export default async function OnboardingPage({ params, searchParams }: { params:
         <p className="text-sm" data-testid="onboarding-progress"><span className="font-medium">{model.progress.done} of {model.progress.total} steps done.</span>{model.next ? <> Next: <span className="font-medium">{model.next.label}</span>{model.next.nextAction ? ` (${model.next.nextAction})` : ""}. Who can finish it: {model.next.viewerCan ? "you" : model.next.who}.</> : " Everything is in place."}</p>
       </section>
 
+      {model.balances && model.balances.status !== "not_applicable" ? (
+        <section aria-label="Leave balances" className="rounded-md border border-border p-4" data-testid="onboarding-balances" data-status={model.balances.status}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">Confirm leave balances</h2>
+            <Badge variant={model.balances.status === "done" ? "success" : "warning"}>{model.balances.status === "done" ? "Done" : "To do"}</Badge>
+          </div>
+          <p className="mt-1 text-sm">{model.balances.detail}</p>
+          <p className="mt-1 text-sm text-muted-foreground">You can finish onboarding first and come back to this later; it stays on the list until it is done.</p>
+          {model.balances.href && model.balances.actionLabel ? <p className="mt-2"><Link href={`${model.balances.href}#opening-balances`} className="inline-flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-medium hover:bg-secondary" data-testid="onboarding-balances-link">{model.balances.actionLabel}</Link></p> : null}
+        </section>
+      ) : null}
+
       <ol className="space-y-3" data-testid="onboarding-steps">
         {model.steps.map((s, idx) => (
           <li key={s.key} className="rounded-md border border-border p-4" data-testid={`onboarding-step-${s.key}`} data-status={s.status}>

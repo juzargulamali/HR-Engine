@@ -100,6 +100,22 @@ export async function LeaveSection({
       </div>
       )}
 
+      {/* The confirmation card sits right under the balance summary, above the request histories, so HR never scrolls for it. */}
+      {confirmBalances ? (
+        balanceFacts?.facts ? (
+          <ConfirmLeaveBalancesCard
+            facts={balanceFacts.facts}
+            employeeName={confirmBalances.employeeName}
+            companyName={confirmBalances.companyName}
+            open={confirmBalances.open}
+            automationLines={automation?.jobs ? automation.jobs.map(automationLine) : null}
+            automationError={automation?.error ?? null}
+          />
+        ) : (
+          <LoadError what="the leave balances to confirm" retryHref={`${here}?tab=leave`} note="Confirming is withheld until this loads, so a figure is never saved against balances you could not see. This is a problem loading the information, not zero days." />
+        )
+      ) : null}
+
       {!requestsError && !recoveryError ? (() => {
         const waiting = [
           ...(requests ?? []).filter((r) => r.status === "submitted" || r.status === "pending_approval").map((r) => ({ id: r.id, text: `${r.leave_type_code.replace(/_/g, " ")} · ${r.start_date === r.end_date ? formatDate(r.start_date) : `${formatDate(r.start_date)} to ${formatDate(r.end_date)}`} · ${r.total_days} days`, status: r.status })),
@@ -189,21 +205,6 @@ export async function LeaveSection({
         </Table>
         )}
       </div>
-
-      {confirmBalances ? (
-        balanceFacts?.facts ? (
-          <ConfirmLeaveBalancesCard
-            facts={balanceFacts.facts}
-            employeeName={confirmBalances.employeeName}
-            companyName={confirmBalances.companyName}
-            open={confirmBalances.open}
-            automationLines={automation?.jobs ? automation.jobs.map(automationLine) : null}
-            automationError={automation?.error ?? null}
-          />
-        ) : (
-          <LoadError what="the leave balances to confirm" retryHref={`${here}?tab=leave`} note="Confirming is withheld until this loads, so a figure is never saved against balances you could not see. This is a problem loading the information, not zero days." />
-        )
-      ) : null}
 
       {canRecordOvernightRecovery ? <OvernightRecoveryForm employeeId={employeeId} /> : null}
     </div>
