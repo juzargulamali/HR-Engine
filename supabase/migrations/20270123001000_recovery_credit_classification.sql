@@ -11,6 +11,9 @@
 --      parts, and the history review count must be unchanged, or everything rolls back.
 --   Never touches the opening balance undated credits, dated credits, attendance, requests, approvals or Annual Leave.
 -- ACCESS and CONCURRENCY: as hr_confirm_leave_balances (HR Admin of the employee's company and country, active session, both advisory locks, evidence token 40001, idempotency key).
+-- CLOSEOUT (focused pass on PR #131, edited in place): reversed dates (earned after expiry) are refused in the preview and the save even with acknowledge_lapsed; every part is derived again under the save lock and compared with what the preview showed
+--   (reviewed = {days, earned_date, expiry_date, lapsed} per part: any difference is stale, 40001, nothing written); the idempotency key is looked up FIRST and replays only for the same actor, employee and normalised request, returning exactly the original
+--   result (spendable_before/after are stored for that); hr_replay_receipt answers the same question read-only for the web.
 -- DEPENDS ON 20270123000900. ROLLBACK: supabase/manual-sql/lvauto_90_rollback.sql (refuses once a classification exists).
 begin;
 
@@ -33,6 +36,8 @@ create table if not exists public.recovery_credit_classifications (
   reversal_id      uuid not null references public.comp_day_ledger(id),
   reason           text not null check (length(btrim(reason)) > 0 and length(reason) <= 500),
   boundary_at      timestamptz not null,
+  spendable_before numeric(7,2) not null,
+  spendable_after  numeric(7,2) not null,
   evidence_token   text not null,
   request_hash     text not null,
   idempotency_key  text not null unique check (length(idempotency_key) between 1 and 200),
@@ -126,6 +131,10 @@ begin
         v_problems := array_append(v_problems, 'Part ' || v_idx || ' needs an earned date or an expiry date.');
         continue;
       end if;
+      if v_earned is not null and v_expiry is not null and v_earned > v_expiry then
+        v_problems := array_append(v_problems, 'Part ' || v_idx || ' is not valid: its earned date is after its expiry date. Check the two dates.');
+        continue;
+      end if;
       if v_earned is not null and (v_earned < e.hire_date or v_earned > v_today) then
         v_problems := array_append(v_problems, 'Part ' || v_idx || ' has an earned date outside the hire date and today.');
         continue;
@@ -146,7 +155,7 @@ begin
       end if;
       if v_lapsed then v_lapsing := v_lapsing + v_days; end if;
       v_sum := v_sum + v_days;
-      v_pieces := v_pieces || jsonb_build_object('days', v_days, 'earned_date', v_earned, 'expiry_date', v_expiry, 'expiry_source', v_exp ->> 'source',
+      v_pieces := v_pieces || jsonb_build_object('part', v_idx, 'days', v_days, 'earned_date', v_earned, 'expiry_date', v_expiry, 'expiry_source', v_exp ->> 'source', 'lapsed', v_lapsed,
                     'note', nullif(btrim(coalesce(v_item ->> 'note', '')), ''), 'will_expire_at_next_run', v_lapsed,
                     'needs_acknowledge_lapsed', v_lapsed, 'acknowledged_lapsed', v_lapsed and v_ack);
     end loop;
@@ -193,6 +202,32 @@ $$;
 revoke all on function public.hr_preview_recovery_classification(uuid, uuid, jsonb) from public, anon;
 grant execute on function public.hr_preview_recovery_classification(uuid, uuid, jsonb) to authenticated;
 
+-- The classification request as the person made it, normalised (parts in order, blank dates and notes as null, per-part acknowledgement strictly boolean, reason trimmed). Reviewed dates and the evidence token are evidence, never part of the request.
+create or replace function public.lbc_classify_request_hash(p_employee uuid, p_credit uuid, p_breakdown jsonb, p_reason text)
+returns text
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select md5(jsonb_build_object('kind', 'classify', 'employee', p_employee, 'credit', p_credit, 'breakdown', public.lbc_norm_breakdown(p_breakdown, true), 'reason', btrim(coalesce(p_reason, '')))::text);
+$$;
+revoke all on function public.lbc_classify_request_hash(uuid, uuid, jsonb, text) from public, anon, authenticated;
+
+-- THE result of a classification, built from the stored row for the first answer AND every replay, so a replay is exactly the original with replayed = true.
+-- {replayed, classification_id, credit_id, classified_days, lapsing_days, pieces, spendable_before, spendable_after, ledger_entry_ids}
+create or replace function public.lbc_class_result_json(p_id uuid, p_replayed boolean)
+returns jsonb
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object('replayed', p_replayed, 'classification_id', c.id, 'credit_id', c.credit_id, 'classified_days', c.classified_days, 'lapsing_days', c.lapsing_days,
+    'pieces', c.breakdown, 'spendable_before', c.spendable_before, 'spendable_after', c.spendable_after,
+    'ledger_entry_ids', (select coalesce(jsonb_agg(l.id order by l.created_at, l.id), '[]'::jsonb) from public.comp_day_ledger l where l.reference_type = 'recovery_classification' and l.reference_id = c.id))
+  from public.recovery_credit_classifications c where c.id = p_id;
+$$;
+revoke all on function public.lbc_class_result_json(uuid, boolean) from public, anon, authenticated;
+
 create or replace function public.hr_classify_recovery_credit(
   p_employee_id uuid, p_credit_id uuid, p_breakdown jsonb, p_reason text, p_evidence_token text, p_idempotency_key text)
 returns jsonb
@@ -217,6 +252,7 @@ declare
   v_item jsonb;
   v_idx int := 0;
   v_existing public.recovery_credit_classifications%rowtype;
+  v_why text;
 begin
   if auth.uid() is null or not public.pay_session_active() then
     raise exception 'Only HR Admin of this employee''s company may classify Recovery days.' using errcode = '42501';
@@ -226,22 +262,23 @@ begin
     raise exception 'Only HR Admin of this employee''s company may classify Recovery days.' using errcode = '42501';
   end if;
   if v_key = '' or length(v_key) > 200 then raise exception 'A request reference is required.'; end if;
-  if v_reason = '' then raise exception 'A reason is required: say where the dates come from.'; end if;
-  if length(v_reason) > 500 then raise exception 'The reason must be 500 characters or fewer.'; end if;
-  if e.employment_status <> 'active' then raise exception 'Only an active employee can have Recovery days classified.'; end if;
 
   perform pg_advisory_xact_lock(hashtext('comp_day_ledger:' || e.id::text));
   perform pg_advisory_xact_lock(hashtext('leave_ledger:' || e.id::text));
 
-  v_hash := md5(jsonb_build_object('employee', e.id, 'credit', p_credit_id, 'breakdown', p_breakdown, 'reason', v_reason)::text);
+  -- REPLAY FIRST: before any other check. The same actor, the same employee and the same normalised request (credit, parts, reason: never the reviewed dates or the evidence token) get exactly the original result back; anything else under the key is refused.
+  v_hash := public.lbc_classify_request_hash(e.id, p_credit_id, p_breakdown, v_reason);
   select * into v_existing from public.recovery_credit_classifications where idempotency_key = v_key;
   if v_existing.id is not null then
-    if v_existing.request_hash <> v_hash or v_existing.employee_id <> e.id then
+    if v_existing.request_hash <> v_hash or v_existing.employee_id <> e.id or v_existing.created_by <> auth.uid() then
       raise exception 'This request reference was already used for a different classification. Reload the page and try again.' using errcode = '22023';
     end if;
-    return jsonb_build_object('replayed', true, 'classification_id', v_existing.id, 'credit_id', v_existing.credit_id, 'classified_days', v_existing.classified_days, 'lapsing_days', v_existing.lapsing_days,
-      'pieces', v_existing.breakdown, 'ledger_entry_ids', (select coalesce(jsonb_agg(c.id order by c.created_at, c.id), '[]'::jsonb) from public.comp_day_ledger c where c.reference_type = 'recovery_classification' and c.reference_id = v_existing.id));
+    return public.lbc_class_result_json(v_existing.id, true);
   end if;
+
+  if v_reason = '' then raise exception 'A reason is required: say where the dates come from.'; end if;
+  if length(v_reason) > 500 then raise exception 'The reason must be 500 characters or fewer.'; end if;
+  if e.employment_status <> 'active' then raise exception 'Only an active employee can have Recovery days classified.'; end if;
 
   if p_evidence_token is null or btrim(p_evidence_token) = '' then
     raise exception 'Reload this form before classifying: the evidence reference is missing.' using errcode = '40001';
@@ -251,6 +288,9 @@ begin
   end if;
 
   v_chk := public.lbc_classify_check(e.id, p_credit_id, p_breakdown);
+  -- every part derived again under the lock (effective earned and expiry date, amount, lapse state) against what the preview showed: any material difference needs a fresh preview, nothing written
+  v_why := public.lbc_reviewed_mismatch(p_breakdown, v_chk -> 'pieces');
+  if v_why is not null then raise exception '%', v_why using errcode = '40001'; end if;
   if jsonb_array_length(v_chk -> 'problems') > 0 then raise exception '%', v_chk -> 'problems' ->> 0; end if;
   v_remaining := (v_chk ->> 'remaining')::numeric;
   select c.reference_id into v_conf from public.comp_day_ledger c where c.id = p_credit_id and c.reference_type = 'balance_confirmation';
@@ -269,21 +309,65 @@ begin
     values (e.id, coalesce((v_item ->> 'earned_date')::date, (now() at time zone public.country_timezone(e.country_code))::date), 'earned', (v_item ->> 'days')::numeric, 'classified_recovery',
             (v_item ->> 'expiry_date')::date, 'recovery_classification', v_id, auth.uid(), 'lbc:class:' || v_id::text || ':' || v_idx::text);
   end loop;
-  insert into public.recovery_credit_classifications (id, employee_id, company_id, credit_id, confirmation_id, classified_days, lapsing_days, breakdown, reversal_id, reason, boundary_at, evidence_token, request_hash, idempotency_key, created_by)
-  values (v_id, e.id, e.company_id, p_credit_id, v_conf, v_remaining, (v_chk ->> 'lapsing')::numeric, v_chk -> 'pieces', v_rev, v_reason, clock_timestamp(), p_evidence_token, v_hash, v_key, auth.uid());
-
   v_after := public.comp_day_spendable(e.id);
   select r.review_needed into v_review_after from public.comp_day_replay(e.id) r;
   if v_after is null or abs(v_after - (v_before - (v_chk ->> 'lapsing')::numeric)) > 0.004 or coalesce(v_review_after, 0) > coalesce(v_review_before, 0) then
     raise exception 'The Recovery balance did not match the expected result after classifying (before %, after %). Nothing was saved.', v_before, coalesce(v_after::text, 'unreadable');
   end if;
+  insert into public.recovery_credit_classifications (id, employee_id, company_id, credit_id, confirmation_id, classified_days, lapsing_days, breakdown, reversal_id, reason, boundary_at, spendable_before, spendable_after, evidence_token, request_hash, idempotency_key, created_by)
+  values (v_id, e.id, e.company_id, p_credit_id, v_conf, v_remaining, (v_chk ->> 'lapsing')::numeric, v_chk -> 'pieces', v_rev, v_reason, clock_timestamp(), v_before, v_after, p_evidence_token, v_hash, v_key, auth.uid());
 
-  return jsonb_build_object('replayed', false, 'classification_id', v_id, 'credit_id', p_credit_id, 'classified_days', v_remaining, 'lapsing_days', (v_chk ->> 'lapsing')::numeric,
-    'pieces', v_chk -> 'pieces', 'spendable_before', v_before, 'spendable_after', v_after,
-    'ledger_entry_ids', (select coalesce(jsonb_agg(c.id order by c.created_at, c.id), '[]'::jsonb) from public.comp_day_ledger c where c.reference_type = 'recovery_classification' and c.reference_id = v_id));
+  return public.lbc_class_result_json(v_id, false);
 end;
 $$;
 revoke all on function public.hr_classify_recovery_credit(uuid, uuid, jsonb, text, text, text) from public, anon;
 grant execute on function public.hr_classify_recovery_credit(uuid, uuid, jsonb, text, text, text) to authenticated;
+
+-- READ-ONLY replay receipt for the web (the action asks this BEFORE it rechecks balances or credits, so a retry of a committed call is recognised).
+--   p_kind 'confirm':  p_request = {confirmed_through, annual: {figure, mode} | null, recovery: {figure, acknowledge_unclassified, breakdown: [{days, earned_date, expiry_date, note}]} | null, reason}
+--   p_kind 'classify': p_request = {credit_id, breakdown: [{days, earned_date, expiry_date, note, acknowledge_lapsed}], reason}
+-- Returns NULL when THIS actor never used the key for THIS employee (another actor's, another employee's or an unused key all read as NULL: nothing about them is revealed);
+-- {"status": "replay", "result": <exactly what the original call returned, replayed = true>} when the request matches the stored one;
+-- {"status": "conflict"} when the key exists for this actor and employee but the request differs. Writes nothing. HR Admin of the employee's company only (the same denial text as the saves).
+create or replace function public.hr_replay_receipt(p_employee_id uuid, p_kind text, p_idempotency_key text, p_request jsonb)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  e public.employees%rowtype;
+  v_key text := btrim(coalesce(p_idempotency_key, ''));
+  v_denied text;
+  v_hash text;
+  v_conf public.leave_balance_confirmations%rowtype;
+  v_cls public.recovery_credit_classifications%rowtype;
+begin
+  if p_kind is null or p_kind not in ('confirm', 'classify') then raise exception 'The receipt kind must be confirm or classify.'; end if;
+  v_denied := case when p_kind = 'confirm' then 'Only HR Admin of this employee''s company may confirm leave balances.' else 'Only HR Admin of this employee''s company may classify Recovery days.' end;
+  if auth.uid() is null or not public.pay_session_active() then raise exception '%', v_denied using errcode = '42501'; end if;
+  select * into e from public.employees where id = p_employee_id and deleted_at is null;
+  if e.id is null or not public.has_role('hr_admin', e.company_id, e.country_code) then raise exception '%', v_denied using errcode = '42501'; end if;
+  if v_key = '' or length(v_key) > 200 then return null; end if;
+  if p_request is null or jsonb_typeof(p_request) <> 'object' then raise exception 'The request to compare is not valid.'; end if;
+
+  if p_kind = 'confirm' then
+    select * into v_conf from public.leave_balance_confirmations c where c.idempotency_key = v_key and c.employee_id = e.id and c.created_by = auth.uid() order by c.created_at limit 1;
+    if v_conf.id is null then return null; end if;
+    v_hash := public.lbc_confirm_request_hash(e.id, nullif(p_request ->> 'confirmed_through', '')::date, nullif(p_request -> 'annual', 'null'::jsonb), nullif(p_request -> 'recovery', 'null'::jsonb), p_request ->> 'reason');
+    if v_conf.request_hash <> v_hash then return jsonb_build_object('status', 'conflict'); end if;
+    return jsonb_build_object('status', 'replay', 'result', public.lbc_result_json(v_key, true));
+  end if;
+
+  select * into v_cls from public.recovery_credit_classifications c where c.idempotency_key = v_key and c.employee_id = e.id and c.created_by = auth.uid();
+  if v_cls.id is null then return null; end if;
+  v_hash := public.lbc_classify_request_hash(e.id, nullif(p_request ->> 'credit_id', '')::uuid, p_request -> 'breakdown', p_request ->> 'reason');
+  if v_cls.request_hash <> v_hash then return jsonb_build_object('status', 'conflict'); end if;
+  return jsonb_build_object('status', 'replay', 'result', public.lbc_class_result_json(v_cls.id, true));
+end;
+$$;
+revoke all on function public.hr_replay_receipt(uuid, text, text, jsonb) from public, anon;
+grant execute on function public.hr_replay_receipt(uuid, text, text, jsonb) to authenticated;
 
 commit;

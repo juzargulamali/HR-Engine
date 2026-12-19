@@ -28,6 +28,15 @@
 -- WRITER ORDER: trigger leave_ledger_employee_lock (before insert on leave_ledger) takes the comp lock then the leave lock for every writer and stamps created_at with clock_timestamp() (an explicit created_at is untouched); confirmations stamp their ledger rows and boundary_at with
 --   the SAME instant taken under the locks, so a grant committed later always sorts after the boundary (lbc_annual_grants_after and the TS classifier agree).
 -- FACTS: annual.safe_unconfirmed_path, annual.future_deducted_note, annual.fresh_start_allowed (false once any Annual row or a current confirmation exists), recovery.fresh_zero_allowed, automation_next.* (a saved confirmation is a stored baseline, not an active job; the job switch is read live).
+-- CLOSEOUT (focused pass on PR #131, edited in place: rows 77-79 are unpublished and unapplied):
+--   * DEFAULT DATE: the joining-date default is only for the first-time flow (a fresh candidate with NO confirmation of either kind, current or superseded). Everyone else defaults to employee-local today.
+--   * LATER CONFIRMATIONS: a date earlier than the confirmed_through of any later confirmation of that kind is NOT reconstructable (facts say so, figure_as_of_date = null, and the save refuses): that confirmation's postings would show as an earlier balance
+--     and a superseding correction at the earlier date would restart accrual the later confirmation already covers.
+--   * RECOVERY PARTS: reversed dates (earned after expiry) are refused; each reviewed part carries reviewed = {days, earned_date, expiry_date, lapsed} from hr_preview_recovery_breakdown / hr_preview_recovery_classification and the save re-derives every part under the
+--     lock and refuses ANY material difference as stale (40001, zero writes), e.g. when the Recovery window rule changed after the preview.
+--   * BASIS OWNERSHIP: at save the basis must have been issued to the authenticated HR user (issued_by = auth.uid()) for the employee's CURRENT company.
+--   * REPLAY FIRST: the idempotency key is looked up under the lock BEFORE any other check; it replays only for the same actor, the same employee and the same normalised request (figure, mode, date, reason, Recovery parts: never the basis id or the reviewed dates).
+--     The replay result is exactly the original result with replayed = true. hr_replay_receipt (row 78) lets the web ask the same question read-only.
 -- DEPENDS ON rows 69-76 (20270123000100 .. 000800). ROLLBACK: supabase/manual-sql/lvauto_90_rollback.sql (refuses once any confirmation exists with a posted ledger row; never deletes a staff balance).
 begin;
 
@@ -704,6 +713,140 @@ end;
 $$;
 revoke all on function comp_day_replay_lots(uuid, date) from public, anon, authenticated;
 
+-- The request as the person made it, normalised for the idempotency check: figures to two decimals, blank dates and notes as null, Recovery parts in order. The entitlement basis id, the evidence token and the reviewed dates are EVIDENCE, not the request, and
+-- are never part of it (a retry may carry a different basis or none). Used by the saves and by hr_replay_receipt so all of them ask the same question.
+create or replace function public.lbc_norm_breakdown(p_breakdown jsonb, p_with_ack boolean)
+returns jsonb
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select case when p_breakdown is null or jsonb_typeof(p_breakdown) <> 'array' then '[]'::jsonb else coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'days', case when jsonb_typeof(x.v -> 'days') = 'number' then to_jsonb(round((x.v ->> 'days')::numeric, 2)) else x.v -> 'days' end,
+             'earned_date', to_jsonb(nullif(x.v ->> 'earned_date', '')),
+             'expiry_date', to_jsonb(nullif(x.v ->> 'expiry_date', '')),
+             'note', to_jsonb(nullif(btrim(coalesce(x.v ->> 'note', '')), ''))) ||
+           case when p_with_ack then jsonb_build_object('acknowledge_lapsed', coalesce(jsonb_typeof(x.v -> 'acknowledge_lapsed') = 'boolean' and (x.v ->> 'acknowledge_lapsed')::boolean, false)) else '{}'::jsonb end
+           order by x.n)
+    from jsonb_array_elements(p_breakdown) with ordinality as x(v, n)), '[]'::jsonb) end;
+$$;
+revoke all on function public.lbc_norm_breakdown(jsonb, boolean) from public, anon, authenticated;
+
+create or replace function public.lbc_confirm_request_hash(p_employee uuid, p_through date, p_annual jsonb, p_recovery jsonb, p_reason text)
+returns text
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select md5(jsonb_build_object('kind', 'confirm', 'employee', p_employee, 'through', p_through,
+    'annual', case when p_annual is null or jsonb_typeof(p_annual) <> 'object' then p_annual else jsonb_build_object(
+        'figure', case when jsonb_typeof(p_annual -> 'figure') = 'number' then to_jsonb(round((p_annual ->> 'figure')::numeric, 2)) else p_annual -> 'figure' end, 'mode', p_annual -> 'mode') end,
+    'recovery', case when p_recovery is null or jsonb_typeof(p_recovery) <> 'object' then p_recovery else jsonb_build_object(
+        'figure', case when jsonb_typeof(p_recovery -> 'figure') = 'number' then to_jsonb(round((p_recovery ->> 'figure')::numeric, 2)) else p_recovery -> 'figure' end,
+        'acknowledge_unclassified', coalesce(jsonb_typeof(p_recovery -> 'acknowledge_unclassified') = 'boolean' and (p_recovery ->> 'acknowledge_unclassified')::boolean, false),
+        'breakdown', public.lbc_norm_breakdown(p_recovery -> 'breakdown', false)) end,
+    'reason', btrim(coalesce(p_reason, '')))::text);
+$$;
+revoke all on function public.lbc_confirm_request_hash(uuid, date, jsonb, jsonb, text) from public, anon, authenticated;
+
+-- The reviewed dates of each Recovery part against the dates derived NOW (under the save lock). Returns NULL when every part matches, else the plain reason. A part the derivation refused (it has a problem of its own) is not compared: the problem is raised instead.
+-- Each breakdown item carries reviewed = {days, earned_date, expiry_date, lapsed}: exactly what the preview showed (the web sends it back unchanged).
+create or replace function public.lbc_reviewed_mismatch(p_breakdown jsonb, p_pieces jsonb)
+returns text
+language plpgsql
+immutable
+set search_path = public, pg_temp
+as $$
+declare
+  v_item jsonb;
+  v_rev jsonb;
+  v_piece jsonb;
+  v_part int := 0;
+begin
+  if p_breakdown is null or jsonb_typeof(p_breakdown) <> 'array' then return null; end if;
+  for v_item in select x from jsonb_array_elements(p_breakdown) x loop
+    v_part := v_part + 1;
+    select pc into v_piece from jsonb_array_elements(coalesce(p_pieces, '[]'::jsonb)) pc where (pc ->> 'part')::int = v_part;
+    if v_piece is null then continue; end if;
+    v_rev := v_item -> 'reviewed';
+    if v_rev is null or jsonb_typeof(v_rev) <> 'object' then
+      return 'Preview again: the dates reviewed for Recovery part ' || v_part || ' are missing.';
+    end if;
+    if jsonb_typeof(v_rev -> 'days') is distinct from 'number' or round((v_rev ->> 'days')::numeric, 2) <> round((v_piece ->> 'days')::numeric, 2)
+       or (v_rev ->> 'earned_date') is distinct from (v_piece ->> 'earned_date')
+       or (v_rev ->> 'expiry_date') is distinct from (v_piece ->> 'expiry_date')
+       or jsonb_typeof(v_rev -> 'lapsed') is distinct from 'boolean' or (v_rev ->> 'lapsed')::boolean is distinct from (v_piece ->> 'lapsed')::boolean then
+      return 'The dates or amount of Recovery part ' || v_part || ' changed since you previewed (for example the Recovery window rule). Preview again.';
+    end if;
+  end loop;
+  return null;
+end;
+$$;
+revoke all on function public.lbc_reviewed_mismatch(jsonb, jsonb) from public, anon, authenticated;
+
+-- The Recovery parts of an initial entry (a figure ABOVE the shared balance with dates): the effective earned and expiry date of each part, the amount, and every problem. No authorisation (callers authorise).
+-- Returns {pieces: [{part, days, earned_date, expiry_date, expiry_source, lapsed, note}], sum, problems: [text]}. A part with a problem of its own is left out of pieces.
+create or replace function public.lbc_confirm_pieces(p_employee_id uuid, p_through date, p_breakdown jsonb)
+returns jsonb
+language plpgsql
+stable
+set search_path = public, pg_temp
+as $$
+declare
+  e public.employees%rowtype;
+  v_item jsonb;
+  v_idx int := 0;
+  v_days numeric;
+  v_earned date;
+  v_expiry date;
+  v_exp jsonb;
+  v_sum numeric := 0;
+  v_pieces jsonb := '[]'::jsonb;
+  v_problems text[] := '{}';
+begin
+  select * into e from public.employees where id = p_employee_id and deleted_at is null;
+  if e.id is null then return jsonb_build_object('pieces', '[]'::jsonb, 'sum', 0, 'problems', to_jsonb(array['Employee not found.']::text[])); end if;
+  if p_breakdown is null or jsonb_typeof(p_breakdown) <> 'array' then return jsonb_build_object('pieces', '[]'::jsonb, 'sum', 0, 'problems', '[]'::jsonb); end if;
+  for v_item in select x from jsonb_array_elements(p_breakdown) x loop
+    v_idx := v_idx + 1;
+    if jsonb_typeof(v_item -> 'days') is distinct from 'number' or (v_item ->> 'days')::numeric <= 0 then
+      v_problems := array_append(v_problems, 'Part ' || v_idx || ' of the Recovery breakdown needs a number of days above 0.');
+      continue;
+    end if;
+    v_days := round((v_item ->> 'days')::numeric, 2);
+    v_earned := nullif(v_item ->> 'earned_date', '')::date;
+    v_expiry := nullif(v_item ->> 'expiry_date', '')::date;
+    if v_earned is null and v_expiry is null then
+      v_problems := array_append(v_problems, 'Part ' || v_idx || ' of the Recovery breakdown needs an earned date or an expiry date.');
+      continue;
+    end if;
+    if v_earned is not null and v_expiry is not null and v_earned > v_expiry then
+      v_problems := array_append(v_problems, 'Part ' || v_idx || ' is not valid: its earned date is after its expiry date. Check the two dates.');
+      continue;
+    end if;
+    if v_earned is not null and (v_earned < e.hire_date or v_earned > p_through) then
+      v_problems := array_append(v_problems, 'Part ' || v_idx || ' has an earned date outside the hire date and the confirmation date.');
+      continue;
+    end if;
+    if v_expiry is null then
+      v_exp := public.lbc_recovery_expiry(e.id, v_earned);
+      v_expiry := v_earned + (v_exp ->> 'days')::int;
+    else
+      v_exp := jsonb_build_object('days', null, 'source', 'given_expiry_date');
+    end if;
+    if v_expiry <= p_through then
+      v_problems := array_append(v_problems, 'Part ' || v_idx || ' has already expired on ' || v_expiry::text || ' (it would not be spendable). Leave expired days out of the figure.');
+    end if;
+    v_sum := v_sum + v_days;
+    v_pieces := v_pieces || jsonb_build_object('part', v_idx, 'days', v_days, 'earned_date', v_earned, 'expiry_date', v_expiry, 'expiry_source', v_exp ->> 'source', 'lapsed', v_expiry <= p_through,
+                  'note', nullif(btrim(coalesce(v_item ->> 'note', '')), ''));
+  end loop;
+  return jsonb_build_object('pieces', v_pieces, 'sum', round(v_sum, 2), 'problems', to_jsonb(v_problems));
+end;
+$$;
+revoke all on function public.lbc_confirm_pieces(uuid, date, jsonb) from public, anon, authenticated;
+
 create or replace function public.lbc_conf_json(c public.leave_balance_confirmations)
 returns jsonb
 language sql
@@ -791,6 +934,9 @@ declare
   v_job_a boolean;
   v_job_r boolean;
   v_held text;
+  v_has_conf boolean;
+  v_later_a date;
+  v_later_r date;
 begin
   select * into e from public.employees where id = p_employee_id and deleted_at is null;
   if e.id is null then return null; end if;
@@ -801,7 +947,12 @@ begin
          and not exists (select 1 from public.leave_requests r where r.employee_id = e.id and r.deleted_at is null and r.leave_type_code = 'annual')
          and e.created_at <= ((e.hire_date::timestamp at time zone 'UTC') + interval '2 days' - interval '1 millisecond')
     into v_fresh_candidate;
-  v_through := coalesce(p_through, case when v_fresh_candidate and e.hire_date <= v_today then e.hire_date else v_today end);
+  -- The joining-date default belongs to the FIRST-TIME flow only: a fresh candidate with no confirmation of either kind, current or superseded. After any confirmation (even a 0/0 that posted nothing) the default is employee-local today.
+  select exists (select 1 from public.leave_balance_confirmations c where c.employee_id = e.id) into v_has_conf;
+  v_through := coalesce(p_through, case when v_fresh_candidate and not v_has_conf and e.hire_date <= v_today then e.hire_date else v_today end);
+  -- the latest date any confirmation of each kind was made through: a date before it cannot be rebuilt (that confirmation's postings would show as an earlier balance)
+  select max(c.confirmed_through) filter (where c.leave_kind = 'annual'), max(c.confirmed_through) filter (where c.leave_kind = 'recovery') into v_later_a, v_later_r
+    from public.leave_balance_confirmations c where c.employee_id = e.id;
 
   select exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual' and coalesce(l.reference_type, '') <> 'balance_confirmation'),
          exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual' and l.reference_type = 'opening_balance'),
@@ -820,6 +971,8 @@ begin
     v_a_recon := false; v_a_note := 'The confirmation date cannot be in the future.';
   elsif v_through < e.hire_date then
     v_a_recon := false; v_a_note := 'The confirmation date cannot be before the hire date: nothing accrues before employment.';
+  elsif v_later_a is not null and v_later_a > v_through then
+    v_a_recon := false; v_a_note := 'A later confirmation (through ' || v_later_a::text || ') already exists, so the balance on that earlier day cannot be rebuilt: the later confirmation''s postings would show as an earlier balance. Confirm the figure the person has today instead.';
   elsif v_through < v_today and exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual' and coalesce(l.reference_type, '') <> 'balance_confirmation'
                                           and (l.created_at at time zone public.country_timezone(e.country_code))::date > v_through) then
     v_a_recon := false; v_a_note := 'Annual Leave was recorded after that date, so the balance on that day cannot be rebuilt reliably. Confirm the figure the person has today instead.';
@@ -877,6 +1030,8 @@ begin
     v_r_recon := false; v_r_note := 'The confirmation date cannot be in the future.';
   elsif v_through < e.hire_date then
     v_r_recon := false; v_r_note := 'The confirmation date cannot be before the hire date: nothing accrues before employment.';
+  elsif v_later_r is not null and v_later_r > v_through then
+    v_r_recon := false; v_r_note := 'A later confirmation (through ' || v_later_r::text || ') already exists, so the balance on that earlier day cannot be rebuilt: the later confirmation''s postings would show as an earlier balance. Confirm the figure the person has today instead.';
   elsif v_through < v_today and exists (select 1 from public.comp_day_ledger c where c.employee_id = e.id and coalesce(c.reference_type, '') <> 'balance_confirmation'
                                           and (c.created_at at time zone public.country_timezone(e.country_code))::date > v_through) then
     v_r_recon := false; v_r_note := 'Recovery Leave was recorded after that date, so the balance on that day cannot be rebuilt reliably. Confirm the figure the person has today instead.';
@@ -927,7 +1082,7 @@ begin
     'confirmed_through', v_through,
     'evidence_token', public.lbc_evidence_token(e.id),
     'annual', jsonb_build_object('status', v_a_status, 'reasons', to_jsonb(v_a_reasons), 'ledger_net', v_net, 'future_deducted_days', v_future,
-        'figure_as_of_date', case when v_future is null then null else round(v_net + v_future, 2) end, 'pending_request_days', v_pending,
+        'figure_as_of_date', case when v_future is null or not v_a_recon then null else round(v_net + v_future, 2) end, 'pending_request_days', v_pending,
         'has_ledger_history', v_has_hist, 'has_opening_balance', v_has_open, 'has_untagged_adjustment', v_has_untag, 'has_orphan_reversal', v_orphan,
         'reconstructable', v_a_recon, 'reconstruct_note', v_a_note,
         'fresh_start_allowed', (v_fresh_candidate and v_through = e.hire_date and e.hire_date <= v_today and not v_any_annual and v_a_cur.id is null),
@@ -997,6 +1152,44 @@ $$;
 revoke all on function public.hr_leave_balance_facts(uuid, date) from public, anon;
 grant execute on function public.hr_leave_balance_facts(uuid, date) to authenticated;
 
+-- READ-ONLY preview of the dated Recovery parts of a confirmation (a Recovery figure above the shared balance, with dates): the EFFECTIVE earned and expiry date of each part (an earned-only part takes its expiry from the existing Recovery window rule), its amount and
+-- lapse state, and every problem (reversed dates, already expired, ...). The web shows these dates and sends each part back as reviewed = {days, earned_date, expiry_date, lapsed}; the save derives them again under the lock and refuses any difference as stale.
+-- Returns {valid, problems, pieces: [{part, days, earned_date, expiry_date, expiry_source, lapsed, note}], sum}.
+create or replace function public.hr_preview_recovery_breakdown(p_employee_id uuid, p_confirmed_through date, p_breakdown jsonb)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_company uuid;
+  v_country text;
+  v_hire date;
+  v_today date;
+  v_chk jsonb;
+  v_probs jsonb;
+begin
+  if auth.uid() is null or not public.pay_session_active() then
+    raise exception 'Only HR Admin of this employee''s company may confirm leave balances.' using errcode = '42501';
+  end if;
+  select e.company_id, e.country_code, e.hire_date into v_company, v_country, v_hire from public.employees e where e.id = p_employee_id and e.deleted_at is null;
+  perform public.lbc_assert_hr(v_company, v_country);
+  v_today := (now() at time zone public.country_timezone(v_country))::date;
+  if p_confirmed_through is null or p_confirmed_through > v_today or p_confirmed_through < v_hire then
+    return jsonb_build_object('valid', false, 'problems', to_jsonb(array['Choose a confirmation date between the hire date and today.']::text[]), 'pieces', '[]'::jsonb, 'sum', 0);
+  end if;
+  if p_breakdown is null or jsonb_typeof(p_breakdown) <> 'array' or jsonb_array_length(p_breakdown) = 0 then
+    return jsonb_build_object('valid', false, 'problems', to_jsonb(array['Enter the earned or expiry date of each part.']::text[]), 'pieces', '[]'::jsonb, 'sum', 0);
+  end if;
+  v_chk := public.lbc_confirm_pieces(p_employee_id, p_confirmed_through, p_breakdown);
+  v_probs := v_chk -> 'problems';
+  return jsonb_build_object('valid', jsonb_array_length(v_probs) = 0, 'problems', v_probs, 'pieces', v_chk -> 'pieces', 'sum', v_chk -> 'sum');
+end;
+$$;
+revoke all on function public.hr_preview_recovery_breakdown(uuid, date, jsonb) from public, anon;
+grant execute on function public.hr_preview_recovery_breakdown(uuid, date, jsonb) to authenticated;
+
 -- 4. The confirmation ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 create or replace function public.hr_confirm_leave_balances(
   p_employee_id uuid, p_confirmed_through date, p_annual jsonb, p_recovery jsonb, p_reason text, p_evidence_token text, p_idempotency_key text)
@@ -1027,7 +1220,7 @@ declare
   -- recovery
   v_r_fig numeric; v_r_spend numeric; v_r_delta numeric; v_r_ack boolean; v_r_break jsonb; v_r_sum numeric := 0; v_r_unclass numeric := 0; v_r_kind text; v_r_review int;
   v_item jsonb; v_idx int := 0; v_days numeric; v_earned date; v_expiry date; v_exp jsonb; v_pieces jsonb := '[]'::jsonb;
-  v_has_window_credit boolean; v_lot record; v_lots_ok int; v_lot_id uuid; v_after numeric;
+  v_has_window_credit boolean; v_lot record; v_lots_ok int; v_lot_id uuid; v_after numeric; v_chk jsonb; v_why text;
 begin
   if auth.uid() is null or not public.pay_session_active() then
     raise exception 'Only HR Admin of this employee''s company may confirm leave balances.' using errcode = '42501';
@@ -1036,24 +1229,27 @@ begin
   perform public.lbc_assert_hr(e.company_id, e.country_code);
 
   if v_key = '' or length(v_key) > 200 then raise exception 'A request reference is required.'; end if;
+
+  -- The same two locks every ledger writer takes (approval, cancellation, review, accrual and expiry batches), in a fixed order.
+  perform pg_advisory_xact_lock(hashtext('comp_day_ledger:' || e.id::text));
+  perform pg_advisory_xact_lock(hashtext('leave_ledger:' || e.id::text));
+
+  -- REPLAY FIRST: before ANY other check (evidence, preview basis, employee state, balances). A retry of a committed call returns the original result. The key replays only for the SAME actor, the SAME employee and the SAME request;
+  -- anything else under that key is refused with a message that does not describe the other person's confirmation.
+  v_hash := public.lbc_confirm_request_hash(e.id, p_confirmed_through, p_annual, p_recovery, v_reason);
+  if exists (select 1 from public.leave_balance_confirmations c where c.idempotency_key = v_key) then
+    if exists (select 1 from public.leave_balance_confirmations c where c.idempotency_key = v_key and (c.request_hash <> v_hash or c.employee_id <> e.id or c.created_by <> auth.uid())) then
+      raise exception 'This request reference was already used for a different confirmation. Reload the page and confirm again.' using errcode = '22023';
+    end if;
+    return public.lbc_result_json(v_key, true);
+  end if;
+
   if p_confirmed_through is null then raise exception 'Choose the date the figures are confirmed through.'; end if;
   if p_annual is null and p_recovery is null then raise exception 'Enter at least one figure: Annual days, Recovery days, or both. A blank figure stays unconfirmed.'; end if;
   if p_annual is not null and jsonb_typeof(p_annual) <> 'object' then raise exception 'The Annual figure is not valid.'; end if;
   if p_recovery is not null and jsonb_typeof(p_recovery) <> 'object' then raise exception 'The Recovery figure is not valid.'; end if;
   if length(v_reason) > 500 then raise exception 'The reason must be 500 characters or fewer.'; end if;
   if e.employment_status <> 'active' then raise exception 'Only an active employee can have balances confirmed.'; end if;
-
-  -- The same two locks every ledger writer takes (approval, cancellation, review, accrual and expiry batches), in a fixed order.
-  perform pg_advisory_xact_lock(hashtext('comp_day_ledger:' || e.id::text));
-  perform pg_advisory_xact_lock(hashtext('leave_ledger:' || e.id::text));
-
-  v_hash := md5(jsonb_build_object('employee', e.id, 'through', p_confirmed_through, 'annual', p_annual, 'recovery', p_recovery, 'reason', v_reason)::text);
-  if exists (select 1 from public.leave_balance_confirmations c where c.idempotency_key = v_key) then
-    if exists (select 1 from public.leave_balance_confirmations c where c.idempotency_key = v_key and (c.request_hash <> v_hash or c.employee_id <> e.id)) then
-      raise exception 'This request reference was already used for a different confirmation. Reload the page and confirm again.' using errcode = '22023';
-    end if;
-    return public.lbc_result_json(v_key, true);
-  end if;
 
   if p_evidence_token is null or btrim(p_evidence_token) = '' then
     raise exception 'Reload this form before confirming: the evidence reference is missing.' using errcode = '40001';
@@ -1087,6 +1283,10 @@ begin
     end;
     if v_b.id is null or v_b.employee_id <> e.id or v_b.confirmed_through <> p_confirmed_through or v_b.mode <> v_a_mode then
       raise exception 'Preview again: the entitlement basis does not belong to this confirmation.' using errcode = '40001';
+    end if;
+    -- the preview belongs to the HR user who made it and to the employee's company AS IT IS NOW: a second authorised HR Admin (or a move to another company) needs their own fresh preview
+    if v_b.issued_by is distinct from auth.uid() or v_b.company_id is distinct from e.company_id then
+      raise exception 'This preview was prepared for someone else or for another company. Preview again.' using errcode = '40001';
     end if;
     if v_b.consumed_at is not null then raise exception 'This preview was already used. Preview again.' using errcode = '40001'; end if;
     if v_b.expires_at <= clock_timestamp() then raise exception 'The preview is older than 15 minutes. Preview again.' using errcode = '40001'; end if;
@@ -1144,24 +1344,13 @@ begin
       end if;
       if jsonb_array_length(v_r_break) > 0 and v_r_ack then raise exception 'Either enter the dates of the extra days or acknowledge they are unclassified, not both.'; end if;
       if jsonb_array_length(v_r_break) > 0 then
-        for v_item in select x from jsonb_array_elements(v_r_break) x loop
-          v_idx := v_idx + 1;
-          if jsonb_typeof(v_item -> 'days') is distinct from 'number' or (v_item ->> 'days')::numeric <= 0 then raise exception 'Part % of the Recovery breakdown needs a number of days above 0.', v_idx; end if;
-          v_days := round((v_item ->> 'days')::numeric, 2);
-          v_earned := nullif(v_item ->> 'earned_date', '')::date;
-          v_expiry := nullif(v_item ->> 'expiry_date', '')::date;
-          if v_earned is null and v_expiry is null then raise exception 'Part % of the Recovery breakdown needs an earned date or an expiry date.', v_idx; end if;
-          if v_earned is not null and (v_earned < e.hire_date or v_earned > p_confirmed_through) then raise exception 'Part % has an earned date outside the hire date and the confirmation date.', v_idx; end if;
-          if v_expiry is null then
-            v_exp := public.lbc_recovery_expiry(e.id, v_earned);
-            v_expiry := v_earned + (v_exp ->> 'days')::int;
-          else
-            v_exp := jsonb_build_object('days', null, 'source', 'given_expiry_date');
-          end if;
-          if v_expiry <= p_confirmed_through then raise exception 'Part % has already expired on % (it would not be spendable). Leave expired days out of the figure.', v_idx, v_expiry; end if;
-          v_r_sum := v_r_sum + v_days;
-          v_pieces := v_pieces || jsonb_build_object('days', v_days, 'earned_date', v_earned, 'expiry_date', v_expiry, 'expiry_source', v_exp ->> 'source', 'note', nullif(btrim(coalesce(v_item ->> 'note', '')), ''));
-        end loop;
+        -- every part is derived again NOW, under the locks: effective earned and expiry dates (the Recovery window rule), amount and lapse state, and compared with what the preview showed
+        v_chk := public.lbc_confirm_pieces(e.id, p_confirmed_through, v_r_break);
+        v_pieces := v_chk -> 'pieces';
+        v_why := public.lbc_reviewed_mismatch(v_r_break, v_pieces);
+        if v_why is not null then raise exception '%', v_why using errcode = '40001'; end if;
+        if jsonb_array_length(v_chk -> 'problems') > 0 then raise exception '%', v_chk -> 'problems' ->> 0; end if;
+        v_r_sum := (v_chk ->> 'sum')::numeric;
         if round(v_r_sum, 2) <> v_r_delta then raise exception 'The Recovery breakdown adds up to % but the increase is %. They must match exactly.', round(v_r_sum, 2), v_r_delta; end if;
       else
         v_r_unclass := v_r_delta;

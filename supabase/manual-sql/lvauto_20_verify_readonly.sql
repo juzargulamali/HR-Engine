@@ -23,6 +23,13 @@ with fn(sig, role_ok, role_no, what, definer) as (values
   ('public.lbc_entitlement_to_date(uuid,date)',                                         null,            'authenticated', 'internal helper', false),
   ('public.lbc_active_leave_policy_id(text,date)',                                      null,            'authenticated', 'internal helper', false),
   ('public.lbc_actor_is_hr(uuid,uuid,text)',                                            null,            'authenticated', 'internal helper', false),
+  ('public.hr_replay_receipt(uuid,text,text,jsonb)',                                    'authenticated', 'anon', 'HR replay receipt RPC (read-only)', true),
+  ('public.hr_preview_recovery_breakdown(uuid,date,jsonb)',                             'authenticated', 'anon', 'HR Recovery parts preview RPC (read-only)', true),
+  ('public.lbc_confirm_request_hash(uuid,date,jsonb,jsonb,text)',                       null,            'authenticated', 'internal helper', false),
+  ('public.lbc_classify_request_hash(uuid,uuid,jsonb,text)',                            null,            'authenticated', 'internal helper', false),
+  ('public.lbc_confirm_pieces(uuid,date,jsonb)',                                        null,            'authenticated', 'internal helper', false),
+  ('public.lbc_reviewed_mismatch(jsonb,jsonb)',                                         null,            'authenticated', 'internal helper', false),
+  ('public.lbc_class_result_json(uuid,boolean)',                                        null,            'authenticated', 'internal helper', false),
   ('public.lbc_annual_future_detail(uuid,date)',                                        null,            'authenticated', 'internal helper', false),
   ('public.leave_ledger_employee_lock()',                                               null,            'authenticated', 'ledger writer lock trigger function', false)
 ), fnrows as (
@@ -68,9 +75,10 @@ union all select 60, 'check', 'no employee has two current confirmations of the 
 union all select 61, 'check', 'a ledger row posted by a confirmation always has its confirmation row (no orphan)',
        case when not exists (select 1 from leave_ledger l where l.reference_type = 'balance_confirmation' and not exists (select 1 from leave_balance_confirmations c where c.id = l.reference_id))
              and not exists (select 1 from comp_day_ledger l where l.reference_type = 'balance_confirmation' and not exists (select 1 from leave_balance_confirmations c where c.id = l.reference_id)) then 'OK' else 'NOT OK' end
-union all select 62, 'check', 'every current confirmation has resulting_balance >= 0 and posted_delta equals the ledger rows it posted (annual leave)',
+union all select 62, 'check', 'every annual confirmation (current and superseded) has resulting_balance >= 0 and posted_delta equal to the SUM of ALL the annual ledger rows it posted (the joining-date grant and the difference row together: posted_delta already includes the grant)',
        case when not exists (select 1 from leave_balance_confirmations c where c.leave_kind = 'annual' and c.status in ('current', 'superseded')
-                              and c.posted_delta + c.grant_due <> coalesce((select sum(l.amount_days) from leave_ledger l where l.reference_type = 'balance_confirmation' and l.reference_id = c.id), 0)) then 'OK' else 'NOT OK' end
+                              and (c.resulting_balance < 0
+                                   or c.posted_delta <> coalesce((select sum(l.amount_days) from leave_ledger l where l.reference_type = 'balance_confirmation' and l.reference_id = c.id and l.leave_type_code = 'annual'), 0))) then 'OK' else 'NOT OK' end
 union all select 54, 'check', 'leave_entitlement_bases exists, row level security is on, and no API role (anon, authenticated) has any privilege on it',
        case when to_regclass('public.leave_entitlement_bases') is null then 'NOT OK (missing)'
             when not (select relrowsecurity from pg_class where oid = 'public.leave_entitlement_bases'::regclass) then 'NOT OK (row level security off)'

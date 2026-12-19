@@ -80,9 +80,18 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
     return { figure, mode, basis_id: (r[0]!.v as Row).basis_id as string };
   }
   type Args = { through?: string; annual?: Row | null; recovery?: Row | null; reason?: string | null; token?: string; key?: string };
+  /** The preview's effective dates echoed back per Recovery part as reviewed (what the web does); a part the database refused carries none. */
+  async function echoParts(uid: string, emp: string, through: string, parts: Row[]): Promise<Row[]> {
+    const pv = await db.asUser(uid, async (q) => (await q("select hr_preview_recovery_breakdown($1, $2, $3::jsonb) as v", [emp, through, JSON.stringify(parts)])).rows[0].v as Row);
+    return parts.map((p, i) => {
+      const piece = (pv.pieces as Row[]).find((x) => x.part === i + 1);
+      return piece ? { ...p, reviewed: { days: piece.days, earned_date: piece.earned_date, expiry_date: piece.expiry_date, lapsed: piece.lapsed } } : p;
+    });
+  }
   async function confirm(uid: string, emp: string, a: Args) {
     const f = await facts(uid, emp, a.through ?? null);
     const through = a.through ?? f.confirmed_through;
+    if (a.recovery && Array.isArray(a.recovery.breakdown) && a.recovery.breakdown.length > 0) a = { ...a, recovery: { ...a.recovery, breakdown: await echoParts(uid, emp, through, a.recovery.breakdown) } };
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7) as v",
       [emp, through, a.annual ? JSON.stringify(a.annual) : null, a.recovery ? JSON.stringify(a.recovery) : null, a.reason ?? null, a.token ?? f.evidence_token, a.key ?? id()])).rows[0].v as Row);
   }
@@ -136,7 +145,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       expect(await net(e)).toBe(28);
     });
 
-    it("first date restored by half: net 28.5 (27 + 0.5 + ...), the future days reserve 2, figure 30.5 - confirming it posts nothing, confirming 30 posts the half day difference", async () => {
+    it("first date restored by half: net 27.5 (30 - 3 + 0.5), the future days reserve 2, figure through today 29.5 - confirming 29.5 posts nothing, confirming 30 posts the half-day difference (0.5)", async () => {
       const e = await employee("half", { annual: 30 });
       const rid = await approved(e, d1, d3, 3);
       await work(e, d1);
@@ -600,8 +609,15 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       return { e, credit };
     }
     const preview = (e: string, credit: string, parts: unknown) => db.asUser(U.hr, async (q) => (await q("select hr_preview_recovery_classification($1, $2, $3::jsonb) as v", [e, credit, JSON.stringify(parts)])).rows[0].v as Row);
-    const classify = (e: string, credit: string, parts: unknown, token: string, key = id(), reason: string | null = "Found in the paper register") =>
-      db.asUserCommit(U.hr, async (q) => (await q("select hr_classify_recovery_credit($1, $2, $3::jsonb, $4, $5, $6) as v", [e, credit, JSON.stringify(parts), reason, token, key])).rows[0].v as Row);
+    const classify = async (e: string, credit: string, parts: unknown, token: string, key = id(), reason: string | null = "Found in the paper register") => {
+      // the preview's pieces echoed back per part as reviewed (what the web does); a part the database refused carries none
+      const pv = await preview(e, credit, parts);
+      const sent = (parts as Row[]).map((p, i) => {
+        const piece = (pv.pieces as Row[]).find((x) => x.part === i + 1);
+        return piece ? { ...p, reviewed: { days: piece.days, earned_date: piece.earned_date, expiry_date: piece.expiry_date, lapsed: piece.lapsed } } : p;
+      });
+      return db.asUserCommit(U.hr, async (q) => (await q("select hr_classify_recovery_credit($1, $2, $3::jsonb, $4, $5, $6) as v", [e, credit, JSON.stringify(sent), reason, token, key])).rows[0].v as Row);
+    };
     const parts = () => [{ days: 3, earned_date: addDays(today, -10), note: "register p3" }, { days: 2, earned_date: addDays(today, -200), note: "register p9" }];
 
     it("25 undated + 5 undated: 30 before, 28 immediately after (3 valid, 2 lapsed with an explicit acknowledgement), 28 after the sweep and after a retry, no duplicate entries", async () => {

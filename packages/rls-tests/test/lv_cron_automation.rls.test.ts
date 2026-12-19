@@ -528,3 +528,44 @@ describe("real PostgreSQL: a post can never use stale hire, FTE, cap, policy or 
     }
   }, 120_000);
 });
+
+describe("real PostgreSQL: a correction never restarts accrual that a confirmation already covers (closeout A1)", () => {
+  const hr = randomUUID();
+  const fig = (n: number) => Math.round(n * 100) / 100;
+  const posting = (body: any, E: string) => body.postings.find((p: any) => p.employeeId === E);
+  async function confirmAs(emp: string, through: string, figure: number, key: string, reason: string | null) {
+    const f = await db.asUser(hr, async (c) => (await c("select hr_leave_balance_facts($1, $2) as v", [emp, through])).rows[0].v as Record<string, any>);
+    const b = (await db.seed(`select (lbc_issue_entitlement_basis('${hr}', '${emp}', '${through}', 'imported_balance', round(lbc_entitlement_to_date('${emp}', '${through}'), 2), 0, '{}'::jsonb, null))->>'basis_id' as id`)).rows[0]!.id as string;
+    return db.asUserCommit(hr, async (c) => (await c("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [emp, through, JSON.stringify({ figure, mode: "imported_balance", basis_id: b }), reason, f.evidence_token, key])).rows[0].v as Record<string, any>);
+  }
+  it("confirmed today, then an EARLIER correction is refused and the next accrual preview owes nothing (before the fix the correction saved and the preview re-granted the entitlement already covered)", async () => {
+    await db.seed(`insert into auth.users (id, email) values ('${hr}', 'hr-closeout@example.invalid'); insert into user_roles (user_id, role, company_id) values ('${hr}', 'hr_admin', '${co.a}')`);
+    const today = await localToday("Asia/Dubai");
+    const hire = (await q(`select ('${today}'::date - interval '3 years')::date::text as d`))[0]!.d as string;
+    const d1 = (await q(`select ('${today}'::date - 120)::text as d`))[0]!.d as string;
+    const entToday = computeAnnualLeaveEntitlementToDate({ countryCode: "AE", hireDate: hire, asOfDate: today })!;
+    const entD1 = computeAnnualLeaveEntitlementToDate({ countryCode: "AE", hireDate: hire, asOfDate: d1 })!;
+    expect(fig(entToday - entD1)).toBeGreaterThan(0); // fixture: the entitlement earned between the two dates is real
+    // control: a person confirmed through the EARLIER date only (no later confirmation) is genuinely owed what was earned since
+    const P = await person(co.a, "AE", hire, { createdAt: "2025-03-01T08:00:00Z" });
+    await ledger(P, "accrual", 30, "policy_run", "'2025-03-15T00:00:00Z'::timestamptz");
+    await confirmAs(P, d1, 30, randomUUID(), null);
+    const control = await route("leave-accrual", "?mode=preview");
+    expect(posting(control.body, P)).toMatchObject({ amountDays: fig(entToday - entD1) });
+    // the case: confirmed through TODAY (covers the entitlement through today), then someone asks to correct an EARLIER date
+    const E = await person(co.a, "AE", hire, { createdAt: "2025-03-01T08:00:00Z" });
+    await ledger(E, "accrual", 30, "policy_run", "'2025-03-15T00:00:00Z'::timestamp with time zone");
+    await confirmAs(E, today, 30, randomUUID(), null);
+    expect(posting((await route("leave-accrual", "?mode=preview")).body, E)).toBeUndefined();
+    const attempt = await confirmAs(E, d1, 28, randomUUID(), "Earlier date").then(() => "saved", (e: Error) => e.message);
+    const after = await route("leave-accrual", "?mode=preview");
+    expect(posting(after.body, E)).toBeUndefined(); // no duplicated entitlement (before the fix: amountDays = entitlement(today) - entitlement(d1))
+    expect(attempt).toMatch(/later confirmation/i);
+    expect(await balance(E)).toBe(30);
+    // a same-day correction (the supported one) posts its difference only, and the next preview still owes nothing
+    const fix = await confirmAs(E, today, 31, randomUUID(), "One more day found");
+    expect(Number(fix.annual.posted_delta)).toBe(1);
+    expect(posting((await route("leave-accrual", "?mode=preview")).body, E)).toBeUndefined();
+    expect(await balance(E)).toBe(31);
+  }, 120_000);
+});

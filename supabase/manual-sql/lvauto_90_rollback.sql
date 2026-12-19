@@ -13,6 +13,7 @@
 -- A Recovery credit can be reduced in the application only where it is a single credit that arrived through an attendance-window Recovery credit request (that reduction arrives as a request in Approvals); an opening-balance or confirmation credit has no reduction screen: leave it and ask the system owner.
 -- Every correction keeps the earlier confirmation, its reason and its ledger rows.
 -- GUARD ORDER: the guard below is evaluated at run time, so run it (it refuses with nothing changed) BEFORE a first posting to learn that rollback is still possible, and AGAIN after every posting or job switch-on: after the first posting it must refuse.
+-- NEW OBJECTS (closeout: hr_replay_receipt, hr_preview_recovery_breakdown and the lbc_* request-hash / part helpers are dropped with the other HR RPCs and lbc_* helpers).
 -- NEW OBJECTS (QA changes to rows 77 and 79, still unpublished): the entitlement basis table leave_entitlement_bases and its functions lbc_issue_entitlement_basis, lbc_fte_signature, lbc_entitlement_to_date, lbc_active_leave_policy_id, lbc_actor_is_hr, and the trigger leave_ledger_employee_lock on leave_ledger. Those are dropped too; the trigger is removed only when nothing was posted (a posting leaves the guard refusing).
 begin;
 
@@ -67,6 +68,7 @@ begin
     where p.pronamespace = 'public'::regnamespace
       and (p.proname like 'lbc\_%' or p.proname in (
         'hr_leave_balance_facts', 'hr_confirm_leave_balances', 'hr_preview_recovery_classification', 'hr_classify_recovery_credit', 'hr_leave_balance_status', 'hr_leave_automation_status',
+        'hr_replay_receipt', 'hr_preview_recovery_breakdown',
         'leave_accrual_post_batch', 'comp_expiry_post_batch', 'automation_job_enabled', 'automation_record_run', 'comp_day_replay_lots', 'leave_ledger_employee_lock',
         'leave_balance_confirmations_immutable', 'recovery_credit_classifications_immutable', 'automation_job_settings_audit'))
   loop
