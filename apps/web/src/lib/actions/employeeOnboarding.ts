@@ -41,14 +41,12 @@ const createEmployeeSchema = z.object({
   basicSalary: z.preprocess(blank, z.coerce.number().positive("Basic salary must be more than zero.").optional()),
   otherAllowance: optionalNumber(0),
   salaryCurrency: z.preprocess(blank, z.string().trim().length(3, "Enter the currency as a 3-letter code.").optional()),
-  openingAnnualLeaveDays: optionalNumber(0),
-  openingCompDays: optionalNumber(0),
 });
 
 const WHAT: Record<string, string> = { contract: "contract", pay: "pay", balances: "balances" };
 
 /**
- * Creates the employee once and opens their profile. The employee row is written first, under the id the form generated; contract, pay and opening balances are
+ * Creates the employee once and opens their profile. The employee row is written first, under the id the form generated; contract and pay are
  * optional and written only when the form asked for them. The writes are separate (the data service has no multi-statement transaction for the browser client), so
  * the action never leaves the person on a form after a partial failure: it opens the profile, whose setup checklist reads the real records and shows exactly what
  * remains. A repeated click, a retry or a double submit carries the same id, hits the primary key, and simply opens the existing profile without writing anything
@@ -114,7 +112,6 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
   const failed: string[] = [];
   let contractSaved = false;
   let paySaved = false;
-  let balancesSaved = 0;
 
   if (d.contractType) {
     const { error } = await supabase.from("employment_contracts").insert({
@@ -147,41 +144,8 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
     }
   }
 
-  // Opening balances are posted once per employee: nothing is written when an opening-balance row already exists, and the database's own unique index
-  // (partial, on the opening-balance rows) makes a concurrent second post impossible; its refusal means "already recorded", not a failure.
-  if (d.openingAnnualLeaveDays) {
-    const { data: already } = await supabase.from("leave_ledger").select("id").eq("employee_id", d.employeeId).eq("leave_type_code", "annual").eq("reference_type", "opening_balance").limit(1);
-    if (!already || already.length === 0) {
-      const { error } = await supabase.from("leave_ledger").insert({
-        employee_id: d.employeeId,
-        leave_type_code: "annual",
-        txn_date: d.hireDate,
-        entry_type: "adjustment",
-        amount_days: d.openingAnnualLeaveDays,
-        reference_type: "opening_balance",
-        note: "Opening annual leave balance recorded at onboarding",
-        created_by: user.id,
-      });
-      if (error && error.code !== "23505") failed.push("balances");
-      else balancesSaved += 1;
-    } else balancesSaved += 1;
-  }
-  if (d.openingCompDays) {
-    const { data: already } = await supabase.from("comp_day_ledger").select("id").eq("employee_id", d.employeeId).eq("source", "opening_balance").limit(1);
-    if (!already || already.length === 0) {
-      const { error } = await supabase.from("comp_day_ledger").insert({
-        employee_id: d.employeeId,
-        txn_date: d.hireDate,
-        entry_type: "earned",
-        days: d.openingCompDays,
-        source: "opening_balance",
-        reference_type: "manual_adjustment",
-        created_by: user.id,
-      });
-      if (error && error.code !== "23505") { if (!failed.includes("balances")) failed.push("balances"); }
-      else balancesSaved += 1;
-    } else balancesSaved += 1;
-  }
+  // Leave balances are no longer written at creation: HR confirms them afterwards through the one "Confirm leave balances" action (hr_confirm_leave_balances),
+  // so there is a single source of truth and a figure is never posted without the confirmation record. Creating the employee never waits for it.
 
   revalidatePath("/employees");
 
@@ -190,7 +154,8 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
     employeeId: d.employeeId,
     employmentStatus: "active",
     removed: false,
-    counts: { contracts: contractSaved ? 1 : 0, compensation: paySaved ? 1 : 0, identityDocuments: 0, employeeDocuments: 0, openingBalances: balancesSaved },
+    counts: { contracts: contractSaved ? 1 : 0, compensation: paySaved ? 1 : 0, identityDocuments: 0, employeeDocuments: 0 },
+    leaveBalances: { annual: "pending", recovery: "pending" },
     linkedUserId: null,
     viewerCanInvite: false,
     viewerCanOpenAccess: false,

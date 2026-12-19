@@ -44,6 +44,23 @@ export interface AnnualLeaveLedgerRow {
   amount_days: number;
   reference_type: string | null;
   reversal_of_id: string | null;
+  /** Posting instant. Needed only to place a row before or after a confirmation's ledger boundary; a row without it is treated as AFTER the boundary (the conservative side). */
+  created_at?: string | null;
+}
+
+/**
+ * An HR-confirmed Annual balance (leave_balance_confirmations, status 'current'). Everything posted at or before `boundaryAt` is covered evidence (the confirmation's own
+ * adjustment, old opening rows, old manual adjustments, earlier accruals: none is a grant and none holds the employee); the cumulative entitlement through the confirmed
+ * date is the snapshot `entitlementCovered`. Rows after the boundary are classified as before, except that a manual adjustment is a valid HR correction, not a hold.
+ * `entitlementCovered === null` means the basis could not be computed when HR confirmed: the key stays held with the stored reason.
+ */
+export interface AnnualConfirmation {
+  id: string;
+  employeeId: string;
+  leaveTypeCode?: string;
+  boundaryAt: string;
+  entitlementCovered: number | null;
+  basisMissingReason?: string | null;
 }
 
 /** Why an employee/leave-type key is held out of automatic accrual until HR reconciles it. */
@@ -51,7 +68,10 @@ export type HeldReasonCode =
   | "opening_balance_unconfirmed"
   | "untagged_adjustment"
   | "orphan_reversal"
-  | "no_baseline_existing_employee";
+  | "no_baseline_existing_employee"
+  | "confirmation_needs_review"
+  | "reversal_of_covered_grant"
+  | "amount_exceeds_single_posting";
 
 export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
   opening_balance_unconfirmed:
@@ -61,6 +81,12 @@ export const HELD_REASON_TEXT: Record<HeldReasonCode, string> = {
   orphan_reversal: "a reversal row exists whose original ledger row could not be found — the historical baseline can't be trusted, so automatic accrual is blocked until HR confirms it",
   no_baseline_existing_employee:
     "this employee has no recorded grant history and nothing on their own record proves they joined the system at their hire date (or they already have other leave rows) — their historical balance is unknown, so automatic accrual is held until HR records a confirmed baseline",
+  confirmation_needs_review:
+    "HR confirmed this Annual balance, but the entitlement already covered could not be worked out from the contract history, so automatic accrual stays held until HR resolves it",
+  amount_exceeds_single_posting:
+    "the automatic run would have to add more than 60 days at once, which is more than one month's accrual can be — the historical balance is unknown, so it is held until HR confirms this employee's balance",
+  reversal_of_covered_grant:
+    "a grant that the HR confirmation already covers was reversed after the confirmation — the entitlement covered can't be trusted, so automatic accrual is held until HR re-confirms",
 };
 
 export interface AmbiguousBaseline {
@@ -104,35 +130,73 @@ function isAmbiguousGrantCandidateRow(row: AnnualLeaveLedgerRow): boolean {
  *
  * Never infers a baseline from the net balance (leave_balances) — deductions
  * and reversals make that unreliable per Phase 2b's correction brief.
+ *
+ * With `confirmations`, a key that has a current HR confirmation is classified against its boundary instead (see AnnualConfirmation): `grantTotalByKey` for that key is
+ * the grants posted AFTER the boundary (what confirmedAnnualAccrualDelta subtracts), covered rows and post-boundary manual adjustments never hold, an orphan reversal
+ * still holds. Keys without a confirmation behave exactly as before. Annual and Recovery statuses are independent: this function only ever sees Annual rows.
  */
-export function classifyLedgerRows(rows: AnnualLeaveLedgerRow[]): {
+export function classifyLedgerRows(
+  rows: AnnualLeaveLedgerRow[],
+  confirmations: readonly AnnualConfirmation[] = [],
+): {
   grantTotalByKey: Map<string, number>;
   ambiguousKeys: Set<string>;
   /** First reason recorded for each ambiguous key (same keys as ambiguousKeys). */
   heldReasonByKey: Map<string, HeldReasonCode>;
+  /** Keys with a current HR confirmation, whatever the result (a held confirmation is still listed here). */
+  confirmedKeys: Map<string, { confirmationId: string; entitlementCovered: number | null }>;
+  /** Reason text to show instead of the generic one (a confirmation's own stored reason). */
+  heldDetailByKey: Map<string, string>;
 } {
   const rowsById = new Map(rows.map((r) => [r.id, r]));
   const grantTotalByKey = new Map<string, number>();
   const ambiguousKeys = new Set<string>();
   const heldReasonByKey = new Map<string, HeldReasonCode>();
+  const heldDetailByKey = new Map<string, string>();
+  const confirmedKeys = new Map<string, { confirmationId: string; entitlementCovered: number | null }>();
+  const boundaryByKey = new Map<string, number>();
+  for (const c of confirmations) {
+    const key = `${c.employeeId}:${c.leaveTypeCode ?? "annual"}`;
+    const at = Date.parse(c.boundaryAt);
+    if (!Number.isFinite(at)) continue; // an unreadable boundary confirms nothing: the key keeps the unconfirmed behaviour
+    confirmedKeys.set(key, { confirmationId: c.id, entitlementCovered: c.entitlementCovered });
+    boundaryByKey.set(key, at);
+    if (c.entitlementCovered === null || !Number.isFinite(c.entitlementCovered)) {
+      ambiguousKeys.add(key);
+      heldReasonByKey.set(key, "confirmation_needs_review");
+      if (c.basisMissingReason) heldDetailByKey.set(key, c.basisMissingReason);
+    }
+  }
   const hold = (key: string, code: HeldReasonCode) => {
     ambiguousKeys.add(key);
     if (!heldReasonByKey.has(key)) heldReasonByKey.set(key, code);
   };
   const reasonForCandidate = (r: AnnualLeaveLedgerRow): HeldReasonCode => (r.reference_type === "opening_balance" ? "opening_balance_unconfirmed" : "untagged_adjustment");
-
   const addGrant = (key: string, amount: number) => grantTotalByKey.set(key, (grantTotalByKey.get(key) ?? 0) + amount);
+  /** Posted after the key's confirmation boundary. A row with no readable timestamp counts as after (conservative: it can only lower what is owed or hold, never add). */
+  const isAfter = (key: string, row: AnnualLeaveLedgerRow) => {
+    const at = row.created_at ? Date.parse(row.created_at) : NaN;
+    return !Number.isFinite(at) || at > boundaryByKey.get(key)!;
+  };
 
   for (const row of rows) {
     const key = `${row.employee_id}:${row.leave_type_code}`;
-
+    const confirmed = boundaryByKey.has(key);
     if (row.entry_type === "reversal") {
       const original = row.reversal_of_id ? rowsById.get(row.reversal_of_id) : undefined;
       if (!original) {
         // An orphan reversal (target not found in this fetch) can't be
         // classified safely — treat the key as ambiguous rather than assume
-        // either direction.
+        // either direction. Holds a confirmed employee too.
         hold(key, "orphan_reversal");
+      } else if (confirmed) {
+        const rowAfter = isAfter(key, row);
+        const originalAfter = isAfter(key, original);
+        if (isUnambiguousGrantRow(original)) {
+          if (originalAfter) addGrant(key, Number(row.amount_days));
+          else if (rowAfter) hold(key, "reversal_of_covered_grant");
+        }
+        // A reversal of a deduction, of an old opening row or of an adjustment is consumption-side or an HR correction: never a grant, never a hold.
       } else if (isUnambiguousGrantRow(original)) {
         addGrant(key, Number(row.amount_days));
       } else if (isAmbiguousGrantCandidateRow(original)) {
@@ -141,7 +205,12 @@ export function classifyLedgerRows(rows: AnnualLeaveLedgerRow[]): {
       // else: reverses a deduction/encashment — consumption-side, correctly excluded.
       continue;
     }
-
+    if (confirmed) {
+      if (!isAfter(key, row)) continue; // covered by the confirmation: evidence, not a grant and not a hold
+      if (isUnambiguousGrantRow(row)) addGrant(key, Number(row.amount_days));
+      // After the boundary a manual adjustment is a valid HR correction (it moves the balance, never the grants), deduction/encashment is consumption.
+      continue;
+    }
     if (isUnambiguousGrantRow(row)) {
       addGrant(key, Number(row.amount_days));
     } else if (isAmbiguousGrantCandidateRow(row)) {
@@ -149,6 +218,5 @@ export function classifyLedgerRows(rows: AnnualLeaveLedgerRow[]): {
     }
     // else: deduction/encashment — consumption, not a grant, ignored.
   }
-
-  return { grantTotalByKey, ambiguousKeys, heldReasonByKey };
+  return { grantTotalByKey, ambiguousKeys, heldReasonByKey, confirmedKeys, heldDetailByKey };
 }

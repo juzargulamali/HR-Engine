@@ -13,6 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { InfoHint } from "@/components/ui/info-hint";
 import { loadDirectoryExceptions } from "@/lib/hr/directory-data";
+import { idsWithStatus, readAutomationStatus, readBalanceStatuses, rowOverall, type RpcClient } from "@/lib/hr/leaveBalanceData";
+import { automationLine, BALANCE_FILTER_VALUES, filterToStatus, type BalanceFilter } from "@/lib/hr/leaveBalances";
+import { BalanceStatusBadge } from "./[id]/balance-status-badge";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadError } from "@/components/workspace/states";
@@ -27,6 +30,8 @@ interface EmployeesSearchParams {
   q?: string;
   company?: string;
   status?: string;
+  /** Leave balance confirmation filter (HR Admins only): pending | confirmed | review. */
+  balances?: string;
   page?: string;
 }
 
@@ -64,31 +69,70 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const offset = (page - 1) * PAGE_SIZE;
 
-  let query = supabase
-    .from("employees")
-    .select("id, first_name, last_name, employee_number, job_title, employment_status, company_id, country_code, manager_id, user_id, deleted_at", { count: "exact" })
-    .order("first_name")
-    .order("id"); // stable tie-breaker so paging never skips/repeats a row when names collide
-  if (!showDeleted) query = query.is("deleted_at", null);
-  if (company) query = query.eq("company_id", company);
-  if (status) query = query.eq("employment_status", status);
-  // Search by name or employee number. Each typed word must match the first name, the last name or the number (so "riya rigger" and "E010" both work); the
-  // words are stripped of the characters PostgREST's filter mini-language treats specially (`,()`) first, so text can never be read as filter syntax.
-  // Personal e-mail is deliberately not searched: the list does not show it.
-  for (const word of q.split(/\s+/).map((w) => w.replace(/[,()*%\\]/g, "")).filter(Boolean).slice(0, 5)) {
-    query = query.or(`first_name.ilike.%${word}%,last_name.ilike.%${word}%,employee_number.ilike.%${word}%`);
+  // Leave balance confirmation: one read of the status of every eligible employee of the companies this HR Admin administers (the database decides who is
+  // included), used for the per-row indicator, the filter and the setup flags. A failed read says so; it is never shown as "no one".
+  const balanceFilter: BalanceFilter | "" = isHrAdminSomewhere && params.balances && (BALANCE_FILTER_VALUES as readonly string[]).includes(params.balances) ? (params.balances as BalanceFilter) : "";
+  const rpc = supabase as unknown as RpcClient;
+  const [statusRead, automationRead] = isHrAdminSomewhere ? await Promise.all([readBalanceStatuses(rpc, company || null), readAutomationStatus(rpc)]) : [null, null];
+  if (balanceFilter && statusRead && !statusRead.byEmployee) return <LoadError what="the leave balance status" retryHref="/employees" note="The filter cannot be applied until it loads. This is a problem loading the information, not an empty list." />;
+  const statusByEmployee = statusRead?.byEmployee ?? null;
+
+  const applyFilters = <Q extends { is: (c: string, v: null) => Q; eq: (c: string, v: string) => Q; or: (f: string) => Q }>(base: Q): Q => {
+    let query = base;
+    if (!showDeleted) query = query.is("deleted_at", null);
+    if (company) query = query.eq("company_id", company);
+    if (status) query = query.eq("employment_status", status);
+    // Search by name or employee number. Each typed word must match the first name, the last name or the number (so "riya rigger" and "E010" both work); the
+    // words are stripped of the characters PostgREST's filter mini-language treats specially (`,()`) first, so text can never be read as filter syntax.
+    // Personal e-mail is deliberately not searched: the list does not show it.
+    for (const word of q.split(/\s+/).map((w) => w.replace(/[,()*%\\]/g, "")).filter(Boolean).slice(0, 5)) {
+      query = query.or(`first_name.ilike.%${word}%,last_name.ilike.%${word}%,employee_number.ilike.%${word}%`);
+    }
+    return query;
+  };
+
+  let pageIds: string[] | null = null;
+  let filteredTotal: number | null = null;
+  if (balanceFilter && statusByEmployee) {
+    // The status read is the authority for who is in the filter; the other filters (company, status, search, deleted) are applied to the ids in the database,
+    // so the list stays correct without putting hundreds of ids into one address.
+    const wanted = new Set(idsWithStatus(statusByEmployee, filterToStatus(balanceFilter)));
+    const matching: string[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data: chunk, error: chunkError } = await applyFilters(supabase.from("employees").select("id").order("id")).range(from, from + 999);
+      if (chunkError) return <LoadError what="the employees" retryHref="/employees" />;
+      for (const r of chunk ?? []) if (wanted.has(r.id)) matching.push(r.id);
+      if (!chunk || chunk.length < 1000) break;
+    }
+    filteredTotal = matching.length;
+    pageIds = matching.slice(offset, offset + PAGE_SIZE);
   }
-  query = query.range(offset, offset + PAGE_SIZE - 1);
+
+  let query = applyFilters(
+    supabase
+      .from("employees")
+      .select("id, first_name, last_name, employee_number, job_title, employment_status, company_id, country_code, manager_id, user_id, deleted_at", { count: "exact" })
+      .order("first_name")
+      .order("id"), // stable tie-breaker so paging never skips/repeats a row when names collide
+  );
+  if (pageIds) query = query.in("id", pageIds.length > 0 ? pageIds : ["00000000-0000-0000-0000-000000000000"]);
+  if (!pageIds) query = query.range(offset, offset + PAGE_SIZE - 1);
 
   const { data: employees, count, error: employeesError } = await query;
   // A failed read is not "No employees match these filters".
   if (employeesError) return <LoadError what="the employees" retryHref="/employees" />;
-  const totalPages = count ? Math.max(1, Math.ceil(count / PAGE_SIZE)) : 1;
+  const total = filteredTotal ?? count;
+  const totalPages = total ? Math.max(1, Math.ceil(total / PAGE_SIZE)) : 1;
   // Actionable flags for the people on this page that the viewer manages (none for anyone else); a failed read only hides a flag.
-  const exceptions = await loadDirectoryExceptions(supabase, (employees ?? []).filter((e) => !e.deleted_at), session.grants);
+  const exceptions = await loadDirectoryExceptions(
+    supabase,
+    (employees ?? []).filter((e) => !e.deleted_at),
+    session.grants,
+    statusByEmployee ? new Map([...statusByEmployee].map(([id, r]) => [id, { annual: r.annual_status, recovery: r.recovery_status }])) : null,
+  );
 
   function pageHref(overrides: Partial<EmployeesSearchParams>) {
-    const merged: EmployeesSearchParams = { deleted: params.deleted, q, company, status, page: String(page), ...overrides };
+    const merged: EmployeesSearchParams = { deleted: params.deleted, q, company, status, balances: balanceFilter, page: String(page), ...overrides };
     const next = new URLSearchParams();
     for (const [key, value] of Object.entries(merged)) {
       if (value) next.set(key, value);
@@ -132,19 +176,26 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
       <ListToolbar
         search={{ value: q, placeholder: "Search by name or employee number", label: "Search employees" }}
         resetKeys={["page"]}
-        clearHref={pageHref({ q: undefined, company: undefined, status: undefined, page: "1" })}
+        clearHref={pageHref({ q: undefined, company: undefined, status: undefined, balances: undefined, page: "1" })}
         filters={[
           ...(companies && companies.length > 1 ? [{ name: "company", label: "Company", value: company, options: [{ value: "", label: "All" }, ...companies.map((c) => ({ value: c.id, label: c.legal_name }))] }] : []),
           { name: "status", label: "Status", value: status, options: [{ value: "", label: "All" }, ...STATUS_VALUES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }))] },
+          ...(isHrAdminSomewhere ? [{ name: "balances", label: "Leave balances", value: balanceFilter, options: [{ value: "", label: "All" }, { value: "pending", label: "Pending" }, { value: "confirmed", label: "Confirmed" }, { value: "review", label: "Needs review" }] }] : []),
         ]}
       />
       <RememberList section="employees" />
+      {isHrAdminSomewhere ? (
+        <div className="space-y-1 text-sm text-muted-foreground" data-testid="balances-automation">
+          {statusRead?.error ? <p className="text-warning" data-testid="balances-status-error">{statusRead.error} The Leave balances column is hidden until it loads; this is not zero.</p> : null}
+          {automationRead?.jobs ? automationRead.jobs.map((j) => <p key={j.job}>{automationLine(j)}</p>) : <p className="text-warning" data-testid="automation-error">{automationRead?.error ?? "Could not load the automation status."}</p>}
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader>
           <CardTitle>
             {showDeleted ? "All employees (including deleted)" : "Active employees"}
-            {count != null ? ` (${count} total)` : ""}
+            {total != null ? ` (${total} total)` : ""}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -155,6 +206,14 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                 <TableHead>Job title</TableHead>
                 <TableHead>Company</TableHead>
                 <TableHead>Status</TableHead>
+                {statusByEmployee ? (
+                  <TableHead>
+                    <span className="inline-flex items-center gap-1">
+                      Leave balances
+                      <InfoHint label="Leave balances">Pending: HR has not confirmed the remaining days yet. Confirmed: confirmed for both Annual and Recovery Leave. Needs review: something needs HR attention. Open the person to confirm; there is no bulk confirmation.</InfoHint>
+                    </span>
+                  </TableHead>
+                ) : null}
                 <TableHead>
                   <span className="inline-flex items-center gap-1">
                     Needs attention
@@ -182,6 +241,15 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
                   <TableCell>
                     <EmploymentStatusBadge status={e.employment_status} />
                   </TableCell>
+                  {statusByEmployee ? (
+                    <TableCell data-testid="employee-balance-status">
+                      {statusByEmployee.get(e.id) ? (
+                        <Link href={`/employees/${e.id}?tab=leave&step=opening-balances#opening-balances`} className="inline-flex min-h-11 items-center hover:underline">
+                          <BalanceStatusBadge status={rowOverall(statusByEmployee.get(e.id)!)} />
+                        </Link>
+                      ) : <span className="text-sm text-muted-foreground">—</span>}
+                    </TableCell>
+                  ) : null}
                   <TableCell>
                     <div className="flex flex-wrap gap-1.5" data-testid="employee-exceptions">
                       {(exceptions.get(e.id) ?? []).map((x) => (
@@ -203,11 +271,11 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
               ))}
               {(employees ?? []).length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5}>
+                  <TableCell colSpan={6}>
                     <EmptyState
                       dense
                       title="No employees match these filters."
-                      description={q || company || status ? "Try clearing a filter." : "No employees to show."}
+                      description={q || company || status || balanceFilter ? "Try clearing a filter." : "No employees to show."}
                     />
                   </TableCell>
                 </TableRow>

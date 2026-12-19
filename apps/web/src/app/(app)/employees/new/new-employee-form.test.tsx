@@ -62,9 +62,12 @@ describe("company-first onboarding", () => {
     const dept = screen.getByLabelText("Department") as HTMLSelectElement;
     expect([...dept.options].map((o) => o.textContent)).toEqual(["None", "Engineering"]);
     const details = [...document.querySelectorAll("details")];
-    expect(details).toHaveLength(2);
+    expect(details).toHaveLength(1);
     expect(details.every((d) => !d.open)).toBe(true);
-    expect(details.map((d) => d.querySelector("summary")!.textContent)).toEqual(["Contract and pay now (optional)", "Opening balances (optional)"]);
+    expect(details.map((d) => d.querySelector("summary")!.textContent)).toEqual(["Contract and pay now (optional)"]);
+    // Balances are confirmed afterwards from the profile; creating the employee never waits for them and no balance field is posted here.
+    expect(screen.getByTestId("leave-balances-later").textContent).toMatch(/Confirm leave balances/);
+    expect(document.querySelector("#openingAnnualLeaveDays")).toBeNull();
     expect(screen.getByText(/Creates the employee and opens onboarding/)).toBeTruthy();
   });
 

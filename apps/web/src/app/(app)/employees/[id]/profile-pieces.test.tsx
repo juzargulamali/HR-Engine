@@ -11,11 +11,11 @@ import { policyReview } from "./insurance-section";
 import { performanceNextSteps } from "./performance-section";
 import { computeSetup } from "@/lib/hr/setup";
 
-const base = { employeeId: "e1", employmentStatus: "active" as const, removed: false, linkedUserId: null, viewerCanInvite: false, viewerCanOpenAccess: false };
+const base = { employeeId: "e1", employmentStatus: "active" as const, removed: false, linkedUserId: null, viewerCanInvite: false, viewerCanOpenAccess: false, leaveBalances: { annual: "pending" as const, recovery: "pending" as const } };
 
 describe("SetupChecklist", () => {
   it("keeps the employee and company in view, says each status in words and gives one action per step to do", () => {
-    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 0, identityDocuments: 0, employeeDocuments: 0, openingBalances: 0 } });
+    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 0, identityDocuments: 0, employeeDocuments: 0 } });
     const html = renderToStaticMarkup(<SetupChecklist steps={steps} employeeName="Cara Assignee" companyName="Enginious Local AE" focusStep="pay" />);
     expect(html).toContain("Cara Assignee");
     expect(html).toContain("Enginious Local AE");
@@ -29,9 +29,9 @@ describe("SetupChecklist", () => {
     expect(html).toMatch(/id="step-compensation"[^>]*[" ]ring-2 ring-ring|[" ]ring-2 ring-ring[^>]*id="step-compensation"/);
   });
   it("shows a compact 'Setup complete' when nothing is left, and Not applicable for someone who has left", () => {
-    const done = computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0, openingBalances: 1 }, linkedUserId: "u1" });
+    const done = computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0 }, leaveBalances: { annual: "confirmed", recovery: "confirmed" }, linkedUserId: "u1" });
     expect(renderToStaticMarkup(<SetupChecklist steps={done} employeeName="A B" companyName="C" />)).toContain("Setup complete");
-    const left = computeSetup({ ...base, employmentStatus: "terminated", counts: { contracts: 0, compensation: 0, identityDocuments: 0, employeeDocuments: 0, openingBalances: 0 } });
+    const left = computeSetup({ ...base, employmentStatus: "terminated", counts: { contracts: 0, compensation: 0, identityDocuments: 0, employeeDocuments: 0 } });
     const html = renderToStaticMarkup(<SetupChecklist steps={left} employeeName="A B" companyName="C" />);
     expect(html).toContain("Not applicable");
     expect(html).not.toContain("To do");

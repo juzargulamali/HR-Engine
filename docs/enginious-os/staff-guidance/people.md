@@ -92,27 +92,43 @@ Operations Manager is given per company, inside a person's Projects access, by a
 - links: Employees -> /employees; Add employee -> /employees/new
 - screens: /employees/new
 
-An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you do not type them. You enter the name and hire date once; the employee number is given automatically when you save (the next one in a single series shared by every company, such as E007, and it stays with the person). You may add the contract, salary and opening leave balances now or later. Pressing the button twice never creates a second person.
+An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you never type them. You enter the name and hire date once; the employee number is given automatically when you save (the next in one series shared by every company, such as E007, and it stays with the person). You may add the contract and salary now or later. Leave balances are confirmed afterwards, on the Leave tab. Pressing twice never creates a second person.
 
 1. Open Employees and press Add employee.
 2. Choose the company, then fill in the name and hire date. Do not look for an employee number field: it is assigned when you save.
-3. Add the job, department, manager, contract and salary if you have them; leave the rest for later.
+3. Add the job, department, manager, contract and salary if you have them; leave the rest for later. Leave balances are confirmed after the person is added.
 4. Press the button at the bottom. The Onboarding page for that person opens (see Finish onboarding a new employee below).
 
 ## Finish a new employee's remaining steps
 - id: people-employee-remaining-steps
 - area: people
 - status: published
-- keywords: finish onboarding; remaining steps; what is left; incomplete employee; resume onboarding; continue adding employee; contract missing; salary missing; opening balances; needs attention; what is missing for employee
+- keywords: finish onboarding; remaining steps; what is left; incomplete employee; resume onboarding; continue adding employee; contract missing; salary missing; opening balances; confirm leave balances; needs attention; what is missing for employee
 - links: Employees -> /employees
 - screens: /employees/[id]
 
-A new employee's profile lists what is still to do: contract, salary, documents, opening leave balances (optional) and the account invitation. The list is worked out from what is already saved, so you can leave at any point and come back, on any device, to the same person. The Employees list flags the same people under Needs attention.
+A new employee's profile lists what is still to do: contract, salary, documents, Confirm leave balances (optional, it never blocks) and the account invitation. The list is worked out from what is already saved, so you can leave at any point and come back, on any device, to the same person. The Employees list flags the same people under Needs attention.
 
 1. Open Employees, find the person by name or employee number, and open them. Rows marked Needs attention are the ones with steps left.
 2. On the Overview, press the button beside a step. The form opens with the person and company already filled in.
 3. Save it; the step is marked done when you return to the Overview.
 4. A step that does not apply to this person says Not applicable.
+
+## Confirm an employee's leave balances
+- id: people-confirm-leave-balances
+- area: people
+- status: published
+- keywords: confirm leave balances; confirm balances; opening balance; opening leave balance; leave days remaining; annual leave days left; recovery days left; leave balance pending; balance needs review; correct leave balance; new starter leave; fresh start; imported balance; unclassified recovery
+- links: Employees -> /employees
+- screens: /employees; /employees/[id]
+
+An HR Admin confirms, once per person, the Annual Leave balance left and the Recovery Leave days spendable, in two separate groups on one card. Employees shows Pending, Confirmed or Needs review under Leave balances, with a filter. Adding an employee never waits for it.
+
+1. Open the person's Leave tab and Confirm leave balances. Beside each box, before you type, it shows what the records show. For Annual Leave, type the balance left after leave already taken and before approved future leave: the days credited minus the days already used. Approved leave for later dates is not taken off. It shows that figure as the OS figure to compare, then Already reserved for future approved leave, Available now, and Pending requests (separate, not reserved, not counted). Example: 30 credited, 8 used, 5 approved for later: type 22, available now is 17, and confirming 22 posts nothing. Type another amount and the card shows the exact signed difference that would post. If the records hold no history for the person, the starting figure is unknown: the card suggests no number, so check your own records. Recovery Leave shows the days spendable. The date starts at the one the system suggests: today in the person's own calendar, or the joining date for a first-time confirmation; an earlier date is accepted only when it can be rebuilt reliably. If the balances for a date cannot be loaded, the card says so and shows no figures for that date until you retry.
+2. Type the figures, up to 400 days. An empty box leaves that kind unconfirmed; 0 confirms zero. Confirm 0 and 0 for a new starter appears only while a fresh start is allowed: never after a confirmation was saved, and it never fills a Recovery zero when the person already has Recovery history. If Recovery is higher than the spendable days, give each extra part with its earned or expiry date, adding up exactly (an expired part cannot be added, and the earned date cannot be after the expiry date), or tick that you have no dates and the days stay unclassified for review. A lower Recovery figure is accepted only when it comes off one credit; otherwise the form says what is possible for those days. Some Recovery days have no reduction action in OS: leave the figure and tell the owner.
+3. Press Preview: the balance in the records, your figure, the exact difference, the date and the balance afterwards. What you previewed is exactly what is saved: if you change the date, a figure or the dates, or the result changes, the preview is discarded and you preview again (a preview also expires after 15 minutes). For dated Recovery parts it shows each part's earned and expiry date as the system works them out (an earned date alone takes its expiry from the Recovery window rule); if any part's date, amount or expired state is different when you save, nothing is saved and you preview again. Days already reserved are not subtracted again, and a match posts nothing. Do not approve a real request to test it.
+4. Give a reason when asked (always for a correction), tick the box and press Confirm. To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.
+5. Recovery days without dates show a section on the same card. Enter each part's earned or expiry date and press Preview classification: it shows each part, the spendable Recovery days before and after, and what the later expiry run records. A part that has already expired is not spendable and you must tick that part yourself; nothing is ticked for you. Give the reason and press Classify these days. It happens once and never adds days twice. If the connection drops while saving, press the same button again: a save that already went through comes back as Already saved with the saved figures and posts nothing more; if the card says the request was already used for different figures, open the Leave card to check what was saved before trying again. Annual Leave confirmation stays available meanwhile.
 
 ## Change someone's job title or pay
 - id: people-change-job-or-pay

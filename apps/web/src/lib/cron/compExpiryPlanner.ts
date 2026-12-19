@@ -1,0 +1,132 @@
+import { COUNTRY_TIMEZONES, explainCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
+
+/**
+ * THE planner for the daily Recovery Leave expiry sweep. Pure over rows the route has already read (paged, complete, fail-closed). The read-only preview
+ * (?mode=preview) and the posting run both call it, so the preview is exactly the real logic. The expiry rule itself is the shared domain replay
+ * (packages/domain/src/compDayExpiry.ts, twin of comp_day_replay in SQL): a credit expires only on its own expiry date in the employee's country time zone, only for
+ * the REMAINING days (partial expiry), undated and unclassified credits never expire, and a credit whose placement is ambiguous is held for review, never swept.
+ * An employee with Recovery history but no known country/time zone makes the whole plan incomplete (nothing is posted): the sweep never guesses a time zone.
+ */
+export interface ExpiryEmployee {
+  id: string;
+  country_code: string | null;
+  company_id?: string | null;
+}
+export interface ExpiryLedgerRow {
+  id: string;
+  employee_id: string;
+  entry_type: "earned" | "redeemed" | "expired" | "adjustment" | "reversal";
+  days: number | string;
+  txn_date: string;
+  expiry_date: string | null;
+  reference_id: string | null;
+  reversal_of_id: string | null;
+  created_at: string;
+}
+export interface ExpiryPosting {
+  employeeId: string;
+  companyId: string | null;
+  earnedEntryId: string;
+  /** Positive: the lapsed remainder of the credit. The ledger row stores it negative. */
+  days: number;
+  expiryDate: string;
+  creditSize: number;
+  partial: boolean;
+  txnDate: string;
+  idempotencyKey: string;
+  /** The country the plan resolved the time zone from; the posting function refuses the row as stale when the employee's country changed since (QA PR #131, D3). */
+  expectedCountry: string;
+}
+export interface ExpiryPlan {
+  postings: ExpiryPosting[];
+  skipped: number;
+  employeesSwept: number;
+  /** Lapsed credits held for HR review (ambiguous placement): not posted. */
+  held: { employeeId: string; companyId: string | null; earnedEntryId: string; remaining: number; expiryDate: string }[];
+  undatedDays: number;
+  incompleteRead?: string;
+}
+
+export function planCompDayExpiry(input: { now: Date; employees: readonly ExpiryEmployee[]; entries: readonly ExpiryLedgerRow[] }): ExpiryPlan {
+  const { now, employees, entries } = input;
+  const countryByEmployee = new Map(employees.map((e) => [e.id, e.country_code]));
+  const companyByEmployee = new Map(employees.map((e) => [e.id, e.company_id ?? null]));
+
+  // How many sweep 'expired' rows already exist per credit: a credit restored by a cancellation after a partial expiry can need a SECOND expiry posting; its key must
+  // differ from the first (the first keeps the legacy `expiry:<id>` key).
+  const priorExpiryRows = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.entry_type === "expired" && entry.reference_id) priorExpiryRows.set(entry.reference_id, (priorExpiryRows.get(entry.reference_id) ?? 0) + 1);
+  }
+  const byEmployee = new Map<string, ExpiryLedgerRow[]>();
+  for (const entry of entries) {
+    const list = byEmployee.get(entry.employee_id) ?? [];
+    list.push(entry);
+    byEmployee.set(entry.employee_id, list);
+  }
+
+  // Every employee being processed needs a KNOWN country with a known time zone (the resolver's Dubai fallback is for display, not for deciding who has lost a day).
+  const unresolved = [...byEmployee.keys()].filter((id) => {
+    const code = countryByEmployee.get(id);
+    return !code || !Object.prototype.hasOwnProperty.call(COUNTRY_TIMEZONES, code);
+  });
+  if (unresolved.length > 0) {
+    return {
+      postings: [],
+      skipped: 0,
+      employeesSwept: 0,
+      held: [],
+      undatedDays: 0,
+      incompleteRead: `Could not resolve the country and time zone for ${unresolved.length} employee(s) with Recovery Leave history (${unresolved.slice(0, 5).join(", ")}${unresolved.length > 5 ? ", ..." : ""}); nothing was posted`,
+    };
+  }
+
+  const postings: ExpiryPosting[] = [];
+  const held: ExpiryPlan["held"] = [];
+  let skipped = 0;
+  let undatedDays = 0;
+  for (const [employeeId, employeeEntries] of byEmployee) {
+    const timeZone = resolveCountryTimeZone(countryByEmployee.get(employeeId));
+    const employeeToday = getBusinessDateString(timeZone, now);
+    const companyId = companyByEmployee.get(employeeId) ?? null;
+    // The same shared rule the approval uses (comp_day_replay in the database): a spend is decided on the day it was POSTED in the employee's time zone, a cancellation
+    // returns to the credit its spend consumed and keeps that credit's original expiry, so the sweep posts exactly the lapsed remainder of each credit.
+    const explained = explainCompDayExpiry(
+      employeeEntries.map((e) => ({
+        id: e.id,
+        entryType: e.entry_type,
+        days: Number(e.days),
+        txnDate: e.txn_date,
+        expiryDate: e.expiry_date,
+        createdAt: e.created_at,
+        eventDate: getBusinessDateString(timeZone, new Date(e.created_at)),
+        referenceId: e.reference_id,
+        reversalOfId: e.reversal_of_id,
+      })),
+      employeeToday,
+    );
+    undatedDays += explained.undatedDays;
+    for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate });
+    for (const p of explained.postings) {
+      // NaN fails every comparison inside the replay's pure maths; guard it here rather than let a NaN `days` reach the database.
+      if (!Number.isFinite(p.expiredDays) || p.expiredDays <= 0) {
+        skipped += 1;
+        continue;
+      }
+      const prior = priorExpiryRows.get(p.earnedEntryId) ?? 0;
+      postings.push({
+        employeeId,
+        companyId,
+        earnedEntryId: p.earnedEntryId,
+        days: p.expiredDays,
+        expiryDate: p.expiryDate,
+        creditSize: p.creditSize,
+        partial: p.partial,
+        txnDate: employeeToday,
+        idempotencyKey: prior === 0 ? `expiry:${p.earnedEntryId}` : `expiry:${p.earnedEntryId}:${prior}`,
+        expectedCountry: countryByEmployee.get(employeeId) as string, // resolved above: every employee here has a known country
+      });
+    }
+  }
+  return { postings, skipped, employeesSwept: byEmployee.size, held, undatedDays };
+}

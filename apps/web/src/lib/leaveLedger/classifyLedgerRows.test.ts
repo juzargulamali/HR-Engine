@@ -124,3 +124,67 @@ describe("classifyLedgerRows — opening balance is remaining entitlement, never
     expect(classifyLedgerRows(rows).ambiguousKeys.has(KEY)).toBe(true);
   });
 });
+
+describe("classifyLedgerRows with an HR confirmation (pure; fictional rows)", () => {
+  const BOUNDARY = "2026-12-19T10:00:00Z";
+  const conf = { id: "c1", employeeId: EMPLOYEE_ID, boundaryAt: BOUNDARY, entitlementCovered: 60 };
+  const at = (iso: string) => ({ created_at: iso });
+
+  it("covered rows (old opening, old adjustment, the confirmation's own adjustment at the boundary, earlier accrual) neither hold nor count as grants", () => {
+    const rows = [
+      row({ id: "o1", entry_type: "adjustment", amount_days: 18, reference_type: "opening_balance", ...at("2025-03-01T00:00:00Z") }),
+      row({ id: "m1", entry_type: "adjustment", amount_days: 4, reference_type: "manual_adjustment", ...at("2025-06-01T00:00:00Z") }),
+      row({ id: "a0", entry_type: "accrual", amount_days: 30, reference_type: "policy_run", ...at("2026-01-31T00:00:00Z") }),
+      row({ id: "cf", entry_type: "adjustment", amount_days: -2, reference_type: "balance_confirmation", ...at(BOUNDARY) }),
+    ];
+    const r = classifyLedgerRows(rows, [conf]);
+    expect(r.ambiguousKeys.has(KEY)).toBe(false);
+    expect(r.grantTotalByKey.get(KEY) ?? 0).toBe(0);
+    expect(r.confirmedKeys.get(KEY)).toEqual({ confirmationId: "c1", entitlementCovered: 60 });
+  });
+
+  it("post-boundary grants count (accrual, carryover, termination_settlement and their reversals) and post-boundary manual adjustments and deductions are valid corrections", () => {
+    const rows = [
+      row({ id: "a1", entry_type: "accrual", amount_days: 30, reference_type: "policy_run", ...at("2027-01-01T05:00:00Z") }),
+      row({ id: "r1", entry_type: "reversal", amount_days: -5, reversal_of_id: "a1", ...at("2027-01-02T05:00:00Z") }),
+      row({ id: "t1", entry_type: "adjustment", amount_days: 2, reference_type: "termination_settlement", ...at("2027-01-03T05:00:00Z") }),
+      row({ id: "m2", entry_type: "adjustment", amount_days: 3, reference_type: "manual_adjustment", ...at("2027-01-04T05:00:00Z") }),
+      row({ id: "o2", entry_type: "adjustment", amount_days: 1, reference_type: "opening_balance", ...at("2027-01-05T05:00:00Z") }),
+      row({ id: "d1", entry_type: "deduction", amount_days: -2, reference_type: "leave_request", ...at("2027-01-06T05:00:00Z") }),
+      row({ id: "rd", entry_type: "reversal", amount_days: 2, reversal_of_id: "d1", ...at("2027-01-07T05:00:00Z") }),
+    ];
+    const r = classifyLedgerRows(rows, [conf]);
+    expect(r.ambiguousKeys.has(KEY)).toBe(false);
+    expect(r.grantTotalByKey.get(KEY)).toBe(27); // 30 - 5 + 2
+  });
+
+  it("an orphan reversal still holds a confirmed employee; a reversal AFTER the boundary of a grant the confirmation covered holds with its own reason", () => {
+    const orphan = classifyLedgerRows([row({ id: "r", entry_type: "reversal", amount_days: 3, reversal_of_id: "gone", ...at("2027-02-01T00:00:00Z") })], [conf]);
+    expect(orphan.heldReasonByKey.get(KEY)).toBe("orphan_reversal");
+    const covered = classifyLedgerRows(
+      [row({ id: "a0", entry_type: "accrual", amount_days: 30, ...at("2026-01-31T00:00:00Z") }), row({ id: "r", entry_type: "reversal", amount_days: -30, reversal_of_id: "a0", ...at("2027-02-01T00:00:00Z") })],
+      [conf],
+    );
+    expect(covered.heldReasonByKey.get(KEY)).toBe("reversal_of_covered_grant");
+  });
+
+  it("a confirmation without a computed entitlement holds with its stored reason; Annual and another employee are unaffected", () => {
+    const other = "22222222-2222-2222-2222-222222222222";
+    const r = classifyLedgerRows([row({ id: "x", entry_type: "adjustment", amount_days: 5, reference_type: "manual_adjustment", employee_id: other })], [{ ...conf, entitlementCovered: null, basisMissingReason: "Poland FTE history is incomplete" }]);
+    expect(r.heldReasonByKey.get(KEY)).toBe("confirmation_needs_review");
+    expect(r.heldDetailByKey.get(KEY)).toBe("Poland FTE history is incomplete");
+    expect(r.ambiguousKeys.has(`${other}:annual`)).toBe(true); // unconfirmed: the old rule, untouched
+    expect(r.heldReasonByKey.get(`${other}:annual`)).toBe("untagged_adjustment");
+  });
+
+  it("with no confirmations the result is the unconfirmed behaviour exactly", () => {
+    const rows = [row({ id: "o", entry_type: "adjustment", amount_days: 5, reference_type: "opening_balance", ...at("2025-01-01T00:00:00Z") })];
+    expect(classifyLedgerRows(rows).heldReasonByKey.get(KEY)).toBe("opening_balance_unconfirmed");
+    expect(classifyLedgerRows(rows, []).heldReasonByKey.get(KEY)).toBe("opening_balance_unconfirmed");
+  });
+
+  it("a row with no timestamp counts as after the boundary (never adds to what is owed)", () => {
+    const r = classifyLedgerRows([row({ id: "a", entry_type: "accrual", amount_days: 7 })], [conf]);
+    expect(r.grantTotalByKey.get(KEY)).toBe(7);
+  });
+});

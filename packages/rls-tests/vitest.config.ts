@@ -1,6 +1,14 @@
+import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Only the lv_cron_automation test imports application code (the two cron routes and their planners): their "@/" imports and the "server-only" guard resolve here.
+  resolve: {
+    alias: {
+      "@": path.resolve(import.meta.dirname, "../../apps/web/src"),
+      "server-only": path.resolve(import.meta.dirname, "src/serverOnlyStub.ts"),
+    },
+  },
   test: {
     include: ["test/**/*.test.ts"],
     testTimeout: 30_000,

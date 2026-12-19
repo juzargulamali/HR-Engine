@@ -15,6 +15,7 @@ import { GET, classifyLedgerRows, type AnnualLeaveLedgerRow } from "./route";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const CRON_SECRET = "test-cron-secret";
+let confirmedRows: unknown[] = [];
 
 function authorizedRequest(qs = ""): Request {
   return new Request(`https://example.test/api/cron/leave-accrual${qs}`, {
@@ -46,7 +47,26 @@ const POLICY_VERSION_ID = "22222222-2222-2222-2222-222222222222";
 function createFakeAdmin(queue: Array<unknown | ((call: { table: string; upsertRows?: unknown[] }) => unknown)>) {
   let i = 0;
   return {
+    // MOCK of the service rpc surface: the switch is ON, the run record is accepted, and the posting function pops the next queue step (the old upsert step) and
+    // turns its {error,count} or {outcomes} answer into the per-row outcomes the real function returns.
+    rpc(fn: string, args: { p_rows?: unknown[] } = {}) {
+      if (fn === "automation_job_enabled") return Promise.resolve({ data: true, error: null });
+      if (fn === "automation_record_run") return Promise.resolve({ data: null, error: null });
+      if (fn !== "leave_accrual_post_batch") throw new Error(`unexpected rpc ${fn}`);
+      const entry = queue[i++];
+      const rows = args.p_rows ?? [];
+      const r = (typeof entry === "function" ? (entry as (c: { table: string; upsertRows?: unknown[] }) => unknown)({ table: "leave_ledger", upsertRows: rows }) : entry) as { error: { message: string } | null; count?: number; outcomes?: string[] };
+      if (r.error) return Promise.resolve({ data: null, error: r.error });
+      const outcomes = r.outcomes ?? rows.map((_, n) => (n < (r.count ?? rows.length) ? "posted" : "duplicate"));
+      return Promise.resolve({ data: { results: outcomes.map((outcome) => ({ outcome })) }, error: null });
+    },
     from(table: string) {
+      if (table === "leave_balance_confirmations") {
+        // MOCK: nobody is confirmed unless a test sets confirmedRows (read after the history read, before any posting).
+        const page = { data: confirmedRows, error: null, count: confirmedRows.length };
+        const cb: Record<string, unknown> = { select: () => cb, eq: () => cb, order: () => cb, range: () => cb, then: (res: (v: unknown) => unknown) => Promise.resolve(page).then(res) };
+        return cb;
+      }
       const call: { table: string; upsertRows?: unknown[] } = { table };
       let wantsCount = false;
       const builder = {
@@ -87,18 +107,18 @@ function createFakeAdmin(queue: Array<unknown | ((call: { table: string; upsertR
 function dedupingUpsertStep(committedKeys: Set<string>) {
   return (call: { upsertRows?: Array<{ idempotency_key: string }> }) => {
     const rows = call.upsertRows ?? [];
-    let count = 0;
+    const outcomes: string[] = [];
     for (const row of rows) {
       if (!committedKeys.has(row.idempotency_key)) {
         committedKeys.add(row.idempotency_key);
-        count += 1;
-      }
+        outcomes.push("posted");
+      } else outcomes.push("duplicate");
     }
-    return { error: null, count };
+    return { error: null, outcomes };
   };
 }
 
-const BASE_POLICY_VERSIONS = { data: [{ id: POLICY_VERSION_ID, country_code: "AE" }], error: null };
+const BASE_POLICY_VERSIONS = { data: [{ id: POLICY_VERSION_ID, country_code: "AE", effective_from: "2020-01-01", effective_to: null }], error: null };
 const BASE_LEAVE_TYPES = {
   data: [
     {
@@ -144,6 +164,7 @@ const FIXED_NOW = new Date("2026-06-15T12:00:00.000Z");
 beforeEach(() => {
   vi.stubEnv("CRON_SECRET", CRON_SECRET);
   vi.mocked(createAdminClient).mockReset();
+  confirmedRows = [];
   vi.useFakeTimers();
   vi.setSystemTime(FIXED_NOW);
 });
@@ -358,7 +379,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
 
 describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company benefit (supersedes the statutory threshold/first-employment rules)", () => {
   const PL_POLICY_VERSION_ID = "33333333-3333-3333-3333-333333333333";
-  const PL_POLICY_VERSIONS = { data: [{ id: PL_POLICY_VERSION_ID, country_code: "PL" }], error: null };
+  const PL_POLICY_VERSIONS = { data: [{ id: PL_POLICY_VERSION_ID, country_code: "PL", effective_from: "2020-01-01", effective_to: null }], error: null };
   const PL_LEAVE_TYPES = {
     data: [
       {
@@ -415,9 +436,11 @@ describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company b
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.entriesPosted).toBe(1);
+    // 78 days in one posting is a lifetime backlog, not a month's accrual: the posting function refuses more than 60 at once, so the planner holds it visibly until HR confirms the balance.
+    expect(body.entriesPosted).toBe(0);
     expect(body.blockedEntitlementConfig).toEqual([]);
-    expect(captured.upsertRows?.[0]?.amount_days).toBe(78);
+    expect(captured.upsertRows).toBeUndefined();
+    expect(JSON.stringify(body.held_for_hr_reconciliation)).toContain("amount_exceeds_single_posting");
   });
 
   it("a brand-new starter is prorated by whole calendar months of the hire year, not blocked pending is_first_ever_employment confirmation (that gate no longer exists)", async () => {

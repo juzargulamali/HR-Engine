@@ -5,7 +5,8 @@ import { isHeld, planChange, splitTimeline, type CareerEventRow } from "./change
 
 const base: SetupInput = {
   employeeId: "e1", employmentStatus: "active", removed: false,
-  counts: { contracts: 0, compensation: 0, identityDocuments: 0, employeeDocuments: 0, openingBalances: 0 },
+  counts: { contracts: 0, compensation: 0, identityDocuments: 0, employeeDocuments: 0 },
+  leaveBalances: { annual: "pending", recovery: "pending" },
   linkedUserId: null, viewerCanInvite: false, viewerCanOpenAccess: false,
 };
 
@@ -16,15 +17,15 @@ describe("computeSetup", () => {
     expect(setupSummary(steps)).toMatchObject({ remaining: 4, total: 4, text: "4 of 4 setup steps to do" });
     expect(steps.find((s) => s.key === "contract")!.href).toBe("/employees/e1?tab=employment&step=contract");
   });
-  it("derives done from existing records and never repeats opening balances", () => {
-    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 2, identityDocuments: 1, employeeDocuments: 0, openingBalances: 2 }, linkedUserId: "u1", viewerCanOpenAccess: true });
+  it("derives done from existing records; leave balances are done only when both kinds are confirmed", () => {
+    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 2, identityDocuments: 1, employeeDocuments: 0 }, leaveBalances: { annual: "confirmed", recovery: "confirmed" }, linkedUserId: "u1", viewerCanOpenAccess: true });
     expect(steps.every((s) => s.status === "done")).toBe(true);
-    expect(steps.find((s) => s.key === "opening_balances")!.href).toBeNull();
+    expect(steps.find((s) => s.key === "opening_balances")!.href).toBe("/employees/e1?tab=leave&step=opening-balances");   // a confirmed balance can still be corrected
     expect(steps.find((s) => s.key === "account")!.href).toBe("/employees/e1/onboarding");
     expect(setupSummary(steps).text).toBe("Setup complete");
   });
   it("hides a step the viewer cannot see instead of calling it to do", () => {
-    const steps = computeSetup({ ...base, counts: { contracts: null, compensation: null, identityDocuments: null, employeeDocuments: null, openingBalances: null } });
+    const steps = computeSetup({ ...base, counts: { contracts: null, compensation: null, identityDocuments: null, employeeDocuments: null }, leaveBalances: null });
     expect(steps.map((s) => s.key)).toEqual(["account"]);
   });
   it("is Not applicable for someone who has left or was removed", () => {
@@ -45,7 +46,7 @@ describe("computeSetup", () => {
 });
 
 describe("computeExceptions", () => {
-  const ex = { employeeId: "e1", employmentStatus: "active" as const, removed: false, jobTitle: "Tech", managerId: "m", managerNotExpected: false, steps: computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0, openingBalances: 0 }, linkedUserId: "u" }), expiredDocuments: 0, expiringDocuments: 0, scheduledChanges: 0 };
+  const ex = { employeeId: "e1", employmentStatus: "active" as const, removed: false, jobTitle: "Tech", managerId: "m", managerNotExpected: false, steps: computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0 }, linkedUserId: "u" }), expiredDocuments: 0, expiringDocuments: 0, scheduledChanges: 0 };
   it("is quiet for a complete record", () => expect(computeExceptions(ex)).toEqual([]));
   it("names what needs action and links to it", () => {
     const e = computeExceptions({ ...ex, managerId: null, jobTitle: null, expiredDocuments: 2, scheduledChanges: 1, steps: computeSetup(base) });
@@ -127,7 +128,7 @@ describe("changes", () => {
     expect(isHeld(row("applied", "2026-01-01", { applied_at: "x", conflict_reason: "old" }))).toBe(false);
   });
   it("a held change is flagged once, as held, for HR; the plain scheduled flag counts only the ones waiting for their date", () => {
-    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0, openingBalances: 1 }, linkedUserId: "u1" });
+    const steps = computeSetup({ ...base, counts: { contracts: 1, compensation: 1, identityDocuments: 1, employeeDocuments: 0 }, leaveBalances: { annual: "confirmed", recovery: "confirmed" }, linkedUserId: "u1" });
     const ex = (scheduledChanges: number, heldChanges: number | null) => computeExceptions({ employeeId: "e1", employmentStatus: "active", removed: false, jobTitle: "T", managerId: "m", managerNotExpected: false, steps, expiredDocuments: 0, expiringDocuments: 0, scheduledChanges, heldChanges });
     expect(ex(1, 1).map((x) => [x.key, x.label, x.tone])).toEqual([["held", "1 scheduled change held for review", "attention"]]);
     expect(ex(3, 1).map((x) => x.label)).toEqual(["1 scheduled change held for review", "2 scheduled changes"]);
