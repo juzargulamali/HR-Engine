@@ -35,7 +35,9 @@ function world(w: { policies: Pol[]; types: Type[]; employees: unknown[]; contra
       employment_contracts: w.contracts ?? [],
       leave_balances: [],
       leave_ledger: [],
-      leave_balance_confirmations: [],
+      // These fixtures predate the future-hire safeguard: every employee has a current Annual confirmation whose boundary is long before any fixture row and that covers 0 days,
+      // so the confirmed formula equals the old lifetime delta and each test keeps proving the same arithmetic. The safeguard itself is tested in pendingConfirmationHold.test.ts.
+      leave_balance_confirmations: (w.employees as Array<{ id: string }>).map((e, n) => ({ id: `c000000${n}-0000-0000-0000-000000000000`, employee_id: e.id, boundary_at: "2000-01-01T00:00:00Z", entitlement_covered: 0, basis_missing_reason: null })),
       ...(w.tables as object),
     } as never,
     rpc: {

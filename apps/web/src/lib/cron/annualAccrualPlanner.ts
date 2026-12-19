@@ -268,6 +268,16 @@ export function planAnnualAccrual(input: {
         finish("held", "amount_exceeds_single_posting");
         continue;
       }
+      // Future-hire safeguard (twin of leave_accrual_post_batch): an employee WITHOUT a current Annual confirmation is held for Annual, even with a clean history or a genuine zero
+      // starter. A hire that has not started yet is not eligible (nothing is held for them). Confirmed employees and the other leave kind are unaffected.
+      if (leaveType.leave_type_code === ENTITLEMENT_FORMULA_LEAVE_TYPE && !confirmedKeys.has(key)) {
+        skipped += 1;
+        if (employee.hire_date <= employeeToday) {
+          holdKey(employee.id, leaveType.leave_type_code, "confirmation_pending");
+          finish("held", "confirmation_pending");
+        } else finish("skipped");
+        continue;
+      }
       postings.push({
         employeeId: employee.id,
         companyId: employee.company_id ?? null,

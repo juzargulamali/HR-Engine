@@ -83,10 +83,12 @@ describe("Recovery expiry preview and posting (mock admin client)", () => {
     expect(wire(stub)[0]).toMatchObject({ entry_type: "expired", reference_type: "comp_day_expiry_sweep", idempotency_key: expect.stringMatching(/^expiry:/) });
   });
 
-  it("switch OFF: 200 'disabled' with the preview body, no posting call, no run recorded; unreadable switch: 500 and nothing read", async () => {
+  it("switch OFF: 200 'disabled' before any data is read (no preview body), no posting call, no run recorded; unreadable switch: 500 and nothing read", async () => {
     const off = world({ ledger, rpc: { automation_job_enabled: () => ({ data: false, error: null }) } });
     const body = await (await get(off)).json();
-    expect(body).toMatchObject({ status: "disabled", entriesPosted: 0, wouldPost: 2 });
+    expect(body).toMatchObject({ status: "disabled", entriesPosted: 0 });
+    expect(body.wouldPost).toBeUndefined();
+    expect(off.calls.reads).toEqual([]); // cheap: no employee or ledger data was read, nothing was planned
     expect(off.calls.rpcs.map((r) => r.fn)).toEqual(["automation_job_enabled"]);
     const bad = world({ ledger, rpc: { automation_job_enabled: () => ({ data: null, error: { message: "boom" } }) } });
     const res = await get(bad);

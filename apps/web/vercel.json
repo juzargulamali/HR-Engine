@@ -1,5 +1,7 @@
 {
   "crons": [
-    { "path": "/api/cron/employment-changes", "schedule": "45 0 * * *" }
+    { "path": "/api/cron/employment-changes", "schedule": "45 0 * * *" },
+    { "path": "/api/cron/leave-accrual", "schedule": "30 2 1 * *" },
+    { "path": "/api/cron/comp-day-expiry", "schedule": "20 1 * * *" }
   ]
 }
