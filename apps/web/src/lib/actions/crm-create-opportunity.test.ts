@@ -13,6 +13,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc, from
 let salesContext: unknown = null;
 vi.mock("@/lib/crm/context", () => ({ getCrmContext: async () => salesContext }));
 
+vi.mock("@/lib/m365/provision", () => ({ prepareWorkspaceQuietly: vi.fn(async () => undefined) }));
 import { createOpportunity } from "./crm";
 
 const ME = "33333333-3333-4333-8333-333333333333";

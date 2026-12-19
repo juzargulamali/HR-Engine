@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { companyTimeZone, isValidTimeZone, findLikelyDuplicates, validateCrmLink, type DuplicateCandidate, type DuplicateMatch, CRM_CAPABILITIES } from "@enginious-hr/domain";
+import { prepareWorkspaceQuietly } from "@/lib/m365/provision";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { friendlyCrmError } from "@/lib/crm/errors";
@@ -209,6 +210,7 @@ function parseCreateResult(raw: unknown): { id: string; created: boolean; existi
 
 /** What follows a NEW enquiry, whichever function created it: the optional event link, then where the person lands. Always redirects. */
 async function afterCreate(supabase: Awaited<ReturnType<typeof createClient>>, formData: FormData, d: CreateInput, id: string): Promise<never> {
+  await prepareWorkspaceQuietly("enquiry", id);
   // The optional Event / Exhibition: its own function (crm_set_opportunity_edition) links it. The enquiry exists either way; if the link is refused (for example the
   // person created it for a colleague, and only the owner or a founder may link) the person lands on the enquiry, which says so and where to link it.
   let linkFailed = false;

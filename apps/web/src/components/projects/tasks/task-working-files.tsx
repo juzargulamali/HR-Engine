@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { getTaskFileContext, getWorkspaceView, openTaskFolder, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
+import { getTaskFileContext, getWorkspaceView, openTaskFolder, openWorkspace, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
 
 const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const LANG_NAME = { en: "English", ar: "Arabic" } as const;
@@ -20,6 +20,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
   const [loadedAt, setLoadedAt] = useState<Partial<Record<"en" | "ar", string>>>({});
   const [result, setResult] = useState<Record<string, SubmitView>>({});
   const [pending, start] = useTransition();
+  const [prep, setPrep] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     Promise.all([getWorkspaceView("project", projectId), getTaskFileContext(projectId, taskId)])
@@ -48,7 +49,13 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
       {ctx.inputs.length ? (
         <p className="text-xs text-muted-foreground" data-testid="task-inputs">From Sales: {ctx.inputs.map((i) => `${i.label} (${IN_LANG[i.language]})`).join(", ")}</p>
       ) : null}
-      {view.mode === "none" ? <Alert role="status" data-testid="no-workspace">The working folder has not been prepared yet. The Project Manager prepares it once from the project's Files page, and it then appears here.</Alert> : null}
+      {view.mode === "none" ? (
+        <Alert role="status" data-testid="no-workspace">
+          {view.canOpen ? "The project's working folder could not be prepared when the project was accepted. Prepare it once; it then appears here for everyone on the project." : "The project's working folder is not ready yet. The Project Manager has been asked to prepare it; it appears here as soon as it is."}
+          {view.canOpen ? <Button type="button" size="sm" className="ml-2" disabled={pending} onClick={() => start(async () => { const r = await openWorkspace("project", projectId); setPrep(r.message); if (r.ok) setView(await getWorkspaceView("project", projectId)); })} data-testid="prepare-folder">Prepare working folder</Button> : null}
+          {prep ? <span className="ml-2" role="status">{prep}</span> : null}
+        </Alert>
+      ) : null}
       {view.mode === "ready" ? ctx.languages.map((l) => {
         const f = folders[l];
         return (

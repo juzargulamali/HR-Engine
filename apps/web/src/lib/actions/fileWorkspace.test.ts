@@ -29,8 +29,8 @@ function world(o: { enabled?: boolean; authority?: Authority; wsThrows?: boolean
   return { drive, calls, ws, store };
 }
 const rt = (w: ReturnType<typeof world>): Runtime => ({ deps: { enabled: true, port: w.drive, store: w.store as never, rootFolderId: "root", driveId: w.drive.driveId, protectedRootId: w.drive.protectedRootId }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root" });
-const stubClient = (o: { outputLabel?: string | null; inputs?: { label: string; language: string; state?: string; replaced_by?: string | null }[]; projectId?: string } = {}) => ({
-  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: T, project_id: o.projectId ?? P, output_label: o.outputLabel === undefined ? "Opening video" : o.outputLabel }, error: null }) }) }) }),
+const stubClient = (o: { outputLabel?: string | null; inputs?: { label: string; language: string; state?: string; replaced_by?: string | null }[]; projectId?: string; planned?: string | null } = {}) => ({
+  from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: table === "proj_dp_lines" ? (o.planned !== undefined ? { id: "line-1" } : null) : table === "proj_trk_line_ext" ? { language: o.planned ?? null } : { id: T, project_id: o.projectId ?? P, output_label: o.outputLabel === undefined ? "Opening video" : o.outputLabel }, error: null }) }) }) }),
   rpc: async (fn: string) => fn === "proj_project_handover_id" ? { data: o.inputs ? "h-1" : null, error: null } : fn === "proj_handover_inputs" ? { data: (o.inputs ?? []).map((i) => ({ state: "available", replaced_by: null, received_at: null, ...i })), error: null } : { data: null, error: { message: "unexpected" } },
 });
 const use = (w: ReturnType<typeof world>, c = stubClient()) => { state.runtime = rt(w); state.client = c; };
@@ -100,6 +100,11 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect((await getTaskFileContext(P, T)).languages).toEqual(["en", "ar"]);
     use(w, stubClient());
     expect((await getTaskFileContext(P, T)).languages).toEqual(["en", "ar"]);
+  });
+  it("the language the plan states for the task's requirement decides, even when the inputs are in both", async () => {
+    const w = world(); use(w, stubClient({ planned: "en", inputs: [{ label: "Brief", language: "both" }] }));
+    expect((await getTaskFileContext(P, T)).languages).toEqual(["en"]);
+    use(w, stubClient({ planned: "ar" })); expect((await getTaskFileContext(P, T)).languages).toEqual(["ar"]);
   });
   it("a replaced or unavailable input is not shown as an input", async () => {
     const w = world(); use(w, stubClient({ inputs: [{ label: "Old drawing", language: "en", replaced_by: "x" }, { label: "Gone", language: "en", state: "unavailable" }, { label: "Current drawing", language: "en" }] }));

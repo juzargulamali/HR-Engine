@@ -139,9 +139,18 @@ export async function getTaskFileContext(projectId: string, taskId: string): Pro
       inputs = ((r.data ?? []) as { label: string | null; language: "en" | "ar" | "both"; state: string; replaced_by: string | null; received_at: string | null }[])
         .filter((i) => i.state === "available" && !i.replaced_by && i.label).map((i) => ({ label: String(i.label), language: i.language }));
     }
+    // The language the plan states for THIS task's requirement is authoritative. Without one, the languages of the accepted inputs decide; with no information, or both, both are offered, kept apart.
+    const line = await client.from("proj_dp_lines").select("id").eq("task_id", taskId).maybeSingle();
+    if (line.error) return { ok: false, message: "The task's language could not be loaded.", ...empty, hasOutput, outputLabel: t.output_label };
+    let planned: Lang | null = null;
+    if (line.data) {
+      const ext = await client.from("proj_trk_line_ext").select("language").eq("line_id", line.data.id).maybeSingle();
+      if (ext.error) return { ok: false, message: "The task's language could not be loaded.", ...empty, hasOutput, outputLabel: t.output_label };
+      planned = ext.data?.language === "en" || ext.data?.language === "ar" ? ext.data.language : null;
+    }
     const set = new Set<Lang>();
     for (const i of inputs) { if (i.language === "both") { set.add("en"); set.add("ar"); } else set.add(i.language); }
-    const languages: Lang[] = !hasOutput ? [] : set.size === 1 ? [[...set][0]!] : ["en", "ar"];   // one valid language: use it; no information or both: offer both, kept apart
+    const languages: Lang[] = !hasOutput ? [] : planned ? [planned] : set.size === 1 ? [[...set][0]!] : ["en", "ar"];
     return { ok: true, languages, hasOutput, outputLabel: t.output_label, inputs };
   } catch { return { ok: false, message: "The task could not be loaded.", ...empty }; }
 }

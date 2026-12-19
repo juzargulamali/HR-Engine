@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { PROJ_CAPABILITIES } from "@enginious-hr/domain";
+import { prepareWorkspaceQuietly } from "@/lib/m365/provision";
 import { createClient } from "@/lib/supabase/server";
 import { friendlyProjectError } from "@/lib/projects/errors";
 import { checkbox, fail, firstIssue, linesOf, ok, optionalDate, optionalText, optionalUuid, patchOf, refreshProjects, staleMessage, textPatch, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
@@ -170,6 +171,7 @@ export async function acceptHandover(_prev: S, fd: FormData): Promise<S> {
   const { data, error } = await supabase.rpc("proj_accept_handover", { p_handover_id: p.data.handoverId });
   if (error && /already exists for this opportunity|uq_proj_projects_opportunity/.test(error.message)) return { error: PROJECT_ALREADY_EXISTS };
   if (error) return fail(error.message);
+  if (typeof data === "string" && data) await prepareWorkspaceQuietly("project", data);   // folder failure never undoes the acceptance
   refreshProjects();
   // Never send the person to "/projects/null": without an id the acceptance is still recorded, and Handovers shows the project.
   if (typeof data !== "string" || data === "") return { error: "The handover was accepted, but the project could not be opened from here. Reload Handovers and open it from the accepted handover." };
