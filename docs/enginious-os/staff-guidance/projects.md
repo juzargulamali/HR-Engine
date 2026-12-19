@@ -63,6 +63,22 @@ Each project has one group in Chat, named by the project's reference and name. I
 3. Write your message; type @ and choose a name to mention someone.
 4. An old Discussion link opens the same group. A completed or archived project's group is under Archived.
 
+## Work on a task's files in English and Arabic
+- id: projects-working-files
+- area: projects
+- status: published
+- keywords: working files; english folder; arabic folder; submit for review; protected copy; verified; evidence; file changed; reselect; large file stays in microsoft; open working folder; files from sales; later change from sales
+- links: My Work -> /projects/work
+- screens: /projects/[id]/work/tasks/[taskId]
+
+Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later change from Sales waits for the Project Manager's Review this change; until then everyone keeps the accepted file. On a task, Working files has an English and an Arabic folder, each with its own submission.
+
+1. Open the task, choose English folder or Arabic folder and save your file in that folder.
+2. Open the folder again and press Submit for review next to the version you want reviewed.
+3. If it says the file changed, choose it again: the review always gets exactly the file you chose.
+4. Wait for Verified: the reviewer cannot approve a version whose protected copy is not verified.
+5. Files over the size limit stay in Microsoft and cannot be submitted here yet. If the folder is not open yet, the Project Manager opens it once with Open working folder.
+
 ## Accept a Sales handover
 - id: projects-handover
 - area: projects

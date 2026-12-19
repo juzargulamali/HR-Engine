@@ -4,7 +4,7 @@ import type { ProtectedCopy, RecordedItem, Workspace, WorkspaceStore } from "./s
 // The OS side of the file workspace: every read and write goes through the database functions of migration 20270124000500, as the signed-in person, so the database makes
 // each permission decision. The ONLY service-role use is the evidence path (begin a pilot submission, attest a verified copy, mark evidence changed or withdrawn): those
 // functions are not callable by an ordinary user, so a client cannot attest anything for itself.
-type Raw = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Raw = Record<string, any>;
 const fail = (what: string, e: { message: string } | null) => { throw new Error(`${what}: ${e?.message ?? "no answer"}`); };
 
 export type StoreEnv = { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; tenantRef: string; siteRef: string; actorId: string };

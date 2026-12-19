@@ -229,7 +229,7 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   const state = st.data as EvidenceView["state"];
   if (state === "none" || state === "pending") return { state };
   const c = await client.rpc("proj_protected_copy_get", { p_version: versionId });
-  const j = (c.data ?? null) as Record<string, any> | null; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const j = (c.data ?? null) as Record<string, any> | null;
   return { state, protectedItemId: j?.protected_item_id, protectedVersionId: j?.protected_version_id, sha256: j?.sha256, sizeBytes: j?.size_bytes, verifiedAt: j?.verified_at };
 }
 

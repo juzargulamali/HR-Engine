@@ -340,13 +340,29 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 - id: sales-commercial-access
 - area: sales
 - status: published
-- keywords: who can see the value; enquiry value hidden; restricted enquiry; restricted; value not shown; po not visible; files restricted; commercial detail; why can't i see the quotation; who can see quotations; purchase order access; priced documents
+- keywords: who can see the value; enquiry value; po not visible; files visible; commercial detail; who can see quotations; purchase order access; priced documents; colleague enquiry; reassigned enquiry; can i edit a colleague's enquiry
 - links: Enquiries -> /sales/opportunities
 - screens: /sales/opportunities/[id]
 
-The value, budget note, payment terms, purchase order and payment records, files, proposals, estimates, closure and audit history of an enquiry can be opened only by the enquiry's current owner and by the two people the owner has designated for the company. Everyone else with Sales access still sees the enquiry itself: title, stage, owner, dates, client, technologies, follow-ups and activities. Where the commercial detail would be, the screen says Restricted: it never says there is none.
+Everyone with Sales access in your company can view the company's enquiries, including value, files, proposals and quotations, whoever owns them. Viewing is all it gives: only the owner (or a founder) changes an enquiry, adds its files, chooses files for the project or approves, and only someone allowed to assign owners can reassign it. People outside Sales do not see this detail through their own roles. The audit history needs its own permission.
 
-1. If you are not the owner and a panel says Restricted, ask the owner for what you need.
-2. To change the owner, a founder or someone with the assign-owner permission uses Assign owner. You cannot assign an enquiry to yourself unless you are one of the two designated people. After a change the previous owner loses the commercial detail at their next page load.
-3. In the enquiry list, totals and Value columns cover only the enquiries you may read. The rest are counted as restricted, never as zero.
-4. Do not type prices into activity notes, follow-up titles, scope or chat: free text is not protected the way the value and files are.
+1. To change something on a colleague's enquiry, ask the owner or a founder.
+2. To hand ownership over, a founder or someone with the assign-owner permission uses Assign owner. The former owner can still view it afterwards.
+3. Priced orders, quotations, proposals and anything linked to a proposal are never shared with the project, even if tagged as a brief.
+4. Do not type prices into activity notes or chat for the project team to read.
+
+## Collect the client's documents on an enquiry
+- id: sales-file-checklist
+- area: sales
+- status: published
+- keywords: documents to collect; checklist; client brief; drawing; site photos; chase client; waiting for the client; needs revision; working folder; open folder; check now; choose existing
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+On the enquiry's Proposals tab, Documents to collect lists what you asked the client for, where each document stands, who is chasing it and what happens next. Small files are still uploaded on the same screen. If your company has the Microsoft folder switched on, Open working folder creates the one folder for this enquiry and Check now shows what the cloud currently holds; neither button appears when it is off.
+
+1. Add each document you need under Documents to collect, with who chases it.
+2. When the client sends it, choose the file already uploaded under Mark received: it is not uploaded twice.
+3. If it is wrong, press Needs revision; if it is not needed, press Not needed.
+4. Only the owner or a founder changes the list; everyone in Sales can read it.
+

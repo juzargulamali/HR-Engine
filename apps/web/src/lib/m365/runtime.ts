@@ -12,7 +12,7 @@ import type { CloudFilePort } from "./types";
 //
 // LOCAL TEST ADAPTER: with M365_LOCAL_TEST_ADAPTER=1 on a machine that is not on Vercel, the in-memory FakeDrive replaces Microsoft so a browser can prove the screens. It is
 // refused when VERCEL is set, it is labelled "Test adapter (not Microsoft)" on screen, and it makes no network call. It is never a production path.
-declare global { var __localFakeDrive: FakeDrive | undefined } // eslint-disable-line no-var
+declare global { var __localFakeDrive: FakeDrive | undefined }
 
 export type Runtime = { deps: Deps; label: string; test: boolean; maxBytes: number; rootFolderId: string } | { off: true; reason: string };
 

@@ -12,6 +12,6 @@ export async function loadFileRequests(opportunityId: string, client?: SupabaseC
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
     const { data, error } = await db.from("crm_file_requests").select("id, label, kind, state, owner_id, next_action, file_id, updated_at").eq("opportunity_id", opportunityId).order("label");
     if (error) { console.error("[crm] file requests read failed", error.message); return { kind: "failed" }; }
-    return { kind: "ok", requests: (data ?? []).map((r: Record<string, any>) => ({ id: r.id, label: r.label, kind: r.kind, state: r.state, ownerId: r.owner_id, nextAction: r.next_action, fileId: r.file_id, updatedAt: r.updated_at })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    return { kind: "ok", requests: (data ?? []).map((r: Record<string, any>) => ({ id: r.id, label: r.label, kind: r.kind, state: r.state, ownerId: r.owner_id, nextAction: r.next_action, fileId: r.file_id, updatedAt: r.updated_at })) };
   } catch (e) { console.error("[crm] file requests read threw", e); return { kind: "failed" }; }
 }

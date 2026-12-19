@@ -1474,6 +1474,43 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-working-files",
+    "area": "projects",
+    "title": "Work on a task's files in English and Arabic",
+    "keywords": [
+      "working files",
+      "english folder",
+      "arabic folder",
+      "submit for review",
+      "protected copy",
+      "verified",
+      "evidence",
+      "file changed",
+      "reselect",
+      "large file stays in microsoft",
+      "open working folder",
+      "files from sales",
+      "later change from sales"
+    ],
+    "summary": "Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later change from Sales waits for the Project Manager's Review this change; until then everyone keeps the accepted file. On a task, Working files has an English and an Arabic folder, each with its own submission.",
+    "steps": [
+      "Open the task, choose English folder or Arabic folder and save your file in that folder.",
+      "Open the folder again and press Submit for review next to the version you want reviewed.",
+      "If it says the file changed, choose it again: the review always gets exactly the file you chose.",
+      "Wait for Verified: the reviewer cannot approve a version whose protected copy is not verified.",
+      "Files over the size limit stay in Microsoft and cannot be submitted here yet. If the folder is not open yet, the Project Manager opens it once with Open working folder."
+    ],
+    "links": [
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]"
+    ]
+  },
+  {
     "id": "projects-handover",
     "area": "projects",
     "title": "Accept a Sales handover",
@@ -4365,24 +4402,58 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "title": "Who can see an enquiry's value, files and quotations",
     "keywords": [
       "who can see the value",
-      "enquiry value hidden",
-      "restricted enquiry",
-      "restricted",
-      "value not shown",
+      "enquiry value",
       "po not visible",
-      "files restricted",
+      "files visible",
       "commercial detail",
-      "why can't i see the quotation",
       "who can see quotations",
       "purchase order access",
-      "priced documents"
+      "priced documents",
+      "colleague enquiry",
+      "reassigned enquiry",
+      "can i edit a colleague's enquiry"
     ],
-    "summary": "The value, budget note, payment terms, purchase order and payment records, files, proposals, estimates, closure and audit history of an enquiry can be opened only by the enquiry's current owner and by the two people the owner has designated for the company. Everyone else with Sales access still sees the enquiry itself: title, stage, owner, dates, client, technologies, follow-ups and activities. Where the commercial detail would be, the screen says Restricted: it never says there is none.",
+    "summary": "Everyone with Sales access in your company can view the company's enquiries, including value, files, proposals and quotations, whoever owns them. Viewing is all it gives: only the owner (or a founder) changes an enquiry, adds its files, chooses files for the project or approves, and only someone allowed to assign owners can reassign it. People outside Sales do not see this detail through their own roles. The audit history needs its own permission.",
     "steps": [
-      "If you are not the owner and a panel says Restricted, ask the owner for what you need.",
-      "To change the owner, a founder or someone with the assign-owner permission uses Assign owner. You cannot assign an enquiry to yourself unless you are one of the two designated people. After a change the previous owner loses the commercial detail at their next page load.",
-      "In the enquiry list, totals and Value columns cover only the enquiries you may read. The rest are counted as restricted, never as zero.",
-      "Do not type prices into activity notes, follow-up titles, scope or chat: free text is not protected the way the value and files are."
+      "To change something on a colleague's enquiry, ask the owner or a founder.",
+      "To hand ownership over, a founder or someone with the assign-owner permission uses Assign owner. The former owner can still view it afterwards.",
+      "Priced orders, quotations, proposals and anything linked to a proposal are never shared with the project, even if tagged as a brief.",
+      "Do not type prices into activity notes or chat for the project team to read."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
+    ]
+  },
+  {
+    "id": "sales-file-checklist",
+    "area": "sales",
+    "title": "Collect the client's documents on an enquiry",
+    "keywords": [
+      "documents to collect",
+      "checklist",
+      "client brief",
+      "drawing",
+      "site photos",
+      "chase client",
+      "waiting for the client",
+      "needs revision",
+      "working folder",
+      "open folder",
+      "check now",
+      "choose existing"
+    ],
+    "summary": "On the enquiry's Proposals tab, Documents to collect lists what you asked the client for, where each document stands, who is chasing it and what happens next. Small files are still uploaded on the same screen. If your company has the Microsoft folder switched on, Open working folder creates the one folder for this enquiry and Check now shows what the cloud currently holds; neither button appears when it is off.",
+    "steps": [
+      "Add each document you need under Documents to collect, with who chases it.",
+      "When the client sends it, choose the file already uploaded under Mark received: it is not uploaded twice.",
+      "If it is wrong, press Needs revision; if it is not needed, press Not needed.",
+      "Only the owner or a founder changes the list; everyone in Sales can read it."
     ],
     "links": [
       {
