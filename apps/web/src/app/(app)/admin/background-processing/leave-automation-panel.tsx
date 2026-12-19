@@ -115,12 +115,12 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
                 {!enabled && row.status ? (
-                  <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={isBusy} onClick={() => review(job)} data-testid={`leave-automation-review-${job}`}>
+                  <Button type="button" variant="outline" className="min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] sm:min-h-9" disabled={isBusy} onClick={() => review(job)} data-testid={`leave-automation-review-${job}`}>
                     {busy[job] && !view ? "Checking…" : view ? "Review again" : row.status.paused ? "Review to resume" : "Review"}
                   </Button>
                 ) : null}
                 {enabled || !row.status ? (
-                  <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={isBusy} onClick={() => pause(job)} data-testid={`leave-automation-pause-${job}`}>
+                  <Button type="button" variant="outline" className="min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] sm:min-h-9" disabled={isBusy} onClick={() => pause(job)} data-testid={`leave-automation-pause-${job}`}>
                     {busy[job] ? "Working…" : "Pause"}
                   </Button>
                 ) : null}
@@ -155,7 +155,7 @@ export function LeaveAutomationPanel({ rows, checks }: { rows: Record<JobKey, Ro
                 {!view.ready ? (
                   <p className="text-muted-foreground" data-testid={`leave-automation-reasons-${job}`}>Not ready to switch on yet. {view.reasons.join(" ")}</p>
                 ) : null}
-                <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto" disabled={isBusy || !view.ready} onClick={() => enable(job)} data-testid={`leave-automation-enable-${job}`}>
+                <Button type="button" className="min-h-11 in-[.os-signature]:pointer-coarse:min-h-[44px] w-full sm:min-h-9 sm:w-auto" disabled={isBusy || !view.ready} onClick={() => enable(job)} data-testid={`leave-automation-enable-${job}`}>
                   {busy[job] ? "Working…" : row.status?.paused ? "Resume" : "Enable"}
                 </Button>
               </div>

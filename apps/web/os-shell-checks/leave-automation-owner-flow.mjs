@@ -189,6 +189,32 @@ await ownerEnables("desktop", DESK);
 await scheduledCalls();
 await pauseAndDisabledCheap("desktop", DESK);
 await ninthHire();
+// ---- phone width (390 px, touch): the owner and HR paths stay usable without sideways scrolling
+await as(OWNER, PHONE);
+await step("P1 phone 390: owner section has no sideways scroll, Review/Resume/Pause are at least 44 px tall, the review opens and shows Resume", async () => {
+  await openOwnerPage();
+  await noHScroll("the owner section");
+  const heights = await page.locator('[data-testid^="leave-automation-review-"], [data-testid^="leave-automation-pause-"]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  if (!heights.length || heights.some((h) => h < 44)) throw new Error(`touch targets under 44 px: ${heights.join(",")}`);
+  await page.getByTestId(`leave-automation-review-${jobs.accrual}`).click();
+  await page.getByTestId(`leave-automation-review-panel-${jobs.accrual}`).waitFor();
+  if (!/Resume/.test(await page.getByTestId(`leave-automation-enable-${jobs.accrual}`).innerText())) throw new Error("no Resume after a pause");
+  await noHScroll("the review panel");
+  await page.screenshot({ path: `${SHOTS}/G-owner-review-phone390.png`, fullPage: true });
+});
+await as(HR, PHONE);
+await step("P2 phone 390: HR opens a person's balance card from the Employees status in one tap, and the card shows the next balance", async () => {
+  await go("/employees?balances=pending");
+  const sc = page.getByTestId("balance-shortcut").first();
+  await sc.waitFor();
+  const h = await sc.evaluate((e) => Math.round(e.getBoundingClientRect().height));
+  if (h < 44) throw new Error(`shortcut is ${h} px tall`);
+  await noHScroll("the Employees list");
+  await sc.click();
+  await page.getByTestId("opening-balances-card").waitFor();
+  await noHScroll("the profile with the card open");
+  await page.screenshot({ path: `${SHOTS}/G-hr-card-phone390.png`, fullPage: true });
+});
 await browser.close();
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
