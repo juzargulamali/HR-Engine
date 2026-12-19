@@ -23,6 +23,8 @@ import { buildOppView } from "../view";
 import { HandoverProcess } from "@/components/projects/handover-process";
 import { HandoverForm } from "./handover-form";
 import { loadProjectHandover, ProjectHandoverPanel } from "./project-handover";
+import { loadHandoverInputs, loadOfferableFiles } from "@/lib/projects/handover-inputs-data";
+import { HandoverInputsChooser } from "@/components/projects/handover-inputs-list";
 
 export const metadata = { title: "Handover" };
 
@@ -215,6 +217,8 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
         }}
       />
 
+      {projectHandover.installed && projectHandover.row && !projectHandover.failed ? <HandoverInputsSection opportunityId={opp.id} handoverId={projectHandover.row.id} status={projectHandover.row.status} pm={projectHandover.row.pm_user_id ? ctx.personName(projectHandover.row.pm_user_id) : null} retry={retry} /> : null}
+
       {projectHandover.installed && handoverFailed ? <LoadError what="the earlier Sales-side handover record" retryHref={retry} /> : null}
 
       {projectHandover.installed && earlierRecord ? (
@@ -317,5 +321,20 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
       </div>
       <p className="text-sm text-muted-foreground">Won {formatDate(opp.closed_at)}. To correct something in this package, change it on the opportunity; this page always shows the current facts.</p>
     </div>
+  );
+}
+
+/** Which files go to delivery. Only the owner and the two designated authorities see this section: everyone else gets nothing here, and the database refuses them too. */
+async function HandoverInputsSection({ opportunityId, handoverId, status, pm, retry }: { opportunityId: string; handoverId: string; status: string; pm: string | null; retry: string }) {
+  const [inputs, offer] = await Promise.all([loadHandoverInputs(handoverId), loadOfferableFiles(opportunityId)]);
+  if (inputs.kind === "denied") return null;
+  return (
+    <Panel title="Files for delivery" description="The drawings and brief the Project Manager and the project team will work from.">
+      {inputs.kind === "failed" || offer.kind === "failed"
+        ? <LoadError what="the files for delivery" retryHref={retry} note="Nothing can be chosen or withdrawn until this loads. Nothing was changed." />
+        : <HandoverInputsChooser opportunityId={opportunityId} handoverId={handoverId} offerable={offer.files} chosen={inputs.inputs}
+            receivers={pm ? `${pm} (Project Manager), then everyone assigned to the project once the handover is accepted` : "the Project Manager once named, then everyone assigned to the project once the handover is accepted"}
+            editable={status === "draft" || status === "clarification_requested"} />}
+    </Panel>
   );
 }

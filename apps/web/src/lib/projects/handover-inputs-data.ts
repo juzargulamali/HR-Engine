@@ -1,0 +1,41 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/server";
+
+// The inputs Sales chose to hand over (migration 20270124000400). The database decides who may see them (proj_handover_inputs); a read that fails is reported as "failed",
+// never as "none chosen" and never as "no access" (a refusal is "denied").
+export type HandoverInputState = "available" | "withdrawn" | "unavailable";
+export interface HandoverInput { id: string; fileId: string; label: string; name: string | null; mimeType: string | null; sizeBytes: number | null; selectedAt: string; receivedAt: string | null; state: HandoverInputState }
+export type HandoverInputsResult = { kind: "ok"; inputs: HandoverInput[] } | { kind: "denied" } | { kind: "failed" };
+
+type Raw = { id: string; file_id: string; label: string | null; name: string | null; mime_type: string | null; size_bytes: number | null; selected_at: string; received_at: string | null; state: HandoverInputState };
+
+export async function loadHandoverInputs(handoverId: string, client?: SupabaseClient): Promise<HandoverInputsResult> {
+  try {
+    const db = client ?? ((await createClient()) as unknown as SupabaseClient);
+    const { data, error } = await db.rpc("proj_handover_inputs", { p_handover_id: handoverId });
+    if (error) {
+      if (/not allowed|42501/i.test(`${error.code ?? ""} ${error.message}`)) return { kind: "denied" };
+      console.error("[projects] handover inputs read failed", error.message);
+      return { kind: "failed" };
+    }
+    return { kind: "ok", inputs: ((data ?? []) as Raw[]).map((r) => ({ id: r.id, fileId: r.file_id, label: r.label ?? r.name ?? "File", name: r.name, mimeType: r.mime_type, sizeBytes: r.size_bytes, selectedAt: r.selected_at, receivedAt: r.received_at, state: r.state })) };
+  } catch (e) {
+    console.error("[projects] handover inputs read threw", e);
+    return { kind: "failed" };
+  }
+}
+
+/** The enquiry's own files that may be OFFERED for hand-over: uploaded, not removed, not a priced or authorising original, and a type the PM can preview. Read as the signed-in person. */
+export interface OfferableFile { id: string; label: string; name: string; sizeBytes: number | null; purpose: string }
+export type OfferableResult = { kind: "ok"; files: OfferableFile[] } | { kind: "failed" };
+export async function loadOfferableFiles(opportunityId: string, client?: SupabaseClient): Promise<OfferableResult> {
+  try {
+    const db = client ?? ((await createClient()) as unknown as SupabaseClient);
+    const { data, error } = await db.from("crm_files").select("id, label, original_name, size_bytes, purpose, mime_type, kind, deleted_at")
+      .eq("opportunity_id", opportunityId).eq("kind", "file").is("deleted_at", null).not("purpose", "in", "(purchase_order,proposal,authorised_email)")
+      .in("mime_type", ["application/pdf", "image/jpeg", "image/png", "image/webp"]).order("created_at", { ascending: false });
+    if (error) { console.error("[crm] offerable files read failed", error.message); return { kind: "failed" }; }
+    return { kind: "ok", files: (data ?? []).map((f: { id: string; label: string | null; original_name: string | null; size_bytes: number | null; purpose: string }) => ({ id: f.id, label: f.label ?? f.original_name ?? "File", name: f.original_name ?? "", sizeBytes: f.size_bytes, purpose: f.purpose })) };
+  } catch (e) { console.error("[crm] offerable files read threw", e); return { kind: "failed" }; }
+}
