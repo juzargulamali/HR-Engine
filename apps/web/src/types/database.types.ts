@@ -175,6 +175,81 @@ export type AssetStatus = "in_stock" | "issued" | "under_repair" | "retired";
 export type LetterStatus = "draft" | "pending_approval" | "issued" | "void";
 export type AiDraftStatus = "draft" | "authorized" | "rejected" | "discarded";
 
+/** Leave balance confirmation (20270123000900): hand-written, read-only for the API (the RPCs are the only writers). */
+export type LeaveBalanceConfirmationRow = {
+  id: string;
+  employee_id: string;
+  company_id: string;
+  leave_kind: "annual" | "recovery";
+  kind: "confirmation" | "correction";
+  status: "current" | "superseded";
+  outcome: "confirmed" | "needs_review";
+  supersedes_id: string | null;
+  confirmed_through: string;
+  hr_figure: string;
+  ledger_figure: string;
+  posted_delta: string;
+  resulting_balance: string;
+  future_deducted_days: string;
+  pending_request_days: string;
+  mode: "fresh_start" | "imported_balance" | null;
+  entitlement_covered: string | null;
+  grant_due: string;
+  basis: unknown;
+  basis_missing_reason: string | null;
+  breakdown: unknown;
+  unclassified_days: string;
+  reason: string | null;
+  boundary_at: string;
+  evidence_token: string;
+  request_hash: string;
+  idempotency_key: string;
+  created_by: string;
+  created_at: string;
+}
+/** Recovery credit classification (20270123001000). */
+export type RecoveryCreditClassificationRow = {
+  id: string;
+  employee_id: string;
+  company_id: string;
+  credit_id: string;
+  confirmation_id: string | null;
+  classified_days: string;
+  lapsing_days: string;
+  breakdown: unknown;
+  reversal_id: string;
+  reason: string;
+  boundary_at: string;
+  created_by: string;
+  created_at: string;
+}
+/** One row of hr_leave_balance_status (20270123001100). */
+export type LeaveBalanceStatusRow = {
+  employee_id: string;
+  company_id: string;
+  annual_status: "pending" | "confirmed" | "needs_review";
+  annual_reason: string | null;
+  recovery_status: "pending" | "confirmed" | "needs_review";
+  recovery_reason: string | null;
+  annual_confirmed_through: string | null;
+  recovery_confirmed_through: string | null;
+  hire_date: string;
+  country_code: string;
+}
+export interface LeaveBalanceConfirmAnnualInput {
+  figure: number;
+  mode: "fresh_start" | "imported_balance";
+  entitlement_covered: number | null;
+  grant_due: number;
+  basis: Record<string, unknown>;
+  basis_missing_reason?: string | null;
+}
+export interface LeaveBalanceConfirmRecoveryInput {
+  figure: number;
+  breakdown?: { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null }[];
+  acknowledge_unclassified?: boolean;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -1834,6 +1909,8 @@ export interface Database {
       crm_handovers: CrmReadOnlyTable<CrmHandoverRow>;
       crm_reminders: CrmReadOnlyTable<CrmReminderRow>;
       crm_closures: CrmReadOnlyTable<CrmClosureRow>;
+      leave_balance_confirmations: { Row: LeaveBalanceConfirmationRow; Insert: Record<string, never>; Update: Record<string, never>; Relationships: [] };
+      recovery_credit_classifications: { Row: RecoveryCreditClassificationRow; Insert: Record<string, never>; Update: Record<string, never>; Relationships: [] };
     };
     Views: {
       leave_balances: {
@@ -2519,6 +2596,19 @@ export interface Database {
       hr_get_leave_day_review: { Args: { p_request_id: string; p_local_date: string }; Returns: unknown };
       hr_decide_leave_day_review: { Args: { p_request_id: string; p_local_date: string; p_decision: string; p_reason: string; p_evidence_token?: string }; Returns: unknown };
       hr_list_leave_work_overlaps: { Args: { p_company_id: string; p_from: string; p_to: string }; Returns: unknown };
+      hr_leave_balance_facts: { Args: { p_employee_id: string; p_confirmed_through?: string | null }; Returns: unknown };
+      hr_confirm_leave_balances: {
+        Args: { p_employee_id: string; p_confirmed_through: string; p_annual: LeaveBalanceConfirmAnnualInput | null; p_recovery: LeaveBalanceConfirmRecoveryInput | null; p_reason: string | null; p_evidence_token: string; p_idempotency_key: string };
+        Returns: unknown;
+      };
+      hr_classify_recovery_credit: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown; p_reason: string; p_evidence_token: string; p_idempotency_key: string }; Returns: unknown };
+      hr_preview_recovery_classification: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown }; Returns: unknown };
+      hr_leave_balance_status: { Args: { p_company_id?: string | null }; Returns: LeaveBalanceStatusRow[] };
+      hr_leave_automation_status: { Args: Record<string, never>; Returns: unknown };
+      automation_job_enabled: { Args: { p_job: string }; Returns: boolean | null };
+      automation_record_run: { Args: { p_job: string; p_outcome: string; p_reason: string | null; p_counts: unknown }; Returns: string };
+      leave_accrual_post_batch: { Args: { p_run_id: string; p_rows: unknown }; Returns: unknown };
+      comp_expiry_post_batch: { Args: { p_run_id: string; p_rows: unknown }; Returns: unknown };
       terminate_employee: {
         Args: { p_employee_id: string; p_termination_date?: string };
         Returns: undefined;
