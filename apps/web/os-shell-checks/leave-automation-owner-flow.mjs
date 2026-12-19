@@ -33,15 +33,17 @@ const ledgerCount = () => one(`select (select count(*) from leave_ledger)+(selec
 sql(`update employees set employment_status='terminated' where employment_status='active'`);
 // A real company has an active leave policy per country; the bare local stack has none, so seed one each (UAE, Saudi, Poland).
 const ACTOR = one(`select id from profiles order by id limit 1`);
-["AE","PL","SA"].forEach((cc, i) => {
+[["AE","per_service_year"],["PL","annual_grant"],["SA","per_service_year"]].forEach(([cc, method], i) => {
   const pid = `00000000-0000-4000-8000-00000000d10${i}`;
-  sql(`insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at) values ('${pid}','${cc}','leave_rules',92,'2020-01-01','active','{}'::jsonb,'${ACTOR}','${ACTOR}', now()); insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${pid}','annual','Annual Leave','monthly_accrual'),('${pid}','recovery','Recovery Leave','annual_grant')`);
+  sql(`insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at) values ('${pid}','${cc}','leave_rules',92,'2020-01-01','active','{}'::jsonb,'${ACTOR}','${ACTOR}', now()); insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${pid}','annual','Annual Leave','${method}'),('${pid}','recovery','Recovery Leave','annual_grant')`);
 });
 const eight = [["AE",1],["AE",2],["AE",3],["AE",4],["PL",5],["PL",6],["SA",7],["SA",8]].map(([cc, n]) => {
   const id = one(`insert into employees (company_id, first_name, last_name, employee_number, job_title, hire_date, country_code, employment_status, created_at) values ('${co[cc]}','Auto${n}${TAG}','Starter','AU${n}${TAG}','Tech',(current_date - 400),'${cc}','active', now() - interval '400 days') returning id`);
-  sql(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by) values ('${id}','annual',(current_date-380),'adjustment',${5 + n},'opening_balance','old opening','00000000-0000-0000-0000-000000000000')`);
+  sql(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by, created_at) values ('${id}','annual',(current_date-380),'adjustment',${5 + n},'opening_balance','old opening','00000000-0000-0000-0000-000000000000', now() - interval '380 days')`);
   // Poland resolves its entitlement from contract history, so a real starter has a contract on file.
   sql(`insert into employment_contracts (employee_id, contract_type, start_date, version_no, created_by, fte_fraction) values ('${id}','permanent',(current_date-400),1,'00000000-0000-0000-0000-000000000000',1.0)`);
+  if (n === 1) sql(`update employees set hire_date = (current_date - interval '3 years')::date, created_at = now() - interval '3 years' where id='${id}'`);
+  if (n === 2) sql(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at) values ('${id}', (now() - interval '100 days')::date, 'earned', 5, 'recovery_credit', (current_date - 1), '00000000-0000-0000-0000-000000000000', now() - interval '100 days')`);
   return { id, no: `AU${n}${TAG}`, cc };
 });
 const rowText = async (job) => (await page.getByTestId(`leave-automation-row-${job}`).innerText()).replace(/\s+/g, " ");
@@ -87,7 +89,13 @@ async function hrCompletesEight() {
       await link.click();
       await page.getByTestId("opening-balances-card").waitFor();
       const os = (await page.getByTestId("annual-os-figure").innerText()).match(/\d+(\.\d+)?/)?.[0];
-      await page.getByTestId("annual-figure").fill(os);
+      if (/Auto1/.test(await body())) { // the person whose 3rd anniversary is today: HR confirms the count as of yesterday, so today's grant is genuinely still due
+        await page.getByTestId("confirm-date").fill(one(`select (current_date - 1)::text`));
+        await page.getByTestId("annual-os-figure").waitFor();
+        await page.waitForTimeout(800);
+      }
+      const os2 = (await page.getByTestId("annual-os-figure").innerText()).match(/\d+(\.\d+)?/)?.[0] ?? os;
+      await page.getByTestId("annual-figure").fill(os2);
       await page.getByTestId("recovery-figure").fill("0");
       await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
       const reason = page.getByTestId("confirm-reason"); if ((await reason.count()) && (await reason.isVisible())) await reason.fill("Checked against the paper register");
@@ -125,17 +133,32 @@ async function ownerEnables(label, viewport) {
   });
 }
 
+const get = (p, h = CRON) => fetch(`${BASE}${p}`, { headers: h });
+const annualDelta = (emp) => one(`select coalesce(sum(amount_days),0)::text from leave_ledger where employee_id='${emp}' and leave_type_code='annual' and entry_type='accrual'`);
+const expiredDays = (emp) => one(`select coalesce(sum(abs(days)),0)::text from comp_day_ledger where employee_id='${emp}' and entry_type='expired'`);
+const lastRunTotals = (job) => one(`select coalesce(counts->'total'->>'posted','0') || '/' || coalesce(counts->'total'->>'held','0') from automation_job_runs where job_key='${job}' and outcome <> 'disabled' order by started_at desc limit 1`);
 async function scheduledCalls() {
-  await step("S1 scheduled calls: wrong secret 401; malformed mode 400; preview writes nothing; a scheduled run records once and posts nothing new for fully confirmed staff", async () => {
-    const get = (p, h = CRON) => fetch(`${BASE}${p}`, { headers: h });
+  await step("S1 scheduled calls: 401, 400, preview writes nothing; a due Annual credit and a due Recovery expiry post once; the saved run totals, the ledger and the owner page agree after reload; a repeat adds nothing", async () => {
     if ((await get("/api/cron/leave-accrual", {})).status !== 401) throw new Error("no 401 without the secret");
     if ((await get("/api/cron/leave-accrual?mode=prevew")).status !== 400) throw new Error("malformed mode not 400");
     const before = ledgerCount();
-    const pv = await get("/api/cron/leave-accrual?mode=preview"); if (pv.status !== 200) throw new Error(`preview ${pv.status}`);
+    for (const p of ["leave-accrual", "comp-day-expiry"]) { const pv = await get(`/api/cron/${p}?mode=preview`); if (pv.status !== 200) throw new Error(`preview ${p} ${pv.status}`); }
     if (ledgerCount() !== before || runs() !== "0") throw new Error("a preview wrote something");
-    const r1 = await get("/api/cron/leave-accrual"); if (r1.status !== 200) throw new Error(`run ${r1.status}`);
-    if (runs() !== "1") throw new Error(`expected one run record, got ${runs()}`);
-    await get("/api/cron/leave-accrual");
+    const a0 = annualDelta(eight[0].id), e0 = expiredDays(eight[1].id);
+    const r1 = await get("/api/cron/leave-accrual"); const j1 = await r1.json(); if (r1.status !== 200) throw new Error(`annual run ${r1.status}`);
+    const r2 = await get("/api/cron/comp-day-expiry"); const j2 = await r2.json(); if (r2.status !== 200) throw new Error(`expiry run ${r2.status}`);
+    const a1 = annualDelta(eight[0].id), e1 = expiredDays(eight[1].id);
+    const gotA = Number(a1) - Number(a0), gotE = Number(e1) - Number(e0);
+    if (!(gotA > 0)) throw new Error(`the due Annual credit was not posted (delta ${gotA}); route said ${JSON.stringify(j1).slice(0, 200)}`);
+    if (gotE !== 5) throw new Error(`the lapsed Recovery credit of 5 was not expired once (delta ${gotE}); route said ${JSON.stringify(j2).slice(0, 200)}`);
+    if (j1.entriesPosted !== 1 || j2.entriesPosted !== 1) throw new Error(`route totals: annual ${j1.entriesPosted}, expiry ${j2.entriesPosted}`);
+    if (!lastRunTotals(jobs.accrual).startsWith("1/") || !lastRunTotals(jobs.expiry).startsWith("1/")) throw new Error(`saved run totals: ${lastRunTotals(jobs.accrual)} ${lastRunTotals(jobs.expiry)}`);
+    await as(OWNER, DESK); await openOwnerPage();
+    for (const j of Object.values(jobs)) if (!/posted 1\b/.test(await rowText(j))) throw new Error(`the owner page does not show the saved result for ${j}: ${await rowText(j)}`);
+    const l1 = ledgerCount();
+    for (const p of ["leave-accrual", "comp-day-expiry"]) { const r = await get(`/api/cron/${p}`); if (r.status !== 200) throw new Error(`repeat ${p} ${r.status}`); }
+    if (ledgerCount() !== l1) throw new Error("a repeated call added a ledger row");
+    if (annualDelta(eight[0].id) !== a1 || expiredDays(eight[1].id) !== e1) throw new Error("a repeated call posted again");
   });
 }
 
@@ -153,27 +176,62 @@ async function pauseAndDisabledCheap(label, viewport) {
     await openOwnerPage();
     await page.getByTestId("leave-automation-review-leave_accrual").click();
     await page.getByTestId("leave-automation-review-panel-leave_accrual").waitFor();
+    if (!/Resume/.test(await page.getByTestId("leave-automation-enable-leave_accrual").innerText())) throw new Error("no Resume after a pause");
+    const c0 = changes();
+    await page.getByTestId("leave-automation-enable-leave_accrual").click();   // Resume only works from this fresh review
+    await until(() => sw(jobs.accrual) === "t");
+    if (changes() !== String(Number(c0) + 1)) throw new Error("resume did not log exactly one change");
     await page.getByTestId("leave-automation-pause-comp_day_expiry").click();
     await until(() => sw(jobs.expiry) === "f");
   });
 }
 
 async function ninthHire() {
-  await as(HR, DESK);
-  await step("N1 a ninth hire through normal onboarding after activation: created, setup resumable, balances outstanding; jobs stay as the owner left them", async () => {
+  await step("N1 a ninth hire through onboarding with BOTH jobs on: Annual confirmed, Recovery left pending: Recovery is held for that person only, colleagues and Annual keep running; a late confirmation is picked up by the next run with no owner action, once", async () => {
     await as(HR, DESK);
     await go("/employees/new");
     await page.locator("#companyId").selectOption(co.AE); await page.getByTestId("onboarding-summary").waitFor();
     await page.locator("#firstName").fill(`Ninth${TAG}`); await page.locator("#lastName").fill("Hire");
-    await page.locator("#jobTitle").fill("Technician"); await page.locator("#hireDate").fill(one(`select (current_date - 5)::text`));
+    await page.locator("#jobTitle").fill("Technician"); await page.locator("#hireDate").fill(one(`select (current_date - 200)::text`));
     await page.getByRole("button", { name: /^Create employee/ }).click();
     await page.waitForURL(/\/employees\/[0-9a-f-]{36}/, { timeout: 20000 });
-    await go(page.url().replace(BASE, "") + "/onboarding").catch(() => {});
+    const nid = page.url().match(/employees\/([0-9a-f-]{36})/)[1];
+    if (sw(jobs.accrual) !== "t" || sw(jobs.expiry) !== "t") throw new Error("adding an employee changed a switch");
+    await go(`/employees/${nid}/onboarding`);
     await page.getByTestId("onboarding-balances").waitFor();
-    if (sw(jobs.accrual) !== "f" || sw(jobs.expiry) !== "f") throw new Error("adding an employee changed a switch");
     await page.getByTestId("onboarding-balances-link").click();
     await page.getByTestId("opening-balances-card").waitFor();
-    await page.screenshot({ path: `${SHOTS}/G-ninth-card.png`, fullPage: true });
+    // a lapsed dated Recovery credit exists for this person; HR has only confirmed Annual so far
+    sql(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at) values ('${nid}', (now() - interval '100 days')::date, 'earned', 3, 'recovery_credit', (current_date - 1), '00000000-0000-0000-0000-000000000000', now() - interval '100 days')`);
+    await page.reload({ waitUntil: "networkidle" }); await page.getByTestId("opening-balances-card").waitFor();
+    const annual = (await page.getByTestId("annual-os-figure").innerText().catch(() => "0")).match(/\d+(\.\d+)?/)?.[0] ?? "0";
+    await page.getByTestId("annual-figure").fill(annual);
+    await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+    const reason = page.getByTestId("confirm-reason"); if ((await reason.count()) && (await reason.isVisible())) await reason.fill("Starting balance from the contract");
+    const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
+    await page.getByTestId("confirm-submit").click(); await page.getByTestId("confirm-saved").waitFor();
+    if (one(`select count(*) from leave_balance_confirmations where employee_id='${nid}' and status='current'`) !== "1") throw new Error("expected exactly the Annual confirmation");
+    // the scheduled Recovery run: the ninth person is held for Recovery (nothing posted for them), the colleague stays untouched
+    const l0 = ledgerCount();
+    const rx = await get("/api/cron/comp-day-expiry"); const jx = await rx.json(); if (rx.status !== 200) throw new Error(`expiry run ${rx.status} ${JSON.stringify(jx).slice(0, 200)}`);
+    if (Number(expiredDays(nid)) !== 0) throw new Error("a pending-Recovery person had Recovery days expired");
+    if (!/^0\/[1-9]/.test(lastRunTotals(jobs.expiry))) throw new Error(`expected the ninth person held for Recovery, saved totals: ${lastRunTotals(jobs.expiry)}`);
+    // Annual keeps running for the confirmed kind: the run is clean, the ninth person is not held for Annual
+    const ra = await get("/api/cron/leave-accrual"); const ja = await ra.json(); if (ra.status !== 200) throw new Error(`annual run ${ra.status}`);
+    if (!/^0\/0$/.test(lastRunTotals(jobs.accrual))) throw new Error(`Annual should have nothing due and nobody held: ${lastRunTotals(jobs.accrual)}`);
+    if (ledgerCount() !== l0) throw new Error("the held run added a ledger row");
+    // late confirmation of Recovery by HR (the lapsed 3 days are not spendable): no owner action, the next run expires the credit exactly once
+    await go(`/employees/${nid}?tab=leave&step=opening-balances`); await page.getByTestId("opening-balances-card").waitFor();
+    await page.getByTestId("recovery-figure").fill("0");
+    await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+    const reason2 = page.getByTestId("confirm-reason"); if ((await reason2.count()) && (await reason2.isVisible())) await reason2.fill("No Recovery days to carry");
+    const u2 = page.getByTestId("confirm-understood"); if (await u2.count()) await u2.check();
+    await page.getByTestId("confirm-submit").click(); await page.getByTestId("confirm-saved").waitFor();
+    if (one(`select count(*) from leave_balance_confirmations where employee_id='${nid}' and status='current'`) !== "2") throw new Error("expected both confirmations after the late one");
+    for (let i = 0; i < 2; i++) { const r = await get("/api/cron/comp-day-expiry"); if (r.status !== 200) throw new Error(`late run ${r.status}`); }
+    if (Number(expiredDays(nid)) !== 3) throw new Error(`the late-confirmed lapsed credit must expire exactly once, got ${expiredDays(nid)}`);
+    if (sw(jobs.accrual) !== "t" || sw(jobs.expiry) !== "t") throw new Error("a switch moved without the owner");
+    await page.screenshot({ path: `${SHOTS}/G-ninth-late.png`, fullPage: true });
   });
 }
 
@@ -187,8 +245,8 @@ await ownerSeesEightLeft("desktop", DESK);
 await hrCompletesEight();
 await ownerEnables("desktop", DESK);
 await scheduledCalls();
-await pauseAndDisabledCheap("desktop", DESK);
 await ninthHire();
+await pauseAndDisabledCheap("desktop", DESK);
 // ---- phone width (390 px, touch): the owner and HR paths stay usable without sideways scrolling
 await as(OWNER, PHONE);
 await step("P1 phone 390: owner section has no sideways scroll, Review/Resume/Pause are at least 44 px tall, the review opens and shows Resume", async () => {
@@ -196,13 +254,14 @@ await step("P1 phone 390: owner section has no sideways scroll, Review/Resume/Pa
   await noHScroll("the owner section");
   const heights = await page.locator('[data-testid^="leave-automation-review-"], [data-testid^="leave-automation-pause-"]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
   if (!heights.length || heights.some((h) => h < 44)) throw new Error(`touch targets under 44 px: ${heights.join(",")}`);
-  await page.getByTestId(`leave-automation-review-${jobs.accrual}`).click();
-  await page.getByTestId(`leave-automation-review-panel-${jobs.accrual}`).waitFor();
-  if (!/Resume/.test(await page.getByTestId(`leave-automation-enable-${jobs.accrual}`).innerText())) throw new Error("no Resume after a pause");
+  await page.getByTestId(`leave-automation-review-${jobs.expiry}`).click();
+  await page.getByTestId(`leave-automation-review-panel-${jobs.expiry}`).waitFor();
+  if (!/Resume/.test(await page.getByTestId(`leave-automation-enable-${jobs.expiry}`).innerText())) throw new Error("no Resume after a pause");
   await noHScroll("the review panel");
   await page.screenshot({ path: `${SHOTS}/G-owner-review-phone390.png`, fullPage: true });
 });
 await as(HR, PHONE);
+sql(`insert into employees (company_id, first_name, last_name, employee_number, job_title, hire_date, country_code, employment_status, created_at) values ('${co.AE}','Tenth${TAG}','Starter','AU10${TAG}','Tech',(current_date - 400),'AE','active', now() - interval '400 days')`); // one more pending person so the phone check has a status to tap
 await step("P2 phone 390: HR opens a person's balance card from the Employees status in one tap, and the card shows the next balance", async () => {
   await go("/employees?balances=pending");
   const sc = page.getByTestId("balance-shortcut").first();
