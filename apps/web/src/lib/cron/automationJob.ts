@@ -14,7 +14,8 @@ export interface RpcResult {
 export interface RpcClient {
   rpc(fn: string, args?: Record<string, unknown>): PromiseLike<RpcResult>;
 }
-export const POST_BATCH_SIZE = 500;
+/** The posting functions accept at most 200 rows per call (leave_accrual_post_batch / comp_expiry_post_batch raise above that). */
+export const POST_BATCH_SIZE = 200;
 
 /** Reads the owner's switch. `unreadable` means the route must stop with a 500 and write nothing (never assume on). */
 export async function readJobSwitch(admin: RpcClient, job: JobKey): Promise<{ state: "enabled" | "disabled" } | { state: "unreadable"; error: string }> {
@@ -90,12 +91,12 @@ export interface OutcomeCounts {
 }
 export const emptyCounts = (): OutcomeCounts => ({ posted: 0, duplicate: 0, stale: 0, refused: 0 });
 
-/** Aggregate-only counts per company for the run record. Keys are company ids, values are numbers: no employee ids, names, secrets or free text. */
+/** Aggregate-only counts per company for the run record (hr_leave_automation_status reads counts.by_company and shows an HR Admin only their own companies). Keys are company ids, values are numbers: no employee ids, names, secrets or free text. */
 export function companyCounts<T>(
   results: readonly PostedRow<T>[],
   companyOf: (row: T) => string | null | undefined,
   extra: { held?: Array<{ companyId?: string | null }>; unconfirmed?: Array<{ companyId?: string | null }> } = {},
-): { companies: Record<string, Record<string, number>>; total: Record<string, number> } {
+): { by_company: Record<string, Record<string, number>>; total: Record<string, number> } {
   const companies: Record<string, Record<string, number>> = {};
   const bump = (company: string | null | undefined, field: string) => {
     const k = company ?? "unknown";
@@ -107,7 +108,7 @@ export function companyCounts<T>(
   for (const u of extra.unconfirmed ?? []) bump(u.companyId, "unconfirmed");
   const total: Record<string, number> = {};
   for (const c of Object.values(companies)) for (const [f, n] of Object.entries(c)) total[f] = (total[f] ?? 0) + n;
-  return { companies, total };
+  return { by_company: companies, total };
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -118,7 +119,7 @@ export function sanitizeReason(text: string | null | undefined): string | null {
 }
 
 /** Records the run. A failure to record is reported to the caller (the route then answers non-2xx); the ledger is never rolled back because of it (every row is idempotent). */
-export async function recordRun(admin: RpcClient, job: JobKey, outcome: "success" | "failed", reason: string | null, counts: Record<string, unknown>): Promise<string | null> {
+export async function recordRun(admin: RpcClient, job: JobKey, outcome: "success" | "partial" | "failed", reason: string | null, counts: Record<string, unknown>): Promise<string | null> {
   try {
     const res = await admin.rpc("automation_record_run", { p_job: job, p_outcome: outcome, p_reason: sanitizeReason(reason), p_counts: counts });
     return res.error ? `Could not record the ${job} run: ${res.error.message}` : null;

@@ -308,14 +308,14 @@ describe("gating, bookkeeping and failure (mock admin client)", () => {
     expect((await res.json()).error).toContain("Could not load Annual balance confirmations");
   });
 
-  it("records the run with per-company aggregate counts only (no employee ids, no names)", async () => {
+  it("records the run with per-company aggregate counts only (counts.by_company) (no employee ids, no names)", async () => {
     const stub = confirmedWorld();
     await get(stub);
     const rec = stub.calls.rpcs.find((r) => r.fn === "automation_record_run")!;
     expect(rec.args).toMatchObject({ p_job: "leave_accrual", p_outcome: "success", p_reason: null });
-    const counts = rec.args.p_counts as { companies: Record<string, Record<string, number>>; total: Record<string, number> };
-    expect(counts.companies[A]).toEqual({ posted: 1 });
-    expect(counts.companies[B]).toMatchObject({ held: 1, unconfirmed: 1 });
+    const counts = rec.args.p_counts as { by_company: Record<string, Record<string, number>>; total: Record<string, number> };
+    expect(counts.by_company[A]).toEqual({ posted: 1 });
+    expect(counts.by_company[B]).toMatchObject({ held: 1, unconfirmed: 1 });
     expect(JSON.stringify(rec.args)).not.toContain(E.id);
   });
 

@@ -133,6 +133,7 @@ export async function GET(request: Request) {
     idempotency_key: p.idempotencyKey,
     expected_confirmation_id: p.confirmationId,
     expected_grants: p.grantsConsidered,
+    expected_ledger_count: p.ledgerRowCount,
     max_balance_days: p.maxBalanceDays,
     entitlement_to_date: p.entitlementToDate,
     entitlement_covered: p.entitlementCovered,
@@ -144,7 +145,7 @@ export async function GET(request: Request) {
   }
   const failed = failures.length > 0;
   const unconfirmed = plan.accounts.filter((a) => !a.confirmed);
-  const recordError = await recordRun(rpcClient, JOB, failed ? "failed" : "success", failed ? failures[0]! : null, {
+  const recordError = await recordRun(rpcClient, JOB, failed ? (counts.posted > 0 ? "partial" : "failed") : "success", failed ? failures[0]! : null, {
     ...companyCounts(posted, (p) => p.companyId, { held: plan.held, unconfirmed }),
     skipped: plan.skipped,
     blocked: plan.blocked.length,

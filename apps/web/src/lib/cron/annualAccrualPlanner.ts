@@ -54,6 +54,8 @@ export interface AccrualPosting {
   /** Grants the amount was computed against: after the boundary for a confirmed employee, all-time for an unconfirmed one. The posting function re-checks it. */
   grantsConsidered: number;
   maxBalanceDays: number | null;
+  /** Annual ledger rows this employee had when planned: the posting function refuses an UNCONFIRMED row whose ledger changed since (stale). */
+  ledgerRowCount: number;
   entitlementToDate: number | null;
   entitlementCovered: number | null;
   netBalance: number;
@@ -118,6 +120,11 @@ export function planAnnualAccrual(input: {
   // No global / cross-employee baseline (QA item 3): another person's row says nothing about this one. With no grant history an UNCONFIRMED employee is released only
   // by their own record (created on/before their hire date, no other ledger row for the key); anything else stays held until HR confirms the balance.
   const keysWithAnyHistory = new Set(historyRows.map((r) => `${r.employee_id}:${r.leave_type_code}`));
+  const ledgerRowCountByKey = new Map<string, number>();
+  for (const r of historyRows) {
+    const k = `${r.employee_id}:${r.leave_type_code}`;
+    ledgerRowCountByKey.set(k, (ledgerRowCountByKey.get(k) ?? 0) + 1);
+  }
   const recordCreatedOnOrBeforeHire = (employee: PlannerEmployee) => {
     if (!employee.created_at) return false;
     const created = Date.parse(employee.created_at);
@@ -247,6 +254,7 @@ export function planAnnualAccrual(input: {
         confirmationId,
         grantsConsidered,
         maxBalanceDays: maxBalance,
+        ledgerRowCount: ledgerRowCountByKey.get(key) ?? 0,
         entitlementToDate,
         entitlementCovered,
         netBalance: currentBalance,

@@ -94,7 +94,7 @@ export async function GET(request: Request) {
     if (r.outcome === "refused") failures.push(`A posting was refused: ${sanitizeReason(r.reason) ?? "no reason given"}`);
   }
   const failed = failures.length > 0;
-  const recordError = await recordRun(rpcClient, JOB, failed ? "failed" : "success", failed ? failures[0]! : null, {
+  const recordError = await recordRun(rpcClient, JOB, failed ? (counts.posted > 0 ? "partial" : "failed") : "success", failed ? failures[0]! : null, {
     ...companyCounts(posted, (p) => p.companyId, { held: plan.held }),
     skipped: plan.skipped,
   });

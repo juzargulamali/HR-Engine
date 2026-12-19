@@ -124,9 +124,9 @@ describe("Recovery expiry preview and posting (mock admin client)", () => {
   it("records per-company aggregate counts only; a stale row is skipped, a refused row fails the run", async () => {
     const stub = world({ ledger });
     await get(stub);
-    const counts = stub.calls.rpcs.find((r) => r.fn === "automation_record_run")!.args.p_counts as { companies: Record<string, Record<string, number>> };
-    expect(counts.companies[A]).toEqual({ posted: 1 });
-    expect(counts.companies[B]).toEqual({ posted: 1 });
+    const counts = stub.calls.rpcs.find((r) => r.fn === "automation_record_run")!.args.p_counts as { by_company: Record<string, Record<string, number>> };
+    expect(counts.by_company[A]).toEqual({ posted: 1 });
+    expect(counts.by_company[B]).toEqual({ posted: 1 });
     expect(JSON.stringify(stub.calls.rpcs.find((r) => r.fn === "automation_record_run"))).not.toContain(e1);
 
     const stale = world({ ledger, rpc: { comp_expiry_post_batch: (a) => ({ data: (a.p_rows as unknown[]).map(() => ({ outcome: "stale" })), error: null }) } });
