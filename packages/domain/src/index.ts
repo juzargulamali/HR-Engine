@@ -9,6 +9,7 @@ export * from "./compDayExpiry";
 export * from "./addMonthsClamped";
 export * from "./finalSettlement";
 export * from "./annualLeaveEntitlement";
+export * from "./leaveBalanceConfirmation";
 export * from "./recoveryCredit";
 export * from "./birthdays";
 export * from "./businessTime";
