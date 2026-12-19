@@ -206,7 +206,7 @@ export function ConfirmLeaveBalancesCard({
             <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" onClick={() => { setAnnualFigure(""); setRecoveryFigure(""); setMode(""); setRows([emptyRow()]); setUnclassified(false); setResult(null); reloadFacts(date); }}>Done</Button>
           </div>
         ) : step === "preview" && preview ? (
-          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }} data-testid="confirm-preview">
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }} data-testid="confirm-preview">
             <h3 className="text-sm font-semibold">Check before saving: {employeeName}, through {fmtDate(preview.confirmedThrough)}</h3>
             {[preview.annual, preview.recovery].filter((p): p is KindPreview => p !== null).map(summary)}
             {preview.exceptions.length > 0 ? (
@@ -240,7 +240,7 @@ export function ConfirmLeaveBalancesCard({
             )}
           </form>
         ) : (
-          <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); goPreview(); }} data-testid="confirm-edit">
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); goPreview(); }} data-testid="confirm-edit">
             <p className="flex items-center gap-1 text-sm">
               Enter the days the person has <span className="font-medium">left</span> through the date below. Blank means not confirmed; 0 confirms zero.
               <InfoHint label="Confirm leave balances">
