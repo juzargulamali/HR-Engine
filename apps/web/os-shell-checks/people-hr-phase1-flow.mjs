@@ -87,7 +87,7 @@ await step("add an employee once (identity and job only): double click creates o
   const t = await body();
   if (!/Employee created/.test(t)) throw new Error("no created notice");
   for (const k of ["contract", "compensation", "documents", "account"]) if (!/To do/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} should be to do`);
-  if (!/Optional/.test(await page.getByTestId("setup-status-opening_balances").innerText())) throw new Error("opening balances should be optional");
+  if (!/Optional|To do/.test(await page.getByTestId("setup-status-opening_balances").innerText())) throw new Error("confirm leave balances should be pending (optional) and never block creation");
   await page.screenshot({ path: `${SHOTS}/profile-setup-phone.png`, fullPage: true });
   await noHScroll("the profile");
 });
@@ -151,19 +151,16 @@ await step("documents step: the Add document form opens with the employee, compa
   await until(() => one(`select count(*) from identity_documents where employee_id = '${EMP}'`) === "1");
 });
 
-await step("opening balances (optional step): recorded once with the employee and company shown; a second submit is refused and no second row exists", async () => {
+await step("confirm leave balances (replaces the old opening balances step): 0 and 0 for a fresh starter is confirmed once from the setup link; the full flow is leave-balance-confirmation-flow.mjs", async () => {
   await go(`/employees/${EMP}`);
   await page.getByTestId("setup-step-opening_balances").getByRole("link").first().click();
   await page.getByTestId("opening-balances-card").waitFor();
-  await page.locator("#openingAnnualLeaveDays").fill("5"); await page.locator("#openingCompDays").fill("2");
-  const save = page.getByTestId("opening-balances-card").getByRole("button", { name: /Save|Record/ });
-  await save.dblclick();
-  await until(() => one(`select count(*) from leave_ledger where employee_id = '${EMP}' and reference_type = 'opening_balance'`) === "1");
-  if (one(`select count(*) from comp_day_ledger where employee_id = '${EMP}' and source = 'opening_balance'`) !== "1") throw new Error("comp-day opening balance count");
-  await go(`/employees/${EMP}?tab=leave&step=opening-balances`);
-  const again = page.getByTestId("opening-balances-card").getByRole("button", { name: /Save|Record/ });
-  if (await again.count()) { await page.locator("#openingAnnualLeaveDays").fill("5"); await again.first().click(); await page.waitForTimeout(1200); }
-  if (one(`select count(*) from leave_ledger where employee_id = '${EMP}' and reference_type = 'opening_balance'`) !== "1") throw new Error("a repeat added a second opening balance");
+  await page.getByTestId("fresh-start-shortcut").click(); await page.getByTestId("preview-submit").click();
+  await page.getByTestId("confirm-preview").waitFor();
+  const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
+  await page.getByTestId("confirm-submit").dblclick();
+  await until(() => one(`select count(*) from leave_balance_confirmations where employee_id = '${EMP}' and status = 'current'`) === "2");
+  if (one(`select count(*) from leave_balance_confirmations where employee_id = '${EMP}'`) !== "2") throw new Error("a double tap made more than one confirmation per kind");
 });
 
 await step("the checklist now shows contract, compensation, documents and opening balances done and only the account to do", async () => {
