@@ -115,7 +115,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 /** HR sees the stored reason: keep it short and strip anything that identifies a person or another company (ids), and anything that looks like a key. */
 export function sanitizeReason(text: string | null | undefined): string | null {
   if (!text) return null;
-  return text.replace(UUID, "[id]").replace(/(bearer|eyJ)[\w.\-]*/gi, "[removed]").slice(0, 300);
+  return text.replace(UUID, "[id]").replace(/bearer\s+\S+/gi, "[removed]").replace(/eyJ[\w.\-]+/g, "[removed]").slice(0, 300);
 }
 
 /** Records the run. A failure to record is reported to the caller (the route then answers non-2xx); the ledger is never rolled back because of it (every row is idempotent). */
