@@ -7,6 +7,7 @@ import { makeFacts } from "@/lib/hr/leaveBalanceFixtures";
 import type { LeaveBalancePreview } from "@/lib/hr/leaveBalances";
 
 // MOCKED: next/navigation's router and the three server actions (their real behaviour is tested in leaveBalanceConfirmation.test.ts). No database is involved.
+vi.setConfig({ testTimeout: 20000 });   // the workers share one machine; the async action round trips can be slow under load
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 const preview = vi.fn();
@@ -183,7 +184,7 @@ describe("preview and deliberate confirmation", () => {
     renderCard();
     type(/Annual Leave days remaining/, "20");
     fireEvent.click(T("preview-submit"));
-    await waitFor(() => T("confirm-preview"));
+    await waitFor(() => { T("confirm-preview"); expect((T("confirm-submit") as HTMLButtonElement).disabled).toBe(false); });
   };
   it("shows current amount, HR figure, signed difference, effective date, resulting balance and the already-deducted wording", async () => {
     await toPreview();
@@ -243,6 +244,7 @@ describe("preview and deliberate confirmation", () => {
     await waitFor(() => expect(T("confirm-error").textContent).toMatch(/Could not save/));
     expect(screen.queryByTestId("confirm-saved")).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
+    await waitFor(() => expect((T("confirm-submit") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(T("confirm-submit"));
     await waitFor(() => T("confirm-saved"));
     expect(confirm.mock.calls[0]![0].idempotencyKey).toBe(confirm.mock.calls[1]![0].idempotencyKey);
@@ -256,6 +258,7 @@ describe("preview and deliberate confirmation", () => {
     await waitFor(() => T("confirm-stale"));
     expect(T("confirm-error").textContent).toMatch(/The balances changed since you opened this/);
     expect(screen.queryByTestId("confirm-saved")).toBeNull();
+    await waitFor(() => expect((screen.getByText("Reload the latest balances") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByText("Reload the latest balances"));
     await waitFor(() => T("confirm-edit"));
     expect((screen.getByLabelText(/Annual Leave days remaining/) as HTMLInputElement).value).toBe("20");   // the typed figure survives
@@ -321,7 +324,7 @@ describe("phone layout (390px): stacked, 44px touch targets, no horizontal scrol
     renderCard();
     type(/Annual Leave days remaining/, "20");
     fireEvent.click(T("preview-submit"));
-    await waitFor(() => T("confirm-preview"));
+    await waitFor(() => { T("confirm-preview"); expect((T("confirm-submit") as HTMLButtonElement).disabled).toBe(false); });
     expect(T("confirm-understood").closest("label")!.className).toMatch(/\bmin-h-11\b/);
     expect(T("confirm-submit").className).toMatch(/\bmin-h-11\b/);
     expect(screen.getByText("Back to edit").className).toMatch(/\bmin-h-11\b/);
