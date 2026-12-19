@@ -9,6 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Fact, Muted, Panel } from "@/components/projects/parts";
+import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
 import { formatFileSize } from "@/components/sales/format";
 import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectView } from "@/lib/projects/data";
@@ -85,6 +86,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
 
   return (
     <div className="space-y-6">
+      <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/documents`} />
       <Panel title="Project files" description="Private to this project's members and founders. Not part of the client timeline."
         hint={<>Files are checked before they become available, and every download re-checks that you still have access. Restricted files are visible to the Project Manager only. Commercial documents belong in Sales &amp; CRM, not here.</>}>
         {files.length === 0 ? (

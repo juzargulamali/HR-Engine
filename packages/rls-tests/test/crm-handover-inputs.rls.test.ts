@@ -1,0 +1,238 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RlsTestDatabase } from "../src/harness";
+
+// Sales to Projects hand-over of chosen inputs (migration 20270124000400). Fictional data. Every refusal and success below is observed as the signed-in person under the
+// normal app role; a privileged connection only builds the fixtures. The case: a salesperson (sara) holds a client brief, a drawing, and a priced PO on one enquiry.
+const MIG = path.join(path.dirname(new URL(import.meta.url).pathname), "../../../supabase/migrations");
+const id = () => randomUUID();
+const CO = id();
+const U = { jz: id(), rf: id(), sara: id(), omar: id(), pm: id(), eng: id(), crew: id(), outsider: id() };
+const M3 = "20270124000300_proj_file_reference_guard.sql";
+
+describe("Handover inputs: chosen, cleared, received", () => {
+  const db = new RlsTestDatabase();
+  const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
+  const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  const rows = async (user: string, sql: string) => (await db.asUser(user, async (q) => (await q(sql)).rows)) as Record<string, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  let F_DUAL = "", OPP = "", H = "", PROJECT = "", F_BRIEF = "", F_DRAWING = "", F_DRAWING2 = "", F_PO = "", F_SHEET = "", F_CLEAN = "", IN_BRIEF = "", IN_DRAWING = "";
+
+  const file = async (purpose: string, name: string, mime = "application/pdf", by = U.sara) => (await admin<{ id: string }>(
+    `insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by)
+     values ('${OPP}', '${CO}', 'file', '${name}', '${name}', '${CO}/${OPP}/${id()}-${name}', '${mime}', 2048, '${purpose}', '${by}') returning id`))[0]!.id;
+
+  beforeAll(async () => {
+    await db.setupBefore("20261115000000_crm_access_audit_settings.sql");
+    await db.seed(`
+      insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Fictional Handover LLC', 'AE', 'AED');
+      insert into auth.users (id, email) values ${Object.entries(U).map(([k, v]) => `('${v}', '${k}@handover-inputs.test')`).join(", ")};`);
+    for (const f of readdirSync(MIG).filter((n) => n.endsWith(".sql") && n >= "20261115000000" && n < M3).sort()) await db.applyMigration(f);
+    await admin(`grant select, insert, update, delete on all tables in schema public to authenticated`);
+    await admin(`
+      insert into crm_company_grants (user_id, company_id, capabilities) values ('${U.jz}', '${CO}', '{founder}'), ('${U.rf}', '${CO}', '{founder}'), ('${U.sara}', '${CO}', '{}'), ('${U.omar}', '${CO}', '{}');
+      insert into proj_company_settings (company_id, reference_code) values ('${CO}', 'UAE') on conflict do nothing;
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.jz}', '${CO}', '{founder}'), ('${U.pm}', '${CO}', '{}'), ('${U.eng}', '${CO}', '{}'), ('${U.crew}', '${CO}', '{}'), ('${U.sara}', '${CO}', '{}');`);
+    for (const f of [M3, "20270124000400_handover_inputs.sql"]) await db.applyMigration(f);
+    const org = (await db.asUserCommit(U.jz, async (q) => (await q(`select crm_create_organisation_profile(p_name => 'Fictional Expo Client', p_roles => '{client}', p_country_code => 'AE') as id`)).rows[0] as { id: string })).id;
+    OPP = (await admin<{ id: string }>(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, value, currency, evidence_type, evidence_reference, evidence_date, closed_at)
+      values ('${CO}', 'OPP-HI-0001', 'Fictional bilingual exhibition', 'won', 'direct_client', '${org}', '${U.sara}', '${U.sara}', 90000, 'AED', 'purchase_order', 'PO-9981', current_date, now()) returning id`))[0]!.id;
+    F_BRIEF = await file("brief", "client-brief.pdf");
+    F_DRAWING = await file("brief", "stand-drawing-v1.pdf");
+    F_PO = await file("purchase_order", "priced-po.pdf");
+    F_SHEET = await file("other", "priced-boq.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    F_CLEAN = await file("brief", "technical-boq.pdf");
+    F_DUAL = await file("brief", "proposal-as-brief.pdf");
+    H = await call<string>(U.sara, `proj_save_handover('${OPP}', '{"scope": "Bilingual exhibition stand: build, install, two language videos"}'::jsonb, null)`);
+  });
+  afterAll(async () => db.teardown());
+
+  const clear = (user: string, f: string, confirm = true) => call<string>(user, `crm_file_clear_for_project('${f}', ${confirm})`);
+
+  it("nothing is selected by default; a same-company Sales peer can READ the list but cannot clear or choose", async () => {
+    expect(await admin(`select 1 from crm_handover_inputs`)).toHaveLength(0);
+    await expect(call(U.omar, `crm_file_clear_for_project('${F_BRIEF}', true)`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);
+    await expect(call(U.omar, `crm_handover_select_input('${H}', '${F_BRIEF}', true)`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);
+    expect(await call<unknown[]>(U.omar, `proj_handover_inputs('${H}')`)).toEqual([]);   // reading is allowed (empty, not an error)
+  });
+
+  it("a file must be separately CLEARED first; a PO, a spreadsheet, and a proposal-linked file labelled brief are refused", async () => {
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F_BRIEF}', true)`)).rejects.toThrow(/has not been cleared/);
+    await expect(clear(U.sara, F_BRIEF, false)).rejects.toThrow(/Confirm that everyone/);
+    await expect(clear(U.sara, F_PO)).rejects.toThrow(/priced, proposal-linked or authorising/);
+    await expect(clear(U.sara, F_SHEET)).rejects.toThrow(/Only a file classified as the client brief/);
+    await admin(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 1, 'draft', '${F_DUAL}', '${U.sara}')`);
+    await expect(clear(U.sara, F_DUAL)).rejects.toThrow(/priced, proposal-linked or authorising/);        // tagged brief, but it is the proposal
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F_DUAL}', true)`)).rejects.toThrow(/has not been cleared/);
+    expect(await admin(`select 1 from crm_handover_inputs where handover_id = '${H}'`)).toHaveLength(0);
+  });
+
+  it("the owner clears and chooses a brief and a drawing (retry is the same choice); clearing by a peer is refused", async () => {
+    await clear(U.sara, F_BRIEF); await clear(U.sara, F_DRAWING);
+    IN_BRIEF = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F_BRIEF}', true)`);
+    IN_DRAWING = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F_DRAWING}', true)`);
+    expect(await call<string>(U.sara, `crm_handover_select_input('${H}', '${F_BRIEF}', true)`)).toBe(IN_BRIEF);
+    expect(await admin(`select 1 from crm_handover_inputs where handover_id = '${H}'`)).toHaveLength(2);
+    expect(await rows(U.omar, `select * from crm_handover_inputs`)).toHaveLength(2);        // the peer reads the same selection
+    await expect(call(U.omar, `crm_handover_withdraw_input('${IN_BRIEF}')`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);
+  });
+
+  it("a founder may act too; a PM, a project member and a peer may not", async () => {
+    await expect(call(U.pm, `crm_file_clear_for_project('${F_CLEAN}', true)`)).rejects.toThrow(/Not found|Only the owner|permission|Not allowed/);
+    await expect(call(U.omar, `crm_file_clear_for_project('${F_CLEAN}', true)`)).rejects.toThrow(/Only the owner/);
+    await clear(U.rf, F_CLEAN);
+    const id2 = await call<string>(U.rf, `crm_handover_select_input('${H}', '${F_CLEAN}', true)`);
+    await call(U.rf, `crm_handover_withdraw_input('${id2}')`);
+  });
+
+  it("before the PM is assigned nobody on the project side can preview", async () => {
+    await expect(call(U.pm, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    await call(U.sara, `proj_submit_handover('${H}')`);
+    await call(U.jz, `proj_assign_handover_pm('${H}', '${U.pm}')`);
+  });
+
+  it("the PM previews exactly the chosen files (no PO, no sheet, no path), and can open them; others cannot", async () => {
+    const list = await call<{ file_id: string; state: string; storage_path?: string }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(list.map((i) => i.file_id).sort()).toEqual([F_BRIEF, F_DRAWING].sort());
+    expect(JSON.stringify(list)).not.toMatch(/storage_path|priced-po|priced-boq|90000|PO-9981/);
+    expect(await call(U.pm, `proj_handover_input_access('${IN_DRAWING}')`)).toMatchObject({ name: "stand-drawing-v1.pdf" });
+    expect(await call(U.omar, `proj_handover_input_access('${IN_DRAWING}')`)).toMatchObject({ name: "stand-drawing-v1.pdf" });   // a Sales peer reads the same chosen file
+    await expect(call(U.eng, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    expect(await rows(U.pm, `select * from crm_files`)).toHaveLength(0);                       // the PM still has no browsing of the enquiry's files
+    expect(await rows(U.pm, `select * from crm_handover_inputs`)).toHaveLength(0);
+  });
+
+  it("the PM records receipt (idempotent) separately from accepting; clarification lets Sales change the choice", async () => {
+    await call(U.pm, `proj_handover_receive_input('${IN_BRIEF}', 'Got it')`);
+    await call(U.pm, `proj_handover_receive_input('${IN_BRIEF}', 'again')`);
+    const r = (await admin<{ received_at: string | null; received_note: string | null }>(`select received_at, received_note from crm_handover_inputs where id = '${IN_BRIEF}'`))[0]!;
+    expect(r.received_at).not.toBeNull(); expect(r.received_note).toBe("Got it");
+    expect(await admin(`select 1 from proj_handovers where id = '${H}' and status = 'accepted'`)).toHaveLength(0);
+    await expect(call(U.omar, `proj_handover_receive_input('${IN_DRAWING}')`)).rejects.toThrow(/Only the project manager/);
+    await call(U.pm, `proj_request_handover_clarification('${H}', 'Drawing is old, please send the new one')`);
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F_DRAWING}', true)`)).resolves.toBe(IN_DRAWING);
+  });
+
+  it("a changed drawing is a NEW file and needs a NEW decision; the old one can be withdrawn and then cannot be opened", async () => {
+    F_DRAWING2 = await file("brief", "stand-drawing-v2.pdf");
+    await clear(U.sara, F_DRAWING2);
+    const before = await call<{ file_id: string }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(before.map((i) => i.file_id)).not.toContain(F_DRAWING2);
+    await call(U.sara, `crm_handover_withdraw_input('${IN_DRAWING}')`);
+    const in2 = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F_DRAWING2}', true)`);
+    await expect(call(U.pm, `proj_handover_input_access('${IN_DRAWING}')`)).rejects.toThrow(/withdrawn/);
+    expect(await call(U.pm, `proj_handover_input_access('${in2}')`)).toMatchObject({ name: "stand-drawing-v2.pdf" });
+    const list = await call<{ file_id: string }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(list.map((i) => i.file_id).sort()).toEqual([F_BRIEF, F_DRAWING2].sort());
+  });
+
+  it("after acceptance every active project member reads the chosen inputs (any department); a crew-only person and an outsider do not", async () => {
+    await call(U.sara, `proj_submit_handover('${H}')`).catch(() => undefined);
+    await call(U.jz, `proj_assign_handover_pm('${H}', '${U.pm}')`);
+    PROJECT = await call<string>(U.pm, `proj_accept_handover('${H}')`);
+    await admin(`insert into proj_project_members (project_id, user_id, role) values ('${PROJECT}', '${U.eng}', 'member') on conflict do nothing`);
+    expect((await call<unknown[]>(U.eng, `proj_handover_inputs('${H}')`)).length).toBe(2);
+    await expect(call(U.crew, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    await expect(call(U.outsider, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    await expect(call(U.eng, `crm_handover_select_input('${H}', '${F_SHEET}', true)`)).rejects.toThrow(/Only the owner|Not allowed/);
+  });
+
+  it("a later file after acceptance is a CHANGE: members do not see it until the PM reviews it; the file it replaces stays available; language is recorded", async () => {
+    const F3 = await file("brief", "stand-drawing-v3.pdf");
+    await clear(U.sara, F3);
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'fr', null)`)).rejects.toThrow(/Language must be/);
+    const cur = (await admin<{ id: string }>(`select id from crm_handover_inputs where file_id = '${F_DRAWING2}' and withdrawn_at is null`))[0]!.id;
+    await admin(`update crm_handover_inputs set language = 'ar' where id = '${cur}'`);       // the file it replaces is the Arabic one; a replacement keeps that language
+    const in3 = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'ar', '${cur}')`);
+    const asMember = await call<{ id: string; state: string }[]>(U.eng, `proj_handover_inputs('${H}')`);
+    expect(asMember.find((i) => i.id === in3)).toBeUndefined();                                  // not yet reviewed
+    expect(asMember.find((i) => i.id === cur)).toBeTruthy();                                     // the old one is preserved
+    await expect(call(U.eng, `proj_handover_input_access('${in3}')`)).rejects.toThrow(/waiting for the project manager/);
+    const asPm = await call<{ id: string; review_state: string; language: string; replaces: string | null }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(asPm.find((i) => i.id === in3)).toMatchObject({ review_state: "awaiting_review", language: "ar", replaces: cur });
+    expect(asPm.find((i) => i.id === cur)).toMatchObject({ review_state: "with_handover" });
+    await expect(call(U.eng, `proj_handover_review_input('${in3}')`)).rejects.toThrow(/Only the project manager/);
+    await expect(call(U.omar, `proj_handover_review_input('${in3}')`)).rejects.toThrow(/Only the project manager/);
+    await expect(call(U.pm, `proj_handover_review_input('${cur}')`)).rejects.toThrow(/needs no review/);
+    await call(U.pm, `proj_handover_review_input('${in3}', 'Checked against site')`);
+    const after = await call<{ id: string; review_state: string; replaced_by: string | null }[]>(U.eng, `proj_handover_inputs('${H}')`);
+    expect(after.find((i) => i.id === in3)).toMatchObject({ review_state: "reviewed" });
+    expect(after.find((i) => i.id === cur)).toMatchObject({ replaced_by: in3 });
+    expect(await call(U.eng, `proj_handover_input_access('${in3}')`)).toMatchObject({ name: "stand-drawing-v3.pdf" });
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'en', '${randomUUID()}')`)).rejects.toThrow(/not on this handover|Not allowed|cleared/);
+  });
+
+  it("removing a project member ends their reading on the next call; a removed file shows as unavailable, not empty", async () => {
+    await admin(`update proj_project_members set removed_at = now() where project_id = '${PROJECT}' and user_id = '${U.eng}'`);
+    await expect(call(U.eng, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    await admin(`update crm_files set deleted_at = now() where id = '${F_BRIEF}'`);
+    const list = await call<{ file_id: string; state: string }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(list.find((i) => i.file_id === F_BRIEF)?.state).toBe("unavailable");
+    await expect(call(U.pm, `proj_handover_input_access('${IN_BRIEF}')`)).rejects.toThrow(/no longer available/);
+  });
+
+  it("re-tagging or linking a chosen file to a proposal later stops access at once (recheck on open), and so does revoking the clearance", async () => {
+    const in2 = (await admin<{ id: string }>(`select id from crm_handover_inputs where file_id = '${F_DRAWING2}' and withdrawn_at is null`))[0]!.id;
+    expect(await call(U.pm, `proj_handover_input_access('${in2}')`)).toBeTruthy();
+    await admin(`update crm_files set purpose = 'proposal' where id = '${F_DRAWING2}'`);
+    await expect(call(U.pm, `proj_handover_input_access('${in2}')`)).rejects.toThrow(/no longer available/);
+    expect((await call<{ state: string; file_id: string }[]>(U.pm, `proj_handover_inputs('${H}')`)).find((i) => i.file_id === F_DRAWING2)?.state).toBe("unavailable");
+    await admin(`update crm_files set purpose = 'brief' where id = '${F_DRAWING2}'`);
+    expect(await call(U.pm, `proj_handover_input_access('${in2}')`)).toBeTruthy();
+    await call(U.sara, `crm_file_clearance_revoke('${F_DRAWING2}')`);
+    await expect(call(U.pm, `proj_handover_input_access('${in2}')`)).rejects.toThrow(/no longer available/);
+  });
+
+  it("one eligibility rule: an unclassified Other file, an unlinked BOQ left as Other, a quotation image, linked originals are refused to clear AND are not offered; the safe export (brief, exact file, audience confirmed) works", async () => {
+    const other = await file("other", "unclassified-notes.pdf"); const boq = await file("other", "boq-unclear-pricing.pdf"); const qimg = await file("brief", "quote-line-image.png", "image/png");
+    const authorised = await file("authorised_email", "client-ok-email.pdf");
+    const q = (await admin<{ id: string }>(`insert into crm_proposals (opportunity_id, company_id, version, status, created_by) values ('${OPP}', '${CO}', 9, 'draft', '${U.sara}') returning id`))[0]!.id;
+    await admin(`insert into crm_quotations (proposal_id, opportunity_id, company_id, reference, currency) values ('${q}', '${OPP}', '${CO}', 'Q-HI-0009', 'AED')`);
+    const sec = (await admin<{ id: string }>(`insert into crm_quotation_sections (proposal_id, company_id, title) values ('${q}', '${CO}', 'Fictional') returning id`))[0]!.id;
+    await admin(`insert into crm_quotation_lines (proposal_id, section_id, company_id, description, quantity, unit_price, image_file_id) values ('${q}', '${sec}', '${CO}', 'Fictional line', 1, 10, '${qimg}')`);
+    for (const f of [other, boq, authorised, qimg]) { await expect(clear(U.sara, f)).rejects.toThrow(/Only a file classified|priced, proposal-linked/); await expect(call(U.sara, `crm_handover_select_input('${H}', '${f}', true)`)).rejects.toThrow(/has not been cleared/); }
+    // the ACTUAL picker (what the owner is shown): a quotation image tagged as a brief, a direct proposal attachment tagged as a brief and a clean brief are all present together
+    const propAtt = await file("brief", "proposal-attachment.pdf");
+    const q2 = (await admin<{ id: string }>(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 10, 'draft', '${propAtt}', '${U.sara}') returning id`))[0]!.id;
+    void q2;
+    const safe = await file("brief", "technical-export-clean.pdf");
+    const offered = (await call<{ id: string }[]>(U.sara, `(select json_agg(o) from crm_handover_offerable_files('${OPP}') o)`)).map((o) => o.id);
+    expect(offered).toContain(safe); expect(offered).not.toContain(qimg); expect(offered).not.toContain(propAtt); expect(offered).not.toContain(other); expect(offered).not.toContain(boq); expect(offered).not.toContain(authorised);
+    for (const f of offered.filter((x) => x !== safe)) expect(await clear(U.sara, f)).toBeTruthy();                                         // everything offered can actually be cleared: nothing fails after the owner confirms
+    await expect(call(U.outsider, `crm_handover_offerable_files('${OPP}')`)).rejects.toThrow(/Not allowed/);
+    const c = await clear(U.sara, safe); expect(c).toBeTruthy();
+    const ok = await call<string>(U.sara, `crm_handover_select_input('${H}', '${safe}', true, 'en')`); expect(ok).toBeTruthy();
+    await call(U.sara, `crm_handover_withdraw_input('${ok}')`);
+  });
+
+  it("an English replacement cannot silently supersede a separate Arabic (or both-language) input", async () => {
+    const ar = await file("brief", "arabic-brief.pdf"); const en = await file("brief", "english-brief-v2.pdf");
+    await clear(U.sara, ar); await clear(U.sara, en);
+    const arIn = await call<string>(U.sara, `crm_handover_select_input('${H}', '${ar}', true, 'ar')`);
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${en}', true, 'en', '${arIn}')`)).rejects.toThrow(/same language/);
+    const enIn = await call<string>(U.sara, `crm_handover_select_input('${H}', '${en}', true, 'en')`);   // a separate input, replaces nothing
+    expect(enIn).toBeTruthy();
+    const ins = await admin<{ supersedes_input_id: string | null }>(`select supersedes_input_id from crm_handover_inputs where id = '${enIn}'`);
+    expect(ins[0]!.supersedes_input_id).toBeNull();
+    await call(U.sara, `crm_handover_withdraw_input('${arIn}')`); await call(U.sara, `crm_handover_withdraw_input('${enIn}')`);
+  });
+
+  it("when Sales ownership changes, the previous owner keeps READING (as a peer) but can no longer choose, clear or withdraw", async () => {
+    await admin(`update crm_opportunities set owner_id = '${U.omar}' where id = '${OPP}'`);
+    await expect(call(U.sara, `crm_handover_withdraw_input('${IN_BRIEF}')`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);
+    await expect(call(U.sara, `crm_file_clear_for_project('${F_CLEAN}', true)`)).rejects.toThrow(/Only the owner/);
+    expect(await call<unknown[]>(U.sara, `proj_handover_inputs('${H}')`)).toBeTruthy();
+    expect(await call(U.omar, `proj_handover_inputs('${H}')`)).toBeTruthy();
+  });
+  it("a Sales member whose grant is revoked, an inactive user and another company read nothing", async () => {
+    await admin(`update crm_company_grants set revoked_at = now() where user_id = '${U.omar}'`);
+    await expect(call(U.omar, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    expect(await rows(U.omar, `select * from crm_handover_inputs`)).toHaveLength(0);
+    await admin(`update profiles set is_active = false where id = '${U.sara}'`);
+    await expect(call(U.sara, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+    await expect(call(U.outsider, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);
+  });
+
+});

@@ -15,6 +15,7 @@ import { createClient } from "@/lib/supabase/server";
 import { RegisterView } from "@/components/projects/deliverables/output-views";
 import { loadProjectFileChoices, loadRegister } from "@/lib/projects/phase2/data";
 import { loadOsExtras } from "@/lib/projects/delivery-plan/os-data";
+import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
 import { trackerNeedsRegister } from "@/lib/projects/delivery-plan/register-need";
 import { filterRegister, parseRegisterFilter, type RegisterFilter } from "@/lib/projects/phase2/model";
 
@@ -91,6 +92,7 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
   return (
     <div className="space-y-4">
       {sp.from === "handover" ? <Alert role="status" data-testid="dp-welcome">This project was created from the accepted handover. Start here: <strong>press Bring in accepted technologies</strong> (the accepted technologies are not added automatically), then assign and schedule what each needs and release it. The <Link href={`/projects/${id}/work`} className="font-medium underline">Work overview</Link> is one click away.</Alert> : null}
+    <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/delivery`} />
     <DeliveryPlanView projectId={id} plan={shownPlan} userId={ctx.userId} readOnly={readOnly} statusWord={view.project.status} members={members} stock={stock} stockFailed={!!stockRes.error}
       images={images} imagesFailed={!!fileRes.error} nameOfUser={view.nameOf}
       view={trackerView}

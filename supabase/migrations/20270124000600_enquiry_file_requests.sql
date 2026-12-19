@@ -1,0 +1,197 @@
+-- Sales enquiry: the checklist of documents the team has asked the client for (ADDITIVE; touches no existing row; the existing file upload is unchanged).
+--
+-- One row per requested document: what it is, where it stands (awaiting the client / received / needs a revision / not needed), who chases it, and the next action.
+-- A received request points at the file that is ALREADY on the enquiry, so nobody uploads the same document twice.
+-- READ: every active Sales member of the company (crm_has_access), as for the enquiry. WRITE: the current owner or a founder only (crm_handover_can_act, migration ...0400).
+-- ROLLBACK: drop the three functions, then the table.
+
+create table if not exists crm_file_requests (
+  id             uuid primary key default gen_random_uuid(),
+  opportunity_id uuid not null references crm_opportunities(id) on delete cascade,
+  company_id     uuid not null references companies(id),
+  label          text not null check (length(btrim(label)) between 1 and 120),
+  kind           text not null default 'other' check (kind in ('client_brief', 'purchase_order', 'technical_drawing', 'site_photos', 'other')),
+  state          text not null default 'awaiting_client' check (state in ('awaiting_client', 'received', 'needs_revision', 'not_needed')),
+  owner_id       uuid references auth.users(id),
+  next_action    text check (next_action is null or length(next_action) <= 300),
+  file_id        uuid references crm_files(id),
+  updated_by     uuid not null references auth.users(id),
+  updated_at     timestamptz not null default now(),
+  unique (opportunity_id, label),
+  constraint crm_file_requests_received_has_file check (state <> 'received' or file_id is not null)
+);
+alter table crm_file_requests enable row level security;
+revoke all on table crm_file_requests from public, anon, authenticated;
+grant select on table crm_file_requests to authenticated;
+drop policy if exists crm_file_requests_select on crm_file_requests;
+create policy crm_file_requests_select on crm_file_requests for select using (crm_has_access(company_id));
+
+create or replace function crm_file_request_save(p_opportunity_id uuid, p_label text, p_kind text, p_state text, p_next_action text default null, p_file_id uuid default null, p_owner uuid default null)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare o crm_opportunities; v_id uuid; v_owner uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into o from crm_opportunities where id = p_opportunity_id;
+  if not found or not crm_handover_can_act(p_opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  if p_file_id is not null and not exists (select 1 from crm_files f where f.id = p_file_id and f.opportunity_id = o.id and f.deleted_at is null) then
+    raise exception 'That file is not on this enquiry' using errcode = '23514';
+  end if;
+  v_owner := coalesce(p_owner, o.owner_id);
+  if v_owner is not null and not exists (select 1 from crm_company_grants g where g.user_id = v_owner and g.company_id = o.company_id and g.revoked_at is null) then
+    raise exception 'The person who chases this must be on the Sales team of this company' using errcode = '23514';
+  end if;
+  insert into crm_file_requests (opportunity_id, company_id, label, kind, state, owner_id, next_action, file_id, updated_by)
+  values (o.id, o.company_id, btrim(p_label), p_kind, p_state, v_owner, nullif(btrim(p_next_action), ''), p_file_id, auth.uid())
+  on conflict (opportunity_id, label) do update
+    set kind = excluded.kind, state = excluded.state, owner_id = excluded.owner_id, next_action = excluded.next_action, file_id = excluded.file_id, updated_by = excluded.updated_by, updated_at = now()
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create or replace function crm_file_request_remove(p_request_id uuid)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+declare r crm_file_requests;
+begin
+  select * into r from crm_file_requests where id = p_request_id;
+  if not found then return; end if;
+  if not crm_handover_can_act(r.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  delete from crm_file_requests where id = r.id;
+end;
+$$;
+revoke all on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) from public, anon;
+grant execute on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) to authenticated;
+
+-- A brief that was saved in the enquiry's Microsoft folder (through Windows or SharePoint) can be attached to a checklist row BEFORE it has any CRM file row. The trusted server has read
+-- the item itself (it is inside this enquiry's own folder, in the configured library), stored the EXACT revision's bytes through the ordinary private file checks and registered it as
+-- the person's own upload (no second upload by the person), and now asks the database to record which Microsoft revision that file is. The database decides whether the person may change
+-- the checklist (the owner or a founder). A later edit of the Microsoft file never replaces it: the row keeps the revision it was attached with and says "changed" or "missing" after
+-- the next observation. SERVICE ROLE ONLY. Needs migration 20270124000500 (workspaces and item records).
+create table if not exists crm_file_cloud_items (
+  file_id        uuid primary key references crm_files(id),
+  workspace_id   uuid not null references file_workspaces(id),
+  drive_item_id  text not null,
+  version_id     text not null,
+  size_bytes     bigint not null check (size_bytes >= 0),
+  recorded_by    uuid not null references auth.users(id),
+  recorded_at    timestamptz not null default now(),
+  unique (workspace_id, drive_item_id, version_id)
+);
+alter table crm_file_cloud_items enable row level security;
+revoke all on table crm_file_cloud_items from public, anon, authenticated;
+
+-- One attach, one claim. Before anything is stored the trusted server CLAIMS (workspace, item, revision) for the person. A second simultaneous attach is 'busy' and stores nothing; a
+-- retry after a lost reply finds the finished file ('done') and reuses it; a claim abandoned for 5 minutes can be taken over; a finished claim whose file was removed can be claimed again.
+create table if not exists crm_file_cloud_claims (
+  workspace_id  uuid not null references file_workspaces(id),
+  drive_item_id text not null,
+  version_id    text not null,
+  claimed_by    uuid not null references auth.users(id),
+  claimed_at    timestamptz not null default now(),
+  file_id       uuid references crm_files(id),
+  primary key (workspace_id, drive_item_id, version_id)
+);
+alter table crm_file_cloud_claims enable row level security;
+revoke all on table crm_file_cloud_claims from public, anon, authenticated;
+
+create or replace function crm_file_cloud_claim(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare o crm_opportunities; w file_workspaces; c crm_file_cloud_claims; n integer; live boolean;
+begin
+  perform file_act_as(p_actor);
+  select * into o from crm_opportunities where id = p_opportunity;
+  if not found or not crm_handover_can_act(p_opportunity) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry' and scope_id = o.id;
+  if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
+  if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  insert into crm_file_cloud_claims (workspace_id, drive_item_id, version_id, claimed_by) values (w.id, p_item, p_version, p_actor) on conflict do nothing;
+  get diagnostics n = row_count;
+  select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
+  if c.file_id is not null then
+    select exists (select 1 from crm_files f where f.id = c.file_id and f.deleted_at is null) into live;
+    if live then return jsonb_build_object('state', 'done', 'file_id', c.file_id); end if;
+    delete from crm_file_cloud_items where file_id = c.file_id;                        -- the earlier copy was removed: this revision may be attached again
+    update crm_file_cloud_claims set file_id = null, claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
+  if c.claimed_at < now() - interval '5 minutes' then
+    update crm_file_cloud_claims set claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  return jsonb_build_object('state', 'busy');
+end;
+$$;
+
+create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid, p_item text, p_version text)
+returns void
+language sql security definer
+set search_path = public, pg_temp
+as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null; $$;
+revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) to service_role;
+  end if;
+end $$;
+
+create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint)
+returns uuid
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare o crm_opportunities; w file_workspaces; f crm_files;
+begin
+  perform file_act_as(p_actor);
+  select * into o from crm_opportunities where id = p_opportunity;
+  if not found or not crm_handover_can_act(p_opportunity) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry' and scope_id = o.id;
+  if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
+  if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  if p_item is null or p_version is null then raise exception 'The file could not be recorded' using errcode = '23514'; end if;
+  select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and uploaded_by = p_actor;
+  if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
+  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor)
+  on conflict (file_id) do nothing;
+  update crm_file_cloud_claims set file_id = f.id where workspace_id = w.id and drive_item_id = p_item and version_id = p_version and file_id is null;
+  insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, observed_size, state, recorded_by)
+  values (w.id, p_item, 'enquiry_file', left(btrim(p_name), 200), p_version, greatest(coalesce(p_size, 0), 0), 'matched', p_actor)
+  on conflict (workspace_id, drive_item_id) do update set observed_name = excluded.observed_name, observed_version = excluded.observed_version, observed_size = excluded.observed_size, observed_at = now(), state = 'matched', recorded_by = excluded.recorded_by;
+  return f.id;
+end;
+$$;
+revoke all on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) to service_role;
+  end if;
+end $$;
+
+-- What each Microsoft-attached file looks like NOW, from the last observation: current, changed (the Microsoft file has a newer revision than the one attached) or missing. Readable by
+-- whoever reads the enquiry. It never calls Microsoft: it reports what Check now or the last file list saw.
+create or replace function crm_file_cloud_states(p_opportunity uuid)
+returns table (file_id uuid, state text, observed_at timestamptz)
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null or not crm_handover_can_read(p_opportunity) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return query
+    select c.file_id,
+           case when r.id is null or r.state <> 'matched' then 'missing' when r.observed_version is distinct from c.version_id then 'changed' else 'current' end,
+           r.observed_at
+    from crm_file_cloud_items c join crm_files f on f.id = c.file_id and f.deleted_at is null and f.opportunity_id = p_opportunity
+    left join file_item_refs r on r.workspace_id = c.workspace_id and r.drive_item_id = c.drive_item_id;
+end;
+$$;
+revoke all on function crm_file_cloud_states(uuid) from public, anon;
+grant execute on function crm_file_cloud_states(uuid) to authenticated;

@@ -11,6 +11,7 @@ import { OsStatCard } from "@/components/os/stat-card";
 import { MyProjects, type MyProjectItem } from "@/components/projects/my-projects";
 import { MyWorkOutputs } from "@/components/projects/my-work-outputs";
 import { Muted, PageHeader, Panel } from "@/components/projects/parts";
+import { loadSalesInputsAwaitingReview } from "@/lib/projects/handover-inputs-data";
 import { TaskBoard } from "@/components/projects/tasks/task-board";
 import { TaskPanel } from "@/components/projects/tasks/task-panel";
 import { TaskTable } from "@/components/projects/tasks/task-table";
@@ -80,10 +81,11 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
       </div>
     );
   }
-  const [attention, opsDay] = await Promise.all([
+  const [attention, opsDay, salesReview] = await Promise.all([
     loadProjectsAttention(ctx).catch((e) => { console.error("[projects] handover count failed", e); return null; }),
     // Operations reviews waiting for this person (a version the Project Manager submitted): only for people who are an Operations Manager; the same read as My Day, the link opens that exact version.
     loadOperationsDay().catch((e) => { console.error("[projects] operations reviews failed", e); return "error" as const; }),
+    loadSalesInputsAwaitingReview(),
   ]);
   const opsReviews = opsDay && opsDay !== "error" ? opsReviewCandidates(opsDay, ctx.userId, new Date()) : [];
 
@@ -166,6 +168,13 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
       {work.dependenciesFailed ? <Alert variant="warning" role="status" data-testid="mywork-deps-failed">Task dependencies could not be loaded just now, so the Waiting on notes are not shown on any task. Your tasks below are unaffected; reload to try again.</Alert> : null}
       {work.dependenciesPartial && !work.dependenciesFailed ? <Alert variant="warning" role="status" data-testid="mywork-deps-partial">You have a very large number of open tasks, so the Waiting on notes are only shown for the first {DEPENDENCY_LOOKUP_LIMIT}.</Alert> : null}
 
+      {salesReview.kind === "failed" ? <LoadError what="Sales files waiting for your review" retryHref={BASE} /> : null}
+      {salesReview.kind === "ok" && salesReview.rows.length > 0 ? (
+        <Alert role="status" data-testid="mywork-sales-review" className="flex flex-wrap items-center justify-between gap-2">
+          <span><strong>{salesReview.rows.reduce((n, r) => n + r.awaiting, 0)} later Sales file{salesReview.rows.reduce((n, r) => n + r.awaiting, 0) === 1 ? "" : "s"} waiting for your review</strong> in {salesReview.rows.map((r) => r.projectName).join(", ")}.</span>
+          <Link href={`/projects/${salesReview.rows[0]!.projectId}/documents`} className={buttonVariants({ variant: "outline", size: "sm" })}>Review</Link>
+        </Alert>
+      ) : null}
       {!attention ? <LoadError what="your waiting handovers" retryHref={BASE} /> : null}
       {attention && attention.handoversWaiting > 0 ? (
         <Alert role="status" className="flex flex-wrap items-center justify-between gap-2">

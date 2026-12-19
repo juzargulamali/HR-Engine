@@ -32,6 +32,7 @@ import {
 import { ColumnsMenu } from "@/components/workspace/columns-menu";
 import { LoadError } from "@/components/workspace/states";
 import { PanelLink } from "@/components/workspace/panel-link";
+import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
 import { firstParam, paramsToRecord, parseColumns, parseView, withParams } from "@/components/workspace/url-state";
 import { ViewSwitch } from "@/components/workspace/view-switch";
 import { getProjectsContext } from "@/lib/projects/context";
@@ -349,6 +350,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
   return (
     <div className="space-y-4">
       <RememberList section={`tasks-${id}`} />
+      <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/work`} />
       <TeamPanel projectId={id} teams={teamRows} leads={leadOptions} counts={teamCounts} canManage={canManage} />
       {readOnly ? <Muted>This project is {view.project.status}. Its plan is read-only; a founder can reopen it from History.</Muted> : null}
       {view.project.status === "on_hold" ? (
