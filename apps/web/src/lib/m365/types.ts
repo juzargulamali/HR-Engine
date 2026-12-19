@@ -13,7 +13,9 @@ export type CloudItem = {
   size: number;
   /** Opaque change marker. It says "something changed", not "the bytes are these bytes". */
   etag: string | null;
-  /** The item's current version id, when the service reports one. */
+  /** The service's content tag (cTag): it changes when the content changes. It is NOT a version id and is never used as one. */
+  contentTag: string | null;
+  /** The id of the item's current version, as listed by the service's version history. Null for a folder, or when the history could not name one. */
   versionId: string | null;
   modifiedAt: string | null;
 };

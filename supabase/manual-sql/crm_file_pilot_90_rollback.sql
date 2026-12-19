@@ -1,12 +1,14 @@
--- ROLLBACK for migrations 20270124000500, ...0400 and ...0300 (CHANGES THE DATABASE; the owner runs it only to undo the pilot). One transaction. It REFUSES to run while any
+-- ROLLBACK for migrations 20270124000600, ...0500, ...0400 and ...0300 (CHANGES THE DATABASE; the owner runs it only to undo the pilot). One transaction. It REFUSES to run while any
 -- selection, clearance, workspace or protected-copy record exists, so no evidence is lost silently. Nothing outside the pilot's own objects is touched.
 begin;
 do $$ begin
   if exists (select 1 from crm_handover_inputs) or exists (select 1 from crm_file_clearances) or exists (select 1 from file_workspaces)
-     or exists (select 1 from proj_output_pilot_submissions) then
+     or exists (select 1 from proj_output_pilot_submissions) or exists (select 1 from crm_file_requests) then
     raise exception 'Pilot records exist. Export and review them first; this script does not delete evidence.';
   end if;
 end $$;
+drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid);
+drop table if exists crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),
   proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_pilot_submission_begin(uuid, uuid, uuid),

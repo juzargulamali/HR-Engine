@@ -131,6 +131,12 @@ create table if not exists crm_handover_inputs (
   company_id         uuid not null references companies(id),
   file_id            uuid not null references crm_files(id),
   clearance_id       uuid not null references crm_file_clearances(id),
+  language           text not null default 'both' check (language in ('en', 'ar', 'both')),
+  supersedes_input_id uuid references crm_handover_inputs(id),
+  after_acceptance   boolean not null default false,
+  reviewed_at        timestamptz,
+  reviewed_by        uuid references auth.users(id),
+  review_note        text check (review_note is null or length(review_note) <= 1000),
   selected_by        uuid not null references auth.users(id),
   selected_at        timestamptz not null default now(),
   audience_confirmed boolean not null check (audience_confirmed),
@@ -169,18 +175,20 @@ $$;
 revoke all on function crm_handover_input_viewer(uuid) from public, anon;
 grant execute on function crm_handover_input_viewer(uuid) to authenticated;
 
-create or replace function crm_handover_select_input(p_handover_id uuid, p_file_id uuid, p_audience_confirmed boolean)
+create or replace function crm_handover_select_input(p_handover_id uuid, p_file_id uuid, p_audience_confirmed boolean, p_language text default 'both', p_replaces uuid default null)
 returns uuid
 language plpgsql security definer
 set search_path = public
 as $$
-declare h proj_handovers; f crm_files; v_id uuid; v_clear uuid;
+declare h proj_handovers; f crm_files; v_id uuid; v_clear uuid; v_after boolean;
 begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
   select * into h from proj_handovers where id = p_handover_id for update;
   if not found then raise exception 'Handover not found' using errcode = 'P0002'; end if;
   if not crm_handover_can_act(h.crm_opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can choose inputs' using errcode = '42501'; end if;
-  if h.status not in ('draft', 'clarification_requested') then raise exception 'Inputs can be chosen while the handover is a draft or waiting for clarification' using errcode = '23514'; end if;
+  if h.status not in ('draft', 'clarification_requested', 'accepted') then raise exception 'Inputs can be chosen while the handover is a draft, waiting for clarification, or accepted (a later file is a change the project manager reviews)' using errcode = '23514'; end if;
+  if p_language not in ('en', 'ar', 'both') then raise exception 'Language must be English, Arabic or both' using errcode = '23514'; end if;
+  if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id) then raise exception 'The file to replace is not on this handover' using errcode = '23514'; end if;
   if not coalesce(p_audience_confirmed, false) then
     raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514';
   end if;
@@ -193,8 +201,9 @@ begin
   end if;
   select id into v_id from crm_handover_inputs where handover_id = h.id and file_id = f.id and withdrawn_at is null;
   if v_id is not null then return v_id; end if;                       -- repeated click or retry: the same choice
-  insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, clearance_id, selected_by, audience_confirmed)
-  values (h.id, h.crm_opportunity_id, h.company_id, f.id, v_clear, auth.uid(), true) returning id into v_id;
+  v_after := h.status = 'accepted';
+  insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, clearance_id, selected_by, audience_confirmed, language, supersedes_input_id, after_acceptance)
+  values (h.id, h.crm_opportunity_id, h.company_id, f.id, v_clear, auth.uid(), true, p_language, p_replaces, v_after) returning id into v_id;
   return v_id;
 end;
 $$;
@@ -226,11 +235,15 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'id', i.id, 'file_id', i.file_id, 'label', coalesce(f.label, f.original_name), 'name', f.original_name, 'mime_type', f.mime_type, 'size_bytes', f.size_bytes,
-      'selected_at', i.selected_at, 'received_at', i.received_at,
+      'language', i.language, 'selected_at', i.selected_at, 'received_at', i.received_at, 'replaces', i.supersedes_input_id,
+      'replaced_by', (select n.id from crm_handover_inputs n where n.supersedes_input_id = i.id and n.withdrawn_at is null order by n.selected_at desc limit 1),
+      'review_state', case when i.after_acceptance and i.reviewed_at is null then 'awaiting_review' when i.after_acceptance then 'reviewed' else 'with_handover' end,
+      'reviewed_at', i.reviewed_at,
       'state', case when i.withdrawn_at is not null then 'withdrawn' when not crm_input_still_cleared(i.file_id, i.clearance_id) then 'unavailable' else 'available' end)
       order by i.selected_at, i.id)
     from crm_handover_inputs i join crm_files f on f.id = i.file_id
     where i.handover_id = p_handover_id and (i.withdrawn_at is null or role_ = 'sales')
+      and (role_ <> 'member' or not i.after_acceptance or i.reviewed_at is not null)      -- a project member sees a later change only once the PM has reviewed it
   ), '[]'::jsonb);
 end;
 $$;
@@ -248,6 +261,7 @@ begin
   role_ := crm_handover_input_viewer(i.handover_id);
   if role_ is null then raise exception 'Not allowed' using errcode = '42501'; end if;
   if i.withdrawn_at is not null then raise exception 'This input was withdrawn' using errcode = '23514'; end if;
+  if role_ = 'member' and i.after_acceptance and i.reviewed_at is null then raise exception 'This change is waiting for the project manager to review it' using errcode = '42501'; end if;
   select * into f from crm_files where id = i.file_id;
   if f.storage_path is null or not crm_input_still_cleared(i.file_id, i.clearance_id) then raise exception 'This file is no longer available to the project' using errcode = '23514'; end if;
   return jsonb_build_object('storage_path', f.storage_path, 'name', f.original_name);
@@ -272,5 +286,22 @@ begin
 end;
 $$;
 
-revoke all on function crm_handover_select_input(uuid, uuid, boolean), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text) from public, anon;
-grant execute on function crm_handover_select_input(uuid, uuid, boolean), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text) to authenticated;
+-- The project manager's deliberate review of a LATER file (a change after acceptance). Until then members do not see it; the file it replaces stays available.
+create or replace function proj_handover_review_input(p_input_id uuid, p_note text default null)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+declare i crm_handover_inputs;
+begin
+  select * into i from crm_handover_inputs where id = p_input_id for update;
+  if not found then raise exception 'Not found' using errcode = 'P0002'; end if;
+  if crm_handover_input_viewer(i.handover_id) is distinct from 'pm' then raise exception 'Only the project manager on this handover can review a change' using errcode = '42501'; end if;
+  if i.withdrawn_at is not null then raise exception 'This input was withdrawn' using errcode = '23514'; end if;
+  if not i.after_acceptance then raise exception 'This file came with the handover and needs no review' using errcode = '23514'; end if;
+  if i.reviewed_at is null then update crm_handover_inputs set reviewed_at = now(), reviewed_by = auth.uid(), review_note = nullif(btrim(p_note), '') where id = i.id; end if;
+end;
+$$;
+
+revoke all on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text) from public, anon;
+grant execute on function crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid), proj_handover_input_access(uuid), proj_handover_receive_input(uuid, text), proj_handover_review_input(uuid, text) to authenticated;

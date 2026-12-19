@@ -97,3 +97,39 @@ describe("Shared Sales visibility: read for every active Sales member of the com
     expect(await count(U.member, q(surfaces[0][1]))).toBe(0);
   });
 });
+
+describe("Enquiry document checklist: read by every Sales member, changed only by the owner or a founder", () => {
+  const db = new RlsTestDatabase();
+  const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
+  const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  const count = async (user: string, sql: string) => ((await db.asUser(user, async (q) => (await q(sql)).rows)) as unknown[]).length;
+  const A = id(), B = id(), CO2 = id(), OWN = id(), PEER = id(), OUT = id();
+  let OPP = "", FILE = "";
+  beforeAll(async () => {
+    await db.setup();
+    await db.seed(`
+      insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO2}', 'Fictional Checklist LLC', 'AE', 'AED');
+      insert into auth.users (id, email) values ('${A}', 'a@chk.test'), ('${B}', 'b@chk.test'), ('${OWN}', 'o@chk.test'), ('${PEER}', 'p@chk.test'), ('${OUT}', 'x@chk.test');`);
+    await admin(`grant select, insert, update, delete on all tables in schema public to authenticated`);
+    await admin(`insert into crm_company_grants (user_id, company_id, capabilities) values ('${A}', '${CO2}', '{founder}'), ('${OWN}', '${CO2}', '{}'), ('${PEER}', '${CO2}', '{}')`);
+    const org = (await db.asUserCommit(A, async (q) => (await q(`select crm_create_organisation_profile(p_name => 'Fictional Checklist Client', p_roles => '{client}', p_country_code => 'AE') as id`)).rows[0] as { id: string })).id;
+    OPP = (await admin<{ id: string }>(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, currency) values ('${CO2}', 'OPP-CK-0001', 'Fictional', 'qualified', 'direct_client', '${org}', '${OWN}', '${OWN}', 'AED') returning id`))[0]!.id;
+    FILE = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'f', 'f.pdf', '${CO2}/${OPP}/${id()}-f.pdf', 'application/pdf', 10, 'brief', '${OWN}') returning id`))[0]!.id;
+    await db.applyMigration("20270124000400_handover_inputs.sql");
+    await db.applyMigration("20270124000600_enquiry_file_requests.sql");
+  });
+  afterAll(async () => db.teardown());
+  it("owner saves, a peer reads but cannot change, an outsider reads nothing; a received item must name an existing file; no duplicate upload is needed", async () => {
+    await call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'awaiting_client', 'Chase on Sunday', null, null)`);
+    await expect(call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'received', null, null, null)`)).rejects.toThrow(/received_has_file/);
+    await call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'received', null, '${FILE}', null)`);
+    expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}'`)).toHaveLength(1);        // same label: updated, not duplicated
+    expect(await count(PEER, `select * from crm_file_requests`)).toBe(1);
+    await expect(call(PEER, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'awaiting_client', null, null, null)`)).rejects.toThrow(/Only the owner/);
+    await expect(call(OUT, `crm_file_request_remove('${(await admin<{ id: string }>(`select id from crm_file_requests`))[0]!.id}')`)).rejects.toThrow(/Only the owner/);
+    expect(await count(OUT, `select * from crm_file_requests`)).toBe(0);
+    await expect(call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'awaiting_client', null, null, '${OUT}')`)).rejects.toThrow(/Sales team/);
+    expect(await call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'needs_revision', 'Ask for DWG', null, '${PEER}')`)).toBeTruthy();    // a founder may
+  });
+});

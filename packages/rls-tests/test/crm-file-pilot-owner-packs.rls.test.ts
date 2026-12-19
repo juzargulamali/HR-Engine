@@ -12,7 +12,7 @@ const pack = (n: string) => readFileSync(path.join(DIR, "../../../supabase/manua
 const id = () => randomUUID();
 const CO = id();
 const U = { jz: id(), sara: id(), omar: id(), deleg: id(), gone: id() };
-const PILOT = ["20270124000300_proj_file_reference_guard.sql", "20270124000400_handover_inputs.sql", "20270124000500_file_integration_foundation.sql"];
+const PILOT = ["20270124000300_proj_file_reference_guard.sql", "20270124000400_handover_inputs.sql", "20270124000500_file_integration_foundation.sql", "20270124000600_enquiry_file_requests.sql"];
 
 describe("File pilot owner packs rehearsal", () => {
   const db = new RlsTestDatabase();

@@ -139,6 +139,30 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await expect(call(U.eng, `crm_handover_select_input('${H}', '${F_SHEET}', true)`)).rejects.toThrow(/Only the owner|Not allowed/);
   });
 
+  it("a later file after acceptance is a CHANGE: members do not see it until the PM reviews it; the file it replaces stays available; language is recorded", async () => {
+    const F3 = await file("other", "stand-drawing-v3.pdf");
+    await clear(U.sara, F3);
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'fr', null)`)).rejects.toThrow(/Language must be/);
+    const cur = (await admin<{ id: string }>(`select id from crm_handover_inputs where file_id = '${F_DRAWING2}' and withdrawn_at is null`))[0]!.id;
+    const in3 = await call<string>(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'ar', '${cur}')`);
+    const asMember = await call<{ id: string; state: string }[]>(U.eng, `proj_handover_inputs('${H}')`);
+    expect(asMember.find((i) => i.id === in3)).toBeUndefined();                                  // not yet reviewed
+    expect(asMember.find((i) => i.id === cur)).toBeTruthy();                                     // the old one is preserved
+    await expect(call(U.eng, `proj_handover_input_access('${in3}')`)).rejects.toThrow(/waiting for the project manager/);
+    const asPm = await call<{ id: string; review_state: string; language: string; replaces: string | null }[]>(U.pm, `proj_handover_inputs('${H}')`);
+    expect(asPm.find((i) => i.id === in3)).toMatchObject({ review_state: "awaiting_review", language: "ar", replaces: cur });
+    expect(asPm.find((i) => i.id === cur)).toMatchObject({ review_state: "with_handover" });
+    await expect(call(U.eng, `proj_handover_review_input('${in3}')`)).rejects.toThrow(/Only the project manager/);
+    await expect(call(U.omar, `proj_handover_review_input('${in3}')`)).rejects.toThrow(/Only the project manager/);
+    await expect(call(U.pm, `proj_handover_review_input('${cur}')`)).rejects.toThrow(/needs no review/);
+    await call(U.pm, `proj_handover_review_input('${in3}', 'Checked against site')`);
+    const after = await call<{ id: string; review_state: string; replaced_by: string | null }[]>(U.eng, `proj_handover_inputs('${H}')`);
+    expect(after.find((i) => i.id === in3)).toMatchObject({ review_state: "reviewed" });
+    expect(after.find((i) => i.id === cur)).toMatchObject({ replaced_by: in3 });
+    expect(await call(U.eng, `proj_handover_input_access('${in3}')`)).toMatchObject({ name: "stand-drawing-v3.pdf" });
+    await expect(call(U.sara, `crm_handover_select_input('${H}', '${F3}', true, 'en', '${randomUUID()}')`)).rejects.toThrow(/not on this handover|Not allowed|cleared/);
+  });
+
   it("removing a project member ends their reading on the next call; a removed file shows as unavailable, not empty", async () => {
     await admin(`update proj_project_members set removed_at = now() where project_id = '${PROJECT}' and user_id = '${U.eng}'`);
     await expect(call(U.eng, `proj_handover_inputs('${H}')`)).rejects.toThrow(/Not allowed/);

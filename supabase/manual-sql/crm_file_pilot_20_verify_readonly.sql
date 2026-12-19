@@ -1,8 +1,9 @@
--- READ-ONLY. Run AFTER migrations 20270124000300, ...0400 and ...0500 on the hosted database. Changes nothing. Every row should say ok.
+-- READ-ONLY. Run AFTER migrations 20270124000300, ...0400, ...0500 and ...0600 on the hosted database. Changes nothing. Every row should say ok.
 select 'proj file reference guard' as check_name,
        case when exists (select 1 from pg_trigger where tgname = 'proj_files_reference_guard' and not tgisinternal) and exists (select 1 from pg_trigger where tgname = 'proj_file_ref_lock_guard' and not tgisinternal) then 'ok' else 'MISSING' end as result
 union all select 'handover tables',
        case when to_regclass('public.crm_handover_inputs') is not null and to_regclass('public.crm_file_clearances') is not null then 'ok' else 'MISSING' end
+union all select 'enquiry document checklist table', case when to_regclass('public.crm_file_requests') is not null then 'ok' else 'MISSING' end
 union all select 'file integration tables',
        case when to_regclass('public.file_integration_settings') is not null and to_regclass('public.file_workspaces') is not null and to_regclass('public.file_item_refs') is not null
              and to_regclass('public.proj_output_pilot_submissions') is not null and to_regclass('public.proj_output_protected_copies') is not null then 'ok' else 'MISSING' end

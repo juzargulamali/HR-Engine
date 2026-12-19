@@ -9,6 +9,8 @@ import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type
 // never logged, stored or put in an error message; neither are temporary download URLs or upload sessions.
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
+const MAX_PAGES = 50;                                                                       // bounded paging: a runaway or looping history is an error, not an endless read
+const MAX_HOPS = 3;
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
 
 export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number };
@@ -34,7 +36,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   }
   const toItem = (j: Record<string, any>): CloudItem => ({
     id: String(j.id), name: String(j.name ?? ""), parentId: j.parentReference?.id ?? null, isFolder: !!j.folder, isShortcut: !!j.remoteItem,
-    driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, versionId: j.file ? (j.cTag ? String(j.cTag) : null) : null, modifiedAt: j.lastModifiedDateTime ?? null,
+    driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: null, modifiedAt: j.lastModifiedDateTime ?? null,
   });
   const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime";
 
@@ -57,7 +59,10 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT}`);
       if (res.status === 404) return null;
       if (!res.ok) throw new CloudError("unavailable", `could not read the item (${res.status})`);
-      return toItem(await res.json());
+      const item = toItem(await res.json());
+      if (item.isFolder || item.isShortcut) return item;
+      const versions = await this.listVersions(item.id);                                     // the first entry is the current version (UNVERIFIED ordering: confirm in the owner's test site)
+      return { ...item, versionId: versions[0]?.id ?? null };
     },
     async listChildren(folderId, cursor): Promise<Page<CloudItem>> {
       const url = cursor ? guardUrl(cursor) : `${drive}/items/${encodeURIComponent(folderId)}/children?$top=200&${SELECT}`;
@@ -68,10 +73,18 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       return { items: (j.value ?? []).map(toItem), nextCursor: j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null };
     },
     async listVersions(itemId): Promise<CloudVersion[]> {
-      const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}/versions`);
-      if (res.status === 404) throw new CloudError("not_found", "item");
-      if (!res.ok) throw new CloudError("unavailable", `could not read versions (${res.status})`);
-      return ((await res.json()).value ?? []).map((v: Record<string, any>) => ({ id: String(v.id), size: Number(v.size ?? 0), modifiedAt: v.lastModifiedDateTime ?? null }));
+      const out: CloudVersion[] = [];
+      let url: string | null = `${drive}/items/${encodeURIComponent(itemId)}/versions`;
+      for (let page = 0; url; page++) {
+        if (page >= MAX_PAGES) throw new CloudError("unavailable", "the version history is too long to read safely");
+        const res: Response = await call("GET", url);
+        if (res.status === 404) throw new CloudError("not_found", "item");
+        if (!res.ok) throw new CloudError("unavailable", `could not read versions (${res.status})`);
+        const j: Record<string, any> = await res.json();
+        for (const v of j.value ?? []) out.push({ id: String(v.id), size: Number(v.size ?? 0), modifiedAt: v.lastModifiedDateTime ?? null });
+        url = j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null;
+      }
+      return out;
     },
     async startCopy(itemId, versionId, destFolderId, newName): Promise<CopyHandle> {
       // driveItem copy copies the item's CURRENT content. An exact older version cannot be copied this way, so the adapter refuses unless the chosen version is still current.
@@ -89,21 +102,38 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       if (res.status === 303 || res.status === 200) {
         const j = await res.json().catch(() => ({} as Record<string, any>));
         if (j.status === "failed") return { state: "failed" };
-        if (j.status === "completed" || res.status === 303) return { state: "completed", resultItemId: j.resourceId ? String(j.resourceId) : undefined };
+        const fromLocation = /\/items\/([^/?#]+)/.exec(res.headers.get("Location") ?? "")?.[1];       // a 303 names the new item in its Location when the body does not
+        const resultId = j.resourceId ? String(j.resourceId) : fromLocation ? decodeURIComponent(fromLocation) : undefined;
+        if (j.status === "completed" || res.status === 303) return { state: "completed", resultItemId: resultId };
         return { state: "pending" };
       }
       if (res.status === 202) return { state: "pending" };
       return { state: "failed" };
     },
     async readVersion(itemId, versionId, maxBytes) {
-      const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content`, { raw: true });
+      let res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content`);
+      for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {                       // the content URL is pre-authorised: follow it by hand, only to a Microsoft host, without the app token
+        const to = res.headers.get("Location");
+        if (!to || hop >= MAX_HOPS) throw new CloudError("unavailable", "could not follow the download");
+        res = await call("GET", guardUrl(to), { auth: false });
+      }
       if (res.status === 404) throw new CloudError("not_found", "version");
       if (!res.ok) throw new CloudError("unavailable", `could not read the version (${res.status})`);
       const declared = Number(res.headers.get("Content-Length") ?? 0);
-      if (declared > maxBytes) throw new CloudError("too_large", "larger than the pilot verifies");
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.length > maxBytes) throw new CloudError("too_large", "larger than the pilot verifies");
-      return buf;
+      if (declared > maxBytes) { await res.body?.cancel().catch(() => undefined); throw new CloudError("too_large", "larger than the pilot verifies"); }
+      if (!res.body) { const b = new Uint8Array(await res.arrayBuffer()); if (b.length > maxBytes) throw new CloudError("too_large", "larger than the pilot verifies"); return b; }
+      const reader = res.body.getReader();                                                   // bounded: stops as soon as the limit is passed, even with no length header
+      const chunks: Uint8Array[] = []; let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > maxBytes) { await reader.cancel().catch(() => undefined); throw new CloudError("too_large", "larger than the pilot verifies"); }
+        chunks.push(value);
+      }
+      const out = new Uint8Array(total); let at = 0;
+      for (const c of chunks) { out.set(c, at); at += c.length; }
+      return out;
     },
   };
 }
