@@ -107,7 +107,8 @@ export function ConfirmLeaveBalancesCard({
   const reloadFacts = (forDate: string, keepMessage?: string) => {
     const mine = ++factsSeq.current;
     startTransition(async () => {
-      const r = await loadLeaveBalanceFacts({ employeeId: facts.employee.id, confirmedThrough: forDate });
+      let r: Awaited<ReturnType<typeof loadLeaveBalanceFacts>>;
+      try { r = await loadLeaveBalanceFacts({ employeeId: facts.employee.id, confirmedThrough: forDate }); } catch { r = { error: "network" } as typeof r; } // a lost connection is a failed load, never an error page
       if (mine !== factsSeq.current) return; // a newer date or load exists: this reply is obsolete
       if (r.error || !r.facts) {
         // Never keep the old figures under the new date: the form blocks and offers a retry.
@@ -151,7 +152,8 @@ export function ConfirmLeaveBalancesCard({
     const asked = editVersion.current;
     const snapshot = buildInput();
     startTransition(async () => {
-      const out = await previewLeaveBalanceConfirmation(snapshot);
+      let out: Awaited<ReturnType<typeof previewLeaveBalanceConfirmation>>;
+      try { out = await previewLeaveBalanceConfirmation(snapshot); } catch { out = { error: "The connection was lost before the preview arrived. Nothing was saved. Check your connection and press Preview again." } as typeof out; }
       if (asked !== editVersion.current) {
         setNotice("You changed the form while the preview was loading, so that preview was discarded. Press Preview again to check the new figures.");
         return;
@@ -513,7 +515,8 @@ function ClassifyCredit({ credit, employeeId, today, onDone }: { credit: Recover
     if (reversed) return setError(reversed);
     const asked = editVersion.current;
     startTransition(async () => {
-      const out = await previewRecoveryClassification({ employeeId, creditId: credit.id, breakdown: draftsToRows(rows) });
+      let out: Awaited<ReturnType<typeof previewRecoveryClassification>>;
+      try { out = await previewRecoveryClassification({ employeeId, creditId: credit.id, breakdown: draftsToRows(rows) }); } catch { out = { error: "The connection was lost before the preview arrived. Nothing was saved. Check your connection and press Preview again." } as typeof out; }
       if (asked !== editVersion.current) { setNotice("You changed the dates while the preview was loading, so it was discarded. Preview again."); return; }
       if (out.error || !out.preview) { setError(out.error ?? "Could not prepare the preview."); return; }
       busy.current = false;

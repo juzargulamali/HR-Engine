@@ -2610,6 +2610,8 @@ export interface Database {
       };
       lbc_issue_entitlement_basis: { Args: { p_actor: string | null; p_employee_id: string; p_confirmed_through: string; p_mode: string; p_entitlement_covered: number | null; p_grant_due: number; p_basis: unknown; p_missing_reason: string | null }; Returns: { basis_id: string; expires_at: string } };
       hr_classify_recovery_credit: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown; p_reason: string; p_evidence_token: string; p_idempotency_key: string }; Returns: unknown };
+      hr_preview_recovery_breakdown: { Args: { p_employee_id: string; p_confirmed_through: string; p_breakdown: unknown }; Returns: unknown };
+      hr_replay_receipt: { Args: { p_employee_id: string; p_kind: string; p_idempotency_key: string; p_request: unknown }; Returns: unknown };
       hr_preview_recovery_classification: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown }; Returns: unknown };
       hr_leave_balance_status: { Args: { p_company_id?: string | null }; Returns: LeaveBalanceStatusRow[] };
       hr_leave_automation_status: { Args: Record<string, never>; Returns: unknown };

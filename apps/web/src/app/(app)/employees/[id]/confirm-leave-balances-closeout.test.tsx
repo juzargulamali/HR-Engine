@@ -122,6 +122,14 @@ describe("B2: a failed date refresh never leaves old figures under a new date", 
     d.resolve({ error: null, facts: makeFacts({ confirmed_through: "2026-12-01" }) });
     await waitFor(() => T("annual-basis"));
   });
+  it("a lost connection (the call rejects) is a failed load on screen, not an error page", async () => {
+    load.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderCard(f22());
+    changeDate("2026-12-01");
+    await waitFor(() => T("date-load-failed"));
+    expect(Q("annual-figure")).toBeNull();
+    expect((Q("preview-submit") as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+  });
   it("a late failure for an older date cannot overwrite a newer date's good facts", async () => {
     const slowFail = deferred<{ error: string; facts: null }>();
     load.mockReturnValueOnce(slowFail.promise);
