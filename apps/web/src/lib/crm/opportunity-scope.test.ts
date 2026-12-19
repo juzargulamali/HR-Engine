@@ -13,7 +13,8 @@ let rpcResult: { data: unknown; error: { code?: string; message: string } | null
 const rpcCalls: { name: string; args: Record<string, unknown> }[] = [];
 
 function builder(table: string) {
-  let rows = [...(db[table] ?? [])];
+  // The commercial fields come from a view over the same enquiries; the owner in this stand-in may see every row.
+  let rows = [...(db[table === "crm_opportunity_commercial" ? "crm_opportunities" : table] ?? [])];
   const filters: string[] = [];
   const orders: [string, boolean][] = [];
   let head = false;
