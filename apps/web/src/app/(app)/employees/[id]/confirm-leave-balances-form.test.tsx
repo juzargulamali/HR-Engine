@@ -99,14 +99,14 @@ describe("entering figures", () => {
   });
   it("an explicit 0 is a confirmed zero and is sent; the blank kind is sent as null", async () => {
     renderCard();
-    type(/Annual Leave days earned through/, "0");
+    type(/Annual Leave balance through/, "0");
     fireEvent.click(T("preview-submit"));
     await waitFor(() => expect(preview).toHaveBeenCalled());
     expect(preview.mock.calls[0]![0]).toMatchObject({ annual: { figure: 0, mode: "imported_balance" }, recovery: null, confirmedThrough: "2026-12-19" });
   });
   it("a figure that is not a number is refused in words", () => {
     renderCard();
-    type(/Annual Leave days earned through/, "-3");
+    type(/Annual Leave balance through/, "-3");
     fireEvent.click(T("preview-submit"));
     expect(T("confirm-error").textContent).toMatch(/Annual days: enter a number/);
   });
@@ -114,8 +114,8 @@ describe("entering figures", () => {
     const f = makeFacts({ confirmed_through: "2026-12-19", employee: { hire_date: "2026-12-19" }, annual: { has_ledger_history: false, fresh_start_allowed: true, ledger_net: 0, figure_as_of_date: 0, future_deducted_days: 0 }, recovery: { spendable: 0, credits: [], undated_days: 0 } });
     renderCard(f);
     fireEvent.click(T("fresh-start-shortcut"));
-    expect((screen.getByLabelText(/Annual Leave days earned through/) as HTMLInputElement).value).toBe("0");
-    expect((screen.getByLabelText(/Recovery Leave days spendable through/) as HTMLInputElement).value).toBe("0");
+    expect((screen.getByLabelText(/Annual Leave balance through/) as HTMLInputElement).value).toBe("0");
+    expect((screen.getByLabelText(/Recovery Leave days spendable/) as HTMLInputElement).value).toBe("0");
     expect(T("mode-choice").textContent).toMatch(/already include the entitlement due on the joining date/);
     expect(T("mode-choice").textContent).toMatch(/Add the entitlement due on the joining date/);
     expect((T("mode-fresh") as HTMLInputElement).checked).toBe(true);
@@ -126,16 +126,16 @@ describe("entering figures", () => {
   it("requires the person to choose when a fresh start is possible", () => {
     const f = makeFacts({ employee: { hire_date: "2026-12-19" }, annual: { has_ledger_history: false, fresh_start_allowed: true } });
     renderCard(f);
-    type(/Annual Leave days earned through/, "0");
+    type(/Annual Leave balance through/, "0");
     fireEvent.click(T("preview-submit"));
     expect(T("confirm-error").textContent).toMatch(/Choose whether the Annual figure already includes/);
   });
   it("an ordinary form does not offer fresh start or a Recovery breakdown", () => {
     renderCard();
     expect(screen.queryByTestId("mode-choice")).toBeNull();
-    type(/Recovery Leave days spendable through/, "25");
+    type(/Recovery Leave days spendable/, "25");
     expect(screen.queryByTestId("recovery-breakdown-section")).toBeNull();
-    type(/Recovery Leave days spendable through/, "20");
+    type(/Recovery Leave days spendable/, "20");
     expect(screen.queryByTestId("recovery-breakdown-section")).toBeNull();
   });
   it("explains a past date that cannot be rebuilt, and offers to confirm today's figure", async () => {
@@ -148,7 +148,7 @@ describe("entering figures", () => {
 });
 
 describe("Recovery breakdown", () => {
-  const raise = () => { renderCard(); type(/Recovery Leave days spendable through/, "30"); };
+  const raise = () => { renderCard(); type(/Recovery Leave days spendable/, "30"); };
   it("appears only when the HR figure exceeds the spendable balance, and shows what is still to allocate", () => {
     raise();
     expect(T("recovery-breakdown-section").textContent).toMatch(/5 days more Recovery Leave days than are spendable/);
@@ -187,7 +187,7 @@ describe("preview and deliberate confirmation", () => {
   const toPreview = async (p: LeaveBalancePreview = previewFor()) => {
     preview.mockResolvedValue({ error: null, preview: p });
     renderCard();
-    type(/Annual Leave days earned through/, "20");
+    type(/Annual Leave balance through/, "20");
     fireEvent.click(T("preview-submit"));
     await waitFor(() => { T("confirm-preview"); expect((T("confirm-submit") as HTMLButtonElement).disabled).toBe(false); });
   };
@@ -266,7 +266,7 @@ describe("preview and deliberate confirmation", () => {
     await waitFor(() => expect((screen.getByText("Reload the latest balances") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByText("Reload the latest balances"));
     await waitFor(() => T("confirm-edit"));
-    expect((screen.getByLabelText(/Annual Leave days earned through/) as HTMLInputElement).value).toBe("20");   // the typed figure survives
+    expect((screen.getByLabelText(/Annual Leave balance through/) as HTMLInputElement).value).toBe("20");   // the typed figure survives
     expect(T("fact-annual-net").textContent).toBe("17 days");   // the facts were replaced by the reload
     expect(load).toHaveBeenCalled();
     expect(T("confirm-notice").textContent).toMatch(/preview them again before confirming/);
@@ -274,7 +274,7 @@ describe("preview and deliberate confirmation", () => {
   it("the preview refusal (for example an unsummed breakdown) is shown and nothing is previewed", async () => {
     preview.mockResolvedValue({ error: "The rows add up to 4 days but 5 days must be classified. They must match exactly.", preview: null });
     renderCard();
-    type(/Annual Leave days earned through/, "20");
+    type(/Annual Leave balance through/, "20");
     fireEvent.click(T("preview-submit"));
     await waitFor(() => expect(T("confirm-error").textContent).toMatch(/must match exactly/));
     expect(screen.queryByTestId("confirm-preview")).toBeNull();
@@ -299,7 +299,7 @@ describe("phone layout (390px): stacked, 44px touch targets, no horizontal scrol
   it("the preview's controls are 44px too (checkbox row, confirm and back)", async () => {
     preview.mockResolvedValue({ error: null, preview: previewFor() });
     renderCard();
-    type(/Annual Leave days earned through/, "20");
+    type(/Annual Leave balance through/, "20");
     fireEvent.click(T("preview-submit"));
     await waitFor(() => { T("confirm-preview"); expect((T("confirm-submit") as HTMLButtonElement).disabled).toBe(false); });
     expect(T("confirm-understood").closest("label")!.className).toMatch(/\bmin-h-11\b/);
@@ -311,7 +311,7 @@ describe("phone layout (390px): stacked, 44px touch targets, no horizontal scrol
   });
   it("the breakdown editor stacks, labels every field and announces the running total", () => {
     renderCard();
-    type(/Recovery Leave days spendable through/, "30");
+    type(/Recovery Leave days spendable/, "30");
     expect(screen.getByLabelText("Days")).toBeTruthy();
     expect(screen.getByLabelText("Date earned")).toBeTruthy();
     expect(screen.getByLabelText("Or documented expiry date")).toBeTruthy();

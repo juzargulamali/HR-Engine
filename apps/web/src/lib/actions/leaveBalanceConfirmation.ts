@@ -22,6 +22,7 @@ import {
   reductionRefusal,
   RESULT_CHANGED_MESSAGE,
   BASIS_STALE_MESSAGE,
+  REPLAY_CONFLICT_MESSAGE,
   type BreakdownRow,
   type KindPreview,
   type LeaveBalanceFacts,
@@ -110,21 +111,46 @@ const REVALIDATE = (id: string) => {
   revalidatePath("/approvals");
 };
 
-/** Session, employee read, HR Admin check of the employee's company, then the facts for the chosen date. Shared by every action here. */
-async function prepare(employeeId: string, confirmedThrough: string | null): Promise<Failure | Prepared> {
+/**
+ * Session, employee read, HR Admin check of the employee's company, then (optionally) the early step, then the facts for the chosen date. Shared by every action here.
+ * `early` runs after the person is verified and BEFORE the facts are read or any stale check: a retry of a call that already committed must be recognised first.
+ */
+function prepare(employeeId: string, confirmedThrough: string | null): Promise<Failure | Prepared>;
+function prepare<E>(employeeId: string, confirmedThrough: string | null, early: (c: { userId: string; rpc: RpcClient }) => Promise<E | null>): Promise<Failure | { early: E } | Prepared>;
+async function prepare<E>(employeeId: string, confirmedThrough: string | null, early?: (c: { userId: string; rpc: RpcClient }) => Promise<E | null>): Promise<Failure | { early: E } | Prepared> {
   const session = await getCurrentSession();
   if (!session) return { error: "Sign in again to continue." };
   const supabase = await createClient();
   const { data: employee, error } = await supabase.from("employees").select("id, company_id, hire_date, country_code, employment_status, deleted_at").eq("id", employeeId).maybeSingle();
   if (error) return { error: "Could not load this employee. Nothing was saved. Try again." };
   if (!employee) return { error: "You cannot see this employee record." };
-  if (employee.deleted_at) return { error: "This employee record was removed. Restore it before confirming balances." };
-  if (employee.employment_status === "terminated") return { error: "This person has left, so their balances are not confirmed here." };
   if (!canEditEmployeeCore(session.grants, employee.company_id)) return { error: "Only an HR Admin of this employee's company can confirm leave balances." };
   const rpc = supabase as unknown as RpcClient;
+  if (early) {
+    const e = await early({ userId: session.userId, rpc });
+    if (e !== null) return { early: e };
+  }
+  if (employee.deleted_at) return { error: "This employee record was removed. Restore it before confirming balances." };
+  if (employee.employment_status === "terminated") return { error: "This person has left, so their balances are not confirmed here." };
   const read = await readLeaveBalanceFacts(rpc, employee.id, confirmedThrough);
   if (!read.facts) return { error: "Could not load the leave balances. Nothing was saved. Try again." };
   return { userId: session.userId, supabase, rpc, facts: read.facts, employee };
+}
+
+type Replay = { replay: Record<string, unknown> } | { error: string };
+/**
+ * Asks the database whether THIS person already used this idempotency key for this employee (hr_replay_receipt, read-only). A committed call whose reply was lost is then answered
+ * with the original receipt, before any balance or credit recheck that the commit itself changed. A key used for a different request is refused with words that send HR to the Leave card.
+ * A receipt that cannot be read or understood is an error that says it is not known whether anything was saved: never "nothing saved".
+ */
+async function replayFirst(c: { rpc: RpcClient }, employeeId: string, kind: "confirm" | "classify", key: string, request: Record<string, unknown>): Promise<Replay | null> {
+  const { data, error } = await c.rpc.rpc("hr_replay_receipt", { p_employee_id: employeeId, p_kind: kind, p_idempotency_key: key, p_request: request });
+  if (error) return { error: "Could not check whether this was already saved. Open the Leave card to check the balances before trying again." };
+  if (data === null || data === undefined) return null;
+  const r = data as { status?: unknown; result?: unknown };
+  if (r.status === "conflict") return { error: REPLAY_CONFLICT_MESSAGE };
+  if (r.status === "replay" && r.result && typeof r.result === "object") return { replay: { ...(r.result as Record<string, unknown>), replayed: true } };
+  return { error: "Could not check whether this was already saved. Open the Leave card to check the balances before trying again." };
 }
 
 /** The Annual basis for the chosen date: contract history is read (Poland only) with the viewer's session; a failed read is an error, never "no history". */
@@ -281,6 +307,25 @@ export async function previewLeaveBalanceConfirmation(input: z.input<typeof prev
   return { error: null, preview: buildPreview(prep.facts, d, basis, issued) };
 }
 
+/** The request as the database compares it for a retry (hr_replay_receipt): the figures, the mode, the date and the reason. Never the basis id or the evidence token (those change per preview). */
+function confirmRequest(d: { confirmedThrough: string; annual: { figure: number; mode: string } | null; recovery: { figure: number; breakdown: { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null }[]; acknowledgeUnclassified: boolean } | null; reason?: string }): Record<string, unknown> {
+  return {
+    confirmed_through: d.confirmedThrough,
+    annual: d.annual ? { figure: d.annual.figure, mode: d.annual.mode } : null,
+    recovery: d.recovery
+      ? { figure: d.recovery.figure, acknowledge_unclassified: d.recovery.acknowledgeUnclassified, breakdown: d.recovery.acknowledgeUnclassified ? [] : d.recovery.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null })) }
+      : null,
+    reason: d.reason ?? null,
+  };
+}
+function classifyRequest(d: { creditId: string; breakdown: { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null; acknowledge_lapsed?: boolean }[]; reason: string }): Record<string, unknown> {
+  return {
+    credit_id: d.creditId,
+    breakdown: d.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null, ...(r.acknowledge_lapsed ? { acknowledge_lapsed: true } : {}) })),
+    reason: d.reason,
+  };
+}
+
 /**
  * Saves the confirmation in ONE database call (hr_confirm_leave_balances): fresh access and evidence checks, locks, idempotency and the audit row all happen there,
  * so a failure leaves nothing partial. It saves the FROZEN preview: the input and basis id the preview was computed for, the evidence token it carried and its
@@ -294,7 +339,13 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
   const d = parsed.data;
   if (!d.annual && !d.recovery) return { error: "Enter the remaining Annual days, the remaining Recovery days, or both. A blank field is left unconfirmed.", stale: false, result: null };
   if (d.annual && !d.basisId) return { error: BASIS_STALE_MESSAGE, stale: true, result: null };
-  const prep = await prepare(d.employeeId, d.confirmedThrough);
+  // A retry of a call that already committed is recognised BEFORE anything the commit itself changed (the balance, the basis, the evidence) is rechecked.
+  const prep = await prepare(d.employeeId, d.confirmedThrough, (c) => replayFirst(c, d.employeeId, "confirm", d.idempotencyKey, confirmRequest(d)));
+  if ("early" in prep) {
+    if ("error" in prep.early) return { error: prep.early.error, stale: false, result: null };
+    REVALIDATE(d.employeeId);
+    return { error: null, stale: false, result: prep.early.replay as unknown as ConfirmResult };
+  }
   if ("error" in prep) return { error: prep.error, stale: false, result: null };
 
   const problem = dateProblem(prep.facts, d.confirmedThrough, !!d.annual, !!d.recovery, d.annual?.mode ?? null) ?? annualUnknown(prep.facts, !!d.annual);
@@ -411,7 +462,12 @@ export async function classifyRecoveryCredit(input: z.input<typeof classifySchem
   const parsed = classifySchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input.", stale: false, result: null };
   const d = parsed.data;
-  const prep = await prepare(d.employeeId, null);
+  const prep = await prepare(d.employeeId, null, (c) => replayFirst(c, d.employeeId, "classify", d.idempotencyKey, classifyRequest(d)));
+  if ("early" in prep) {
+    if ("error" in prep.early) return { error: prep.early.error, stale: false, result: null };
+    REVALIDATE(d.employeeId);
+    return { error: null, stale: false, result: prep.early.replay };
+  }
   if ("error" in prep) return { error: prep.error, stale: false, result: null };
   const credit = prep.facts.recovery.credits.find((c) => c.id === d.creditId);
   if (!credit || !credit.unclassified) return { error: "That credit is not waiting for classification. Reload and check.", stale: false, result: null };

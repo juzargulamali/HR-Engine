@@ -93,6 +93,9 @@ export const cents = (n: number) => Math.round(n * 100);
 /** The most days a confirmed figure can be: the same limit as the database (hr_confirm_leave_balances: 0 to 400). One constant for the form, the action and the tests. */
 export const MAX_FIGURE = 400;
 
+/** The exact signed difference a confirmation posts for an imported figure: the figure HR typed minus the OS figure (the shared domain rule, rounded to two decimals). */
+export const confirmationDifference = confirmationDelta;
+
 /** Blank means "not confirmed"; explicit 0 is a confirmed zero. Returns undefined (blank), a number, or null (not a valid amount). */
 export function parseFigure(raw: string): number | undefined | null {
   const t = raw.trim();
@@ -106,6 +109,16 @@ export function parseFigure(raw: string): number | undefined | null {
 export function breakdownSum(rows: readonly BreakdownRow[]): number {
   return rows.reduce((s, r) => s + cents(Number.isFinite(r.days) ? r.days : 0), 0) / 100;
 }
+const longDate = (d: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
+
+/** A row whose earned date is after its expiry date can never be valid (the database refuses it too). Expiry-only and earned-only rows are fine. Null when the row is not reversed. */
+export function reversedDatesProblem(r: { earned_date?: string | null; expiry_date?: string | null }, rowNumber?: number): string | null {
+  const earned = r.earned_date || null;
+  const expiry = r.expiry_date || null;
+  if (!earned || !expiry || earned <= expiry) return null;
+  return `${rowNumber === undefined ? "The" : `Row ${rowNumber}: the`} earned date (${longDate(earned)}) is after the expiry date (${longDate(expiry)}). Check both dates.`;
+}
+
 export function breakdownProblem(rows: readonly BreakdownRow[], target: number, today: string): string | null {
   if (rows.length === 0) return `Add at least one row, or choose "I have no dates".`;
   for (const [i, r] of rows.entries()) {
@@ -114,6 +127,8 @@ export function breakdownProblem(rows: readonly BreakdownRow[], target: number, 
     const expiry = r.expiry_date || null;
     if (!earned && !expiry) return `Row ${i + 1}: give the date the days were earned or the documented expiry date.`;
     if (earned && earned > today) return `Row ${i + 1}: the earned date cannot be in the future.`;
+    const reversed = reversedDatesProblem(r, i + 1);
+    if (reversed) return reversed;
   }
   const sum = breakdownSum(rows);
   if (cents(sum) !== cents(target)) return `The rows add up to ${days(sum)} but ${days(target)} must be classified. They must match exactly.`;
@@ -307,6 +322,8 @@ export function reasonNeeded(facts: LeaveBalanceFacts, annual: KindPreview | nul
 
 export const STALE_MESSAGE = "The balances changed since you opened this. Reload and confirm again.";
 export const BASIS_STALE_MESSAGE = "The entitlement figures changed or expired since the preview. Preview again before confirming.";
+export const REPLAY_CONFLICT_MESSAGE = "This request was already used for different figures: open the Leave card to check what was saved before trying again.";
+export const connectionLostMessage = (button: string) => `The connection was lost, so it is not known whether this was saved. Nothing is posted twice. Press ${button} again to find out, or open the Leave card to check.`;
 export const RESULT_CHANGED_MESSAGE = "The result changed since you previewed it. Preview again before confirming.";
 
 /** Database messages that are safe and meant to be shown exactly (written for HR). Anything else is mapped to a generic sentence. */
@@ -344,7 +361,7 @@ export function mapConfirmError(error: { message?: string | null; code?: string 
   if (/entitlement basis|preview again|basis (has )?expired|basis .*no longer/i.test(message)) return { message: BASIS_STALE_MESSAGE, stale: true };
   if (code === "40001" || /balances changed since you opened/i.test(message)) return { message: STALE_MESSAGE, stale: true };
   if (code === "42501" || /permission denied|row-level security|not authori[sz]ed/i.test(message)) return { message: "Only an active HR Admin of this employee's company can confirm leave balances.", stale: false };
-  if (code === "23505" || /idempotency|already used/i.test(message)) return { message: "This confirmation was already saved with different figures. Reload and review the current balances.", stale: false };
+  if (code === "23505" || /idempotency|already used/i.test(message)) return { message: REPLAY_CONFLICT_MESSAGE, stale: false };
   // P0001 is a message this application's own functions raised in plain words for HR; any other database error is never echoed.
   if (code === "P0001" || KNOWN.some((re) => re.test(message))) return { message, stale: false };
   return { message: fallback, stale: false };

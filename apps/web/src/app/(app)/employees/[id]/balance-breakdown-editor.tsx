@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cents, days, parseFigure } from "@/lib/hr/leaveBalances";
+import { cents, days, parseFigure, reversedDatesProblem } from "@/lib/hr/leaveBalances";
 
 export interface BreakdownDraft { days: string; earned: string; expiry: string; note: string }
 export const emptyRow = (): BreakdownDraft => ({ days: "", earned: "", expiry: "", note: "" });
@@ -44,6 +44,7 @@ export function BreakdownEditor({ idPrefix, rows, onChange, target, disabled }: 
               <Input id={`${idPrefix}-note-${i}`} className="h-11" maxLength={200} value={r.note} onChange={(e) => set(i, { note: e.target.value })} />
             </div>
           </div>
+          {reversedDatesProblem({ earned_date: r.earned, expiry_date: r.expiry }, i + 1) ? <p className="text-sm text-destructive" role="alert" data-testid={`${idPrefix}-row-problem-${i}`}>{reversedDatesProblem({ earned_date: r.earned, expiry_date: r.expiry }, i + 1)}</p> : null}
           {rows.length > 1 ? (
             <Button type="button" size="sm" variant="outline" className="min-h-11 w-full sm:w-auto" onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove row {i + 1}</Button>
           ) : null}

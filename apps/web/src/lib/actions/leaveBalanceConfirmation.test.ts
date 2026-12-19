@@ -27,6 +27,7 @@ vi.mock("@/lib/supabase/server", () => ({
     rpc: async (name: string, args: Record<string, unknown>) => {
       s.rpcCalls.push({ name, args });
       if (name === "lbc_issue_entitlement_basis") throw new Error("the entitlement basis must never be issued with the user's own client");
+      if (name === "hr_replay_receipt") return { data: null, error: null }; // no earlier use of the key (the replay path has its own tests in leaveBalanceCloseout.test.ts)
       return name === "hr_leave_balance_facts" ? s.facts : name === "hr_confirm_leave_balances" ? s.confirm : name === "hr_preview_recovery_classification" ? s.classPreview : s.classify;
     },
   }),
@@ -368,7 +369,7 @@ describe("confirmLeaveBalances", () => {
     s.confirm = { data: null, error: { code: "42501", message: "permission denied for table leave_balance_confirmations" } };
     expect((await go()).error).toMatch(/Only an active HR Admin/);
     s.confirm = { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint \"x_idempotency_key_key\"" } };
-    expect((await go()).error).toMatch(/already saved with different figures/);
+    expect((await go()).error).toMatch(/already used for different figures/);
     s.confirm = { data: null, error: { message: "relation \"secret_table\" does not exist" } };
     const r = await go();
     expect(r.error).not.toMatch(/secret_table/);
