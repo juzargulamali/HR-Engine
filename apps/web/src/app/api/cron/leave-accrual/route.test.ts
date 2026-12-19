@@ -118,7 +118,7 @@ function dedupingUpsertStep(committedKeys: Set<string>) {
   };
 }
 
-const BASE_POLICY_VERSIONS = { data: [{ id: POLICY_VERSION_ID, country_code: "AE" }], error: null };
+const BASE_POLICY_VERSIONS = { data: [{ id: POLICY_VERSION_ID, country_code: "AE", effective_from: "2020-01-01", effective_to: null }], error: null };
 const BASE_LEAVE_TYPES = {
   data: [
     {
@@ -379,7 +379,7 @@ describe("GET /api/cron/leave-accrual — legacy accrual baseline safety (Blocke
 
 describe("GET /api/cron/leave-accrual — Poland flat 26-day Enginious company benefit (supersedes the statutory threshold/first-employment rules)", () => {
   const PL_POLICY_VERSION_ID = "33333333-3333-3333-3333-333333333333";
-  const PL_POLICY_VERSIONS = { data: [{ id: PL_POLICY_VERSION_ID, country_code: "PL" }], error: null };
+  const PL_POLICY_VERSIONS = { data: [{ id: PL_POLICY_VERSION_ID, country_code: "PL", effective_from: "2020-01-01", effective_to: null }], error: null };
   const PL_LEAVE_TYPES = {
     data: [
       {

@@ -8,6 +8,7 @@ import {
   resolveCountryTimeZone,
   type FteFractionPeriod,
 } from "@enginious-hr/domain";
+import { fteSignature } from "@/lib/cron/fteSignature";
 import { classifyLedgerRows, HELD_REASON_TEXT, type AmbiguousBaseline, type AnnualConfirmation, type AnnualLeaveLedgerRow, type HeldReasonCode } from "@/lib/leaveLedger/classifyLedgerRows";
 
 /**
@@ -59,6 +60,11 @@ export interface AccrualPosting {
   entitlementToDate: number | null;
   entitlementCovered: number | null;
   netBalance: number;
+  /** Evidence the plan was computed from; the posting function recomputes each under the employee's lock and refuses the row as stale on any difference (QA PR #131, D3). */
+  expectedHireDate: string;
+  expectedCountry: string;
+  expectedFteSignature: string;
+  expectedPolicyVersionId: string | null;
 }
 export interface HeldItem extends AmbiguousBaseline {
   companyId?: string | null;
@@ -90,11 +96,12 @@ function daysBetween(from: string, to: string): number {
 }
 
 /** The country-agnostic OUTER bounds used only to bound the two bulk queries (never a per-employee decision). */
-export function annualQueryWindow(now: Date): { today: string; monthStart: string } {
+export function annualQueryWindow(now: Date): { today: string; earliestToday: string; monthStart: string } {
   const zones = Object.values(COUNTRY_TIMEZONES);
   const dates = zones.map((tz) => getBusinessDateString(tz, now)).sort();
   const months = zones.map((tz) => getBusinessMonthStartString(tz, now)).sort();
-  return { today: dates.at(-1)!, monthStart: months[0]! };
+  // today = the LATEST local date anywhere, earliestToday = the EARLIEST: a policy row is read when it could be in force on any of them; the per-country local date decides.
+  return { today: dates.at(-1)!, earliestToday: dates[0]!, monthStart: months[0]! };
 }
 
 export function usesEntitlementFormula(leaveTypeCode: string, accrualMethod: string): boolean {
@@ -106,6 +113,8 @@ export function planAnnualAccrual(input: {
   employees: readonly PlannerEmployee[];
   leaveTypesByCountry: ReadonlyMap<string, readonly PlannerLeaveType[]>;
   fteFractionHistoryByEmployee: ReadonlyMap<string, FteFractionPeriod[]>;
+  /** lbc_fte_signature twin per employee (lib/cron/fteSignature.ts); an employee without contract rows is absent and hashes the empty list. */
+  fteSignatureByEmployee: ReadonlyMap<string, string>;
   /** `${employee}:${leaveType}:${YYYY-MM}` of every policy_run accrual already posted. */
   alreadyAccruedKeys: ReadonlySet<string>;
   balanceByKey: ReadonlyMap<string, number>;
@@ -113,6 +122,7 @@ export function planAnnualAccrual(input: {
   confirmations: readonly AnnualConfirmation[];
 }): AnnualPlan {
   const { now, employees, leaveTypesByCountry, fteFractionHistoryByEmployee, alreadyAccruedKeys, balanceByKey, historyRows, confirmations } = input;
+  const noContractsSignature = fteSignature([]);
   const businessDateForCountry = (countryCode: string) => getBusinessDateString(resolveCountryTimeZone(countryCode), now);
   const businessMonthForCountry = (countryCode: string) => getBusinessMonthStartString(resolveCountryTimeZone(countryCode), now).slice(0, 7);
 
@@ -177,7 +187,14 @@ export function planAnnualAccrual(input: {
         continue;
       }
 
-      const maxBalance = leaveType.max_balance_days ? Number(leaveType.max_balance_days) : null;
+      // null/absent = the policy has no cap. 0 is a cap of 0 (nothing may accrue), never "no cap"; a value that is not a number >= 0 blocks the row (the database compares the cap it re-reads with this one).
+      const maxBalance = leaveType.max_balance_days === null || leaveType.max_balance_days === undefined ? null : Number(leaveType.max_balance_days);
+      if (maxBalance !== null && (!Number.isFinite(maxBalance) || maxBalance < 0)) {
+        skipped += 1;
+        blocked.push({ employeeId: employee.id, leaveTypeCode: leaveType.leave_type_code, reason: "the policy's maximum balance is not a valid number", companyId: employee.company_id ?? null });
+        finish("blocked");
+        continue;
+      }
       const currentBalance = balanceByKey.get(key) ?? 0;
 
       let amount: number;
@@ -265,6 +282,10 @@ export function planAnnualAccrual(input: {
         entitlementToDate,
         entitlementCovered,
         netBalance: currentBalance,
+        expectedHireDate: employee.hire_date,
+        expectedCountry: employee.country_code,
+        expectedFteSignature: input.fteSignatureByEmployee.get(employee.id) ?? noContractsSignature,
+        expectedPolicyVersionId: leaveType.policy_version_id ?? null,
       });
       finish("would_post");
     }

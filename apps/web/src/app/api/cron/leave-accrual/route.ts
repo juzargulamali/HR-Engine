@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
-import { type FteFractionPeriod } from "@enginious-hr/domain";
+import { getBusinessDateString, resolveCountryTimeZone, type FteFractionPeriod } from "@enginious-hr/domain";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isAuthorizedCronRequest } from "@/lib/cron/auth";
+import { parseCronMode } from "@/lib/cron/mode";
+import { fteSignature, type FteSignatureRow } from "@/lib/cron/fteSignature";
 import { fetchAllRows, DEFAULT_PAGE_SIZE } from "@/lib/cron/paging";
 import { companyCounts, emptyCounts, postRows, readJobSwitch, recordRun, sanitizeReason, type RpcClient } from "@/lib/cron/automationJob";
-import { annualQueryWindow, planAnnualAccrual, usesEntitlementFormula, type AnnualPlan, type PlannerEmployee, type PlannerHistoryRow, type PlannerLeaveType } from "@/lib/cron/annualAccrualPlanner";
+import { annualQueryWindow, ENTITLEMENT_FORMULA_LEAVE_TYPE, planAnnualAccrual, usesEntitlementFormula, type AnnualPlan, type PlannerEmployee, type PlannerHistoryRow, type PlannerLeaveType } from "@/lib/cron/annualAccrualPlanner";
 import { classifyLedgerRows, type AnnualConfirmation, type AnnualLeaveLedgerRow, type AmbiguousBaseline } from "@/lib/leaveLedger/classifyLedgerRows";
 
 // Re-exported for this route's own test file and any other existing
@@ -77,8 +79,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const modeParam = new URL(request.url).searchParams.get("mode");
-  const isPreview = modeParam === "preview" || modeParam === "preflight";
+  // An explicit but unsupported mode is refused BEFORE anything else (no switch read, no data read, no write): only an absent mode is the posting run.
+  const parsedMode = parseCronMode(request.url);
+  if (!parsedMode.ok) return NextResponse.json({ error: parsedMode.error }, { status: 400 });
+  const modeParam = parsedMode.mode;
+  const isPreview = modeParam !== "run";
   const admin = createAdminClient();
   const rpcClient = admin as unknown as RpcClient;
   const now = new Date();
@@ -96,7 +101,7 @@ export async function GET(request: Request) {
     if (!isPreview && switchState === "enabled") await recordRun(rpcClient, JOB, "failed", loaded.error, {});
     return NextResponse.json({ error: loaded.error }, { status: 500 });
   }
-  const { plan, ranAt, note } = loaded;
+  const { plan, ranAt, note, policyGaps } = loaded;
   const previewBody = {
     ranAt,
     ...(note ? { note } : {}),
@@ -107,6 +112,8 @@ export async function GET(request: Request) {
     ambiguousBaselines: plan.held,
     held_for_hr_reconciliation: plan.held,
     blockedEntitlementConfig: plan.blocked,
+    // Countries with active employees whose policy is missing or has no Annual row: REPORTED here, never read as "nothing due".
+    policyGaps,
     ...accountSummary(plan),
   };
 
@@ -137,6 +144,11 @@ export async function GET(request: Request) {
     max_balance_days: p.maxBalanceDays,
     entitlement_to_date: p.entitlementToDate,
     entitlement_covered: p.entitlementCovered,
+    // Evidence the plan used: the posting function recomputes each under the employee's lock and answers `stale` on any difference (never a post on stale hire, country, FTE or policy evidence).
+    expected_hire_date: p.expectedHireDate,
+    expected_country: p.expectedCountry,
+    expected_fte_signature: p.expectedFteSignature,
+    expected_policy_version_id: p.expectedPolicyVersionId,
   }));
   const counts = emptyCounts();
   for (const r of posted) {
@@ -149,15 +161,27 @@ export async function GET(request: Request) {
     ...companyCounts(posted, (p) => p.companyId, { held: plan.held, unconfirmed }),
     skipped: plan.skipped,
     blocked: plan.blocked.length,
+    policy_gaps: policyGaps.length,
   });
   if (recordError) failures.push(recordError);
 
   console.info(`[leave-accrual] run ${runId} ${failures.length > 0 ? "FAILED" : "completed"}: posted=${counts.posted} duplicate=${counts.duplicate} stale=${counts.stale} refused=${counts.refused} held=${plan.held.length} unconfirmed=${unconfirmed.length} blocked=${plan.blocked.length}`);
   // A non-2xx status is what makes a real failure visible to Vercel Cron's own monitoring/alerting.
   return NextResponse.json(
-    { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ...previewBody, wouldPost: undefined, wouldPostDays: undefined, postings: undefined, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, refused: counts.refused, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },
+    { status: failures.length > 0 ? "failed" : "completed", mode: "run", runId, ...previewBody, wouldPost: undefined, wouldPostDays: undefined, postings: undefined, entriesPosted: counts.posted, duplicates: counts.duplicate, stale: counts.stale, staleReasons: staleReasons(posted), refused: counts.refused, failures, ...(failures.length > 0 ? { error: failures[0] } : {}) },
     { status: failures.length > 0 ? 500 : 200 },
   );
+}
+
+/** Stale rows by (id-free) reason: a stale row is normal after a concurrent change and is NEVER retried in this run (the next run recomputes it), but it is always counted and reported. */
+function staleReasons(posted: ReadonlyArray<{ outcome: string; reason: string | null }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of posted) {
+    if (r.outcome !== "stale") continue;
+    const key = sanitizeReason(r.reason) ?? "no reason given";
+    out[key] = (out[key] ?? 0) + 1;
+  }
+  return out;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -173,37 +197,67 @@ function accountSummary(plan: AnnualPlan) {
   };
 }
 
-type Loaded = { ok: true; plan: AnnualPlan; ranAt: string; note?: string } | { ok: false; error: string };
+interface PolicyRow {
+  id: string;
+  country_code: string;
+  effective_from: string;
+  effective_to: string | null;
+}
+type LeaveTypeRow = PlannerLeaveType & { policy_version_id: string };
+export interface PolicyGap {
+  countryCode: string;
+  reason: "no_active_policy" | "no_annual_leave_type";
+  employees: number;
+}
+type Loaded = { ok: true; plan: AnnualPlan; ranAt: string; note?: string; policyGaps: PolicyGap[] } | { ok: false; error: string };
 
 /**
  * Every bulk read is paged (stable order, exact count) and fails closed: a failed or truncated read returns "could not load" BEFORE anything is posted — never a silent
  * empty/partial map that would bypass the balance cap or re-grant days already posted. The planner is then a pure function of what was read.
  */
 async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, now: Date): Promise<Loaded> {
-  const { today, monthStart } = annualQueryWindow(now);
+  const { today, earliestToday, monthStart } = annualQueryWindow(now);
   const pageSize = DEFAULT_PAGE_SIZE;
   const couldNotLoad = (message: string): Loaded => ({ ok: false, error: message });
 
-  // Mirrors resolve_policy()'s own filter (schema.sql): 'active' alone isn't enough — a future-dated or superseded policy must not accrue.
-  const { data: activePolicies, error: policiesError } = await admin
-    .from("policy_versions")
-    .select("id, country_code")
-    .eq("policy_type", "leave_rules")
-    .eq("status", "active")
-    .lte("effective_from", today)
-    .or(`effective_to.is.null,effective_to.gte.${today}`);
-  if (policiesError) return couldNotLoad(policiesError.message);
-  if (!activePolicies || activePolicies.length === 0) {
-    return { ok: true, ranAt: today, note: "No active leave_rules policy anywhere — nothing to accrue.", plan: { postings: [], held: [], skipped: 0, blocked: [], accounts: [] } };
-  }
+  // Mirrors resolve_policy()'s own filter ('active' alone isn't enough: a future-dated or superseded policy must not accrue) but only as a coarse OUTER bound across every time
+  // zone: from <= the latest local date anywhere, to >= the earliest. Which policy is in force for a COUNTRY is decided below on that country's own local date.
+  // Paged with an exact count (a capped read would silently drop a country's policy: nothing would accrue there and nobody would see why), fail closed.
+  const policiesRead = await fetchAllRows<PolicyRow>(
+    "the active leave_rules policies",
+    (from, to) =>
+      admin
+        .from("policy_versions")
+        .select("id, country_code, effective_from, effective_to", { count: "exact" })
+        .eq("policy_type", "leave_rules")
+        .eq("status", "active")
+        .lte("effective_from", today)
+        .or(`effective_to.is.null,effective_to.gte.${earliestToday}`)
+        .order("id")
+        .range(from, to),
+    pageSize,
+  );
+  if (policiesRead.error !== null) return couldNotLoad(policiesRead.error);
+  const malformed = policiesRead.data.find((p) => typeof p.country_code !== "string" || typeof p.effective_from !== "string" || !(p.effective_to === null || typeof p.effective_to === "string"));
+  if (malformed) return couldNotLoad("Could not load the active leave_rules policies: a policy row is missing its country or effective dates, so nothing was posted");
 
-  const { data: leaveTypeRows, error: leaveTypesError } = await admin
-    .from("policy_leave_types")
-    .select("policy_version_id, leave_type_code, accrual_method, accrual_rate_per_period, max_balance_days, min_service_days_to_accrue")
-    .in("policy_version_id", activePolicies.map((p) => p.id));
-  if (leaveTypesError) return couldNotLoad(leaveTypesError.message);
-  const leaveTypesByCountry = new Map<string, PlannerLeaveType[]>();
-  for (const policy of activePolicies) leaveTypesByCountry.set(policy.country_code, (leaveTypeRows ?? []).filter((t) => t.policy_version_id === policy.id));
+  const policyIds = policiesRead.data.map((p) => p.id);
+  let leaveTypeRows: LeaveTypeRow[] = [];
+  if (policyIds.length > 0) {
+    const typesRead = await fetchAllRows<LeaveTypeRow>(
+      "the policy leave types",
+      (from, to) =>
+        admin
+          .from("policy_leave_types")
+          .select("policy_version_id, leave_type_code, accrual_method, accrual_rate_per_period, max_balance_days, min_service_days_to_accrue", { count: "exact" })
+          .in("policy_version_id", policyIds)
+          .order("id")
+          .range(from, to),
+      pageSize,
+    );
+    if (typesRead.error !== null) return couldNotLoad(typesRead.error);
+    leaveTypeRows = typesRead.data;
+  }
 
   const employeesRead = await fetchAllRows<PlannerEmployee>(
     "employees",
@@ -211,6 +265,27 @@ async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, now: Dat
     pageSize,
   );
   if (employeesRead.error !== null) return couldNotLoad(employeesRead.error);
+
+  // The policy in force for each country on THAT country's local date (never one global "today": around midnight Dubai/Riyadh and Warsaw are on different dates).
+  const inForce = new Map<string, PolicyRow>();
+  for (const policy of policiesRead.data) {
+    const localToday = getBusinessDateString(resolveCountryTimeZone(policy.country_code), now);
+    if (policy.effective_from > localToday || (policy.effective_to !== null && policy.effective_to < localToday)) continue;
+    if (inForce.has(policy.country_code)) return couldNotLoad(`Could not load the active leave_rules policies: two policies are in force for ${policy.country_code} on its local date, so nothing was posted`);
+    inForce.set(policy.country_code, policy);
+  }
+  const leaveTypesByCountry = new Map<string, PlannerLeaveType[]>();
+  for (const [country, policy] of inForce) leaveTypesByCountry.set(country, leaveTypeRows.filter((t) => t.policy_version_id === policy.id));
+  // A country with employees but no Annual row (or no policy at all) is REPORTED, never read as "nothing due".
+  const employeeCountsByCountry = new Map<string, number>();
+  for (const e of employeesRead.data) employeeCountsByCountry.set(e.country_code, (employeeCountsByCountry.get(e.country_code) ?? 0) + 1);
+  const policyGaps: PolicyGap[] = [];
+  for (const [countryCode, count] of [...employeeCountsByCountry].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const types = leaveTypesByCountry.get(countryCode);
+    if (!types) policyGaps.push({ countryCode, reason: "no_active_policy", employees: count });
+    else if (!types.some((t) => t.leave_type_code === ENTITLEMENT_FORMULA_LEAVE_TYPE)) policyGaps.push({ countryCode, reason: "no_annual_leave_type", employees: count });
+  }
+  const noPolicy = inForce.size === 0 ? { note: "No active leave_rules policy in force anywhere: nothing to accrue." } : {};
 
   // Poland's entitlement needs the WHOLE effective-dated FTE history (every contract's start_date + fte_fraction), see computeAnnualLeaveEntitlementToDate.
   const contractsRead = await fetchAllRows<{ id: string; employee_id: string; start_date: string; fte_fraction: number | string }>(
@@ -220,7 +295,11 @@ async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, now: Dat
   );
   if (contractsRead.error !== null) return couldNotLoad(contractsRead.error);
   const fteFractionHistoryByEmployee = new Map<string, FteFractionPeriod[]>();
+  const contractsByEmployee = new Map<string, FteSignatureRow[]>();
   for (const contract of contractsRead.data) {
+    const list = contractsByEmployee.get(contract.employee_id) ?? [];
+    list.push(contract);
+    contractsByEmployee.set(contract.employee_id, list);
     const periods = fteFractionHistoryByEmployee.get(contract.employee_id) ?? [];
     periods.push({ effectiveFrom: contract.start_date, fteFraction: Number(contract.fte_fraction) });
     fteFractionHistoryByEmployee.set(contract.employee_id, periods);
@@ -254,7 +333,7 @@ async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, now: Dat
 
   // Every historical Annual Leave ledger row (not just this cron's own): the "already granted" baseline must reflect EVERY grant mechanism, never inferred from the net balance.
   // Only the ANNUAL leave type is accrued by the entitlement formula (Recovery is earned only through approved attendance windows), so only its history is needed.
-  const formulaCodes = [...new Set((leaveTypeRows ?? []).filter((t) => usesEntitlementFormula(t.leave_type_code, t.accrual_method)).map((t) => t.leave_type_code))];
+  const formulaCodes = [...new Set([...leaveTypesByCountry.values()].flat().filter((t) => usesEntitlementFormula(t.leave_type_code, t.accrual_method)).map((t) => t.leave_type_code))];
   let historyRows: PlannerHistoryRow[] = [];
   let confirmations: AnnualConfirmation[] = [];
   if (formulaCodes.length > 0) {
@@ -296,6 +375,7 @@ async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, now: Dat
     }));
   }
 
-  const plan = planAnnualAccrual({ now, employees: employeesRead.data, leaveTypesByCountry, fteFractionHistoryByEmployee, alreadyAccruedKeys, balanceByKey, historyRows, confirmations });
-  return { ok: true, ranAt: today, plan };
+  const fteSignatureByEmployee = new Map([...contractsByEmployee].map(([employeeId, rows]) => [employeeId, fteSignature(rows)]));
+  const plan = planAnnualAccrual({ now, employees: employeesRead.data, leaveTypesByCountry, fteFractionHistoryByEmployee, fteSignatureByEmployee, alreadyAccruedKeys, balanceByKey, historyRows, confirmations });
+  return { ok: true, ranAt: today, plan, policyGaps, ...noPolicy };
 }

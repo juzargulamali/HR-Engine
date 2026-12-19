@@ -38,7 +38,7 @@ const ledger = [
 function admin(extraLedger: unknown[] = []) {
   return stubAdmin({
     tables: {
-      policy_versions: [{ id: POLICY, country_code: "AE" }],
+      policy_versions: [{ id: POLICY, country_code: "AE", effective_from: "2020-01-01", effective_to: null }],
       policy_leave_types: [{ policy_version_id: POLICY, leave_type_code: "annual", accrual_method: "per_service_year", accrual_rate_per_period: null, max_balance_days: null, min_service_days_to_accrue: 0 }],
       employees: [...held, withOpening, withAdjustment, newHire, otherCompany],
       employment_contracts: [],
