@@ -72,9 +72,26 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
   const annualFor = async (emp: string, figure: number, through: string = today, mode = "imported_balance") => ({ figure, mode, basis_id: await issueBasis(U.hr, emp, through, { mode }) });
   const facts = (uid: string | null, emp: string, d: string | null = null) => db.asUser(uid, async (q) => (await q("select hr_leave_balance_facts($1, $2) as v", [emp, d])).rows[0].v as Row);
   type Args = { through?: string | null; annual?: unknown; recovery?: unknown; reason?: string | null; token?: string; key?: string };
+  /** The classification preview's pieces echoed back per part as reviewed (what the web does). A part the database refused has no piece and carries none. */
+  async function echoClassify(emp: string, credit: string, parts: Row[]): Promise<Row[]> {
+    const pv = await db.asUser(U.hr, async (q) => (await q("select hr_preview_recovery_classification($1, $2, $3::jsonb) as v", [emp, credit, JSON.stringify(parts)])).rows[0].v as Row);
+    return parts.map((p, i) => {
+      const piece = (pv.pieces as Row[]).find((x) => x.part === i + 1);
+      return piece ? { ...p, reviewed: { days: piece.days, earned_date: piece.earned_date, expiry_date: piece.expiry_date, lapsed: piece.lapsed } } : p;
+    });
+  }
+  /** What the web echoes back from the preview: each Recovery part that the database can derive carries reviewed = {days, earned_date, expiry_date, lapsed} (a part with a problem of its own has none: its own refusal is what the test is after). */
+  async function echoParts(uid: string | null, emp: string, through: string, parts: Row[]): Promise<Row[]> {
+    const pv = await db.asUser(uid, async (q) => (await q("select hr_preview_recovery_breakdown($1, $2, $3::jsonb) as v", [emp, through, JSON.stringify(parts)])).rows[0].v as Row);
+    return parts.map((p, i) => {
+      const piece = (pv.pieces as Row[]).find((x) => x.part === i + 1);
+      return piece ? { ...p, reviewed: { days: piece.days, earned_date: piece.earned_date, expiry_date: piece.expiry_date, lapsed: piece.lapsed } } : p;
+    });
+  }
   async function confirm(uid: string | null, emp: string, a: Args) {
     const token = a.token ?? ((await facts(uid, emp, a.through ?? null)).evidence_token as string);
     const through = a.through ?? (await facts(uid, emp, null)).confirmed_through;
+    if (a.recovery && Array.isArray((a.recovery as Row).breakdown) && (a.recovery as Row).breakdown.length > 0) a = { ...a, recovery: { ...(a.recovery as Row), breakdown: await echoParts(uid, emp, through, (a.recovery as Row).breakdown) } };
     let annual = a.annual as Row | null | undefined;
     if (annual && typeof annual === "object" && !("basis_id" in annual) && !("raw" in annual)) annual = { figure: annual.figure, mode: annual.mode, basis_id: await issueBasis(uid ?? U.hr, emp, through, annual) };
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7) as v",
@@ -451,7 +468,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       expect(Number(prev2.lapsing_days)).toBe(2);
       expect(Number(prev2.spendable_after)).toBe(28);
       const classify = (uid: string, parts_: unknown, key = id(), reason: string | null = "Found in the paper register", tok = token, credit_ = credit) =>
-        db.asUserCommit(uid, async (q) => (await q("select hr_classify_recovery_credit($1, $2, $3::jsonb, $4, $5, $6) as v", [e, credit_, JSON.stringify(parts_), reason, tok, key])).rows[0].v as Row);
+        db.asUserCommit(uid, async (q) => (await q("select hr_classify_recovery_credit($1, $2, $3::jsonb, $4, $5, $6) as v", [e, credit_, JSON.stringify(await echoClassify(e, credit_, parts_ as Row[])), reason, tok, key])).rows[0].v as Row);
       await expect(classify(U.hr, parts)).rejects.toThrow(/Part 2 expired on/); // never silently
       await expect(classify(U.hr, [parts[0]])).rejects.toThrow(/add up to 3 but 5/i);
       await expect(classify(U.hr, withAck, id(), null)).rejects.toThrow(/reason is required/i);
