@@ -1,4 +1,4 @@
-# Leave balance confirmation and automation: owner pack (rows 77 to 79)
+# Leave balance confirmation and automation: owner pack (rows 77 to 81)
 
 Everything here is for the **owner** to run in the Supabase SQL editor, in file order. Claude did not run any of it against the hosted database; the rehearsal below was on a disposable local PostgreSQL with fictional data only. Hosted results are owner-reported.
 
@@ -6,35 +6,54 @@ Aggregate only: no file prints a name or a per-person amount. Read-only files ar
 
 ## What this installs
 
-Three migrations, installed in file-name order (`docs/launch-refinement-install-order.md` rows 77 to 79 are added by the lead's map update):
+Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
 
 | Row | Migration | Adds |
 |---|---|---|
 | 77 | `20270123000900_leave_balance_confirmation.sql` | `leave_balance_confirmations`, `hr_leave_balance_facts`, `hr_confirm_leave_balances`, `hr_preview_recovery_breakdown`, `comp_day_replay_lots`, the `lbc_*` helpers |
 | 78 | `20270123001000_recovery_credit_classification.sql` | `recovery_credit_classifications`, `hr_preview_recovery_classification`, `hr_classify_recovery_credit`, `hr_replay_receipt` |
 | 79 | `20270123001100_leave_automation_status_and_batches.sql` | `automation_job_settings` (both OFF), `automation_job_runs`, `hr_leave_balance_status`, `hr_leave_automation_status`, the two service-only posting batches |
+| 80 | `20270124000100_leave_automation_owner_binding_and_change_log.sql` | `leave_automation_operators` (EMPTY), `lbc_owner_actor` / `lbc_assert_owner` / `leave_automation_is_operator`, `automation_job_changes` (append-only log), `automation_job_settings.state_version`, the triggers that bump the version and log every switch change |
+| 81 | `20270124000200_leave_automation_readiness_owner_switch_and_hold.sql` | `leave_automation_readiness`, `owner_leave_automation_state`, `owner_leave_automation_set` (enable with review, pause always), the two posting batches re-issued with the confirmation hold and the in-flight lock |
+
+Rows 80 and 81 install no job, change no switch, post no leave and reset nothing: a reinstall keeps every switch, version and log row as they are.
 
 **Prerequisites: rows 69 to 76** (`20270123000100` to `20270123000800`, the #130 set) and rows 56 and 62. The HR work (confirming balances, classifying Recovery credits) can start as soon as rows 77 to 79 are installed AND the new web build is deployed WITH the server-side Supabase service key available to it (HR's Confirm step asks the database, through the service-only `lbc_issue_entitlement_basis`, for a one-use, 15-minute entitlement basis; without the key a confirmation cannot be saved). It does not wait for the jobs. Installing posts NO ledger row, changes NO balance and activates NO scheduler. Row 77 also adds a before-insert trigger on `leave_ledger` (`leave_ledger_employee_lock`) that serialises writers per employee; it posts nothing and changes no existing row.
 
-## Order (the fewest runs that are safe)
+## Order for rows 80 and 81 (one-time owner setup, then everything is in the app)
+
+1. `lvauto_00b_preflight_rows_80_81_readonly.sql`: every `check` row `OK`.
+2. Install rows 80 and 81 (file-name order). Each is additive and safe to run twice.
+3. `lvauto_20_verify_readonly.sql`: every `check` row `OK` (both switches still `OFF`).
+4. `lvauto_80_provision_operator.sql`: **once**. Type the owner's sign-in email in the same session first (`set lvauto.operator_email = '...';`). It refuses unless that account is active and a System Administrator for all companies. Until it runs nobody can switch anything from the app. It prints a count, never an email.
+5. Deploy the web build that carries the Leave automation section (and the cron schedule, which only acts while a job is ON).
+6. **From here the owner works only in the app** (Admin > Background processing > Leave automation): Review, Enable, Pause, Resume. HR completing the last person never turns anything on. After the first activation a newly hired person without a confirmation is held for that kind only; confirmed people keep running.
+7. `lvauto_71_disable_jobs.sql` is the emergency pause when the app cannot be used (it is logged). `lvauto_70_enable_jobs.sql` is a fallback that runs the same readiness check and refuses when the review is not clean; it is not part of routine use.
+
+## Order for rows 77 to 79 (already installed)
+
 
 1. `lvauto_00_preflight_readonly.sql`: every `check` row `OK`. Rows marked `information` are counts for you.
 2. Install the three migrations in order (rows 77, 78, 79). Each is additive and safe to run twice.
 3. `lvauto_20_verify_readonly.sql`: every `check` row `OK` (rows 7, 8 and 70 are information; both switches must read `OFF` now).
 4. Deploy the web build (the Leave status page, the confirmation panel and the cron routes call these functions; deploy it after step 3).
 5. HR confirms balances in the app. Optional progress at any time: `lvauto_30_report_status_readonly.sql`.
-6. **Owner decision, later:** `lvauto_70_enable_jobs.sql` (name the job first; see the file) once HR is satisfied. `lvauto_71_disable_jobs.sql` is the kill switch. Enabling a switch does not create a schedule: the schedule is a separate deployment-settings step.
+6. **Owner decision, later:** the in-app Enable (rows 80 and 81 above). `lvauto_70_enable_jobs.sql` is only a fallback that runs the same readiness check. `lvauto_71_disable_jobs.sql` is the emergency switch-off.
 7. `lvauto_90_rollback.sql` exists only for a mistaken install before anything is posted.
 
 ## Activation gates (all must be true before step 6)
 
 * Step 3 passed on the hosted database.
 * A saved confirmation is a stored baseline, NOT an active job: nothing accrues or expires because HR confirmed. Only the switches in `lvauto_70` (plus a separately created schedule) make a job run.
-* HR has confirmed every person they want accrued (the scheduled run holds anyone whose ledger has an imported, adjusted or opening balance until HR confirms; an unconfirmed person accrues only on the safe path: no opening balance, no untagged adjustment, and either grant rows exist or no annual ledger row at all and the record was created at hire; `lvauto_30` shows how many are still waiting).
+* Every eligible active person has BOTH balances confirmed and nothing is in review (first activation only; the readiness review in the app counts them and says who is left, in numbers). Since row 81 the scheduled run holds EVERY person without a current confirmation of that kind, including a clean ledger and a genuine zero starter; Annual and Recovery are independent. People HR deliberately left undated are not pending: their days are shown as excluded from expiry. `lvauto_30` shows how many are still waiting.
 * The web build that sends the four evidence fields per accrual row and the country per expiry row is deployed; older routes are refused by the database as 'does not carry' and post nothing.
-* The jobs are decided one by one: `leave_accrual` and `comp_day_expiry` are separate switches and separate schedules. The schedules themselves are an owner decision in the deployment settings; nothing here creates one.
+* The jobs are decided one by one: `leave_accrual` and `comp_day_expiry` are separate switches. The schedule is in `apps/web/vercel.json` and only acts while its switch is ON.
 * For `comp_day_expiry`: HR has dated or accepted every Recovery credit (an undated credit never expires; a dated one that has lapsed is swept on the next run).
 * The first scheduled run is watched: the HR status page shows its outcome and counts, and the switch can be turned OFF again immediately.
+
+## Pausing and the in-flight boundary
+
+Pause is always allowed and needs no review, no preview and no history. A posting batch holds a shared lock for its whole transaction and reads the switch only after it has the lock; the owner's change takes the same lock exclusively. A batch that already checked ON finishes (the pause waits for it, seconds at most); the next batch reads OFF and refuses every row. Nothing already posted is ever reversed. A request that is sent twice (a lost response) is answered with its first result and changes nothing, so a retry can never undo a later pause.
 
 ## Reports
 
@@ -42,7 +61,7 @@ Three migrations, installed in file-name order (`docs/launch-refinement-install-
 
 ## Rollback and forward recovery
 
-`lvauto_90_rollback.sql` drops rows 77 to 79 only while nothing was ever posted (it also drops the entitlement basis table and the ledger lock trigger). Do NOT run it to "test" the guard: with nothing posted it really drops the tables. The guard is evaluated at run time on every run, so it refuses as soon as the first posting or switch-on has happened; the rehearsal below ran it both before (it succeeded and was reinstalled) and after (it refused, also with the accept flag). It **refuses** (ABORT, nothing changes) when any confirmation or classification posted a ledger row, any classification exists, any automation run was recorded, or a switch is ON or was ever switched on. Confirmations that posted nothing are dropped only after `set lvauto.accept_drop_unposted_confirmations = 'yes';` in the same session.
+`lvauto_90_rollback.sql` drops rows 77 to 81 only while nothing was ever posted and no job was ever switched on (it also drops the entitlement basis table, the ledger lock trigger, the owner binding and the change log). There is no rollback of rows 80 and 81 alone: they re-issue the two posting batches. Once a job has been on, the way back is forward recovery, never a drop. Do NOT run it to "test" the guard: with nothing posted it really drops the tables. The guard is evaluated at run time on every run, so it refuses as soon as the first posting or switch-on has happened; the rehearsal below ran it both before (it succeeded and was reinstalled) and after (it refused, also with the accept flag). It **refuses** (ABORT, nothing changes) when any confirmation or classification posted a ledger row, any classification exists, any automation run was recorded, or a switch is ON or was ever switched on. Confirmations that posted nothing are dropped only after `set lvauto.accept_drop_unposted_confirmations = 'yes';` in the same session.
 
 Once anything is posted, the only route is **forward recovery**: run `lvauto_71_disable_jobs.sql`, then HR opens the person and uses Confirm leave balances again with a reason (the app records it as a correction) (it posts only the signed difference as a new row and keeps the earlier confirmation, its reason and its rows). A Recovery credit that must shrink can be reduced in the application only when it is a single credit that arrived through an attendance-window Recovery credit request (the reduction then arrives as a request in Approvals); an opening-balance or confirmation credit has no reduction screen, so leave the figure and ask the system owner. Never delete or edit a posted row and never undo a staff balance.
 
@@ -50,11 +69,13 @@ Once anything is posted, the only route is **forward recovery**: run `lvauto_71_
 
 | File | Kind |
 |---|---|
-| `lvauto_00_preflight_readonly.sql` | read-only |
-| `lvauto_20_verify_readonly.sql` | read-only |
+| `lvauto_00_preflight_readonly.sql` | read-only (rows 77 to 79) |
+| `lvauto_00b_preflight_rows_80_81_readonly.sql` | read-only (rows 80 and 81) |
+| `lvauto_20_verify_readonly.sql` | read-only (rows 77 to 81) |
 | `lvauto_30_report_status_readonly.sql` | read-only |
-| `lvauto_70_enable_jobs.sql` | changes the switches (owner decision, audited) |
-| `lvauto_71_disable_jobs.sql` | changes the switches (kill switch, audited) |
+| `lvauto_80_provision_operator.sql` | one-time: names the owner (changes one table, audited) |
+| `lvauto_70_enable_jobs.sql` | fallback: changes the switches only after the same readiness check (logged, audited) |
+| `lvauto_71_disable_jobs.sql` | emergency: changes the switches (logged, audited) |
 | `lvauto_90_rollback.sql` | changes the database (guarded) |
 
 ## Rehearsal evidence (local, fictional data, not hosted)
@@ -73,3 +94,13 @@ Disposable PostgreSQL built from the repo migrations (rows 1 to 76, then rows 77
 * Rollback was refused after the first posting (5 posted rows); the pre-existing fingerprint is unchanged.
 * Read-only `hr_replay_receipt`: same request `replay`, changed figure `conflict`, unused key `null`.
 * Not rehearsed here: the hosted database, the Supabase `service_role` (absent locally: the verify check says so and passes), the scheduled routes, real data volumes.
+
+## Rehearsal evidence for rows 80 and 81 (local, fictional data, not hosted)
+
+Disposable PostgreSQL, rows 1 to 76, 16 fictional people in two companies and two countries, rows 77 to 79 installed and four people already confirmed (the state of the hosted database), no blanket test grants. Script and output are kept by the lead (`rehearsal-g-wA/run-rehearsal.sh`, `evidence-g-wA/10-rehearsal-g-wA.txt`, `12-rollback-check.txt`).
+* Preservation: the fingerprint of every pre-existing ledger row, request and employee was identical before the install, after the install, after a re-install while a job was ON and after every owner action (only HR's confirmation rows were added). Switches, versions and the change log survived the re-install unchanged.
+* Verifier: 0 `NOT OK` after the install, after the owner steps and at the end.
+* Owner: before `lvauto_80` nobody could act; the pack refused an unknown email and an account without the role, provisioned once and again (idempotent); an unbound System Administrator stayed refused.
+* Readiness: 4 of 16 checked, the enable attempt answered `not_ready`; HR completed the other twelve and nothing turned on; stale review `review_again`, fresh review `enabled`, the double click `replayed`; pause, then the replay of the old enable returned its original answer and the job stayed paused; resume after the pause needed a fresh review; the SQL wrapper refused while an item was in review and enabled only a ready job; the emergency disable paused both and logged.
+* Rollback: refused after confirmations posted rows, and (on an empty install) refused after a switch-on by the change-log guard; with nothing posted and nothing switched on it removed rows 77 to 81 and they reinstalled.
+* Not rehearsed: the hosted database, the web app, the scheduled routes, real volumes.
