@@ -68,6 +68,8 @@ begin
   drop trigger if exists leave_ledger_employee_lock on public.leave_ledger;
   -- rows 80 and 81 (only reachable here when nothing was ever switched on, see the guard above): the change log, the owner binding and their functions go first.
   drop table if exists public.automation_job_changes cascade;
+  drop table if exists public.automation_job_reviews cascade;
+  drop function if exists public.leave_automation_record_review(uuid, text, integer, text, text);
   drop table if exists public.leave_automation_operators cascade;
   drop function if exists public.owner_leave_automation_set(text, boolean, integer, text, text, uuid);
   drop function if exists public.owner_leave_automation_state();

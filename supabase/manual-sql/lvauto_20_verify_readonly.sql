@@ -44,6 +44,8 @@ with fn(sig, role_ok, role_no, what, definer) as (values
   ('public.lbc_assert_owner()',                                                      null,            'internal owner assertion', true),
   ('public.lbc_readiness_compute()',                                                 null,            'internal readiness computation', true),
   ('public.lbc_leave_review_rows()',                                                 null,            'internal reviewed-population rows', true),
+  ('public.lbc_employee_in_scope(uuid)',                                            null,            'internal scope rule (active, not deleted, started)', true),
+  ('public.leave_automation_record_review(uuid,text,integer,text,text)',             null,            'service-only record of a genuine review', true),
   ('public.automation_job_settings_log_change()',                                    null,            'switch change logger', true)
 ), fnrows2 as (
   select row_number() over () as n, f.*, to_regprocedure(f.sig) as oid from fn2 f
@@ -137,6 +139,26 @@ union all select 84, 'check', 'the two posting batches carry the future-hire hol
 union all select 85, 'check', 'service_role (where the platform has it) can execute leave_automation_readiness',
        case when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
             when to_regprocedure('public.leave_automation_readiness()') is not null and has_function_privilege('service_role', 'public.leave_automation_readiness()', 'execute') then 'OK' else 'NOT OK' end
+union all select 88, 'check', 'the review table automation_job_reviews exists with row level security on and no API role (anon, authenticated) has any privilege on it',
+       case when to_regclass('public.automation_job_reviews') is null then 'NOT OK (row 81 is not installed)'
+            when not (select relrowsecurity from pg_class where oid = 'public.automation_job_reviews'::regclass) then 'NOT OK (row level security off)'
+            when exists (select 1 from (values ('anon'), ('authenticated')) g(role), (values ('select'), ('insert'), ('update'), ('delete'), ('truncate')) p(priv) where has_table_privilege(g.role, 'public.automation_job_reviews', p.priv)) then 'NOT OK (an API role has a privilege)'
+            else 'OK' end
+union all select 89, 'check', 'leave_automation_record_review is executable by the service role ONLY (not anon, not authenticated)',
+       case when to_regprocedure('public.leave_automation_record_review(uuid,text,integer,text,text)') is null then 'NOT OK (row 81 is not installed)'
+            when has_function_privilege('anon', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') or has_function_privilege('authenticated', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') then 'NOT OK (an API role can execute it)'
+            when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
+            when has_function_privilege('service_role', 'public.leave_automation_record_review(uuid,text,integer,text,text)', 'execute') then 'OK' else 'NOT OK (service_role cannot execute it)' end
+union all select 90, 'check', 'both posting batches re-read the ONE scope rule under the employee locks (not_in_scope) and the owner switch function requires a recorded review',
+       case when to_regprocedure('public.lbc_employee_in_scope(uuid)') is null or to_regprocedure('public.lbc_accrual_one(uuid,jsonb)') is null or to_regprocedure('public.lbc_expiry_one(uuid,jsonb)') is null then 'NOT OK (row 81 is not installed)'
+            when pg_get_functiondef('public.lbc_accrual_one(uuid,jsonb)'::regprocedure) like '%lbc_employee_in_scope%' and pg_get_functiondef('public.lbc_expiry_one(uuid,jsonb)'::regprocedure) like '%lbc_employee_in_scope%'
+             and pg_get_functiondef('public.owner_leave_automation_set(text,boolean,integer,text,text,uuid)'::regprocedure) like '%automation_job_reviews%'
+             and pg_get_functiondef('public.lbc_leave_review_rows()'::regprocedure) like '%lbc_employee_in_scope%' and pg_get_functiondef('public.lbc_readiness_compute()'::regprocedure) like '%lbc_employee_in_scope%' then 'OK'
+            else 'NOT OK (row 81 is an older copy)' end
+union all select 91, 'check', 'the HR status and the card agree with the owner population: Recovery with only deliberately undated, reviewed credits is not needs_review (the old undated branch is gone)',
+       case when to_regprocedure('public.hr_leave_balance_status(uuid)') is null or to_regprocedure('public.lbc_facts(uuid,date)') is null then 'NOT OK (missing)'
+            when pg_get_functiondef('public.hr_leave_balance_status(uuid)'::regprocedure) like '%have no earned or expiry date%' or pg_get_functiondef('public.lbc_facts(uuid,date)'::regprocedure) like '%have no earned or expiry date yet%' then 'NOT OK (row 81 is an older copy)'
+            else 'OK' end
 union all select 86, 'information', 'owner binding: active operators (aggregate; the owner pack lvauto_80 provisions one)', (select case when to_regclass('public.leave_automation_operators') is null then 'not installed' else (select count(*)::text from leave_automation_operators where active) end)
 union all select 87, 'information', 'switch changes recorded (app and SQL)', (select case when to_regclass('public.automation_job_changes') is null then 'not installed' else (select count(*)::text from automation_job_changes) end)
 union all select 100 + n, 'check', 'function ' || sig || ' (' || what || '): exists, '

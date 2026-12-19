@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
@@ -70,8 +71,32 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
   const ownerState = (uid: string = U.owner) => db.asUser(uid, async (q) => (await q("select owner_leave_automation_state() as v")).rows[0].v as Row);
   const setJob = (job: string, enable: boolean, o: { version?: number | null; fp?: string | null; hash?: string | null; request?: string; uid?: string } = {}) =>
     db.asUserCommit(o.uid ?? U.owner, async (q) => (await q("select owner_leave_automation_set($1, $2, $3, $4, $5, $6) as v", [job, enable, o.version === undefined ? 0 : o.version, o.fp === undefined ? "x" : o.fp, o.hash === undefined ? "hash" : o.hash, o.request ?? id()])).rows[0].v as Row);
-  /** enable with the CURRENT version and fingerprint, exactly what the app does after a fresh review */
+  // The server records the review it showed the owner (service role only); enabling needs exactly that row (row 81, PR #133 corrections). A typed review reference no longer enables anything.
+  async function asService<T = Row[]>(sql: string, params: unknown[] = []): Promise<T> {
+    const url = new URL(process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres");
+    url.pathname = `/${db.dbName}`;
+    const c = new Client({ connectionString: url.toString() });
+    await c.connect();
+    try {
+      await c.query("begin");
+      await c.query("set local role service_role");
+      const r = await c.query(sql, params);
+      await c.query("commit");
+      return r.rows as unknown as T;
+    } catch (e) {
+      await c.query("rollback").catch(() => undefined);
+      throw e;
+    } finally {
+      await c.end();
+    }
+  }
+  const recordReview = async (job: string, hash: string, o: { actor?: string } = {}) => {
+    const r = await readiness();
+    return ((await asService("select leave_automation_record_review($1, $2, $3, $4, $5) as v", [o.actor ?? U.owner, job, r.jobs[job].state_version, r.fingerprint, hash]))[0] as Row).v as Row;
+  };
+  /** record a genuine review, then enable with the CURRENT version and fingerprint, exactly what the app does after a fresh review */
   async function enableFresh(job: string, request = id()) {
+    expect((await recordReview(job, "reviewed-effect")).status).toBe("recorded");
     const r = await readiness();
     return setJob(job, true, { version: r.jobs[job].state_version, fp: r.fingerprint, hash: "reviewed-effect", request });
   }
@@ -248,6 +273,7 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
   it("the owner enables Annual accrual: review values are checked at the moment of enabling; a double click and a replay do not repeat; the other job is untouched", async () => {
     const r = await readiness();
     const req = id();
+    expect((await recordReview("leave_accrual", "effect-1")).status).toBe("recorded");
     const first = await setJob("leave_accrual", true, { version: r.jobs.leave_accrual.state_version, fp: r.fingerprint, hash: "effect-1", request: req });
     expect(first).toMatchObject({ status: "enabled", job: "leave_accrual", enabled: true, state_version: 1, request_id: req });
     // the double click: same request id, original result, no second change
@@ -262,9 +288,11 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     await expect(setJob("leave_accrual", false, { request: req })).rejects.toThrow(/already used for a different change/);
     // a second enable with a NEW id while on: already_on, nothing changes
     expect(await enableFresh("leave_accrual")).toMatchObject({ status: "already_on", state_version: 1 });
-    // an enable without a review reference is refused
+    // an enable without a (recorded) review reference changes nothing: a blank one, or any typed string, is simply no review
     const r2 = await readiness();
-    await expect(setJob("comp_day_expiry", true, { version: 0, fp: r2.fingerprint, hash: "  " })).rejects.toThrow(/review reference/);
+    expect(await setJob("comp_day_expiry", true, { version: 0, fp: r2.fingerprint, hash: "  " })).toMatchObject({ status: "review_again" });
+    expect(await setJob("comp_day_expiry", true, { version: 0, fp: r2.fingerprint, hash: "typed-by-hand" })).toMatchObject({ status: "review_again" });
+    expect((await sw("comp_day_expiry")).enabled).toBe(false);
     // the owner's state: enabled, waiting for its first run, and who/when
     const s = await ownerState();
     const acc = s.jobs.find((j: Row) => j.job === "leave_accrual");
@@ -467,43 +495,42 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     expect(after.posting_outside_reviewed.recovery_days).toBe(before.posting_outside_reviewed.recovery_days + 4);
     // the clean active count is unchanged: it does not conceal them
     expect(after.eligible).toBe(before.eligible);
-    expect((await expire([await expiryRow(leaver, credit, 4, `exp:${credit}`)])).rows[0]).toMatchObject({ outcome: "refused", reason_code: "confirmation_pending" });
+    // out of the reviewed population (a leaver): held as not_in_scope, whether or not anyone ever confirmed them
+    expect((await expire([await expiryRow(leaver, credit, 4, `exp:${credit}`)])).rows[0]).toMatchObject({ outcome: "refused", reason_code: "not_in_scope" });
     expect((await admin(`select count(*)::int as c from comp_day_ledger where employee_id = '${leaver}' and entry_type = 'expired'`))[0]!.c).toBe(0);
   });
 
   it("intentionally undated Recovery days (acknowledged by HR) are NOT pending: they are excluded from expiry, shown in the review, and never block", async () => {
+    const anomaliesBefore = (await readiness()).anomalies; // earlier tests left a leaver with expiring days: that is an anomaly of its own and stays counted
     const e = await employee({ company: CO.a, comp: 2 });
     await confirmAnnual(e);
     const f = await facts(U.hrA, e);
     await db.asUserCommit(U.hrA, async (q) => (await q("select hr_confirm_leave_balances($1, $2, null, $3::jsonb, $4, $5, $6) as v", [e, f.confirmed_through, JSON.stringify({ figure: 7, acknowledge_unclassified: true }), "Five days carried from before the system; dates unknown", f.evidence_token, id()])).rows[0].v);
     const r = await readiness();
     expect(r.intentionally_undated_days_excluded).toBe(5);
-    expect(r.anomalies).toBe(0);
+    expect(r.anomalies).toBe(anomaliesBefore); // the undated days add nothing to what blocks
     // an undated credit is never expired by the job even with a current confirmation
     const undated = (await admin(`select id from comp_day_ledger where employee_id = '${e}' and source = 'unclassified_confirmation'`))[0]!.id as string;
     expect((await expire([await expiryRow(e, undated, 5, `exp:${undated}`)])).rows[0]).toMatchObject({ outcome: "stale" });
   });
 
-  it("the owner SQL files: the safe wrapper stops unless the review passes; the emergency disable logs itself; installing never resets a switch", async () => {
+  it("the owner SQL files: the enable wrapper is retired (it only aborts); a hand-typed switch-on is logged; the emergency disable logs itself; installing never resets a switch", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const dir = path.resolve(__dirname, "../../../supabase/manual-sql");
     const run = (f: string, pre = "") => db.seed(pre + fs.readFileSync(path.join(dir, f), "utf8"));
-    await db.seed(`reset lvauto.enable`).catch(() => undefined);
-    await expect(run("lvauto_70_enable_jobs.sql")).rejects.toThrow(/ABORT: name the job/);
-    await db.seed("rollback").catch(() => undefined);
-    // an item in review makes the wrapper abort (the readiness is the SAME function the app uses); nothing changed
-    const bad = await employee({ company: CO.a });
-    await confirmAnnual(bad);
-    await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, created_by) values ('${bad}', 'annual', current_date, 'reversal', -1, 'manual_adjustment', '${SYSTEM}')`);
-    await admin(`update automation_job_settings set enabled = false`); // both off for the wrapper test (logged by the trigger as sql_disable)
-    await expect(run("lvauto_70_enable_jobs.sql", `set lvauto.enable = 'comp_day_expiry';\n`)).rejects.toThrow(/ABORT: .* not ready/i);
-    await db.seed("rollback").catch(() => undefined);
-    expect((await sw("comp_day_expiry")).enabled).toBe(false);
-    await admin(`delete from leave_ledger where employee_id = '${bad}' and entry_type = 'reversal'`);
-    // a ready review passes and is logged as 'sql_enable'
+    // lvauto_70 is RETIRED: it only stops with a message, with or without a job named, ready or not. Nothing changes and nothing is logged.
+    await admin(`update automation_job_settings set enabled = false`); // both off (logged by the trigger as sql_disable where one was on)
     const before = (await changes()).length;
-    await run("lvauto_70_enable_jobs.sql", `set lvauto.enable = 'comp_day_expiry';\n`);
+    for (const pre of ["", `set lvauto.enable = 'comp_day_expiry';\n`, `set lvauto.enable = 'both';\n`]) {
+      await expect(run("lvauto_70_enable_jobs.sql", pre)).rejects.toThrow(/RETIRED: lvauto_70_enable_jobs\.sql no longer enables anything/);
+      await db.seed("rollback").catch(() => undefined);
+    }
+    expect((await sw("comp_day_expiry")).enabled).toBe(false);
+    expect((await sw("leave_accrual")).enabled).toBe(false);
+    expect((await changes()).length).toBe(before);
+    // a hand-typed update by the database owner is still only LOGGED (a superuser is not constrained): 'sql_enable'
+    await admin(`update automation_job_settings set enabled = true, enabled_at = now() where job_key = 'comp_day_expiry'`);
     expect((await sw("comp_day_expiry")).enabled).toBe(true);
     const log = await changes();
     expect(log.slice(before).map((c) => c.action)).toEqual(["sql_enable"]);

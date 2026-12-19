@@ -14,7 +14,9 @@ Five migrations, installed in file-name order. Rows 77 to 79 are the confirmatio
 | 78 | `20270123001000_recovery_credit_classification.sql` | `recovery_credit_classifications`, `hr_preview_recovery_classification`, `hr_classify_recovery_credit`, `hr_replay_receipt` |
 | 79 | `20270123001100_leave_automation_status_and_batches.sql` | `automation_job_settings` (both OFF), `automation_job_runs`, `hr_leave_balance_status`, `hr_leave_automation_status`, the two service-only posting batches |
 | 80 | `20270124000100_leave_automation_owner_binding_and_change_log.sql` | `leave_automation_operators` (EMPTY), `lbc_owner_actor` / `lbc_assert_owner` / `leave_automation_is_operator`, `automation_job_changes` (append-only log), `automation_job_settings.state_version`, the triggers that bump the version and log every switch change |
-| 81 | `20270124000200_leave_automation_readiness_owner_switch_and_hold.sql` | `leave_automation_readiness`, `owner_leave_automation_state`, `owner_leave_automation_set` (enable with review, pause always), the two posting batches re-issued with the confirmation hold and the in-flight lock |
+| 81 | `20270124000200_leave_automation_readiness_owner_switch_and_hold.sql` | `lbc_employee_in_scope` (the one scope rule), `leave_automation_readiness`, `owner_leave_automation_state`, `owner_leave_automation_set` (enable only against a server-recorded review, pause always), `automation_job_reviews` + the service-only `leave_automation_record_review`, the two posting batches re-issued with the scope rule (`not_in_scope`), the confirmation hold and the in-flight lock, and `hr_leave_balance_status` / `lbc_facts` re-issued so a reviewed undated Recovery credit is `confirmed` |
+
+**One scope rule and a genuine review.** A person is in scope when they are active, not deleted and their hire date has been reached on their own country's date (`lbc_employee_in_scope`). The review, the readiness and both posting batches (re-read under the employee lock at write time) use it; a row for anyone else is refused as `not_in_scope` (a hold, never a failure), whatever their confirmation state. Leavers, deleted people and not-yet-started people with Recovery days that would expire are counted in the review (people, lots, days) and block enabling. **Enabling needs proof of a real review**: the web server records the review it showed the owner (`leave_automation_record_review`, service role only) and the owner function enables a job only against that unconsumed record (same owner, job, switch version, readiness and effect; 30 minutes, same UTC day). The live-session check cannot be made on a service call, so it is repeated at enable.
 
 Rows 80 and 81 install no job, change no switch, post no leave and reset nothing: a reinstall keeps every switch, version and log row as they are.
 
@@ -28,7 +30,7 @@ Rows 80 and 81 install no job, change no switch, post no leave and reset nothing
 4. `lvauto_80_provision_operator.sql`: **once**. Type the owner's sign-in email in the same session first (`set lvauto.operator_email = '...';`). It refuses unless that account is active and a System Administrator for all companies. Until it runs nobody can switch anything from the app. It prints a count, never an email.
 5. Deploy the web build that carries the Leave automation section (and the cron schedule, which only acts while a job is ON).
 6. **From here the owner works only in the app** (Admin > Background processing > Leave automation): Review, Enable, Pause, Resume. HR completing the last person never turns anything on. After the first activation a newly hired person without a confirmation is held for that kind only; confirmed people keep running.
-7. `lvauto_71_disable_jobs.sql` is the emergency pause when the app cannot be used (it is logged). `lvauto_70_enable_jobs.sql` is a fallback that runs the same readiness check and refuses when the review is not clean; it is not part of routine use.
+7. `lvauto_71_disable_jobs.sql` is the emergency pause when the app cannot be used (it is logged). `lvauto_70_enable_jobs.sql` is **retired**: it only stops with a message (enabling is done in the app against a review the server recorded). A database owner can still hand-type an `update` on `automation_job_settings`; the database does not try to stop a superuser, but it logs the change as `sql_enable` (verifier row 83).
 
 ## Order for rows 77 to 79 (already installed)
 
@@ -38,13 +40,13 @@ Rows 80 and 81 install no job, change no switch, post no leave and reset nothing
 3. `lvauto_20_verify_readonly.sql`: every `check` row `OK` (rows 7, 8 and 70 are information; both switches must read `OFF` now).
 4. Deploy the web build (the Leave status page, the confirmation panel and the cron routes call these functions; deploy it after step 3).
 5. HR confirms balances in the app. Optional progress at any time: `lvauto_30_report_status_readonly.sql`.
-6. **Owner decision, later:** the in-app Enable (rows 80 and 81 above). `lvauto_70_enable_jobs.sql` is only a fallback that runs the same readiness check. `lvauto_71_disable_jobs.sql` is the emergency switch-off.
+6. **Owner decision, later:** the in-app Enable (rows 80 and 81 above). `lvauto_70_enable_jobs.sql` is retired (it only stops with a message). `lvauto_71_disable_jobs.sql` is the emergency switch-off.
 7. `lvauto_90_rollback.sql` exists only for a mistaken install before anything is posted.
 
 ## Activation gates (all must be true before step 6)
 
 * Step 3 passed on the hosted database.
-* A saved confirmation is a stored baseline, NOT an active job: nothing accrues or expires because HR confirmed. Only the switches in `lvauto_70` (plus a separately created schedule) make a job run.
+* A saved confirmation is a stored baseline, NOT an active job: nothing accrues or expires because HR confirmed. Only the owner's Enable in the app (plus a separately created schedule) makes a job run.
 * Every eligible active person has BOTH balances confirmed and nothing is in review (first activation only; the readiness review in the app counts them and says who is left, in numbers). Since row 81 the scheduled run holds EVERY person without a current confirmation of that kind, including a clean ledger and a genuine zero starter; Annual and Recovery are independent. People HR deliberately left undated are not pending: their days are shown as excluded from expiry. `lvauto_30` shows how many are still waiting.
 * The web build that sends the four evidence fields per accrual row and the country per expiry row is deployed; older routes are refused by the database as 'does not carry' and post nothing.
 * The jobs are decided one by one: `leave_accrual` and `comp_day_expiry` are separate switches. The schedule is in `apps/web/vercel.json` and only acts while its switch is ON.
@@ -74,7 +76,7 @@ Once anything is posted, the only route is **forward recovery**: run `lvauto_71_
 | `lvauto_20_verify_readonly.sql` | read-only (rows 77 to 81) |
 | `lvauto_30_report_status_readonly.sql` | read-only |
 | `lvauto_80_provision_operator.sql` | one-time: names the owner (changes one table, audited) |
-| `lvauto_70_enable_jobs.sql` | fallback: changes the switches only after the same readiness check (logged, audited) |
+| `lvauto_70_enable_jobs.sql` | RETIRED: only aborts with a message; changes nothing |
 | `lvauto_71_disable_jobs.sql` | emergency: changes the switches (logged, audited) |
 | `lvauto_90_rollback.sql` | changes the database (guarded) |
 
