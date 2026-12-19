@@ -167,6 +167,7 @@ Won and Lost are closed on their own form, which asks for the evidence or the re
 3. After Won, press the main button to prepare the handover. Write the scope of work: the brief cannot be submitted without it. Check the agency, and choose the Site contact from the enquiry's contacts (add the person under Contacts first if needed).
 4. Submit it, or answer the Project Manager's question and resubmit. When the project exists, Open project takes you to it if you have access.
 5. The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet.
+6. Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back.
 
 ## Find or add a client or agency
 - id: sales-clients-agencies
@@ -335,3 +336,18 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 2. Under Add version, write what changed and choose Upload a new file, Use a file already added or No document yet.
 3. Press Add version as a draft. If the file went up but the version did not, press Retry: the file is not uploaded again.
 4. After you send it to the client, press Record as sent on that version; record it as accepted when the client accepts it.
+
+## Who can see an enquiry's value, files and quotations
+- id: sales-commercial-access
+- area: sales
+- status: published
+- keywords: who can see the value; enquiry value hidden; restricted enquiry; restricted; value not shown; po not visible; files restricted; commercial detail; why can't i see the quotation; who can see quotations; purchase order access; priced documents
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+The value, budget note, payment terms, purchase order and payment records, files, proposals, estimates, closure and audit history of an enquiry can be opened only by the enquiry's current owner and by the two people the owner has designated for the company. Everyone else with Sales access still sees the enquiry itself: title, stage, owner, dates, client, technologies, follow-ups and activities. Where the commercial detail would be, the screen says Restricted: it never says there is none.
+
+1. If you are not the owner and a panel says Restricted, ask the owner for what you need.
+2. To change the owner, a founder or someone with the assign-owner permission uses Assign owner. You cannot assign an enquiry to yourself unless you are one of the two designated people. After a change the previous owner loses the commercial detail at their next page load.
+3. In the enquiry list, totals and Value columns cover only the enquiries you may read. The rest are counted as restricted, never as zero.
+4. Do not type prices into activity notes, follow-up titles, scope or chat: free text is not protected the way the value and files are.

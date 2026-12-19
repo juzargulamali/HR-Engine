@@ -78,6 +78,7 @@ When Sales wins a job, the handover comes to Projects. Handovers waiting on you 
 3. Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.
 4. Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.
 5. If you press Accept twice, the same project opens: a second one is never created.
+6. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot.
 
 ## The Projects page: every project you can open
 - id: projects-list-overview

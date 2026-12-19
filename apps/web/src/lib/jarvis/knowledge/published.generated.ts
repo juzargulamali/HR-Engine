@@ -1494,7 +1494,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the brief.",
       "Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.",
       "Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.",
-      "If you press Accept twice, the same project opens: a second one is never created."
+      "If you press Accept twice, the same project opens: a second one is never created.",
+      "Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot."
     ],
     "links": [
       {
@@ -3946,7 +3947,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open More at the top, choose Close as won or Close as lost, and fill in the form.",
       "After Won, press the main button to prepare the handover. Write the scope of work: the brief cannot be submitted without it. Check the agency, and choose the Site contact from the enquiry's contacts (add the person under Contacts first if needed).",
       "Submit it, or answer the Project Manager's question and resubmit. When the project exists, Open project takes you to it if you have access.",
-      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet."
+      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet.",
+      "Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back."
     ],
     "links": [
       {
@@ -4357,6 +4359,41 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/sales/proposals"
+    ]
+  },
+  {
+    "id": "sales-commercial-access",
+    "area": "sales",
+    "title": "Who can see an enquiry's value, files and quotations",
+    "keywords": [
+      "who can see the value",
+      "enquiry value hidden",
+      "restricted enquiry",
+      "restricted",
+      "value not shown",
+      "po not visible",
+      "files restricted",
+      "commercial detail",
+      "why can't i see the quotation",
+      "who can see quotations",
+      "purchase order access",
+      "priced documents"
+    ],
+    "summary": "The value, budget note, payment terms, purchase order and payment records, files, proposals, estimates, closure and audit history of an enquiry can be opened only by the enquiry's current owner and by the two people the owner has designated for the company. Everyone else with Sales access still sees the enquiry itself: title, stage, owner, dates, client, technologies, follow-ups and activities. Where the commercial detail would be, the screen says Restricted: it never says there is none.",
+    "steps": [
+      "If you are not the owner and a panel says Restricted, ask the owner for what you need.",
+      "To change the owner, a founder or someone with the assign-owner permission uses Assign owner. You cannot assign an enquiry to yourself unless you are one of the two designated people. After a change the previous owner loses the commercial detail at their next page load.",
+      "In the enquiry list, totals and Value columns cover only the enquiries you may read. The rest are counted as restricted, never as zero.",
+      "Do not type prices into activity notes, follow-up titles, scope or chat: free text is not protected the way the value and files are."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
     ]
   }
 ];
