@@ -1,0 +1,177 @@
+import { sha256Hex } from "./hash";
+import { CloudError, type CloudFilePort, type CloudItem } from "./types";
+
+// Orchestration over the cloud-file port and the OS records. Rules that hold for every function here:
+//  - When the integration is off, NOTHING is called on the port (the guard is the first line, before any await).
+//  - A cloud failure never throws into the caller's business transaction: it returns a state the screen shows with a retry.
+//  - An item counts only if the SERVER found it under the workspace root, in the workspace drive, and it is not a shortcut. A name, path, URL or client-sent id is never trusted.
+//  - A protected copy is bound to the exact version that was copied, verified by comparing the bytes' own SHA-256, and never overwrites anything.
+
+export type Workspace = { id: string; driveRef: string; rootItemId: string; pathKey: string };
+export type RecordedItem = { driveItemId: string; name: string; purpose: string; taskId: string | null; language: string | null };
+export type ProtectedCopy = { versionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number; verifiedAt: string };
+
+/** What the OS stores. Implemented over the database functions of migration 20270124000500; a fake implements it in tests. */
+export interface WorkspaceStore {
+  getWorkspace(kind: "enquiry" | "project", scopeId: string): Promise<Workspace | null>;
+  bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
+  listRecorded(workspaceId: string): Promise<RecordedItem[]>;
+  recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
+  getProtectedCopy(versionId: string): Promise<ProtectedCopy | null>;
+  recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
+}
+
+export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
+const off = { status: "off" as const };
+const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
+const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
+
+export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scopeId: string, pathSegments: string[]) {
+  if (!d.enabled) return off;
+  try {
+    const existing = await d.store.getWorkspace(kind, scopeId);
+    if (existing) return { status: "ready" as const, workspace: existing, created: false };
+    let parent = d.rootFolderId;
+    for (const seg of pathSegments) parent = (await d.port.ensureFolder(parent, seg)).id;     // idempotent by name: a retry or a double click never duplicates
+    const workspace = await d.store.bindWorkspace(kind, scopeId, { rootItemId: parent, driveRef: d.driveId, pathKey: pathSegments.join("/") });
+    return { status: "ready" as const, workspace, created: true };
+  } catch (e) { return retry(e); }
+}
+
+/** Walk up from an item to the workspace root, with a depth limit. A item that is not under the root (moved out, foreign) is refused. */
+async function isUnderRoot(d: Deps, item: CloudItem, rootId: string): Promise<boolean> {
+  if (item.isShortcut || item.driveId !== d.driveId) return false;
+  let cur: CloudItem | null = item; let hops = 0;
+  while (cur && hops++ < 12) {
+    if (cur.parentId === rootId) return true;
+    if (!cur.parentId) return false;
+    cur = await d.port.getItem(cur.parentId);
+  }
+  return false;
+}
+
+export type Classify = (item: CloudItem) => { purpose: string; taskId: string | null; language: string | null } | null;
+export type Observation = { status: "observed"; observedAt: string; matched: string[]; unmatched: string[]; missing: string[]; incomplete: boolean };
+
+/** "Check now": looks only inside the workspace root, reports what the CLOUD showed at the stated time, and says nothing about unsynced local changes. */
+export async function checkNow(d: Deps, ws: Workspace, classify: Classify) {
+  if (!d.enabled) return off;
+  const now = d.now ?? (() => new Date());
+  const maxPages = d.maxPages ?? 20, maxDepth = d.maxDepth ?? 4;
+  try {
+    const seen = new Map<string, CloudItem>();
+    const queue: { id: string; depth: number }[] = [{ id: ws.rootItemId, depth: 0 }];
+    let pages = 0; let incomplete = false;
+    while (queue.length) {
+      const { id, depth } = queue.shift()!;
+      let cursor: string | null = null;
+      do {
+        if (pages++ >= maxPages) { incomplete = true; break; }
+        const page = await d.port.listChildren(id, cursor);
+        for (const it of page.items) {
+          if (it.isShortcut || it.driveId !== ws.driveRef) continue;                    // shortcuts and foreign items are excluded
+          if (it.isFolder) { if (depth + 1 <= maxDepth) queue.push({ id: it.id, depth: depth + 1 }); else incomplete = true; continue; }
+          seen.set(it.id, it);
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      if (incomplete) break;
+    }
+    const matched: string[] = [], unmatched: string[] = [];
+    for (const it of seen.values()) {
+      const c = classify(it);
+      if (!c) { unmatched.push(it.name); continue; }
+      await d.store.recordItem(ws.id, { driveItemId: it.id, name: it.name, etag: it.etag, versionId: it.versionId, size: it.size, ...c, state: "matched" });
+      matched.push(it.name);
+    }
+    const missing: string[] = [];
+    if (!incomplete) {
+      for (const r of await d.store.listRecorded(ws.id)) {
+        if (seen.has(r.driveItemId)) continue;
+        const now_ = await d.port.getItem(r.driveItemId);
+        const state = !now_ ? "missing" : "moved_out";
+        await d.store.recordItem(ws.id, { driveItemId: r.driveItemId, name: r.name, etag: null, versionId: null, size: 0, purpose: r.purpose, taskId: r.taskId, language: r.language, state });
+        missing.push(r.name);
+      }
+    }
+    return { status: "observed" as const, observedAt: now().toISOString(), matched, unmatched, missing, incomplete } satisfies Observation;
+  } catch (e) { return retry(e); }
+}
+
+export type SubmitResult =
+  | { status: "off" }
+  | { status: "verified"; copy: ProtectedCopy; reused: boolean }
+  | { status: "pending" }
+  | { status: "unavailable"; message: string }
+  | { status: "retry"; message: string };
+
+/**
+ * Submit one export for review: copy the chosen version (not "the latest"), wait for the copy to finish, verify the bytes, then bind. Anything short of a verified, bound
+ * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
+ */
+export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; protectedFolderId: string; maxBytes: number }): Promise<SubmitResult> {
+  if (!d.enabled) return off;
+  const now = d.now ?? (() => new Date());
+  try {
+    const done = await d.store.getProtectedCopy(o.versionId);
+    if (done) return { status: "verified", copy: done, reused: true };                      // double click / retry after a lost answer: no second copy
+    const src = await d.port.getItem(o.sourceItemId);
+    if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };
+    if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
+    if (src.size > o.maxBytes) return { status: "unavailable", message: "This export is larger than the pilot verifies. Submit a smaller export." };
+    const versionId = o.sourceVersionId ?? src.versionId;                                    // the version the person chose, fixed now
+    if (!versionId) return { status: "unavailable", message: "The service did not report a version for this file." };
+    const versions = await d.port.listVersions(src.id);
+    if (!versions.some((v) => v.id === versionId)) return { status: "unavailable", message: "That version of the export no longer exists." };
+
+    const name = `${safeName(o.versionId)}__${safeName(src.name)}`;                         // unique per submission: a protected item is never overwritten
+    const sourceBytes = await d.port.readVersion(src.id, versionId, o.maxBytes);
+    const want = sha256Hex(sourceBytes);
+
+    let copyItemId: string | null = null;
+    const existing = (await listAll(d, o.protectedFolderId)).find((i) => i.name === name && !i.isShortcut);
+    if (existing) copyItemId = existing.id;                                                  // a copy from an earlier attempt whose answer was lost: verified below, never trusted
+    else {
+      const handle = await d.port.startCopy(src.id, versionId, o.protectedFolderId, name);
+      const polls = d.maxPolls ?? 5;
+      for (let i = 0; i < polls && !copyItemId; i++) {
+        const s = await d.port.getCopyStatus(handle);
+        if (s.state === "failed") return { status: "unavailable", message: "The copy failed. Nothing was submitted." };
+        if (s.state === "completed") copyItemId = s.resultItemId ?? null;
+      }
+      if (!copyItemId) return { status: "pending" };                                         // queued is not done
+    }
+    const copy = await d.port.getItem(copyItemId);
+    if (!copy || !copy.versionId) return { status: "pending" };
+    if (copy.driveId !== d.driveId || copy.parentId !== o.protectedFolderId) return { status: "unavailable", message: "The protected copy is not where it should be." };
+    const copyBytes = await d.port.readVersion(copy.id, copy.versionId, o.maxBytes);
+    if (sha256Hex(copyBytes) !== want) return { status: "unavailable", message: "The protected copy does not match the export. Nothing was submitted." };
+
+    await d.store.recordProtectedCopy(ws.id, { versionId: o.versionId, sourceItemId: src.id, sourceVersionId: versionId, protectedItemId: copy.id, protectedVersionId: copy.versionId, sha256: want, sizeBytes: copyBytes.length });
+    return { status: "verified", copy: { versionId: o.versionId, protectedItemId: copy.id, protectedVersionId: copy.versionId, sha256: want, sizeBytes: copyBytes.length, verifiedAt: now().toISOString() }, reused: false };
+  } catch (e) { return retry(e); }
+}
+
+async function listAll(d: Deps, folderId: string): Promise<CloudItem[]> {
+  const out: CloudItem[] = []; let cursor: string | null = null; let pages = 0;
+  do { const p = await d.port.listChildren(folderId, cursor); out.push(...p.items); cursor = p.nextCursor; } while (cursor && ++pages < (d.maxPages ?? 20));
+  return out;
+}
+
+export type EvidenceResult = { status: "off" } | { status: "ok"; bytes: Uint8Array; copy: ProtectedCopy } | { status: "missing" | "unavailable" | "mismatch" | "retry"; message: string };
+
+/** The reviewer's check, repeated at the decision: the recorded protected copy is still there, is the recorded version, and still hashes to the recorded value. No "latest" fallback. */
+export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number): Promise<EvidenceResult> {
+  if (!d.enabled) return off;
+  try {
+    const c = await d.store.getProtectedCopy(versionId);
+    if (!c) return { status: "missing", message: "No verified copy was bound to this version." };
+    const item = await d.port.getItem(c.protectedItemId);
+    if (!item) return { status: "unavailable", message: "The protected copy is no longer available." };
+    const versions = await d.port.listVersions(item.id);
+    if (!versions.some((v) => v.id === c.protectedVersionId)) return { status: "unavailable", message: "The protected version no longer exists." };
+    const bytes = await d.port.readVersion(item.id, c.protectedVersionId, maxBytes);
+    if (sha256Hex(bytes) !== c.sha256) return { status: "mismatch", message: "The protected copy no longer matches what was submitted." };
+    return { status: "ok", bytes, copy: c };
+  } catch (e) { const r = retry(e); return { status: "retry", message: r.message }; }
+}
