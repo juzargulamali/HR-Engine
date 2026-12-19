@@ -1,6 +1,7 @@
 import { canEditEmployeeCore, getBusinessDateString, resolveCountryTimeZone, type RoleGrant } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
 import { expiryState } from "./document-types";
+import type { BalanceStatus } from "./leaveBalances";
 import { computeExceptions, computeSetup, type Exception } from "./setup";
 
 /**
@@ -27,7 +28,8 @@ export interface DirectoryFacts {
   compensation: ReadonlyMap<string, number> | null;
   identity: ReadonlyArray<{ employee_id: string; expiry_date: string | null }> | null;
   documents: ReadonlyArray<{ employee_id: string; expiry_date: string | null }> | null;
-  opening: ReadonlyMap<string, number> | null;
+  /** Annual and Recovery confirmation status per employee (hr_leave_balance_status); null when the read failed, so the step is hidden. */
+  balances: ReadonlyMap<string, { annual: BalanceStatus; recovery: BalanceStatus }> | null;
   scheduled: ReadonlyMap<string, number> | null;
   /** Scheduled changes the daily job held back for review, per employee; null when not known. */
   held?: ReadonlyMap<string, number> | null;
@@ -55,8 +57,8 @@ export function buildDirectoryExceptions(rows: readonly DirectoryRow[], facts: D
         compensation: count(facts.compensation, r.id),
         identityDocuments: identity === null ? null : identity.length,
         employeeDocuments: documents === null ? null : documents.length,
-        openingBalances: count(facts.opening, r.id),
       },
+      leaveBalances: facts.balances ? (facts.balances.get(r.id) ?? null) : null,
       linkedUserId: facts.linked.get(r.id) ?? null,
       // An HR Admin (the only viewer flags are computed for) cannot invite; the step's own link says who can.
       viewerCanInvite: false,
@@ -93,6 +95,8 @@ export async function loadDirectoryExceptions(
   supabase: Db,
   rows: readonly (DirectoryRow & { user_id?: string | null })[],
   grants: readonly RoleGrant[],
+  /** Annual/Recovery confirmation status per employee from one hr_leave_balance_status read (the page makes it once, for the indicator too); null when that read failed. */
+  balances: DirectoryFacts["balances"] = null,
 ): Promise<Map<string, Exception[]>> {
   const canManage = (companyId: string) => canEditEmployeeCore(grants as RoleGrant[], companyId);
   const ids = rows.filter((r) => canManage(r.company_id)).map((r) => r.id);
@@ -101,28 +105,22 @@ export async function loadDirectoryExceptions(
   const safe = async <T,>(run: () => PromiseLike<{ data: T | null; error: Err }>): Promise<{ data: T | null; error: Err }> => {
     try { return await run(); } catch (e) { return { data: null, error: { message: String(e) } }; }
   };
-  const [contracts, comp, identity, docs, leave, compDays, scheduled] = await Promise.all([
+  const [contracts, comp, identity, docs, scheduled] = await Promise.all([
     safe(() => supabase.from("employment_contracts").select("employee_id").in("employee_id", ids)),
     safe(() => supabase.from("compensation_details").select("employee_id").in("employee_id", ids)),
     safe(() => supabase.from("identity_documents").select("employee_id, expiry_date").in("employee_id", ids)),
     safe(() => supabase.from("employee_documents").select("employee_id, expiry_date").in("employee_id", ids).is("deleted_at", null)),
-    safe(() => supabase.from("leave_ledger").select("employee_id").in("employee_id", ids).eq("reference_type", "opening_balance")),
-    safe(() => supabase.from("comp_day_ledger").select("employee_id").in("employee_id", ids).eq("source", "opening_balance")),
     // `applied_at`, `dismissed_at` and `conflict_at` are added by the People & HR migration; before it is installed this read fails and the flags are simply hidden.
     safe(() => (supabase as unknown as { from: (t: string) => { select: (c: string) => { in: (c: string, v: string[]) => { is: (c: string, v: null) => { is: (c: string, v: null) => PromiseLike<{ data: { employee_id: string; conflict_at: string | null }[] | null; error: Err }> } } } } })
       .from("employee_career_events").select("employee_id, conflict_at").in("employee_id", ids).is("applied_at", null).is("dismissed_at", null)),
   ]);
-
-  const leaveTally = tally(leave.data, leave.error);
-  const compTally = tally(compDays.data, compDays.error);
-  const opening = leaveTally && compTally ? new Map([...leaveTally].concat([...compTally]).reduce((m, [k, v]) => m.set(k, (m.get(k) ?? 0) + v), new Map<string, number>())) : null;
 
   const facts: DirectoryFacts = {
     contracts: tally(contracts.data, contracts.error),
     compensation: tally(comp.data, comp.error),
     identity: identity.error ? null : (identity.data ?? []),
     documents: docs.error ? null : (docs.data ?? []),
-    opening,
+    balances,
     scheduled: tally(scheduled.data, scheduled.error),
     held: tally(scheduled.data?.filter((r) => r.conflict_at != null) ?? null, scheduled.error),
     linked: new Map(rows.map((r) => [r.id, r.user_id ?? null])),

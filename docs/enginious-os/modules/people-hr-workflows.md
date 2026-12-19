@@ -101,11 +101,19 @@ Errors are written beside the field ("Attach the Visa file.", "Enter the Passpor
 
 Evidence: `Flow` (documents step, type decides fields, a Visa needs its file, renewal keeps the earlier document); `Code` (`document-types.test`, `add-document-form.test.tsx`, `documents-list`).
 
-## 7. Record opening balances
+## 7. Confirm leave balances (was Record opening balances; draft PR, number pending; not merged)
 
-Leave tab → **Record opening balances** (optional step). Annual leave days and/or comp days earned to date. Recorded **once**: a second attempt says they were already recorded and writes nothing; the database refuses a second row even for two simultaneous clicks. A later correction is an ordinary ledger adjustment.
+HR Admin of the employee's company only. Reference: [`people-hr.md`](./people-hr.md) section 21; owner activation of the jobs: `docs/leave-automation-activation.md`. Evidence: `Code` (component, action and route tests with labelled mocks); `RLS` (`leave_balance_confirmation.rls.test.ts`, `leave_automation_batches.rls.test.ts`, `lv_cron_automation.rls.test.ts`, fictional data); browser flow: local production build; `apps/web/os-shell-checks/leave-balance-confirmation-flow.mjs` 14 of 14 steps passed (onboarding Confirm 0 and 0 at 390 px touch; profile confirm and superseding correction at 1280 px desktop and at 390 px touch; persistence after refresh; Leave card; directory filter; Approvals loads). The older `people-hr-phase1-flow.mjs` was patched for the retired opening-balances step but 9 of its 20 steps still failed on this run (several unrelated to balances; Unverified whether they also fail on main), so it is not a pass (the older `people-hr-phase1-flow.mjs` still drives the deleted form and is out of date).
 
-Evidence: `Flow` (a second submit refused, one row exists); `RLS` (one opening balance per employee).
+1. **Find who is waiting.** Employees, Leave balances filter Pending (or Needs review). Each row shows Pending / Confirmed / Needs review; the indicator opens the person's Leave tab with the card open. There is no confirm-everyone button.
+2. **A new starter.** Add employee (the form has no balance fields; it says balances are confirmed afterwards). On the profile, Leave tab, **Confirm leave balances**: press **Confirm 0 and 0 for a new starter**, press Preview, tick the box, press **Confirm leave balances**. The entitlement due on the joining date under the country's policy is granted by the confirmation itself; nothing accrues before the hire date.
+3. **An existing person.** Type the **Annual Leave days remaining** and **Recovery Leave days remaining** the person has through the date shown (today in their own calendar by default). Blank means not confirmed; 0 confirms zero. For an earlier date the form only goes on when it can be rebuilt reliably; otherwise it says to confirm today's figure. If the Recovery figure is above what is spendable now, give each part's earned or expiry date (they must add up exactly) or tick "I have no dates".
+4. **Preview.** Shows current amount, your figure, the exact signed difference, the date and the balance afterwards, the days already deducted for approved future leave (not subtracted again), pending requests (not counted), exceptions and what automation does next. Do not approve a real leave request to test this.
+5. **Confirm.** Give a reason when asked (always for a correction), tick the box, press **Confirm leave balances**. If something changed meanwhile the form says so and reloads the latest balances, keeping your figures: preview and confirm again.
+6. **Correct a mistake.** Open the same card and confirm the right figure with a reason; the earlier confirmation is kept under Earlier confirmations and only the new difference is posted.
+7. **Unclassified Recovery days.** When dates are found, **Classify these days** (once per credit; the balance does not change).
+
+Stop and ask: a refusal from the database is shown in words; do not retry with different numbers to get past it. A reduction the form cannot match to one credit goes through the Recovery credit reduction approval.
 
 ## 8. Insurance, loans and performance
 

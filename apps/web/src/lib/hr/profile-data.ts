@@ -1,6 +1,7 @@
 import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
 import { currentVersions, expiryState } from "./document-types";
 import type { QueueItem } from "./queue";
+import { readLeaveBalanceFacts, type RpcClient } from "./leaveBalanceData";
 import { computeExceptions, computeSetup, type Exception, type SetupStep } from "./setup";
 
 /**
@@ -16,6 +17,8 @@ export interface HrReadClient {
   from(table: string): {
     select(columns: string, options?: { count?: "exact"; head?: boolean }): ProfileQuery;
   };
+  /** Present on the real client; the leave balance status is unknown (hidden) without it. */
+  rpc?: RpcClient["rpc"];
 }
 export interface ProfileQuery extends PromiseLike<CountResult & RowsResult<Record<string, unknown>>> {
   eq(column: string, value: unknown): ProfileQuery;
@@ -80,13 +83,13 @@ export async function loadProfileSetup(
   const e = employee.id;
   const none = Promise.resolve<CountResult & RowsResult<Record<string, unknown>>>({ count: null, data: null, error: "not allowed" });
 
-  const [contracts, compensation, identity, docs, openingLeave, openingComp, scheduled] = await Promise.all([
+  const [contracts, compensation, identity, docs, balanceRead, scheduled] = await Promise.all([
     viewer.canSeeContracts ? supabase.from("employment_contracts").select("id", { count: "exact", head: true }).eq("employee_id", e) : none,
     viewer.canSeeComp ? supabase.from("compensation_details").select("id", { count: "exact", head: true }).eq("employee_id", e) : none,
     viewer.canSeeIdentity ? supabase.from("identity_documents").select("id, expiry_date, document_type, created_at", { count: "exact" }).eq("employee_id", e) : none,
     viewer.canSeeDocuments ? supabase.from("employee_documents").select("id, expiry_date, status, document_type, created_at", { count: "exact" }).eq("employee_id", e).is("deleted_at", null) : none,
-    viewer.canEditCore ? supabase.from("leave_ledger").select("id", { count: "exact", head: true }).eq("employee_id", e).eq("reference_type", "opening_balance") : none,
-    viewer.canEditCore ? supabase.from("comp_day_ledger").select("id", { count: "exact", head: true }).eq("employee_id", e).eq("source", "opening_balance") : none,
+    // The confirmation status of Annual and Recovery balances (HR Admin only; the database decides again). A failed read hides the step.
+    viewer.canEditCore && supabase.rpc ? readLeaveBalanceFacts({ rpc: supabase.rpc.bind(supabase) }, e) : Promise.resolve({ facts: null, error: "not allowed" }),
     // `applied_at` is added with this phase's migration; until it is installed the read fails and the flag is simply not shown.
     // Scheduled = not applied and not cancelled; `conflict_at` marks the ones the daily job held back for review.
     viewer.canSeeCareerEvents ? supabase.from("employee_career_events").select("id, conflict_at", { count: "exact" }).eq("employee_id", e).is("applied_at", null).is("dismissed_at", null) : none,
@@ -94,8 +97,7 @@ export async function loadProfileSetup(
 
   const identityRows = identity.error ? null : ((identity.data ?? []) as unknown as DocRow[]);
   const docRows = docs.error ? null : ((docs.data ?? []) as unknown as DocRow[]);
-  const openingLeaveN = countOrNull(openingLeave);
-  const openingCompN = countOrNull(openingComp);
+  const leaveBalances = balanceRead.facts ? { annual: balanceRead.facts.annual.status, recovery: balanceRead.facts.recovery.status } : null;
 
   const steps = viewer.canEditCore
     ? computeSetup({
@@ -107,8 +109,8 @@ export async function loadProfileSetup(
           compensation: countOrNull(compensation),
           identityDocuments: identityRows ? (countOrNull(identity) ?? identityRows.length) : null,
           employeeDocuments: docRows ? (countOrNull(docs) ?? docRows.length) : null,
-          openingBalances: openingLeaveN === null || openingCompN === null ? null : openingLeaveN + openingCompN,
         },
+        leaveBalances,
         linkedUserId: employee.user_id,
         viewerCanInvite: viewer.canInvite || viewer.canEditCore,   // an HR Admin of the employee's company can send the invitation from onboarding
         viewerCanOpenAccess: viewer.canOpenAccess,

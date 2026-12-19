@@ -892,7 +892,7 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
   describe("new requests and alerts created after the cleanup appear normally everywhere", () => {
     it("a NEW leave application (the app's own submit function) is pending, routed to the manager, and counted in Approvals, the profile and My Day", async () => {
       const beforeSteps = await pendingSteps(mgrAe);
-      const id = await db.asUserCommit(eA7.userId, async (query) => (await query("select submit_leave_request('annual', current_date + 90, current_date + 91, false, false, 2, 'a new request') as id")).rows[0].id as string);
+      const id = await db.asUserCommit(eA7.userId, async (query) => (await query("select submit_leave_request('annual', (date_trunc('week', current_date + 90) + interval '1 day')::date, (date_trunc('week', current_date + 90) + interval '2 days')::date, false, false, 2, 'a new request') as id")).rows[0].id as string);
       ids.L_new = id;
       expect(await statusOf("leave_requests", id)).toBe("submitted");
       expect((await decisionsOf(id)).map((d) => d.d)).toEqual(["pending"]);

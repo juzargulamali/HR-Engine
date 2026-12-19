@@ -6,6 +6,8 @@
  * A count of `null` means "the viewer cannot see these records" (row level security returned nothing or the read failed): the step is then hidden, never shown
  * as "to do", so a manager or the employee themself is not told that something is missing in a part they cannot see.
  */
+import type { BalanceStatus } from "./leaveBalances";
+
 export type SetupStepKey = "contract" | "compensation" | "documents" | "opening_balances" | "account";
 export type SetupStatus = "done" | "todo" | "optional" | "not_applicable";
 
@@ -18,9 +20,12 @@ export interface SetupInput {
     compensation: number | null;
     identityDocuments: number | null;
     employeeDocuments: number | null;
-    /** Opening-balance rows in the leave ledger plus the comp-day ledger. */
-    openingBalances: number | null;
   };
+  /**
+   * The leave balance confirmation status of each kind (hr_leave_balance_facts / hr_leave_balance_status); null when the viewer cannot see it or the read failed
+   * (the step is then hidden, never shown as "to do"). It never blocks creating or finishing an employee.
+   */
+  leaveBalances: { annual: BalanceStatus; recovery: BalanceStatus } | null;
   linkedUserId: string | null;
   /** Whether the viewer may invite accounts from onboarding: an HR Admin of the employee's company or a System Administrator. */
   viewerCanInvite: boolean;
@@ -70,10 +75,16 @@ export function computeSetup(i: SetupInput): SetupStep[] {
       ? { key: "documents", label: "Documents", status: "done", detail: n === 1 ? "1 document is on file." : `${n} documents are on file.`, href: null, actionLabel: null }
       : { key: "documents", label: "Documents", status: "todo", detail: "No document on file. Add the identity document first; the form asks for what its type needs.", href: tab(i.employeeId, "documents", "documents"), actionLabel: "Add document" });
   }
-  if (i.counts.openingBalances !== null) {
-    steps.push(inactive ? na("opening_balances", "Opening balances") : i.counts.openingBalances > 0
-      ? { key: "opening_balances", label: "Opening balances", status: "done", detail: "Opening balances were recorded once; they are not repeated.", href: null, actionLabel: null }
-      : { key: "opening_balances", label: "Opening balances", status: "optional", detail: "Optional: only for someone who already has leave or comp days from elsewhere. A fresh start needs nothing.", href: tab(i.employeeId, "leave", "opening-balances"), actionLabel: "Record opening balances" });
+  if (i.leaveBalances !== null) {
+    const { annual, recovery } = i.leaveBalances;
+    const confirmHref = tab(i.employeeId, "leave", "opening-balances");
+    const word = (st: BalanceStatus) => (st === "confirmed" ? "confirmed" : st === "needs_review" ? "needs review" : "not confirmed yet");
+    const detail = `Annual Leave ${word(annual)}; Recovery Leave ${word(recovery)}.`;
+    steps.push(inactive ? na("opening_balances", "Confirm leave balances") : annual === "confirmed" && recovery === "confirmed"
+      ? { key: "opening_balances", label: "Confirm leave balances", status: "done", detail: "Annual and Recovery balances are confirmed. Open the form to correct a figure; the earlier confirmation is kept.", href: confirmHref, actionLabel: "Review or correct" }
+      : annual === "needs_review" || recovery === "needs_review"
+        ? { key: "opening_balances", label: "Confirm leave balances", status: "todo", detail: `${detail} Something needs HR attention before automatic accrual can be relied on.`, href: confirmHref, actionLabel: "Review balances" }
+        : { key: "opening_balances", label: "Confirm leave balances", status: "optional", detail: `${detail} Enter the days the person has left (0 for a new starter). This never blocks adding or setting up the employee.`, href: confirmHref, actionLabel: "Confirm leave balances" });
   }
   // The account step is visible to whoever may manage accounts or HR records; its count is not a record count, so it is always known.
   steps.push(inactive ? na("account", "Account invitation") : i.linkedUserId
