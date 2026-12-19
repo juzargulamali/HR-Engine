@@ -10,8 +10,8 @@ Three migrations, installed in file-name order (`docs/launch-refinement-install-
 
 | Row | Migration | Adds |
 |---|---|---|
-| 77 | `20270123000900_leave_balance_confirmation.sql` | `leave_balance_confirmations`, `hr_leave_balance_facts`, `hr_confirm_leave_balances`, `comp_day_replay_lots`, the `lbc_*` helpers |
-| 78 | `20270123001000_recovery_credit_classification.sql` | `recovery_credit_classifications`, `hr_preview_recovery_classification`, `hr_classify_recovery_credit` |
+| 77 | `20270123000900_leave_balance_confirmation.sql` | `leave_balance_confirmations`, `hr_leave_balance_facts`, `hr_confirm_leave_balances`, `hr_preview_recovery_breakdown`, `comp_day_replay_lots`, the `lbc_*` helpers |
+| 78 | `20270123001000_recovery_credit_classification.sql` | `recovery_credit_classifications`, `hr_preview_recovery_classification`, `hr_classify_recovery_credit`, `hr_replay_receipt` |
 | 79 | `20270123001100_leave_automation_status_and_batches.sql` | `automation_job_settings` (both OFF), `automation_job_runs`, `hr_leave_balance_status`, `hr_leave_automation_status`, the two service-only posting batches |
 
 **Prerequisites: rows 69 to 76** (`20270123000100` to `20270123000800`, the #130 set) and rows 56 and 62. The HR work (confirming balances, classifying Recovery credits) can start as soon as rows 77 to 79 are installed AND the new web build is deployed WITH the server-side Supabase service key available to it (HR's Confirm step asks the database, through the service-only `lbc_issue_entitlement_basis`, for a one-use, 15-minute entitlement basis; without the key a confirmation cannot be saved). It does not wait for the jobs. Installing posts NO ledger row, changes NO balance and activates NO scheduler. Row 77 also adds a before-insert trigger on `leave_ledger` (`leave_ledger_employee_lock`) that serialises writers per employee; it posts nothing and changes no existing row.
@@ -59,17 +59,17 @@ Once anything is posted, the only route is **forward recovery**: run `lvauto_71_
 
 ## Rehearsal evidence (local, fictional data, not hosted)
 
-Disposable PostgreSQL built from the repo migrations (rows 1 to 76, then rows 77 to 79 from the QA branch) WITHOUT the blanket test grants, 14 fictional employees in two companies. The script and the sanitised output are kept by the lead (`run.sh`, `10-rehearsal-qa.txt`). The install checks and the genuine postings are kept apart:
+Disposable PostgreSQL built from the repo migrations (rows 1 to 76, then rows 77 to 79 from the closeout branch) WITHOUT the blanket test grants, 16 fictional employees in two companies (14 AE as before, plus two Polish starters hired on 1 January of this year with a constant full-time contract). The script and the sanitised output are kept by the lead (`run-rehearsal.sh`, `10-rehearsal-f-wA.txt`). The install checks and the genuine postings are kept apart:
 
 **Install, re-install, retry (nothing intentional changes):**
-* The fingerprint (md5 of every pre-existing ledger row and request, ordered; 18 leave rows, 2 comp rows) was identical before install, after install, after re-install, after a rollback with nothing posted, and after the reinstall; the ledger row counts were unchanged, and no row was posted by the install.
-* `lvauto_20_verify_readonly.sql` ran twice after install and twice after the postings: no `NOT OK` row (the new checks cover the entitlement basis table, its service-only issuer, the ledger lock trigger and the boundary rule).
-* Rollback with nothing posted, with the accept flag: succeeded, including the basis table and the lock trigger; a second run is a no-op.
-* Retrying the same confirmation request (same key, same basis) replayed it and posted no new row.
+* The fingerprint (md5 of every pre-existing ledger row and request, ordered; 18 leave rows, 2 comp rows) was identical before install, after install and after re-install; no row was posted by the install. `lvauto_20_verify_readonly.sql`: 0 `NOT OK` after the clean install and after the re-install.
+* Retrying committed requests (same key, same basis, the basis long consumed and the balance moved on) replayed them and posted no new row; the verifier stayed at 0 `NOT OK` after the retries.
 
-**Genuine postings (intentional changes; the pre-existing fingerprint stayed identical, only new rows were added):**
-* Employee 1 imported 12 over an empty ledger: +12.00. Employee 8 imported 6 over a ledger of 4: +2.00. Employee 7 confirmed 18 against a ledger of 18 and Recovery 25: posted 0.00. That first posting for employee 7 was a **no-op**: it recorded the confirmation but changed no balance.
-* A NON-ZERO correction followed through the application function: employee 7 corrected 18 to 20 (+2.00) and employee 1 corrected 12 to 11 (-1.00), each as a superseding confirmation (kind correction) that kept the earlier confirmation and its row.
-* Rollback was refused after the first posting (2 posted rows), also with the accept flag, and again after the corrections (4 posted rows) and after a job was switched on and off. The guard is evaluated on every run: before any posting it permits, after the first posting it refuses.
-* Switch files: the enable file refuses without a named job; a disabled run records nothing in `automation_job_runs`.
+**Real postings that exercise check 62 (intentional changes; the pre-existing fingerprint stayed identical, only new rows were added):**
+* Joining-date grant of 26: a Polish starter, fresh start, figure 0: posted 26.00 (one `accrual` row of 26). Check 62: `OK`. The verifier of the earlier candidate (`cd8636a7`) said `NOT OK` on exactly this posting because it added the grant to a delta that already includes it.
+* 26 plus 2 brought forward: a second starter, fresh start, figure 2: posted 28.00 (an `accrual` of 26 and an `adjustment` of 2). Check 62: `OK`.
+* A correction on each (imported balance, a reason): 26 to 24 (-2.00) and 28 to 27 (-1.00), superseding the first confirmation (kept). Check 62 covers current AND superseded rows: `OK`.
+* Disposable fixture (a confirmation inserted and the verifier run inside a transaction that is rolled back): a nonzero `posted_delta` of 5 with NO linked posting: `NOT OK`; with a linked posting of 4: `NOT OK`. After the rollbacks the real data: `OK`.
+* Rollback was refused after the first posting (5 posted rows); the pre-existing fingerprint is unchanged.
+* Read-only `hr_replay_receipt`: same request `replay`, changed figure `conflict`, unused key `null`.
 * Not rehearsed here: the hosted database, the Supabase `service_role` (absent locally: the verify check says so and passes), the scheduled routes, real data volumes.
