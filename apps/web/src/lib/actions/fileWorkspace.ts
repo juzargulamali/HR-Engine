@@ -160,6 +160,7 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
   if (cs.state === "busy") return { ok: false, message: "This file is already being attached. Wait a moment, then check the row." };
   let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
   const token = cs.token ?? null;
+  if (!token) return { ok: false, message: "The file could not be attached. Nothing was changed. Try again." };       // every claim-controlled step needs the claim's token
   const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId, p_token: token });
   // A dead earlier attempt that never registered a file: remove its unreferenced bytes, but only after confirming no file row refers to them.
   if (cs.stale_path) { const refd = await adm.from("crm_files").select("id").eq("storage_path", cs.stale_path).maybeSingle(); if (!refd.error && !refd.data) await adm.storage.from("crm-files").remove([cs.stale_path]); }

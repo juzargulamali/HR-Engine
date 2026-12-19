@@ -268,6 +268,94 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await expect(pick(await mk("chain-wrong.pdf"), "en", ar)).rejects.toThrow(/same language/);
   });
 
+  it("a withdrawn stale target is refused with a refresh message; the chain keeps ONE current version in either review order, with equal, reversed and concurrent choices", async () => {
+    const mk = async (name: string) => { const f = await file("brief", name); await clear(U.sara, f); return f; };
+    const pick = (f: string, repl: string | null, lang = "en") => call<string>(U.sara, `crm_handover_select_input('${H}', '${f}', true, '${lang}', ${repl ? `'${repl}'` : "null"})`);
+    const view = (u: string) => call<{ id: string; state: string; replaced_by: string | null; review_state: string }[]>(u, `proj_handover_inputs('${H}')`);
+    const current = async (ids: string[], u = U.eng) => (await view(u)).filter((i) => ids.includes(i.id) && i.state === "available" && !i.replaced_by && i.review_state !== "awaiting_review").map((i) => i.id).sort();
+    const review = (id: string) => call(U.pm, `proj_handover_review_input('${id}')`);
+    for (const order of ["V3 then V4", "V4 then V3"] as const) {
+      const tag = order.replace(/ /g, "-");
+      const v1 = await pick(await mk(`wd-${tag}-v1.pdf`), null); await review(v1);
+      const v2 = await pick(await mk(`wd-${tag}-v2.pdf`), v1);
+      await call(U.sara, `crm_handover_withdraw_input('${v2}')`);
+      const v3 = await pick(await mk(`wd-${tag}-v3.pdf`), v1);
+      // reproduced before the fix: a stale screen still pointing at the withdrawn V2 made a second branch (two current files)
+      await expect(pick(await mk(`wd-${tag}-v4x.pdf`), v2)).rejects.toThrow(/withdrawn.*Refresh/);
+      expect(await admin(`select 1 from crm_handover_inputs where supersedes_input_id = '${v2}'`)).toHaveLength(0);
+      // the same stale screen pointing at V1 (not withdrawn) joins the end of the chain
+      const v4 = await pick(await mk(`wd-${tag}-v4.pdf`), v1);
+      expect((await admin<{ s: string }>(`select supersedes_input_id as s from crm_handover_inputs where id = '${v4}'`))[0]!.s).toBe(v3);
+      expect(await current([v1, v2, v3, v4])).toEqual([v1]);                       // accepted file stays until a valid review
+      for (const id of order === "V3 then V4" ? [v3, v4] : [v4, v3]) {
+        await review(id);
+        expect((await current([v1, v2, v3, v4])).length).toBe(1);
+        expect(await current([v1, v2, v3, v4], U.pm)).toEqual(await current([v1, v2, v3, v4]));   // PM and member agree
+      }
+      expect(await current([v1, v2, v3, v4])).toEqual([v4]);
+      // equal and reversed timestamps never change the order the choices were made in
+      await admin(`update crm_handover_inputs set selected_at = '2030-01-01T00:00:00Z' where id in ('${v1}', '${v2}', '${v3}', '${v4}')`);
+      expect(await current([v1, v2, v3, v4])).toEqual([v4]);
+      await admin(`update crm_handover_inputs set selected_at = '2030-01-01T00:00:00Z'::timestamptz - (seq || ' seconds')::interval where id in ('${v1}', '${v2}', '${v3}', '${v4}')`);
+      expect(await current([v1, v2, v3, v4])).toEqual([v4]);
+      // withdrawal restores the previous valid file; history stays
+      await call(U.sara, `crm_handover_withdraw_input('${v4}')`);
+      expect(await current([v1, v2, v3, v4])).toEqual([v3]);
+      await call(U.sara, `crm_handover_withdraw_input('${v3}')`);
+      expect(await current([v1, v2, v3, v4])).toEqual([v1]);
+      expect(await admin(`select 1 from crm_handover_inputs where id in ('${v1}', '${v2}', '${v3}', '${v4}')`)).toHaveLength(4);
+    }
+    // two simultaneous choices from the same stale screen: serialised, one chain, one current file once both are reviewed
+    const c1 = await pick(await mk("wd-conc-v1.pdf"), null); await review(c1);
+    const [fa, fb] = [await mk("wd-conc-a.pdf"), await mk("wd-conc-b.pdf")];
+    const [a, b] = await Promise.all([pick(fa, c1), pick(fb, c1)]);
+    const links = await admin<{ id: string; s: string }>(`select id, supersedes_input_id as s from crm_handover_inputs where id in ('${a}', '${b}')`);
+    expect(links.filter((l) => l.s === c1)).toHaveLength(1);                                                   // one links to V1, the other to that one
+    expect(new Set(links.map((l) => l.s)).size).toBe(2);
+    await review(a); await review(b);
+    expect((await current([c1, a, b])).length).toBe(1);
+  });
+
+  it("My Work counts only reviews the named PM can act on: active Projects access in THIS company, a live file and an unwithdrawn input", async () => {
+    const mk = async (name: string) => { const f = await file("brief", name); await clear(U.sara, f); return f; };
+    const awaiting = (u: string) => call<{ project_id: string; project_name: string; awaiting: number }[]>(u, `coalesce((select jsonb_agg(to_jsonb(a)) from proj_sales_inputs_awaiting_review() a), '[]'::jsonb)`);
+    const base = (await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting ?? 0;
+    const v0 = await call<string>(U.sara, `crm_handover_select_input('${H}', '${await mk("mw-base.pdf")}', true, 'ar')`);
+    await call(U.pm, `proj_handover_review_input('${v0}')`);
+    const pending = await call<string>(U.sara, `crm_handover_select_input('${H}', '${await mk("mw-pending-a.pdf")}', true, 'ar', '${v0}')`);
+    const gone = await mk("mw-pending-b.pdf");
+    const pendingB = await call<string>(U.sara, `crm_handover_select_input('${H}', '${gone}', true, 'ar', '${v0}')`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 2);
+    // an ordinary member, the Sales owner, a Sales peer and an unrelated person get no project, name or count
+    for (const who of [U.eng, U.crew, U.sara, U.omar, U.outsider, U.jz]) expect(await awaiting(who)).toEqual([]);
+    // a withdrawn input, a deleted file and a revoked clearance are not actionable
+    await call(U.sara, `crm_handover_withdraw_input('${pendingB}')`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 1);
+    await admin(`update crm_file_clearances set revoked_at = now() where file_id = (select file_id from crm_handover_inputs where id = '${pending}') and revoked_at is null`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting ?? 0).toBe(base);
+    const delFile = await mk("mw-pending-c.pdf");
+    await call<string>(U.sara, `crm_handover_select_input('${H}', '${delFile}', true, 'ar', '${v0}')`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 1);
+    await admin(`update crm_files set deleted_at = now() where id = '${delFile}'`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting ?? 0).toBe(base);
+    const live = await call<string>(U.sara, `crm_handover_select_input('${H}', '${await mk("mw-pending-d.pdf")}', true, 'ar', '${v0}')`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 1);
+    // PM whose Projects grant is revoked here (access kept in another company), and an inactive account: nothing, not even the project name
+    const CO2 = id();
+    await admin(`insert into companies (id, legal_name, country_code, default_currency) values ('${CO2}', 'Other Fictional LLC', 'AE', 'AED');
+                 insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.pm}', '${CO2}', '{}')`);
+    await admin(`update proj_company_grants set revoked_at = now() where user_id = '${U.pm}' and company_id = '${CO}'`);
+    expect(await awaiting(U.pm)).toEqual([]);
+    await admin(`update proj_company_grants set revoked_at = null where user_id = '${U.pm}' and company_id = '${CO}'`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 1);
+    await admin(`update profiles set is_active = false where id = '${U.pm}'`);
+    expect(await awaiting(U.pm)).toEqual([]);
+    await admin(`update profiles set is_active = true where id = '${U.pm}'`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting).toBe(base + 1);
+    await call(U.pm, `proj_handover_review_input('${live}')`);
+    expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting ?? 0).toBe(base);
+  });
+
   it("when Sales ownership changes, the previous owner keeps READING (as a peer) but can no longer choose, clear or withdraw", async () => {
     await admin(`update crm_opportunities set owner_id = '${U.omar}' where id = '${OPP}'`);
     await expect(call(U.sara, `crm_handover_withdraw_input('${IN_BRIEF}')`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);

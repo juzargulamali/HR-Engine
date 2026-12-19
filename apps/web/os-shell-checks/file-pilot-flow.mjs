@@ -317,11 +317,33 @@ await step("E2 Revision chain: V1 accepted, Sales sends V2 and later V3 for V1, 
   const chainCurrent = async (who) => { const d = (await rpc(who, "proj_handover_inputs", { p_handover_id: S.H })).data ?? []; return d.filter((i) => [in1, in2, in3].includes(i.id) && i.state === "available" && !i.replaced_by && i.review_state !== "awaiting_review").map((i) => i.id); };
   const asCsv = (a) => a.map((x) => x === in1 ? "V1" : x === in2 ? "V2" : "V3").sort().join(",");
   expect(asCsv(await chainCurrent("vid")) === "V1" && asCsv(await chainCurrent("pm")) === "V1", "before review the accepted V1 is not the only current file");
+  // the pending review count must be the same on every screen that shows it: the database, My Work and the Tracker (PM), and absent for a project member
+  const pendingDb = () => Number(sql(`select count(*) from crm_handover_inputs where handover_id = '${S.H}' and after_acceptance and reviewed_at is null and withdrawn_at is null`));
+  const seen = async (who, tag) => {
+    const pg = await sess(who); const out = {};
+    await pg.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" }); const mw = pg.getByTestId("mywork-sales-review");
+    out.myWork = (await mw.count()) ? Number(/(\d+) later Sales file/.exec(await mw.innerText())?.[1] ?? NaN) : 0;
+    await pg.goto(`${BASE}/projects/${P}/delivery`, { waitUntil: "networkidle" }); const tr = pg.getByTestId("sales-inputs-awaiting");
+    out.tracker = (await tr.count()) ? Number(/(\d+) later change/.exec(await tr.innerText())?.[1] ?? NaN) : 0;
+    out.trackerText = await pg.locator("main").innerText(); if (tag) await shot(pg, tag); await pg.context().close(); return out;
+  };
+  const has = (t, name, marker) => { const i = t.indexOf(name); if (i < 0) return null; const next = t.indexOf("Technical extract", i + name.length); const blk = t.slice(i, next < 0 ? i + 600 : next); return marker.test(blk); };
+  const n0 = pendingDb(); expect(n0 >= 2, `expected at least V2 and V3 pending, found ${n0}`);
+  let pmSeen = await seen("pm", "E2-tracker-mywork-pm-two-pending"), memSeen = await seen("vid");
+  expect(pmSeen.myWork === n0 && pmSeen.tracker === n0, `PM pending count: database ${n0}, My Work ${pmSeen.myWork}, Tracker ${pmSeen.tracker}`);
+  expect(memSeen.myWork === 0 && memSeen.tracker === 0, `a project member is shown a review count (My Work ${memSeen.myWork}, Tracker ${memSeen.tracker})`);
+  expect(!/Technical extract V3/.test(memSeen.trackerText) && !/Technical extract V2/.test(memSeen.trackerText), "a member sees a change on the Tracker that is not reviewed yet");
   const pm = await sess("pm"); await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
   await pm.locator("li", { hasText: "Technical extract V3" }).getByRole("button", { name: "Review this change" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  pmSeen = await seen("pm"); expect(pmSeen.myWork === pendingDb() && pmSeen.tracker === pendingDb() && pendingDb() === n0 - 1, `after V3: database ${pendingDb()}, My Work ${pmSeen.myWork}, Tracker ${pmSeen.tracker}`);
   expect(asCsv(await chainCurrent("vid")) === "V3", `after reviewing V3 first: ${asCsv(await chainCurrent("vid"))}`);
   await pm.reload({ waitUntil: "networkidle" }); await pm.locator("li", { hasText: "Technical extract V2" }).getByRole("button", { name: "Review this change" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
   const vidCur = asCsv(await chainCurrent("vid")), pmCur = asCsv(await chainCurrent("pm")); expect(vidCur === "V3" && pmCur === "V3", `V2 reviewed later competes with V3: member ${vidCur}, PM ${pmCur}`);
+  pmSeen = await seen("pm", "E2-tracker-mywork-pm-after-both"); expect(pmSeen.myWork === pendingDb() && pmSeen.tracker === pendingDb() && pendingDb() === n0 - 2, `after V2: database ${pendingDb()}, My Work ${pmSeen.myWork}, Tracker ${pmSeen.tracker}`);
+  memSeen = await seen("vid", "E2-tracker-member-one-current");
+  expect(has(memSeen.trackerText, "Technical extract V3", /A newer file replaces this one/) === false, "the Tracker marks the current V3 as replaced");
+  expect(has(memSeen.trackerText, "Technical extract V2", /A newer file replaces this one/) === true, "the Tracker does not mark V2 as replaced");
+  expect(memSeen.myWork === 0 && memSeen.tracker === 0, "a project member sees a review count after the reviews");
   await pm.reload({ waitUntil: "networkidle" }); const pmText = await pm.locator("main").innerText(); await shot(pm, "E2-pm-one-current");
   expect((pmText.match(/A newer file replaces this one/g) ?? []).length >= 2, "the superseded V1 and V2 are not both marked as replaced"); await pm.context().close();
   expect(sql(`select count(*) from crm_handover_inputs where id in ('${in1}', '${in2}', '${in3}') and withdrawn_at is null`) === "3", "history was not preserved");
@@ -685,7 +707,10 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
   await rl.getByLabel("Microsoft folder file for H9 repeat").selectOption({ label: name }); await rl.getByText("Received").waitFor({ timeout: 20000 });
   expect(crmObjects() === o1 && Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`)) === f1, "the repeat stored the file again");
   expect(sql(`select count(*) from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${name}'`) === "1", "the repeat made a second binding");
-  expect(sql(`select count(distinct file_id) from crm_file_requests where opportunity_id = '${S.OPP}' and label in ('H9 simultaneous', 'H9 repeat')`) === "1", "the two rows do not share the one stored file");
+  // both named rows exist, are Received and reference the SAME non-null stored file (count(distinct) alone would ignore nulls)
+  expect(sql(`select count(*) from crm_file_requests r join crm_files f on f.id = r.file_id and f.deleted_at is null where r.opportunity_id = '${S.OPP}' and r.label in ('H9 simultaneous', 'H9 repeat') and r.state = 'received' and r.file_id is not null`) === "2", "both named rows must be Received with a file");
+  expect(sql(`select count(distinct file_id) from crm_file_requests where opportunity_id = '${S.OPP}' and label in ('H9 simultaneous', 'H9 repeat') and state = 'received' and file_id is not null`) === "1", "the two rows do not share the one stored file");
+  expect(sql(`select count(*) from crm_file_requests r join crm_file_cloud_items c on c.file_id = r.file_id where r.opportunity_id = '${S.OPP}' and r.label in ('H9 simultaneous', 'H9 repeat')`) === "2", "both rows must reference the one bound Microsoft revision");
   await shot(c, "H9-explicit-repeat"); await c.context().close();
   return `objects +1, files +1, one binding, no open claim; the explicit repeat reused the stored file (objects +0, files +0, bindings still 1)`;
 });

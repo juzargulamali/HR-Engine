@@ -132,7 +132,10 @@ begin
   if n = 1 then return jsonb_build_object('state', 'claimed', 'token', c.token); end if;
   if c.claimed_at < now() - interval '5 minutes' then
     if c.intent_path is not null then
-      select f.id into v_orphan from crm_files f where f.storage_path = c.intent_path and f.opportunity_id = o.id and f.kind = 'file' and f.deleted_at is null and f.uploaded_by = p_actor;
+      -- Close the dead attempt's upload first (waits for it if it is registering right now): after this it can never register that path, whoever finishes the attach.
+      update crm_upload_intents set status = 'rejected', reject_reason = 'superseded', finished_at = now() where final_path = c.intent_path and status in ('pending', 'validated');
+      -- Its registered file (uploaded by the person whose attempt it was, on this enquiry, at the exact path noted under that claim) is reused by whoever completes the attach.
+      select f.id into v_orphan from crm_files f where f.storage_path = c.intent_path and f.opportunity_id = o.id and f.kind = 'file' and f.deleted_at is null and f.uploaded_by = c.claimed_by;
       if v_orphan is null and not exists (select 1 from crm_files f where f.storage_path = c.intent_path) then v_stale := c.intent_path; end if;
     end if;
     update crm_file_cloud_claims set claimed_by = p_actor, claimed_at = now(), token = gen_random_uuid(), intent_path = null, file_id = v_orphan
@@ -161,7 +164,7 @@ create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid
 returns void
 language sql security definer
 set search_path = public, pg_temp
-as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null and (p_token is null or token = p_token); $$;
+as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null and p_token is not null and token = p_token; $$;
 revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
@@ -183,11 +186,13 @@ begin
   if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
   if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
   if p_item is null or p_version is null then raise exception 'The file could not be recorded' using errcode = '23514'; end if;
-  select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and uploaded_by = p_actor;
-  if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
+  -- Only the CURRENT claim (its token) may bind. A missing or stale token binds nothing.
   select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
-  if p_token is not null and (not found or c.token <> p_token) then raise exception 'This attach was replaced by a newer one' using errcode = '40001'; end if;
-  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor)
+  if p_token is null or not found or c.token <> p_token then raise exception 'This attach was replaced by a newer one' using errcode = '40001'; end if;
+  -- The file is this person's own upload, OR the exact file this claim already holds (registered by the earlier attempt on the same workspace, item and revision, then completed by another authorised person).
+  select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and (uploaded_by = p_actor or c.file_id = p_file);
+  if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
+  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), f.uploaded_by)
   on conflict (file_id) do nothing;
   update crm_file_cloud_claims set file_id = f.id where workspace_id = w.id and drive_item_id = p_item and version_id = p_version and file_id is null;
   insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, observed_size, state, recorded_by)

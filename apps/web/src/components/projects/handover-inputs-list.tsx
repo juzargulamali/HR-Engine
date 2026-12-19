@@ -29,7 +29,7 @@ export function HandoverInputsList({ inputs, canReceive, canReview = false, asPr
               <p className="truncate font-medium">{i.label}</p>
               <p className="text-xs text-muted-foreground">{[i.name !== i.label ? i.name : null, size(i.sizeBytes), `chosen ${formatDateTime(i.selectedAt)}`, i.receivedAt ? `received ${formatDateTime(i.receivedAt)}` : "not marked received"].filter(Boolean).join(" · ")}</p>
               <p className="text-xs"><span className="rounded bg-muted px-1.5 py-0.5" data-testid="input-language">{LANG[i.language]}</span>{i.reviewState === "awaiting_review" ? <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">Later change: review it before the team uses it</span> : null}{i.reviewState === "reviewed" ? <span className="ml-1.5 text-muted-foreground">Later change, reviewed</span> : null}</p>
-              {i.replaces && i.reviewState !== "awaiting_review" ? <p className="text-xs text-muted-foreground">Replaces an earlier file. The earlier file is kept below.</p> : null}
+              {i.replaces && i.reviewState !== "awaiting_review" ? <p className="text-xs text-muted-foreground">Replaces an earlier file, which stays on record.</p> : null}
               {i.replacedBy ? <p className="text-xs text-muted-foreground" data-testid="input-replaced">A newer file replaces this one{inputs.find((n) => n.id === i.replacedBy)?.reviewState === "awaiting_review" ? ", once its review is done" : ""}. This one is kept for reference.</p> : null}
               {i.state !== "available" ? <p className="text-xs text-destructive">{STATE_NOTE[i.state]}</p> : null}
             </div>

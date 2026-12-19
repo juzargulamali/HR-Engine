@@ -152,11 +152,11 @@ describe("the stored folder must keep its COMPLETE canonical ancestry", () => {
 describe("attach from the Microsoft folder: simultaneous, refused and lost-reply registrations", () => {
   const OPP = "00000000-0000-4000-8000-0000000000a1";
   const PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
-  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once";
+  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once" | "superseded";
   let saveCalls = 0;
   function attachWorld(mode: Mode) {
     const w = world({ authority: "provision" }); const log: string[] = [];
-    const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { state: string; file?: string }>();
+    const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
       rpc: async (fn: string, a: Record<string, unknown>) => {
@@ -164,6 +164,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
         if (fn === "crm_create_upload_intent") return { data: [{ intent_id: "i1" }], error: null };
         if (fn === "crm_get_upload_intent") return { data: [{ id: "i1", final_path: "co/opp/brief.pdf" }], error: null };
         if (fn === "crm_register_uploaded_file") {
+          if (mode === "superseded") return { data: null, error: { message: "refused: This upload has not passed the file checks" } };   // the takeover closed the dead attempt's upload
           if (mode === "refused") return { data: null, error: { message: "refused: not allowed" } };
           files.set("f-1", "co/opp/brief.pdf");                                                       // the database committed
           return mode === "lost-reply" ? { data: null, error: { message: "fetch failed" } } : { data: "f-1", error: null };
@@ -175,12 +176,14 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const adm = {
       rpc: async (fn: string, a: Record<string, unknown>) => {
         log.push(fn); const key = `${a.p_item}/${a.p_version}`;
-        if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { claims.set(key, { state: "claimed" }); return { data: { state: "claimed" }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file } : { state: "busy" }, error: null }; }
-        if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file) claims.delete(key); return { data: null, error: null }; }
-        if (fn === "crm_file_attach_cloud") { bindings.push(String(a.p_file)); const c = claims.get(key); if (c) c.file = String(a.p_file); return { data: a.p_file, error: null }; }
+        // the claim behaves as in the database: a token per attempt; note, release and bind act only for the CURRENT token
+        if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { const t = newToken(); claims.set(key, { token: t }); return { data: { state: "claimed", token: t }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file, token: c.token } : { state: "busy" }, error: null }; }
+        if (fn === "crm_file_cloud_note_path") { const c = claims.get(key); if (!c || a.p_token == null || c.token !== a.p_token || c.file) return { data: null, error: { message: "40001: This attach was replaced by a newer one" } }; c.path = String(a.p_path); return { data: null, error: null }; }
+        if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file && a.p_token != null && c.token === a.p_token) claims.delete(key); return { data: null, error: null }; }
+        if (fn === "crm_file_attach_cloud") { const c = claims.get(key); if (a.p_token == null || !c || c.token !== a.p_token) return { data: null, error: { message: "40001: This attach was replaced by a newer one" } }; bindings.push(String(a.p_file)); c.file = String(a.p_file); return { data: a.p_file, error: null }; }
         return { data: null, error: null };
       },
-      storage: { from: () => ({ upload: async (path: string) => { objects.add(path); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
+      storage: { from: () => ({ upload: async (path: string) => { objects.add(path); if (mode === "superseded") for (const c of claims.values()) c.token = newToken(); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
       from: () => ({ select: () => ({ eq: (_c: string, path: string) => ({ is: () => ({ maybeSingle: async () => ({ data: [...files.values()].includes(path) ? { id: "f-1" } : null, error: null }) }) }) }) }),
     };
     return { w, log, objects, files, bindings, claims, client, adm };
@@ -209,6 +212,18 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const t = await setup("refused");
     expect(await run(t.item)).toMatchObject({ ok: false });
     expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+  });
+  it("an attempt superseded by a takeover registers nothing, removes only its own bytes and leaves the newer claim untouched", async () => {
+    const t = await setup("superseded");
+    expect(await run(t.item)).toMatchObject({ ok: false });
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([0, 0, 0]);
+    expect(t.claims.size).toBe(1);                                  // the stale release did not delete the newer attempt's claim
+  });
+  it("a claim without a token cannot be created: the server refuses to attach", async () => {
+    const t = await setup("ok");
+    const orig = t.adm.rpc; t.adm.rpc = async (fn: string, a: Record<string, unknown>) => fn === "crm_file_cloud_claim" ? { data: { state: "claimed" }, error: null } : orig(fn, a);
+    expect(await run(t.item)).toMatchObject({ ok: false });
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([0, 0, 0]);
   });
   it("bound but the checklist save failed: an explicit repeat reuses the stored file and finishes the row, with one object, one file and one binding", async () => {
     saveCalls = 0; const t = await setup("save-fails-once");

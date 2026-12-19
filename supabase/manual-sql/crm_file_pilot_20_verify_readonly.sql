@@ -52,6 +52,7 @@ union all select 'two simultaneous attaches of one revision are decided by a cla
              and not has_function_privilege('authenticated', 'public.crm_file_cloud_release(uuid,uuid,text,text,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'one current version per replacement chain: the chain helpers exist and are server-internal',
        case when to_regprocedure('public.crm_handover_input_successor(uuid)') is not null and to_regprocedure('public.crm_handover_chain_tip(uuid)') is not null
+             and exists (select 1 from information_schema.columns where table_name = 'crm_handover_inputs' and column_name = 'seq')
              and not has_function_privilege('authenticated', 'public.crm_handover_input_successor(uuid)', 'execute')
              and not has_function_privilege('authenticated', 'public.crm_handover_chain_tip(uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'the handover picker uses the same eligibility rule and is for signed-in readers of the enquiry only',

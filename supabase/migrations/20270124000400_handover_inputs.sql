@@ -174,6 +174,8 @@ create table if not exists crm_handover_inputs (
   received_by        uuid references auth.users(id),
   received_note      text check (received_note is null or length(received_note) <= 1000)
 );
+-- seq is the order the choices were MADE (assigned inside the handover lock), so chain order never depends on clock timestamps or ids.
+alter table crm_handover_inputs add column if not exists seq bigint generated always as identity;
 create unique index if not exists uq_crm_handover_inputs_active on crm_handover_inputs(handover_id, file_id) where withdrawn_at is null;
 create index if not exists idx_crm_handover_inputs_handover on crm_handover_inputs(handover_id);
 
@@ -237,7 +239,7 @@ as $$
   )
   select n.id from chain c join crm_handover_inputs n on n.id = c.id
   where n.withdrawn_at is null and (not n.after_acceptance or n.reviewed_at is not null) and crm_input_still_cleared(n.file_id, n.clearance_id)
-  order by n.selected_at desc, n.id desc limit 1;
+  order by n.seq desc limit 1;
 $$;
 -- The end of a chain: where a new replacement attaches. A stale choice (the person still pointed at V1 after V2 was sent) joins the END of the chain instead of making a second branch.
 create or replace function crm_handover_chain_tip(p_input uuid)
@@ -250,7 +252,7 @@ as $$
     union
     select n.id from crm_handover_inputs n join chain c on n.supersedes_input_id = c.id
   )
-  select coalesce((select n.id from chain c join crm_handover_inputs n on n.id = c.id where n.withdrawn_at is null order by n.selected_at desc, n.id desc limit 1), p_input);
+  select coalesce((select n.id from chain c join crm_handover_inputs n on n.id = c.id where n.withdrawn_at is null order by n.seq desc limit 1), p_input);
 $$;
 revoke all on function crm_handover_input_successor(uuid), crm_handover_chain_tip(uuid) from public, anon, authenticated;
 
@@ -268,6 +270,9 @@ begin
   if h.status not in ('draft', 'clarification_requested', 'accepted') then raise exception 'Inputs can be chosen while the handover is a draft, waiting for clarification, or accepted (a later file is a change the project manager reviews)' using errcode = '23514'; end if;
   if p_language not in ('en', 'ar', 'both') then raise exception 'Language must be English, Arabic or both' using errcode = '23514'; end if;
   if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id) then raise exception 'The file to replace is not on this handover' using errcode = '23514'; end if;
+  if p_replaces is not null and exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.withdrawn_at is not null) then
+    raise exception 'The file you chose to replace was withdrawn. Refresh the list and choose the file that is current now' using errcode = '23514';
+  end if;
   if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id and r.language = p_language) then
     raise exception 'A replacement must be in the same language as the file it replaces, so an English file never takes the place of an Arabic one' using errcode = '23514';
   end if;
@@ -372,9 +377,11 @@ returns table (project_id uuid, project_name text, awaiting integer)
 language sql stable security definer
 set search_path = public
 as $$
+  -- Only for the NAMED PM with active Projects access in that company (the same rule as review), and only reviews the PM can actually act on: not withdrawn, still cleared.
   select h.project_id, p.name, count(*)::integer
   from crm_handover_inputs i join proj_handovers h on h.id = i.handover_id join proj_projects p on p.id = h.project_id
-  where h.pm_user_id = auth.uid() and h.status = 'accepted' and h.project_id is not null and i.after_acceptance and i.reviewed_at is null and i.withdrawn_at is null
+  where auth.uid() is not null and h.status = 'accepted' and h.project_id is not null and crm_handover_input_is_pm(h.id)
+    and i.after_acceptance and i.reviewed_at is null and i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)
   group by h.project_id, p.name;
 $$;
 
