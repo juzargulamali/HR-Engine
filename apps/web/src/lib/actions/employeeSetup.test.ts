@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // MOCKED: the two actions this wrapper delegates to (their own behaviour is tested in leaveBalanceConfirmation.test.ts). No database is involved.
 const facts = { confirmed_through: "2026-12-19", evidence_token: "tok-1", recovery: { spendable: 25 } };
-const state: { load: { error: string | null; facts: unknown }; confirm: { error: string | null; stale: boolean; result: unknown }; calls: Record<string, unknown>[] } = {
-  load: { error: null, facts }, confirm: { error: null, stale: false, result: { replayed: false } }, calls: [],
+const state: { load: { error: string | null; facts: unknown }; confirm: { error: string | null; stale: boolean; result: unknown }; calls: Record<string, unknown>[]; previews: Record<string, unknown>[] } = {
+  load: { error: null, facts }, confirm: { error: null, stale: false, result: { replayed: false } }, calls: [], previews: [],
 };
 vi.mock("./leaveBalanceConfirmation", () => ({
   loadLeaveBalanceFacts: async () => state.load,
+  // The preview is what the wrapper freezes: it echoes the input as the payload and carries a basis id and the reviewed summary (the real action is tested elsewhere).
+  previewLeaveBalanceConfirmation: async (i: Record<string, unknown>) => { state.previews.push(i); return { error: null, preview: { payload: i, evidenceToken: "tok-1", basis: { id: "99999999-9999-4999-8999-999999999999", expiresAt: "x" }, reviewed: { annual: null, recovery: null } } }; },
   confirmLeaveBalances: async (i: Record<string, unknown>) => { state.calls.push(i); return state.confirm; },
 }));
 
@@ -19,6 +21,7 @@ beforeEach(() => {
   state.load = { error: null, facts };
   state.confirm = { error: null, stale: false, result: { replayed: false } };
   state.calls = [];
+  state.previews = [];
 });
 
 describe("recordOpeningBalances (retired: a thin wrapper onto Confirm leave balances)", () => {
@@ -32,6 +35,9 @@ describe("recordOpeningBalances (retired: a thin wrapper onto Confirm leave bala
       recovery: { figure: 2, breakdown: [], acknowledgeUnclassified: false },
     });
     expect(String(state.calls[0]!.idempotencyKey).length).toBeGreaterThan(8);
+    // it saves what it previewed: the preview's basis id and reviewed summary travel, and no entitlement number is made up here
+    expect(state.calls[0]).toMatchObject({ basisId: "99999999-9999-4999-8999-999999999999", reviewed: { annual: null, recovery: null } });
+    expect(state.previews).toHaveLength(1);
   });
   it("blank is unconfirmed (null) and an explicit 0 is a confirmed zero", async () => {
     await recordOpeningBalances({ error: null }, fd({ openingAnnualLeaveDays: "0", openingCompDays: "" }));

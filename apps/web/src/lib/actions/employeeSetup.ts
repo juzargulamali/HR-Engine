@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import type { ActionState } from "./companies";
-import { confirmLeaveBalances, loadLeaveBalanceFacts } from "./leaveBalanceConfirmation";
+import { confirmLeaveBalances, loadLeaveBalanceFacts, previewLeaveBalanceConfirmation } from "./leaveBalanceConfirmation";
 
 const blankToUndefined = (v: unknown) => (v === "" || v == null ? undefined : v);
 const openingSchema = z.object({
@@ -31,13 +31,20 @@ export async function recordOpeningBalances(_prev: ActionState, formData: FormDa
   const read = await loadLeaveBalanceFacts({ employeeId: d.employeeId });
   if (read.error || !read.facts) return { error: read.error ?? "Could not load the leave balances. Nothing was saved." };
   const f = read.facts;
-  const out = await confirmLeaveBalances({
+  // No human review step here: preview first (the database issues the entitlement basis), then save exactly that preview.
+  const pv = await previewLeaveBalanceConfirmation({
     employeeId: d.employeeId,
     confirmedThrough: f.confirmed_through,
     annual: d.openingAnnualLeaveDays === undefined ? null : { figure: d.openingAnnualLeaveDays, mode: "imported_balance" },
     recovery: d.openingCompDays === undefined ? null : { figure: d.openingCompDays, breakdown: [], acknowledgeUnclassified: d.openingCompDays > f.recovery.spendable },
+  });
+  if (pv.error || !pv.preview) return { error: pv.error ?? "Could not prepare the confirmation. Nothing was saved." };
+  const out = await confirmLeaveBalances({
+    ...pv.preview.payload,
     reason: LEGACY_REASON,
-    evidenceToken: f.evidence_token,
+    evidenceToken: pv.preview.evidenceToken,
+    basisId: pv.preview.basis?.id ?? null,
+    reviewed: pv.preview.reviewed,
     idempotencyKey: crypto.randomUUID(),
     understood: true,
   });

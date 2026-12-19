@@ -38,7 +38,7 @@ export interface ConfirmationRecord {
 
 export type ConfirmMode = "fresh_start" | "imported_balance";
 
-export interface RecoveryCredit { id: string; remaining: number; earned_date: string | null; expiry_date: string | null; undated: boolean; unclassified: boolean; will_expire_at_next_run?: boolean }
+export interface RecoveryCredit { id: string; remaining: number; earned_date: string | null; expiry_date: string | null; undated: boolean; unclassified: boolean; will_expire_at_next_run?: boolean; source?: string | null }
 
 export interface LeaveBalanceFacts {
   employee: { id: string; full_name: string; company_id: string; company_name: string; hire_date: string; country_code: string; employment_status: string; local_today: string };
@@ -49,7 +49,8 @@ export interface LeaveBalanceFacts {
     reasons: string[];
     ledger_net: number;
     future_deducted_days: number;
-    figure_as_of_date: number;
+    /** Days earned through the chosen date BEFORE approved future leave is taken off (the figure HR types). Null when the database could not work it out (it then refuses). */
+    figure_as_of_date: number | null;
     pending_request_days: number;
     has_ledger_history: boolean;
     has_opening_balance: boolean;
@@ -57,6 +58,8 @@ export interface LeaveBalanceFacts {
     reconstructable: boolean;
     reconstruct_note: string | null;
     fresh_start_allowed: boolean;
+    /** The database's own answer (the planner's safe path): an unconfirmed employee the monthly job may accrue once the owner switches it on. */
+    safe_unconfirmed_path?: boolean;
     current: ConfirmationRecord | null;
     history: ConfirmationRecord[];
   };
@@ -66,6 +69,11 @@ export interface LeaveBalanceFacts {
     spendable: number;
     unclassified_days: number;
     undated_days: number;
+    lapsing_days?: number;
+    review_needed?: number;
+    has_ledger_history?: boolean;
+    /** The database's own answer: a zero Recovery confirmation is allowed only when there is no Recovery history at all. */
+    fresh_zero_allowed?: boolean;
     credits: RecoveryCredit[];
     reconstructable: boolean;
     reconstruct_note: string | null;
@@ -82,13 +90,16 @@ export const signed = (n: number) => (n > 0 ? `+${num(n)}` : n < 0 ? `-${num(Mat
 export const days = (n: number) => `${num(n)} day${Math.abs(n) === 1 ? "" : "s"}`;
 export const cents = (n: number) => Math.round(n * 100);
 
+/** The most days a confirmed figure can be: the same limit as the database (hr_confirm_leave_balances: 0 to 400). One constant for the form, the action and the tests. */
+export const MAX_FIGURE = 400;
+
 /** Blank means "not confirmed"; explicit 0 is a confirmed zero. Returns undefined (blank), a number, or null (not a valid amount). */
 export function parseFigure(raw: string): number | undefined | null {
   const t = raw.trim();
   if (t === "") return undefined;
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   const n = Number(t);
-  return Number.isFinite(n) && n <= 1000 ? n : null;
+  return Number.isFinite(n) && n <= MAX_FIGURE ? n : null;
 }
 
 /** Sum of breakdown rows (in cents, to avoid float drift) and whether it equals the target amount. */
@@ -134,9 +145,26 @@ export interface KindPreview {
   automationNext: string;
 }
 
+/** What HR saw for one kind, kept with the frozen preview so the save can refuse if the computed result or basis is different by then. */
+export interface ReviewedKind { difference: number; resultingBalance: number; entitlementCovered?: number | null; grantDue?: number | null }
+export interface ReviewedSummary { annual: ReviewedKind | null; recovery: ReviewedKind | null }
+
+/** The exact input a preview was computed for. Confirm sends this and nothing the form holds now. */
+export interface FrozenPayload {
+  employeeId: string;
+  confirmedThrough: string;
+  annual: ActionInputAnnual | null;
+  recovery: ActionInputRecovery | null;
+}
+
 export interface LeaveBalancePreview {
   confirmedThrough: string;
   evidenceToken: string;
+  /** The entitlement basis the database issued for THIS preview (lbc_issue_entitlement_basis). Null for a Recovery-only preview. Short-lived and single-use. */
+  basis: { id: string; expiresAt: string } | null;
+  /** The input this preview describes, normalised by the server. Immutable once received. */
+  payload: FrozenPayload;
+  reviewed: ReviewedSummary;
   annual: KindPreview | null;
   recovery: KindPreview | null;
   /** True when HR must give a reason (a current confirmation exists, or a non-zero change touches existing history). */
@@ -162,9 +190,10 @@ export function annualPreview(
 ): KindPreview {
   const a = facts.annual;
   const grantDue = input.mode === "fresh_start" && basis.ok ? basis.grantDue : 0;
-  const difference = confirmationDelta(input.figure, a.figure_as_of_date);
+  const earnedThrough = a.figure_as_of_date as number; // the action refuses a null before it gets here
+  const difference = confirmationDelta(input.figure, earnedThrough);
   // Resulting balance = ledger net + what is posted. A fresh start also grants the entitlement due on the joining date, then the figure is added on top.
-  const posted = input.mode === "fresh_start" ? Math.round((grantDue + input.figure - a.figure_as_of_date) * 100) / 100 : difference;
+  const posted = input.mode === "fresh_start" ? Math.round((grantDue + input.figure - earnedThrough) * 100) / 100 : difference;
   const resulting = Math.round((a.ledger_net + posted) * 100) / 100;
   const notes: string[] = [];
   if (input.mode === "fresh_start") notes.push(`Fresh start: the entitlement due on the joining date (${days(grantDue)}) is granted by this confirmation, then ${days(input.figure)} extra.`);
@@ -174,7 +203,7 @@ export function annualPreview(
   return {
     kind: "annual",
     title: "Annual Leave",
-    current: a.figure_as_of_date,
+    current: earnedThrough,
     hrFigure: input.figure,
     difference: input.mode === "fresh_start" ? posted : difference,
     effectiveDate: facts.confirmed_through,
@@ -196,7 +225,10 @@ export function recoveryPreview(facts: LeaveBalanceFacts, input: { figure: numbe
   if (difference > 0) {
     if (input.acknowledgeUnclassified) notes.push(`${days(difference)} will be kept as unclassified for review: they never expire on their own and are flagged for HR until dates are supplied.`);
     else notes.push(`${days(difference)} will be classified by the dates you gave (${input.breakdown.length} row${input.breakdown.length === 1 ? "" : "s"}). Expiry follows the documented date or the existing Recovery window.`);
-  } else if (difference < 0) notes.push("A lower figure is only accepted when the reduction maps cleanly onto the existing Recovery reduction rules. Otherwise it is refused and the reduction approval must be used.");
+  } else if (difference < 0) {
+    const plan = reductionPlan(facts, -difference);
+    notes.push(plan.ok ? `${days(-difference)} will be taken off one credit (${plan.credit.label}) as a linked reduction. Nothing is rewritten.` : plan.message);
+  }
   else notes.push("The figure matches the spendable Recovery balance: nothing is posted, the confirmation is still recorded.");
   notes.push("No worked day is credited and no Recovery claim is approved by this form.");
   return {
@@ -217,6 +249,46 @@ export function recoveryPreview(facts: LeaveBalanceFacts, input: { figure: numbe
   };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Recovery reductions: which alternative really exists for which kind of credit
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** Credits that an approved Recovery window created. Only these can be lowered by the Recovery window reduction approval (20261108000000: hr_acknowledge_recovery_reduction acts on a window_reduction request). */
+const WINDOW_SOURCES = new Set(["recovery_window", "recovery_window_top_up"]);
+const SOURCE_LABEL: Record<string, string> = {
+  unclassified_confirmation: "a leave balance confirmation without dates",
+  confirmation_dated: "a leave balance confirmation",
+  classified_recovery: "a Recovery classification",
+  holiday_worked: "a worked holiday",
+  recovery_window: "an approved Recovery window",
+  recovery_window_top_up: "an approved Recovery window",
+  opening_balance: "an opening balance",
+};
+export const sourceLabel = (source: string | null | undefined) => (source ? SOURCE_LABEL[source] ?? "an earlier entry" : "an earlier entry");
+
+type SpendableCredit = RecoveryCredit & { label: string };
+
+/**
+ * Mirrors the database rule for a Recovery reduction made through the confirmation (hr_confirm_leave_balances): only ONE spendable credit may hold days, and it
+ * must hold at least the reduction. Otherwise it is refused, and the message names an alternative ONLY when one exists for that kind of credit.
+ */
+export function reductionPlan(facts: LeaveBalanceFacts, reduction: number): { ok: true; credit: SpendableCredit } | { ok: false; message: string } {
+  const spendable = facts.recovery.credits.filter((c) => c.remaining > 0 && !c.will_expire_at_next_run);
+  if (spendable.length === 1 && spendable[0]!.remaining + 0.004 >= reduction) return { ok: true, credit: { ...spendable[0]!, label: sourceLabel(spendable[0]!.source) } };
+  return { ok: false, message: reductionRefusal(facts, reduction) };
+}
+
+export function reductionRefusal(facts: LeaveBalanceFacts, reduction: number): string {
+  const spendable = facts.recovery.credits.filter((c) => c.remaining > 0 && !c.will_expire_at_next_run);
+  const fromWindow = spendable.filter((c) => c.source && WINDOW_SOURCES.has(c.source));
+  const other = spendable.filter((c) => !(c.source && WINDOW_SOURCES.has(c.source)));
+  const head = `The Recovery figure is ${days(reduction)} lower than the spendable balance, and that reduction cannot be matched to a single credit without guessing. Nothing is saved.`;
+  const otherLabels = [...new Set(other.map((c) => sourceLabel(c.source)))].join(", ");
+  if (other.length === 0 && fromWindow.length > 0) return `${head} These days were credited by approved Recovery windows: a reduction for them goes through the Recovery window reduction approval in Approvals, which this form cannot start.`;
+  if (fromWindow.length > 0) return `${head} Days credited by an approved Recovery window can only be lowered by the Recovery window reduction approval in Approvals. For the other days (from ${otherLabels}) OS has no reduction action, so leave this figure as it is and raise it with the owner.`;
+  return `${head} OS has no reduction action for days recorded by ${otherLabels || "an earlier entry"}, so leave the Recovery figure as it is and raise it with the owner.`;
+}
+
 /**
  * Whether HR must give a reason: always when a current confirmation exists for a kind being confirmed (a correction), and when a non-zero change would post to a
  * kind that already has ledger history. A first confirmation with no history, or one that changes nothing, needs none.
@@ -234,6 +306,8 @@ export function reasonNeeded(facts: LeaveBalanceFacts, annual: KindPreview | nul
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 export const STALE_MESSAGE = "The balances changed since you opened this. Reload and confirm again.";
+export const BASIS_STALE_MESSAGE = "The entitlement figures changed or expired since the preview. Preview again before confirming.";
+export const RESULT_CHANGED_MESSAGE = "The result changed since you previewed it. Preview again before confirming.";
 
 /** Database messages that are safe and meant to be shown exactly (written for HR). Anything else is mapped to a generic sentence. */
 const KNOWN: RegExp[] = [
@@ -253,6 +327,10 @@ const KNOWN: RegExp[] = [
   /^The breakdown /,
   /^A reduction /,
   /^The Annual /,
+  /^Part \d+ /,
+  /^This credit /,
+  /^Only an unclassified credit /,
+  /^The parts add up /,
   /^This employee /,
   /^Employee not found/,
 ];
@@ -263,6 +341,7 @@ export interface MappedError { message: string; stale: boolean }
 export function mapConfirmError(error: { message?: string | null; code?: string | null } | null | undefined, fallback = "Could not save. Nothing was changed that you can rely on; reload and check the balances before trying again."): MappedError {
   const message = error?.message ?? "";
   const code = error?.code ?? "";
+  if (/entitlement basis|preview again|basis (has )?expired|basis .*no longer/i.test(message)) return { message: BASIS_STALE_MESSAGE, stale: true };
   if (code === "40001" || /balances changed since you opened/i.test(message)) return { message: STALE_MESSAGE, stale: true };
   if (code === "42501" || /permission denied|row-level security|not authori[sz]ed/i.test(message)) return { message: "Only an active HR Admin of this employee's company can confirm leave balances.", stale: false };
   if (code === "23505" || /idempotency|already used/i.test(message)) return { message: "This confirmation was already saved with different figures. Reload and review the current balances.", stale: false };
@@ -323,3 +402,26 @@ export function automationLine(j: AutomationJobStatus): string {
   const held = j.counts.held ?? j.counts.refused;
   return `${j.label}: on, last run ${when}${j.outcome ? ` (${j.outcome.replace(/_/g, " ")})` : ""}${j.reason ? `: ${j.reason}` : ""}${typeof held === "number" && held > 0 ? `, ${held} held for review` : ""}.`;
 }
+
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Recovery classification preview (hr_preview_recovery_classification, read-only)
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+export interface ClassificationPart { days: number; earnedDate: string | null; expiryDate: string; note: string | null; lapsed: boolean }
+export interface ClassificationPreview {
+  creditId: string;
+  creditRemaining: number;
+  parts: ClassificationPart[];
+  lapsingDays: number;
+  spendableNow: number;
+  spendableAfter: number;
+  /** Plain-word problems that are not the per-part lapsed acknowledgement (that has its own tick). Empty when only acknowledgements are missing. */
+  problems: string[];
+  evidenceToken: string;
+  /** The exact rows this preview describes. The save sends these rows and only the parts that are lapsed AND ticked carry an acknowledgement. */
+  rows: BreakdownRow[];
+}
+
+/** What the later expiry run records for a lapsed part, in words HR can read. */
+export const lapsedSweepText = (p: ClassificationPart) => `Not spendable: the next expiry run records the expiry of ${days(p.days)} (expired on ${p.expiryDate}).`;

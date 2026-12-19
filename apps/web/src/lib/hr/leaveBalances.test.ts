@@ -128,3 +128,23 @@ describe("automation status", () => {
     expect(parseAutomationStatus([])).toBeNull();
   });
 });
+
+describe("QA pass: limits, Annual basis arithmetic and reduction wording", () => {
+  it("figures are limited to 400, the database's limit", () => {
+    expect(parseFigure("400")).toBe(400);
+    expect(parseFigure("400.01")).toBeNull();
+    expect(parseFigure("1000")).toBeNull();
+  });
+  it("30 earned through today, 5 reserved for future approved leave, 25 available: confirming 30 posts zero and keeps 25 available", () => {
+    const f = makeFacts({ annual: { ledger_net: 25, future_deducted_days: 5, figure_as_of_date: 30 } });
+    const p = annualPreview(f, { figure: 30, mode: "imported_balance" }, { ok: true, entitlementCovered: 48, grantDue: 0 });
+    expect(p).toMatchObject({ current: 30, difference: 0, resultingBalance: 25, alreadyDeducted: 5 });
+  });
+  it("a stale or expired basis message from the database becomes the plain preview-again sentence", () => {
+    const m = mapConfirmError({ code: "40001", message: "The entitlement basis has expired. Preview again." });
+    expect(m).toEqual({ message: "The entitlement figures changed or expired since the preview. Preview again before confirming.", stale: true });
+  });
+  it("Recovery part and credit messages written for HR are passed through", () => {
+    expect(mapConfirmError({ code: "P0001", message: "Part 2 expired on 2026-06-01. It would not be spendable." }).message).toMatch(/^Part 2 expired/);
+  });
+});

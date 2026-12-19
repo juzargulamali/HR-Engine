@@ -5,17 +5,29 @@ import { z } from "zod";
 import { canEditEmployeeCore, computeConfirmationBasis, type FteFractionPeriod } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { readLeaveBalanceFacts, type RpcClient } from "@/lib/hr/leaveBalanceData";
 import {
   annualPreview,
   breakdownProblem,
+  cents,
+  type ClassificationPart,
+  type ClassificationPreview,
   DEDUCTION_STATEMENT,
+  days as fmtDays,
   mapConfirmError,
+  MAX_FIGURE,
   reasonNeeded,
   recoveryPreview,
+  reductionRefusal,
+  RESULT_CHANGED_MESSAGE,
+  BASIS_STALE_MESSAGE,
   type BreakdownRow,
+  type KindPreview,
   type LeaveBalanceFacts,
   type LeaveBalancePreview,
+  type ReviewedKind,
+  type ReviewedSummary,
 } from "@/lib/hr/leaveBalances";
 
 /**
@@ -23,10 +35,14 @@ import {
  * hr_classify_recovery_credit) through the signed-in user's own session, so the database decides who may see and change what. The only thing computed here is the
  * Annual entitlement basis, by the shared domain calculator (computeConfirmationBasis), from the employee's own country, hire date and contract history read with the
  * same session: a figure sent by the form is never trusted for entitlement.
+ *
+ * QA pass (PR #131, DESIGN2 D1/D6): the entitlement numbers never reach the user-client confirm RPC. The PREVIEW computes the basis and asks the database to issue a
+ * short-lived, single-use basis row (lbc_issue_entitlement_basis, service role only) with the ADMIN client, and only after the session user was verified as an HR Admin
+ * of the employee's company; the browser keeps that basis id with the frozen preview, and the confirm RPC (user client) receives only {figure, mode, basis_id}.
  */
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose the date the figures are through.");
-const figure = z.number({ message: "Enter days as a number." }).min(0, "Days cannot be negative.").max(1000, "That is more days than a balance can hold.");
+const figure = z.number({ message: "Enter days as a number." }).min(0, "Days cannot be negative.").max(MAX_FIGURE, `Days must be between 0 and ${MAX_FIGURE}.`);
 const row = z.object({
   days: z.number().positive("Each row needs more than 0 days."),
   earned_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
@@ -42,21 +58,35 @@ const previewSchema = z.object({
   annual: annualSchema.nullable(),
   recovery: recoverySchema.nullable(),
 });
+const reviewedKind = z.object({ difference: z.number(), resultingBalance: z.number(), entitlementCovered: z.number().nullish(), grantDue: z.number().nullish() });
 const confirmSchema = previewSchema.extend({
   reason: z.string().trim().max(500, "The reason must be 500 characters or fewer.").optional(),
   evidenceToken: z.string().min(1, "Reload the balances before confirming.").max(200),
   idempotencyKey: z.string().min(8).max(100),
   understood: z.literal(true, { message: "Tick the box to confirm you have checked the figures." }),
+  /** The basis the database issued for the preview HR reviewed (Annual only). */
+  basisId: z.string().uuid().nullish(),
+  /** What HR saw: the save refuses (and asks for a new preview) when the result it computes now is different. */
+  reviewed: z.object({ annual: reviewedKind.nullable(), recovery: reviewedKind.nullable() }),
+});
+const classifyRow = row.extend({ acknowledge_lapsed: z.boolean().optional() });
+const classifyPreviewSchema = z.object({
+  employeeId: z.string().uuid(),
+  creditId: z.string().uuid(),
+  breakdown: z.array(row).min(1, "Add at least one row.").max(50),
 });
 const classifySchema = z.object({
   employeeId: z.string().uuid(),
   creditId: z.string().uuid(),
-  breakdown: z.array(row).min(1, "Add at least one row.").max(50),
+  breakdown: z.array(classifyRow).min(1, "Add at least one row.").max(50),
   reason: z.string().trim().min(1, "A reason is required.").max(500, "The reason must be 500 characters or fewer."),
   evidenceToken: z.string().min(1).max(200),
   idempotencyKey: z.string().min(8).max(100),
+  /** What HR reviewed: the save refuses when the preview it computes now differs. */
+  reviewed: z.object({ lapsingDays: z.number(), spendableAfter: z.number() }),
 });
 
+export interface ClassificationPreviewOutcome { error: string | null; preview: ClassificationPreview | null }
 export interface FactsOutcome { error: string | null; facts: LeaveBalanceFacts | null }
 export interface PreviewOutcome { error: string | null; preview: LeaveBalancePreview | null }
 export interface ConfirmedKind { confirmation_id: string; kind: string; posted_delta: number; resulting_balance: number; ledger_entry_id: string | null; status: string; unclassified_days?: number }
@@ -66,6 +96,7 @@ export interface ClassifyOutcome { error: string | null; stale: boolean; result:
 
 type Failure = { error: string };
 interface Prepared {
+  userId: string;
   supabase: Awaited<ReturnType<typeof createClient>>;
   rpc: RpcClient;
   facts: LeaveBalanceFacts;
@@ -93,7 +124,7 @@ async function prepare(employeeId: string, confirmedThrough: string | null): Pro
   const rpc = supabase as unknown as RpcClient;
   const read = await readLeaveBalanceFacts(rpc, employee.id, confirmedThrough);
   if (!read.facts) return { error: "Could not load the leave balances. Nothing was saved. Try again." };
-  return { supabase, rpc, facts: read.facts, employee };
+  return { userId: session.userId, supabase, rpc, facts: read.facts, employee };
 }
 
 /** The Annual basis for the chosen date: contract history is read (Poland only) with the viewer's session; a failed read is an error, never "no history". */
@@ -122,22 +153,52 @@ function dateProblem(facts: LeaveBalanceFacts, confirmedThrough: string, annual:
 
 function recoveryProblem(r: z.infer<typeof recoverySchema>, facts: LeaveBalanceFacts): string | null {
   const increase = Math.round((r.figure - facts.recovery.spendable) * 100) / 100;
-  if (increase <= 0) return null;
+  if (increase < 0) {
+    // Same rule as the database: one spendable credit must hold the whole reduction. The refusal only names an alternative that exists for that kind of credit.
+    const spendable = facts.recovery.credits.filter((c) => c.remaining > 0 && !c.will_expire_at_next_run);
+    return spendable.length === 1 && spendable[0]!.remaining + 0.004 >= -increase ? null : reductionRefusal(facts, -increase);
+  }
+  if (increase === 0) return null;
   if (r.acknowledgeUnclassified) return null;
   return breakdownProblem(r.breakdown as BreakdownRow[], increase, facts.employee.local_today);
 }
 
-function buildPreview(facts: LeaveBalanceFacts, d: z.infer<typeof previewSchema>, annualBasisResult: ReturnType<typeof computeConfirmationBasis> | null): LeaveBalancePreview {
+function reviewedOf(p: KindPreview | null): ReviewedKind | null {
+  return p ? { difference: p.difference, resultingBalance: p.resultingBalance, entitlementCovered: p.entitlementCovered, grantDue: p.grantDue ?? 0 } : null;
+}
+const same = (a: number | null | undefined, b: number | null | undefined) => (a ?? null) === null || (b ?? null) === null ? (a ?? null) === (b ?? null) : cents(a as number) === cents(b as number);
+function reviewedMatches(a: ReviewedKind | null, b: ReviewedKind | null): boolean {
+  if (!a || !b) return a === b;
+  return same(a.difference, b.difference) && same(a.resultingBalance, b.resultingBalance) && same(a.entitlementCovered ?? null, b.entitlementCovered ?? null) && same(a.grantDue ?? 0, b.grantDue ?? 0);
+}
+
+/** The Annual figure the database could not work out for this date (it refuses such a date): never preview or save against an unknown. */
+function annualUnknown(facts: LeaveBalanceFacts, annual: boolean): string | null {
+  if (annual && (facts.annual.figure_as_of_date === null || facts.annual.figure_as_of_date === undefined)) {
+    return `The Annual Leave earned through ${facts.confirmed_through} could not be worked out reliably, so it cannot be confirmed for that date.${facts.annual.reasons.length ? ` ${facts.annual.reasons[0]}` : " Try the figure the person has today instead."}`;
+  }
+  return null;
+}
+
+function buildPreview(
+  facts: LeaveBalanceFacts,
+  d: z.infer<typeof previewSchema>,
+  annualBasisResult: ReturnType<typeof computeConfirmationBasis> | null,
+  basis: { id: string; expiresAt: string } | null,
+): LeaveBalancePreview {
   const annual = d.annual && annualBasisResult ? annualPreview(facts, d.annual, annualBasisResult.ok ? { ok: true, entitlementCovered: annualBasisResult.entitlementCovered, grantDue: annualBasisResult.grantDue } : annualBasisResult) : null;
   const recovery = d.recovery ? recoveryPreview(facts, { figure: d.recovery.figure, breakdown: d.recovery.breakdown as BreakdownRow[], acknowledgeUnclassified: d.recovery.acknowledgeUnclassified }) : null;
   const exceptions: string[] = [];
   if (d.annual) for (const r of facts.annual.reasons) exceptions.push(`Annual Leave: ${r}`);
   if (d.recovery) for (const r of facts.recovery.reasons) exceptions.push(`Recovery Leave: ${r}`);
-  if (facts.annual.pending_request_days > 0 && d.annual) exceptions.push(`${facts.annual.pending_request_days} Annual day${facts.annual.pending_request_days === 1 ? "" : "s"} of pending requests are not counted: they are not deducted yet.`);
+  if (facts.annual.pending_request_days > 0 && d.annual) exceptions.push(`${facts.annual.pending_request_days} Annual day${facts.annual.pending_request_days === 1 ? "" : "s"} of pending requests are not counted: they are not reserved or deducted yet.`);
   const why = reasonNeeded(facts, annual, recovery);
   return {
     confirmedThrough: facts.confirmed_through,
     evidenceToken: facts.evidence_token,
+    basis,
+    payload: { employeeId: d.employeeId, confirmedThrough: d.confirmedThrough, annual: d.annual, recovery: d.recovery },
+    reviewed: { annual: reviewedOf(annual), recovery: reviewedOf(recovery) } satisfies ReviewedSummary,
     annual,
     recovery,
     reasonRequired: why.required,
@@ -146,6 +207,37 @@ function buildPreview(facts: LeaveBalanceFacts, d: z.infer<typeof previewSchema>
     deductionStatement: DEDUCTION_STATEMENT,
     facts,
   };
+}
+
+/**
+ * Has the database issue the entitlement basis for this preview, with the ADMIN client (the function is service-role only). The caller has already been verified
+ * as a signed-in HR Admin of the employee's company (prepare), and the function re-checks the actor itself. A failure is an error, never a preview without a basis.
+ */
+async function issueBasis(p: Prepared, mode: "fresh_start" | "imported_balance", confirmedThrough: string, basis: ReturnType<typeof computeConfirmationBasis>): Promise<Failure | { id: string; expiresAt: string }> {
+  try {
+    const admin = createAdminClient() as unknown as RpcClient;
+    const { data, error } = await admin.rpc("lbc_issue_entitlement_basis", {
+      p_actor: p.userId,
+      p_employee_id: p.employee.id,
+      p_confirmed_through: confirmedThrough,
+      p_mode: mode,
+      p_entitlement_covered: basis.ok ? basis.entitlementCovered : null,
+      p_grant_due: basis.ok ? basis.grantDue : 0,
+      p_basis: basis.ok ? basis.basis : null,
+      p_missing_reason: basis.ok ? null : basis.reason,
+    });
+    const r = data as { basis_id?: unknown; expires_at?: unknown } | null;
+    if (error || !r || typeof r.basis_id !== "string" || typeof r.expires_at !== "string") {
+      if (error) {
+        const m = mapConfirmError(error, "Could not prepare the entitlement figures. Nothing was saved. Try again.");
+        return { error: m.message };
+      }
+      return { error: "Could not prepare the entitlement figures. Nothing was saved. Try again." };
+    }
+    return { id: r.basis_id, expiresAt: r.expires_at };
+  } catch {
+    return { error: "Could not prepare the entitlement figures. Nothing was saved. Try again." };
+  }
 }
 
 /** Loads the facts for an employee and date (the form calls this when the date changes or after a stale refusal). Read-only. */
@@ -158,8 +250,9 @@ export async function loadLeaveBalanceFacts(input: { employeeId: string; confirm
 }
 
 /**
- * Preview BEFORE saving: current amount, HR figure, exact signed difference, effective date, resulting balance, exceptions and what automation does next.
- * Read-only: nothing is posted. Uses the facts function for the figures and the shared domain calculator for the Annual entitlement basis.
+ * Preview BEFORE saving: current amount, HR figure, exact signed difference, effective date, resulting balance, exceptions and what automation does next. Posts
+ * nothing; for Annual it has the database issue the entitlement basis (a short-lived, single-use record, not a balance). The reply carries the normalised input and the
+ * basis id: the form freezes them, and the save sends exactly them. Uses the facts function for the figures and the shared domain calculator for the Annual basis.
  */
 export async function previewLeaveBalanceConfirmation(input: z.input<typeof previewSchema>): Promise<PreviewOutcome> {
   const parsed = previewSchema.safeParse(input);
@@ -168,36 +261,43 @@ export async function previewLeaveBalanceConfirmation(input: z.input<typeof prev
   if (!d.annual && !d.recovery) return { error: "Enter the remaining Annual days, the remaining Recovery days, or both. A blank field is left unconfirmed.", preview: null };
   const prep = await prepare(d.employeeId, d.confirmedThrough);
   if ("error" in prep) return { error: prep.error, preview: null };
-  const problem = dateProblem(prep.facts, d.confirmedThrough, !!d.annual, !!d.recovery, d.annual?.mode ?? null);
+  const problem = dateProblem(prep.facts, d.confirmedThrough, !!d.annual, !!d.recovery, d.annual?.mode ?? null) ?? annualUnknown(prep.facts, !!d.annual);
   if (problem) return { error: problem, preview: null };
   if (d.recovery) {
     const rp = recoveryProblem(d.recovery, prep.facts);
     if (rp) return { error: rp, preview: null };
   }
   let basis: ReturnType<typeof computeConfirmationBasis> | null = null;
+  let issued: { id: string; expiresAt: string } | null = null;
   if (d.annual) {
     const b = await annualBasis(prep, d.annual.mode, d.confirmedThrough);
     if ("error" in b) return { error: b.error, preview: null };
     basis = b.basis;
     if (!basis.ok && d.annual.mode === "fresh_start") return { error: `A fresh start needs the entitlement due on the joining date, which could not be worked out: ${basis.reason}`, preview: null };
+    const i = await issueBasis(prep, d.annual.mode, d.confirmedThrough, basis);
+    if ("error" in i) return { error: i.error, preview: null };
+    issued = i;
   }
-  return { error: null, preview: buildPreview(prep.facts, d, basis) };
+  return { error: null, preview: buildPreview(prep.facts, d, basis, issued) };
 }
 
 /**
  * Saves the confirmation in ONE database call (hr_confirm_leave_balances): fresh access and evidence checks, locks, idempotency and the audit row all happen there,
- * so a failure leaves nothing partial. The idempotency key belongs to one form instance; the same key sent twice returns the same result. A stale evidence token is
- * refused with the database's own message and the form offers a safe reload. Success is only reported when the database returned a result.
+ * so a failure leaves nothing partial. It saves the FROZEN preview: the input and basis id the preview was computed for, the evidence token it carried and its
+ * idempotency key (the same key sent twice returns the same result). Before calling the database it recomputes the result and refuses, asking for a new preview, when
+ * the result or the entitlement basis is no longer what HR reviewed. The entitlement numbers are never sent to the database by this function: only the basis id.
+ * A stale evidence token or an expired basis is refused with plain words and the form offers a safe reload. Success is only reported when the database returned a result.
  */
 export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>): Promise<ConfirmOutcome> {
   const parsed = confirmSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input.", stale: false, result: null };
   const d = parsed.data;
   if (!d.annual && !d.recovery) return { error: "Enter the remaining Annual days, the remaining Recovery days, or both. A blank field is left unconfirmed.", stale: false, result: null };
+  if (d.annual && !d.basisId) return { error: BASIS_STALE_MESSAGE, stale: true, result: null };
   const prep = await prepare(d.employeeId, d.confirmedThrough);
   if ("error" in prep) return { error: prep.error, stale: false, result: null };
 
-  const problem = dateProblem(prep.facts, d.confirmedThrough, !!d.annual, !!d.recovery, d.annual?.mode ?? null);
+  const problem = dateProblem(prep.facts, d.confirmedThrough, !!d.annual, !!d.recovery, d.annual?.mode ?? null) ?? annualUnknown(prep.facts, !!d.annual);
   if (problem) return { error: problem, stale: false, result: null };
   if (d.recovery) {
     const rp = recoveryProblem(d.recovery, prep.facts);
@@ -205,18 +305,23 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
   }
 
   let pAnnual: Record<string, unknown> | null = null;
-  let annualP = null;
+  let annualP: KindPreview | null = null;
   if (d.annual) {
     const b = await annualBasis(prep, d.annual.mode, d.confirmedThrough);
     if ("error" in b) return { error: b.error, stale: false, result: null };
     const basis = b.basis;
     if (!basis.ok && d.annual.mode === "fresh_start") return { error: `A fresh start needs the entitlement due on the joining date, which could not be worked out: ${basis.reason}`, stale: false, result: null };
     annualP = annualPreview(prep.facts, d.annual, basis.ok ? { ok: true, entitlementCovered: basis.entitlementCovered, grantDue: basis.grantDue } : basis);
-    pAnnual = basis.ok
-      ? { figure: d.annual.figure, mode: d.annual.mode, entitlement_covered: basis.entitlementCovered, grant_due: basis.grantDue, basis: basis.basis, basis_missing_reason: null }
-      : { figure: d.annual.figure, mode: d.annual.mode, entitlement_covered: null, grant_due: 0, basis: null, basis_missing_reason: basis.reason };
+    // Only the figure, the mode and the id of the basis the database issued: the database takes the entitlement numbers from that record, never from this call.
+    pAnnual = { figure: d.annual.figure, mode: d.annual.mode, basis_id: d.basisId };
   }
   const recoveryP = d.recovery ? recoveryPreview(prep.facts, { figure: d.recovery.figure, breakdown: d.recovery.breakdown as BreakdownRow[], acknowledgeUnclassified: d.recovery.acknowledgeUnclassified }) : null;
+
+  // The result or basis HR reviewed must still be the result computed now; otherwise a new preview is required (nothing is sent to the database).
+  if (!reviewedMatches(d.reviewed.annual, reviewedOf(annualP)) || !reviewedMatches(d.reviewed.recovery, reviewedOf(recoveryP))) {
+    return { error: RESULT_CHANGED_MESSAGE, stale: true, result: null };
+  }
+
   const pRecovery = d.recovery
     ? {
         figure: d.recovery.figure,
@@ -239,15 +344,68 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
   });
   if (error || !data || typeof data !== "object") {
     const m = mapConfirmError(error);
+    // The database's own refusal of a Recovery reduction names an approval that exists only for window credits: say what really exists for these credits.
+    if (/reduction approval|lower than the shared balance/i.test(error?.message ?? "") && d.recovery) {
+      return { error: reductionRefusal(prep.facts, Math.max(0, Math.round((prep.facts.recovery.spendable - d.recovery.figure) * 100) / 100)), stale: false, result: null };
+    }
     return { error: m.message, stale: m.stale, result: null };
   }
   REVALIDATE(d.employeeId);
   return { error: null, stale: false, result: data as ConfirmResult };
 }
 
+type DbPiece = { days: number; earned_date: string | null; expiry_date: string; note?: string | null; will_expire_at_next_run?: boolean; needs_acknowledge_lapsed?: boolean };
+/** A part that has expired and so needs the person's own tick. The database names it per part; the older field is read when the newer one is absent. */
+const isLapsed = (p: DbPiece | undefined) => (p?.needs_acknowledge_lapsed ?? p?.will_expire_at_next_run) === true;
+interface DbClassPreview { valid?: boolean; problems?: unknown; credit_remaining?: number; pieces?: DbPiece[]; lapsing_days?: number; spendable_now?: number; spendable_after?: number; evidence_token?: string }
+
+const LAPSED_PROBLEM = /acknowledge_lapsed|would not be spendable/i;
+
+/** Reads hr_preview_recovery_classification (read-only) for the rows exactly as typed. Returns the database's answer or a plain error. */
+async function readClassificationPreview(prep: Prepared, creditId: string, rows: { days: number; earned_date?: string | null; expiry_date?: string | null; note?: string | null; acknowledge_lapsed?: boolean }[]): Promise<Failure | { db: DbClassPreview }> {
+  const { data, error } = await prep.rpc.rpc("hr_preview_recovery_classification", {
+    p_employee_id: prep.employee.id,
+    p_credit_id: creditId,
+    p_breakdown: rows.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null, ...(r.acknowledge_lapsed ? { acknowledge_lapsed: true } : {}) })),
+  });
+  if (error || !data || typeof data !== "object") return { error: mapConfirmError(error, "Could not prepare the classification preview. Nothing was changed. Try again.").message };
+  return { db: data as DbClassPreview };
+}
+
+/**
+ * Read-only preview of classifying an unclassified Recovery credit (hr_preview_recovery_classification): every part with its dates and amount, which parts have already
+ * lapsed (they need the person's own explicit tick), the spendable total before and after, and what the later expiry run records. Posts nothing.
+ */
+export async function previewRecoveryClassification(input: z.input<typeof classifyPreviewSchema>): Promise<ClassificationPreviewOutcome> {
+  const parsed = classifyPreviewSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input.", preview: null };
+  const d = parsed.data;
+  const prep = await prepare(d.employeeId, null);
+  if ("error" in prep) return { error: prep.error, preview: null };
+  const credit = prep.facts.recovery.credits.find((c) => c.id === d.creditId);
+  if (!credit || !credit.unclassified) return { error: "That credit is not waiting for classification. Reload and check.", preview: null };
+  const bp = breakdownProblem(d.breakdown as BreakdownRow[], credit.remaining, prep.facts.employee.local_today);
+  if (bp) return { error: bp, preview: null };
+  const r = await readClassificationPreview(prep, d.creditId, d.breakdown);
+  if ("error" in r) return { error: r.error, preview: null };
+  const db = r.db;
+  const pieces = Array.isArray(db.pieces) ? db.pieces : [];
+  const probs = Array.isArray(db.problems) ? (db.problems as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  const other = probs.filter((x) => !LAPSED_PROBLEM.test(x));
+  if (typeof db.spendable_now !== "number" || typeof db.spendable_after !== "number" || typeof db.evidence_token !== "string") return { error: "Could not prepare the classification preview. Nothing was changed. Try again.", preview: null };
+  const parts: ClassificationPart[] = pieces.map((p) => ({ days: Number(p.days), earnedDate: p.earned_date ?? null, expiryDate: String(p.expiry_date), note: p.note ?? null, lapsed: isLapsed(p) }));
+  // Fewer parts than rows means the database refused a row for another reason: that reason is in `other`; there is nothing safe to tick yet.
+  return {
+    error: null,
+    preview: { creditId: d.creditId, creditRemaining: Number(db.credit_remaining ?? credit.remaining), parts, lapsingDays: Number(db.lapsing_days ?? 0), spendableNow: db.spendable_now, spendableAfter: db.spendable_after, problems: parts.length === d.breakdown.length ? other : [...other, ...(other.length ? [] : ["Check each row: a date or an amount was not accepted."])], evidenceToken: db.evidence_token, rows: d.breakdown as BreakdownRow[] },
+  };
+}
+
 /**
  * Classifies the REMAINING units of an unclassified Recovery credit once (hr_classify_recovery_credit): rows of days with an earned or documented expiry date that
  * add up to the credit's remaining days exactly. The balance is never duplicated; the database links the result to the credit and refuses a second classification.
+ * A part whose expiry has already passed is saved only when HR ticked THAT part (`acknowledge_lapsed` on the row): the acknowledgement is sent per part, only for parts the
+ * database's own preview identifies as lapsed, and never by default. The database rechecks everything on save.
  */
 export async function classifyRecoveryCredit(input: z.input<typeof classifySchema>): Promise<ClassifyOutcome> {
   const parsed = classifySchema.safeParse(input);
@@ -259,10 +417,28 @@ export async function classifyRecoveryCredit(input: z.input<typeof classifySchem
   if (!credit || !credit.unclassified) return { error: "That credit is not waiting for classification. Reload and check.", stale: false, result: null };
   const bp = breakdownProblem(d.breakdown as BreakdownRow[], credit.remaining, prep.facts.employee.local_today);
   if (bp) return { error: bp, stale: false, result: null };
+
+  // Ask the database which parts are lapsed NOW (rows without any acknowledgement), so an acknowledgement is only ever sent for a part that is really lapsed and was ticked.
+  const r = await readClassificationPreview(prep, d.creditId, d.breakdown.map((x) => ({ ...x, acknowledge_lapsed: false })));
+  if ("error" in r) return { error: r.error, stale: false, result: null };
+  const pieces = Array.isArray(r.db.pieces) ? r.db.pieces : [];
+  const probs = Array.isArray(r.db.problems) ? (r.db.problems as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  const other = probs.filter((x) => !LAPSED_PROBLEM.test(x));
+  if (other.length > 0 || pieces.length !== d.breakdown.length) return { error: other[0] ?? "Check each row: a date or an amount was not accepted.", stale: false, result: null };
+  if (typeof r.db.evidence_token === "string" && r.db.evidence_token !== d.evidenceToken) return { error: "The balances changed since you opened this. Reload and confirm again.", stale: true, result: null };
+  if (cents(Number(r.db.lapsing_days ?? 0)) !== cents(d.reviewed.lapsingDays) || cents(Number(r.db.spendable_after ?? NaN)) !== cents(d.reviewed.spendableAfter)) return { error: RESULT_CHANGED_MESSAGE, stale: true, result: null };
+  const rows: Record<string, unknown>[] = [];
+  for (const [i, x] of d.breakdown.entries()) {
+    const lapsed = isLapsed(pieces[i]);
+    if (lapsed && x.acknowledge_lapsed !== true) {
+      return { error: `Part ${i + 1} expired on ${pieces[i]!.expiry_date}. It would not be spendable, and the next expiry run would record its expiry. Tick that part to confirm you accept this, or change its dates.`, stale: false, result: null };
+    }
+    rows.push({ days: x.days, earned_date: x.earned_date || null, expiry_date: x.expiry_date || null, note: x.note || null, ...(lapsed ? { acknowledge_lapsed: true } : {}) });
+  }
   const { data, error } = await prep.rpc.rpc("hr_classify_recovery_credit", {
     p_employee_id: d.employeeId,
     p_credit_id: d.creditId,
-    p_breakdown: d.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date || null, expiry_date: r.expiry_date || null, note: r.note || null })),
+    p_breakdown: rows,
     p_reason: d.reason,
     p_evidence_token: d.evidenceToken,
     p_idempotency_key: d.idempotencyKey,
