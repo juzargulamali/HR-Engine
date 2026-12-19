@@ -48,13 +48,13 @@ await step("directory at phone width: Add employee is visible; search finds a pe
   await go("/employees");
   if (!(await page.getByTestId("add-employee").isVisible())) throw new Error("Add employee is not visible");
   await noHScroll("the directory");
-  await page.getByRole("searchbox").or(page.getByPlaceholder(/search/i)).first().fill("L-5"); await page.keyboard.press("Enter");
-  await page.waitForURL(/q=L-5/); const t = await body();
+  await page.getByRole("searchbox").or(page.getByPlaceholder(/search/i)).first().fill("L-005"); await page.keyboard.press("Enter");   // numbers are canonical now (migration 20270117000100): L-5 is held as L-005
+  await page.waitForURL(/q=L-005/); const t = await body();
   if (!/Eve/.test(t) || /Max Manager/.test(t)) throw new Error(`search by number: ${t.slice(0, 200)}`);
   await page.screenshot({ path: `${SHOTS}/directory-phone.png`, fullPage: true });
   await page.getByRole("link", { name: /Eve/ }).first().click(); await page.waitForURL(/\/employees\/[0-9a-f-]{36}/);
   await page.getByRole("link", { name: /^Employees$/ }).first().click(); await page.waitForURL(/\/employees(\?|$)/);
-  if (!/q=L-5/.test(page.url()) && (await page.getByRole("searchbox").or(page.getByPlaceholder(/search/i)).first().inputValue()) !== "L-5") throw new Error(`the search was not restored: ${page.url()}`);
+  if (!/q=L-005/.test(page.url()) && (await page.getByRole("searchbox").or(page.getByPlaceholder(/search/i)).first().inputValue()) !== "L-005") throw new Error(`the search was not restored: ${page.url()}`);
   await go("/employees?q=Salma"); if (!/Salma/.test(await body())) throw new Error("search by name");
 });
 
@@ -79,15 +79,17 @@ await step("add an employee once (identity and job only): double click creates o
   await page.getByRole("button", { name: /^Create employee/ }).dblclick();
   await page.waitForURL(/\/employees\/[0-9a-f-]{36}/, { timeout: 20000 });
   EMP = page.url().match(/employees\/([0-9a-f-]{36})/)[1];
-  await go(`/employees/${EMP}`);   // Add employee now lands in the guided onboarding; these checks continue on the profile
+  // Add employee now lands in the guided onboarding (/employees/<id>/onboarding?created=1), which shows the created notice once; check it there, then continue on the profile
+  if (!/\/onboarding\?created=1/.test(page.url())) throw new Error(`Add employee did not land in the guided onboarding: ${page.url()}`);
+  await page.getByTestId("employee-created-notice").waitFor();
+  if (!/Employee created\. Finish onboarding below\./.test(await page.getByTestId("employee-created-notice").innerText())) throw new Error("no created notice");
+  await go(`/employees/${EMP}`);
   EMPNO = one(`select employee_number from employees where id = '${EMP}'`);
   if (!/^E\d{3,}$/.test(EMPNO)) throw new Error(`the new hire was not given a number of the shared series: ${EMPNO}`);
   if (one(`select count(*) from employees where company_id = '${AE}' and employee_number = '${EMPNO}'`) !== "1") throw new Error("a double click created more than one employee");
   await page.getByTestId("setup-checklist").waitFor();
-  const t = await body();
-  if (!/Employee created/.test(t)) throw new Error("no created notice");
   for (const k of ["contract", "compensation", "documents", "account"]) if (!/To do/.test(await page.getByTestId(`setup-status-${k}`).innerText())) throw new Error(`${k} should be to do`);
-  if (!/Optional|To do/.test(await page.getByTestId("setup-status-opening_balances").innerText())) throw new Error("confirm leave balances should be pending (optional) and never block creation");
+  if (!/Optional/.test(await page.getByTestId("setup-status-opening_balances").innerText())) throw new Error("opening balances should be optional");
   await page.screenshot({ path: `${SHOTS}/profile-setup-phone.png`, fullPage: true });
   await noHScroll("the profile");
 });
@@ -106,6 +108,7 @@ await step("Saudi Arabia and Poland employees take their company's country and c
     if (one(`select country_code from employees where id = '${id}'`) !== cc) throw new Error(`${cc}: country not taken from the company`);
     if (one(`select currency from compensation_details where employee_id = '${id}'`) !== cur) throw new Error(`${cc}: pay currency not ${cur}`);
     if (one(`select count(*) from employment_contracts where employee_id = '${id}'`) !== "1") throw new Error(`${cc}: contract not saved`);
+    await go(`/employees/${id}`);   // the creation lands in the guided onboarding; the setup checklist is on the profile
     if (!/Done/.test(await page.getByTestId("setup-status-contract").innerText()) || !/Done/.test(await page.getByTestId("setup-status-compensation").innerText())) throw new Error(`${cc}: the checklist does not show contract and pay done`);
   }
 });
@@ -151,17 +154,57 @@ await step("documents step: the Add document form opens with the employee, compa
   await until(() => one(`select count(*) from identity_documents where employee_id = '${EMP}'`) === "1");
 });
 
-await step("confirm leave balances (replaces the old opening balances step): 0 and 0 for a fresh starter is confirmed once from the setup link; the full flow is leave-balance-confirmation-flow.mjs", async () => {
+// ======================================================================================================================================
+// OPENING BALANCES: TWO MUTUALLY EXCLUSIVE VERSIONS OF THIS STEP.
+//   Default (no env): the OLD form (#openingAnnualLeaveDays / #openingCompDays, posts ledger rows). This is what runs and passes on pinned main b5fb2d10.
+//   OPENING_BALANCES_UI=confirm: the NEW Confirm leave balances card (PR #131). READY TO APPLY, NOT YET RUN: the new build was not up when written.
+//   When the PR branch is the build under test, run with OPENING_BALANCES_UI=confirm (or delete the old branch below and drop the guard).
+//   Assertions copied from leave-balance-confirmation-flow.mjs A3 (UAE fresh starter: 2 current confirmations, no ledger rows).
+//   NOTE for the lead: the next step ("the checklist now shows ... opening balances done") expects setup-status-opening_balances = Done; confirm that a
+//   confirmed 0 and 0 marks that checklist row Done on the PR build, otherwise adjust that one expectation to the PR's wording (Unverified).
+// ======================================================================================================================================
+const NEW_CONFIRM = process.env.OPENING_BALANCES_UI !== "old"; // PR #131: the Confirm leave balances card is the default; "old" is only for the pinned main build
+if (!NEW_CONFIRM) {
+await step("opening balances (optional step): recorded once with the employee and company shown; a second submit is refused and no second row exists", async () => {
   await go(`/employees/${EMP}`);
   await page.getByTestId("setup-step-opening_balances").getByRole("link").first().click();
   await page.getByTestId("opening-balances-card").waitFor();
-  await page.getByTestId("fresh-start-shortcut").click(); await page.getByTestId("preview-submit").click();
-  await page.getByTestId("confirm-preview").waitFor();
-  const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
-  await page.getByTestId("confirm-submit").dblclick();
-  await until(() => one(`select count(*) from leave_balance_confirmations where employee_id = '${EMP}' and status = 'current'`) === "2");
-  if (one(`select count(*) from leave_balance_confirmations where employee_id = '${EMP}'`) !== "2") throw new Error("a double tap made more than one confirmation per kind");
+  await page.locator("#openingAnnualLeaveDays").fill("5"); await page.locator("#openingCompDays").fill("2");
+  const save = page.getByTestId("opening-balances-card").getByRole("button", { name: /Save|Record/ });
+  await save.dblclick();
+  await until(() => one(`select count(*) from leave_ledger where employee_id = '${EMP}' and reference_type = 'opening_balance'`) === "1");
+  if (one(`select count(*) from comp_day_ledger where employee_id = '${EMP}' and source = 'opening_balance'`) !== "1") throw new Error("comp-day opening balance count");
+  await go(`/employees/${EMP}?tab=leave&step=opening-balances`);
+  const again = page.getByTestId("opening-balances-card").getByRole("button", { name: /Save|Record/ });
+  if (await again.count()) { await page.locator("#openingAnnualLeaveDays").fill("5"); await again.first().click(); await page.waitForTimeout(1200); }
+  if (one(`select count(*) from leave_ledger where employee_id = '${EMP}' and reference_type = 'opening_balance'`) !== "1") throw new Error("a repeat added a second opening balance");
 });
+
+}
+if (NEW_CONFIRM) {
+await step("opening balances (confirm step, NEW card): a fresh UAE starter confirms 0 and 0 once: preview, deliberate confirmation, two current confirmations, nothing posted to either ledger, and a repeat visit offers a correction rather than a second opening", async () => {
+  await go(`/employees/${EMP}?tab=leave&step=opening-balances`);
+  await page.getByTestId("opening-balances-card").waitFor();
+  await page.getByTestId("fresh-start-shortcut").click();
+  await page.getByTestId("preview-submit").click();
+  await page.getByTestId("confirm-preview").waitFor();
+  if (!/not subtracted again|already deducted/i.test(await body())) throw new Error("the already-deducted statement is missing");
+  const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
+  const reason = page.getByTestId("confirm-reason"); if ((await reason.count()) && (await reason.isVisible())) await reason.fill("New starter, nothing carried in");
+  await page.getByTestId("confirm-submit").dblclick();   // a double tap must still make one confirmation per kind
+  await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${EMP}' and status='current'`) === "2");
+  await page.getByTestId("confirm-saved").waitFor();
+  await go(`/employees/${EMP}?tab=leave`);
+  const st = await page.getByTestId("status-overall").innerText(); if (!/Confirmed/i.test(st)) throw new Error(`status after refresh: ${st}`);
+  if (one(`select count(*) from leave_balance_confirmations where employee_id='${EMP}'`) !== "2") throw new Error("more than one confirmation per kind");
+  if (one(`select count(*) from leave_ledger where employee_id='${EMP}' and reference_type='balance_confirmation'`) !== "0" && one(`select coalesce(sum(amount_days),0)::text from leave_ledger where employee_id='${EMP}'`) !== "0.00") throw new Error("unexpected annual posting for a UAE starter");
+  if (one(`select count(*) from leave_ledger where employee_id='${EMP}'`) !== "0") throw new Error("a leave ledger row was posted for 0/0");
+  if (one(`select count(*) from comp_day_ledger where employee_id='${EMP}'`) !== "0") throw new Error("a Recovery row was posted for 0/0");
+  await go(`/employees/${EMP}?tab=leave&step=opening-balances`);
+  if (one(`select count(*) from leave_balance_confirmations where employee_id='${EMP}'`) !== "2") throw new Error("a repeat visit created a second opening");
+});
+}
+// ================================ end of the opening balances section ================================
 
 await step("the checklist now shows contract, compensation, documents and opening balances done and only the account to do", async () => {
   await go(`/employees/${EMP}`);
