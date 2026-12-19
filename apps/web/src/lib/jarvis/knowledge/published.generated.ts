@@ -1494,8 +1494,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the brief.",
       "Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.",
       "Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.",
-      "If you press Accept twice, the same project opens: a second one is never created.",
-      "Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot."
+      "Accepting twice opens the same project: a second one is never created. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot."
     ],
     "links": [
       {
@@ -3947,8 +3946,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open More at the top, choose Close as won or Close as lost, and fill in the form.",
       "After Won, press the main button to prepare the handover. Write the scope of work: the brief cannot be submitted without it. Check the agency, and choose the Site contact from the enquiry's contacts (add the person under Contacts first if needed).",
       "Submit it, or answer the Project Manager's question and resubmit. When the project exists, Open project takes you to it if you have access.",
-      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet.",
-      "Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back."
+      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet. Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back."
     ],
     "links": [
       {
