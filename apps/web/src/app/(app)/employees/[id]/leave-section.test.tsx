@@ -44,6 +44,13 @@ describe("Leave tab: Confirm leave balances (HR Admin)", () => {
     expect(html).toMatch(/data-testid="annual-card-status"[^>]*data-status="confirmed"/);
     expect(html).toMatch(/data-testid="recovery-card-status"[^>]*data-status="pending"/);
   });
+  it("the card sits under the balance summary and above the requests and histories", async () => {
+    const html = await render(hr);
+    const card = html.indexOf('data-testid="form-stub"');
+    expect(card).toBeGreaterThan(html.indexOf('data-testid="recovery-card-status"'));
+    expect(card).toBeLessThan(html.indexOf("Recovery Leave earning (Reporting Manager"));
+    expect(card).toBeLessThan(html.indexOf("<table"));
+  });
   it("a failed facts read says it could not load and withholds the form (never zero)", async () => {
     s.facts = { data: null, error: { message: "boom" } };
     const html = await render(hr);

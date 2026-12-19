@@ -97,6 +97,8 @@ export interface OnboardingModel {
   /** The viewer can apply at least one pending item now. */
   canApplyAny: boolean;
   planned: boolean;
+  /** The "Confirm leave balances" setup step as the viewer may see it (null when they cannot): onboarding links straight to its form so nobody hunts for it. */
+  balances: SetupStep | null;
 }
 
 const SYS = "A System Administrator (an unrestricted one: a System Administrator grant limited to one company is not enough)";
@@ -210,5 +212,5 @@ export function buildOnboarding(i: OnboardingInput): OnboardingModel {
   const counted = steps.filter((s) => s.status !== "optional");
   const done = counted.filter((s) => s.status === "done").length;
   const next = steps.find((s) => s.status === "ready" || s.status === "blocked" || s.status === "waiting") ?? null;
-  return { steps, roles, modules, progress: { done, total: counted.length }, next, canApplyAny, planned: !nothingPlanned };
+  return { steps, roles, modules, progress: { done, total: counted.length }, next, canApplyAny, planned: !nothingPlanned, balances: i.setup?.find((s) => s.key === "opening_balances") ?? null };
 }

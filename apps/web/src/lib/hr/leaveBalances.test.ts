@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeFacts } from "./leaveBalanceFixtures";
 import {
+  nextUnresolvedKind, balanceShortcutLabel,
   annualPreview, automationLine, breakdownProblem, mapConfirmError, overallBalanceStatus, parseAutomationStatus, parseFigure, reasonNeeded, recoveryPreview, STALE_MESSAGE,
 } from "./leaveBalances";
 
@@ -160,5 +161,20 @@ describe("QA pass: limits, Annual basis arithmetic and reduction wording", () =>
   });
   it("Recovery part and credit messages written for HR are passed through", () => {
     expect(mapConfirmError({ code: "P0001", message: "Part 2 expired on 2026-06-01. It would not be spendable." }).message).toMatch(/^Part 2 expired/);
+  });
+});
+
+describe("balance shortcut helpers (Employees list, Leave tab card)", () => {
+  it("nextUnresolvedKind: needs review first, then pending, Annual before Recovery, null when both confirmed", () => {
+    expect(nextUnresolvedKind("confirmed", "confirmed")).toBeNull();
+    expect(nextUnresolvedKind("confirmed", "pending")).toBe("recovery");
+    expect(nextUnresolvedKind("pending", "confirmed")).toBe("annual");
+    expect(nextUnresolvedKind("pending", "pending")).toBe("annual");
+    expect(nextUnresolvedKind("pending", "needs_review")).toBe("recovery");
+  });
+  it("balanceShortcutLabel names the person and the kind, and starts with the visible status word", () => {
+    expect(balanceShortcutLabel("Riya Rigger", "confirmed", "pending")).toBe("Pending. Open leave balances for Riya Rigger: Recovery Leave needs confirming.");
+    expect(balanceShortcutLabel("Riya Rigger", "pending", "needs_review")).toBe("Needs review. Open leave balances for Riya Rigger: Recovery Leave needs review.");
+    expect(balanceShortcutLabel("Riya Rigger", "confirmed", "confirmed")).toMatch(/^Confirmed\. Open leave balances for Riya Rigger/);
   });
 });

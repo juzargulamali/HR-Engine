@@ -19,8 +19,8 @@ describe("SetupChecklist", () => {
     const html = renderToStaticMarkup(<SetupChecklist steps={steps} employeeName="Cara Assignee" companyName="Enginious Local AE" focusStep="pay" />);
     expect(html).toContain("Cara Assignee");
     expect(html).toContain("Enginious Local AE");
-    expect(html).toContain("3 of 4 setup steps to do");
-    for (const w of ["Done", "To do", "Optional"]) expect(html).toContain(w);
+    expect(html).toContain("4 of 5 setup steps to do");
+    for (const w of ["Done", "To do"]) expect(html).toContain(w);
     expect(html).toContain('href="/employees/e1?tab=employment&amp;step=pay"');
     expect(html).toContain('href="/employees/e1?tab=documents&amp;step=documents"');
     expect(html).toContain('href="/employees/e1?tab=leave&amp;step=opening-balances"');

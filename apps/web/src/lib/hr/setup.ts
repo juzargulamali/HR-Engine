@@ -84,7 +84,7 @@ export function computeSetup(i: SetupInput): SetupStep[] {
       ? { key: "opening_balances", label: "Confirm leave balances", status: "done", detail: "Annual and Recovery balances are confirmed. Open the form to correct a figure; the earlier confirmation is kept.", href: confirmHref, actionLabel: "Review or correct" }
       : annual === "needs_review" || recovery === "needs_review"
         ? { key: "opening_balances", label: "Confirm leave balances", status: "todo", detail: `${detail} Something needs HR attention before automatic accrual can be relied on.`, href: confirmHref, actionLabel: "Review balances" }
-        : { key: "opening_balances", label: "Confirm leave balances", status: "optional", detail: `${detail} Enter the days the person has left (0 for a new starter). This never blocks adding or setting up the employee.`, href: confirmHref, actionLabel: "Confirm leave balances" });
+        : { key: "opening_balances", label: "Confirm leave balances", status: "todo", detail: `${detail} Enter the days the person has left (0 for a new starter). The employee is already set up and nothing is blocked: this stays on the list until it is confirmed.`, href: confirmHref, actionLabel: "Confirm leave balances" });
   }
   // The account step is visible to whoever may manage accounts or HR records; its count is not a record count, so it is always known.
   steps.push(inactive ? na("account", "Account invitation") : i.linkedUserId
@@ -134,8 +134,11 @@ export function computeExceptions(i: ExceptionInput): Exception[] {
   const profile = `/employees/${i.employeeId}`;
   const s = setupSummary(i.steps);
   if (s.total > 0 && s.remaining > 0) {
-    const first = remainingSteps(i.steps)[0];
-    out.push({ key: "setup", label: s.text, tone: "attention", href: first?.href ?? profile });
+    const left = remainingSteps(i.steps);
+    const first = left[0];
+    // Only the leave balances left: say so plainly (the link opens the balance form).
+    const label = left.length === 1 && first?.key === "opening_balances" ? "Leave balances to confirm" : s.text;
+    out.push({ key: "setup", label, tone: "attention", href: first?.href ?? profile });
   }
   if (!i.managerId && !i.managerNotExpected && i.employmentStatus === "active") out.push({ key: "manager", label: "No manager", tone: "attention", href: `${profile}?tab=overview&step=job` });
   if (!i.jobTitle) out.push({ key: "job", label: "No job title", tone: "attention", href: `${profile}?tab=overview&step=job` });

@@ -58,7 +58,7 @@ describe("loadProfileSetup", () => {
   it("reads employee-scoped records only and derives every step as to do for a fresh employee", async () => {
     const calls: { table: string; filters: string[] }[] = [];
     const r = await loadProfileSetup(client({ employment_contracts: none, compensation_details: none, identity_documents: none, employee_documents: none, leave_ledger: none, comp_day_ledger: none, employee_career_events: none }, calls), employee, hr, { managerNotExpected: false });
-    expect(r.steps.map((s) => [s.key, s.status])).toEqual([["contract", "todo"], ["compensation", "todo"], ["documents", "todo"], ["opening_balances", "optional"], ["account", "todo"]]);
+    expect(r.steps.map((s) => [s.key, s.status])).toEqual([["contract", "todo"], ["compensation", "todo"], ["documents", "todo"], ["opening_balances", "todo"], ["account", "todo"]]);
     expect(calls.every((c) => c.filters.includes("employee_id=e1"))).toBe(true);
     // the old opening-balance ledger counts are gone: the step reads the confirmation status from the facts function, so an old opening row never counts as confirmed
     expect(calls.some((c) => c.table === "leave_ledger" || c.table === "comp_day_ledger")).toBe(false);
@@ -74,19 +74,19 @@ describe("loadProfileSetup", () => {
       }),
       { ...employee, user_id: "u1" }, hr, { managerNotExpected: false },
     );
-    expect(r.steps.find((s) => s.key === "opening_balances")!.status).toBe("optional");   // an old opening row is not a confirmation
+    expect(r.steps.find((s) => s.key === "opening_balances")!.status).toBe("todo");   // an old opening row is not a confirmation
     expect(r.steps.filter((s) => s.key !== "opening_balances").every((s) => s.status === "done")).toBe(true);
     const confirmed = await loadProfileSetup(
       client({ employment_contracts: { count: 1 }, compensation_details: { count: 2 }, identity_documents: { count: 1, data: [{ expiry_date: "2030-01-01" }] }, employee_documents: { count: 0, data: [] }, employee_career_events: { count: 0 } }, [], "confirmed"),
       { ...employee, user_id: "u1" }, hr, { managerNotExpected: false },
     );
     expect(confirmed.steps.every((s) => s.status === "done")).toBe(true);
-    expect(r.exceptions.map((x) => x.key)).toEqual(["expired", "scheduled"]);
+    expect(r.exceptions.map((x) => x.key)).toEqual(["setup", "expired", "scheduled"]);
   });
-  it("leave balances: pending never blocks (optional), needs review is to do, a failed read hides the step", async () => {
+  it("leave balances: pending is outstanding (to do) but never blocks, needs review is to do, a failed read hides the step", async () => {
     const answers = { employment_contracts: { count: 1 }, compensation_details: { count: 1 }, identity_documents: { count: 1, data: [{ expiry_date: "2030-01-01" }] }, employee_documents: none, employee_career_events: none };
     const step = async (b: "pending" | "needs_review" | "fail") => (await loadProfileSetup(client(answers, [], b), { ...employee, user_id: "u1" }, hr, { managerNotExpected: false })).steps.find((x) => x.key === "opening_balances");
-    expect((await step("pending"))!.status).toBe("optional");
+    expect((await step("pending"))!.status).toBe("todo");
     expect((await step("needs_review"))!.status).toBe("todo");
     expect(await step("fail")).toBeUndefined();
   });

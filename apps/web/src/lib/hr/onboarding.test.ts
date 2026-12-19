@@ -139,3 +139,17 @@ describe("onboarding steps: what is done, what is blocked, who can finish it, th
     expect(step(m, "account").status).toBe("optional");
   });
 });
+
+describe("onboarding: the leave balance step is surfaced in place", () => {
+  const bal = (status: "todo" | "done") => ({ key: "opening_balances" as const, label: "Confirm leave balances", status, detail: "d", href: "/employees/e1?tab=leave&step=opening-balances", actionLabel: "Confirm leave balances" });
+  it("passes the balance step through so the page links straight to the form", () => {
+    expect(buildOnboarding(base({ setup: [bal("todo")] })).balances).toMatchObject({ status: "todo", href: "/employees/e1?tab=leave&step=opening-balances" });
+    expect(buildOnboarding(base({ setup: [bal("done")] })).balances?.status).toBe("done");
+  });
+  it("is null for a viewer who cannot see the setup, and an outstanding balance never blocks the account step", () => {
+    expect(buildOnboarding(base({ setup: null })).balances).toBeNull();
+    const m = buildOnboarding(base({ setup: [bal("todo")] }));
+    expect(m.steps.find((s) => s.key === "account")!.status).toBe("ready");
+    expect(m.steps.find((s) => s.key === "profile")!.detail).toMatch(/confirm leave balances/);
+  });
+});

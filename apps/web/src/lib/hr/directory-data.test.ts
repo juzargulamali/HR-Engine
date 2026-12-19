@@ -17,7 +17,7 @@ describe("buildDirectoryExceptions", () => {
     expect(m.has("b")).toBe(false);
   });
   it("is quiet for a complete record and never says 'No manager' in a list", () => {
-    const f = facts({ contracts: new Map([["a", 1]]), compensation: new Map([["a", 1]]), identity: [{ employee_id: "a", expiry_date: null }], linked: new Map([["a", "u1"]]) });
+    const f = facts({ contracts: new Map([["a", 1]]), compensation: new Map([["a", 1]]), identity: [{ employee_id: "a", expiry_date: null }], linked: new Map([["a", "u1"]]), balances: new Map([["a", { annual: "confirmed" as const, recovery: "confirmed" as const }]]) });
     expect(keys(buildDirectoryExceptions([row({ id: "a", manager_id: null })], f, () => true), "a")).toEqual([]);
   });
   it("hides a flag whose records could not be read instead of calling it to do", () => {
@@ -27,7 +27,7 @@ describe("buildDirectoryExceptions", () => {
     expect(keys(buildDirectoryExceptions([row({ id: "a" })], g, () => true), "a")).toEqual([]);
   });
   it("flags documents by their expiry date and scheduled changes", () => {
-    const complete = { contracts: new Map([["a", 1]]), compensation: new Map([["a", 1]]), linked: new Map([["a", "u"]]) };
+    const complete = { contracts: new Map([["a", 1]]), compensation: new Map([["a", 1]]), linked: new Map([["a", "u"]]), balances: new Map([["a", { annual: "confirmed" as const, recovery: "confirmed" as const }]]) };
     const past = buildDirectoryExceptions([row({ id: "a" })], facts({ ...complete, identity: [{ employee_id: "a", expiry_date: "2001-01-01" }] }), () => true);
     expect(keys(past, "a")).toEqual(["expired"]);
     const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
