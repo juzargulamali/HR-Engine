@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeCompDayExpiry, replayCompDayLedger, type CompDayLedgerEntryLike } from "../src/compDayExpiry";
+import { computeCompDayExpiry, explainCompDayExpiry, replayCompDayLedger, type CompDayLedgerEntryLike } from "../src/compDayExpiry";
 
 describe("computeCompDayExpiry", () => {
   it("expires an untouched earned entry once its expiry date has passed", () => {
@@ -363,5 +363,31 @@ describe("computeCompDayExpiry", () => {
         expect(replayCompDayLedger(swept, "2026-12-19").spendable).toBe(25);
       });
     }
+  });
+});
+
+describe("explainCompDayExpiry (read-only preview of the sweep)", () => {
+  const credit = (id: string, d: number, expiry: string | null): CompDayLedgerEntryLike => ({ id, entryType: "earned", days: d, txnDate: "2026-01-01", expiryDate: expiry, createdAt: "2026-01-01T00:00:00Z" });
+  it("posts exactly what computeCompDayExpiry posts, with expiry date, credit size and the partial flag", () => {
+    const entries: CompDayLedgerEntryLike[] = [
+      credit("e1", 5, "2026-03-01"),
+      { id: "r1", entryType: "redeemed", days: -2, txnDate: "2026-02-01", expiryDate: null, createdAt: "2026-02-01T00:00:00Z" },
+    ];
+    const x = explainCompDayExpiry(entries, "2026-04-01");
+    expect(x.postings.map((p) => ({ earnedEntryId: p.earnedEntryId, expiredDays: p.expiredDays }))).toEqual(computeCompDayExpiry(entries, "2026-04-01"));
+    expect(x.postings[0]).toMatchObject({ expiredDays: 3, creditSize: 5, partial: true, expiryDate: "2026-03-01" });
+  });
+  it("undated credits (an undated opening, an unclassified credit) never expire and are reported as undated days", () => {
+    const entries: CompDayLedgerEntryLike[] = [credit("open", 25, null), { id: "adj", entryType: "adjustment", days: 4, txnDate: "2026-01-02", expiryDate: null, createdAt: "2026-01-02T00:00:00Z" }, credit("dated", 1, "2026-02-01")];
+    const x = explainCompDayExpiry(entries, "2030-01-01");
+    expect(x.postings.map((p) => p.earnedEntryId)).toEqual(["dated"]);
+    expect(x.undatedDays).toBe(29);
+  });
+  it("a lapsed credit that is not yet expired today stays out; a suspect (ambiguous) lapsed credit is listed as held, never swept", () => {
+    const entries: CompDayLedgerEntryLike[] = [credit("e1", 2, "2026-03-01"), { id: "over", entryType: "redeemed", days: -5, txnDate: "2026-02-01", expiryDate: null, createdAt: "2026-02-01T00:00:00Z" }];
+    expect(explainCompDayExpiry(entries, "2026-02-15").postings).toEqual([]);
+    const later = explainCompDayExpiry(entries, "2026-04-01");
+    expect(later.postings).toEqual([]);
+    expect(later.reviewNeeded).toBeGreaterThan(0);
   });
 });
