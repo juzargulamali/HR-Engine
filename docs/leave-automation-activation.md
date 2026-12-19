@@ -34,16 +34,16 @@ That is all of the one-time work. A configured schedule alone does not prove a r
 
 1. The header says, for example, "6 of 8 checked · 2 left" (dynamic across every company; future hires and inactive people are explained, not counted).
 2. **Review** shows what would change today, who is held and why (counts only for the owner), and anything that must be fixed first. For the **first** activation, every eligible active person must have both balances confirmed and no unresolved review item; the posting population (including Recovery history outside the active directory) is checked too, and an unreviewed posting is surfaced and prevented.
-3. **Enable** is one deliberate click per job. It is rechecked against the live data at that moment; if anything material changed you are asked to review again.
-4. While on: the last result (success, partial, failed, awaiting first run) and **Pause**. Pause stops later batches, never reverses anything posted; a batch already past its switch check finishes. **Resume** needs a fresh review.
-5. A hire added **after** activation whom HR has not confirmed is held for the unconfirmed kind only (clear reason; confirmed staff keep running; the other job is unaffected). You do not need to re-enable anything; once HR confirms, the next run includes them with no missed or double credit.
+3. **Enable** is one deliberate click per job. It works only against a review the server recorded for you moments earlier (bound to you, the job, the current state and readiness, and the planned result; single use, valid 30 minutes on the same day). It is rechecked against the live data at that moment; if anything material changed, or there is no genuine review, you are asked to review again and nothing changes.
+4. While on: the last result (for example "posted 1 · 0 held", "Partly done", "Result not available" when a record cannot be read, awaiting first run) and **Pause**. After a failed or uncertain request the page re-reads the real state before it says what happened. Pause stops later batches, never reverses anything posted; a batch already past its switch check finishes. **Resume** needs a fresh review.
+5. Only people who are active, not deleted and already started are ever posted for; a leaver or future starter with an expiring Recovery credit is shown to you as held (people and days) and blocks enabling until resolved. A hire added **after** activation whom HR has not confirmed is held for the unconfirmed kind only (clear reason; confirmed staff keep running; the other job is unaffected). You do not need to re-enable anything; once HR confirms, the next run includes them with no missed or double credit.
 
 There is no Run now, no raw JSON and no manual sync. Enabling, pausing, reviewing and deploying never post leave themselves; only a scheduled run does.
 
 ## C. Emergency and recovery
 
 * **Pause everything without the app:** `lvauto_71_disable_jobs.sql` (logged as `emergency_disable_sql`). To stop the calls entirely, also remove the two schedule entries from `apps/web/vercel.json` by a reviewed change.
-* `lvauto_70_enable_jobs.sql` is a fallback only; it runs the same readiness check and refuses when the review is not clean. It is not part of routine use.
+* `lvauto_70_enable_jobs.sql` is **retired**: it only stops with a message. Enabling is possible only in the app, after a server-recorded Review.
 * `lvauto_30_report_status_readonly.sql`: aggregate counts per company, no names.
 * Rollback (`lvauto_90_rollback.sql`) is refused once any confirmation posted, any run was recorded or a job was ever on. Forward recovery: pause, HR confirms the right figure again with a reason (a correction posts only the difference), a wrong Recovery credit goes through the existing reduction approval. Posted rows are never edited or deleted.
 
