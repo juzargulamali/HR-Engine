@@ -58,6 +58,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
     // comp_day_ledger at all.
     const fromCalls: string[] = [];
     const admin = {
+      rpc: (fn: string) => Promise.resolve({ data: fn === "automation_job_enabled" ? true : null, error: null }),
       from(table: string) {
         fromCalls.push(table);
         if (table === "employees") return employeesBuilder(() => ({ data: null, error: { message: "employees lookup failed" }, count: null }));
@@ -79,6 +80,13 @@ describe("GET /api/cron/comp-day-expiry", () => {
   function ledgerAdmin(pages: unknown[], inserted: Array<Record<string, unknown>>) {
     let page = 0;
     return {
+      // MOCK service rpc surface: switch on, run record accepted, the posting function captures the wire rows into `inserted` and answers 'posted' for each.
+      rpc(fn: string, args: { p_rows?: Array<Record<string, unknown>> } = {}) {
+        if (fn === "automation_job_enabled") return Promise.resolve({ data: true, error: null });
+        if (fn === "automation_record_run") return Promise.resolve({ data: null, error: null });
+        inserted.push(...(args.p_rows ?? []));
+        return Promise.resolve({ data: { results: (args.p_rows ?? []).map(() => ({ outcome: "posted" })) }, error: null });
+      },
       from(table: string) {
         if (table === "employees") return cappedEmployees([{ id: "e", country_code: "AE" }], 1000);
         const b: Record<string, unknown> = {
@@ -106,7 +114,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 3 }], inserted) as never);
     const response = await GET(authorizedRequest());
     expect(response.status).toBe(200);
-    expect(inserted).toEqual([expect.objectContaining({ days: -1, reference_id: "g", idempotency_key: "expiry:g" })]);
+    expect(inserted).toEqual([expect.objectContaining({ days: 1, reference_id: "g", idempotency_key: "expiry:g" })]);
   });
 
   it("a second expiry for the same earned entry (partial expiry, then a late cancellation) gets a distinct idempotency key", async () => {
@@ -119,7 +127,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
     const inserted: Array<Record<string, unknown>> = [];
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 4 }], inserted) as never);
     await GET(authorizedRequest());
-    expect(inserted).toEqual([expect.objectContaining({ days: -1, idempotency_key: "expiry:g:1" })]);
+    expect(inserted).toEqual([expect.objectContaining({ days: 1, idempotency_key: "expiry:g:1" })]);
   });
 
   it("QA item 1: a day that expired before the spend was decided is scheduled for expiry; the spend consumed the valid day", async () => {
@@ -132,7 +140,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
     const inserted: Array<Record<string, unknown>> = [];
     vi.mocked(createAdminClient).mockReturnValue(ledgerAdmin([{ data: rows, error: null, count: 3 }], inserted) as never);
     await GET(authorizedRequest());
-    expect(inserted).toEqual([expect.objectContaining({ days: -1, reference_id: "lapsed", idempotency_key: "expiry:lapsed" })]);
+    expect(inserted).toEqual([expect.objectContaining({ days: 1, reference_id: "lapsed", idempotency_key: "expiry:lapsed" })]);
   });
 
   it("returns 500 and posts nothing when the ledger read is truncated", async () => {
@@ -152,6 +160,12 @@ describe("GET /api/cron/comp-day-expiry", () => {
     function admin(employees: unknown, inserted: Array<Record<string, unknown>>, ledger: unknown[] = [polishCredit, aeCredit]) {
       let ledgerPage = 0;
       return {
+        rpc(fn: string, args: { p_rows?: Array<Record<string, unknown>> } = {}) {
+          if (fn === "automation_job_enabled") return Promise.resolve({ data: true, error: null });
+          if (fn === "automation_record_run") return Promise.resolve({ data: null, error: null });
+          inserted.push(...(args.p_rows ?? []));
+        return Promise.resolve({ data: { results: (args.p_rows ?? []).map(() => ({ outcome: "posted" })) }, error: null });
+        },
         from(table: string) {
           if (table === "employees") return employees;
           const b: Record<string, unknown> = {
@@ -232,7 +246,7 @@ describe("GET /api/cron/comp-day-expiry", () => {
       vi.mocked(createAdminClient).mockReturnValue(admin(cappedEmployees([{ id: "ae", country_code: "AE" }], 1000), inserted, [aeCredit]) as never);
       const response = await GET(authorizedRequest());
       expect(response.status).toBe(200);
-      expect(inserted).toEqual([expect.objectContaining({ days: -1, reference_id: "ae-g", txn_date: "2026-12-18", idempotency_key: "expiry:ae-g" })]);
+      expect(inserted).toEqual([expect.objectContaining({ days: 1, reference_id: "ae-g", txn_date: "2026-12-18", idempotency_key: "expiry:ae-g" })]);
     });
   });
 });

@@ -277,3 +277,33 @@ export function computeCompDayExpiry(entries: readonly CompDayLedgerEntryLike[],
     .lots.filter((l) => l.expiryDate !== null && l.expiryDate <= asOf && l.remaining > 0 && !l.suspect)
     .map((l) => ({ earnedEntryId: l.id, expiredDays: l.remaining }));
 }
+
+export interface CompDayExpiryPlanItem extends CompDayExpiryPosting {
+  expiryDate: string;
+  /** Original size of the credit (before any spend, reduction or earlier expiry). */
+  creditSize: number;
+  /** True when only part of the credit lapses (the rest was already spent, reduced or swept). */
+  partial: boolean;
+}
+
+export interface CompDayExpiryExplanation {
+  /** Exactly what computeCompDayExpiry posts, with the context a read-only preview shows. */
+  postings: CompDayExpiryPlanItem[];
+  /** Credits that are past their expiry but hold ambiguously placed days: NOT swept, reported for HR review. */
+  heldCredits: { id: string; remaining: number; expiryDate: string }[];
+  /** Days in credits with no expiry date (an undated opening, an unclassified credit): these never expire here. */
+  undatedDays: number;
+  reviewNeeded: number;
+}
+
+/** The expiry sweep's postings plus what it deliberately does NOT touch, for the read-only preview. The postings are the same rows computeCompDayExpiry returns. */
+export function explainCompDayExpiry(entries: readonly CompDayLedgerEntryLike[], asOf: string): CompDayExpiryExplanation {
+  const replay = replayCompDayLedger(entries, asOf);
+  const lapsed = replay.lots.filter((l) => l.expiryDate !== null && l.expiryDate <= asOf && l.remaining > 0);
+  return {
+    postings: lapsed.filter((l) => !l.suspect).map((l) => ({ earnedEntryId: l.id, expiredDays: l.remaining, expiryDate: l.expiryDate!, creditSize: l.size, partial: l.remaining < l.size })),
+    heldCredits: lapsed.filter((l) => l.suspect).map((l) => ({ id: l.id, remaining: l.remaining, expiryDate: l.expiryDate! })),
+    undatedDays: days(replay.lots.reduce((a, l) => (l.expiryDate === null ? a + cents(l.remaining) : a), 0)),
+    reviewNeeded: replay.reviewNeeded,
+  };
+}
