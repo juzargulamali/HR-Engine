@@ -26,6 +26,7 @@ import { ConfirmLeaveBalancesCard } from "./confirm-leave-balances-form";
 
 const waitFor = <R,>(fn: () => R | Promise<R>) => rtlWaitFor(fn, { timeout: 5000 });
 const T = (id: string) => screen.getByTestId(id);
+const text = (id: string) => (T(id).textContent ?? "").replace(/\s+/g, " ");
 const Q = (id: string) => screen.queryByTestId(id);
 const typeInto = (id: string, value: string) => fireEvent.change(T(id), { target: { value } });
 const deferred = <V,>() => { let resolve!: (v: V) => void; const promise = new Promise<V>((r) => { resolve = r; }); return { promise, resolve }; };
@@ -40,17 +41,18 @@ describe("2a: the entry says what to type and the expected basis is beside it be
   it("30 earned and 5 future days already reserved: 30 through today, 5 reserved, 25 available, pending separate", () => {
     renderCard(f());
     expect(T("basis-annual-earned").textContent).toMatch(/^30 days/);
-    expect(T("basis-annual-earned").textContent).toMatch(/the figure to type/);
+    expect(T("basis-annual-earned").textContent).toBe("30 days");
+    expect(text("annual-os-figure")).toMatch(/OS figure to compare: 30 days through 19 Dec 2026/);
     expect(T("basis-annual-reserved").textContent).toBe("5 days");
     expect(T("basis-annual-available").textContent).toBe("25 days");
     expect(T("basis-annual-pending").textContent).toBe("3 days");
     const basis = T("annual-basis").textContent ?? "";
-    expect(basis).toMatch(/Earned through 19 Dec 2026/);
+    expect(basis).toMatch(/OS shows left through 19 Dec 2026 \(after leave taken, before approved future leave\)/);
     expect(basis).toMatch(/Already reserved for future approved leave/);
     expect(basis).toMatch(/Available now/);
-    expect(basis).toMatch(/Pending requests \(separate, not counted\)/);
-    expect(T("annual-hint").textContent).toMatch(/Type the days earned through 19 Dec 2026: 30 days\. Do not type the available figure \(25 days\)/);
-    expect(screen.getByLabelText(/Annual Leave days earned through 19 Dec 2026/)).toBeTruthy();
+    expect(basis).toMatch(/Pending requests \(separate, not reserved, not counted\)/);
+    expect(T("annual-hint").textContent).toMatch(/Do not type the available figure \(25 days\): the 5 days reserved for approved future leave are already taken off it/);
+    expect(screen.getByLabelText(/Annual Leave balance through 19 Dec 2026/)).toBeTruthy();
   });
   it("Annual and Recovery are explicit everywhere: separate groups, each number labelled with its kind", () => {
     renderCard(f());
@@ -78,7 +80,7 @@ describe("2a: the entry says what to type and the expected basis is beside it be
     await waitFor(() => T("confirm-preview"));
     expect(T("preview-annual-difference").textContent).toMatch(/^0 /);
     expect(T("preview-annual-result").textContent).toBe("25 days");
-    expect(T("preview-annual").textContent).toMatch(/Annual Leave earned through 19 Dec 2026 on the ledger/);
+    expect(T("preview-annual").textContent).toMatch(/Annual Leave balance left through 19 Dec 2026 on the ledger/);
     expect(T("preview-already-deducted").textContent).toMatch(/^5 days/);
   });
   it("an Annual figure the database could not work out blocks the Annual entry instead of guessing", () => {
@@ -246,8 +248,8 @@ describe("3: Recovery classification is preview-driven with an explicit tick per
     await waitFor(() => expect(classify).toHaveBeenCalledTimes(1));
     const sent = classify.mock.calls[0]![0];
     expect(sent.breakdown).toEqual([
-      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null },
-      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, acknowledge_lapsed: true },
+      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null, reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } },
+      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, reviewed: { days: 2, earned_date: null, expiry_date: "2026-06-01", lapsed: true }, acknowledge_lapsed: true },
     ]);
     expect(sent).toMatchObject({ creditId: CREDIT, evidenceToken: "tok-1", reviewed: { lapsingDays: 2, spendableAfter: 28 } });
   });

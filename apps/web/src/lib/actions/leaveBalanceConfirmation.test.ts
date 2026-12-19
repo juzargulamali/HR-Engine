@@ -11,8 +11,8 @@ type Resp = { data?: unknown; error?: { code?: string; message: string } | null 
 const E = "11111111-1111-4111-8111-111111111111";
 const CREDIT = "22222222-2222-4222-8222-222222222222";
 const BASIS = "99999999-9999-4999-8999-999999999999";
-const s: { employee: Resp; contracts: Resp; facts: Resp; confirm: Resp; classify: Resp; classPreview: Resp; issue: Resp; rpcCalls: { name: string; args: Record<string, unknown> }[]; adminCalls: { name: string; args: Record<string, unknown> }[] } = {
-  employee: {}, contracts: {}, facts: {}, confirm: {}, classify: {}, classPreview: {}, issue: {}, rpcCalls: [], adminCalls: [],
+const s: { employee: Resp; contracts: Resp; facts: Resp; confirm: Resp; classify: Resp; classPreview: Resp; breakdown: unknown; issue: Resp; rpcCalls: { name: string; args: Record<string, unknown> }[]; adminCalls: { name: string; args: Record<string, unknown> }[] } = {
+  employee: {}, contracts: {}, facts: {}, confirm: {}, classify: {}, classPreview: {}, breakdown: null, issue: {}, rpcCalls: [], adminCalls: [],
 };
 // MOCKED: the service-role client. The entitlement basis is issued ONLY through it (lbc_issue_entitlement_basis); the user-client mock below refuses that function.
 vi.mock("@/lib/supabase/admin", () => ({
@@ -27,6 +27,12 @@ vi.mock("@/lib/supabase/server", () => ({
     rpc: async (name: string, args: Record<string, unknown>) => {
       s.rpcCalls.push({ name, args });
       if (name === "lbc_issue_entitlement_basis") throw new Error("the entitlement basis must never be issued with the user's own client");
+      if (name === "hr_preview_recovery_breakdown") {
+        const rowsIn = args.p_breakdown as { days: number; earned_date: string | null; expiry_date: string | null }[];
+        const plus = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+        return { data: s.breakdown ?? { valid: true, problems: [], sum: rowsIn.reduce((t, r) => t + r.days, 0), pieces: rowsIn.map((r, i) => ({ part: i + 1, days: r.days, earned_date: r.earned_date, expiry_date: r.expiry_date ?? plus(r.earned_date!, 180), lapsed: false, note: null })) }, error: null };
+      }
+      if (name === "hr_replay_receipt") return { data: null, error: null }; // no earlier use of the key (the replay path has its own tests in leaveBalanceCloseout.test.ts)
       return name === "hr_leave_balance_facts" ? s.facts : name === "hr_confirm_leave_balances" ? s.confirm : name === "hr_preview_recovery_classification" ? s.classPreview : s.classify;
     },
   }),
@@ -56,7 +62,7 @@ beforeEach(() => {
   s.classify = { data: { ok: true }, error: null };
   s.classPreview = { data: null, error: null };
   s.issue = { data: { basis_id: BASIS, expires_at: "2026-12-19T12:00:00Z" }, error: null };
-  s.rpcCalls = [];
+  s.rpcCalls = []; s.breakdown = null;
   s.adminCalls = [];
 });
 
@@ -334,7 +340,7 @@ describe("confirmLeaveBalances", () => {
   });
   it("sends the breakdown (or an empty one with the unclassified flag)", async () => {
     await confirmOf({ recovery: { figure: 30, breakdown: [{ days: 5, earned_date: "2026-06-01" }], acknowledgeUnclassified: false } }, { reason: "Paper record." });
-    expect(calls("hr_confirm_leave_balances")[0]!.args.p_recovery).toEqual({ figure: 30, breakdown: [{ days: 5, earned_date: "2026-06-01", expiry_date: null, note: null }], acknowledge_unclassified: false });
+    expect(calls("hr_confirm_leave_balances")[0]!.args.p_recovery).toEqual({ figure: 30, breakdown: [{ days: 5, earned_date: "2026-06-01", expiry_date: null, note: null, reviewed: { days: 5, earned_date: "2026-06-01", expiry_date: "2026-11-28", lapsed: false } }], acknowledge_unclassified: false });
     s.rpcCalls = [];
     await confirmOf({ recovery: { figure: 30, breakdown: [], acknowledgeUnclassified: true } }, { reason: "Paper record." });
     expect(calls("hr_confirm_leave_balances")[0]!.args.p_recovery).toEqual({ figure: 30, breakdown: [], acknowledge_unclassified: true });
@@ -368,7 +374,7 @@ describe("confirmLeaveBalances", () => {
     s.confirm = { data: null, error: { code: "42501", message: "permission denied for table leave_balance_confirmations" } };
     expect((await go()).error).toMatch(/Only an active HR Admin/);
     s.confirm = { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint \"x_idempotency_key_key\"" } };
-    expect((await go()).error).toMatch(/already saved with different figures/);
+    expect((await go()).error).toMatch(/already used for different figures/);
     s.confirm = { data: null, error: { message: "relation \"secret_table\" does not exist" } };
     const r = await go();
     expect(r.error).not.toMatch(/secret_table/);
@@ -390,7 +396,7 @@ describe("confirmLeaveBalances", () => {
 
 describe("previewRecoveryClassification and classifyRecoveryCredit (3)", () => {
   const unclassified = () => makeFacts({ recovery: { spendable: 30, unclassified_days: 5, credits: [{ id: "33333333-3333-4333-8333-333333333333", remaining: 25, earned_date: null, expiry_date: null, undated: true, unclassified: false }, { id: CREDIT, remaining: 5, earned_date: null, expiry_date: null, undated: true, unclassified: true }] } });
-  const rows = [{ days: 3, earned_date: "2026-11-20" }, { days: 2, expiry_date: "2026-06-01" }];
+  const rows = [{ days: 3, earned_date: "2026-11-20", reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } }, { days: 2, expiry_date: "2026-06-01", reviewed: { days: 2, earned_date: null, expiry_date: "2026-06-01", lapsed: true } }];
   const dbPreview = (over: Record<string, unknown> = {}) => ({ valid: false, problems: ["Part 2 expired on 2026-06-01. It would not be spendable and the next expiry run would post its expiry. Confirm that part explicitly (acknowledge_lapsed) to continue."], credit_remaining: 5, lapsing_days: 2, spendable_now: 30, spendable_after: 28, evidence_token: "tok-1",
     pieces: [{ days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", will_expire_at_next_run: false }, { days: 2, earned_date: null, expiry_date: "2026-06-01", will_expire_at_next_run: true }], ...over });
   const input = { employeeId: E, creditId: CREDIT, reason: "Dates found in the paper record.", evidenceToken: "tok-1", idempotencyKey: "key-0002-abcd", reviewed: { lapsingDays: 2, spendableAfter: 28 } };
@@ -425,8 +431,8 @@ describe("previewRecoveryClassification and classifyRecoveryCredit (3)", () => {
     const r = await classifyRecoveryCredit({ ...input, breakdown: [rows[0]!, { ...rows[1]!, acknowledge_lapsed: true }] });
     expect(r.error).toBeNull();
     expect(calls("hr_classify_recovery_credit")[0]!.args.p_breakdown).toEqual([
-      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null },
-      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, acknowledge_lapsed: true },
+      { days: 3, earned_date: "2026-11-20", expiry_date: null, note: null, reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } },
+      { days: 2, earned_date: null, expiry_date: "2026-06-01", note: null, reviewed: { days: 2, earned_date: null, expiry_date: "2026-06-01", lapsed: true }, acknowledge_lapsed: true },
     ]);
   });
   it("reads the per-part needs_acknowledge_lapsed field the database now returns", async () => {
@@ -471,7 +477,7 @@ describe("previewRecoveryClassification and classifyRecoveryCredit (3)", () => {
   it("classifies the remaining units once, with rows that equal the credit's remaining days", async () => {
     s.facts = { data: unclassified(), error: null };
     s.classPreview = { data: dbPreview({ problems: [], lapsing_days: 0, spendable_after: 30, pieces: [{ days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", will_expire_at_next_run: false }, { days: 2, earned_date: "2026-11-21", expiry_date: "2027-05-20", will_expire_at_next_run: false }] }), error: null };
-    const r = await classifyRecoveryCredit({ ...input, reviewed: { lapsingDays: 0, spendableAfter: 30 }, breakdown: [{ days: 3, earned_date: "2026-11-20" }, { days: 2, earned_date: "2026-11-21" }] });
+    const r = await classifyRecoveryCredit({ ...input, reviewed: { lapsingDays: 0, spendableAfter: 30 }, breakdown: [{ days: 3, earned_date: "2026-11-20", reviewed: { days: 3, earned_date: "2026-11-20", expiry_date: "2027-05-19", lapsed: false } }, { days: 2, earned_date: "2026-11-21", reviewed: { days: 2, earned_date: "2026-11-21", expiry_date: "2027-05-20", lapsed: false } }] });
     expect(r.error).toBeNull();
     expect(calls("hr_classify_recovery_credit")[0]!.args).toMatchObject({ p_credit_id: CREDIT, p_reason: "Dates found in the paper record.", p_idempotency_key: "key-0002-abcd" });
     expect(JSON.stringify(calls("hr_classify_recovery_credit")[0]!.args.p_breakdown)).not.toMatch(/acknowledge_lapsed/);
