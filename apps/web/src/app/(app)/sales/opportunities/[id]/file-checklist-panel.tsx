@@ -25,7 +25,7 @@ export async function FileChecklistPanel({ view }: { view: OppView }) {
       {requests.kind === "failed" ? <LoadError what="the document checklist" retryHref={retry} note="Nothing was changed." /> : (
         <FileChecklistList
           opportunityId={opp.id} requests={requests.requests} canEdit={canEdit && !isLost}
-          files={failed.has("files") ? [] : detail.files.filter((f) => f.kind === "file").map((f) => ({ id: f.id, name: f.label ?? f.original_name ?? "File" }))}
+          files={failed.has("files") ? [] : detail.files.filter((f) => f.kind === "file").map((f) => ({ id: f.id, name: f.label ?? f.original_name ?? "File", purpose: f.purpose ?? null }))}
           people={view.people} personName={Object.fromEntries(view.people.map((p) => [p.id, p.name]))} currentUserId={ctx.userId} cloud={cloud} cloudReady={workspace.mode === "ready" && workspace.canOpen} />
       )}
       <div className="mt-4"><WorkspaceControls kind="enquiry" scopeId={opp.id} view={workspace} /></div>

@@ -152,7 +152,7 @@ describe("the stored folder must keep its COMPLETE canonical ancestry", () => {
 describe("attach from the Microsoft folder: simultaneous, refused and lost-reply registrations", () => {
   const OPP = "00000000-0000-4000-8000-0000000000a1";
   const PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
-  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once" | "superseded";
+  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once" | "superseded" | "save-refused";
   let saveCalls = 0;
   function attachWorld(mode: Mode) {
     const w = world({ authority: "provision" }); const log: string[] = [];
@@ -169,6 +169,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
           files.set("f-1", "co/opp/brief.pdf");                                                       // the database committed
           return mode === "lost-reply" ? { data: null, error: { message: "fetch failed" } } : { data: "f-1", error: null };
         }
+        if (fn === "crm_file_request_save" && mode === "save-refused") return { data: null, error: { message: "23514: This file was added as a client brief or technical document, so it cannot also be the purchase order. Add the purchase order as its own file" } };
         if (fn === "crm_file_request_save") { saveCalls++; return mode === "save-fails-once" && saveCalls === 1 ? { data: null, error: { message: "fetch failed" } } : { data: "r-1", error: null }; }
         return { data: null, error: null, a };
       },
@@ -218,6 +219,12 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     expect(await run(t.item)).toMatchObject({ ok: false });
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([0, 0, 0]);
     expect(t.claims.size).toBe(1);                                  // the stale release did not delete the newer attempt's claim
+  });
+  it("the database refusing the row (a client brief reused as the purchase order) is shown as said; the stored file and its one binding are kept, nothing is stored twice", async () => {
+    const t = await setup("save-refused");
+    const r = await run(t.item);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/cannot also be the purchase order/);
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
   });
   it("a claim without a token cannot be created: the server refuses to attach", async () => {
     const t = await setup("ok");

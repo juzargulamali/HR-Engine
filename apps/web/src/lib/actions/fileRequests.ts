@@ -23,6 +23,16 @@ export async function saveFileRequest(input: { opportunityId: string; label: str
   return { error: null };
 }
 
+// ADD a requirement: never edits an existing one. The database refuses a name that is already on the list (and says so), so a Received row keeps its file, owner and kind.
+export async function addFileRequest(input: { opportunityId: string; label: string; kind: string; ownerId?: string | null }): Promise<ActionState> {
+  const p = z.object({ opportunityId: uuid, label: z.string().trim().min(1, "Name the document.").max(120), kind: z.enum(KINDS), ownerId: uuid.nullish() }).safeParse(input);
+  if (!p.success) return { error: p.error.issues[0]?.message ?? "Check the details." };
+  const { error } = await (await db()).rpc("crm_file_request_add", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_owner: p.data.ownerId ?? null });
+  if (error) return { error: friendlyCrmError(error.message) };
+  revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
+  return { error: null };
+}
+
 export async function removeFileRequest(opportunityId: string, requestId: string): Promise<ActionState> {
   if (!uuid.safeParse(opportunityId).success || !uuid.safeParse(requestId).success) return { error: "Missing item." };
   const { error } = await (await db()).rpc("crm_file_request_remove", { p_request_id: requestId });

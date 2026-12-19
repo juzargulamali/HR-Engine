@@ -50,6 +50,10 @@ union all select 'two simultaneous attaches of one revision are decided by a cla
              and not has_function_privilege('authenticated', 'public.crm_file_cloud_note_path(uuid,uuid,text,text,uuid,text)', 'execute')
              and not has_function_privilege('authenticated', 'public.crm_file_cloud_claim(uuid,uuid,uuid,text,text)', 'execute')
              and not has_function_privilege('authenticated', 'public.crm_file_cloud_release(uuid,uuid,text,text,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'the checklist has an insert-only Add (a duplicate name never edits a row) and a signed-in-only edit',
+       case when to_regprocedure('public.crm_file_request_add(uuid,text,text,uuid)') is not null and to_regprocedure('public.crm_file_request_save(uuid,text,text,text,text,uuid,uuid)') is not null
+             and has_function_privilege('authenticated', 'public.crm_file_request_add(uuid,text,text,uuid)', 'execute')
+             and not has_function_privilege('anon', 'public.crm_file_request_add(uuid,text,text,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'one current version per replacement chain: the chain helpers exist and are server-internal',
        case when to_regprocedure('public.crm_handover_input_successor(uuid)') is not null and to_regprocedure('public.crm_handover_chain_tip(uuid)') is not null
              and exists (select 1 from information_schema.columns where table_name = 'crm_handover_inputs' and column_name = 'seq')

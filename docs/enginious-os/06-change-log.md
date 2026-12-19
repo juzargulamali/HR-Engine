@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-19 | draft PR #132 | checklist integrity (seventh pass) | not merged
+* **Four facts kept apart.** Merged: no (draft). Required CI on the exact final head: recorded in the PR body. Hosted database: not applied. Production: not verified. Microsoft OFF.
+* **Fixed (reproduced first, local, fictional data):** (1) a purchase-order checklist row can no longer hold a file added as the client brief (`crm_file_request_save`, migration `…600`); (2) Add to the list is insert-only (`crm_file_request_add`) so a duplicate name keeps the existing Received row and says so.
+* **Tests:** RLS `crm-handover-inputs` (two new), `crm-shared-sales-visibility` (reused Microsoft revision), unit `file-checklist-list.test.tsx` and `fileWorkspace.test.ts`, browser H9b; simulated-host counts added to the evidence. Owner packs: verify row and rollback list for `crm_file_request_add`.
+* **Docs:** `modules/commercial-access-and-file-pilot.md` section 4e, staff guidance `sales`, JARVIS knowledge rebuilt, install-order rows 85 text, this entry.
+
 ### 2026-12-19 | draft PR #132 | QA correction round (sixth pass) | not merged
 * **Four facts kept apart.** Merged: no (draft). Required CI on the exact final head: recorded in the PR body. Hosted database: not applied, nothing run. Production: not verified. Microsoft OFF.
 * **Fixed (each reproduced first, local, fictional data):** (1) `proj_sales_inputs_awaiting_review` now needs `crm_handover_input_is_pm` (active Projects access in that company) and counts only cleared, unwithdrawn inputs; (2) a withdrawn replacement target is refused with a refresh message and chain order uses the identity column `seq`, not timestamps; (3) interrupted attaches can be completed by a different authorised person, tokens are required for release, note and bind, and a takeover closes the dead attempt's upload intent.

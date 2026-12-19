@@ -19,7 +19,10 @@ const browser = await chromium.launch({ args: ["--no-sandbox", "--host-resolver-
 const counts = {};
 const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === "54321") c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
 const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }); };
-const sess = async (who, viewport) => { const page = await newPage(browser, viewport ?? { width: 1280, height: 900 }, "light", viewport && viewport.width < 600 ? { hasTouch: true, isMobile: true } : {}); await page.context().route("https://fake-sharepoint.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" })); track(page, `${who}-${viewport ? viewport.width : 1280}`); await login(page, `${who}@pilot.local`); return page; };
+// Counts for the evidence (no URLs, no tokens): what the browser asked of the simulated Microsoft host and how each request ended.
+const sim = { contextsOpened: 0, tabsOpenedByTheApp: 0, interceptedAndAnswered: 0, requestFailed: 0, failedByReason: {}, directApiRequests: 0, directApiRequestOutcomes: {} };
+const FAKE_HOST = "fake-sharepoint.test";
+const sess = async (who, viewport) => { const page = await newPage(browser, viewport ?? { width: 1280, height: 900 }, "light", viewport && viewport.width < 600 ? { hasTouch: true, isMobile: true } : {}); sim.contextsOpened++; page.context().on("page", (pg) => { sim.tabsOpenedByTheApp++; pg.on("requestfailed", (rq) => { if (new URL(rq.url()).host === FAKE_HOST) { sim.requestFailed++; const k = (rq.failure()?.errorText ?? "unknown").replace(/[^A-Z_a-z0-9 ]/g, ""); sim.failedByReason[k] = (sim.failedByReason[k] ?? 0) + 1; } }); }); page.on("requestfailed", (rq) => { if (new URL(rq.url()).host === FAKE_HOST) { sim.requestFailed++; const k = (rq.failure()?.errorText ?? "unknown").replace(/[^A-Z_a-z0-9 ]/g, ""); sim.failedByReason[k] = (sim.failedByReason[k] ?? 0) + 1; } }); await page.context().route("https://fake-sharepoint.test/**", (r) => { sim.interceptedAndAnswered++; return r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" }); }); track(page, `${who}-${viewport ? viewport.width : 1280}`); await login(page, `${who}@pilot.local`); return page; };
 const cloudCalls = async () => (await cloud({ op: "requests" })).body.requests;
 
 // ---------------------------------------------------------------- A. disabled mode (database switch OFF; env switch and test adapter are on)
@@ -242,7 +245,7 @@ await step("D6 Hardware-only control: the hardware enquiry's project has no crea
 // ---------------------------------------------------------------- E. later change after acceptance: PM reviews, old accepted file preserved
 const openAsMember = async (page, rowText) => {   // the ordinary Open button on one row; returns the bytes the opened address serves
   const [popup] = await Promise.all([page.context().waitForEvent("page"), page.locator("li", { hasText: rowText }).getByRole("button", { name: "Open", exact: true }).click()]);
-  const url = popup.url(); await popup.close().catch(() => {}); const r = await page.context().request.get(url); return r.ok() ? await r.text() : `HTTP ${r.status()}`;
+  const url = popup.url(); await popup.close().catch(() => {}); if (new URL(url).host === FAKE_HOST) sim.directApiRequests++; const r = await page.context().request.get(url); if (new URL(url).host === FAKE_HOST) sim.directApiRequestOutcomes[`HTTP ${r.status()}`] = (sim.directApiRequestOutcomes[`HTTP ${r.status()}`] ?? 0) + 1; return r.ok() ? await r.text() : `HTTP ${r.status()}`;
 };
 await step("E1 Sales sends a revised drawing after acceptance through the ordinary controls: members keep the accepted v1 until the PM reviews THAT row; then v2 is available, v1 stays on record, and the other row is unchanged", "real-local", async () => {
   const id = sql(`select gen_random_uuid()`); const path = `${S.CO}/${S.OPP}/${id}-stand-drawing-v2.pdf`;
@@ -714,6 +717,46 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
   await shot(c, "H9-explicit-repeat"); await c.context().close();
   return `objects +1, files +1, one binding, no open claim; the explicit repeat reused the stored file (objects +0, files +0, bindings still 1)`;
 });
+await step("H9b Checklist integrity with the normal Sales controls: a document name already on the list is refused and the Received row keeps its file, owner and type (also from two screens at once); a client brief is never offered, nor accepted, as the purchase order", "real-local", async () => {
+  const snap = (label) => sql(`select kind || '|' || state || '|' || coalesce(file_id::text, '') || '|' || coalesce(owner_id::text, '') from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`);
+  const kindSel = (pg) => pg.getByLabel("Document type");
+  // 1. duplicate creation from the Add to the list form
+  const a = await sess("omar"); await a.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  const before = snap("H9 repeat"); expect(/^client_brief\|received\|[0-9a-f-]{36}\|[0-9a-f-]{36}$/.test(before) || /\|received\|[0-9a-f-]{36}\|/.test(before), `unexpected starting row ${before}`);
+  await a.getByLabel("Document name").fill("H9 repeat"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
+  await a.getByText("This document is already on the list").waitFor({ timeout: 15000 });
+  expect(snap("H9 repeat") === before, `the existing Received row changed: ${before} -> ${snap("H9 repeat")}`);
+  await shot(a, "H9b-duplicate-refused");
+  // 2. two screens add the same NEW name at the same moment
+  const b = await sess("omar"); await b.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  for (const pg of [a, b]) { await pg.getByLabel("Document name").fill("H9b Two screens"); await kindSel(pg).selectOption("technical_drawing"); }
+  await Promise.all([a, b].map((pg) => pg.getByRole("button", { name: "Add to the list" }).click()));
+  await a.waitForTimeout(4000);
+  expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H9b Two screens'`) === "1", "two screens made more than one row");
+  const told = (await a.getByText("This document is already on the list").count()) + (await b.getByText("This document is already on the list").count());
+  expect(told === 1 || told === 2, `the second screen was not told (messages shown: ${told})`);
+  // 3. a purchase-order row: the picker never offers a file added as the client brief, and the database refuses it if asked directly
+  await a.reload({ waitUntil: "networkidle" });
+  await a.getByLabel("Document name").fill("H9b Customer PO"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
+  const li = a.locator("li", { hasText: "H9b Customer PO" }); await li.waitFor({ timeout: 15000 });
+  await li.getByRole("button", { name: "Add file" }).click();
+  const names = await li.getByLabel("File received for H9b Customer PO").locator("option").allTextContents();
+  const briefNames = sql(`select coalesce(label, original_name) from crm_files where opportunity_id = '${S.OPP}' and purpose = 'brief' and deleted_at is null and kind = 'file'`).split("\n").filter(Boolean);
+  expect(briefNames.length > 0 && briefNames.every((n) => !names.includes(n)), `a brief is offered as the purchase order: ${names.join(", ")}`);
+  expect(names.length > 1, "no file at all is offered for the purchase order row");
+  await shot(a, "H9b-po-picker-without-briefs");
+  const direct = await rpc("omar", "crm_file_request_save", { p_opportunity_id: S.OPP, p_label: "H9b Customer PO", p_kind: "purchase_order", p_state: "received", p_next_action: null, p_file_id: S.F.extract, p_owner: null });
+  expect(!direct.ok && /cannot also be the purchase order/.test(String(direct.error)), `the database accepted a brief as the purchase order: ${JSON.stringify(direct)}`);
+  expect(snap("H9b Customer PO").startsWith("purchase_order|awaiting_client|"), "the purchase order row changed after the refusal");
+  // 4. an intentional state change from the normal control still works (and an owner change on a Received row keeps its file)
+  await a.reload({ waitUntil: "networkidle" });
+  await a.locator("li", { hasText: "H9b Customer PO" }).getByRole("button", { name: "Not needed" }).click();
+  await a.waitForFunction(() => document.body.innerText.includes("Not needed"), null, { timeout: 15000 });
+  await a.waitForTimeout(1200); expect(snap("H9b Customer PO").startsWith("purchase_order|not_needed|"), `the state change did not save: ${snap("H9b Customer PO")}`);
+  await a.context().close(); await b.context().close();
+  return `duplicate refused with the row unchanged (${before.replace(/[0-9a-f-]{36}/g, "id")}); two screens made 1 row; ${briefNames.length} brief file(s) not offered for the purchase order; the database refused a direct attempt`;
+});
+
 await step("H10 A Microsoft file that changed or went missing: Received row offers Add latest file directly; the old copy is kept and nothing is replaced until the person chooses", "simulated", async () => {
   const bindings = (row) => sql(`select drive_item_id from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${row}'`);
   const changedItem = bindings("h-desktop-brief-b.pdf"), goneItem = bindings("h-phone-brief-b.pdf");
@@ -752,7 +795,7 @@ await step("G1 Peer reads the quote before and after the enquiry is reassigned; 
   expect(bad.length === 0, bad.join("; "));
   const ok = await rpc("lina", "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_state: "awaiting_client" }); expect(ok.ok, "new owner cannot act: " + ok.error);
 });
-fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
+fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ simulatedMicrosoftHost: sim, results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} passed`);
 process.exit(results.every((r) => r.pass) ? 0 : 1);

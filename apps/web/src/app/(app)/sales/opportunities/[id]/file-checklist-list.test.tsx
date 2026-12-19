@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 afterEach(cleanup);
 
 const save = vi.fn(async () => ({ error: null }));
-vi.mock("@/lib/actions/fileRequests", () => ({ saveFileRequest: (...a: unknown[]) => save(...(a as [])), removeFileRequest: vi.fn(async () => ({ error: null })) }));
+const add = vi.fn(async (_a?: unknown) => ({ error: null as string | null }));
+vi.mock("@/lib/actions/fileRequests", () => ({ saveFileRequest: (...a: unknown[]) => save(...(a as [])), addFileRequest: (a: unknown) => add(a), removeFileRequest: vi.fn(async () => ({ error: null })) }));
 vi.mock("./use-crm-upload", () => ({ CRM_FILE_ACCEPT: ".pdf", useCrmUpload: () => ({ upload: vi.fn(async () => ({ error: null, fileId: "new" })), busy: false }) }));
 const attachCloud = vi.fn(async () => ({ ok: true, message: "" }));
 vi.mock("@/lib/actions/fileWorkspace", () => ({
@@ -47,5 +48,21 @@ describe("FileChecklistList", () => {
     expect(screen.getByText(/Missing in Microsoft/)).toBeTruthy(); expect(screen.getByRole("button", { name: "Add latest file" })).toBeTruthy();
     cleanup(); render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "current" }} />);
     expect(screen.queryByRole("button", { name: "Add latest file" })).toBeNull();
+  });
+  it("Add to the list calls the ADD action (never the edit action) and shows the database's 'already on the list' message", async () => {
+    save.mockClear(); add.mockClear(); add.mockResolvedValueOnce({ error: "This document is already on the list" });
+    render(<FileChecklistList {...props} canEdit />);
+    fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "Client brief" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add to the list" }));
+    expect(await screen.findByText("This document is already on the list")).toBeTruthy();
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: "o", label: "Client brief" }));
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("a purchase-order row does not offer a file that was added as the client brief", () => {
+    const po = { id: "r2", label: "Customer PO", kind: "purchase_order", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null } as never;
+    render(<FileChecklistList {...props} requests={[po]} files={[{ id: "f1", name: "brief.pdf", purpose: "brief" }, { id: "f2", name: "po.pdf", purpose: "purchase_order" }]} canEdit />);
+    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    const sel = screen.getByLabelText("File received for Customer PO") as HTMLSelectElement;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(["Choose a file", "po.pdf"]);
   });
 });

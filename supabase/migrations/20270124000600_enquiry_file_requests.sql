@@ -39,6 +39,11 @@ begin
   if p_file_id is not null and not exists (select 1 from crm_files f where f.id = p_file_id and f.opportunity_id = o.id and f.deleted_at is null) then
     raise exception 'That file is not on this enquiry' using errcode = '23514';
   end if;
+  -- A purchase order is a commercial original. A file that was added as the client brief (the only purpose a project hand-over accepts) can never also be held as the purchase order:
+  -- the row's kind and the file's own classification must agree, however the file reached the enquiry (upload, existing file, a Microsoft revision reused for another row).
+  if p_kind = 'purchase_order' and p_file_id is not null and exists (select 1 from crm_files f where f.id = p_file_id and f.purpose = 'brief') then
+    raise exception 'This file was added as a client brief or technical document, so it cannot also be the purchase order. Add the purchase order as its own file' using errcode = '23514';
+  end if;
   v_owner := coalesce(p_owner, o.owner_id);
   if v_owner is not null and not exists (select 1 from crm_company_grants g where g.user_id = v_owner and g.company_id = o.company_id and g.revoked_at is null) then
     raise exception 'The person who chases this must be on the Sales team of this company' using errcode = '23514';
@@ -48,6 +53,33 @@ begin
   on conflict (opportunity_id, label) do update
     set kind = excluded.kind, state = excluded.state, owner_id = excluded.owner_id, next_action = excluded.next_action, file_id = excluded.file_id, updated_by = excluded.updated_by, updated_at = now()
   returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- ADD is not EDIT. Adding a document that is already on the list never touches the existing row (its state, file, owner and kind stay); it says so. Two screens adding the same name at once:
+-- the unique key decides, one adds, the other is told. An intentional edit or state change is crm_file_request_save.
+create or replace function crm_file_request_add(p_opportunity_id uuid, p_label text, p_kind text, p_owner uuid default null)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare o crm_opportunities; v_id uuid; v_owner uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into o from crm_opportunities where id = p_opportunity_id;
+  if not found or not crm_handover_can_act(p_opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  v_owner := coalesce(p_owner, o.owner_id);
+  if v_owner is not null and not exists (select 1 from crm_company_grants g where g.user_id = v_owner and g.company_id = o.company_id and g.revoked_at is null) then
+    raise exception 'The person who chases this must be on the Sales team of this company' using errcode = '23514';
+  end if;
+  if exists (select 1 from crm_file_requests r where r.opportunity_id = o.id and lower(r.label) = lower(btrim(p_label))) then
+    raise exception 'This document is already on the list' using errcode = '23505';
+  end if;
+  insert into crm_file_requests (opportunity_id, company_id, label, kind, state, owner_id, updated_by)
+  values (o.id, o.company_id, btrim(p_label), p_kind, 'awaiting_client', v_owner, auth.uid())
+  on conflict (opportunity_id, label) do nothing returning id into v_id;
+  if v_id is null then raise exception 'This document is already on the list' using errcode = '23505'; end if;
   return v_id;
 end;
 $$;
@@ -65,8 +97,8 @@ begin
   delete from crm_file_requests where id = r.id;
 end;
 $$;
-revoke all on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) from public, anon;
-grant execute on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid) to authenticated;
+revoke all on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_add(uuid, text, text, uuid), crm_file_request_remove(uuid) from public, anon;
+grant execute on function crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_add(uuid, text, text, uuid), crm_file_request_remove(uuid) to authenticated;
 
 -- A brief that was saved in the enquiry's Microsoft folder (through Windows or SharePoint) can be attached to a checklist row BEFORE it has any CRM file row. The trusted server has read
 -- the item itself (it is inside this enquiry's own folder, in the configured library), stored the EXACT revision's bytes through the ordinary private file checks and registered it as

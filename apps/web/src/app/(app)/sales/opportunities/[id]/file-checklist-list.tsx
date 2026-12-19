@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { removeFileRequest, saveFileRequest } from "@/lib/actions/fileRequests";
+import { addFileRequest, removeFileRequest, saveFileRequest } from "@/lib/actions/fileRequests";
 import { attachCloudFile, listEnquiryCloudFiles, type CloudFileOption } from "@/lib/actions/fileWorkspace";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
@@ -14,7 +14,7 @@ const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
 export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean;
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
@@ -53,7 +53,7 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
         </ul>
       )}
       {canEdit ? (
-        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } save({ label, kind, state: "awaiting_client" }); setLabel(""); }}>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } start(async () => { setError(null); const res = await addFileRequest({ opportunityId, label, kind }); if (res.error) setError(res.error); else setLabel(""); }); }}>
           <label className="text-xs">Document<input aria-label="Document name" className="mt-1 block h-8 w-56 rounded-md border bg-background px-2 text-sm" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Final drawing (Arabic)" /></label>
           <label className="text-xs">Type<select aria-label="Document type" className="mt-1 block h-8 rounded-md border bg-background px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value)}>{KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
           <Button type="submit" size="sm" disabled={pending}>Add to the list</Button>
@@ -67,10 +67,12 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
 const PURPOSE_FOR_KIND: Record<string, string> = { client_brief: "brief", purchase_order: "purchase_order" };
 
 /** One place to attach the file: upload it, or choose one already on the enquiry. Either way the row becomes Received at once, with no second upload and no separate "mark received". */
-function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string; purpose?: string | null }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [pending, start] = useTransition();
   const [cloudList, setCloudList] = useState<CloudFileOption[] | null>(null);
+  // A file added as the client brief is never offered as a purchase order (the database refuses it too).
+  const offered = request.kind === "purchase_order" ? files.filter((f) => f.purpose !== "brief") : files;
   const loadCloud = () => start(async () => { onError(null); const r = await listEnquiryCloudFiles(opportunityId); if (!r.ok) onError(r.message); else { setCloudList(r.items ?? []); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, move it nearer the top of the folder."); } });
   const attachCloud = (id: string) => { const it = cloudList?.find((c) => c.id === id); if (!it) return; start(async () => { onError(null); const r = await attachCloudFile({ opportunityId, label: request.label, kind: request.kind, ownerId: request.ownerId, itemId: it.id, versionId: it.versionId }); if (!r.ok) onError(r.message); else onSaved(); }); };
   const attach = (fileId: string) => start(async () => { onError(null); const res = await saveFileRequest({ opportunityId, label: request.label, kind: request.kind, state: "received", fileId, ownerId: request.ownerId }); if (res.error) onError(res.error); else onSaved(); });
@@ -85,11 +87,11 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-md bg-muted/40 p-2" data-testid="add-file-to-row">
       <label className="text-xs">Upload a file<input aria-label={`Upload file for ${request.label}`} type="file" accept={CRM_FILE_ACCEPT} disabled={busy || pending} onChange={onFile} className="mt-1 block text-xs" /></label>
-      {files.length > 0 ? (
+      {offered.length > 0 ? (
         <label className="text-xs">or use a file already on the enquiry
           <select aria-label={`File received for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attach(e.target.value); }}>
             <option value="">Choose a file</option>
-            {files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {offered.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
           </select>
         </label>
       ) : null}

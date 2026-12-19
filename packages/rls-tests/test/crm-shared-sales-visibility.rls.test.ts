@@ -303,4 +303,17 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     await admin(`select crm_file_cloud_release('${A}', '${WSID}', 'dx-6', 'v1', '${b6.token}')`);
     expect(await admin(`select 1 from crm_file_cloud_claims where drive_item_id = 'dx-6'`)).toHaveLength(0);   // never permanently unusable
   });
+
+  it("one Microsoft revision reused for another checklist row: the same stored file is returned, and it can never also be held as the purchase order", async () => {
+    const claim = async (item: string) => (await admin<{ v: { state: string; file_id?: string; token: string } }>(`select crm_file_cloud_claim('${OWN}', '${OPP}', '${WSID}', '${item}', 'v1') as v`))[0]!.v;
+    const brief = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'b.pdf', 'b.pdf', '${CO2}/${OPP}/${id()}-b.pdf', 'application/pdf', 60, 'brief', '${OWN}') returning id`))[0]!.id;
+    const c1 = await claim("reuse-1");
+    await admin(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'reuse-1', 'v1', '${brief}', 'b.pdf', 60, '${c1.token}')`);
+    await call(OWN, `crm_file_request_save('${OPP}', 'Reuse brief', 'client_brief', 'received', null, '${brief}', null)`);
+    const again = await claim("reuse-1");                                                         // a second row choosing the same revision
+    expect(again).toMatchObject({ state: "done", file_id: brief });                               // no second copy is stored
+    await expect(call(OWN, `crm_file_request_save('${OPP}', 'Reuse PO', 'purchase_order', 'received', null, '${brief}', null)`)).rejects.toThrow(/cannot also be the purchase order/);
+    await call(OWN, `crm_file_request_save('${OPP}', 'Reuse drawing', 'technical_drawing', 'received', null, '${brief}', null)`);   // another non-commercial row may share it
+    expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}' and label = 'Reuse PO'`)).toHaveLength(0);
+  });
 });
