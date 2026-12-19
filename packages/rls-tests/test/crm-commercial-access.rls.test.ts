@@ -74,7 +74,7 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
     return out;
   };
   const matrix = async () => Object.fromEntries(await Promise.all(PERSONAS.map(async (p) => [p, await probe(p)] as const)));
-  let beforeMatrix: Record<string, Probe> = {}; let afterMatrix: Record<string, Probe> = {};
+  let beforeMatrix = {} as Record<Persona, Probe>; let afterMatrix = {} as Record<Persona, Probe>;
 
   beforeAll(async () => {
     // Everything before the first CRM migration, then the fictional companies and people (so each company gets its settings, VAT choices and terms), then the rest up to (not including) step 1.
@@ -93,21 +93,21 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
         ('${U.sara}', '${CO.uae}', '{}'), ('${U.omar}', '${CO.uae}', '{}'), ('${U.prev}', '${CO.uae}', '{}'), ('${U.off}', '${CO.uae}', '{}'),
         ('${U.other}', '${CO.ksa}', '{founder}');
     `);
-    clientId = (await commit("jz", `select crm_create_organisation_profile(p_name => 'Fictional Harbour Client', p_roles => '{client}', p_country_code => 'AE') as id`) as { id: string }[])[0].id;
+    clientId = (await commit("jz", `select crm_create_organisation_profile(p_name => 'Fictional Harbour Client', p_roles => '{client}', p_country_code => 'AE') as id`) as { id: string }[])[0]!.id;
     vat = Object.fromEntries((await admin<{ id: string; label: string }>(`select id, label from crm_quote_vat_choices where company_id = '${CO.uae}'`)).map((r) => [r.label, r.id]));
 
     // E1: sara's open enquiry with money, a file, a proposal, an estimate and a Zoho record. Created by prev first, then transferred (prev is the former owner).
     E1 = await newOpp("prev", "Fictional Harbour Expo stand");
     await commit("prev", `select crm_update_opportunity('${E1}', null, '{"value": 90000, "payment_terms": "30 days", "budget_note": "client budget is 90k"}')`);
     await commit("jz", `select crm_assign_owner('${E1}', '${U.sara}')`);
-    P1 = ((await commit("sara", `select crm_quote_create('${E1}') as id`)) as { id: string }[])[0].id;
+    P1 = ((await commit("sara", `select crm_quote_create('${E1}') as id`)) as { id: string }[])[0]!.id;
     await commit("sara", `select crm_quote_save_header('${P1}', ${j({ currency: "EUR", vat_choice_id: vat["5%"], bill_to_org_id: clientId, terms_label: "estimate-format:2", terms: [] })})`);
-    const s = ((await commit("sara", `select crm_quote_save_section('${P1}', null, 'Fabrication') as id`)) as { id: string }[])[0].id;
+    const s = ((await commit("sara", `select crm_quote_save_section('${P1}', null, 'Fabrication') as id`)) as { id: string }[])[0]!.id;
     await commit("sara", `select crm_quote_save_line('${P1}', null, '${s}', ${j({ description: "Stage deck", unit: "m2", quantity: "3", unit_price: "33.33" })})`);
     await commit("sara", `select crm_quote_issue('${P1}')`);
     FQ = `${CO.uae}/${E1}/${id()}-boq-priced.xlsx`;
     F1 = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by)
-      values ('${E1}', '${CO.uae}', 'file', 'boq-priced.xlsx', '${FQ}', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 1000, 'other', '${U.sara}') returning id`))[0].id;
+      values ('${E1}', '${CO.uae}', 'file', 'boq-priced.xlsx', '${FQ}', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 1000, 'other', '${U.sara}') returning id`))[0]!.id;
     await commit("sara", `select crm_upsert_zoho_reference('${E1}', 'QT-FICT-1')`);
     // E2: a won enquiry (PO evidence and a closure), owned by sara. E3: omar's own enquiry (a peer owns something too).
     E2 = await newOpp("sara", "Fictional Won pavilion");
@@ -117,7 +117,7 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
     await commit("omar", `select crm_update_opportunity('${E3}', null, '{"value": 5000}')`);
     await admin(`update profiles set is_active = false where id = '${U.off}'`);
 
-    beforeMatrix = await matrix();
+    beforeMatrix = await matrix() as Record<Persona, Probe>;
 
     // Install the two migrations. The owner provisions the two authorities between them (owner pack).
     await db.applyMigration(M1);
@@ -126,7 +126,7 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
     await db.applyMigration("20270124000300_proj_file_reference_guard.sql");
     await admin(`grant select, insert, update, delete on all tables in schema public to authenticated; select crm_apply_commercial_column_privileges();`);
     afterApplied = true;
-    afterMatrix = await matrix();
+    afterMatrix = await matrix() as Record<Persona, Probe>;
     if (process.env.OBSERVED_OUT) writeFileSync(process.env.OBSERVED_OUT, JSON.stringify({ before: beforeMatrix, after: afterMatrix }, null, 2));
   });
   afterAll(async () => { await db.teardown(); });
@@ -198,10 +198,10 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
     const list = await as("omar", `select crm_enquiry_list(p_company => '${CO.uae}', p_status => 'all', p_limit => 100) as r`);
     const rows = ("rows" in list ? (list.rows[0] as { r: { rows: { id: string; value: string | null; commercial_visible: boolean }[]; stages: { restricted: number }[] } }).r : null)!;
     const byId = Object.fromEntries(rows.rows.map((r) => [r.id, r]));
-    expect(byId[E3].commercial_visible).toBe(true);
-    expect(byId[E3].value).not.toBeNull();
-    expect(byId[E1].commercial_visible).toBe(false);
-    expect(byId[E1].value).toBeNull();
+    expect(byId[E3]!.commercial_visible).toBe(true);
+    expect(byId[E3]!.value).not.toBeNull();
+    expect(byId[E1]!.commercial_visible).toBe(false);
+    expect(byId[E1]!.value).toBeNull();
     expect(rows.stages.some((s) => s.restricted > 0)).toBe(true);
   });
 
@@ -270,7 +270,7 @@ describe("Commercial privacy: who can read an enquiry's commercial detail", () =
 
   it("existing operational flows still work for the owner after enforcement (change stage, add an activity)", async () => {
     await commit("sara", `select crm_move_stage('${E1}', 'qualified', null, null)`).then(() => undefined, () => undefined);
-    const stage = (await admin<{ stage: string }>(`select stage from crm_opportunities where id = '${E1}'`))[0].stage;
+    const stage = (await admin<{ stage: string }>(`select stage from crm_opportunities where id = '${E1}'`))[0]!.stage;
     expect(["new", "qualified"]).toContain(stage);
   });
 });
