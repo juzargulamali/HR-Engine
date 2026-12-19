@@ -33,7 +33,14 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
   if (!ctx) return null;
   if (!ctx.ok) return <Alert variant="destructive" role="alert">{ctx.message ?? "The task's files could not be loaded."}</Alert>;
   if (!ctx.hasOutput) return null;                                                          // no expected output: nothing to submit, no folder to offer
-  const load = (l: "en" | "ar") => start(async () => { const f = await openTaskFolder(projectId, taskId, l); setFolders((p) => ({ ...p, [l]: f })); if (f.ok) setLoadedAt((p) => ({ ...p, [l]: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })); });
+  const load = (l: "en" | "ar", opener?: Window | null) => start(async () => {
+    const f = await openTaskFolder(projectId, taskId, l);
+    setFolders((p) => ({ ...p, [l]: f }));
+    if (f.ok) setLoadedAt((p) => ({ ...p, [l]: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }));
+    if (opener) { if (f.ok && f.webUrl) { opener.opener = null; opener.location.href = f.webUrl; } else opener.close(); }   // the person lands IN the folder under their own Microsoft sign-in; no token, no download address
+  });
+  // ONE click opens the real folder: the tab is opened in the click itself (so it is not blocked), then pointed at the folder once the server has confirmed the person may use it.
+  const openFolder = (l: "en" | "ar") => load(l, typeof window === "undefined" ? null : window.open("", "_blank"));
   const submit = (l: "en" | "ar", itemId: string, versionId: string) => start(async () => {
     const r = await submitCloudExport({ projectId, taskId, language: l, itemId, versionId });
     setResult((p) => ({ ...p, [`${l}:${itemId}`]: r }));
@@ -62,7 +69,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
           <div key={l} className="space-y-2" data-testid={`lang-${l}`}>
             <div className="flex flex-wrap items-center gap-2">
               {single ? null : <span className="font-medium">{LANG_NAME[l]}</span>}
-              <Button type="button" size="sm" variant={f?.ok ? "outline" : "default"} disabled={pending} onClick={() => load(l)} data-testid={`open-folder-${l}`}>{f?.ok ? "Refresh list" : single ? "Open working folder" : `Open ${LANG_NAME[l]} folder`}</Button>
+              <Button type="button" size="sm" variant={f?.ok ? "outline" : "default"} disabled={pending} onClick={() => (f?.ok ? load(l) : openFolder(l))} data-testid={`open-folder-${l}`}>{f?.ok ? "Refresh list" : single ? "Open working folder" : `Open ${LANG_NAME[l]} folder`}</Button>
               {f?.ok && f.webUrl ? <a href={f.webUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-2" data-testid={`folder-link-${l}`}>Open in Microsoft</a> : null}
               {f?.ok && loadedAt[l] ? <span className="text-xs text-muted-foreground" data-testid={`last-checked-${l}`}>Last checked {loadedAt[l]}</span> : null}
             </div>

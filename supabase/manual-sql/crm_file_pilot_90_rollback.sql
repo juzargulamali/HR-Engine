@@ -3,12 +3,12 @@
 begin;
 do $$ begin
   if exists (select 1 from crm_handover_inputs) or exists (select 1 from crm_file_clearances) or exists (select 1 from file_workspaces)
-     or exists (select 1 from proj_output_pilot_submissions) or exists (select 1 from proj_pilot_submission_claims) or exists (select 1 from crm_file_requests) then
+     or exists (select 1 from proj_output_pilot_submissions) or exists (select 1 from proj_pilot_submission_claims) or exists (select 1 from crm_file_requests) or exists (select 1 from crm_file_cloud_items) then
     raise exception 'Pilot records exist. Export and review them first; this script does not delete evidence.';
   end if;
 end $$;
-drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid);
-drop table if exists crm_file_requests;
+drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid), crm_file_attach_cloud(uuid, uuid, uuid, text, text, text, bigint, text, text), crm_file_cloud_states(uuid);
+drop table if exists crm_file_cloud_items, crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),
   proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_pilot_submission_begin(uuid, uuid, uuid), proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text), proj_pilot_submission_release(uuid, text), proj_pilot_submit_check(uuid, uuid), proj_pilot_approval_check_discard(uuid, uuid), proj_pilot_approval_check_record(uuid, uuid, text, text),

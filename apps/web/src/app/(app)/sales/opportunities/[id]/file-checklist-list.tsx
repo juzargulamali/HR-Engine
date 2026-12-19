@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { removeFileRequest, saveFileRequest } from "@/lib/actions/fileRequests";
+import { attachCloudFile, listEnquiryCloudFiles, type CloudFileOption } from "@/lib/actions/fileWorkspace";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
 
@@ -12,8 +13,8 @@ const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missin
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
-export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string;
+export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false }: {
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
@@ -31,6 +32,8 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
                 <p className="text-xs text-muted-foreground">Owner: {r.ownerId ? (r.ownerId === currentUserId ? "You" : personName[r.ownerId] ?? "Former colleague") : "Nobody"}</p>
               </div>
               <p className="text-xs text-muted-foreground">Next: {r.nextAction ?? NEXT[r.state]}{r.fileId ? ` · file: ${files.find((f) => f.id === r.fileId)?.name ?? "removed from the enquiry"}` : ""}</p>
+              {r.fileId && cloud[r.fileId] === "changed" ? <p role="status" className="text-xs text-amber-700">Changed in Microsoft since it was attached. Add the latest file again to use it.</p> : null}
+              {r.fileId && cloud[r.fileId] === "missing" ? <p role="status" className="text-xs text-destructive">Missing in Microsoft. The attached file was moved or deleted there.</p> : null}
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
                   {r.state !== "received" && r.state !== "not_needed" ? <Button type="button" size="sm" disabled={pending} onClick={() => setOpenRow(openRow === r.id ? null : r.id)}>Add file</Button> : null}
@@ -44,7 +47,7 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
                   <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => { setError(null); const res = await removeFileRequest(opportunityId, r.id); if (res.error) setError(res.error); })}>Remove</Button>
                 </div>
               ) : null}
-              {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} onSaved={() => setOpenRow(null)} onError={setError} /> : null}
+              {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} cloudReady={cloudReady} onSaved={() => setOpenRow(null)} onError={setError} /> : null}
             </li>
           ))}
         </ul>
@@ -64,9 +67,12 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
 const PURPOSE_FOR_KIND: Record<string, string> = { client_brief: "brief", purchase_order: "purchase_order" };
 
 /** One place to attach the file: upload it, or choose one already on the enquiry. Either way the row becomes Received at once, with no second upload and no separate "mark received". */
-function AddFileToRow({ opportunityId, request, files, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string }[]; onSaved: () => void; onError: (m: string | null) => void }) {
+function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [pending, start] = useTransition();
+  const [cloudList, setCloudList] = useState<CloudFileOption[] | null>(null);
+  const loadCloud = () => start(async () => { onError(null); const r = await listEnquiryCloudFiles(opportunityId); if (!r.ok) onError(r.message); else { setCloudList(r.items ?? []); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, move it nearer the top of the folder."); } });
+  const attachCloud = (id: string) => { const it = cloudList?.find((c) => c.id === id); if (!it) return; start(async () => { onError(null); const r = await attachCloudFile({ opportunityId, label: request.label, kind: request.kind, ownerId: request.ownerId, itemId: it.id, versionId: it.versionId }); if (!r.ok) onError(r.message); else onSaved(); }); };
   const attach = (fileId: string) => start(async () => { onError(null); const res = await saveFileRequest({ opportunityId, label: request.label, kind: request.kind, state: "received", fileId, ownerId: request.ownerId }); if (res.error) onError(res.error); else onSaved(); });
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null; if (!file) return;
@@ -87,6 +93,15 @@ function AddFileToRow({ opportunityId, request, files, onSaved, onError }: { opp
           </select>
         </label>
       ) : null}
+      {cloudReady ? (cloudList === null
+        ? <Button type="button" size="sm" variant="outline" disabled={busy || pending} onClick={loadCloud}>Choose a file saved in the Microsoft folder</Button>
+        : cloudList.length === 0 ? <p className="text-xs text-muted-foreground">No attachable files in the Microsoft folder yet. Save the file there, then choose again.</p> : (
+          <label className="text-xs">Saved in the Microsoft folder
+            <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attachCloud(e.target.value); }}>
+              <option value="">Choose a file</option>
+              {cloudList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>)) : null}
       {busy ? <span role="status" className="text-xs text-muted-foreground">{phaseText}</span> : null}
     </div>
   );

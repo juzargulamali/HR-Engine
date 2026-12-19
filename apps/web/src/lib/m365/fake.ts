@@ -51,7 +51,7 @@ export class FakeDrive implements CloudFilePort {
     const existing = this.items.get(id);
     if (existing) { return this.edit(id, bytes); }
     const v = this.id("v");
-    const item: CloudItem = { id, name, parentId, isFolder: false, isShortcut: !!opts.shortcut, driveId: opts.foreignDrive ? "drive-FOREIGN" : this.driveId, size: bytes.length, etag: this.id("e"), contentTag: this.id("ct"), versionId: v, modifiedAt: this.now() };
+    const item: CloudItem = { id, name, parentId, isFolder: false, isShortcut: !!opts.shortcut, driveId: opts.foreignDrive ? "drive-FOREIGN" : this.driveId, size: bytes.length, etag: this.id("e"), contentTag: this.id("ct"), versionId: v, modifiedAt: this.now(), webUrl: `https://fake-sharepoint.test/open/${id}` };
     this.items.set(id, { item, versions: [{ v: { id: v, size: bytes.length, modifiedAt: item.modifiedAt }, bytes }] });
     return item;
   }
@@ -77,7 +77,8 @@ export class FakeDrive implements CloudFilePort {
     const create = () => {
       const found = [...this.items.values()].find((s) => s.item.parentId === parentId && s.item.isFolder && s.item.name === name);
       if (found) return found.item;
-      const item: CloudItem = { id: this.id("fo"), name, parentId, isFolder: true, isShortcut: false, driveId: this.driveId, size: 0, etag: this.id("e"), contentTag: null, versionId: null, modifiedAt: this.now() };
+      const fid = this.id("fo");
+      const item: CloudItem = { id: fid, name, parentId, isFolder: true, isShortcut: false, driveId: this.driveId, size: 0, etag: this.id("e"), contentTag: null, versionId: null, modifiedAt: this.now(), webUrl: `https://fake-sharepoint.test/open/${fid}` };
       this.items.set(item.id, { item, versions: [] });
       return item;
     };

@@ -54,7 +54,7 @@ export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scop
 }
 
 /** Walk up from an item to the workspace root, with a depth limit. A item that is not under the root (moved out, foreign) is refused. */
-async function isUnderRoot(d: Deps, item: CloudItem, rootId: string): Promise<boolean> {
+export async function isUnderRoot(d: Deps, item: CloudItem, rootId: string): Promise<boolean> {
   if (item.isShortcut || item.driveId !== d.driveId) return false;
   let cur: CloudItem | null = item; let hops = 0;
   while (cur && hops++ < 12) {

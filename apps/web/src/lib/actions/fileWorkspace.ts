@@ -7,7 +7,7 @@ import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFil
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
+import { checkNow, ensureWorkspace, isUnderRoot, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { CloudError, type CloudItem } from "@/lib/m365/types";
 import { safeFolderName } from "@/lib/m365/approval";
@@ -96,6 +96,69 @@ export async function checkWorkspaceNow(kind: "enquiry" | "project", scopeId: st
     revalidatePath(kind === "enquiry" ? `/sales/opportunities/${scopeId}` : `/projects/${scopeId}`);
     return { ok: true, message: r.incomplete ? "Checked part of the folder; it is large, so the rest was not read." : "Checked.", observedAt: r.observedAt, matched: r.matched, unmatched: r.unmatched, missing: r.missing, incomplete: r.incomplete };
   } catch (e) { return { ok: false, message: `The folder could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+}
+
+/** The real Microsoft folder of a scope, for the person to open under their OWN sign-in. Looked up on demand (a click), never on page load; read-only (no folder is made). */
+export async function openWorkspaceFolder(kind: "enquiry" | "project", scopeId: string): Promise<{ ok: boolean; message: string; webUrl?: string | null }> {
+  if (!uuid.safeParse(scopeId).success) return { ok: false, message: "Missing record." };
+  const g = await gate(await db(), kind, scopeId, { need: "read", requireWorkspace: true });
+  if ("stop" in g) return g.stop;
+  const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws!); if (moved) return { ok: false, message: moved };
+  try { const root = await g.rt.deps.port.getItem(g.ws!.rootItemId); return root?.webUrl ? { ok: true, message: "", webUrl: root.webUrl } : { ok: false, message: "The folder has no web address to open. Open it from Microsoft." }; }
+  catch (e) { return { ok: false, message: `The folder could not be opened (${e instanceof CloudError ? e.kind : "unavailable"}). Try again.` }; }
+}
+
+export type CloudFileOption = { id: string; name: string; sizeBytes: number; versionId: string };
+const ATTACH_EXT = /\.(pdf|png|jpe?g|webp|docx|xlsx|pptx|txt|csv)$/i;
+
+/** READ ONLY, on demand: the files that are in the enquiry's Microsoft folder right now (saved through Windows or SharePoint), for the Add file choice. Nothing is created. */
+export async function listEnquiryCloudFiles(opportunityId: string): Promise<{ ok: boolean; message: string; items?: CloudFileOption[]; incomplete?: boolean; checkedAt?: string }> {
+  if (!uuid.safeParse(opportunityId).success) return { ok: false, message: "Missing enquiry." };
+  const g = await gate(await db(), "enquiry", opportunityId, { need: "read", requireWorkspace: true });
+  if ("stop" in g) return g.stop;
+  const ws = g.ws!;
+  const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
+  try {
+    const found: CloudItem[] = []; const queue: { id: string; depth: number }[] = [{ id: ws.rootItemId, depth: 0 }]; let pages = 0; let incomplete = false;
+    while (queue.length && !incomplete) {
+      const { id, depth } = queue.shift()!; let cursor: string | null = null;
+      do {
+        if (pages++ >= 10) { incomplete = true; break; }
+        const pg = await g.rt.deps.port.listChildren(id, cursor);
+        for (const it of pg.items) { if (it.isShortcut || it.driveId !== ws.driveRef) continue; if (it.isFolder) { if (depth < 2) queue.push({ id: it.id, depth: depth + 1 }); else incomplete = true; } else found.push(it); }
+        cursor = pg.nextCursor;
+      } while (cursor);
+    }
+    const items = found.filter((i) => ATTACH_EXT.test(i.name) && i.versionId && i.size > 0).slice(0, 100).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId! }));
+    for (const i of found.filter((x) => x.versionId)) await g.rt.deps.store.recordItem(ws.id, { driveItemId: i.id, name: i.name, etag: i.etag, versionId: i.versionId, size: i.size, purpose: "enquiry_file", taskId: null, language: null, state: "matched" });   // an observation, so a later change or removal is noticed
+    return { ok: true, message: "", items, incomplete, checkedAt: new Date().toISOString() };
+  } catch (e) { return { ok: false, message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+}
+
+/** Attach ONE file from the enquiry's Microsoft folder to a checklist row: the exact revision is recorded once and the row becomes Received. No second upload, no clearance, no sharing link. */
+export async function attachCloudFile(input: { opportunityId: string; label: string; kind: string; ownerId?: string | null; itemId: string; versionId: string }): Promise<{ ok: boolean; message: string }> {
+  const p = z.object({ opportunityId: uuid, label: z.string().trim().min(1).max(120), kind: z.enum(["client_brief", "purchase_order", "technical_drawing", "site_photos", "other"]), ownerId: uuid.nullish(), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+  if (!p.success) return { ok: false, message: "Choose the file to attach." };
+  const client = await db();
+  const g = await gate(client, "enquiry", p.data.opportunityId, { need: "provision", requireWorkspace: true });     // the owner or a founder, as for the checklist itself
+  if ("stop" in g) return g.stop;
+  const ws = g.ws!; const adm = admin();
+  if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
+  const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
+  let item: CloudItem | null = null;
+  try {
+    item = await g.rt.deps.port.getItem(p.data.itemId);
+    if (!item || item.isFolder || item.isShortcut || item.driveId !== ws.driveRef || !(await isUnderRoot(g.rt.deps, item, ws.rootItemId))) return { ok: false, message: "That file is not in this enquiry's folder any more. Refresh the list and choose it again." };
+    if (item.versionId !== p.data.versionId) return { ok: false, message: "This file changed. Select the latest version." };
+    if (!ATTACH_EXT.test(item.name) || !item.webUrl) return { ok: false, message: "That kind of file cannot be attached here." };
+  } catch (e) { return { ok: false, message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+  const { data: au } = await client.auth.getUser();
+  const made = await adm.rpc("crm_file_attach_cloud", { p_actor: au.user?.id ?? null, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_name: item.name, p_size: item.size, p_web_url: item.webUrl, p_kind: p.data.kind });
+  if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
+  const saved = await client.rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: "received", p_next_action: null, p_file_id: made.data, p_owner: p.data.ownerId ?? null });
+  if (saved.error) return { ok: false, message: saved.error.message.replace(/^.*?:\s*/, "") };
+  revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
+  return { ok: true, message: `${item.name} is attached.` };
 }
 
 const ENQUIRY_CLASSIFY: Classify = () => ({ purpose: "enquiry_file", taskId: null, language: null });

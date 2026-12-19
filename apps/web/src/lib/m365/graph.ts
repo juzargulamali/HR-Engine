@@ -42,7 +42,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const toItem = (j: Record<string, any>): CloudItem => ({
     id: String(j.id), name: String(j.name ?? ""), parentId: j.parentReference?.id ?? null, isFolder: !!j.folder, isShortcut: !!j.remoteItem,
     driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: !j.folder && !j.remoteItem && j.cTag ? `${CUR}${j.cTag}` : null, modifiedAt: j.lastModifiedDateTime ?? null,
-    webUrl: j.folder ? webUrlOf(j.webUrl) : null,
+    webUrl: j.remoteItem ? null : webUrlOf(j.webUrl),
   });
   const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime,webUrl";
 

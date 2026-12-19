@@ -6,6 +6,11 @@ afterEach(cleanup);
 const save = vi.fn(async () => ({ error: null }));
 vi.mock("@/lib/actions/fileRequests", () => ({ saveFileRequest: (...a: unknown[]) => save(...(a as [])), removeFileRequest: vi.fn(async () => ({ error: null })) }));
 vi.mock("./use-crm-upload", () => ({ CRM_FILE_ACCEPT: ".pdf", useCrmUpload: () => ({ upload: vi.fn(async () => ({ error: null, fileId: "new" })), busy: false }) }));
+const attachCloud = vi.fn(async () => ({ ok: true, message: "" }));
+vi.mock("@/lib/actions/fileWorkspace", () => ({
+  listEnquiryCloudFiles: vi.fn(async () => ({ ok: true, message: "", items: [{ id: "item-1", name: "brief-from-drive.pdf", sizeBytes: 10, versionId: "current:v1" }] })),
+  attachCloudFile: (...a: unknown[]) => attachCloud(...(a as [])),
+}));
 import { FileChecklistList } from "./file-checklist-list";
 
 const req = { id: "r1", label: "Client brief", kind: "client_brief", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null } as never;
@@ -23,5 +28,21 @@ describe("FileChecklistList", () => {
   it("is read only for a colleague on the checklist: no buttons, no selects (adding a file stays in Add a file or link, which the same colleague may use)", () => {
     render(<FileChecklistList {...props} canEdit={false} />);
     expect(screen.queryByRole("button")).toBeNull(); expect(screen.queryByLabelText("File received for Client brief")).toBeNull();
+  });
+  it("offers the Microsoft folder only when it is ready, loads the list on demand and attaches the exact revision", async () => {
+    const { rerender } = render(<FileChecklistList {...props} canEdit />);
+    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    expect(screen.queryByRole("button", { name: /Microsoft folder/ })).toBeNull();
+    rerender(<FileChecklistList {...props} canEdit cloudReady />);
+    fireEvent.click(await screen.findByRole("button", { name: /Microsoft folder/ }));
+    fireEvent.change(await screen.findByLabelText("Microsoft folder file for Client brief"), { target: { value: "item-1" } });
+    expect(attachCloud).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: "o", itemId: "item-1", versionId: "current:v1", kind: "client_brief" }));
+  });
+  it("says plainly when an attached Microsoft file changed or went missing", () => {
+    const attached = { ...(req as object), state: "received", fileId: "f1" } as never;
+    render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "changed" }} />);
+    expect(screen.getByText(/Changed in Microsoft since it was attached/)).toBeTruthy();
+    cleanup(); render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "missing" }} />);
+    expect(screen.getByText(/Missing in Microsoft/)).toBeTruthy();
   });
 });

@@ -24,6 +24,7 @@ export async function POST(req: Request) {
     switch (b.op) {
       case "put": { const parent = await walk(b.path ?? []); const it = cloud.put(parent, b.name!, new TextEncoder().encode(b.text ?? ""), b.id ? { id: b.id } : {}); return NextResponse.json({ id: it.id, versionId: (await cloud.getItem(it.id))?.versionId }); }
       case "edit": { const it = cloud.edit(b.id!, new TextEncoder().encode(b.text ?? "")); return NextResponse.json({ id: it.id, versionId: it.versionId }); }
+      case "folder": return NextResponse.json({ id: await walk(b.path ?? []) });
       case "rename": cloud.rename(b.id!, b.name!); return NextResponse.json({ ok: true });
       case "move": cloud.move(b.id!, await walk(b.path ?? [])); return NextResponse.json({ ok: true });
       case "remove": cloud.remove(b.id!); return NextResponse.json({ ok: true });
