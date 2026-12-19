@@ -185,7 +185,10 @@ if (NEW_CONFIRM) {
 await step("opening balances (confirm step, NEW card): a fresh UAE starter confirms 0 and 0 once: preview, deliberate confirmation, two current confirmations, nothing posted to either ledger, and a repeat visit offers a correction rather than a second opening", async () => {
   await go(`/employees/${EMP}?tab=leave&step=opening-balances`);
   await page.getByTestId("opening-balances-card").waitFor();
-  await page.getByTestId("fresh-start-shortcut").click();
+  // this starter was entered 20 days after the hire date, so the fresh-start shortcut is deliberately NOT offered (it is for a record created at the start date);
+  // HR confirms 0 and 0 by typing the figures the card shows
+  if (await page.getByTestId("fresh-start-shortcut").count()) throw new Error("fresh-start shortcut offered for a starter entered 20 days late");
+  await page.getByTestId("annual-figure").fill("0"); await page.getByTestId("recovery-figure").fill("0");
   await page.getByTestId("preview-submit").click();
   await page.getByTestId("confirm-preview").waitFor();
   if (!/not subtracted again|already deducted/i.test(await body())) throw new Error("the already-deducted statement is missing");
