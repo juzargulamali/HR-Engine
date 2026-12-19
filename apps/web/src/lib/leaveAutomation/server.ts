@@ -16,7 +16,6 @@ export function checksView(r: Readiness): ChecksView {
 
 export function rowView(job: JobKey, s: OwnerJobState | undefined): RowView {
   if (!s) return { job, status: null };
-  const counts = s.lastRun?.counts ?? {};
   return {
     job,
     status: {
@@ -25,7 +24,7 @@ export function rowView(job: JobKey, s: OwnerJobState | undefined): RowView {
       state: s.state,
       stateVersion: s.stateVersion,
       since: s.enabled && s.enabledAt ? { by: s.lastChange?.actorLabel ?? null, at: s.enabledAt } : null,
-      lastRun: s.lastRun ? { status: s.lastRun.status, at: s.lastRun.at, posted: counts.posted ?? 0, held: (counts.held ?? 0) + (counts.confirmation_pending ?? 0) } : null,
+      lastRun: s.lastRun ? { status: s.lastRun.status, at: s.lastRun.at, posted: s.lastRun.counts ? s.lastRun.counts.posted : null, held: s.lastRun.counts ? s.lastRun.counts.held : null } : null,
     },
   };
 }

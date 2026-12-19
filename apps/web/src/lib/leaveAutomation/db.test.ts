@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOperator, parseOwnerState, parseReadiness, parseSetResult, readOwnerState, readReadiness, setSwitch } from "./db";
+import { isOperator, parseOwnerState, parseReadiness, parseRecordReview, parseSetResult, readOwnerState, readReadiness, recordReview, setSwitch } from "./db";
 import { broken, denied, fakeClient, ok, readinessJson, stateJson } from "./fixtures";
 
 describe("the database adapter parses strictly and tells a refusal from a failed read", () => {
@@ -41,5 +41,21 @@ describe("the database adapter parses strictly and tells a refusal from a failed
   it("review_again and not_ready carry the fresh readiness, parsed with the same strictness", () => {
     expect(parseSetResult({ status: "review_again", readiness: readinessJson({ fingerprint: "fp-2" }) })).toMatchObject({ status: "review_again", readiness: { fingerprint: "fp-2" } });
     expect(parseSetResult({ status: "not_ready", reasons: ["2 left"], readiness: null })).toEqual({ status: "not_ready", reasons: ["2 left"], readiness: null });
+  });
+
+  it("readiness carries the outside-scope aggregate: distinct people, their lots and days, and how many are suspect", () => {
+    const r = parseReadiness(readinessJson({ posting_outside_reviewed: { annual: 0, recovery: 2, recovery_lots: 3, recovery_days: 5.5, held_for_review: 1 } }))!;
+    expect(r.postingOutsideReviewed).toEqual({ annual: 0, recovery: 2, recoveryLots: 3, recoveryDays: 5.5, heldForReview: 1 });
+  });
+
+  it("record_review is called on the service client with exactly the documented arguments, and only 'recorded' / 'review_again' answers are understood", async () => {
+    const f = fakeClient({ leave_automation_record_review: ok({ status: "recorded", review_id: "r-1" }) });
+    const res = await recordReview(f.client, { actorUserId: "u-1", job: "comp_day_expiry", stateVersion: 3, readinessFingerprint: "fp-1", effectHash: "h1" });
+    expect(res).toEqual({ ok: true, value: { status: "recorded" } });
+    expect(f.calls[0]).toEqual({ fn: "leave_automation_record_review", args: { p_actor: "u-1", p_job: "comp_day_expiry", p_state_version: 3, p_readiness_fingerprint: "fp-1", p_effect_hash: "h1" } });
+    expect(parseRecordReview({ status: "review_again" })).toEqual({ status: "review_again" });
+    expect(parseRecordReview({ status: "recorded" })).toBeNull(); // a recorded review always carries its id
+    expect(parseRecordReview({ status: "yes" })).toBeNull();
+    expect(await recordReview(fakeClient({ leave_automation_record_review: broken() }).client, { actorUserId: "u", job: "leave_accrual", stateVersion: 1, readinessFingerprint: "f", effectHash: "h" })).toMatchObject({ ok: false, kind: "failed" });
   });
 });

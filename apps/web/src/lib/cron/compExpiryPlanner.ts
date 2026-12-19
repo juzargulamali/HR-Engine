@@ -1,4 +1,5 @@
 import { COUNTRY_TIMEZONES, explainCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
+import { isInScope } from "@/lib/cron/eligibility";
 
 /**
  * THE planner for the daily Recovery Leave expiry sweep. Pure over rows the route has already read (paged, complete, fail-closed). The read-only preview
@@ -11,7 +12,7 @@ export interface ExpiryEmployee {
   id: string;
   country_code: string | null;
   company_id?: string | null;
-  /** Used only to tell the reviewed population (active, started, not deleted) from people outside it. Absent = treated as active. */
+  /** The scope facts (lib/cron/eligibility.ts, twin of lbc_employee_in_scope). The loader reads them for EVERY employee that has lots, active or not. */
   employment_status?: string | null;
   hire_date?: string | null;
   deleted_at?: string | null;
@@ -50,8 +51,12 @@ export interface ExpiryPlan {
   undatedDays: number;
   /** Lapses held because the person has no current Recovery confirmation (twin of comp_expiry_post_batch's confirmation_pending refusal). */
   pendingConfirmation: { people: number; days: number };
-  /** Of those, the people OUTSIDE the reviewed population (not active, not started or deleted): Recovery scans ledger history beyond the active directory, so these are shown, never posted. */
-  outsideReviewed: { people: number; days: number };
+  /**
+   * People OUTSIDE the scope (not active, not started on their country's local date, or deleted) who have lapsed credits a run would otherwise expire: shown to the owner, NEVER posted, in
+   * every confirmation state (a leaver with a current Recovery confirmation included). `people` are distinct people, `lots` the credits, `days` the days, `heldForReview` how many of the
+   * lots were suspect (ambiguous placement). They are not repeated in `held` or `pendingConfirmation`: each is counted once.
+   */
+  outsideScope: { people: number; lots: number; days: number; heldForReview: number };
   incompleteRead?: string;
 }
 
@@ -87,7 +92,7 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
       held: [],
       undatedDays: 0,
       pendingConfirmation: { people: 0, days: 0 },
-      outsideReviewed: { people: 0, days: 0 },
+      outsideScope: { people: 0, lots: 0, days: 0, heldForReview: 0 },
       incompleteRead: `Could not resolve the country and time zone for ${unresolved.length} employee(s) with Recovery Leave history (${unresolved.slice(0, 5).join(", ")}${unresolved.length > 5 ? ", ..." : ""}); nothing was posted`,
     };
   }
@@ -100,6 +105,8 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
   const outsidePeople = new Set<string>();
   let pendingDays = 0;
   let outsideDays = 0;
+  let outsideLots = 0;
+  let outsideSuspect = 0;
   for (const [employeeId, employeeEntries] of byEmployee) {
     const timeZone = resolveCountryTimeZone(countryByEmployee.get(employeeId));
     const employeeToday = getBusinessDateString(timeZone, now);
@@ -121,9 +128,27 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
       employeeToday,
     );
     undatedDays += explained.undatedDays;
-    for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate, reasonCode: "ambiguous_placement" });
+    // SCOPE FIRST, for every candidate and before any confirmation question (twin of lbc_employee_in_scope): somebody outside it is never a posting and never an ordinary hold. Their lapsed
+    // (and suspect) credits are only counted, once, as people / lots / days, so the owner sees them and enabling is blocked until they are looked at.
     const person = employeeById.get(employeeId);
-    const outside = !!person && (person.employment_status !== undefined && person.employment_status !== null && person.employment_status !== "active" || !!person.deleted_at || (!!person.hire_date && person.hire_date > employeeToday));
+    if (!person || !isInScope(person, now)) {
+      let touched = false;
+      for (const h of explained.heldCredits) {
+        touched = true;
+        outsideLots += 1;
+        outsideSuspect += 1;
+        outsideDays += h.remaining;
+      }
+      for (const p of explained.postings) {
+        if (!Number.isFinite(p.expiredDays) || p.expiredDays <= 0) continue;
+        touched = true;
+        outsideLots += 1;
+        outsideDays += p.expiredDays;
+      }
+      if (touched) outsidePeople.add(employeeId);
+      continue;
+    }
+    for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate, reasonCode: "ambiguous_placement" });
     for (const p of explained.postings) {
       // NaN fails every comparison inside the replay's pure maths; guard it here rather than let a NaN `days` reach the database.
       if (!Number.isFinite(p.expiredDays) || p.expiredDays <= 0) {
@@ -135,10 +160,6 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
         held.push({ employeeId, companyId, earnedEntryId: p.earnedEntryId, remaining: p.expiredDays, expiryDate: p.expiryDate, reasonCode: "confirmation_pending" });
         pendingPeople.add(employeeId);
         pendingDays += p.expiredDays;
-        if (outside) {
-          outsidePeople.add(employeeId);
-          outsideDays += p.expiredDays;
-        }
         continue;
       }
       const prior = priorExpiryRows.get(p.earnedEntryId) ?? 0;
@@ -164,6 +185,6 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
     held,
     undatedDays,
     pendingConfirmation: { people: pendingPeople.size, days: round2(pendingDays) },
-    outsideReviewed: { people: outsidePeople.size, days: round2(outsideDays) },
+    outsideScope: { people: outsidePeople.size, lots: outsideLots, days: round2(outsideDays), heldForReview: outsideSuspect },
   };
 }

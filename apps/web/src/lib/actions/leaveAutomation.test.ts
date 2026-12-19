@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { broken, denied, fakeClient, ok, readinessJson, stateJson, jobReadiness } from "@/lib/leaveAutomation/fixtures";
+import { broken, denied, fakeClient, ok, OWNER_ID, readinessJson, stateJson, jobReadiness } from "@/lib/leaveAutomation/fixtures";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const clientHolder = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => clientHolder.client }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ marker: "service-client" }) }));
+const admin = vi.hoisted(() => ({ create: vi.fn(), rpc: vi.fn() }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => (admin.create(), { marker: "service-client", rpc: admin.rpc }) }));
 const build = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/leaveAutomation/review", () => ({ buildLeaveAutomationReview: build }));
 
@@ -16,7 +17,7 @@ import { enableLeaveAutomation, pauseLeaveAutomation, reviewLeaveAutomation } fr
  * replay) are proven against PostgreSQL in the RLS tests; here we prove what the app does with each answer, and what it never does.
  */
 const REQ = "11111111-2222-4333-8444-555555555555";
-const review = (hash: string, o: Record<string, unknown> = {}) => ({ asOf: "2026-12-19", wouldPost: { people: 5, days: 12 }, held: [], heldTotal: 0, needsAttention: 0, excludedUndatedDays: 0, outsideReviewed: { people: 0, days: 0 }, effectHash: hash, ...o });
+const review = (hash: string, o: Record<string, unknown> = {}) => ({ asOf: "2026-12-19", wouldPost: { people: 5, days: 12 }, held: [], heldTotal: 0, needsAttention: 0, excludedUndatedDays: 0, outsideScope: { people: 0, lots: 0, days: 0, heldForReview: 0 }, effectHash: hash, ...o });
 const good = (hash = "h1") => ({ ok: true, review: review(hash) });
 const enableInput = (o: Record<string, unknown> = {}) => ({ job: "leave_accrual", stateVersion: 3, readinessFingerprint: "fp-1", reviewHash: "h1", requestId: REQ, ...o });
 const baseAnswers = () => ({
@@ -31,7 +32,11 @@ const use = (answers: Parameters<typeof fakeClient>[0]) => {
 };
 const sets = (f: ReturnType<typeof fakeClient>) => f.calls.filter((c) => c.fn === "owner_leave_automation_set");
 
+const recorded = () => admin.rpc.mock.calls.filter((c) => c[0] === "leave_automation_record_review");
 beforeEach(() => {
+  admin.create.mockReset();
+  admin.rpc.mockReset();
+  admin.rpc.mockResolvedValue({ data: { status: "recorded", review_id: "r-1" }, error: null });
   build.mockReset();
   build.mockResolvedValue(good());
   vi.stubEnv("CRON_SECRET", "x");
@@ -129,13 +134,18 @@ describe("Enable", () => {
     expect(build).not.toHaveBeenCalled();
     expect(sets(f)).toHaveLength(1);
   });
-  it("a replay of an old enable AFTER a later pause never switches anything on: the database returns the original result (replayed) and the app reports 'nothing changed', not a new switch-on", async () => {
+  it("a replay of an old enable AFTER a later pause never switches anything on: the database returns the original result (replayed) and the app READS the state and says the job is off now", async () => {
     // state: currently OFF (paused later). The effect still matches, so the call reaches the database, which replays the original answer.
     const f = use({ ...baseAnswers(), owner_leave_automation_set: ok({ status: "enabled", job: "leave_accrual", enabled: true, state_version: 4, request_id: REQ, replayed: true }) });
     const res = await enableLeaveAutomation(enableInput());
-    expect(res).toEqual({ status: "enabled", replayed: true });
+    expect(res).toMatchObject({ status: "uncertain", now: "off", message: expect.stringContaining("paused since") });
     expect(sets(f)).toHaveLength(1);
     expect(sets(f)[0]!.args!.p_request_id).toBe(REQ); // the same id: the database, not the app, decides it is a replay
+  });
+  it("a replay that finds the job on says it is on (read, not assumed)", async () => {
+    let reads = 0;
+    use({ ...baseAnswers(), owner_leave_automation_state: () => ok(stateJson(reads++ === 0 ? {} : { enabled: true, state: "enabled_awaiting_first_run", state_version: 4 })), owner_leave_automation_set: ok({ status: "enabled", job: "leave_accrual", enabled: true, state_version: 4, request_id: REQ, replayed: true }) });
+    expect(await enableLeaveAutomation(enableInput())).toEqual({ status: "enabled", replayed: true });
   });
   it("invalid input (not a uuid, an unknown job, a missing fingerprint or review hash) is refused before anything is read", async () => {
     const f = use(baseAnswers());
@@ -145,9 +155,33 @@ describe("Enable", () => {
     expect(await enableLeaveAutomation(null)).toMatchObject({ status: "failed" });
     expect(f.calls).toEqual([]);
   });
-  it("a failed database call changes nothing and says so (the page keeps the same request id for the retry)", async () => {
-    use({ ...baseAnswers(), owner_leave_automation_set: broken("connection reset") });
-    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "failed", message: expect.stringContaining("Nothing was changed") });
+  it("a failed database call is UNCERTAIN, not 'nothing changed': the current state is read again and only then is the outcome described", async () => {
+    // the switch call fails (lost reply), the re-read says the job is OFF: nothing was switched on
+    let reads = 0;
+    const f = use({ ...baseAnswers(), owner_leave_automation_state: () => (reads++, ok(stateJson())), owner_leave_automation_set: broken("connection reset") });
+    const res = await enableLeaveAutomation(enableInput());
+    expect(res).toMatchObject({ status: "uncertain", now: "off", message: expect.stringContaining("still off") });
+    expect(JSON.stringify(res)).not.toMatch(/Nothing was changed/);
+    expect(reads).toBe(2); // once before the attempt, once after it
+    expect(f.calls.map((c) => c.fn).at(-1)).toBe("owner_leave_automation_state");
+  });
+  it("the reply was lost but the job IS on: it says it is on (confirmed by reading), never 'nothing changed'", async () => {
+    let reads = 0;
+    use({ ...baseAnswers(), owner_leave_automation_state: () => ok(stateJson(reads++ === 0 ? {} : { enabled: true, state: "enabled_awaiting_first_run", state_version: 4 })), owner_leave_automation_set: broken("socket hang up") });
+    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "uncertain", now: "on", message: expect.stringContaining("on now") });
+  });
+  it("when the state cannot be re-read either, it says it could not confirm and claims neither", async () => {
+    let reads = 0;
+    use({ ...baseAnswers(), owner_leave_automation_state: () => (reads++ === 0 ? ok(stateJson()) : broken()), owner_leave_automation_set: broken("socket hang up") });
+    const res = await enableLeaveAutomation(enableInput());
+    expect(res).toMatchObject({ status: "uncertain", now: "unknown", message: expect.stringContaining("could not confirm") });
+    expect(JSON.stringify(res)).not.toMatch(/switched on\.|Nothing was changed/);
+  });
+  it("a thrown error from the database client is handled the same way", async () => {
+    const f = use(baseAnswers());
+    const real = f.client.rpc;
+    f.client.rpc = (fn: string, a?: Record<string, unknown>) => (fn === "owner_leave_automation_set" ? Promise.reject(new Error("fetch failed")) : real(fn, a));
+    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "uncertain", now: "off" });
   });
 });
 
@@ -161,12 +195,87 @@ describe("Pause is always available to the owner", () => {
     expect(sets(f)[0]!.args).toMatchObject({ p_job: "comp_day_expiry", p_enable: false, p_readiness_fingerprint: null, p_review_hash: null, p_request_id: REQ });
   });
   it("is idempotent: pausing an already-off job, or repeating the same request, is harmless", async () => {
-    use({ owner_leave_automation_set: ok({ status: "already_off", job: "leave_accrual", enabled: false, state_version: 5, request_id: REQ, replayed: true }) });
+    use({ owner_leave_automation_set: ok({ status: "already_off", job: "leave_accrual", enabled: false, state_version: 5, request_id: REQ, replayed: true }), owner_leave_automation_state: ok(stateJson()) }); // a replay is confirmed by reading the state
     expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toEqual({ status: "already_off", replayed: true });
   });
-  it("a failed call says nothing was changed; a malformed request is refused", async () => {
-    use({ owner_leave_automation_set: broken() });
-    expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toMatchObject({ status: "failed", message: expect.stringContaining("Nothing was changed") });
+  it("a failed call is uncertain: the state is read again and the answer says what it found; a malformed request is refused", async () => {
+    use({ owner_leave_automation_set: broken(), owner_leave_automation_state: ok(stateJson({ enabled: true, state: "enabled_awaiting_first_run" })) });
+    expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toMatchObject({ status: "uncertain", now: "on", message: expect.stringContaining("still on") });
+    use({ owner_leave_automation_set: broken(), owner_leave_automation_state: ok(stateJson()) });
+    expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toMatchObject({ status: "uncertain", now: "off", message: expect.stringContaining("off now") });
+    use({ owner_leave_automation_set: broken(), owner_leave_automation_state: broken() });
+    expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toMatchObject({ status: "uncertain", now: "unknown" });
     expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: "x" })).toMatchObject({ status: "failed" });
+  });
+  it("a replayed old enable answer for a pause request, or a replayed pause after the job came back on, reads the state first", async () => {
+    use({ owner_leave_automation_set: ok({ status: "paused", job: "leave_accrual", enabled: false, state_version: 5, request_id: REQ, replayed: true }), owner_leave_automation_state: ok(stateJson({ enabled: true, state: "enabled_awaiting_first_run" })) });
+    expect(await pauseLeaveAutomation({ job: "leave_accrual", requestId: REQ })).toMatchObject({ status: "uncertain" });
+  });
+});
+
+describe("Review records a GENUINE server review (the proof the database requires before it will switch on)", () => {
+  it("after the owner is verified with the user client and the effect is computed, the service client records the review with the owner's id from the verified session and the exact state version, fingerprint and effect hash", async () => {
+    use(baseAnswers());
+    const res = await reviewLeaveAutomation({ job: "leave_accrual" });
+    expect(res).toMatchObject({ status: "ok", view: { review: { effectHash: "h1" } } });
+    expect(recorded()).toHaveLength(1);
+    expect(recorded()[0]![1]).toEqual({ p_actor: OWNER_ID, p_job: "leave_accrual", p_state_version: 3, p_readiness_fingerprint: "fp-1", p_effect_hash: "h1" });
+  });
+  it("the owner's id never comes from the browser: Review takes only a job, and a forged actor/userId field is ignored", async () => {
+    use(baseAnswers());
+    await reviewLeaveAutomation({ job: "leave_accrual", actor: "someone-else", userId: "u2", p_actor: "u3" } as never);
+    expect(recorded()[0]![1]).toMatchObject({ p_actor: OWNER_ID });
+  });
+  it("nothing is recorded for a non-owner, and the service client is never even created", async () => {
+    use({ ...baseAnswers(), owner_leave_automation_state: denied(), leave_automation_readiness: denied() });
+    expect(await reviewLeaveAutomation({ job: "leave_accrual" })).toEqual({ status: "denied" });
+    expect(admin.create).not.toHaveBeenCalled();
+  });
+  it("no verified session user means nothing is recorded (it cannot be a real review)", async () => {
+    const f = fakeClient(baseAnswers(), null);
+    clientHolder.client = f.client;
+    expect(await reviewLeaveAutomation({ job: "leave_accrual" })).toMatchObject({ status: "denied" });
+    expect(recorded()).toEqual([]);
+  });
+  it("when the database says the review is out of date (record_review answers review_again) the changed-review response is returned with the fresh view", async () => {
+    use(baseAnswers());
+    admin.rpc.mockResolvedValue({ data: { status: "review_again" }, error: null });
+    expect(await reviewLeaveAutomation({ job: "leave_accrual" })).toMatchObject({ status: "review_again", message: expect.stringContaining("Something changed") });
+  });
+  it("a failed recording is 'could not record the review': no Enable can follow from it", async () => {
+    use(baseAnswers());
+    admin.rpc.mockResolvedValue({ data: null, error: { message: "boom" } });
+    const res = await reviewLeaveAutomation({ job: "leave_accrual" });
+    expect(res).toMatchObject({ status: "failed", message: expect.stringContaining("Could not record the review") });
+    admin.rpc.mockResolvedValue({ data: { status: "something-else" }, error: null });
+    expect(await reviewLeaveAutomation({ job: "leave_accrual" })).toMatchObject({ status: "failed" });
+  });
+  it("a server that is missing its data key answers with the setup sentence and builds NO service client", async () => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "");
+    use(baseAnswers());
+    const res = await reviewLeaveAutomation({ job: "leave_accrual" });
+    expect(res).toMatchObject({ status: "failed", message: expect.stringContaining("SUPABASE_SERVICE_ROLE_KEY") });
+    expect(admin.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("Enable order: setup first, then recompute, then the database", () => {
+  it("a server that needs setup answers 'not ready' BEFORE any service client exists, any planner runs or the database is asked", async () => {
+    vi.stubEnv("CRON_SECRET", "");
+    const f = use(baseAnswers());
+    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "not_ready", reasons: [expect.stringContaining("CRON_SECRET")] });
+    expect(admin.create).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+    expect(sets(f)).toEqual([]);
+  });
+  it("a changed effect never reaches the database's switch call, and the changed view is returned", async () => {
+    const f = use(baseAnswers());
+    build.mockResolvedValue(good("h2"));
+    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "review_again" });
+    expect(sets(f)).toEqual([]);
+  });
+  it("the database's own 'review_again' (no genuine review, a stale one, another job's) is surfaced as review_again", async () => {
+    use({ ...baseAnswers(), owner_leave_automation_set: ok({ status: "review_again", readiness: readinessJson({ fingerprint: "fp-1" }) }) });
+    expect(await enableLeaveAutomation(enableInput())).toMatchObject({ status: "review_again", message: expect.stringContaining("Something changed") });
   });
 });

@@ -28,12 +28,12 @@ export interface LeaveAutomationReview {
   wouldPost: { people: number; days: number };
   held: HeldGroup[];
   heldTotal: number;
-  /** Anomalies that block first activation: held for a reason other than "not confirmed yet", blocked entitlements, countries without a policy. */
+  /** Anomalies that block enabling: held for a reason other than "not confirmed yet", blocked entitlements, countries without a policy, and people outside the scope whose credits a run would otherwise expire. */
   needsAttention: number;
   /** Recovery only: undated credits are never expired (excluded, never dated by the system). */
   excludedUndatedDays: number;
-  /** Recovery only: proposed expiries for people outside the reviewed population (held, shown, never posted). */
-  outsideReviewed: { people: number; days: number };
+  /** Recovery only: people who are no longer active (or have not started, or were deleted) whose credits a run would otherwise expire: held, shown, never posted, in every confirmation state. */
+  outsideScope: { people: number; lots: number; days: number; heldForReview: number };
   effectHash: string;
 }
 export type ReviewResult = { ok: true; review: LeaveAutomationReview } | { ok: false; error: string };
@@ -85,7 +85,7 @@ export function reviewFromAnnualPlan(plan: AnnualPlan, policyGapCount: number, a
     heldTotal: held.reduce((a, g) => a + g.count, 0),
     needsAttention,
     excludedUndatedDays: 0,
-    outsideReviewed: { people: 0, days: 0 },
+    outsideScope: { people: 0, lots: 0, days: 0, heldForReview: 0 },
     effectHash: hash(material),
   };
 }
@@ -99,7 +99,7 @@ export function reviewFromExpiryPlan(plan: ExpiryPlan, asOf: string): LeaveAutom
     postings: plan.postings.map((p) => [p.employeeId, p.earnedEntryId, p.days, p.txnDate]).sort(),
     held: plan.held.map((h) => [h.employeeId, h.earnedEntryId, h.reasonCode, h.remaining]).sort(),
     undated: plan.undatedDays,
-    outside: plan.outsideReviewed,
+    outside: plan.outsideScope,
   };
   return {
     job: "comp_day_expiry",
@@ -107,9 +107,9 @@ export function reviewFromExpiryPlan(plan: ExpiryPlan, asOf: string): LeaveAutom
     wouldPost: { people: people.size, days: round2(plan.postings.reduce((a, p) => a + p.days, 0)) },
     held,
     heldTotal: held.reduce((a, g) => a + g.count, 0),
-    needsAttention: held.filter((g) => g.code !== "confirmation_pending").reduce((a, g) => a + g.count, 0),
+    needsAttention: held.filter((g) => g.code !== "confirmation_pending").reduce((a, g) => a + g.count, 0) + plan.outsideScope.people,
     excludedUndatedDays: round2(plan.undatedDays),
-    outsideReviewed: plan.outsideReviewed,
+    outsideScope: plan.outsideScope,
     effectHash: hash(material),
   };
 }

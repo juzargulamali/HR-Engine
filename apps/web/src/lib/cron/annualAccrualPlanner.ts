@@ -9,6 +9,7 @@ import {
   type FteFractionPeriod,
 } from "@enginious-hr/domain";
 import { fteSignature } from "@/lib/cron/fteSignature";
+import { isInScope } from "@/lib/cron/eligibility";
 import { classifyLedgerRows, HELD_REASON_TEXT, type AmbiguousBaseline, type AnnualConfirmation, type AnnualLeaveLedgerRow, type HeldReasonCode } from "@/lib/leaveLedger/classifyLedgerRows";
 
 /**
@@ -32,6 +33,9 @@ export interface PlannerEmployee {
   country_code: string;
   hire_date: string;
   created_at?: string | null;
+  /** Scope facts (lib/cron/eligibility.ts): the loader selects them; a fixture may leave them out. */
+  employment_status?: string | null;
+  deleted_at?: string | null;
 }
 export interface PlannerLeaveType {
   policy_version_id?: string;
@@ -146,8 +150,11 @@ export function planAnnualAccrual(input: {
   const held: HeldItem[] = [];
   const holdKey = (employeeId: string, leaveTypeCode: string, code: HeldReasonCode, detail?: string) =>
     held.push({ employeeId, leaveTypeCode, reasonCode: code, reason: detail ?? HELD_REASON_TEXT[code], companyId: companyByEmployee.get(employeeId) ?? null });
+  const inScopeIds = new Set(employees.filter((e) => isInScope(e, now)).map((e) => e.id));
   for (const key of ambiguousKeys) {
     const sep = key.indexOf(":");
+    // History of somebody outside the scope (left, deleted, not started) is not this job's business: no hold, no needs-attention count.
+    if (!inScopeIds.has(key.slice(0, sep))) continue;
     holdKey(key.slice(0, sep), key.slice(sep + 1), heldReasonByKey.get(key) ?? "untagged_adjustment", heldDetailByKey.get(key));
   }
 
@@ -157,6 +164,8 @@ export function planAnnualAccrual(input: {
   let skipped = 0;
 
   for (const employee of employees) {
+    // ONE scope rule (twin of lbc_employee_in_scope): somebody outside it is never planned, held or listed, whatever their confirmation state.
+    if (!isInScope(employee, now)) continue;
     const employeeToday = businessDateForCountry(employee.country_code);
     const employeeAccrualMonth = businessMonthForCountry(employee.country_code);
     const leaveTypes = leaveTypesByCountry.get(employee.country_code) ?? [];
@@ -269,13 +278,11 @@ export function planAnnualAccrual(input: {
         continue;
       }
       // Future-hire safeguard (twin of leave_accrual_post_batch): an employee WITHOUT a current Annual confirmation is held for Annual, even with a clean history or a genuine zero
-      // starter. A hire that has not started yet is not eligible (nothing is held for them). Confirmed employees and the other leave kind are unaffected.
+      // starter. A hire that has not started yet never reaches this point (outside the scope above). Confirmed employees and the other leave kind are unaffected.
       if (leaveType.leave_type_code === ENTITLEMENT_FORMULA_LEAVE_TYPE && !confirmedKeys.has(key)) {
         skipped += 1;
-        if (employee.hire_date <= employeeToday) {
-          holdKey(employee.id, leaveType.leave_type_code, "confirmation_pending");
-          finish("held", "confirmation_pending");
-        } else finish("skipped");
+        holdKey(employee.id, leaveType.leave_type_code, "confirmation_pending");
+        finish("held", "confirmation_pending");
         continue;
       }
       postings.push({
