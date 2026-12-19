@@ -185,7 +185,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     const fid = (await admin<{ v: string }>(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'cloud-2', 'v1', '${up}', 'two.pdf', 99) as v`))[0]!.v;
     expect(fid).toBe(up);
     const retry = await claim(OWN, "cloud-2", "v1");
-    expect(retry).toEqual({ state: "done", file_id: up });
+    expect(retry).toMatchObject({ state: "done", file_id: up });
     expect(await objects()).toBe(before + 1);                                                  // one stored file, never a second
     expect(await admin(`select 1 from crm_file_cloud_items where drive_item_id = 'cloud-2'`)).toHaveLength(1);
     // a claim left behind by a crashed attempt is taken over after five minutes, not before
@@ -198,5 +198,42 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     expect((await claim(OWN, "cloud-2", "v1")).state).toBe("claimed");
     expect(await admin(`select 1 from crm_file_cloud_items where file_id = '${up}'`)).toHaveLength(0);
     expect(await admin(`select 1 from crm_files where id = '${up}'`)).toHaveLength(1);        // history is kept: the row is only marked removed
+  });
+
+  it("interrupted attaches recover: after registration before binding, after binding before the checklist save, and a late older attempt can never touch a newer claim", async () => {
+    type Cl = { state: string; file_id?: string; token?: string; stale_path?: string };
+    const claim = async (item: string) => (await admin<{ v: Cl }>(`select crm_file_cloud_claim('${OWN}', '${OPP}', '${WSID}', '${item}', 'v1') as v`))[0]!.v;
+    const note = (item: string, tok: string, path: string) => admin(`select crm_file_cloud_note_path('${OWN}', '${WSID}', '${item}', 'v1', '${tok}', '${path}')`);
+    const age = (item: string) => admin(`update crm_file_cloud_claims set claimed_at = now() - interval '6 minutes' where drive_item_id = '${item}'`);
+    const files = async () => Number((await admin<{ n: string }>(`select count(*) as n from crm_files where opportunity_id = '${OPP}' and kind = 'file'`))[0]!.n);
+    const reg = async (path: string) => (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'r.pdf', 'r.pdf', '${path}', 'application/pdf', 50, 'brief', '${OWN}') returning id`))[0]!.id;
+    // 1. registered, then the connection dropped before the Microsoft binding
+    const c1 = await claim("cloud-6"); expect(c1.state).toBe("claimed");
+    const path = `${CO2}/${OPP}/${id()}-r.pdf`; await note("cloud-6", c1.token!, path); const reg1 = await reg(path);
+    expect((await claim("cloud-6")).state).toBe("busy");                                          // not yet recoverable: no second attempt starts
+    const f0 = await files(); await age("cloud-6");
+    const c2 = await claim("cloud-6");
+    expect(c2).toMatchObject({ state: "done", file_id: reg1 }); expect(c2.token).not.toBe(c1.token);   // recovered: the registered file is reused, nothing is stored again
+    expect(await files()).toBe(f0);
+    await expect(note("cloud-6", c1.token!, "x/y.pdf")).rejects.toThrow(/replaced by a newer/);   // the older attempt, waking late, is refused
+    await expect(admin(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'cloud-6', 'v1', '${reg1}', 'r.pdf', 50, '${c1.token}')`)).rejects.toThrow(/replaced by a newer/);
+    await admin(`select crm_file_cloud_release('${OWN}', '${WSID}', 'cloud-6', 'v1', '${c1.token}')`);   // a stale release changes nothing
+    expect(await admin(`select 1 from crm_file_cloud_claims where drive_item_id = 'cloud-6'`)).toHaveLength(1);
+    await admin(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'cloud-6', 'v1', '${reg1}', 'r.pdf', 50, '${c2.token}')`);
+    expect(await admin(`select 1 from crm_file_cloud_items where drive_item_id = 'cloud-6'`)).toHaveLength(1);
+    // 2. bound, then the checklist save failed: an explicit repeat reuses the file and binds nothing twice
+    expect(await claim("cloud-6")).toMatchObject({ state: "done", file_id: reg1 });
+    await admin(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'cloud-6', 'v1', '${reg1}', 'r.pdf', 50)`);
+    expect(await admin(`select 1 from crm_file_cloud_items where drive_item_id = 'cloud-6'`)).toHaveLength(1);
+    expect(await files()).toBe(f0);
+    // 3. the dead attempt never registered anything: the takeover hands back its unreferenced path to clean up and starts clean
+    const d1 = await claim("cloud-7"); const lost = `${CO2}/${OPP}/${id()}-lost.pdf`; await note("cloud-7", d1.token!, lost);
+    await age("cloud-7"); const d2 = await claim("cloud-7");
+    expect(d2).toMatchObject({ state: "claimed", stale_path: lost }); expect(d2.token).not.toBe(d1.token);
+    await admin(`select crm_file_cloud_release('${OWN}', '${WSID}', 'cloud-7', 'v1', '${d1.token}')`);   // the old attempt's cleanup does not release the new claim
+    expect(await admin(`select 1 from crm_file_cloud_claims where drive_item_id = 'cloud-7'`)).toHaveLength(1);
+    await admin(`select crm_file_cloud_release('${OWN}', '${WSID}', 'cloud-7', 'v1', '${d2.token}')`);
+    expect(await admin(`select 1 from crm_file_cloud_claims where drive_item_id = 'cloud-7'`)).toHaveLength(0);
+    expect((await claim("cloud-7")).state).toBe("claimed");                                       // never indefinitely busy
   });
 });

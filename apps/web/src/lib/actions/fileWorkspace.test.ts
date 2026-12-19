@@ -152,7 +152,8 @@ describe("the stored folder must keep its COMPLETE canonical ancestry", () => {
 describe("attach from the Microsoft folder: simultaneous, refused and lost-reply registrations", () => {
   const OPP = "00000000-0000-4000-8000-0000000000a1";
   const PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
-  type Mode = "ok" | "refused" | "lost-reply";
+  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once";
+  let saveCalls = 0;
   function attachWorld(mode: Mode) {
     const w = world({ authority: "provision" }); const log: string[] = [];
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { state: string; file?: string }>();
@@ -167,7 +168,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
           files.set("f-1", "co/opp/brief.pdf");                                                       // the database committed
           return mode === "lost-reply" ? { data: null, error: { message: "fetch failed" } } : { data: "f-1", error: null };
         }
-        if (fn === "crm_file_request_save") return { data: "r-1", error: null };
+        if (fn === "crm_file_request_save") { saveCalls++; return mode === "save-fails-once" && saveCalls === 1 ? { data: null, error: { message: "fetch failed" } } : { data: "r-1", error: null }; }
         return { data: null, error: null, a };
       },
     };
@@ -208,6 +209,13 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const t = await setup("refused");
     expect(await run(t.item)).toMatchObject({ ok: false });
     expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+  });
+  it("bound but the checklist save failed: an explicit repeat reuses the stored file and finishes the row, with one object, one file and one binding", async () => {
+    saveCalls = 0; const t = await setup("save-fails-once");
+    expect(await run(t.item)).toMatchObject({ ok: false });
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);            // the file and its binding are kept
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect([t.objects.size, t.files.size, new Set(t.bindings).size]).toEqual([1, 1, 1]);     // nothing stored or bound a second time
   });
   it("a lost reply after a committed registration keeps the committed bytes and finishes the attach, with no duplicate", async () => {
     const t = await setup("lost-reply");

@@ -68,6 +68,7 @@ describe("register", () => {
     expect(quantityText({ output_qty: 3 }, null)).toBe("3 expected");
     expect(nextOutputAction(row({ state: "missing" }), { isAssignee: true, isReviewer: false })).toMatch(/Add the expected output: Storyboard\. The task cannot be sent for review/);
     expect(nextOutputAction(row({ state: "missing" }), { isAssignee: false, isReviewer: true })).toBe("Waiting for Fictional Cara to add Storyboard.");
+    expect(nextOutputAction(row({ state: "approved", current: ver({ version_no: 1, file: { id: "f", accessible: true, kind: "file", name: "opening-script.pdf" } }) }), { isAssignee: false, isReviewer: true })).toBe("Version 1 was approved: the submitted file opening-script.pdf only.");
     expect(nextOutputAction(row({ state: "awaiting_review", current: ver({ version_no: 2 }) }), { isAssignee: false, isReviewer: true })).toBe("Version 2 is waiting for your review.");
     expect(nextOutputAction(row({ state: "changes_requested", current: ver({ version_no: 1, decision_note: "Too dark" }) }), { isAssignee: true, isReviewer: false })).toBe("Changes were requested on version 1: Too dark. Submit a new version.");
   });

@@ -222,6 +222,38 @@ $$;
 revoke all on function crm_handover_input_viewer(uuid, boolean) from public, anon;
 grant execute on function crm_handover_input_viewer(uuid, boolean) to authenticated;
 
+-- ONE current version per replacement chain. A chain is the inputs linked by "replaces". Links are followed through withdrawn or unavailable members, so removing a middle version never
+-- strands a later one. The successor of an input is the most recently chosen VALID version after it (not withdrawn, still cleared, reviewed when it came after acceptance); an
+-- earlier version reviewed later never competes with a newer one. Internal helpers: not callable by clients.
+create or replace function crm_handover_input_successor(p_input uuid)
+returns uuid
+language sql stable security definer
+set search_path = public
+as $$
+  with recursive chain(id) as (
+    select n.id from crm_handover_inputs n where n.supersedes_input_id = p_input
+    union
+    select n.id from crm_handover_inputs n join chain c on n.supersedes_input_id = c.id
+  )
+  select n.id from chain c join crm_handover_inputs n on n.id = c.id
+  where n.withdrawn_at is null and (not n.after_acceptance or n.reviewed_at is not null) and crm_input_still_cleared(n.file_id, n.clearance_id)
+  order by n.selected_at desc, n.id desc limit 1;
+$$;
+-- The end of a chain: where a new replacement attaches. A stale choice (the person still pointed at V1 after V2 was sent) joins the END of the chain instead of making a second branch.
+create or replace function crm_handover_chain_tip(p_input uuid)
+returns uuid
+language sql stable security definer
+set search_path = public
+as $$
+  with recursive chain(id) as (
+    select n.id from crm_handover_inputs n where n.supersedes_input_id = p_input
+    union
+    select n.id from crm_handover_inputs n join chain c on n.supersedes_input_id = c.id
+  )
+  select coalesce((select n.id from chain c join crm_handover_inputs n on n.id = c.id where n.withdrawn_at is null order by n.selected_at desc, n.id desc limit 1), p_input);
+$$;
+revoke all on function crm_handover_input_successor(uuid), crm_handover_chain_tip(uuid) from public, anon, authenticated;
+
 create or replace function crm_handover_select_input(p_handover_id uuid, p_file_id uuid, p_audience_confirmed boolean, p_language text default 'both', p_replaces uuid default null)
 returns uuid
 language plpgsql security definer
@@ -252,6 +284,7 @@ begin
   select id into v_id from crm_handover_inputs where handover_id = h.id and file_id = f.id and withdrawn_at is null;
   if v_id is not null then return v_id; end if;                       -- repeated click or retry: the same choice
   v_after := h.status = 'accepted';
+  if p_replaces is not null then p_replaces := crm_handover_chain_tip(p_replaces); end if;   -- a stale target joins the end of its chain: never a second current version
   insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, clearance_id, selected_by, audience_confirmed, language, supersedes_input_id, after_acceptance)
   values (h.id, h.crm_opportunity_id, h.company_id, f.id, v_clear, auth.uid(), true, p_language, p_replaces, v_after) returning id into v_id;
   return v_id;
@@ -292,7 +325,7 @@ begin
       'size_bytes', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then f.size_bytes else null end,
       'language', i.language, 'selected_at', i.selected_at, 'received_at', i.received_at, 'replaces', i.supersedes_input_id,
       -- replaced only by a replacement that is valid NOW: reviewed (or part of the handover), not withdrawn and still cleared. Otherwise the accepted file stays current.
-      'replaced_by', (select n.id from crm_handover_inputs n where n.supersedes_input_id = i.id and n.withdrawn_at is null and (not n.after_acceptance or n.reviewed_at is not null) and crm_input_still_cleared(n.file_id, n.clearance_id) order by n.selected_at desc limit 1),
+      'replaced_by', crm_handover_input_successor(i.id),
       'review_state', case when i.after_acceptance and i.reviewed_at is null then 'awaiting_review' when i.after_acceptance then 'reviewed' else 'with_handover' end,
       'reviewed_at', i.reviewed_at,
       'state', case when i.withdrawn_at is not null then 'withdrawn' when not crm_input_still_cleared(i.file_id, i.clearance_id) then 'unavailable' else 'available' end)

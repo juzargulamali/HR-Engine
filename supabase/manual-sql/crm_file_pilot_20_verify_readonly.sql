@@ -37,17 +37,23 @@ union all select 'one submission, one claim: the claim table has no client privi
              and to_regprocedure('public.proj_pilot_submit_task_output(uuid,uuid,integer,text,text,integer,uuid,text)') is not null
              and not has_function_privilege('anon', 'public.proj_pilot_submission_claim(uuid,text,uuid,text,text,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'a file saved in the Microsoft folder attaches only through the trusted server (no client privilege; the cloud-item table is closed)',
-       case when to_regprocedure('public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint)') is not null
+       case when to_regprocedure('public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint,uuid)') is not null
              and to_regclass('public.crm_file_cloud_items') is not null
-             and not has_function_privilege('authenticated', 'public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint)', 'execute')
+             and not has_function_privilege('authenticated', 'public.crm_file_attach_cloud(uuid,uuid,uuid,text,text,uuid,text,bigint,uuid)', 'execute')
              and not has_table_privilege('authenticated', 'public.crm_file_cloud_items', 'select') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'two simultaneous attaches of one revision are decided by a claim: the claim table is closed and the claim and release functions are server-only',
        case when to_regclass('public.crm_file_cloud_claims') is not null
              and not has_table_privilege('authenticated', 'public.crm_file_cloud_claims', 'select')
              and to_regprocedure('public.crm_file_cloud_claim(uuid,uuid,uuid,text,text)') is not null
-             and to_regprocedure('public.crm_file_cloud_release(uuid,uuid,text,text)') is not null
+             and to_regprocedure('public.crm_file_cloud_release(uuid,uuid,text,text,uuid)') is not null
+             and to_regprocedure('public.crm_file_cloud_note_path(uuid,uuid,text,text,uuid,text)') is not null
+             and not has_function_privilege('authenticated', 'public.crm_file_cloud_note_path(uuid,uuid,text,text,uuid,text)', 'execute')
              and not has_function_privilege('authenticated', 'public.crm_file_cloud_claim(uuid,uuid,uuid,text,text)', 'execute')
-             and not has_function_privilege('authenticated', 'public.crm_file_cloud_release(uuid,uuid,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+             and not has_function_privilege('authenticated', 'public.crm_file_cloud_release(uuid,uuid,text,text,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'one current version per replacement chain: the chain helpers exist and are server-internal',
+       case when to_regprocedure('public.crm_handover_input_successor(uuid)') is not null and to_regprocedure('public.crm_handover_chain_tip(uuid)') is not null
+             and not has_function_privilege('authenticated', 'public.crm_handover_input_successor(uuid)', 'execute')
+             and not has_function_privilege('authenticated', 'public.crm_handover_chain_tip(uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'the handover picker uses the same eligibility rule and is for signed-in readers of the enquiry only',
        case when to_regprocedure('public.crm_handover_offerable_files(uuid)') is not null
              and has_function_privilege('authenticated', 'public.crm_handover_offerable_files(uuid)', 'execute')

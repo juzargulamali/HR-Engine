@@ -54,6 +54,8 @@ describe("File pilot owner packs rehearsal", () => {
   });
 
   it("the migrations apply to the populated database without touching a row; verify says ok everywhere; the read check still returns the same patterns", async () => {
+    // rows 80 and 81 (Leave automation, PR #133) are already installed before these four rows, as on main
+    expect((await admin<{ a: string | null; b: string | null }>(`select to_regclass('public.leave_automation_operators') a, to_regprocedure('public.lbc_readiness_compute()') b`))[0]).toEqual({ a: "leave_automation_operators", b: "lbc_readiness_compute()" });
     for (const f of PILOT) await db.applyMigration(f);
     expect(JSON.stringify(await counts())).toBe(JSON.stringify(before));
     const v = (await db.seed(pack("crm_file_pilot_20_verify_readonly.sql")) as unknown as { rows: { check_name?: string; result?: string }[] }[]);

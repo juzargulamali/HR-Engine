@@ -130,11 +130,11 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
 }
 
 /** Review ONE version (the one on this screen). If a newer version exists the database refuses and says which one to review. */
-export function DecideDialog({ projectId, versionId, versionNo, label }: { projectId: string; versionId: string; versionNo: number; label: string }) {
+export function DecideDialog({ projectId, versionId, versionNo, label, fileName }: { projectId: string; versionId: string; versionNo: number; label: string; fileName?: string | null }) {
   const [decision, setDecision] = useState<"approved" | "changes_requested">("approved");
   return (
     <FormDialog label="Review" variant="default" title={`Review version ${versionNo}: ${label}`} testId="output-review-open"
-      description={`Your decision applies to version ${versionNo} only.`}
+      description={fileName ? `Your decision applies to version ${versionNo} only: the submitted file ${fileName}. It does not approve any other file, such as a finished video.` : `Your decision applies to version ${versionNo} only.`}
       help="If a newer version is submitted while you review, you will be told and nothing is approved by mistake.">
       {(done) => (
         <ActionForm action={decideTaskOutput} submitLabel={decision === "approved" ? "Approve this version" : "Request changes"} variant={decision === "approved" ? "default" : "outline"} onDone={(s) => done(s as Done)}>

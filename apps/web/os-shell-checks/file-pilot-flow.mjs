@@ -304,6 +304,34 @@ const reviewInUi = async (task, decision, note = "", viewport = null) => {
   return { pm, text, after, interactions };
 };
 
+await step("E2 Revision chain: V1 accepted, Sales sends V2 and later V3 for V1, the PM reviews V3 first then V2: exactly ONE current file everywhere (PM, member, task, Tracker), V1 and V2 stay on record", "real-local", async () => {
+  const mkFile = (name, label, text) => { const id = sql(`select gen_random_uuid()`); const path = `${S.CO}/${S.OPP}/${id}-${name}`; return putObject("crm-files", path, pdf(text)).then(() => { sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', '${label}', '${name}', '${path}', 'application/pdf', ${Buffer.byteLength(pdf(text))}, 'brief', '${uid("omar")}')`); return id; }); };
+  const f2 = await mkFile("technical-extract-v2.pdf", "Technical extract V2 (revised)", "extract v2"), f3 = await mkFile("technical-extract-v3.pdf", "Technical extract V3 (revised again)", "extract v3");
+  const inp = (f) => sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${f}'`);
+  const sales = await sess("omar"); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}/handover`, { waitUntil: "networkidle" });
+  await shareUi(sales, "technical-extract-v2.pdf", "both", "(no prices)");
+  await shareUi(sales, "technical-extract-v3.pdf", "both", "(no prices)");      // the person still points at V1: the stale choice must join the end of the chain
+  await shot(sales, "E2-sales-two-pending-changes"); await sales.context().close();
+  const in1 = S.F.extract && sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${S.F.extract}'`), in2 = inp(f2), in3 = inp(f3);
+  expect(sql(`select supersedes_input_id from crm_handover_inputs where id = '${in3}'`) === in2, "V3 became a second branch of V1 instead of following V2");
+  const chainCurrent = async (who) => { const d = (await rpc(who, "proj_handover_inputs", { p_handover_id: S.H })).data ?? []; return d.filter((i) => [in1, in2, in3].includes(i.id) && i.state === "available" && !i.replaced_by && i.review_state !== "awaiting_review").map((i) => i.id); };
+  const asCsv = (a) => a.map((x) => x === in1 ? "V1" : x === in2 ? "V2" : "V3").sort().join(",");
+  expect(asCsv(await chainCurrent("vid")) === "V1" && asCsv(await chainCurrent("pm")) === "V1", "before review the accepted V1 is not the only current file");
+  const pm = await sess("pm"); await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  await pm.locator("li", { hasText: "Technical extract V3" }).getByRole("button", { name: "Review this change" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  expect(asCsv(await chainCurrent("vid")) === "V3", `after reviewing V3 first: ${asCsv(await chainCurrent("vid"))}`);
+  await pm.reload({ waitUntil: "networkidle" }); await pm.locator("li", { hasText: "Technical extract V2" }).getByRole("button", { name: "Review this change" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  const vidCur = asCsv(await chainCurrent("vid")), pmCur = asCsv(await chainCurrent("pm")); expect(vidCur === "V3" && pmCur === "V3", `V2 reviewed later competes with V3: member ${vidCur}, PM ${pmCur}`);
+  await pm.reload({ waitUntil: "networkidle" }); const pmText = await pm.locator("main").innerText(); await shot(pm, "E2-pm-one-current");
+  expect((pmText.match(/A newer file replaces this one/g) ?? []).length >= 2, "the superseded V1 and V2 are not both marked as replaced"); await pm.context().close();
+  expect(sql(`select count(*) from crm_handover_inputs where id in ('${in1}', '${in2}', '${in3}') and withdrawn_at is null`) === "3", "history was not preserved");
+  // the member's task and Tracker/My Work agree: only the newest is listed as an input
+  const vid = await sess("vid", { width: 390, height: 844 }); await vid.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+  const inputsText = await vid.getByTestId("task-inputs").innerText(); expect(/Technical extract V3/.test(inputsText) && !/Technical extract V2|\(no prices\)/.test(inputsText), "the task lists a replaced file as current: " + inputsText);
+  await vid.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); await fitsOn(vid, 390, "member Files from Sales", []); await shot(vid, "E2-member-390-one-current"); await vid.context().close();
+  return "chain V1<-V2<-V3 (V3 joined the end), reviewed V3 then V2: one current (V3) for PM and member, task inputs list only V3, all three on record";
+});
+
 await step("F0 Creator finds the folder from My Work with NO project-manager step: it was prepared at acceptance, the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
   const mem = await sess("vid"); await mem.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" });
   await mem.getByRole("link", { name: "English opening video", exact: true }).first().click(); clk("Creator opens the working folder", "My Work, open the task"); await mem.waitForURL(/task=/);
@@ -649,7 +677,17 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
   expect(sql(`select count(*) from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${name}'`) === "1", "more than one binding");
   expect(sql(`select count(*) from crm_file_cloud_claims where file_id is null`) === "0", "a claim was left unfinished");
   await shot(b, "H9-second-screen"); await a.context().close(); await b.context().close();
-  return `objects +1, files +1, one binding, no open claim`;
+  // the explicit repeat the person would make afterwards (a second row for the same revision, e.g. after a failed screen): the stored file is reused, nothing is stored or bound again
+  const c = await sess("omar"); await c.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  await c.getByLabel("Document name").fill("H9 repeat"); await c.getByRole("button", { name: "Add to the list" }).click(); const rl = c.locator("li", { hasText: "H9 repeat" }); await rl.waitFor();
+  await rl.getByRole("button", { name: "Add file" }).click(); await rl.getByRole("button", { name: /Microsoft folder/ }).click(); await rl.getByLabel("Microsoft folder file for H9 repeat").waitFor();
+  const o1 = crmObjects(), f1 = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`));
+  await rl.getByLabel("Microsoft folder file for H9 repeat").selectOption({ label: name }); await rl.getByText("Received").waitFor({ timeout: 20000 });
+  expect(crmObjects() === o1 && Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`)) === f1, "the repeat stored the file again");
+  expect(sql(`select count(*) from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${name}'`) === "1", "the repeat made a second binding");
+  expect(sql(`select count(distinct file_id) from crm_file_requests where opportunity_id = '${S.OPP}' and label in ('H9 simultaneous', 'H9 repeat')`) === "1", "the two rows do not share the one stored file");
+  await shot(c, "H9-explicit-repeat"); await c.context().close();
+  return `objects +1, files +1, one binding, no open claim; the explicit repeat reused the stored file (objects +0, files +0, bindings still 1)`;
 });
 await step("H10 A Microsoft file that changed or went missing: Received row offers Add latest file directly; the old copy is kept and nothing is replaced until the person chooses", "simulated", async () => {
   const bindings = (row) => sql(`select drive_item_id from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${row}'`);

@@ -156,10 +156,13 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
   // CLAIM (workspace, item, revision) BEFORE any side effect: a simultaneous attach is told it is busy and stores nothing; a retry after a lost reply finds the finished file.
   const claim = await adm.rpc("crm_file_cloud_claim", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId });
   if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The file could not be attached." };
-  const cs = (claim.data ?? {}) as { state?: string; file_id?: string };
+  const cs = (claim.data ?? {}) as { state?: string; file_id?: string; token?: string; stale_path?: string };
   if (cs.state === "busy") return { ok: false, message: "This file is already being attached. Wait a moment, then check the row." };
   let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
-  const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId });
+  const token = cs.token ?? null;
+  const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId, p_token: token });
+  // A dead earlier attempt that never registered a file: remove its unreferenced bytes, but only after confirming no file row refers to them.
+  if (cs.stale_path) { const refd = await adm.from("crm_files").select("id").eq("storage_path", cs.stale_path).maybeSingle(); if (!refd.error && !refd.data) await adm.storage.from("crm-files").remove([cs.stale_path]); }
   if (!fileId) {
     // Read the EXACT revision once and keep it as the person's own private upload (same size, type and content checks as any upload): no second upload by the person, no link to a folder others cannot open.
     let bytes: Uint8Array;
@@ -175,6 +178,8 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
     const got = await client.rpc("crm_get_upload_intent", { p_intent_id: intent.intent_id });
     const row = (got.data as { id: string; final_path: string }[] | null)?.[0];
     if (!row) { await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
+    const noted = await adm.rpc("crm_file_cloud_note_path", { p_actor: me, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_token: token, p_path: row.final_path });
+    if (noted.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "superseded" }); return { ok: false, message: "This file is already being attached. Wait a moment, then check the row." }; }   // a newer attempt owns the claim: store nothing
     const put = await adm.storage.from("crm-files").upload(row.final_path, bytes, { contentType: mime, upsert: false });
     if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
     const mark = await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
@@ -188,7 +193,7 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
       else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
     } else fileId = String(reg.data);
   }
-  const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size });
+  const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size, p_token: token });
   if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
   const saved = await client.rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: "received", p_next_action: null, p_file_id: fileId, p_owner: p.data.ownerId ?? null });
   if (saved.error) return { ok: false, message: saved.error.message.replace(/^.*?:\s*/, "") };

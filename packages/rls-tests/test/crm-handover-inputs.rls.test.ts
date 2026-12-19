@@ -219,6 +219,55 @@ describe("Handover inputs: chosen, cleared, received", () => {
     await call(U.sara, `crm_handover_withdraw_input('${arIn}')`); await call(U.sara, `crm_handover_withdraw_input('${enIn}')`);
   });
 
+  it("one current version per replacement chain: V1 accepted, V2 and V3 both sent for V1, reviewed in reverse order, a stale selection, withdrawals, other languages and files untouched", async () => {
+    await admin(`update proj_project_members set removed_at = null where project_id = '${PROJECT}' and user_id = '${U.eng}'`);   // a project member again
+    const mk = async (name: string) => { const f = await file("brief", name); await clear(U.sara, f); return f; };
+    const pick = (f: string, lang: string, repl: string | null) => call<string>(U.sara, `crm_handover_select_input('${H}', '${f}', true, '${lang}', ${repl ? `'${repl}'` : "null"})`);
+    const view = (u: string) => call<{ id: string; state: string; replaced_by: string | null; replaces: string | null; review_state: string }[]>(u, `proj_handover_inputs('${H}')`);
+    // the files that are CURRENT for members among a set of inputs: visible, available and replaced by nothing
+    const current = async (ids: string[]) => (await view(U.eng)).filter((i) => ids.includes(i.id) && i.state === "available" && !i.replaced_by).map((i) => i.id).sort();
+    const v1f = await mk("chain-v1.pdf"), v2f = await mk("chain-v2.pdf"), v3f = await mk("chain-v3.pdf"), v4f = await mk("chain-v4.pdf");
+    const v1 = await pick(v1f, "en", null); await call(U.pm, `proj_handover_review_input('${v1}')`);       // V1 accepted
+    const ar = await pick(await mk("chain-ar.pdf"), "ar", null); await call(U.pm, `proj_handover_review_input('${ar}')`);   // another language, own chain
+    const other = (await admin<{ id: string }>(`select id from crm_handover_inputs where file_id = '${F_BRIEF}' and withdrawn_at is null`))[0]?.id;
+    expect(await current([v1])).toEqual([v1]);
+    const v2 = await pick(v2f, "en", v1);
+    expect(await current([v1, v2])).toEqual([v1]);                                                          // pending: the accepted V1 stays current for members
+    const v3 = await pick(v3f, "en", v1);                                                                    // V3 also targets V1 while V2 is pending
+    expect((await admin<{ s: string }>(`select supersedes_input_id as s from crm_handover_inputs where id = '${v3}'`))[0]!.s).toBe(v2);   // the stale target is moved to the end of the chain
+    expect(await current([v1, v2, v3])).toEqual([v1]);
+    await call(U.pm, `proj_handover_review_input('${v3}')`);                                                // reviewed in reverse order: V3 first
+    expect(await current([v1, v2, v3])).toEqual([v3]);
+    await call(U.pm, `proj_handover_review_input('${v2}')`);
+    expect(await current([v1, v2, v3])).toEqual([v3]);                                                      // V2 reviewed later never competes with V3
+    const asPm = await view(U.pm);
+    for (const id of [v1, v2, v3]) expect(await admin(`select 1 from crm_handover_inputs where id = '${id}'`)).toHaveLength(1);   // history kept
+    expect(asPm.filter((i) => [v1, v2, v3].includes(i.id) && !i.replaced_by).map((i) => i.id)).toEqual([v3]);   // the PM sees the same single current file
+    // a stale selection (still pointing at V1 after V3 is current) joins the end of the chain and, once reviewed, is the only current one
+    const v4 = await pick(v4f, "en", v1);
+    expect((await admin<{ s: string }>(`select supersedes_input_id as s from crm_handover_inputs where id = '${v4}'`))[0]!.s).toBe(v3);
+    expect(await current([v1, v2, v3, v4])).toEqual([v3]);
+    await call(U.pm, `proj_handover_review_input('${v4}')`);
+    expect(await current([v1, v2, v3, v4])).toEqual([v4]);
+    // withdrawn replacements: the last good version becomes current again, through a withdrawn middle link too
+    await call(U.sara, `crm_handover_withdraw_input('${v4}')`);
+    expect(await current([v1, v2, v3, v4])).toEqual([v3]);
+    await call(U.sara, `crm_handover_withdraw_input('${v3}')`);
+    expect(await current([v1, v2, v3, v4])).toEqual([v2]);
+    await call(U.sara, `crm_handover_withdraw_input('${v2}')`);
+    expect(await current([v1, v2, v3, v4])).toEqual([v1]);
+    // an unavailable replacement (clearance revoked) leaves the accepted file current
+    const v5f = await mk("chain-v5.pdf"); const v5 = await pick(v5f, "en", v1); await call(U.pm, `proj_handover_review_input('${v5}')`);
+    expect(await current([v1, v5])).toEqual([v5]);
+    await admin(`update crm_file_clearances set revoked_at = now() where file_id = '${v5f}' and revoked_at is null`);
+    expect(await current([v1, v5])).toEqual([v1]);
+    // other language and unrelated files are untouched
+    expect(await current([ar])).toEqual([ar]);
+    if (other) expect((await view(U.eng)).find((i) => i.id === other)).toMatchObject({ replaced_by: null });
+    // the Arabic chain is independent: an English file cannot be moved onto it by a stale target
+    await expect(pick(await mk("chain-wrong.pdf"), "en", ar)).rejects.toThrow(/same language/);
+  });
+
   it("when Sales ownership changes, the previous owner keeps READING (as a peer) but can no longer choose, clear or withdraw", async () => {
     await admin(`update crm_opportunities set owner_id = '${U.omar}' where id = '${OPP}'`);
     await expect(call(U.sara, `crm_handover_withdraw_input('${IN_BRIEF}')`)).rejects.toThrow(/Only the owner of the enquiry or a founder/);

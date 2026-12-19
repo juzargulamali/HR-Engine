@@ -87,7 +87,10 @@ alter table crm_file_cloud_items enable row level security;
 revoke all on table crm_file_cloud_items from public, anon, authenticated;
 
 -- One attach, one claim. Before anything is stored the trusted server CLAIMS (workspace, item, revision) for the person. A second simultaneous attach is 'busy' and stores nothing; a
--- retry after a lost reply finds the finished file ('done') and reuses it; a claim abandoned for 5 minutes can be taken over; a finished claim whose file was removed can be claimed again.
+-- retry after a lost reply finds the finished file ('done') and reuses it; a finished claim whose file was removed can be claimed again. Every claim carries a TOKEN: the server notes the
+-- storage path it is about to register under that token, and release, note and bind only act for the current token, so an older attempt that wakes up late cannot touch a newer claim.
+-- A claim abandoned for 5 minutes is taken over on the next attempt (no scheduled job): if the dead attempt had already registered its file the takeover returns it as 'done' (bind it and
+-- finish), otherwise it returns the dead attempt's unregistered storage path so the server can remove those unreferenced bytes.
 create table if not exists crm_file_cloud_claims (
   workspace_id  uuid not null references file_workspaces(id),
   drive_item_id text not null,
@@ -95,6 +98,8 @@ create table if not exists crm_file_cloud_claims (
   claimed_by    uuid not null references auth.users(id),
   claimed_at    timestamptz not null default now(),
   file_id       uuid references crm_files(id),
+  token         uuid not null default gen_random_uuid(),
+  intent_path   text,
   primary key (workspace_id, drive_item_id, version_id)
 );
 alter table crm_file_cloud_claims enable row level security;
@@ -105,7 +110,7 @@ returns jsonb
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare o crm_opportunities; w file_workspaces; c crm_file_cloud_claims; n integer; live boolean;
+declare o crm_opportunities; w file_workspaces; c crm_file_cloud_claims; n integer; live boolean; v_orphan uuid; v_tok uuid; v_stale text;
 begin
   perform file_act_as(p_actor);
   select * into o from crm_opportunities where id = p_opportunity;
@@ -118,38 +123,58 @@ begin
   select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
   if c.file_id is not null then
     select exists (select 1 from crm_files f where f.id = c.file_id and f.deleted_at is null) into live;
-    if live then return jsonb_build_object('state', 'done', 'file_id', c.file_id); end if;
+    if live then return jsonb_build_object('state', 'done', 'file_id', c.file_id, 'token', c.token); end if;
     delete from crm_file_cloud_items where file_id = c.file_id;                        -- the earlier copy was removed: this revision may be attached again
-    update crm_file_cloud_claims set file_id = null, claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
-    return jsonb_build_object('state', 'claimed');
+    update crm_file_cloud_claims set file_id = null, claimed_by = p_actor, claimed_at = now(), token = gen_random_uuid(), intent_path = null
+      where workspace_id = w.id and drive_item_id = p_item and version_id = p_version returning token into v_tok;
+    return jsonb_build_object('state', 'claimed', 'token', v_tok);
   end if;
-  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed', 'token', c.token); end if;
   if c.claimed_at < now() - interval '5 minutes' then
-    update crm_file_cloud_claims set claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
-    return jsonb_build_object('state', 'claimed');
+    if c.intent_path is not null then
+      select f.id into v_orphan from crm_files f where f.storage_path = c.intent_path and f.opportunity_id = o.id and f.kind = 'file' and f.deleted_at is null and f.uploaded_by = p_actor;
+      if v_orphan is null and not exists (select 1 from crm_files f where f.storage_path = c.intent_path) then v_stale := c.intent_path; end if;
+    end if;
+    update crm_file_cloud_claims set claimed_by = p_actor, claimed_at = now(), token = gen_random_uuid(), intent_path = null, file_id = v_orphan
+      where workspace_id = w.id and drive_item_id = p_item and version_id = p_version returning token into v_tok;
+    if v_orphan is not null then return jsonb_build_object('state', 'done', 'file_id', v_orphan, 'token', v_tok); end if;
+    return jsonb_build_object('state', 'claimed', 'token', v_tok, 'stale_path', v_stale);
   end if;
   return jsonb_build_object('state', 'busy');
 end;
 $$;
 
-create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid, p_item text, p_version text)
+-- The server records where it is about to register the file, under its token. A superseded attempt is refused.
+create or replace function crm_file_cloud_note_path(p_actor uuid, p_workspace uuid, p_item text, p_version text, p_token uuid, p_path text)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  update crm_file_cloud_claims set intent_path = p_path
+   where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and token = p_token and claimed_by = p_actor and file_id is null;
+  if not found then raise exception 'This attach was replaced by a newer one' using errcode = '40001'; end if;
+end;
+$$;
+
+create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid, p_item text, p_version text, p_token uuid default null)
 returns void
 language sql security definer
 set search_path = public, pg_temp
-as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null; $$;
-revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) from public, anon, authenticated;
+as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null and (p_token is null or token = p_token); $$;
+revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) to service_role;
+    grant execute on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) to service_role;
   end if;
 end $$;
 
-create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint)
+create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint, p_token uuid default null)
 returns uuid
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare o crm_opportunities; w file_workspaces; f crm_files;
+declare o crm_opportunities; w file_workspaces; f crm_files; c crm_file_cloud_claims;
 begin
   perform file_act_as(p_actor);
   select * into o from crm_opportunities where id = p_opportunity;
@@ -160,6 +185,8 @@ begin
   if p_item is null or p_version is null then raise exception 'The file could not be recorded' using errcode = '23514'; end if;
   select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and uploaded_by = p_actor;
   if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
+  select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
+  if p_token is not null and (not found or c.token <> p_token) then raise exception 'This attach was replaced by a newer one' using errcode = '40001'; end if;
   insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor)
   on conflict (file_id) do nothing;
   update crm_file_cloud_claims set file_id = f.id where workspace_id = w.id and drive_item_id = p_item and version_id = p_version and file_id is null;
@@ -169,10 +196,10 @@ begin
   return f.id;
 end;
 $$;
-revoke all on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) from public, anon, authenticated;
+revoke all on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint, uuid) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint) to service_role;
+    grant execute on function crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint, uuid) to service_role;
   end if;
 end $$;
 

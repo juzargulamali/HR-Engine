@@ -7,7 +7,7 @@ do $$ begin
     raise exception 'Pilot records exist. Export and review them first; this script does not delete evidence.';
   end if;
 end $$;
-drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid), crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint), crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text), crm_file_cloud_states(uuid);
+drop function if exists crm_file_request_save(uuid, text, text, text, text, uuid, uuid), crm_file_request_remove(uuid), crm_file_attach_cloud(uuid, uuid, uuid, text, text, uuid, text, bigint, uuid), crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid), crm_file_cloud_states(uuid);
 drop table if exists crm_file_cloud_claims, crm_file_cloud_items, crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),
@@ -17,7 +17,7 @@ drop table if exists proj_pilot_submission_claims, proj_output_approval_checks, 
 drop table if exists crm_handover_inputs, crm_file_clearances;
 drop function if exists proj_project_handover_id(uuid), proj_sales_inputs_awaiting_review(), proj_handover_review_input(uuid, text), crm_handover_select_input(uuid, uuid, boolean, text, uuid), crm_handover_withdraw_input(uuid), proj_handover_inputs(uuid, boolean), proj_handover_input_access(uuid, boolean),
   proj_handover_receive_input(uuid, text), crm_handover_input_viewer(uuid, boolean), crm_handover_input_is_pm(uuid), crm_file_clear_for_project(uuid, boolean), crm_file_clearance_revoke(uuid),
-  crm_input_still_cleared(uuid, uuid), crm_handover_offerable_files(uuid), crm_file_is_handover_eligible(uuid), crm_file_is_commercial_original(uuid), crm_handover_can_act(uuid), crm_handover_can_read(uuid);
+  crm_input_still_cleared(uuid, uuid), crm_handover_offerable_files(uuid), crm_handover_input_successor(uuid), crm_handover_chain_tip(uuid), crm_file_is_handover_eligible(uuid), crm_file_is_commercial_original(uuid), crm_handover_can_act(uuid), crm_handover_can_read(uuid);
 drop trigger if exists proj_files_reference_guard on proj_files;
 drop trigger if exists proj_file_ref_lock_guard on proj_completions;
 drop trigger if exists proj_file_ref_lock_guard on proj_task_output_versions;

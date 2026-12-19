@@ -123,6 +123,10 @@ describe("graph adapter", () => {
     expect(await mkp([[]]).protectionOf("F")).toBe("unknown");
     const endless = createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", fetchImpl: (async () => json({ value: [app], "@odata.nextLink": "https://graph.microsoft.com/v1.0/more" })) as unknown as typeof fetch });
     expect(await endless.protectionOf("F")).toBe("unknown");                                    // more pages than are read is incomplete
+    // missing reader configuration (M365_PROTECTED_READER_IDS unset): an application-only grant is still proof of protection, but any named reader is an unexpected one, so nothing is proven
+    const noReaders = (list: unknown[]) => createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", fetchImpl: (async () => json({ value: list })) as unknown as typeof fetch });
+    expect(await noReaders([app]).protectionOf("F")).toBe("restricted");
+    expect(await noReaders([app, reader]).protectionOf("F")).toBe("unknown");
     expect(await createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", fetchImpl: (async () => json({ value: [app] })) as unknown as typeof fetch }).protectionOf("F")).toBe("unknown");   // no configured protected area or app id
   });
   it("takes the copied item id from the Location of a 303 when the body does not name it", async () => {

@@ -71,13 +71,13 @@ Each project has one group in Chat, named by the project's reference and name. I
 - links: My Work -> /projects/work
 - screens: /projects/[id]/work/tasks/[taskId]
 
-Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review update; until then everyone keeps the accepted file. Your task shows what is needed, the one language that applies and the accepted inputs.
+Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review this change; until then everyone keeps the accepted file. Only the newest reviewed change is current, in any review order. Your task shows what is needed, the one language that applies and the accepted inputs.
 
 1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.
 2. Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.
 3. Come back to the task tab: the list refreshes once by itself (press Refresh list if you do not see your file), then press Submit for review next to the file you want reviewed, once.
 4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
-5. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
+5. Approving an output approves only the submitted file named on the screen, never a finished video. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
 
 ## Accept a Sales handover
 - id: projects-handover
