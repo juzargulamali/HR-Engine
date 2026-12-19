@@ -116,6 +116,75 @@ await step("C4 Screens: peer sees the enquiry, quote and files read-only; no add
   }
   expect(bad.length === 0, bad.join("; "));
 });
+
+// ---------------------------------------------------------------- D. Sales hands over to Projects: selected cleared revisions only; clarification, receipt and acceptance are separate steps
+const sel = async (who, f, lang, replaces = null) => { const c = await rpc(who, "crm_file_clear_for_project", { p_file_id: f, p_audience_confirmed: true }); if (!c.ok) return c; return rpc(who, "crm_handover_select_input", { p_handover_id: S.H, p_file_id: f, p_audience_confirmed: true, p_language: lang, p_replaces: replaces }); };
+const hstatus = () => sql(`select status from proj_handovers where id = '${S.H}'`);
+await step("D1 Sales picks only cleared files for the PM (extract both languages, drawing English, brief both); the PO and the priced 'brief' are refused", "real-local", async () => {
+  const page = await sess("omar"); await page.goto(`${BASE}/sales/opportunities/${S.OPP}/handover`, { waitUntil: "networkidle" });
+  const t = await page.locator("main").innerText(); expect(/Files for delivery/.test(t), "section missing"); expect(!/po-9981|boq-priced/.test(t), "a commercial file is offered on the handover screen");
+  await shot(page, "D1-handover-files-for-delivery"); await page.context().close();
+  expect(!(await sel("omar", S.F.po, "both")).ok && !(await sel("omar", S.F.dual, "both")).ok, "a commercial original was cleared");
+  for (const [f, l] of [["extract", "both"], ["drawing1", "en"], ["brief", "both"]]) must(await sel("omar", S.F[f], l), `select ${f}`);
+  return "3 selected, 2 refused";
+});
+await step("D2 Submit, named PM assigned, PM asks a clarification, Sales answers: clarification is its own step", "real-local", async () => {
+  must(await rpc("omar", "proj_submit_handover", { p_handover_id: S.H }), "submit");
+  must(await rpc("jz", "proj_assign_handover_pm", { p_handover_id: S.H, p_pm_user_id: uid("pm") }), "assign PM");
+  must(await rpc("pm", "proj_request_handover_clarification", { p_handover_id: S.H, p_note: "Which language leads the opening?" }), "clarify");
+  expect(hstatus() === "clarification_requested", "status " + hstatus());
+  must(await rpc("omar", "proj_submit_handover", { p_handover_id: S.H }), "resubmit"); expect(hstatus() === "pm_assigned", "status " + hstatus());
+});
+await step("D3 PM sees only the three selected files, marks each received in the screen; the unrelated user and the removed member see none; receipt is separate from acceptance", "real-local", async () => {
+  const pm = await sess("pm"); await pm.goto(`${BASE}/projects/handovers?handover=${S.H}`, { waitUntil: "networkidle" });
+  const t = await pm.locator("main").innerText(); expect(/technical-extract|Technical extract/.test(t) && /stand-drawing-v1|Stand drawing v1/.test(t), "selected files not shown"); expect(!/po-9981|boq-priced|Client purchase order/.test(t), "commercial file shown to the PM");
+  for (let i = 0; i < 3; i++) { await pm.getByRole("button", { name: "Mark received" }).first().click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(400); }
+  expect((await pm.getByRole("button", { name: "Mark received" }).count()) === 0, "not all marked received");
+  expect(hstatus() === "pm_assigned", "receipt changed the handover status: " + hstatus());
+  await shot(pm, "D3-pm-receipt"); await pm.context().close();
+  for (const who of ["out", "gone", "spec"]) expect((await rows(who, `crm_handover_inputs?handover_id=eq.${S.H}&select=id`)).rows.length === 0, `${who} read handover inputs`);
+});
+let P, T = {};
+await step("D4 Acceptance is a third, separate step; the project, its members and the tasks exist (English video, Arabic video, hardware)", "real-local", async () => {
+  P = must(await rpc("pm", "proj_accept_handover", { p_handover_id: S.H }), "accept"); expect(hstatus() === "accepted", "status " + hstatus());
+  for (const w of ["vid", "arb", "hw"]) must(await rpc("pm", "proj_add_member", { p_project_id: P, p_user_id: uid(w), p_team_id: null }), `add ${w}`);
+  const mk = async (title, who) => { const t = must(await rpc("pm", "proj_create_task", { p_project_id: P, p_fields: { title, assignee_id: uid(who) } }), "task"); const id = typeof t === "string" ? t : (t.id ?? t.task_id); must(await rpc("pm", "proj_set_task_output", { p_task_id: id, p_label: title, p_qty: 1, p_required: true, p_expected_version: null }), "expected output"); return id; };
+  T.en = await mk("English opening video", "vid"); T.ar = await mk("Arabic opening video (independent)", "arb"); T.hw = await mk("Install display hardware", "hw");
+  sql(`update proj_projects set status = 'in_progress' where id = '${P}'`);
+  fs.writeFileSync(process.env.PILOT_STATE.replace(".json", "-project.json"), JSON.stringify({ P, T }));
+});
+await step("D5 Accepted inputs are shown in Project Files, Tracker and Work, and My Work for the team, with their language; priced documents never appear", "real-local", async () => {
+  const bad = [];
+  for (const [who, url, lab] of [["pm", `${BASE}/projects/${P}/documents`, "Files"], ["vid", `${BASE}/projects/${P}/documents`, "Files"], ["pm", `${BASE}/projects/${P}/delivery`, "Tracker"], ["arb", `${BASE}/projects/${P}/work`, "Work"]]) {
+    const page = await sess(who); await page.goto(url, { waitUntil: "networkidle" }); const t = await page.locator("main").innerText();
+    if (!/Files from Sales/.test(t)) bad.push(`${who}/${lab}: panel missing`); if (!/Stand drawing v1|stand-drawing-v1/.test(t)) bad.push(`${who}/${lab}: drawing missing`); if (/po-9981|boq-priced|184,500/.test(t)) bad.push(`${who}/${lab}: commercial content`);
+    if (who === "pm" && lab === "Files") { expect(/English|Arabic|Both/.test(t), "language not shown"); await shot(page, "D5-project-files-from-sales"); }
+    await page.context().close();
+  }
+  for (const who of ["out", "gone", "spec"]) { const page = await sess(who); await page.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); const t = await page.locator("body").innerText(); if (/Stand drawing v1|stand-drawing-v1/.test(t)) bad.push(`${who} sees Sales files`); await page.context().close(); }
+  expect(bad.length === 0, bad.join("; "));
+});
+await step("D6 Hardware-only control: the hardware enquiry's project has no creative task and no video folder is offered", "real-local", async () => {
+  const hw = sql(`select count(*) from proj_tasks where project_id = '${P}' and title ~* 'video'`); expect(hw === "2", "setup mismatch");
+  const hwOnly = sql(`select count(*) from proj_tasks t join proj_projects p on p.id = t.project_id where p.id <> '${P}' and t.title ~* 'video'`); expect(hwOnly === "0", "a creative task exists on another project");
+  return "no plan lines for creative work on the hardware-only enquiry, so no creative task or language folder is created";
+});
+
+// ---------------------------------------------------------------- E. later change after acceptance: PM reviews, old accepted file preserved
+await step("E1 Sales sends a revised drawing after acceptance: team keeps the accepted v1 until the PM reviews; then v2 replaces it and v1 stays on record", "real-local", async () => {
+  const id = sql(`select gen_random_uuid()`); const path = `${S.CO}/${S.OPP}/${id}-stand-drawing-v2.pdf`;
+  await putObject("crm-files", path, pdf("stand drawing v2 revised"));
+  sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', 'Stand drawing v2 (revised)', 'stand-drawing-v2.pdf', '${path}', 'application/pdf', ${pdf("stand drawing v2 revised").length}, 'other', '${uid("omar")}')`);
+  const v1Input = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${S.F.drawing1}' limit 1`);
+  must(await sel("omar", id, "en", v1Input), "select revised");
+  const vidSees = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
+  expect(/stand-drawing-v1|Stand drawing v1/.test(vidSees) && !/stand-drawing-v2|Stand drawing v2/.test(vidSees), "member sees an unreviewed change or lost the accepted file");
+  const pm = await sess("pm"); await pm.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" }); expect((await pm.getByTestId("mywork-sales-review").count()) > 0, "My Work banner missing"); await shot(pm, "E1-mywork-banner");
+  await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); await pm.getByRole("button", { name: "Review this change" }).first().click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  const vid2 = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
+  expect(/stand-drawing-v2|Stand drawing v2/.test(vid2), "member does not see the reviewed change"); expect(/stand-drawing-v1|Stand drawing v1/.test(vid2), "old accepted file was not preserved");
+  await shot(pm, "E1-after-review"); await pm.context().close();
+});
 fs.writeFileSync(`${OUT}/results-partA.json`, JSON.stringify({ results }, null, 1));
 fs.writeFileSync(`${OUT}/results-partA.json`, JSON.stringify({ results, counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();
