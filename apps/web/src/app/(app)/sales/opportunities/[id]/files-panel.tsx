@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatDate, formatFileSize } from "@/components/sales/format";
 import { AddFileForms } from "./file-forms";
 import { fileDisplayName, filePurposeLabel, filePurposeNote, isHttpsUrl } from "./helpers";
-import { Muted, Panel } from "./parts";
+import { Muted, Panel, RestrictedPanel } from "./parts";
 import { OpenFileButton, RemoveFileButton } from "./quick-actions";
 import { LoadError } from "@/components/workspace/states";
 import { anyFailed, type OppView } from "./view";
@@ -15,7 +15,7 @@ export function FilesPanel({ view }: { view: OppView }) {
   const ref = { companyId: opp.company_id, ownerId: opp.owner_id };
   // Files, proposals, estimates and payment records are commercial: only the enquiry's owner and the two designated authorities can read or add them. Not "none yet".
   if (opp.commercial_visible === false) {
-    return <Panel title="Files and links" description="Proposals, purchase orders, authorised e-mails and the client's brief."><Muted>Restricted. The files and proposals of this enquiry can be opened only by its owner, Juzar Gulamali and Rafi Ullah. Ask the owner if you need something from it.</Muted></Panel>;
+    return <RestrictedPanel title="Files and links" description="Proposals, purchase orders, authorised e-mails and the client's brief." />;
   }
   if (anyFailed(view, "files", "proposals")) {
     return <Panel title="Files and links" description="Proposals, purchase orders, authorised emails and the client's brief."><LoadError what="the files and links" retryHref={`/sales/opportunities/${opp.id}?tab=proposals`} note="This is not an empty list, and nothing can be added or removed here until it loads." /></Panel>;

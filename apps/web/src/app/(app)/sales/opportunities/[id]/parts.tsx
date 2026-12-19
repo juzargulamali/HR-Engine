@@ -33,3 +33,9 @@ export function Fact({ label, hint, children, className }: { label: string; hint
 export const Muted = ({ children, className }: { children: React.ReactNode; className?: string }) => <p className={cn("text-sm text-muted-foreground", className)}>{children}</p>;
 
 export const SubHeading = ({ children }: { children: React.ReactNode }) => <h3 className="text-os-ui font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>;
+
+/** Shown instead of a commercial panel to someone who may not read this enquiry's commercial detail. Never "none yet": the records may exist. */
+export const RESTRICTED_TEXT = "Restricted. The commercial detail of this enquiry (value, files, proposals, estimates, approvals and payment records) can be opened only by its owner and the two people the owner has designated. Ask the owner if you need something from it.";
+export function RestrictedPanel({ title, description }: { title: string; description?: string }) {
+  return <Panel title={title} description={description}><Muted>{RESTRICTED_TEXT}</Muted></Panel>;
+}

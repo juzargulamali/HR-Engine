@@ -7,7 +7,7 @@ import { loadEstimateMarks } from "@/lib/crm/data";
 import { estimateNoteText } from "@/lib/crm/quotations/wording";
 import { TabLink } from "./detail-tabs";
 import { fileDisplayName, PROPOSAL_STATUS_LABELS, proposalActions, proposalNextStep } from "./helpers";
-import { Muted, Panel } from "./parts";
+import { Muted, Panel, RestrictedPanel } from "./parts";
 import { AddProposalForm, ProposalStatusButton } from "./proposal-forms";
 import { anyFailed, type OppView } from "./view";
 
@@ -17,6 +17,7 @@ import { anyFailed, type OppView } from "./view";
  */
 export async function ProposalsPanel({ view }: { view: OppView }) {
   const { detail, ctx, opp, canEdit, isOpen, policy } = view;
+  if (opp.commercial_visible === false) return <RestrictedPanel title="Proposals" description="Versions sent to the client." />;
   // Versions, the documents they point to and the latest approval together decide what is shown and offered: any of them failing is "could not load" with no action.
   if (anyFailed(view, "proposals", "files", "approvals")) {
     return <LoadError what="the proposal versions" retryHref={`/sales/opportunities/${opp.id}?tab=proposals`} note="Nothing can be added or recorded here until they load: the page would not know the next version number or which version was sent." />;
