@@ -136,7 +136,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       expect(await net(e)).toBe(28);
     });
 
-    it("first date restored by half: net 28.5 (27 + 0.5 + ...), the future days reserve 2, figure 30.5 - confirming it posts nothing, confirming 30 posts the half day difference", async () => {
+    it("first date restored by half: net 27.5 (30 - 3 + 0.5), the future days reserve 2, figure through today 29.5 - confirming 29.5 posts nothing, confirming 30 posts the half-day difference (0.5)", async () => {
       const e = await employee("half", { annual: 30 });
       const rid = await approved(e, d1, d3, 3);
       await work(e, d1);
