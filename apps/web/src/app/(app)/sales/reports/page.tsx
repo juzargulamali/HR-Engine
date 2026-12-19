@@ -93,7 +93,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const followUps: FollowUpListItem[] = followUpsRes.status === "fulfilled" ? followUpsRes.value.open : [];
 
   const scoped = items.filter((i) => !company || i.opp.company_id === company);
-  const opps: ReportOpp[] = scoped.map((i) => ({ ...i.opp, value: i.value }));
+  const opps: ReportOpp[] = scoped.map((i) => ({ ...i.opp, value: i.value, commercial_visible: i.commercialVisible }));
   const scopedFollowUps = followUps.filter((f) => !company || f.followUp.company_id === company);
 
   const stages = openPipelineByStage(opps);
@@ -182,7 +182,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             <TableRow key={s.stage} className="align-top">
               <TableHead scope="row" className="h-auto p-4 align-top text-sm font-normal normal-case tracking-normal text-foreground">{crmStageLabel(s.stage)}</TableHead>
               <TableCell className="text-right tabular-nums">{count(s.count, linkable ? listHref({ stage: s.stage }) : null, `open the ${crmStageLabel(s.stage)} enquiries of ${companyLabel}`)}</TableCell>
-              <TableCell className="text-right"><CurrencyTotals totals={s.totals} unvalued={s.unvalued} emptyText={s.count ? "No value recorded" : "—"} /></TableCell>
+              <TableCell className="text-right"><CurrencyTotals totals={s.totals} unvalued={s.unvalued} restricted={s.restricted} emptyText={s.count ? "No value recorded" : "—"} /></TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -199,7 +199,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
             <TableRow key={o.ownerId} className="align-top">
               <TableHead scope="row" className="h-auto break-words p-4 align-top text-sm font-normal normal-case tracking-normal text-foreground">{ctx.personName(o.ownerId)}</TableHead>
               <TableCell className="text-right tabular-nums">{count(o.count, linkable && ownerListed(o.ownerId) ? listHref({ owner: o.ownerId }) : null, `open the enquiries ${ctx.personName(o.ownerId)} owns in ${companyLabel}`)}</TableCell>
-              <TableCell className="text-right"><CurrencyTotals totals={o.totals} unvalued={o.unvalued} /></TableCell>
+              <TableCell className="text-right"><CurrencyTotals totals={o.totals} unvalued={o.unvalued} restricted={o.restricted} /></TableCell>
             </TableRow>
           ))}
         </TableBody>

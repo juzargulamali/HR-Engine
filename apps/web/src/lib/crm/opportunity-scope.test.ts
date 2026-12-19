@@ -156,7 +156,7 @@ describe("the list rules in the app (the fallback): one page, counts over every 
     expect(r.items[0]!.opp.id).toBe("opp-00001");                            // soonest next action first; enquiries with none sort last
     const second = listFromItems(all, { ...Q, limit: 100, offset: 100 }, NOW);
     expect(new Set([...r.items, ...second.items].map((i) => i.opp.id)).size).toBe(200);
-    expect(r.stages).toEqual([{ stage: "qualified", count: all.length, unvalued: all.filter((i) => i.value == null).length, totals: { AED: all.filter((i) => i.value != null).length * 100 } }]);
+    expect(r.stages).toEqual([{ stage: "qualified", count: all.length, unvalued: all.filter((i) => i.value == null).length, restricted: 0, totals: { AED: all.filter((i) => i.value != null).length * 100 } }]);
   });
   it("the quick-filter counts are over the filters without the need, and each equals the rows that need returns", async () => {
     const all = await items();

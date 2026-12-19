@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CalendarClock, CircleAlert, TriangleAlert } from "lucide-react";
 import { crmStageLabel } from "@enginious-hr/domain";
 import { DueText, StageBadge } from "@/components/sales/badges";
-import { formatDate, formatMoney, todayInDubai } from "@/components/sales/format";
+import { formatDate, formatMoney, formatMoneyOrRestricted, todayInDubai } from "@/components/sales/format";
 import { OsBadge } from "@/components/os/pills";
 import { InfoHint } from "@/components/ui/info-hint";
 import { loadEstimateMarks } from "@/lib/crm/data";
@@ -127,7 +127,7 @@ export async function EnquiryGuide({ view }: { view: OppView }) {
         <div className="min-w-0"><dt className="text-muted-foreground">Stage</dt><dd className="flex flex-wrap items-center gap-x-2 gap-y-1"><StageBadge stage={opp.stage} /><span className="text-muted-foreground">since {formatDate(opp.stage_changed_at)}</span></dd></div>
         <div className="min-w-0"><dt className="text-muted-foreground">Owner</dt><dd className="break-words font-medium" title={view.ownerName}>{view.ownerName}</dd></div>
         <div className="min-w-0"><dt className="text-muted-foreground">{partyLabel}</dt><dd className="break-words" title={partyText}>{partyText}</dd></div>
-        <div className="min-w-0"><dt className="text-muted-foreground">Value</dt><dd className="font-medium">{formatMoney(item.value, opp.currency)}</dd></div>
+        <div className="min-w-0"><dt className="text-muted-foreground">Value</dt><dd className="font-medium">{formatMoneyOrRestricted(item.value, opp.currency, item.commercialVisible)}</dd></div>
       </dl>
 
       <div className="border-t border-border/70 pt-3">

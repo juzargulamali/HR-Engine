@@ -7,7 +7,7 @@ import { InfoHint } from "@/components/ui/info-hint";
 import { LoadError } from "@/components/workspace/states";
 import { SalesCompanyMemory } from "@/components/sales/company-memory";
 import { AvailabilityBadge, StageBadge } from "@/components/sales/badges";
-import { formatDate, formatDateTime, formatMoney } from "@/components/sales/format";
+import { formatDate, formatDateTime, formatMoney, formatMoneyOrRestricted } from "@/components/sales/format";
 import { displayNameFor, getCrmContext } from "@/lib/crm/context";
 import { loadOpportunityDetailResult } from "@/lib/crm/data";
 import { loadEditionLabel } from "@/lib/crm/events/data";
@@ -303,7 +303,7 @@ export default async function HandoverPage({ params }: { params: Promise<{ id: s
         </Panel>
         <Panel title="Money and payment">
           <dl className="space-y-3">
-            <Fact label="Confirmed value">{formatMoney(detail.item.value, opp.currency)}</Fact>
+            <Fact label="Confirmed value">{formatMoneyOrRestricted(detail.item.value, opp.currency, detail.item.commercialVisible)}</Fact>
             <Fact label="Payment terms">{opp.payment_terms ?? "Not recorded"}</Fact>
             <Fact label="Zoho Books references (entered by hand)">
               {failed.has("zoho") ? <span className="text-destructive">Could not load</span> : zoho && (zoho.quote_ref || zoho.invoice_ref) ? [zoho.quote_ref ? `Quote ${zoho.quote_ref}` : null, zoho.invoice_ref ? `Invoice ${zoho.invoice_ref}` : null].filter(Boolean).join(" · ") : "None recorded"}

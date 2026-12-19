@@ -66,7 +66,7 @@ export async function loadAccount(ctx: CrmContext, companyId: string, orgId: str
     supabase.from("crm_contacts").select("*").eq("organisation_id", orgId).is("archived_at", null).order("name"),
     supabase.from("crm_account_profiles").select("*").eq("organisation_id", orgId).eq("company_id", companyId).maybeSingle(),
     supabase.from("crm_opportunities")
-      .select("id, company_id, reference, title, stage, agency_org_id, client_org_id, owner_id, currency, value, closed_at, created_at")
+      .select("id, company_id, reference, title, stage, agency_org_id, client_org_id, owner_id, currency, closed_at, created_at")
       .eq("company_id", companyId).or(`agency_org_id.eq.${orgId},client_org_id.eq.${orgId}`).order("created_at", { ascending: false }).limit(1000),
   ]);
   ok(contactsRes, profileRes, oppsRes);
@@ -139,7 +139,7 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
 export async function loadSummaryInputs(companyId: string): Promise<SummaryInputs> {
   const supabase = await createClient();
   const [opportunities, proposals, zoho, activities] = await Promise.all([
-    readAll<OppLite>((a, b) => supabase.from("crm_opportunities").select("id, company_id, reference, title, stage, agency_org_id, client_org_id, owner_id, currency, value, closed_at, created_at").eq("company_id", companyId).order("id").range(a, b)),
+    readAll<OppLite>((a, b) => supabase.from("crm_opportunities").select("id, company_id, reference, title, stage, agency_org_id, client_org_id, owner_id, currency, closed_at, created_at").eq("company_id", companyId).order("id").range(a, b)),
     readAll((a, b) => supabase.from("crm_proposals").select("id, opportunity_id, version, status, sent_on").order("id").range(a, b)),
     readAll((a, b) => supabase.from("crm_zoho_references").select("opportunity_id, quote_ref, quote_sent_on").order("opportunity_id").range(a, b)),
     readAll((a, b) => supabase.from("crm_activities").select("id, opportunity_id, kind, occurred_at").eq("kind", "client_response").order("id").range(a, b)),

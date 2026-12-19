@@ -65,7 +65,7 @@ describe("Tracker 2B media: access on association and on listing", () => {
     F_RESTRICTED = await stored(P, SECRET.name, SECRET.label, SECRET.size, true, U.pm);
     F_OTHER = await url(OTHER, "Other company file", U.outsider);
     F_DELETED = await url(P, "Deleted deck", U.pm);
-    await admin(`update proj_files set deleted_at = now() where id = '${F_DELETED}'`);
+    await admin(`alter table proj_files disable trigger proj_files_reference_guard; update proj_files set deleted_at = now() where id = '${F_DELETED}'; alter table proj_files enable trigger proj_files_reference_guard`);
   });
   afterAll(async () => db.teardown());
 
@@ -170,12 +170,13 @@ describe("Tracker 2B media: access on association and on listing", () => {
       const e = await extras(U.member, P);
       expect(e.file_links.map((x: Row) => x.label).sort()).toEqual(["Layout plan", "Moodboard", "Moodboard", "Moodboard"]);
       expect(JSON.stringify(e)).not.toContain("Other company file");
-      await admin(`insert into proj_trk_file_links (project_id, file_id, target_type, target_id, role) values ('${P}', '${F_DELETED}', 'item', '${ITEM}', 'reference')`);
+      // The state a guard-less (older) database may hold: a link row whose file is already removed. The new guard refuses to create it, so it is set up with the guard off.
+      await admin(`alter table proj_trk_file_links disable trigger proj_file_ref_lock_guard; insert into proj_trk_file_links (project_id, file_id, target_type, target_id, role) values ('${P}', '${F_DELETED}', 'item', '${ITEM}', 'reference'); alter table proj_trk_file_links enable trigger proj_file_ref_lock_guard`);
       expect(JSON.stringify(await extras(U.member, P))).not.toContain("Deleted deck");
       await admin(`delete from proj_trk_file_links where file_id = '${F_DELETED}'`);
     });
     it("drops a link from the list once its file is deleted, without deleting the link row", async () => {
-      await admin(`update proj_files set deleted_at = now() where id = '${F_PDF}'`);
+      await admin(`alter table proj_files disable trigger proj_files_reference_guard; update proj_files set deleted_at = now() where id = '${F_PDF}'; alter table proj_files enable trigger proj_files_reference_guard`);
       expect((await extras(U.pm, P)).file_links.some((x: Row) => x.file_id === F_PDF)).toBe(false);
       await admin(`update proj_files set deleted_at = null where id = '${F_PDF}'`);
       expect((await extras(U.pm, P)).file_links.some((x: Row) => x.file_id === F_PDF)).toBe(true);

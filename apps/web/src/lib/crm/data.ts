@@ -9,6 +9,7 @@ import type {
 } from "@/types/crm";
 import type { CrmContext } from "./context";
 import { organisationLabel } from "./reports";
+import { OPPORTUNITY_READABLE_COLUMNS, withCommercial, type OpportunityPublicRow } from "./commercial";
 
 /** A failed query must surface as an error, never as "no data". */
 function ok(...results: { error?: { message: string } | null }[]): void {
@@ -20,6 +21,8 @@ export const num = (v: number | string | null | undefined): number | null => (v 
 export interface OpportunityListItem {
   opp: CrmOpportunityRow;
   value: number | null;
+  /** False = the value and other commercial fields are RESTRICTED for this person (not "no value"). */
+  commercialVisible: boolean;
   companyName: string;
   /** The Sales time zone of the enquiry's company: the clock its next follow-up is shown and judged on (set by the loader; Dubai when absent). */
   timeZone?: string;
@@ -79,7 +82,7 @@ export interface OpportunityScope {
 export async function loadOpportunities(ctx: CrmContext, scope: OpportunityScope = {}): Promise<OpportunityListItem[]> {
   const supabase = await createClient();
   const filtered = () => {
-    let query = supabase.from("crm_opportunities").select("*");
+    let query = supabase.from("crm_opportunities").select(OPPORTUNITY_READABLE_COLUMNS);
     if (scope.company) query = query.eq("company_id", scope.company);
     if (scope.owner) query = query.eq("owner_id", scope.owner);
     if (scope.stage) query = query.eq("stage", scope.stage as CrmOpportunityRow["stage"]);
@@ -87,8 +90,8 @@ export async function loadOpportunities(ctx: CrmContext, scope: OpportunityScope
     else if (scope.status === "closed") query = query.in("stage", ["won", "lost"]);
     return query;
   };
-  const page = (build: () => ReturnType<typeof filtered>) => readPaged<CrmOpportunityRow>((from, to) => build().order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to));
-  let rows: CrmOpportunityRow[];
+  const page = (build: () => ReturnType<typeof filtered>) => readPaged<OpportunityPublicRow>((from, to) => build().order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to) as unknown as PromiseLike<Res<OpportunityPublicRow>>);
+  let publicRows: OpportunityPublicRow[];
   if (scope.anyOf) {
     // Three plain reads (open; created in the window; closed in the window), merged by id: each enquiry a period report needs, and no others.
     const w = scope.anyOf;
@@ -97,11 +100,12 @@ export async function loadOpportunities(ctx: CrmContext, scope: OpportunityScope
       page(() => filtered().gte("created_at", w.createdFrom).lt("created_at", w.createdTo)),
       page(() => filtered().in("stage", ["won", "lost"]).gte("closed_at", w.closedFrom).lt("closed_at", w.closedTo)),
     ]);
-    const seen = new Map<string, CrmOpportunityRow>();
+    const seen = new Map<string, OpportunityPublicRow>();
     for (const r of parts.flat()) seen.set(r.id, r);
-    rows = [...seen.values()].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
-  } else rows = await page(filtered);
-  if (rows.length === 0) return [];
+    publicRows = [...seen.values()].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  } else publicRows = await page(filtered);
+  if (publicRows.length === 0) return [];
+  const rows: CrmOpportunityRow[] = await withCommercial(supabase as unknown as SupabaseClient, publicRows);
   const orgIds = [...new Set(rows.flatMap((o) => [o.agency_org_id, o.client_org_id]).filter((x): x is string => !!x))];
   const ids = rows.map((o) => o.id);
   // The open follow-ups of THESE enquiries (soonest first). For a large set one complete read of the open follow-ups is fewer requests than hundreds of id chunks.
@@ -141,6 +145,7 @@ function toItem(
   return {
     opp: o,
     value: num(o.value),
+    commercialVisible: o.commercial_visible !== false,
     companyName: ctx.companyName(o.company_id),
     timeZone: zoneOfCompanies(ctx.companies)(o.company_id),
     ownerName: ctx.personName(o.owner_id),
@@ -202,13 +207,13 @@ export async function loadOpportunityDetailResult(ctx: CrmContext, id: string): 
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { kind: "not_found" };
   try {
     const supabase = await createClient();
-    const oppRes = await supabase.from("crm_opportunities").select("*").eq("id", id).maybeSingle();
+    const oppRes = await supabase.from("crm_opportunities").select(OPPORTUNITY_READABLE_COLUMNS).eq("id", id).maybeSingle();
     if (oppRes.error) {
       console.error("[crm] enquiry read failed", oppRes.error.message);
       return isDenied(oppRes.error) ? { kind: "denied" } : { kind: "error" };
     }
-    const opp = oppRes.data;
-    if (!opp) return { kind: "not_found" };
+    if (!oppRes.data) return { kind: "not_found" };
+    const opp = (await withCommercial(supabase as unknown as SupabaseClient, [oppRes.data as unknown as OpportunityPublicRow]))[0]!;
     const [orgs, links, acts, fus, evs, files, props, zoho, appr, hand, clos, sends] = await Promise.all([
       supabase.from("crm_organisations").select("*").in("id", [opp.agency_org_id, opp.client_org_id].filter((x): x is string => !!x)),
       supabase.from("crm_opportunity_contacts").select("contact_id, role").eq("opportunity_id", id),

@@ -5,7 +5,7 @@ import type { CrmActivityRow, CrmFollowUpRow, CrmOpportunityRow, CrmProposalRow,
 
 export type Section<T> = { status: "ok"; data: T } | { status: "error" };
 
-export type OppLite = Pick<CrmOpportunityRow, "id" | "company_id" | "reference" | "title" | "stage" | "agency_org_id" | "client_org_id" | "owner_id" | "currency" | "value" | "closed_at" | "created_at">;
+export type OppLite = Pick<CrmOpportunityRow, "id" | "company_id" | "reference" | "title" | "stage" | "agency_org_id" | "client_org_id" | "owner_id" | "currency" | "closed_at" | "created_at">;
 export type ProjectLite = { id: string; reference: string; name: string; status: string; completed_at: string | null; crm_opportunity_id: string | null };
 export type ActivityLite = Pick<CrmActivityRow, "id" | "opportunity_id" | "kind" | "occurred_at">;
 export type FollowUpLite = Pick<CrmFollowUpRow, "id" | "opportunity_id" | "organisation_id" | "title" | "due_at" | "status" | "assigned_to" | "created_by" | "company_id">;

@@ -6,6 +6,11 @@ export function formatMoney(value: number | null | undefined, currency: string):
   return `${currency} ${value.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
+/** Like formatMoney, but "Restricted" when this person may not see the enquiry's commercial detail (owner and the two designated authorities only). Restricted is not "no value". */
+export function formatMoneyOrRestricted(value: number | null | undefined, currency: string, visible: boolean | undefined): string {
+  return visible === false ? "Restricted" : formatMoney(value, currency);
+}
+
 /** "19 Oct 2026" in Dubai time (for timestamps) or as written (for plain YYYY-MM-DD dates). */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return "—";

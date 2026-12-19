@@ -199,6 +199,8 @@ export type CrmOpportunityRow = {
   first_response_at: string | null;
   currency: string;
   value: number | string | null; // numeric(14,2) arrives as a string from PostgREST
+  /** True when the commercial fields below were returned to this person (owner or a designated authority). False means RESTRICTED: show "Restricted", never "Value not set". Absent on rows that came from elsewhere. */
+  commercial_visible?: boolean;
   budget_note: string | null;
   payment_terms: string | null;
   event_start: string | null;

@@ -1,6 +1,6 @@
 import { crmSourceLabel } from "@enginious-hr/domain";
 import { AvailabilityBadge } from "@/components/sales/badges";
-import { formatDate, formatDateTime, formatMoney } from "@/components/sales/format";
+import { formatDate, formatDateTime, formatMoney, formatMoneyOrRestricted } from "@/components/sales/format";
 import { Badge } from "@/components/ui/badge";
 import { buildTimeline, dateRangeText, describeEvent } from "../opportunities/[id]/helpers";
 import { describeHistoryEvent } from "../opportunities/[id]/closure-helpers";
@@ -25,7 +25,7 @@ export function PanelOverview({ view, picker }: { view: OppView; picker: Contact
     <div className="space-y-5">
       <Panel title="At a glance">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-          <Fact label="Value">{formatMoney(item.value, opp.currency)}</Fact>
+          <Fact label="Value">{formatMoneyOrRestricted(item.value, opp.currency, item.commercialVisible)}</Fact>
           <Fact label="Source">{crmSourceLabel(opp.source)}</Fact>
           <Fact label="Installation">{opp.install_start ? formatDate(opp.install_start) : <span className="text-muted-foreground">Not confirmed</span>}</Fact>
           <Fact label="Show">{show ?? <span className="text-muted-foreground">Not confirmed</span>}</Fact>

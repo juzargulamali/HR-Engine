@@ -34,6 +34,15 @@ begin
   end if;
 end $$;
 
+-- crm_opportunities: migration 20270124000200 withdraws the six commercial columns from the API roles (they are readable only through the crm_opportunity_commercial view). The blanket grant
+-- above would silently undo that in the test database, so re-apply the migration's own function here (no column list is duplicated).
+do $$
+begin
+  if to_regprocedure('public.crm_apply_commercial_column_privileges()') is not null then
+    perform crm_apply_commercial_column_privileges();
+  end if;
+end $$;
+
 -- Keep future tables covered automatically without editing this file again.
 alter default privileges in schema public
   grant select, insert, update, delete on tables to anon, authenticated;
