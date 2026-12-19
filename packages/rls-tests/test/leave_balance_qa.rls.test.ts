@@ -25,8 +25,8 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
   const dow = (iso: string) => new Date(iso + "T00:00:00Z").getUTCDay();
   const isWeekday = (iso: string) => dow(iso) >= 1 && dow(iso) <= 5;
-  const prevWeekdayOrSame = (iso: string) => (isWeekday(iso) ? iso : prevWeekdayOrSame(addDays(iso, -1)));
-  const nextWeekday = (iso: string) => (isWeekday(addDays(iso, 1)) ? addDays(iso, 1) : nextWeekday(addDays(iso, 1)));
+  const prevWeekdayOrSame = (iso: string): string => (isWeekday(iso) ? iso : prevWeekdayOrSame(addDays(iso, -1)));
+  const nextWeekday = (iso: string): string => (isWeekday(addDays(iso, 1)) ? addDays(iso, 1) : nextWeekday(addDays(iso, 1)));
   const USR: Record<string, string> = {};
   const EMP: Record<string, string> = {};
 

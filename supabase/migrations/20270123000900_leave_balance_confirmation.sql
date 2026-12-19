@@ -13,13 +13,21 @@
 --   reaches its own country. Same denial text for a missing, other-company or non-HR caller (no probing).
 -- ANNUAL: figure_as_of_date = net Annual balance + days already DEDUCTED (decide_leave_approval posts the deduction at final approval, dated the request start) for APPROVED leave whose days fall after the date. The HR figure is compared with that
 --   figure, so already-deducted future leave is never subtracted twice; pending (not yet deducted) requests are shown separately and not counted.
---   mode 'fresh_start' (no Annual rows, date = hire date, a genuine new starter) also grants the entitlement due on the joining date (computed by the web action with computeConfirmationBasis and bounded here); 'imported_balance' grants nothing on top.
+--   mode 'fresh_start' (no Annual rows, date = hire date, a genuine new starter) also grants the entitlement due on the joining date (the entitlement is the DATABASE's own number, lbc_entitlement_to_date, mirroring packages/domain annualLeaveEntitlement.ts; see ENTITLEMENT BASIS below); 'imported_balance' grants nothing on top.
 -- RECOVERY: never auto-approves or credits worked days; no fresh 180 days; undated existing credits keep their undated rights. HR figure == shared spendable posts nothing. Above it: a dated breakdown that sums EXACTLY to the increase (expiry only from a
 --   given expiry date or earned date + the existing window length) or acknowledge_unclassified (an UNDATED credit tagged source 'unclassified_confirmation', flagged for review). Below it: only when exactly one spendable credit can absorb it
 --   (a linked negative reversal of that credit); otherwise refused and pointed at the existing Recovery credit reduction approval. After posting, the shared spendable figure must equal the HR figure or the whole operation rolls back.
 -- CONCURRENCY: takes pg_advisory_xact_lock(hashtext('comp_day_ledger:'||employee)) (the #130 lock used by approval, cancellation and reviews) AND hashtext('leave_ledger:'||employee), re-derives the evidence token and refuses a stale one with SQLSTATE 40001.
 --   Idempotency: p_idempotency_key replays the stored result; the same key with different content is refused.
 -- AUDIT: audit_leave_balance_confirmations (write_audit_log, insert + status update) and the existing ledger triggers record actor, employee, before/after and reason.
+-- ENTITLEMENT BASIS (QA revision): the browser never supplies entitlement figures. The web server asks lbc_issue_entitlement_basis (SERVICE ROLE ONLY) for a basis row in leave_entitlement_bases (RLS on, no API grant; one use, 15 minutes), which re-computes
+--   the entitlement from the employee, contracts (lbc_fte_signature) and the active policy and refuses a mismatch. hr_confirm_leave_balances takes p_annual = {figure, mode, basis_id}: it re-checks employee, date, mode, hire date, country, FTE signature and policy version
+--   under the locks, consumes the basis, and ignores any other key. Nothing the browser sends can raise the grant; the old 45*(years+1) plausibility bound is gone because the figure is exact.
+-- PER-DATE ATTRIBUTION: lbc_annual_future_detail attributes already-deducted future leave per day (wholly future requests: net still charged; spanning requests: per day, with HR day-review restorations mapped through leave_day_reviews.ledger_entry_id). It REFUSES (no fraction guessed)
+--   when a request cannot be attributed reliably (multi-piece deduction, Recovery funding, other linked rows, untied restoration, sum mismatch); the facts then say why and the confirmation cannot be saved until it is resolved.
+-- WRITER ORDER: trigger leave_ledger_employee_lock (before insert on leave_ledger) takes the comp lock then the leave lock for every writer and stamps created_at with clock_timestamp() (an explicit created_at is untouched); confirmations stamp their ledger rows and boundary_at with
+--   the SAME instant taken under the locks, so a grant committed later always sorts after the boundary (lbc_annual_grants_after and the TS classifier agree).
+-- FACTS: annual.safe_unconfirmed_path, annual.future_deducted_note, annual.fresh_start_allowed (false once any Annual row or a current confirmation exists), recovery.fresh_zero_allowed, automation_next.* (a saved confirmation is a stored baseline, not an active job; the job switch is read live).
 -- DEPENDS ON rows 69-76 (20270123000100 .. 000800). ROLLBACK: supabase/manual-sql/lvauto_90_rollback.sql (refuses once any confirmation exists with a posted ledger row; never deletes a staff balance).
 begin;
 

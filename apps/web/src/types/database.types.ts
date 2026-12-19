@@ -236,12 +236,18 @@ export type LeaveBalanceStatusRow = {
   hire_date: string;
   country_code: string;
 }
+/** What the browser/server action sends to hr_confirm_leave_balances for Annual Leave: ONLY the figure, the mode and the server-issued basis id. The entitlement figures live in leave_entitlement_bases (issued by lbc_issue_entitlement_basis, one use, 15 minutes); any other key is ignored by the database. */
 export interface LeaveBalanceConfirmAnnualInput {
   figure: number;
   mode: "fresh_start" | "imported_balance";
-  entitlement_covered: number | null;
-  grant_due: number;
-  basis: Record<string, unknown>;
+  basis_id: string;
+  /** @deprecated ignored by the database since the basis is server-issued; remove from callers. */
+  entitlement_covered?: number | null;
+  /** @deprecated ignored by the database. */
+  grant_due?: number;
+  /** @deprecated ignored by the database. */
+  basis?: Record<string, unknown>;
+  /** @deprecated ignored by the database. */
   basis_missing_reason?: string | null;
 }
 export interface LeaveBalanceConfirmRecoveryInput {
@@ -1909,6 +1915,7 @@ export interface Database {
       crm_handovers: CrmReadOnlyTable<CrmHandoverRow>;
       crm_reminders: CrmReadOnlyTable<CrmReminderRow>;
       crm_closures: CrmReadOnlyTable<CrmClosureRow>;
+      leave_entitlement_bases: { Row: Record<string, unknown>; Insert: Record<string, never>; Update: Record<string, never>; Relationships: [] };
       leave_balance_confirmations: { Row: LeaveBalanceConfirmationRow; Insert: Record<string, never>; Update: Record<string, never>; Relationships: [] };
       recovery_credit_classifications: { Row: RecoveryCreditClassificationRow; Insert: Record<string, never>; Update: Record<string, never>; Relationships: [] };
     };
@@ -2601,6 +2608,7 @@ export interface Database {
         Args: { p_employee_id: string; p_confirmed_through: string; p_annual: LeaveBalanceConfirmAnnualInput | null; p_recovery: LeaveBalanceConfirmRecoveryInput | null; p_reason: string | null; p_evidence_token: string; p_idempotency_key: string };
         Returns: unknown;
       };
+      lbc_issue_entitlement_basis: { Args: { p_actor: string | null; p_employee_id: string; p_confirmed_through: string; p_mode: string; p_entitlement_covered: number | null; p_grant_due: number; p_basis: unknown; p_missing_reason: string | null }; Returns: { basis_id: string; expires_at: string } };
       hr_classify_recovery_credit: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown; p_reason: string; p_evidence_token: string; p_idempotency_key: string }; Returns: unknown };
       hr_preview_recovery_classification: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown }; Returns: unknown };
       hr_leave_balance_status: { Args: { p_company_id?: string | null }; Returns: LeaveBalanceStatusRow[] };
