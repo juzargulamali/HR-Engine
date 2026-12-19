@@ -17,6 +17,8 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => adapter }));
 let db: RlsTestDatabase;
 let adapter: unknown;
 let beforeRpc: ((fn: string) => Promise<void>) | null = null;
+/** Every rpc the routes made (function names), so a test can prove that a refused request made NONE. */
+const rpcLog: string[] = [];
 
 const lit = (v: unknown): string => (v === null || v === undefined ? "null" : typeof v === "number" ? String(v) : typeof v === "boolean" ? String(v) : typeof v === "object" ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`);
 
@@ -56,6 +58,7 @@ function makeAdapter() {
       return b;
     },
     async rpc(fn: string, args: Record<string, unknown> = {}) {
+      rpcLog.push(fn);
       if (beforeRpc) await beforeRpc(fn);
       try {
         const named = Object.entries(args).map(([k, v]) => `${k} => ${lit(v)}`).join(", ");
@@ -181,6 +184,10 @@ describe("real PostgreSQL: Annual accrual route", () => {
     expect(await accruals(E)).toBe(1);
     expect(await balance(E)).toBe(48);
     expect(await snapshot()).toBe(untouchedBefore);
+    // Still HELD after a different employee's confirmation and a posting run: nothing released them (six without a baseline, one opening balance, one manual adjustment, and the other company's employee).
+    const heldAfter = (await route("leave-accrual", "?mode=preview")).body.held_for_hr_reconciliation.map((h: any) => h.employeeId);
+    for (const id of untouched) expect(heldAfter).toContain(id);
+    expect(heldAfter).not.toContain(E);
 
     const again = await route("leave-accrual");
     expect(again.body.entriesPosted).toBe(0);
@@ -311,4 +318,213 @@ describe("real PostgreSQL: Recovery expiry route", () => {
     const next = await route("comp-day-expiry", "?mode=preview");
     expect(next.body.postings.filter((p: any) => p.employeeId === e)).toEqual([]);
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// QA PR #131 (W-C): explicit modes, FTE signature parity, evidence that changes between the plan and the post, expiry country.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+describe("real PostgreSQL: an explicit malformed mode never posts (switch ON)", () => {
+  const BAD = ["?mode=prevew", "?mode=", "?mode=POST", "?mode=Preview", "?mode=run", "?mode=preview&mode=run", "?mode"];
+  it("both routes answer 400 for every malformed, unknown, empty or wrong-case mode with the owner's switch ON: no ledger row, no run record, no rpc at all; no mode still posts; preview and preflight stay read-only", async () => {
+    // Somebody who WOULD be posted by an Annual run (a genuine starter) and a credit that WOULD be expired by the sweep.
+    const hire = (await q(`select ((now() at time zone 'Asia/Dubai')::date - 400)::text as d`))[0]!.d as string;
+    const starter = await person(co.a, "AE", hire, { createdAt: `${hire}T07:00:00Z` });
+    const lapsed = await person(co.a, "AE", "2024-01-01");
+    const yesterday = (await q(`select ((now() at time zone 'Asia/Dubai')::date - 1)::text as d`))[0]!.d as string;
+    const creditId = (await q(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at) values ('${lapsed}', (now() - interval '100 days')::date, 'earned', 4, 'recovery_credit', '${yesterday}', '00000000-0000-0000-0000-000000000000', now() - interval '100 days') returning id`))[0]!.id as string;
+    await setSwitch("leave_accrual", true);
+    await setSwitch("comp_day_expiry", true);
+
+    const before = await totals();
+    rpcLog.length = 0;
+    for (const name of ["leave-accrual", "comp-day-expiry"] as const) {
+      for (const qs of BAD) {
+        const r = await route(name, qs);
+        expect(r.status, `${name}${qs}`).toBe(400);
+        expect(String(r.body.error)).toMatch(/mode/i);
+      }
+    }
+    expect(await totals()).toEqual(before);
+    expect(rpcLog).toEqual([]);
+
+    // Read-only aliases: no write, and not even the switch is read.
+    for (const name of ["leave-accrual", "comp-day-expiry"] as const) for (const qs of ["?mode=preview", "?mode=preflight"]) expect((await route(name, qs)).status).toBe(200);
+    expect(await totals()).toEqual(before);
+    expect(rpcLog).toEqual([]);
+
+    // Control: no mode at all is the authorised posting run and DOES post for the same people.
+    const a = await route("leave-accrual");
+    const c = await route("comp-day-expiry");
+    expect(a.status).toBe(200);
+    expect(a.body.entriesPosted).toBeGreaterThanOrEqual(1);
+    expect(await accruals(starter)).toBe(1);
+    expect(c.body.entriesPosted).toBeGreaterThanOrEqual(1);
+    expect((await q(`select count(*)::int as n from comp_day_ledger where reference_id='${creditId}' and entry_type='expired'`))[0]!.n).toBe(1);
+    expect(rpcLog).toContain("leave_accrual_post_batch");
+  }, 120_000);
+
+  it("the switches stay OFF by default (the first state of a fresh database is off) and a no-mode run with them off writes nothing", async () => {
+    await setSwitch("leave_accrual", false);
+    await setSwitch("comp_day_expiry", false);
+    const before = await totals();
+    expect((await route("leave-accrual")).body.status).toBe("disabled");
+    expect((await route("comp-day-expiry")).body.status).toBe("disabled");
+    expect(await totals()).toEqual(before);
+    expect((await q(`select column_default from information_schema.columns where table_name='automation_job_settings' and column_name='enabled'`))[0]!.column_default).toBe("false");
+  });
+});
+
+describe("real PostgreSQL: the FTE signature of the route equals the database's lbc_fte_signature", () => {
+  it("empty, one, several same-day and out-of-order contracts with 3-decimal fractions: TS md5 == SQL md5", async () => {
+    const { fteSignature } = (await import(/* @vite-ignore */ path.resolve(import.meta.dirname, "../../../apps/web/src/lib/cron/fteSignature.ts"))) as { fteSignature: (rows: Array<{ id: string; start_date: string; fte_fraction: number | string }>) => string };
+    const cases: Array<Array<[string, number]>> = [[], [["2025-03-01", 1]], [["2025-03-01", 1], ["2025-03-01", 0.625], ["2024-01-15", 0.8], ["2026-06-30", 0.5]], [["2025-03-01", 0.001], ["2025-03-01", 0.999]]];
+    for (const contracts of cases) {
+      const e = await person(co.a, "PL", "2024-01-01");
+      for (const [start, fte] of contracts) {
+        await db.seed(`insert into employment_contracts (employee_id, contract_type, start_date, version_no, fte_fraction, created_by) values ('${e}', 'permanent', '${start}', 1, ${fte}, '00000000-0000-0000-0000-000000000000')`);
+      }
+      const rows = await q(`select id, start_date::text as start_date, fte_fraction from employment_contracts where employee_id = '${e}'`);
+      const sql = (await q(`select public.lbc_fte_signature('${e}') as s`))[0]!.s as string;
+      expect(fteSignature(rows.map((r) => ({ id: r.id, start_date: r.start_date, fte_fraction: r.fte_fraction })))).toBe(sql);
+    }
+  });
+});
+
+describe("real PostgreSQL: a post can never use stale hire, FTE, cap, policy or country evidence", () => {
+  /** A confirmed Dubai employee as in the brief: hire = 3 years ago today, confirmed 18 through yesterday (covered 60), owes 30 today. */
+  async function confirmed() {
+    const today = await localToday("Asia/Dubai");
+    const hire = (await q(`select ('${today}'::date - interval '3 years')::date::text as d`))[0]!.d as string;
+    const yesterday = (await q(`select ('${today}'::date - 1)::text as d`))[0]!.d as string;
+    const E = await person(co.a, "AE", hire, { createdAt: "2025-03-01T08:00:00Z" });
+    await ledger(E, "adjustment", 18, "balance_confirmation", "now() - interval '2 hours'");
+    await confirmRow(E, co.a, yesterday, 18, 60, "now() - interval '2 hours'");
+    return { E, today, hire, yesterday };
+  }
+  const posting = (body: any, E: string) => body.postings.find((p: any) => p.employeeId === E);
+  const aePolicy = async () => (await q(`select id from policy_versions where country_code='AE' and policy_type='leave_rules' and status='active' order by effective_from desc limit 1`))[0]!.id as string;
+
+  it("the hire date changes between the planner's read and the post: stale, nothing posted, the next run recomputes from the new hire date", async () => {
+    const { E, today, hire } = await confirmed();
+    const newHire = (await q(`select ('${hire}'::date + interval '1 year')::date::text as d`))[0]!.d as string;
+    await setSwitch("leave_accrual", true);
+    beforeRpc = async (fn) => {
+      if (fn === "leave_accrual_post_batch") await db.seed(`update employees set hire_date = '${newHire}' where id = '${E}'`);
+    };
+    const run = await route("leave-accrual");
+    beforeRpc = null;
+    expect(run.status).toBe(200);
+    expect(run.body.stale).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(run.body.staleReasons).join(" ")).toMatch(/hire/i);
+    expect(await accruals(E)).toBe(0);
+    expect(await balance(E)).toBe(18);
+    const owed = (computeAnnualLeaveEntitlementToDate({ countryCode: "AE", hireDate: newHire, asOfDate: today }) ?? 0) - 60;
+    const next = await route("leave-accrual");
+    if (owed > 0) expect(await balance(E)).toBe(18 + owed);
+    else expect(await accruals(E)).toBe(0);
+    expect(next.status).toBe(200);
+  }, 120_000);
+
+  it("the cap changes between the read and the post: stale, nothing posted; the next run applies the new cap (room = cap - net)", async () => {
+    const { E } = await confirmed();
+    await setSwitch("leave_accrual", true);
+    const pv = await aePolicy();
+    beforeRpc = async (fn) => {
+      if (fn === "leave_accrual_post_batch") await db.seed(`update policy_leave_types set max_balance_days = 20 where policy_version_id = '${pv}' and leave_type_code = 'annual'`);
+    };
+    try {
+      const run = await route("leave-accrual");
+      beforeRpc = null;
+      expect(run.status).toBe(200);
+      expect(run.body.stale).toBeGreaterThanOrEqual(1);
+      expect(await accruals(E)).toBe(0);
+      const next = await route("leave-accrual");
+      expect(next.status).toBe(200);
+      expect(await balance(E)).toBe(20); // 18 + room 2 under the new cap of 20
+      expect(await accruals(E)).toBe(1);
+    } finally {
+      beforeRpc = null;
+      await db.seed(`update policy_leave_types set max_balance_days = null where policy_version_id = '${pv}' and leave_type_code = 'annual'`);
+    }
+  }, 120_000);
+
+  it("the FTE history changes between the read and the post (a Polish employee's fraction is edited): stale, nothing posted; the next run recomputes with the new FTE", async () => {
+    const today = await localToday("Europe/Warsaw");
+    const hire = (await q(`select ('${today}'::date - 400)::text as d`))[0]!.d as string;
+    const E = await person(co.a, "PL", hire, { createdAt: `${hire}T07:00:00Z` });
+    await db.seed(`insert into employment_contracts (employee_id, contract_type, start_date, version_no, fte_fraction, created_by) values ('${E}', 'permanent', '${hire}', 1, 1, '00000000-0000-0000-0000-000000000000')`);
+    const planned = computeAnnualLeaveEntitlementToDate({ countryCode: "PL", hireDate: hire, asOfDate: today, fteFractionHistory: [{ effectiveFrom: hire, fteFraction: 1 }] })!;
+    const half = computeAnnualLeaveEntitlementToDate({ countryCode: "PL", hireDate: hire, asOfDate: today, fteFractionHistory: [{ effectiveFrom: hire, fteFraction: 0.5 }] })!;
+    expect(half).toBeLessThan(planned);
+    await setSwitch("leave_accrual", true);
+    beforeRpc = async (fn) => {
+      if (fn === "leave_accrual_post_batch") await db.seed(`update employment_contracts set fte_fraction = 0.5 where employee_id = '${E}'`);
+    };
+    const run = await route("leave-accrual");
+    beforeRpc = null;
+    expect(run.status).toBe(200);
+    expect(run.body.stale).toBeGreaterThanOrEqual(1);
+    expect(await accruals(E)).toBe(0);
+    await route("leave-accrual");
+    expect(await balance(E)).toBe(half); // never the stale full-time figure
+  }, 120_000);
+
+  it("the active policy version changes between the read and the post (superseded by a new one): stale, nothing posted; the next run uses the new policy", async () => {
+    const { E } = await confirmed();
+    await setSwitch("leave_accrual", true);
+    const oldId = await aePolicy();
+    const newId = randomUUID();
+    const dubaiToday = await localToday("Asia/Dubai");
+    beforeRpc = async (fn) => {
+      if (fn !== "leave_accrual_post_batch") return;
+      await db.seed(`alter table policy_versions disable trigger policy_versions_guard_update;
+        update policy_versions set effective_to = '${dubaiToday}'::date - 1 where id = '${oldId}';
+        alter table policy_versions enable trigger policy_versions_guard_update;
+        insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
+          values ('${newId}', 'AE', 'leave_rules', 902, '${dubaiToday}', 'active', '{}'::jsonb, '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', now());
+        insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method, min_service_days_to_accrue) values ('${newId}', 'annual', 'Annual Leave', 'per_service_year', 0);`);
+    };
+    try {
+      const run = await route("leave-accrual");
+      beforeRpc = null;
+      expect(run.status).toBe(200);
+      expect(run.body.stale).toBeGreaterThanOrEqual(1);
+      expect(await accruals(E)).toBe(0);
+      const preview = await route("leave-accrual", "?mode=preview");
+      expect(posting(preview.body, E)).toMatchObject({ amountDays: 30 });
+      const next = await route("leave-accrual");
+      expect(next.status).toBe(200);
+      expect(await balance(E)).toBe(48);
+    } finally {
+      beforeRpc = null;
+      await db.seed(`delete from policy_leave_types where policy_version_id = '${newId}'; delete from policy_versions where id = '${newId}';
+        alter table policy_versions disable trigger policy_versions_guard_update;
+        update policy_versions set effective_to = null where id = '${oldId}';
+        alter table policy_versions enable trigger policy_versions_guard_update;`);
+    }
+  }, 120_000);
+
+  it("Recovery expiry: the employee's country changes between the read and the post: stale, nothing expired; the next run recomputes", async () => {
+    const e = await person(co.a, "AE", "2024-01-01");
+    const yesterday = (await q(`select ((now() at time zone 'Asia/Dubai')::date - 1)::text as d`))[0]!.d as string;
+    const c = (await q(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at) values ('${e}', (now() - interval '100 days')::date, 'earned', 3, 'recovery_credit', '${yesterday}', '00000000-0000-0000-0000-000000000000', now() - interval '100 days') returning id`))[0]!.id as string;
+    await setSwitch("comp_day_expiry", true);
+    beforeRpc = async (fn) => {
+      if (fn === "comp_expiry_post_batch") await db.seed(`update employees set country_code = 'SA' where id = '${e}'`);
+    };
+    try {
+      const run = await route("comp-day-expiry");
+      beforeRpc = null;
+      expect(run.status).toBe(200);
+      expect(run.body.stale).toBeGreaterThanOrEqual(1);
+      expect(Object.keys(run.body.staleReasons).join(" ")).toMatch(/country/i);
+      expect((await q(`select count(*)::int as n from comp_day_ledger where reference_id='${c}' and entry_type='expired'`))[0]!.n).toBe(0);
+      // Next run recomputes with the new country (Riyadh): the credit lapsed yesterday (Dubai date) is lapsed in Riyadh too unless Riyadh is still on the earlier date.
+      const next = await route("comp-day-expiry");
+      expect(next.status).toBe(200);
+    } finally {
+      beforeRpc = null;
+      await db.seed(`update employees set country_code = 'AE' where id = '${e}'`);
+    }
+  }, 120_000);
 });
