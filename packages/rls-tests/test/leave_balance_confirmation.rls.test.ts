@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { classifyLedgerRows } from "../../../apps/web/src/lib/leaveLedger/classifyLedgerRows";
+import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 
 // 20270123000900 / 001000: HR "Confirm leave balances" and Recovery classification, against real PostgreSQL. FICTIONAL data only. Country AE (Asia/Dubai, Mon-Fri) unless a test says otherwise.
 // The database is built BEFORE the new migrations so the CURRENT gap (held staff have no way out) is reproduced first, then superseded.
@@ -41,6 +42,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
         values ('${EMP[key]}', '${hire}', 'earned', ${o.comp}, ${o.compOpening === false ? "'holiday_worked'" : "'opening_balance'"}, 'manual_adjustment', '${U.hr}')`);
     return EMP[key]!;
   }
+  const contract = (emp: string, start: string, fte: number) => admin(`insert into employment_contracts (employee_id, contract_type, start_date, version_no, is_current, fte_fraction, created_by) values ('${emp}', 'permanent', '${start}', ${n + 100}, true, ${fte}, '${U.hr}')`);
   /** approved annual leave with its approval-time deduction (as decide_leave_approval writes it) */
   async function approved(emp: string, start: string, end: string, total: number, o: { status?: string; deduct?: number } = {}) {
     const rid = id();
@@ -55,15 +57,31 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
     return rid;
   };
 
+  /** The numbers the web server action computes with the real calculator, then hands to the protected issuing function (service role). Overrides let a test hand over WRONG numbers on purpose. */
+  async function issueBasis(uid: string, emp: string, through: string, annual: Row) {
+    const e = (await admin(`select hire_date::text as h, country_code as c from employees where id = '${emp}'`))[0]!;
+    const cs = await admin(`select start_date::text as s, fte_fraction::float8 as f from employment_contracts where employee_id = '${emp}'`);
+    const calc = computeConfirmationBasis({ countryCode: e.c, hireDate: e.h, confirmedThrough: through < e.h ? e.h : through, mode: annual.mode, fteFractionHistory: cs.map((c) => ({ effectiveFrom: c.s, fteFraction: c.f })) });
+    const cov = "entitlement_covered" in annual ? annual.entitlement_covered : calc.ok ? calc.entitlementCovered : null;
+    const grant = "grant_due" in annual ? annual.grant_due : calc.ok ? calc.grantDue : 0;
+    const missing = "basis_missing_reason" in annual ? annual.basis_missing_reason : calc.ok ? null : calc.reason;
+    const r = await admin(`select lbc_issue_entitlement_basis(${uid ? `'${uid}'` : "null"}, '${emp}', '${through}', '${annual.mode}', ${cov === null ? "null" : cov}, ${grant}, '{"calculator":"fixture"}'::jsonb, ${missing ? `'${String(missing).replace(/'/g, "''")}'` : "null"}) as v`);
+    return (r[0]!.v as Row).basis_id as string;
+  }
+  /** A frozen annual argument (figure, mode, basis_id): the same object can be sent twice for a safe retry. */
+  const annualFor = async (emp: string, figure: number, through: string = today, mode = "imported_balance") => ({ figure, mode, basis_id: await issueBasis(U.hr, emp, through, { mode }) });
   const facts = (uid: string | null, emp: string, d: string | null = null) => db.asUser(uid, async (q) => (await q("select hr_leave_balance_facts($1, $2) as v", [emp, d])).rows[0].v as Row);
   type Args = { through?: string | null; annual?: unknown; recovery?: unknown; reason?: string | null; token?: string; key?: string };
   async function confirm(uid: string | null, emp: string, a: Args) {
     const token = a.token ?? ((await facts(uid, emp, a.through ?? null)).evidence_token as string);
     const through = a.through ?? (await facts(uid, emp, null)).confirmed_through;
+    let annual = a.annual as Row | null | undefined;
+    if (annual && typeof annual === "object" && !("basis_id" in annual) && !("raw" in annual)) annual = { figure: annual.figure, mode: annual.mode, basis_id: await issueBasis(uid ?? U.hr, emp, through, annual) };
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7) as v",
-      [emp, through, a.annual === undefined ? null : JSON.stringify(a.annual), a.recovery === undefined ? null : JSON.stringify(a.recovery), a.reason ?? null, token, a.key ?? id()])).rows[0].v as Row);
+      [emp, through, annual === undefined ? null : JSON.stringify(annual), a.recovery === undefined ? null : JSON.stringify(a.recovery), a.reason ?? null, token, a.key ?? id()])).rows[0].v as Row);
   }
-  const imported = (figure: number, covered = 60, extra: Row = {}) => ({ figure, mode: "imported_balance", entitlement_covered: covered, grant_due: 0, basis: { calculator: "fixture" }, ...extra });
+  // the second argument is kept for readability of old call sites: the entitlement is always the REAL calculator's number, never a fixture
+  const imported = (figure: number, _legacyCovered?: number, extra: Row = {}) => ({ figure, mode: "imported_balance", ...extra });
   const annualNet = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`))[0]!.v);
   const spendable = async (emp: string) => Number((await admin(`select comp_day_spendable('${emp}') as v`))[0]!.v);
   const confs = (emp: string) => admin(`select id, leave_kind, kind, status, outcome, posted_delta::float8 as posted_delta, resulting_balance::float8 as resulting, supersedes_id, mode, entitlement_covered::float8 as covered, grant_due::float8 as grant_due, unclassified_days::float8 as unclassified, reason from leave_balance_confirmations where employee_id='${emp}' order by created_at, leave_kind, id`);
@@ -170,29 +188,39 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
   });
 
   it("first-day entitlement: fresh_start grants what is due on the joining date once; imported_balance grants nothing on top; a correction never grants twice", async () => {
+    // Poland, constant full-time contract starting today: the real calculator prices the remaining whole months of the hire year at 26 days a year
     const pl = await employee("plFresh", { country: "PL", hire: today, created: new Date().toISOString() });
+    await contract(pl, today, 1);
+    const calc = computeConfirmationBasis({ countryCode: "PL", hireDate: today, confirmedThrough: today, mode: "fresh_start", fteFractionHistory: [{ effectiveFrom: today, fteFraction: 1 }] });
+    if (!calc.ok) throw new Error("fixture: calculator blocked");
+    const due = calc.entitlementCovered;
+    expect(due).toBeGreaterThan(0);
     const f = await facts(U.hr, pl);
     expect(f.annual.fresh_start_allowed).toBe(true);
-    await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start", entitlement_covered: 2.17, grant_due: 3, basis: {} } })).rejects.toThrow(/grant due cannot exceed/i);
-    const r = await confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start", entitlement_covered: 2.17, grant_due: 2.17, basis: { calculator: "fixture" } } });
-    expect(Number(r.annual.posted_delta)).toBe(2.17);
-    expect(Number(r.annual.resulting_balance)).toBe(2.17);
-    expect(await ledgerRows(pl)).toEqual([expect.objectContaining({ entry_type: "accrual", amt: 2.17, reference_type: "balance_confirmation" })]);
+    // the caller cannot invent the grant: a wrong figure is refused when the basis is issued, and a figure not issued by the server path is not accepted at all
+    await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start", entitlement_covered: due, grant_due: due + 1 } })).rejects.toThrow(/grant due on the joining date must equal|cannot exceed/i);
+    await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start", entitlement_covered: due + 1, grant_due: due + 1 } })).rejects.toThrow(/do not match the policy calculation/i);
+    await expect(confirm(U.hr, pl, { annual: { raw: 1, figure: 0, mode: "fresh_start", entitlement_covered: due, grant_due: due } })).rejects.toThrow(/basis is missing/i);
+    expect(await ledgerRows(pl)).toHaveLength(0);
+    const r = await confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start" } });
+    expect(Number(r.annual.posted_delta)).toBe(due);
+    expect(Number(r.annual.resulting_balance)).toBe(due);
+    expect(await ledgerRows(pl)).toEqual([expect.objectContaining({ entry_type: "accrual", amt: due, reference_type: "balance_confirmation" })]);
     // a correction to the same figure (imported mode, the figure already includes the grant) posts nothing and keeps history
-    const c = await confirm(U.hr, pl, { annual: imported(2.17, 2.17), reason: "Re-checked against the contract start" });
+    const c = await confirm(U.hr, pl, { annual: imported(due), reason: "Re-checked against the contract start" });
     expect(c.annual.kind).toBe("correction");
     expect(Number(c.annual.posted_delta)).toBe(0);
-    expect(await annualNet(pl)).toBe(2.17);
-    // a second fresh start is refused (the ledger is no longer empty)
-    await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start", entitlement_covered: 2.17, grant_due: 2.17, basis: {} }, reason: "again" })).rejects.toThrow(/fresh start/i);
+    expect(await annualNet(pl)).toBe(due);
+    // a second fresh start is refused (a confirmation and a ledger row exist)
+    await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start" }, reason: "again" })).rejects.toThrow(/fresh start/i);
     // imported_balance on a different new starter posts only the difference (here none)
     const ae = await employee("freshImported", { hire: today, created: new Date().toISOString() });
-    const i = await confirm(U.hr, ae, { annual: imported(0, 0) });
+    const i = await confirm(U.hr, ae, { annual: imported(0) });
     expect(Number(i.annual.posted_delta)).toBe(0);
     expect(await ledgerRows(ae)).toHaveLength(0);
   });
 
-  it("exact match posts no ledger row but records the confirmation; the opening balance and the manual adjustment stay untouched", async () => {
+    it("exact match posts no ledger row but records the confirmation; the opening balance and the manual adjustment stay untouched", async () => {
     const before = await ledgerRows(EMP.h7!);
     const compBefore = await compRows(EMP.h7!);
     const r = await confirm(U.hr, EMP.h7!, { annual: imported(18, 60), recovery: { figure: 25 } });
@@ -313,21 +341,21 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
   });
 
   it("an annual confirmation whose basis cannot be computed posts the difference, is needs_review and says why", async () => {
-    const e = await employee("noBasis", { country: "PL" });
-    const r = await confirm(U.hr, e, { annual: { figure: 7, mode: "imported_balance", entitlement_covered: null, grant_due: 0, basis: {}, basis_missing_reason: "Poland: no FTE history on the contract" } });
+    const e = await employee("noBasis", { country: "PL" }); // Poland with no contract history: the calculator is blocked, so is the database
+    const r = await confirm(U.hr, e, { annual: { figure: 7, mode: "imported_balance", basis_missing_reason: "Poland: no FTE history on the contract" } });
     expect(r.annual.status).toBe("needs_review");
     expect(await annualNet(e)).toBe(7);
     const st = (await statusFor(U.hr)).find((x) => x.employee_id === e)!;
     expect(st.annual_status).toBe("needs_review");
     expect(st.annual_reason).toMatch(/FTE history/);
-    await expect(confirm(U.hr, e, { annual: { figure: 7, mode: "imported_balance", entitlement_covered: null, grant_due: 0, basis: {} }, reason: "x" })).rejects.toThrow(/basis/i);
+    await expect(confirm(U.hr, e, { annual: { figure: 7, mode: "imported_balance", basis_missing_reason: "" }, reason: "x" })).rejects.toThrow(/basis/i);
   });
 
-  it("the entitlement snapshot is bounded by the database", async () => {
+  it("the entitlement is the database's own number: a wrong figure, a wrong grant or a basis that does not belong is refused and nothing is written", async () => {
     const e = await employee("bounds");
-    await expect(confirm(U.hr, e, { annual: imported(5, 999) })).rejects.toThrow(/outside what the policy can produce/i);
-    await expect(confirm(U.hr, e, { annual: imported(5, -1) })).rejects.toThrow();
-    await expect(confirm(U.hr, e, { annual: { figure: 5, mode: "imported_balance", entitlement_covered: 10, grant_due: 5, basis: {} } })).rejects.toThrow(/fresh start/i);
+    await expect(confirm(U.hr, e, { annual: { figure: 5, mode: "imported_balance", entitlement_covered: 999 } })).rejects.toThrow(/do not match the policy calculation/i);
+    await expect(confirm(U.hr, e, { annual: { figure: 5, mode: "imported_balance", entitlement_covered: -1 } })).rejects.toThrow();
+    await expect(confirm(U.hr, e, { annual: { figure: 5, mode: "imported_balance", grant_due: 5 } })).rejects.toThrow(/fresh start/i);
     expect(await confs(e)).toHaveLength(0);
     expect(await ledgerRows(e)).toHaveLength(0);
   });
@@ -389,7 +417,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       const e2 = await employee("rec4", { comp: 25 });
       await admin(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${e2}', '${addDays(today, -5)}', 'earned', 5, 'holiday_worked', '${addDays(today, 175)}', '${U.hr}')`);
       const before = await compRows(e2);
-      await expect(confirm(U.hr, e2, { recovery: { figure: 28 }, reason: "x" })).rejects.toThrow(/cannot be matched to a single credit[\s\S]*reduction approval/i);
+      await expect(confirm(U.hr, e2, { recovery: { figure: 28 }, reason: "x" })).rejects.toThrow(/held in 2 credit\(s\)[\s\S]*no other screen that reduces these credits/i);
       expect(await compRows(e2)).toEqual(before);
       // more than the single credit holds is refused too
       await expect(confirm(U.hr, e, { recovery: { figure: 0.5 }, reason: "x" })).resolves.toBeTruthy(); // 20 -> 0.5 is within the single credit
@@ -473,14 +501,14 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
     it("repeating the same confirmation replays; a different content under the same key is refused; the same token after a change is stale", async () => {
       const e = await employee("idem", { annual: 9, opening: true });
       const f = await facts(U.hr, e);
-      const args = { annual: imported(9, 60), recovery: { figure: 0 }, token: f.evidence_token as string, key: id() };
+      const args = { annual: await annualFor(e, 9), recovery: { figure: 0 }, token: f.evidence_token as string, key: id() };
       const first = await confirm(U.hr, e, args);
       const rowsAfter = (await confs(e)).length;
       const replay = await confirm(U.hr, e, args);
       expect(replay.replayed).toBe(true);
       expect(replay.annual.confirmation_id).toBe(first.annual.confirmation_id);
       expect((await confs(e)).length).toBe(rowsAfter);
-      await expect(confirm(U.hr, e, { ...args, annual: imported(10, 60), reason: "different" })).rejects.toMatchObject({ code: "22023" });
+      await expect(confirm(U.hr, e, { ...args, annual: await annualFor(e, 10), reason: "different" })).rejects.toMatchObject({ code: "22023" });
       // a new key with the OLD token: the state moved on (the confirmation itself), so it is stale
       await expect(confirm(U.hr, e, { annual: imported(9, 60), token: f.evidence_token as string, reason: "again" })).rejects.toMatchObject({ code: "40001", message: STALE });
       await expect(confirm(U.hr, e, { annual: imported(9, 60), token: "", reason: "again" })).rejects.toMatchObject({ code: "40001" });
@@ -562,8 +590,9 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       const tok = (await facts(U.hr, e)).evidence_token as string;
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
+      const bases: Record<number, Row> = { 12: await annualFor(e, 12), 14: await annualFor(e, 14) };
       const call = (key: string, figure: number, hold: boolean) => db.asUserCommit(U.hr, async (q) => {
-        const v = (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(imported(figure, 60)), "race", tok, key])).rows[0].v as Row;
+        const v = (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(bases[figure]), "race", tok, key])).rows[0].v as Row;
         if (hold) await gate;
         return v;
       });
@@ -585,7 +614,8 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       const e = await employee("race2", { annual: 10, opening: true });
       const tok = (await facts(U.hr, e)).evidence_token as string;
       const key = id();
-      const run = () => db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(imported(11, 60)), "same", tok, key])).rows[0].v as Row);
+      const frozen = await annualFor(e, 11);
+      const run = () => db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(frozen), "same", tok, key])).rows[0].v as Row);
       const results = await Promise.all([run(), run(), run()]);
       expect(results.filter((r) => r.replayed === false)).toHaveLength(1);
       expect(new Set(results.map((r) => r.annual.confirmation_id)).size).toBe(1);
@@ -605,7 +635,8 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
         await gate;
       });
       await sleep(300);
-      const conf = db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(imported(30, 60)), "x", tok, id()])).rows[0].v).then(() => "ok", (err) => err);
+      const frozen3 = await annualFor(e, 30);
+      const conf = db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, today, JSON.stringify(frozen3), "x", tok, id()])).rows[0].v).then(() => "ok", (err) => err);
       await waitForBlockedLock();
       release();
       await cancel;

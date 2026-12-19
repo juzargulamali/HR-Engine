@@ -95,6 +95,7 @@ declare
   v_pieces jsonb := '[]'::jsonb;
   v_problems text[] := '{}';
   v_lapsed boolean;
+  v_ack boolean;
 begin
   select * into e from public.employees where id = p_employee_id and deleted_at is null;
   if e.id is null then return jsonb_build_object('pieces', '[]'::jsonb, 'sum', 0, 'lapsing', 0, 'remaining', 0, 'problems', to_jsonb(array['Employee not found.']::text[])); end if;
@@ -136,13 +137,18 @@ begin
         v_exp := jsonb_build_object('days', null, 'source', 'given_expiry_date');
       end if;
       v_lapsed := v_expiry <= v_today;
-      if v_lapsed and coalesce((v_item ->> 'acknowledge_lapsed')::boolean, false) is not true then
+      -- The acknowledgement is per part and rechecked here on every save: it is required for a part that has expired, and it is refused on a part that has not (an acknowledgement must describe what is true now).
+      v_ack := coalesce(case when jsonb_typeof(v_item -> 'acknowledge_lapsed') = 'boolean' then (v_item ->> 'acknowledge_lapsed')::boolean end, false);
+      if v_lapsed and not v_ack then
         v_problems := array_append(v_problems, 'Part ' || v_idx || ' expired on ' || v_expiry::text || '. It would not be spendable and the next expiry run would post its expiry. Confirm that part explicitly (acknowledge_lapsed) to continue.');
+      elsif v_ack and not v_lapsed then
+        v_problems := array_append(v_problems, 'Part ' || v_idx || ' has not expired (it runs to ' || v_expiry::text || '), so it needs no acknowledgement. Preview again.');
       end if;
       if v_lapsed then v_lapsing := v_lapsing + v_days; end if;
       v_sum := v_sum + v_days;
       v_pieces := v_pieces || jsonb_build_object('days', v_days, 'earned_date', v_earned, 'expiry_date', v_expiry, 'expiry_source', v_exp ->> 'source',
-                    'note', nullif(btrim(coalesce(v_item ->> 'note', '')), ''), 'will_expire_at_next_run', v_lapsed);
+                    'note', nullif(btrim(coalesce(v_item ->> 'note', '')), ''), 'will_expire_at_next_run', v_lapsed,
+                    'needs_acknowledge_lapsed', v_lapsed, 'acknowledged_lapsed', v_lapsed and v_ack);
     end loop;
     if v_lot.lot_id is not null and round(v_sum, 2) <> round(v_lot.lot_remaining, 2) then
       v_problems := array_append(v_problems, 'The parts add up to ' || trim_scale(round(v_sum, 2))::text || ' but ' || trim_scale(round(v_lot.lot_remaining, 2))::text || ' day(s) remain on this credit. They must match exactly.');
@@ -176,7 +182,12 @@ begin
   v_chk := public.lbc_classify_check(p_employee_id, p_credit_id, p_breakdown);
   v_spend := public.comp_day_spendable(p_employee_id);
   return jsonb_build_object('valid', jsonb_array_length(v_chk -> 'problems') = 0, 'problems', v_chk -> 'problems', 'credit_remaining', v_chk -> 'remaining', 'pieces', v_chk -> 'pieces',
-    'lapsing_days', v_chk -> 'lapsing', 'spendable_now', v_spend, 'spendable_after', round(v_spend - (v_chk ->> 'lapsing')::numeric, 2), 'evidence_token', public.lbc_evidence_token(p_employee_id));
+    'lapsing_days', v_chk -> 'lapsing', 'spendable_now', v_spend, 'spendable_after', round(v_spend - (v_chk ->> 'lapsing')::numeric, 2),
+    'spendable_before', v_spend, 'needs_acknowledgement', (v_chk ->> 'lapsing')::numeric > 0,
+    'later_sweep', coalesce((select jsonb_agg(jsonb_build_object('part', x.n, 'days', x.p ->> 'days', 'expiry_date', x.p ->> 'expiry_date',
+                       'records', 'The daily expiry run records an expiry of ' || trim_scale((x.p ->> 'days')::numeric)::text || ' day(s) for this part. Spendable days do not change when it runs.') order by x.n)
+                     from jsonb_array_elements(v_chk -> 'pieces') with ordinality as x(p, n) where (x.p ->> 'will_expire_at_next_run')::boolean), '[]'::jsonb),
+    'evidence_token', public.lbc_evidence_token(p_employee_id));
 end;
 $$;
 revoke all on function public.hr_preview_recovery_classification(uuid, uuid, jsonb) from public, anon;

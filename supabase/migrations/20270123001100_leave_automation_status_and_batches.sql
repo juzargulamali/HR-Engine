@@ -205,7 +205,8 @@ revoke all on function public.hr_leave_automation_status() from public, anon;
 grant execute on function public.hr_leave_automation_status() to authenticated;
 
 -- 4. Annual accrual batch -------------------------------------------------------------------------------------------------------------------------------------------------------
--- p_rows: [{employee_id, leave_type_code ('annual'), amount_days, txn_date, idempotency_key, max_balance_days?, expected_confirmation_id?, expected_grants?, entitlement_to_date?, expected_ledger_count?}]
+-- p_rows: [{employee_id, leave_type_code ('annual'), amount_days, txn_date, idempotency_key, max_balance_days?, expected_confirmation_id?, expected_grants?, entitlement_to_date?, expected_ledger_count?,
+--           expected_hire_date, expected_country, expected_fte_signature, expected_policy_version_id}] (the last four are required: a row without them is refused, a mismatch is stale)
 create or replace function public.leave_accrual_post_batch(p_run_id uuid, p_rows jsonb)
 returns jsonb
 language plpgsql
@@ -259,6 +260,12 @@ declare
   v_exp_grants numeric := case when jsonb_typeof(p_row -> 'expected_grants') = 'number' then (p_row ->> 'expected_grants')::numeric else null end;
   v_ent numeric := case when jsonb_typeof(p_row -> 'entitlement_to_date') = 'number' then (p_row ->> 'entitlement_to_date')::numeric else null end;
   v_exp_count int := case when jsonb_typeof(p_row -> 'expected_ledger_count') = 'number' then (p_row ->> 'expected_ledger_count')::int else null end;
+  v_exp_hire date := nullif(p_row ->> 'expected_hire_date', '')::date;
+  v_exp_country text := nullif(btrim(coalesce(p_row ->> 'expected_country', '')), '');
+  v_exp_fte text := nullif(btrim(coalesce(p_row ->> 'expected_fte_signature', '')), '');
+  v_exp_policy uuid := nullif(p_row ->> 'expected_policy_version_id', '')::uuid;
+  v_policy uuid;
+  v_cap numeric;
   v_conf public.leave_balance_confirmations%rowtype;
   v_today date;
   v_net numeric;
@@ -291,6 +298,28 @@ begin
   end if;
   if v_amount <= 0 or v_amount > 60 then
     return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'refused', 'reason', 'The amount is outside what one run may post.');
+  end if;
+
+  -- The evidence the plan was made from must still be true at the moment of writing: hire date, country, contract (FTE) history, the active leave policy and its balance cap.
+  if v_exp_hire is null or v_exp_country is null or v_exp_fte is null or v_exp_policy is null then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'refused', 'reason', 'The row does not carry the hire, country, contract and policy evidence it was planned from.');
+  end if;
+  if v_exp_hire is distinct from e.hire_date then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The hire date changed since the plan was made.');
+  end if;
+  if v_exp_country is distinct from e.country_code then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The employee''s country changed since the plan was made.');
+  end if;
+  if v_exp_fte is distinct from public.lbc_fte_signature(e.id) then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The contract (FTE) history changed since the plan was made.');
+  end if;
+  v_policy := public.lbc_active_leave_policy_id(e.country_code, v_txn);
+  if v_policy is distinct from v_exp_policy then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The active leave policy changed since the plan was made.');
+  end if;
+  select plt.max_balance_days into v_cap from public.policy_leave_types plt where plt.policy_version_id = v_policy and plt.leave_type_code = 'annual';
+  if v_cap is distinct from v_max then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The policy balance cap changed since the plan was made.');
   end if;
 
   select * into v_conf from public.leave_balance_confirmations where employee_id = e.id and leave_kind = 'annual' and status = 'current';
@@ -332,6 +361,12 @@ begin
                and ((l.entry_type = 'adjustment' and l.reference_type is distinct from 'termination_settlement') or (l.entry_type = 'reversal' and l.reversal_of_id is null))) then
       return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'refused', 'reason', 'The balance is not confirmed and an opening balance or manual adjustment is recorded. HR must confirm it first.');
     end if;
+    -- the planner's safe path only: grants already recorded, or no Annual row at all and a record created on or before hire + 2 days. Anyone else is held until HR confirms the days remaining.
+    if not exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual' and (l.entry_type in ('accrual', 'carryover') or (l.entry_type = 'adjustment' and l.reference_type = 'termination_settlement')))
+       and (exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual')
+            or e.created_at > ((e.hire_date::timestamp at time zone 'UTC') + interval '2 days' - interval '1 millisecond')) then
+      return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'refused', 'reason', 'The balance is not confirmed and nothing proves a valid starting history. HR must confirm it first.');
+    end if;
   end if;
 
   v_post := v_amount;
@@ -348,7 +383,7 @@ end;
 $$;
 
 -- 5. Recovery expiry batch ----------------------------------------------------------------------------------------------------------------------------------------------------
--- p_rows: [{employee_id, credit_id, days, txn_date, idempotency_key}]
+-- p_rows: [{employee_id, credit_id, days, txn_date, idempotency_key, expected_country}]
 create or replace function public.comp_expiry_post_batch(p_run_id uuid, p_rows jsonb)
 returns jsonb
 language plpgsql
@@ -396,6 +431,7 @@ declare
   v_key text := nullif(btrim(coalesce(p_row ->> 'idempotency_key', '')), '');
   v_days numeric := round(coalesce((p_row ->> 'days')::numeric, 0), 2);
   v_txn date := nullif(p_row ->> 'txn_date', '')::date;
+  v_exp_country text := nullif(btrim(coalesce(p_row ->> 'expected_country', '')), '');
   v_today date;
   v_lot record;
   v_id uuid;
@@ -408,6 +444,12 @@ begin
   perform pg_advisory_xact_lock(hashtext('leave_ledger:' || e.id::text));
   if exists (select 1 from public.comp_day_ledger c where c.idempotency_key = v_key) then
     return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'duplicate', 'reason', 'Already posted.');
+  end if;
+  if v_exp_country is null then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'refused', 'reason', 'The row does not carry the country it was planned from.');
+  end if;
+  if v_exp_country is distinct from e.country_code then
+    return jsonb_build_object('employee_id', v_emp, 'idempotency_key', v_key, 'outcome', 'stale', 'reason', 'The employee''s country changed since the plan was made.');
   end if;
   v_today := (now() at time zone public.country_timezone(e.country_code))::date;
   if v_txn is distinct from v_today then

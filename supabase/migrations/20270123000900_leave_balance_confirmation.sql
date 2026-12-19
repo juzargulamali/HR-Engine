@@ -126,9 +126,245 @@ end;
 $$;
 revoke all on function public.lbc_assert_hr(uuid, text) from public, anon, authenticated;
 
--- The Annual days already DEDUCTED (net of reversals) for APPROVED leave whose days fall after p_through. NULL = a request spans the date and cannot be apportioned (no active leave policy to recount the days).
-create or replace function public.lbc_annual_future_deducted(p_employee_id uuid, p_through date)
+-- 2a. Entitlement evidence the database can trust ------------------------------------------------------------------------------------------------------------------------------
+-- The FTE history signature: any change to an employee's contract rows (start date or FTE fraction) changes it. The same string is computed by the TypeScript side (Number(fte).toFixed(4), '|' joined, md5).
+create or replace function public.lbc_fte_signature(p_employee uuid)
+returns text
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select md5(coalesce(string_agg(c.start_date::text || ':' || to_char(c.fte_fraction, 'FM0.0000'), '|' order by c.start_date, c.id), ''))
+  from public.employment_contracts c where c.employee_id = p_employee;
+$$;
+revoke all on function public.lbc_fte_signature(uuid) from public, anon, authenticated;
+
+create or replace function public.lbc_completed_months(p_from date, p_to date)
+returns int
+language sql
+immutable
+as $$
+  select greatest(0, ((extract(year from p_to) - extract(year from p_from)) * 12 + (extract(month from p_to) - extract(month from p_from))
+                      - (case when extract(day from p_to) < extract(day from p_from) then 1 else 0 end))::int);
+$$;
+revoke all on function public.lbc_completed_months(date, date) from public, anon, authenticated;
+
+-- Poland: one whole period priced like priceWholePeriod (packages/domain annualLeaveEntitlement.ts): whole calendar months of [p_start .. first of p_end_month] at 26 days a year, only when ONE FTE fraction
+-- covers the whole period; ceil(months/12 * 26 * fte) in the same floating-point order as the calculator. NULL = blocked (no contract history, a gap at the start, an FTE change inside the period, an invalid fraction).
+create or replace function public.lbc_pl_period_days(p_employee uuid, p_start date, p_end_month_first date)
 returns numeric
+language plpgsql
+stable
+set search_path = public, pg_temp
+as $$
+declare
+  v_months int;
+  v_period_end date;
+  v_first_start date;
+  v_anchor date;
+  v_n_fte int;
+  v_fte numeric;
+begin
+  v_months := ((extract(year from p_end_month_first) - extract(year from p_start)) * 12 + (extract(month from p_end_month_first) - extract(month from p_start)) + 1)::int;
+  if v_months <= 0 then return 0; end if;
+  v_period_end := (date_trunc('month', p_end_month_first) + interval '1 month - 1 day')::date;
+  if exists (select 1 from public.employment_contracts c where c.employee_id = p_employee and (c.fte_fraction <= 0 or c.fte_fraction > 1)) then return null; end if;
+  if exists (select 1 from public.employment_contracts a join public.employment_contracts b on b.employee_id = a.employee_id and b.start_date = a.start_date and b.id <> a.id and b.fte_fraction <> a.fte_fraction where a.employee_id = p_employee) then return null; end if;
+  select min(c.start_date) into v_first_start from public.employment_contracts c where c.employee_id = p_employee;
+  if v_first_start is null or v_first_start > p_start then return null; end if;
+  select max(c.start_date) into v_anchor from public.employment_contracts c where c.employee_id = p_employee and c.start_date <= p_start;
+  select count(distinct c.fte_fraction), min(c.fte_fraction) into v_n_fte, v_fte
+  from public.employment_contracts c
+  where c.employee_id = p_employee and (c.start_date = v_anchor or (c.start_date > p_start and c.start_date <= v_period_end));
+  if v_n_fte <> 1 then return null; end if;
+  return ceil((v_months::float8 / 12) * 26 * v_fte::float8)::numeric;
+end;
+$$;
+revoke all on function public.lbc_pl_period_days(uuid, date, date) from public, anon, authenticated;
+
+-- Cumulative Annual entitlement through p_asof, the database's own copy of computeAnnualLeaveEntitlementToDate (AE, SA, PL). NULL = the database cannot decide (other countries, a blocked Poland history).
+create or replace function public.lbc_entitlement_to_date(p_employee uuid, p_asof date)
+returns numeric
+language plpgsql
+stable
+set search_path = public, pg_temp
+as $$
+declare
+  e public.employees%rowtype;
+  v_months int;
+  v_years int;
+  v_total numeric;
+  v_part numeric;
+  v_y int;
+begin
+  select * into e from public.employees where id = p_employee;
+  if e.id is null then return null; end if;
+  if e.country_code not in ('AE', 'SA', 'PL') then return null; end if;
+  if p_asof < e.hire_date then return 0; end if;
+  v_months := public.lbc_completed_months(e.hire_date, p_asof);
+  v_years := v_months / 12;
+  if e.country_code = 'AE' then
+    if v_months >= 12 then return v_years * 30; end if;
+    if v_months >= 6 then return v_months * 2; end if;
+    return 0;
+  elsif e.country_code = 'SA' then
+    return least(v_years, 5) * 21 + greatest(0, v_years - 5) * 30;
+  end if;
+  v_total := public.lbc_pl_period_days(e.id, e.hire_date, make_date(extract(year from e.hire_date)::int, 12, 1));
+  if v_total is null then return null; end if;
+  for v_y in extract(year from e.hire_date)::int + 1 .. extract(year from p_asof)::int loop
+    v_part := public.lbc_pl_period_days(e.id, make_date(v_y, 1, 1), make_date(v_y, 12, 1));
+    if v_part is null then return null; end if;
+    v_total := v_total + v_part;
+  end loop;
+  return v_total;
+end;
+$$;
+revoke all on function public.lbc_entitlement_to_date(uuid, date) from public, anon, authenticated;
+
+-- The active leave_rules policy version for a country on a date (the same selection leave_expected_total_days makes).
+create or replace function public.lbc_active_leave_policy_id(p_country text, p_on date)
+returns uuid
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select pv.id from public.policy_versions pv
+  where pv.country_code = p_country and pv.policy_type = 'leave_rules' and pv.status = 'active'
+    and pv.effective_from <= p_on and (pv.effective_to is null or pv.effective_to >= p_on)
+  order by pv.version_no desc limit 1;
+$$;
+revoke all on function public.lbc_active_leave_policy_id(text, date) from public, anon, authenticated;
+
+-- Same test as lbc_assert_hr for a NAMED actor (the protected server path has no auth.uid()): an active account holding hr_admin for the employee's company and country.
+create or replace function public.lbc_actor_is_hr(p_actor uuid, p_company uuid, p_country text)
+returns boolean
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select p_actor is not null and p_company is not null
+     and exists (select 1 from public.profiles pr where pr.id = p_actor and pr.is_active and pr.account_status <> 'deactivated')
+     and exists (select 1 from public.user_roles ur where ur.user_id = p_actor and ur.role = 'hr_admin' and ur.revoked_at is null
+                   and (ur.company_id is null or ur.company_id = p_company) and (ur.country_code is null or ur.country_code = p_country));
+$$;
+revoke all on function public.lbc_actor_is_hr(uuid, uuid, text) from public, anon, authenticated;
+
+-- The issued basis: what a confirmation is allowed to rely on for "entitlement already covered" and "grant due on the joining date". Written ONLY by lbc_issue_entitlement_basis (service role), consumed ONCE by
+-- hr_confirm_leave_balances. No API role can read or write the table.
+create table if not exists public.leave_entitlement_bases (
+  id                   uuid primary key default gen_random_uuid(),
+  employee_id          uuid not null references public.employees(id),
+  company_id           uuid not null references public.companies(id),
+  issued_by            uuid not null,
+  confirmed_through    date not null,
+  mode                 text not null check (mode in ('fresh_start', 'imported_balance')),
+  entitlement_covered  numeric(7,2) check (entitlement_covered is null or entitlement_covered >= 0),
+  grant_due            numeric(7,2) not null default 0 check (grant_due >= 0),
+  basis                jsonb not null default '{}'::jsonb,
+  basis_missing_reason text,
+  hire_date            date not null,
+  country_code         text not null,
+  fte_signature        text not null,
+  policy_version_id    uuid,
+  issued_at            timestamptz not null default clock_timestamp(),
+  expires_at           timestamptz not null,
+  consumed_at          timestamptz,
+  consumed_by          uuid,
+  check (entitlement_covered is not null or basis_missing_reason is not null),
+  check (grant_due <= coalesce(entitlement_covered, 0))
+);
+create index if not exists leave_entitlement_bases_employee on public.leave_entitlement_bases (employee_id, issued_at);
+alter table public.leave_entitlement_bases enable row level security;
+revoke all on public.leave_entitlement_bases from public, anon, authenticated;
+
+create or replace function public.lbc_issue_entitlement_basis(
+  p_actor uuid, p_employee_id uuid, p_confirmed_through date, p_mode text, p_entitlement_covered numeric, p_grant_due numeric, p_basis jsonb, p_missing_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  e public.employees%rowtype;
+  v_today date;
+  v_calc numeric;
+  v_cov numeric := case when p_entitlement_covered is null then null else round(p_entitlement_covered, 2) end;
+  v_grant numeric := round(coalesce(p_grant_due, 0), 2);
+  v_missing text := nullif(btrim(coalesce(p_missing_reason, '')), '');
+  v_id uuid;
+  v_exp timestamptz := clock_timestamp() + interval '15 minutes';
+begin
+  select * into e from public.employees where id = p_employee_id and deleted_at is null;
+  if e.id is null or not public.lbc_actor_is_hr(p_actor, e.company_id, e.country_code) then
+    raise exception 'Only HR Admin of this employee''s company may confirm leave balances.' using errcode = '42501';
+  end if;
+  if e.employment_status <> 'active' then raise exception 'Only an active employee can have balances confirmed.'; end if;
+  if p_mode is null or p_mode not in ('fresh_start', 'imported_balance') then raise exception 'Choose fresh start or imported balance for Annual Leave.'; end if;
+  if p_confirmed_through is null then raise exception 'Choose the date the figures are confirmed through.'; end if;
+  v_today := (now() at time zone public.country_timezone(e.country_code))::date;
+  if p_confirmed_through > v_today then raise exception 'The confirmation date cannot be in the future.'; end if;
+  if p_confirmed_through < e.hire_date then raise exception 'The confirmation date cannot be before the hire date: nothing accrues before employment.'; end if;
+  if v_grant < 0 then raise exception 'The grant due cannot be negative.'; end if;
+
+  v_calc := public.lbc_entitlement_to_date(e.id, p_confirmed_through);
+  if v_cov is not null then
+    if v_calc is null or v_cov <> round(v_calc, 2) then
+      raise exception 'The entitlement figures do not match the policy calculation for this employee. Preview again.';
+    end if;
+  else
+    if v_missing is null then raise exception 'The entitlement basis (or the reason it could not be determined) is required for Annual Leave.'; end if;
+    if v_calc is not null then raise exception 'The entitlement figures do not match the policy calculation for this employee. Preview again.'; end if;
+  end if;
+  if p_mode = 'fresh_start' then
+    if p_confirmed_through <> e.hire_date then raise exception 'A fresh start is confirmed on the joining date. For a later date, confirm the figure the person actually has.'; end if;
+    if v_grant <> coalesce(v_cov, 0) then raise exception 'The grant due on the joining date must equal the entitlement covered on that date. Preview again.'; end if;
+  elsif v_grant <> 0 then
+    raise exception 'Only a fresh start with a computed entitlement can grant days on the joining date.';
+  end if;
+
+  insert into public.leave_entitlement_bases (employee_id, company_id, issued_by, confirmed_through, mode, entitlement_covered, grant_due, basis, basis_missing_reason, hire_date, country_code, fte_signature, policy_version_id, expires_at)
+  values (e.id, e.company_id, p_actor, p_confirmed_through, p_mode, v_cov, v_grant, case when jsonb_typeof(p_basis) = 'object' then p_basis else '{}'::jsonb end, case when v_cov is null then v_missing else null end,
+          e.hire_date, e.country_code, public.lbc_fte_signature(e.id), public.lbc_active_leave_policy_id(e.country_code, p_confirmed_through), v_exp)
+  returning id into v_id;
+  return jsonb_build_object('basis_id', v_id, 'expires_at', v_exp);
+end;
+$$;
+revoke all on function public.lbc_issue_entitlement_basis(uuid, uuid, date, text, numeric, numeric, jsonb, text) from public, anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.lbc_issue_entitlement_basis(uuid, uuid, date, text, numeric, numeric, jsonb, text) to service_role;
+  end if;
+end $$;
+
+-- 2b. Every Annual ledger writer takes the SAME per-employee locks the confirmation takes, and a row's created_at is the moment it was written UNDER them -------------------------------------------
+-- Without this a writer that started before a confirmation but committed after (a manual HR adjustment, an approval) carried a created_at BEFORE the confirmation's boundary_at: a late grant looked covered and
+-- the accrual job would have granted it again. Lock order (comp_day_ledger, then leave_ledger) is the order every other writer uses. Rows written with an explicit created_at (the batches, tests) are left alone.
+create or replace function public.leave_ledger_employee_lock()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('comp_day_ledger:' || new.employee_id::text));
+  perform pg_advisory_xact_lock(hashtext('leave_ledger:' || new.employee_id::text));
+  if new.created_at = transaction_timestamp() then new.created_at := clock_timestamp(); end if;
+  return new;
+end;
+$$;
+revoke all on function public.leave_ledger_employee_lock() from public, anon, authenticated;
+drop trigger if exists leave_ledger_employee_lock on public.leave_ledger;
+create trigger leave_ledger_employee_lock before insert on public.leave_ledger for each row execute function public.leave_ledger_employee_lock();
+
+-- The Annual days already DEDUCTED (net of reversals) for APPROVED leave whose days fall after p_through, attributed to the actual leave DAYS (never spread proportionally).
+--   * A request that starts after the date: everything still charged on it (net of any restoration) is reserved.
+--   * A request that SPANS the date: each day's own charge is derived (leave_expected_total_days for that one day), each HR day restoration (#130 leave_day_reviews: the reversal row is linked to its day) is attributed to that
+--     day, and only the days after the date, less what was restored on them, are reserved. This needs ONE Annual deduction row equal to the request, no Recovery funding and no other row tied to the request; otherwise the
+--     request is REFUSED (future = NULL, refuse = the reason) instead of guessing a fraction.
+-- Returns {future: numeric | null, refuse: text | null}.
+create or replace function public.lbc_annual_future_detail(p_employee_id uuid, p_through date)
+returns jsonb
 language plpgsql
 stable
 set search_path = public, pg_temp
@@ -136,9 +372,18 @@ as $$
 declare
   v_country text;
   r record;
+  v_ded record;
+  v_n_ded int;
   v_net numeric;
-  v_after numeric;
   v_total numeric := 0;
+  v_d date;
+  v_charge numeric;
+  v_sum_charge numeric;
+  v_after numeric;
+  v_restored numeric;
+  v_restored_after numeric;
+  v_rv record;
+  v_why text;
 begin
   select country_code into v_country from public.employees where id = p_employee_id;
   for r in
@@ -146,21 +391,69 @@ begin
     from public.leave_requests lr
     where lr.employee_id = p_employee_id and lr.deleted_at is null and lr.status = 'approved' and lr.leave_type_code = 'annual' and lr.end_date > p_through
   loop
-    select -(coalesce(sum(d.amount_days), 0) + coalesce(sum((select coalesce(sum(x.amount_days), 0) from public.leave_ledger x where x.reversal_of_id = d.id)), 0))
-      into v_net
+    select -(coalesce(sum(d.amount_days), 0) + coalesce(sum((select coalesce(sum(x.amount_days), 0) from public.leave_ledger x where x.reversal_of_id = d.id)), 0)), count(*)
+      into v_net, v_n_ded
     from public.leave_ledger d
     where d.employee_id = p_employee_id and d.reference_type = 'leave_request' and d.reference_id = r.id and d.entry_type = 'deduction' and d.leave_type_code = 'annual';
     if v_net is null or v_net <= 0 then continue; end if;
     if r.start_date > p_through then
       v_total := v_total + v_net;
-    else
-      v_after := public.leave_expected_total_days(v_country, p_through + 1, r.end_date, false, r.half_day_end);
-      if v_after is null then return null; end if;
-      v_total := v_total + round(v_net * least(v_after, r.total_days) / r.total_days, 2);
+      continue;
     end if;
+
+    -- the request spans the date: attribute by day
+    v_why := null;
+    if v_n_ded <> 1 then
+      v_why := 'it was charged in more than one piece';
+    elsif exists (select 1 from public.comp_day_ledger c where c.reference_type = 'leave_request' and c.reference_id = r.id) then
+      v_why := 'part of it was paid from Recovery Leave and the days are not recorded';
+    elsif exists (select 1 from public.leave_ledger x where x.reference_type = 'leave_request' and x.reference_id = r.id and not (x.entry_type = 'deduction' and x.leave_type_code = 'annual')) then
+      v_why := 'other balance entries are tied to it';
+    end if;
+    if v_why is null then
+      select d.id, d.amount_days into v_ded from public.leave_ledger d
+        where d.employee_id = p_employee_id and d.reference_type = 'leave_request' and d.reference_id = r.id and d.entry_type = 'deduction' and d.leave_type_code = 'annual';
+      v_sum_charge := 0; v_after := 0;
+      for v_d in select g::date from generate_series(r.start_date, r.end_date, interval '1 day') g loop
+        v_charge := public.leave_expected_total_days(v_country, v_d, v_d, v_d = r.start_date and coalesce(r.half_day_start, false), v_d = r.end_date and coalesce(r.half_day_end, false));
+        if v_charge is null then v_why := 'the active leave policy cannot recount its days'; exit; end if;
+        v_sum_charge := v_sum_charge + v_charge;
+        if v_d > p_through then v_after := v_after + v_charge; end if;
+      end loop;
+      if v_why is null and (v_sum_charge <> r.total_days or v_sum_charge <> -v_ded.amount_days) then v_why := 'the day counts do not add up to the days charged'; end if;
+    end if;
+    if v_why is null then
+      v_restored_after := 0;
+      for v_rv in select rv.id, rv.amount_days from public.leave_ledger rv where rv.reversal_of_id = v_ded.id loop
+        select rd.local_date into v_d from public.leave_day_reviews rd where rd.ledger_entry_id = v_rv.id and rd.leave_request_id = r.id and rd.status = 'decided';
+        if v_d is null then v_why := 'a restoration on it is not tied to a day'; exit; end if;
+        v_charge := public.leave_expected_total_days(v_country, v_d, v_d, v_d = r.start_date and coalesce(r.half_day_start, false), v_d = r.end_date and coalesce(r.half_day_end, false));
+        select coalesce(sum(rv2.amount_days), 0) into v_restored from public.leave_ledger rv2 join public.leave_day_reviews rd2 on rd2.ledger_entry_id = rv2.id
+          where rv2.reversal_of_id = v_ded.id and rd2.local_date = v_d and rd2.leave_request_id = r.id;
+        if v_charge is null or v_restored > v_charge then v_why := 'a restoration on it is larger than that day''s charge'; exit; end if;
+        if v_d > p_through then v_restored_after := v_restored_after + v_rv.amount_days; end if;
+      end loop;
+    end if;
+    if v_why is null and v_after - v_restored_after > v_net + 0.004 then v_why := 'the reserved days would exceed what is still charged'; end if;
+    if v_why is not null then
+      return jsonb_build_object('future', null, 'refuse',
+        'An approved leave request (' || r.start_date::text || ' to ' || r.end_date::text || ') spans that date and its days after it cannot be counted reliably: ' || v_why
+        || '. No fraction is guessed. Choose a date outside that leave, or confirm after it ends.');
+    end if;
+    v_total := v_total + (v_after - v_restored_after);
   end loop;
-  return round(v_total, 2);
+  return jsonb_build_object('future', round(v_total, 2), 'refuse', null);
 end;
+$$;
+revoke all on function public.lbc_annual_future_detail(uuid, date) from public, anon, authenticated;
+
+create or replace function public.lbc_annual_future_deducted(p_employee_id uuid, p_through date)
+returns numeric
+language sql
+stable
+set search_path = public, pg_temp
+as $$
+  select (public.lbc_annual_future_detail(p_employee_id, p_through) ->> 'future')::numeric;
 $$;
 revoke all on function public.lbc_annual_future_deducted(uuid, date) from public, anon, authenticated;
 
@@ -483,6 +776,13 @@ declare
   v_comp_rows int;
   v_next_a text;
   v_next_r text;
+  v_fut_detail jsonb;
+  v_any_annual boolean;
+  v_grants_hist boolean;
+  v_safe boolean := false;
+  v_job_a boolean;
+  v_job_r boolean;
+  v_held text;
 begin
   select * into e from public.employees where id = p_employee_id and deleted_at is null;
   if e.id is null then return null; end if;
@@ -502,7 +802,8 @@ begin
          exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual' and l.entry_type = 'reversal' and l.reversal_of_id is null),
          (select coalesce(sum(l.amount_days), 0) from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual')
     into v_has_hist, v_has_open, v_has_untag, v_orphan, v_net;
-  v_future := public.lbc_annual_future_deducted(e.id, v_through);
+  v_fut_detail := public.lbc_annual_future_detail(e.id, v_through);
+  v_future := (v_fut_detail ->> 'future')::numeric;
   select coalesce(sum(r.total_days), 0) into v_pending from public.leave_requests r
     where r.employee_id = e.id and r.deleted_at is null and r.leave_type_code = 'annual' and r.status in ('submitted', 'pending_approval');
 
@@ -515,10 +816,22 @@ begin
                                           and (l.created_at at time zone public.country_timezone(e.country_code))::date > v_through) then
     v_a_recon := false; v_a_note := 'Annual Leave was recorded after that date, so the balance on that day cannot be rebuilt reliably. Confirm the figure the person has today instead.';
   elsif v_future is null then
-    v_a_recon := false; v_a_note := 'An approved leave request spans that date and its days after it cannot be counted from the active leave policy. Choose a date outside that leave, or confirm after it ends.';
+    v_a_recon := false; v_a_note := coalesce(v_fut_detail ->> 'refuse', 'An approved leave request spans that date and its days after it cannot be counted. Choose a date outside that leave, or confirm after it ends.');
   end if;
 
   select * into v_a_cur from public.leave_balance_confirmations where employee_id = e.id and leave_kind = 'annual' and status = 'current';
+  select exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual'),
+         exists (select 1 from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual'
+                   and (l.entry_type in ('accrual', 'carryover') or (l.entry_type = 'adjustment' and l.reference_type = 'termination_settlement')))
+    into v_any_annual, v_grants_hist;
+  -- The accrual planner's own safe path for an UNCONFIRMED employee (annualAccrualPlanner.ts): nothing ambiguous on the ledger, and either grants already recorded or no ledger row at all with the record created on or
+  -- before hire + 2 days. Everyone else is held until HR confirms the days remaining.
+  v_safe := v_a_cur.id is null and not v_has_open and not v_has_untag and not v_orphan
+            and (v_grants_hist or (not v_any_annual and e.created_at <= ((e.hire_date::timestamp at time zone 'UTC') + interval '2 days' - interval '1 millisecond')));
+  if to_regclass('public.automation_job_settings') is not null then
+    execute 'select s.enabled from public.automation_job_settings s where s.job_key = ''leave_accrual''' into v_job_a;
+    execute 'select s.enabled from public.automation_job_settings s where s.job_key = ''comp_day_expiry''' into v_job_r;
+  end if;
   if e.hire_date > v_today then
     v_a_reasons := v_a_reasons || ('Starts on ' || e.hire_date::text || '. Nothing can be confirmed before the start date.');
   end if;
@@ -581,11 +894,22 @@ begin
   select coalesce(jsonb_agg(public.lbc_conf_json(c) order by c.created_at desc, c.id), '[]'::jsonb) into v_a_hist from public.leave_balance_confirmations c where c.employee_id = e.id and c.leave_kind = 'annual';
   select coalesce(jsonb_agg(public.lbc_conf_json(c) order by c.created_at desc, c.id), '[]'::jsonb) into v_r_hist from public.leave_balance_confirmations c where c.employee_id = e.id and c.leave_kind = 'recovery';
 
-  v_next_a := case v_a_status
-    when 'confirmed' then 'Each monthly run adds only the entitlement earned after ' || v_a_cur.confirmed_through::text || ' that is not already covered. It never tops up to a lifetime total.'
-    when 'needs_review' then 'Automatic accrual is held for this employee until the review above is resolved.'
-    else 'Automatic accrual does not post for this employee until the days remaining are confirmed.' end;
-  v_next_r := case when v_r_status = 'confirmed' then 'Recovery days are never added by a job. A daily run only expires dated credits whose expiry has passed. Undated days never expire.'
+  v_held := case when v_has_open then 'an opening balance is recorded and it is remaining days, not days granted to date'
+                 when v_has_untag then 'a manual adjustment without a known source is recorded'
+                 when v_orphan then 'a reversal without the entry it reverses is recorded'
+                 else 'there is no grant history and nothing on this record proves it was created at the start date' end;
+  v_next_a := case
+    when v_a_status = 'confirmed' then 'A saved confirmation is a stored baseline, not an active job. '
+        || case when v_job_a is null then 'The monthly accrual job is not installed. ' when v_job_a then 'The monthly accrual job is switched on. ' else 'The monthly accrual job is switched off by the owner, so nothing posts automatically yet. ' end
+        || 'When it runs, each monthly run adds only the entitlement earned after ' || v_a_cur.confirmed_through::text || ' that is not already covered. It never tops up to a lifetime total.'
+    when v_a_status = 'needs_review' then 'Automatic accrual is held for this employee until the review above is resolved. A saved confirmation does not switch the monthly job on.'
+    when v_safe then 'This employee has no saved confirmation. '
+        || case when v_job_a is null then 'The monthly accrual job is not installed. ' when v_job_a then 'The monthly accrual job is switched on. ' else 'The monthly accrual job is switched off by the owner. ' end
+        || 'Once the owner switches it on, it may accrue this person without a confirmation, because nothing on the ledger needs checking and the record is consistent with the start date. Confirming the days remaining still records a baseline.'
+    else 'Held: ' || v_held || '. Automatic accrual does not post for this employee until the days remaining are confirmed, whether or not the owner has switched the monthly job on.' end;
+  v_next_r := case when v_r_status = 'confirmed' then 'Recovery days are never added by a job. '
+        || case when v_job_r is null then '' when v_job_r then 'The daily expiry job is switched on and ' else 'The daily expiry job is switched off by the owner. When it runs, it ' end
+        || 'only expires dated credits whose expiry has passed. Undated days never expire.'
     when v_r_status = 'needs_review' then 'Recovery days are never added by a job. Days without a date keep their rights and never expire until HR supplies the dates.'
     else 'Recovery days are never added by a job. Confirming a figure does not approve or credit any worked day.' end;
 
@@ -598,13 +922,15 @@ begin
         'figure_as_of_date', case when v_future is null then null else round(v_net + v_future, 2) end, 'pending_request_days', v_pending,
         'has_ledger_history', v_has_hist, 'has_opening_balance', v_has_open, 'has_untagged_adjustment', v_has_untag, 'has_orphan_reversal', v_orphan,
         'reconstructable', v_a_recon, 'reconstruct_note', v_a_note,
-        'fresh_start_allowed', (v_fresh_candidate and v_through = e.hire_date and e.hire_date <= v_today and not v_has_hist),
+        'fresh_start_allowed', (v_fresh_candidate and v_through = e.hire_date and e.hire_date <= v_today and not v_any_annual and v_a_cur.id is null),
+        'safe_unconfirmed_path', v_safe, 'future_deducted_note', v_fut_detail ->> 'refuse',
         'current', case when v_a_cur.id is null then null else public.lbc_conf_json(v_a_cur) end, 'history', v_a_hist),
     'recovery', jsonb_build_object('status', v_r_status, 'reasons', to_jsonb(v_r_reasons), 'spendable', v_spend, 'unclassified_days', v_unclass, 'undated_days', v_undated,
         'lapsing_days', v_lapsing, 'review_needed', coalesce(v_review, 0), 'has_ledger_history', v_comp_rows > 0, 'credits', v_credits,
+        'fresh_zero_allowed', (v_comp_rows = 0 and v_r_cur.id is null and v_unclass = 0),
         'reconstructable', v_r_recon, 'reconstruct_note', v_r_note,
         'current', case when v_r_cur.id is null then null else public.lbc_conf_json(v_r_cur) end, 'history', v_r_hist),
-    'automation_next', jsonb_build_object('annual', v_next_a, 'recovery', v_next_r));
+    'automation_next', jsonb_build_object('annual', v_next_a, 'recovery', v_next_r, 'annual_job_enabled', v_job_a, 'recovery_job_enabled', v_job_r));
 end;
 $$;
 revoke all on function public.lbc_facts(uuid, date) from public, anon, authenticated;
@@ -689,11 +1015,11 @@ declare
   -- annual
   v_a_fig numeric; v_a_mode text; v_a_cov numeric; v_a_grant numeric; v_a_basis jsonb; v_a_missing text;
   v_a_ledger numeric; v_a_adj numeric; v_a_result numeric; v_a_net numeric; v_a_future numeric; v_a_pending numeric; v_a_kind text; v_a_outcome text;
-  v_a_years numeric;
+  v_b public.leave_entitlement_bases%rowtype;
   -- recovery
   v_r_fig numeric; v_r_spend numeric; v_r_delta numeric; v_r_ack boolean; v_r_break jsonb; v_r_sum numeric := 0; v_r_unclass numeric := 0; v_r_kind text; v_r_review int;
   v_item jsonb; v_idx int := 0; v_days numeric; v_earned date; v_expiry date; v_exp jsonb; v_pieces jsonb := '[]'::jsonb;
-  v_lot record; v_lots_ok int; v_lot_id uuid; v_after numeric;
+  v_has_window_credit boolean; v_lot record; v_lots_ok int; v_lot_id uuid; v_after numeric;
 begin
   if auth.uid() is null or not public.pay_session_active() then
     raise exception 'Only HR Admin of this employee''s company may confirm leave balances.' using errcode = '42501';
@@ -744,18 +1070,27 @@ begin
     if v_a_fig < 0 or v_a_fig > 400 then raise exception 'The Annual days remaining must be between 0 and 400.'; end if;
     v_a_mode := p_annual ->> 'mode';
     if v_a_mode is null or v_a_mode not in ('fresh_start', 'imported_balance') then raise exception 'Choose fresh start or imported balance for Annual Leave.'; end if;
-    v_a_cov := case when jsonb_typeof(p_annual -> 'entitlement_covered') = 'number' then round((p_annual ->> 'entitlement_covered')::numeric, 2) else null end;
-    v_a_grant := case when jsonb_typeof(p_annual -> 'grant_due') = 'number' then round((p_annual ->> 'grant_due')::numeric, 2) else 0 end;
-    v_a_basis := case when jsonb_typeof(p_annual -> 'basis') = 'object' then p_annual -> 'basis' else '{}'::jsonb end;
-    v_a_missing := nullif(btrim(coalesce(p_annual ->> 'basis_missing_reason', '')), '');
-    if v_a_cov is null and v_a_missing is null then raise exception 'The entitlement basis (or the reason it could not be determined) is required for Annual Leave.'; end if;
-    if v_a_grant < 0 then raise exception 'The grant due cannot be negative.'; end if;
-    if v_a_cov is not null then
-      v_a_years := greatest(0, floor((p_confirmed_through - e.hire_date) / 365.25));
-      if v_a_cov < 0 or v_a_cov > 45 * (v_a_years + 1) then raise exception 'The entitlement covered (%) is outside what the policy can produce for this service.', v_a_cov; end if;
-      if v_a_grant > v_a_cov then raise exception 'The grant due cannot exceed the entitlement covered.'; end if;
+    -- The entitlement evidence is NOT taken from the caller: it comes from a basis issued by the protected server path (lbc_issue_entitlement_basis), bound to this employee, date and mode, and it must still match.
+    if nullif(p_annual ->> 'basis_id', '') is null then raise exception 'Preview again: the entitlement basis is missing.'; end if;
+    begin
+      select * into v_b from public.leave_entitlement_bases where id = (p_annual ->> 'basis_id')::uuid for update;
+    exception when invalid_text_representation then
+      raise exception 'Preview again: the entitlement basis is missing.';
+    end;
+    if v_b.id is null or v_b.employee_id <> e.id or v_b.confirmed_through <> p_confirmed_through or v_b.mode <> v_a_mode then
+      raise exception 'Preview again: the entitlement basis does not belong to this confirmation.' using errcode = '40001';
     end if;
-    if v_a_grant > 0 and (v_a_mode <> 'fresh_start' or v_a_cov is null) then raise exception 'Only a fresh start with a computed entitlement can grant days on the joining date.'; end if;
+    if v_b.consumed_at is not null then raise exception 'This preview was already used. Preview again.' using errcode = '40001'; end if;
+    if v_b.expires_at <= clock_timestamp() then raise exception 'The preview is older than 15 minutes. Preview again.' using errcode = '40001'; end if;
+    if v_b.hire_date is distinct from e.hire_date or v_b.country_code is distinct from e.country_code or v_b.fte_signature is distinct from public.lbc_fte_signature(e.id)
+       or v_b.policy_version_id is distinct from public.lbc_active_leave_policy_id(e.country_code, p_confirmed_through) then
+      raise exception 'The employee''s details, contract history or leave policy changed since you previewed. Preview again.' using errcode = '40001';
+    end if;
+    v_a_cov := v_b.entitlement_covered;
+    v_a_grant := v_b.grant_due;
+    v_a_basis := v_b.basis;
+    v_a_missing := v_b.basis_missing_reason;
+    update public.leave_entitlement_bases set consumed_at = clock_timestamp(), consumed_by = auth.uid() where id = v_b.id;
     if v_a_mode = 'fresh_start' and not coalesce((v_fa ->> 'fresh_start_allowed')::boolean, false) then
       raise exception 'A fresh start is only for a new starter with no Annual Leave rows, confirmed on the joining date. Confirm the figure the person actually has instead.';
     end if;
@@ -829,7 +1164,12 @@ begin
       where x.lot_remaining > 0 and not x.lot_lapsed and not x.lot_suspect;
       -- exactly one spendable credit may hold days, and it must hold at least the reduction
       if v_lots_ok <> 1 or (select x.lot_remaining from public.comp_day_replay_lots(e.id, p_confirmed_through) x where x.lot_id = v_lot_id) < -v_r_delta then
-        raise exception 'The Recovery figure is % lower than the shared balance and that reduction cannot be matched to a single credit without guessing. Use the Recovery credit reduction approval instead. Nothing was saved.', -v_r_delta;
+        -- Only say what really exists: a reduction request is created by an attendance correction for a Recovery window credit (Approvals), never by HR for an opening, imported or confirmation credit.
+        select exists (select 1 from public.comp_day_replay_lots(e.id, p_confirmed_through) x join public.comp_day_ledger c on c.id = x.lot_id
+                         where x.lot_remaining > 0 and not x.lot_lapsed and c.reference_type = 'recovery_credit_request') into v_has_window_credit;
+        raise exception 'The Recovery figure is % lower than the shared balance, and the days are held in % credit(s). A reduction can only be recorded against a single credit, because the days to remove cannot be chosen without guessing. %Nothing was saved.',
+          -v_r_delta, v_lots_ok,
+          case when v_has_window_credit then 'A reduction that follows a corrected attendance window arrives as a request in Approvals; this form cannot replace it. ' else 'There is no other screen that reduces these credits, so leave the figure as it is and ask the system owner. ' end;
       end if;
     end if;
   end if;
@@ -847,17 +1187,17 @@ begin
         future_deducted_days, pending_request_days, mode, entitlement_covered, grant_due, basis, basis_missing_reason, reason, boundary_at, evidence_token, request_hash, idempotency_key, created_by)
       values (v_new_id, e.id, e.company_id, 'annual', v_a_kind, 'current', v_a_outcome, v_cur.id, p_confirmed_through, v_a_fig,
         case when v_a_mode = 'fresh_start' then 0 else v_a_ledger end, round(v_a_adj + v_a_grant, 2), v_a_result,
-        coalesce(v_a_future, 0), v_a_pending, v_a_mode, v_a_cov, v_a_grant, v_a_basis, v_a_missing, nullif(v_reason, ''), clock_timestamp(), p_evidence_token, v_hash, v_key, auth.uid());
+        coalesce(v_a_future, 0), v_a_pending, v_a_mode, v_a_cov, v_a_grant, v_a_basis, v_a_missing, nullif(v_reason, ''), v_boundary, p_evidence_token, v_hash, v_key, auth.uid());
     if v_a_grant > 0 then
-      insert into public.leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, reference_id, note, created_by, idempotency_key)
+      insert into public.leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, reference_id, note, created_by, created_at, idempotency_key)
       values (e.id, 'annual', p_confirmed_through, 'accrual', v_a_grant, 'balance_confirmation', v_new_id,
-        'Entitlement due on the joining date, granted by the leave balance confirmation', auth.uid(), 'lbc:' || v_new_id::text || ':grant');
+        'Entitlement due on the joining date, granted by the leave balance confirmation', auth.uid(), v_boundary, 'lbc:' || v_new_id::text || ':grant');
     end if;
     if v_a_adj <> 0 then
-      insert into public.leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, reference_id, note, created_by, idempotency_key)
+      insert into public.leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, reference_id, note, created_by, created_at, idempotency_key)
       values (e.id, 'annual', p_confirmed_through, 'adjustment', v_a_adj, 'balance_confirmation', v_new_id,
         'Leave balance confirmation through ' || p_confirmed_through::text || ': HR figure ' || trim_scale(v_a_fig)::text || ', difference posted ' || trim_scale(v_a_adj)::text
-        || case when v_reason <> '' then ' (' || v_reason || ')' else '' end, auth.uid(), 'lbc:' || v_new_id::text);
+        || case when v_reason <> '' then ' (' || v_reason || ')' else '' end, auth.uid(), v_boundary, 'lbc:' || v_new_id::text);
     end if;
     -- post-condition: the ledger now shows exactly the resulting balance
     if round((select coalesce(sum(l.amount_days), 0) from public.leave_ledger l where l.employee_id = e.id and l.leave_type_code = 'annual'), 2) <> v_a_result then
@@ -873,7 +1213,7 @@ begin
     insert into public.leave_balance_confirmations (id, employee_id, company_id, leave_kind, kind, status, outcome, supersedes_id, confirmed_through, hr_figure, ledger_figure, posted_delta, resulting_balance,
         breakdown, unclassified_days, reason, boundary_at, evidence_token, request_hash, idempotency_key, created_by)
       values (v_new_id, e.id, e.company_id, 'recovery', v_r_kind, 'current', 'confirmed', v_cur.id, p_confirmed_through, v_r_fig, v_r_spend, v_r_delta, v_r_fig,
-        v_pieces, v_r_unclass, nullif(v_reason, ''), clock_timestamp(), p_evidence_token, v_hash, v_key, auth.uid());
+        v_pieces, v_r_unclass, nullif(v_reason, ''), v_boundary, p_evidence_token, v_hash, v_key, auth.uid());
     v_idx := 0;
     if v_r_delta > 0 and v_r_unclass > 0 then
       insert into public.comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, reference_type, reference_id, created_by, idempotency_key)
