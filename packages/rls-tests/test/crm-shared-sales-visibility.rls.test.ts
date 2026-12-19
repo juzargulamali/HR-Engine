@@ -118,7 +118,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
   const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
   const count = async (user: string, sql: string) => ((await db.asUser(user, async (q) => (await q(sql)).rows)) as unknown[]).length;
   const A = id(), B = id(), CO2 = id(), OWN = id(), PEER = id(), OUT = id();
-  let OPP = "", FILE = "";
+  let OPP = "", FILE = "", WSID = "";
   beforeAll(async () => {
     await db.setup();
     await db.seed(`
@@ -130,8 +130,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     const org = (await db.asUserCommit(A, async (q) => (await q(`select crm_create_organisation_profile(p_name => 'Fictional Checklist Client', p_roles => '{client}', p_country_code => 'AE') as id`)).rows[0] as { id: string })).id;
     OPP = (await admin<{ id: string }>(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, currency) values ('${CO2}', 'OPP-CK-0001', 'Fictional', 'qualified', 'direct_client', '${org}', '${OWN}', '${OWN}', 'AED') returning id`))[0]!.id;
     FILE = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'f', 'f.pdf', '${CO2}/${OPP}/${id()}-f.pdf', 'application/pdf', 10, 'brief', '${OWN}') returning id`))[0]!.id;
-    await db.applyMigration("20270124000400_handover_inputs.sql");
-    await db.applyMigration("20270124000600_enquiry_file_requests.sql");
+    for (const m of ["20270124000300_proj_file_reference_guard.sql", "20270124000400_handover_inputs.sql", "20270124000500_file_integration_foundation.sql", "20270124000600_enquiry_file_requests.sql"]) await db.applyMigration(m);
   });
   afterAll(async () => db.teardown());
   it("owner saves, a peer reads but cannot change, an outsider reads nothing; a received item must name an existing file; no duplicate upload is needed", async () => {
@@ -145,5 +144,28 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     expect(await count(OUT, `select * from crm_file_requests`)).toBe(0);
     await expect(call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'awaiting_client', null, null, '${OUT}')`)).rejects.toThrow(/Sales team/);
     expect(await call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'needs_revision', 'Ask for DWG', null, '${PEER}')`)).toBeTruthy();    // a founder may
+  });
+
+  it("a file saved in the Microsoft folder attaches as ONE link row with its exact revision; changed and missing are reported; a peer or an off switch cannot attach", async () => {
+    const att = (who: string, ver: string, item = "cloud-1") => admin<{ v: string }>(`select crm_file_attach_cloud('${who}', '${OPP}', '${WSID}', '${item}', '${ver}', 'brief.pdf', 1234, 'https://fake-sharepoint.test/open/${item}', 'client_brief') as v`);
+    await admin(`grant select, insert, update, delete on all tables in schema public to authenticated`);
+    await expect(att(OWN, "current:v1")).rejects.toThrow();                                    // no workspace yet, switch off
+    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref) values ('${CO2}', true, 't', 's', 'd')`);
+    const path = (await admin<{ p: string }>(`select file_canonical_path('enquiry', '${OPP}') as p`))[0]!.p;
+    WSID = (await admin<{ v: string }>(`select file_workspace_bind('${OWN}', 'enquiry', '${OPP}', 't', 's', 'd', 'root-1', '${path}') as v`))[0]!.v;
+    await expect(att(PEER, "current:v1")).rejects.toThrow(/Not allowed|owner/i);                 // a peer reads, never attaches
+    const first = (await att(OWN, "current:v1"))[0]!.v; const again = (await att(OWN, "current:v1"))[0]!.v;
+    expect(again).toBe(first);                                                                   // the same revision twice is one file
+    expect(await admin(`select 1 from crm_files where id = '${first}' and kind = 'link' and purpose = 'brief'`)).toHaveLength(1);
+    expect(await admin(`select 1 from crm_file_cloud_items where file_id = '${first}' and version_id = 'current:v1'`)).toHaveLength(1);
+    await call(OWN, `crm_file_request_save('${OPP}', 'Cloud brief', 'client_brief', 'received', null, '${first}', null)`);
+    const st = async () => (await call<{ file_id: string; state: string }[] | null>(PEER, `(select json_agg(s) from crm_file_cloud_states('${OPP}') s)`))?.map((x) => x.state);
+    await admin(`select file_item_ref_record('${OWN}', '${WSID}', 'cloud-1', 'enquiry_file', null, null, 'brief.pdf', 'e1', 'current:v1', 1234, 'matched')`);
+    expect(await st()).toEqual(["current"]);
+    await admin(`select file_item_ref_record('${OWN}', '${WSID}', 'cloud-1', 'enquiry_file', null, null, 'brief.pdf', 'e2', 'current:v2', 1234, 'matched')`);
+    expect(await st()).toEqual(["changed"]);                                                     // a changed revision is shown, never silently replaced
+    await admin(`select file_item_ref_record('${OWN}', '${WSID}', 'cloud-1', 'enquiry_file', null, null, 'brief.pdf', 'e2', 'current:v2', 1234, 'missing')`);
+    expect(await st()).toEqual(["missing"]);
+    expect(await count(OUT, `select * from crm_file_cloud_items`)).toBe(0);
   });
 });
