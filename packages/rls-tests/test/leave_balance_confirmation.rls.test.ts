@@ -20,6 +20,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
   const db = new RlsTestDatabase();
   let n = 0;
   let today = "";
+  let todayPL = ""; // Warsaw's business date: Dubai is a calendar day ahead for part of every evening, and Warsaw's offset changes with daylight saving (a named zone, never a fixed offset)
   const admin = async (text: string) => (await db.seed(text)).rows as Row[];
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
 
@@ -125,6 +126,7 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY}', 'annual', 'Annual Leave', 'monthly_accrual'), ('${POLICY}', 'recovery', 'Recovery Leave', 'annual_grant');
       update profiles set is_active = false, account_status = 'deactivated' where id = '${U.hrInactive}'`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
+    todayPL = (await admin(`select (now() at time zone 'Europe/Warsaw')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -206,9 +208,9 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
 
   it("first-day entitlement: fresh_start grants what is due on the joining date once; imported_balance grants nothing on top; a correction never grants twice", async () => {
     // Poland, constant full-time contract starting today: the real calculator prices the remaining whole months of the hire year at 26 days a year
-    const pl = await employee("plFresh", { country: "PL", hire: today, created: new Date().toISOString() });
-    await contract(pl, today, 1);
-    const calc = computeConfirmationBasis({ countryCode: "PL", hireDate: today, confirmedThrough: today, mode: "fresh_start", fteFractionHistory: [{ effectiveFrom: today, fteFraction: 1 }] });
+    const pl = await employee("plFresh", { country: "PL", hire: todayPL, created: new Date().toISOString() });
+    await contract(pl, todayPL, 1);
+    const calc = computeConfirmationBasis({ countryCode: "PL", hireDate: todayPL, confirmedThrough: todayPL, mode: "fresh_start", fteFractionHistory: [{ effectiveFrom: todayPL, fteFraction: 1 }] });
     if (!calc.ok) throw new Error("fixture: calculator blocked");
     const due = calc.entitlementCovered;
     expect(due).toBeGreaterThan(0);
@@ -228,6 +230,8 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
     expect(c.annual.kind).toBe("correction");
     expect(Number(c.annual.posted_delta)).toBe(0);
     expect(await annualNet(pl)).toBe(due);
+    // a genuinely future confirmation is still refused: one day after POLAND's business date (not Dubai's)
+    await expect(confirm(U.hr, pl, { through: addDays(todayPL, 1), annual: imported(due), reason: "future" })).rejects.toThrow(/future/i);
     // a second fresh start is refused (a confirmation and a ledger row exist)
     await expect(confirm(U.hr, pl, { annual: { figure: 0, mode: "fresh_start" }, reason: "again" })).rejects.toThrow(/fresh start/i);
     // imported_balance on a different new starter posts only the difference (here none)

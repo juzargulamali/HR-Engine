@@ -18,7 +18,10 @@ const STALE = "The balances changed since you opened this. Reload and confirm ag
 describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, facts, Recovery classification, batch evidence", () => {
   const db = new RlsTestDatabase();
   let n = 0;
-  let today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+  // One reference instant; each country's business date comes from its OWN named zone (Dubai is a calendar day ahead of Warsaw for part of every evening; Warsaw's offset changes with daylight saving).
+  const NOW = Date.now();
+  let today = new Date(NOW).toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+  let todayPL = new Date(NOW).toLocaleDateString("en-CA", { timeZone: "Europe/Warsaw" });
   let hasBasis = true;
   const admin = async (text: string) => (await db.seed(text)).rows as Row[];
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -112,6 +115,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY}', 'annual', 'Annual Leave', 'monthly_accrual'), ('${POLICY}', 'recovery', 'Recovery Leave', 'annual_grant');
       update profiles set is_active = false, account_status = 'deactivated' where id = '${U.hrInactive}'`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
+    todayPL = (await admin(`select (now() at time zone 'Europe/Warsaw')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -331,7 +335,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       const conf = (await admin(`select entitlement_covered::float8 as cov, grant_due::float8 as g from leave_balance_confirmations where employee_id = '${e}'`))[0]!;
       expect(conf).toEqual({ cov: 48, g: 0 });
       // the follow-up run: only what is earned AFTER the confirmed date and not covered; a missed/duplicate row cannot re-grant 22 or 26
-      const entNow = computeAnnualLeaveEntitlementToDate({ countryCode: "PL", hireDate: "2025-03-01", asOfDate: today, fteFractionHistory: [{ effectiveFrom: "2025-03-01", fteFraction: 1 }] })!;
+      const entNow = computeAnnualLeaveEntitlementToDate({ countryCode: "PL", hireDate: "2025-03-01", asOfDate: todayPL, fteFractionHistory: [{ effectiveFrom: "2025-03-01", fteFraction: 1 }] })!;
       const delta = confirmedAnnualAccrualDelta({ entitlementToDate: entNow, entitlementCovered: 48, grantsAfterBoundary: 0, netBalance: 20, maxBalanceDays: null });
       expect(delta).toBe(Math.max(0, entNow - 48));
       if (hasBasis) {
@@ -340,7 +344,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
         try {
           const ev = (await admin(`select hire_date::text as h, country_code as c, lbc_fte_signature(id) as sig, lbc_active_leave_policy_id(country_code, current_date) as pol from employees where id = '${e}'`))[0]!;
           const conf0 = (await confs(e))[0]!.id;
-          const row = { employee_id: e, leave_type_code: "annual", amount_days: delta > 0 ? delta : 5, txn_date: today, idempotency_key: `accrual:${e}:annual:${today.slice(0, 7)}`, max_balance_days: null, expected_confirmation_id: conf0, expected_grants: 0, entitlement_to_date: entNow,
+          const row = { employee_id: e, leave_type_code: "annual", amount_days: delta > 0 ? delta : 5, txn_date: todayPL, idempotency_key: `accrual:${e}:annual:${todayPL.slice(0, 7)}`, max_balance_days: null, expected_confirmation_id: conf0, expected_grants: 0, entitlement_to_date: entNow,
             expected_hire_date: ev.h, expected_country: ev.c, expected_fte_signature: ev.sig, expected_policy_version_id: ev.pol };
           const out = (await admin(`select leave_accrual_post_batch('${id()}', '${JSON.stringify([row])}'::jsonb) as v`))[0]!.v.rows[0] as Row;
           if (delta > 0) expect(out).toMatchObject({ outcome: "posted", amount_posted: delta });
