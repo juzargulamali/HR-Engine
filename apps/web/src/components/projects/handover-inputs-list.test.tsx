@@ -19,6 +19,19 @@ describe("Sales chooser", () => {
     fireEvent.click(btn);
     expect(select).toHaveBeenCalledWith("o", "h", "f1", true, "both", null);
   });
+  it("offers only same-language replacements and drops an incompatible selection when the language changes", () => {
+    const chosen = [{ id: "i-en", fileId: "x1", label: "English drawing", name: "e.pdf", mimeType: "application/pdf", sizeBytes: 1, language: "en", selectedAt: "2027-01-01", receivedAt: null, state: "available", reviewState: null, replaces: null, replacedBy: null }, { id: "i-ar", fileId: "x2", label: "Arabic drawing", name: "a.pdf", mimeType: "application/pdf", sizeBytes: 1, language: "ar", selectedAt: "2027-01-01", receivedAt: null, state: "available", reviewState: null, replaces: null, replacedBy: null }] as never;
+    render(<HandoverInputsChooser opportunityId="o" handoverId="h" offerable={offer} chosen={chosen} receivers="Pat" editable />);
+    expect(screen.queryByLabelText("Replaced by Stand drawing")).toBeNull();                                  // default language is both: nothing of that language to replace
+    fireEvent.change(screen.getByLabelText("Language of Stand drawing"), { target: { value: "en" } });
+    const rep = screen.getByLabelText("Replaced by Stand drawing") as HTMLSelectElement;
+    expect([...rep.options].map((o) => o.textContent)).toEqual(["A new file (replaces nothing)", "English drawing"]);
+    fireEvent.change(rep, { target: { value: "i-en" } });
+    fireEvent.click(screen.getByRole("checkbox")); fireEvent.change(screen.getByLabelText("Language of Stand drawing"), { target: { value: "ar" } });
+    expect((screen.getByLabelText("Replaced by Stand drawing") as HTMLSelectElement).value).toBe("");      // the English selection was cleared
+    fireEvent.click(screen.getByRole("button", { name: "Share with project" }));
+    expect(select).toHaveBeenLastCalledWith("o", "h", "f1", true, "ar", null);
+  });
   it("offers no choosing once the handover is submitted, and says why", () => {
     render(<HandoverInputsChooser opportunityId="o" handoverId="h" offerable={offer} chosen={[]} receivers="Pat" editable={false} />);
     expect(screen.queryByRole("button", { name: "Share with project" })).toBeNull();

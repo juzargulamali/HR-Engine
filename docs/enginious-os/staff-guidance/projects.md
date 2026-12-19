@@ -75,7 +75,7 @@ Files from Sales (Project Files, Tracker and Work) lists the drawings and brief 
 
 1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.
 2. Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.
-3. Back on the task press Refresh list, then Submit for review next to the file you want reviewed, once.
+3. Come back to the task tab: the list refreshes once by itself (press Refresh list if you do not see your file), then press Submit for review next to the file you want reviewed, once.
 4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
 5. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
 

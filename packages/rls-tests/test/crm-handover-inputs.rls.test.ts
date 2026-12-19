@@ -193,7 +193,15 @@ describe("Handover inputs: chosen, cleared, received", () => {
     const sec = (await admin<{ id: string }>(`insert into crm_quotation_sections (proposal_id, company_id, title) values ('${q}', '${CO}', 'Fictional') returning id`))[0]!.id;
     await admin(`insert into crm_quotation_lines (proposal_id, section_id, company_id, description, quantity, unit_price, image_file_id) values ('${q}', '${sec}', '${CO}', 'Fictional line', 1, 10, '${qimg}')`);
     for (const f of [other, boq, authorised, qimg]) { await expect(clear(U.sara, f)).rejects.toThrow(/Only a file classified|priced, proposal-linked/); await expect(call(U.sara, `crm_handover_select_input('${H}', '${f}', true)`)).rejects.toThrow(/has not been cleared/); }
+    // the ACTUAL picker (what the owner is shown): a quotation image tagged as a brief, a direct proposal attachment tagged as a brief and a clean brief are all present together
+    const propAtt = await file("brief", "proposal-attachment.pdf");
+    const q2 = (await admin<{ id: string }>(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 10, 'draft', '${propAtt}', '${U.sara}') returning id`))[0]!.id;
+    void q2;
     const safe = await file("brief", "technical-export-clean.pdf");
+    const offered = (await call<{ id: string }[]>(U.sara, `(select json_agg(o) from crm_handover_offerable_files('${OPP}') o)`)).map((o) => o.id);
+    expect(offered).toContain(safe); expect(offered).not.toContain(qimg); expect(offered).not.toContain(propAtt); expect(offered).not.toContain(other); expect(offered).not.toContain(boq); expect(offered).not.toContain(authorised);
+    for (const f of offered.filter((x) => x !== safe)) expect(await clear(U.sara, f)).toBeTruthy();                                         // everything offered can actually be cleared: nothing fails after the owner confirms
+    await expect(call(U.outsider, `crm_handover_offerable_files('${OPP}')`)).rejects.toThrow(/Not allowed/);
     const c = await clear(U.sara, safe); expect(c).toBeTruthy();
     const ok = await call<string>(U.sara, `crm_handover_select_input('${H}', '${safe}', true, 'en')`); expect(ok).toBeTruthy();
     await call(U.sara, `crm_handover_withdraw_input('${ok}')`);

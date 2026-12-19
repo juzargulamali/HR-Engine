@@ -7,12 +7,15 @@ const OUT = process.env.EVIDENCE_DIR ?? "/tmp/pilot-evidence"; fs.mkdirSync(OUT,
 const S = JSON.parse(fs.readFileSync(process.env.PILOT_STATE, "utf8"));
 const results = []; let n = 0;
 const step = async (name, kind, fn) => { const id = ++n; try { const detail = await fn(); results.push({ id, name, kind, pass: true, detail: detail ?? "" }); console.log("PASS", id, `[${kind}]`, name); } catch (e) { results.push({ id, name, kind, pass: false, detail: String(e.message).replace(/\s+/g," ").slice(0,400) }); console.log("FAIL", id, `[${kind}]`, name, "::", String(e.message).replace(/\s+/g," ").slice(0,400)); } };
-const clicks = {}; const clk = (journey, what) => { (clicks[journey] ??= []).push(what); };
+const clicks = {}; const setupClicks = {};
+// clk = an interaction a person would do in the workflow itself; stp = setup work (preparing files, attaching, sharing) counted separately.
+const clk = (journey, what) => { (clicks[journey] ??= []).push(what); }; const stp = (journey, what) => { (setupClicks[journey] ??= []).push(what); };
 const must = (r, w) => { if (!r.ok) throw new Error(`${w}: ${r.error}`); return r.data; };
 const expect = (c, m) => { if (!c) throw new Error(m); };
 // start from a clean local state so the flow can be re-run
 sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'; delete from crm_file_requests; delete from file_item_refs; delete from file_workspaces;`);
-const browser = await chromium.launch();
+// The fictional Microsoft host never leaves this machine: it resolves to the loopback address, bypasses any proxy, and every request to it is answered by the test route in `sess`.
+const browser = await chromium.launch({ args: ["--no-sandbox", "--host-resolver-rules=MAP fake-sharepoint.test 127.0.0.1", "--proxy-bypass-list=fake-sharepoint.test;127.0.0.1;localhost"] });
 const counts = {};
 const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === "54321") c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
 const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }); };
@@ -80,6 +83,11 @@ await step("B3 Switch on: working folder is offered, opens once (second click re
   expect((await omar.getByTestId("last-checked").count()) > 0, "Last checked not shown");
   const t = await omar.getByTestId("workspace-check").innerText(); expect(/Found \d/.test(t), "check result: " + t);
   expect(sql(`select count(*) from file_workspaces where scope_kind = 'enquiry' and scope_id = '${S.OPP}'`) === "1", "workspace not bound once");
+  // authorised Sales staff: the same button now opens the REAL folder in one click (the employee's own Microsoft sign-in), with no sharing link and no token in the address
+  const [openedTab] = await Promise.all([omar.context().waitForEvent("page"), omar.getByRole("button", { name: "Open working folder" }).click()]); clk("Sales opens the working folder", "Open working folder");
+  const want = (await cloud({ op: "folder", path: ["Sales", YR, "OPP-FP-0001"] })).body.id; await openedTab.waitForURL(/fake-sharepoint\.test/, { timeout: 15000 });
+  expect(openedTab.url() === `https://fake-sharepoint.test/open/${want}` && !/token|access_token|sig=|code=|sharing|\?/i.test(openedTab.url()), `Sales opened ${openedTab.url()}, not the plain scoped folder ${want}`); await openedTab.close();
+  expect((await omar.getByRole("button", { name: "Check now" }).count()) === 1, "Check now is no longer offered as the optional read-only action");
   await shot(omar, "B3-enquiry-working-folder");
 });
 await omar.context().close();
@@ -150,13 +158,25 @@ await step("C4 Screens: the peer SEES the enquiry, quote and files; the peer's r
 // ---------------------------------------------------------------- D. Sales hands over to Projects: selected cleared revisions only; clarification, receipt and acceptance are separate steps
 const sel = async (who, f, lang, replaces = null) => { const c = await rpc(who, "crm_file_clear_for_project", { p_file_id: f, p_audience_confirmed: true }); if (!c.ok) return c; return rpc(who, "crm_handover_select_input", { p_handover_id: S.H, p_file_id: f, p_audience_confirmed: true, p_language: lang, p_replaces: replaces }); };
 const hstatus = () => sql(`select status from proj_handovers where id = '${S.H}'`);
+// Sales shares ONE offered file through the ordinary controls: the confirmation tick, the language and Share with project. `replaces` names the chosen input it replaces.
+const shareUi = async (page, fileName, lang, replacesLabel = null, tap = (l) => l.click()) => {
+  const li = page.locator("li", { hasText: fileName }).filter({ has: page.getByRole("button", { name: "Share with project" }) }).last();
+  await li.waitFor({ timeout: 15000 });
+  await li.locator('input[type="checkbox"]').check();
+  await li.getByLabel(/^Language of/).selectOption(lang);
+  if (replacesLabel) { const r = li.getByLabel(/^Replaced by/); const v = await r.locator("option", { hasText: replacesLabel }).first().getAttribute("value"); await r.selectOption(v); }
+  await tap(li.getByRole("button", { name: "Share with project" })); await page.waitForLoadState("networkidle"); await page.waitForTimeout(700);
+};
 await step("D1 Sales picks only cleared files for the PM (extract both languages, drawing English, brief both); the PO and the priced 'brief' are refused", "real-local", async () => {
   const page = await sess("omar"); await page.goto(`${BASE}/sales/opportunities/${S.OPP}/handover`, { waitUntil: "networkidle" });
   const t = await page.locator("main").innerText(); expect(/Files for delivery/.test(t), "section missing"); expect(!/po-9981|boq-priced/.test(t), "a commercial file is offered on the handover screen");
-  await shot(page, "D1-handover-files-for-delivery"); await page.context().close();
+  await shot(page, "D1-handover-files-for-delivery");
   expect(!(await sel("omar", S.F.po, "both")).ok && !(await sel("omar", S.F.dual, "both")).ok, "a commercial original was cleared");
-  for (const [f, l] of [["extract", "both"], ["drawing1", "en"], ["brief", "both"]]) must(await sel("omar", S.F[f], l), `select ${f}`);
-  return "3 selected, 2 refused";
+  // the ordinary Sales controls: tick the audience confirmation, choose the language, Share with project (three files, each separately)
+  for (const [name, l] of [["technical-extract-en-ar.pdf", "both"], ["stand-drawing-v1.pdf", "en"], ["client-brief-en-ar.pdf", "both"]]) await shareUi(page, name, l);
+  expect(sql(`select count(*) from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null`) === "3", "three files were not shared through the screen");
+  await shot(page, "D1-handover-three-shared"); await page.context().close();
+  return "3 shared through the Sales screen, 2 commercial originals refused";
 });
 await step("D2 Submit, named PM assigned, PM asks a clarification, Sales answers: clarification is its own step", "real-local", async () => {
   must(await rpc("omar", "proj_submit_handover", { p_handover_id: S.H }), "submit");
@@ -170,7 +190,15 @@ await step("D3 PM sees only the three selected files, marks each received in the
   sql(`insert into crm_company_grants (user_id, company_id, capabilities) values ('${uid("pm")}', '${S.CO}', '{}') on conflict do nothing`);
   const pm = await sess("pm"); await pm.goto(`${BASE}/projects/handovers?handover=${S.H}`, { waitUntil: "networkidle" });
   const t = await pm.locator("main").innerText(); expect(/technical-extract|Technical extract/.test(t) && /stand-drawing-v1|Stand drawing v1/.test(t), "selected files not shown"); expect(!/po-9981|boq-priced|Client purchase order/.test(t), "commercial file shown to the PM");
-  for (let i = 0; i < 3; i++) { await pm.getByRole("button", { name: "Mark received" }).first().click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(400); }
+  // exact row first, with the other two still pending: the named PM's receipt must land on THAT file and revision only, and survive a reload
+  const inputOf = (f) => sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${S.F[f]}'`);
+  const drawRow = pm.locator("li", { hasText: "Stand drawing v1" }).filter({ has: pm.getByRole("button", { name: "Mark received" }) });
+  await drawRow.getByRole("button", { name: "Mark received" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500); await pm.reload({ waitUntil: "networkidle" });
+  expect(/received/.test(await pm.locator("li", { hasText: "Stand drawing v1" }).innerText()) && !/not marked received/.test(await pm.locator("li", { hasText: "Stand drawing v1" }).innerText()), "the drawing row does not show its receipt after reload");
+  expect(/not marked received/.test(await pm.locator("li", { hasText: "Technical extract" }).innerText()), "another pending row changed");
+  expect(sql(`select received_by from crm_handover_inputs where id = '${inputOf("drawing1")}'`) === uid("pm"), "receipt is not recorded under the named PM on that row");
+  expect(sql(`select count(*) from crm_handover_inputs where handover_id = '${S.H}' and received_at is not null`) === "1", "receipt was recorded on more than the chosen row");
+  for (let i = 0; i < 2; i++) { await pm.getByRole("button", { name: "Mark received" }).first().click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(400); }
   expect((await pm.getByRole("button", { name: "Mark received" }).count()) === 0, "not all marked received");
   expect(hstatus() === "pm_assigned", "receipt changed the handover status: " + hstatus());
   await shot(pm, "D3-pm-receipt"); await pm.context().close();
@@ -212,19 +240,36 @@ await step("D6 Hardware-only control: the hardware enquiry's project has no crea
 });
 
 // ---------------------------------------------------------------- E. later change after acceptance: PM reviews, old accepted file preserved
-await step("E1 Sales sends a revised drawing after acceptance: team keeps the accepted v1 until the PM reviews; then v2 replaces it and v1 stays on record", "real-local", async () => {
+const openAsMember = async (page, rowText) => {   // the ordinary Open button on one row; returns the bytes the opened address serves
+  const [popup] = await Promise.all([page.context().waitForEvent("page"), page.locator("li", { hasText: rowText }).getByRole("button", { name: "Open", exact: true }).click()]);
+  const url = popup.url(); await popup.close().catch(() => {}); const r = await page.context().request.get(url); return r.ok() ? await r.text() : `HTTP ${r.status()}`;
+};
+await step("E1 Sales sends a revised drawing after acceptance through the ordinary controls: members keep the accepted v1 until the PM reviews THAT row; then v2 is available, v1 stays on record, and the other row is unchanged", "real-local", async () => {
   const id = sql(`select gen_random_uuid()`); const path = `${S.CO}/${S.OPP}/${id}-stand-drawing-v2.pdf`;
   await putObject("crm-files", path, pdf("stand drawing v2 revised"));
-  sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', 'Stand drawing v2 (revised)', 'stand-drawing-v2.pdf', '${path}', 'application/pdf', ${pdf("stand drawing v2 revised").length}, 'brief', '${uid("omar")}')`);
+  sql(`insert into crm_files (id, opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${id}', '${S.OPP}', '${S.CO}', 'file', 'Stand drawing v2 (revised)', 'stand-drawing-v2.pdf', '${path}', 'application/pdf', ${Buffer.byteLength(pdf("stand drawing v2 revised"))}, 'brief', '${uid("omar")}')`);
   const v1Input = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${S.F.drawing1}' limit 1`);
-  must(await sel("omar", id, "en", v1Input), "select revised");
-  const vidSees = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
-  expect(/stand-drawing-v1|Stand drawing v1/.test(vidSees) && !/stand-drawing-v2|Stand drawing v2/.test(vidSees), "member sees an unreviewed change or lost the accepted file");
+  const extractRow = () => sql(`select concat_ws('|', received_at is not null, reviewed_at is not null, received_by, supersedes_input_id) from crm_handover_inputs where handover_id = '${S.H}' and file_id = '${S.F.extract}' and withdrawn_at is null`);
+  const extractBefore = extractRow();
+  const sales = await sess("omar"); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}/handover`, { waitUntil: "networkidle" });
+  await shareUi(sales, "stand-drawing-v2.pdf", "en", "Stand drawing v1"); await sales.context().close();
+  expect(sql(`select supersedes_input_id from crm_handover_inputs where withdrawn_at is null and file_id = '${id}'`) === v1Input, "the new file does not name the file it replaces");
+  const vidPage = await sess("vid"); await vidPage.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  const vidRows = await vidPage.locator("main").innerText(); expect(/Stand drawing v1/.test(vidRows) && !/Stand drawing v2/.test(vidRows), "a member sees an unreviewed change or lost the accepted file");
+  expect((await openAsMember(vidPage, "Stand drawing v1")).includes("stand drawing v1"), "the member could not open the accepted v1 bytes before the review");
+  await vidPage.context().close();
   const pm = await sess("pm"); await pm.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" }); expect((await pm.getByTestId("mywork-sales-review").count()) > 0, "My Work banner missing"); await shot(pm, "E1-mywork-banner");
-  await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); await pm.getByRole("button", { name: "Review this change" }).first().click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  await pm.locator("li", { hasText: "Stand drawing v2" }).getByRole("button", { name: "Review this change" }).click(); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(500);
+  await pm.reload({ waitUntil: "networkidle" });
+  const v2Input = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${id}'`);
+  expect(sql(`select reviewed_by from crm_handover_inputs where id = '${v2Input}'`) === uid("pm") && sql(`select received_at is null from crm_handover_inputs where id = '${v2Input}'`) === "t", "the review is not recorded under the named PM, or it was folded into receipt");
+  expect(extractRow() === extractBefore, `the other row changed: ${extractBefore} -> ${extractRow()}`);
   const vid2 = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
   expect(/stand-drawing-v2|Stand drawing v2/.test(vid2), "member does not see the reviewed change"); expect(/stand-drawing-v1|Stand drawing v1/.test(vid2), "old accepted file was not preserved");
   await shot(pm, "E1-after-review"); await pm.context().close();
+  const vid = await sess("vid"); await vid.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  expect((await openAsMember(vid, "Stand drawing v2")).includes("stand drawing v2 revised"), "a non-PM member did not get the v2 bytes after the review"); await vid.context().close();
 });
 
 // ---------------------------------------------------------------- F. task working files and deliverables (cloud files simulated by the local test adapter; the database and screens are real)
@@ -235,15 +280,28 @@ const vId = (t, n) => sql(`select id from proj_task_output_versions where task_i
 const vStatus = (t, n) => sql(`select status from proj_task_output_versions where task_id = '${t}' and version_no = ${n}`);
 const evState = (v) => sql(`select coalesce((select state from proj_output_protected_copies where version_id = '${v}'), 'none')`);
 const protItem = (v) => sql(`select protected_item_id from proj_output_protected_copies where version_id = '${v}'`);
-/** The reviewer, through the ordinary screen: open the task, Review, choose, submit. Returns what the screen said. */
-const reviewInUi = async (task, decision, note = "") => {
-  const pm = await sess("pm"); await pm.goto(taskUrl(task), { waitUntil: "networkidle" });
-  await pm.getByTestId("output-review-open").click();
-  if (decision === "changes_requested") await pm.locator("#od-decision").selectOption("changes_requested");
-  if (note) await pm.locator("#od-note").fill(note);
-  await pm.getByRole("button", { name: decision === "approved" ? "Approve this version" : "Request changes" }).click();
+/** The reviewer, through the ordinary screen: open the task, Review, choose, submit. With a viewport the SAME session is a phone: touch taps, the 390 px layout is asserted (no sideways scroll, no clipped or tiny action), and the decision is re-read after a reload. Returns what the screen said and the interactions counted. */
+const fitsOn = async (page, width, what, locators) => {
+  expect((await page.evaluate(() => window.innerWidth)) === width, `${what}: the page is not ${width} CSS px wide`);
+  expect((await page.evaluate(() => document.documentElement.scrollWidth)) <= width, `${what}: the page scrolls sideways`);
+  for (const l of locators) { await l.scrollIntoViewIfNeeded(); const b = await l.boundingBox(); expect(!!b && b.x >= 0 && b.x + b.width <= width + 0.5 && b.height >= 36, `${what}: an action is clipped or too small ${JSON.stringify(b)}`); }
+};
+const reviewInUi = async (task, decision, note = "", viewport = null) => {
+  const pm = await sess("pm", viewport); const tap = (l) => (viewport ? l.tap() : l.click()); let interactions = 0;
+  await pm.goto(taskUrl(task), { waitUntil: "networkidle" });
+  const open = pm.getByTestId("output-review-open");
+  if (viewport) await fitsOn(pm, viewport.width, "Reviewer, task screen", [open]);
+  await tap(open); interactions++;
+  if (decision === "changes_requested") { await pm.locator("#od-decision").selectOption("changes_requested"); interactions++; }
+  if (note) { await pm.locator("#od-note").fill(note); interactions++; }
+  const submit = pm.getByRole("button", { name: decision === "approved" ? "Approve this version" : "Request changes" });
+  if (viewport) await fitsOn(pm, viewport.width, "Reviewer, decision form", [submit]);
+  await tap(submit); interactions++;
   await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(1200);
-  const text = await pm.locator("main").innerText(); return { pm, text };
+  const text = await pm.locator("main").innerText();
+  await pm.reload({ waitUntil: "networkidle" }); const after = await pm.locator("main").innerText();   // the final decision is read again after a reload
+  if (viewport) expect((await pm.evaluate(() => window.innerWidth)) === viewport.width, "viewport changed");
+  return { pm, text, after, interactions };
 };
 
 await step("F0 Creator finds the folder from My Work with NO project-manager step: it was prepared at acceptance, the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
@@ -422,26 +480,51 @@ const newTask = async (title, who = "vid") => {
 const objects = () => Number(sql(`select count(*) from storage.objects where bucket_id = 'proj-files'`));
 const taskCounts = (t) => ({ files: Number(sql(`select count(*) from proj_files f join proj_task_output_versions v on v.file_id = f.id where v.task_id = '${t}'`)), versions: Number(sql(`select count(*) from proj_task_output_versions where task_id = '${t}'`)), evidence: Number(sql(`select count(*) from proj_output_protected_copies c join proj_task_output_versions v on v.id = c.version_id where v.task_id = '${t}'`)), markers: Number(sql(`select count(*) from proj_output_pilot_submissions s join proj_task_output_versions v on v.id = s.version_id where v.task_id = '${t}'`)) });
 const protectedNames = async () => (await cloud({ op: "list", path: ["Protected"] })).body.items.length;
+// Sales puts one file in the enquiry checklist through the ordinary controls (a file saved in the Microsoft folder, or an ordinary upload). Returns the stored file's id.
+const salesAttach = async (sales, tag, how, row, name, text, tap) => {
+  await sales.getByLabel("Document name").fill(row); await tap(sales.getByRole("button", { name: "Add to the list" })); stp(tag, "Add to the list"); await sales.getByText(row, { exact: false }).first().waitFor();
+  const li = sales.locator("li", { hasText: row }); await tap(li.getByRole("button", { name: "Add file" })); stp(tag, "Add file");
+  if (how === "cloud") {
+    await tap(li.getByRole("button", { name: /Microsoft folder/ })); stp(tag, "Choose a file saved in the Microsoft folder");
+    await li.getByLabel(`Microsoft folder file for ${row}`).waitFor(); await li.getByLabel(`Microsoft folder file for ${row}`).selectOption({ label: name }); stp(tag, "choose the file");
+  } else { await li.getByLabel(`Upload file for ${row}`).setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from(pdf(text)) }); stp(tag, "Upload a file"); }
+  await li.getByText("Received").waitFor({ timeout: 20000 });
+  const fid = sql(`select id from crm_files where opportunity_id = '${S.OPP}' and original_name = '${name}' and deleted_at is null`); expect(!!fid, `no stored file row for ${name}`);
+  return fid;
+};
+// Sales hands two later files to the project through the ordinary screens; the PM then deals with ONE exact row while the other stays pending, and a non-PM member opens the right bytes.
+const salesToProjectLater = async (tag, how, viewport) => {
+  const touch = !!viewport; const tap = (loc) => (touch ? loc.tap() : loc.click());
+  const A = `h-${tag}-brief-a.pdf`, B = `h-${tag}-brief-b.pdf`; const textA = `brief A saved by ${tag}`, textB = `brief B saved by ${tag}`;
+  if (how === "cloud") for (const [n, t] of [[A, textA], [B, textB]]) await cloud({ op: "put", path: ["Sales", YR, "OPP-FP-0001"], name: n, text: pdf(t) });
+  const sales = await sess("omar", viewport); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  const fa = await salesAttach(sales, tag, how, `H ${tag} brief A`, A, textA, tap), fb = await salesAttach(sales, tag, how, `H ${tag} brief B`, B, textB, tap);
+  if (how === "cloud") expect(sql(`select count(*) from crm_file_cloud_items where file_id in ('${fa}', '${fb}')`) === "2", "attach did not record two exact revisions");
+  await shot(sales, `H-${tag}-sales-attached`);
+  await sales.goto(`${BASE}/sales/opportunities/${S.OPP}/handover`, { waitUntil: "networkidle" });
+  await shareUi(sales, A, "both", null, tap); await shareUi(sales, B, "both", null, tap); stp(tag, "Share with project (two files)"); await sales.context().close();
+  const inA = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${fa}'`), inB = sql(`select id from crm_handover_inputs where handover_id = '${S.H}' and withdrawn_at is null and file_id = '${fb}'`);
+  expect(!!inA && !!inB, "two later files were not shared");
+  // the PM reviews exactly row A (B is still pending). On a phone the actions must be fully visible and tappable.
+  const pm = await sess("pm", viewport); await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  const rowA = pm.locator("li", { hasText: A }); const btn = rowA.getByRole("button", { name: "Review this change" });
+  if (viewport) await fitsOn(pm, viewport.width, "PM, Files from Sales", [btn, pm.locator("li", { hasText: B }).getByRole("button", { name: "Review this change" })]);
+  await shot(pm, `H-${tag}-pm-before-review`);
+  await tap(btn); clk(`${tag}: PM reviews one later file`, "Review this change"); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(600); await pm.reload({ waitUntil: "networkidle" }); await shot(pm, `H-${tag}-pm-receipt`); await pm.context().close();
+  expect(sql(`select reviewed_by from crm_handover_inputs where id = '${inA}'`) === uid("pm"), "the named PM's review is not on the exact row after reload");
+  expect(sql(`select reviewed_at is null and received_at is null from crm_handover_inputs where id = '${inB}'`) === "t", "the other pending file changed");
+  expect(sql(`select received_at is null from crm_handover_inputs where id = '${inA}'`) === "t", "review was folded into receipt");
+  const memberView = JSON.stringify((await rpc("vid", "proj_handover_inputs", { p_handover_id: S.H })).data ?? []);
+  expect(memberView.includes(A) && !memberView.includes(B), "a member sees the unreviewed file or not the reviewed one");
+  const mem = await sess("vid", viewport); await mem.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
+  expect((await openAsMember(mem, A)).includes(textA), `a non-PM member did not get the bytes of ${A}`); await mem.context().close();
+  // leave nothing pending for the later steps
+  const pm2 = await sess("pm"); await pm2.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" }); await pm2.locator("li", { hasText: B }).getByRole("button", { name: "Review this change" }).click(); await pm2.waitForLoadState("networkidle"); await pm2.waitForTimeout(500); await pm2.context().close();
+  return `${tag}: two ${how === "cloud" ? "Microsoft-folder" : "uploaded"} briefs attached and shared; the named PM reviewed exactly the first (reload); the second stayed pending; a non-PM member opened the reviewed file's bytes`;
+};
 const journey = async (tag, viewport) => {
   const touch = !!viewport; const tap = (loc) => (touch ? loc.tap() : loc.click());
-  const brief = `fake-drive-brief-${tag}.pdf`; const row = `Fake-drive brief ${tag}`;
-  await cloud({ op: "put", path: ["Sales", YR, "OPP-FP-0001"], name: brief, text: pdf(`brief saved only in the fake drive ${tag}`) });
-  // Sales (the enquiry owner): add a row, Add file, choose the file saved in the Microsoft folder
-  const sales = await sess("omar", viewport); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
-  await sales.getByLabel("Document name").fill(row); await tap(sales.getByRole("button", { name: "Add to the list" })); clk(`${tag}: Sales attaches a fake-drive brief`, "Add to the list"); await sales.getByText(row, { exact: false }).first().waitFor();
-  const li = sales.locator("li", { hasText: row }); await tap(li.getByRole("button", { name: "Add file" })); clk(`${tag}: Sales attaches a fake-drive brief`, "Add file");
-  await tap(li.getByRole("button", { name: /Microsoft folder/ })); clk(`${tag}: Sales attaches a fake-drive brief`, "Choose a file saved in the Microsoft folder");
-  await li.getByLabel(`Microsoft folder file for ${row}`).waitFor(); await shot(sales, `H-${tag}-sales-choose-from-folder`);
-  await li.getByLabel(`Microsoft folder file for ${row}`).selectOption({ label: brief }); clk(`${tag}: Sales attaches a fake-drive brief`, "choose the file");
-  await li.getByText("Received").waitFor({ timeout: 15000 }); await shot(sales, `H-${tag}-sales-attached`);
-  const fid = sql(`select f.id from crm_files f join crm_file_cloud_items c on c.file_id = f.id where f.opportunity_id = '${S.OPP}' and f.label = '${brief}'`) || sql(`select f.id from crm_files f join crm_file_cloud_items c on c.file_id = f.id where f.opportunity_id = '${S.OPP}' and f.original_name = '${brief}'`);
-  expect(!!fid, "no CRM file row for the attached brief");
-  expect(sql(`select count(*) from crm_file_cloud_items where file_id = '${fid}'`) === "1" && sql(`select count(*) from crm_files where id = '${fid}' and kind = 'file' and purpose = 'brief'`) === "1", "attach did not record one stored file and one exact revision");
-  await sales.context().close();
-  // the brief is cleared and sent to the project; the PM receives and reviews it; members see it only after the review
-  must(await sel("omar", fid, "both"), "select attached brief");
-  const pm = await sess("pm", viewport); await pm.goto(`${BASE}/projects/${P}/documents`, { waitUntil: "networkidle" });
-  const rev = pm.getByRole("button", { name: /Review this change|Mark received/ }).first(); await tap(rev); clk(`${tag}: PM receipt`, "Review this change"); await pm.waitForLoadState("networkidle"); await pm.waitForTimeout(600); await shot(pm, `H-${tag}-pm-receipt`); await pm.context().close();
+  const done = await salesToProjectLater(tag, "cloud", viewport);
   // the creator (not the PM) opens the actual folder from My Work in ONE click, to the normal employee-signed-in address, no token in it
   const task = await newTask(`H ${tag} opening video`); const page = await sess("vid", viewport);
   await page.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" }); await tap(page.getByRole("link", { name: `H ${tag} opening video`, exact: true }).first()); clk(`${tag}: Creator opens the folder`, "My Work: open the task"); await page.waitForURL(/task=/);
@@ -450,16 +533,21 @@ const journey = async (tag, viewport) => {
   const path = (await page.getByTestId("task-folder-path").locator("span").innerText()).split("/").filter(Boolean);
   const want = (await cloud({ op: "folder", path })).body.id; const url = popup.url();
   expect(url === `https://fake-sharepoint.test/open/${want}`, `the opened address ${url} is not the scoped folder ${want}`); expect(!/token|access_token|sig=|code=/i.test(url), "the address carries a credential");
-  await popup.close();
+  // the person saves a file in the opened folder, then comes back to this tab: the list refreshes ONCE by itself (no Refresh list click); the manual button stays as the fallback
   await cloud({ op: "put", path, name: `opening-${tag}.pdf`, text: pdf(`creator work ${tag}`) });
-  await tap(page.getByRole("button", { name: "Refresh list" })); await page.getByTestId(`working-file-opening-${tag}.pdf`).waitFor();
+  await popup.close();
+  const before = await cloudCalls(); await page.evaluate(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+  await page.getByTestId(`working-file-opening-${tag}.pdf`).waitFor({ timeout: 15000 }); await page.waitForTimeout(1500);
+  const delta = (await cloudCalls()) - before; expect(delta > 0 && delta <= 12, `returning to the tab made ${delta} cloud requests (one refresh expected, not polling)`);
+  expect((await page.getByRole("button", { name: "Refresh list" }).count()) === 1, "the manual Refresh list fallback is gone");
   await tap(page.getByTestId(`working-file-opening-${tag}.pdf`).getByRole("button", { name: "Submit for review" })); clk(`${tag}: Creator submits once`, "Submit for review"); await page.getByTestId("submit-result").waitFor();
   expect(/verified|protected/i.test(await page.getByTestId("submit-result").innerText()), "submit result"); await shot(page, `H-${tag}-creator-submitted`); await page.context().close();
   expect(versions(task) === "1:awaiting" && evState(vId(task, 1)) === "verified", `versions ${versions(task)} evidence ${evState(vId(task, 1))}`);
-  const a = await reviewInUi(task, "approved", "ok"); await shot(a.pm, `H-${tag}-reviewer-approved`); await a.pm.context().close(); clk(`${tag}: Reviewer approves the exact revision`, "Approve this version");
-  expect(vStatus(task, 1) === "approved", "not approved: " + a.text.slice(0, 200));
+  const a = await reviewInUi(task, "approved", "ok", viewport); await shot(a.pm, `H-${tag}-reviewer-approved`); await a.pm.context().close(); clk(`${tag}: Reviewer opens Review`, "Open Review"); clk(`${tag}: Reviewer approves the exact revision`, "Approve this version");
+  expect(vStatus(task, 1) === "approved" && /Approved|approved/.test(a.after), "not approved on the exact version after reload: " + a.after.slice(0, 200));
+  results.push({ id: ++n, name: `${tag}: reviewer interactions (open Review, note, decision)`, kind: "interaction-count", pass: a.interactions <= 3, detail: `${a.interactions} (setup counted separately)` });
   expect(sql(`select count(*) from proj_output_protected_copies where version_id = '${vId(task, 1)}' and state = 'verified'`) === "1", "evidence");
-  return `${tag}: fake-drive brief attached (one stored file, one revision), received, folder opened in one click to ${url}, submitted once, approved`;
+  return `${done}; folder opened in one click to ${url}, submitted once, approved`;
 };
 await step("H1 Desktop: a brief saved only in the Microsoft folder is attached from Sales, the PM reviews it, the creator opens the exact task folder in one click, submits once and the reviewer approves that revision", "simulated", async () => journey("desktop", null));
 await step("H2 Phone (390 px, touch): the same journey end to end", "simulated", async () => journey("phone", { width: 390, height: 844 }));
@@ -537,6 +625,55 @@ await step("H7 A folder with another project's name under the same root is never
   await peer.context().close(); return `renamed folder untouched; versions ${c.versions}; peer: ${peerNote.slice(0, 80)}`;
 });
 
+await step("H8 Microsoft switched OFF: an ordinary uploaded file goes from Sales to a named PM review and a non-PM member opens the right bytes, with no Microsoft call", "real-local", async () => {
+  const before = await cloudCalls(); sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+  try {
+    const r = await salesToProjectLater("off", "upload", null);
+    expect((await cloudCalls()) === before, "a Microsoft call was made while the switch was off");
+    return r;
+  } finally { sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`); }
+});
+const crmObjects = () => Number(sql(`select count(*) from storage.objects where bucket_id = 'crm-files'`));
+await step("H9 Two screens attach the SAME Microsoft revision at the same moment: one stored object, one file, one binding; a retry reuses it", "simulated", async () => {
+  const name = "h9-simultaneous.pdf"; await cloud({ op: "put", path: ["Sales", YR, "OPP-FP-0001"], name, text: pdf("h9 once") });
+  const a = await sess("omar"), b = await sess("omar");
+  for (const pg of [a, b]) { await pg.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); }
+  await a.getByLabel("Document name").fill("H9 simultaneous"); await a.getByRole("button", { name: "Add to the list" }).click(); await a.getByText("H9 simultaneous").first().waitFor();
+  await b.reload({ waitUntil: "networkidle" });
+  for (const pg of [a, b]) { const li = pg.locator("li", { hasText: "H9 simultaneous" }); await li.getByRole("button", { name: "Add file" }).click(); await li.getByRole("button", { name: /Microsoft folder/ }).click(); await li.getByLabel("Microsoft folder file for H9 simultaneous").waitFor(); }
+  const o0 = crmObjects(), f0 = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`));
+  await Promise.all([a, b].map((pg) => pg.locator("li", { hasText: "H9 simultaneous" }).getByLabel("Microsoft folder file for H9 simultaneous").selectOption({ label: name })));
+  await a.waitForTimeout(5000);
+  expect(crmObjects() - o0 === 1, `stored objects +${crmObjects() - o0}`);
+  expect(Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`)) - f0 === 1, "more than one file row");
+  expect(sql(`select count(*) from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${name}'`) === "1", "more than one binding");
+  expect(sql(`select count(*) from crm_file_cloud_claims where file_id is null`) === "0", "a claim was left unfinished");
+  await shot(b, "H9-second-screen"); await a.context().close(); await b.context().close();
+  return `objects +1, files +1, one binding, no open claim`;
+});
+await step("H10 A Microsoft file that changed or went missing: Received row offers Add latest file directly; the old copy is kept and nothing is replaced until the person chooses", "simulated", async () => {
+  const bindings = (row) => sql(`select drive_item_id from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${row}'`);
+  const changedItem = bindings("h-desktop-brief-b.pdf"), goneItem = bindings("h-phone-brief-b.pdf");
+  expect(!!changedItem && !!goneItem, "setup: attached rows not found");
+  await cloud({ op: "edit", id: changedItem, text: pdf("brief B edited in the folder") }); await cloud({ op: "remove", id: goneItem });
+  const sales = await sess("omar"); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  await sales.getByRole("button", { name: "Check now" }).click(); clk("Sales sees a changed file", "Check now (optional)"); await sales.getByTestId("workspace-check").waitFor(); await sales.reload({ waitUntil: "networkidle" });
+  const rowChanged = sales.locator('[data-testid^="request-"]', { hasText: "H desktop brief B" }), rowGone = sales.locator('[data-testid^="request-"]', { hasText: "H phone brief B" });
+  expect(/Changed in Microsoft/.test(await rowChanged.innerText()) && /Missing in Microsoft/.test(await rowGone.innerText()), "changed and missing are not reported");
+  expect((await rowChanged.getByRole("button", { name: "Add latest file" }).count()) === 1 && (await rowGone.getByRole("button", { name: "Add latest file" }).count()) === 1, "Add latest file is not offered on the Received rows");
+  const oldFile = sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H desktop brief B'`);
+  await shot(sales, "H10-changed-and-missing-rows");
+  await rowChanged.getByRole("button", { name: "Add latest file" }).click(); clk("Sales attaches the latest file", "Add latest file");
+  expect(sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H desktop brief B'`) === oldFile, "the row was replaced before the person chose");
+  const chooser = rowChanged.getByRole("button", { name: /Microsoft folder/ }); await chooser.click(); const pick = rowChanged.getByLabel("Microsoft folder file for H desktop brief B"); await pick.waitFor();
+  await pick.selectOption({ label: "h-desktop-brief-b.pdf" }); clk("Sales attaches the latest file", "choose the file"); await sales.waitForTimeout(3000);
+  const newFile = sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H desktop brief B'`);
+  expect(newFile !== oldFile, "the chosen latest file did not replace the row");
+  expect(sql(`select count(*) from crm_files where id = '${oldFile}' and deleted_at is null`) === "1", "the old copy was removed");
+  expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H phone brief B' and file_id is not null`) === "1", "the missing file's row was cleared automatically");
+  await shot(sales, "H10-after-add-latest"); await sales.context().close();
+});
+
 // ---------------------------------------------------------------- G. reassignment: a peer keeps read access before and after, and gains nothing else
 await step("G1 Peer reads the quote before and after the enquiry is reassigned; the former owner still reads; nobody gains edit, handover or approval rights from reading", "real-local", async () => {
   // an OPEN enquiry (a won one cannot be reassigned), with a quote
@@ -552,7 +689,7 @@ await step("G1 Peer reads the quote before and after the enquiry is reassigned; 
   expect(bad.length === 0, bad.join("; "));
   const ok = await rpc("lina", "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_state: "awaiting_client" }); expect(ok.ok, "new owner cannot act: " + ok.error);
 });
-fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ results, clicks, counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
+fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} passed`);
 process.exit(results.every((r) => r.pass) ? 0 : 1);

@@ -88,7 +88,10 @@ create table if not exists proj_output_pilot_submissions (
   workspace_id  uuid not null references file_workspaces(id),
   requested_by  uuid not null references auth.users(id),
   requested_at  timestamptz not null default now(),
-  source_sha256 text check (source_sha256 is null or source_sha256 ~ '^[0-9a-f]{64}$')
+  source_sha256 text check (source_sha256 is null or source_sha256 ~ '^[0-9a-f]{64}$'),
+  source_item_id text,
+  source_version_id text,
+  language text check (language is null or language in ('en', 'ar'))
 );
 alter table proj_output_pilot_submissions enable row level security;
 revoke all on table proj_output_pilot_submissions from public, anon, authenticated;
@@ -262,9 +265,10 @@ begin
     set observed_name = excluded.observed_name, observed_etag = excluded.observed_etag, observed_version = excluded.observed_version, observed_size = excluded.observed_size,
         observed_at = now(), state = excluded.state, recorded_by = excluded.recorded_by,
         task_id = coalesce(file_item_refs.task_id, excluded.task_id), language = coalesce(file_item_refs.language, excluded.language)
-    where file_item_refs.task_id is not distinct from excluded.task_id or file_item_refs.task_id is null     -- an item of another task is never overwritten
+    where (file_item_refs.task_id is not distinct from excluded.task_id or file_item_refs.task_id is null)     -- an item of another task or language is never overwritten (it was moved: it is not re-bound)
+      and (file_item_refs.language is not distinct from excluded.language or file_item_refs.language is null)
   returning id into v_id;
-  if v_id is null then raise exception 'That item belongs to another task' using errcode = '23505'; end if;
+  if v_id is null then raise exception 'That item belongs to another task or language' using errcode = '23505'; end if;
   return v_id;
 end;
 $$;
@@ -311,13 +315,23 @@ returns uuid
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare s proj_output_pilot_submissions; c proj_output_protected_copies; v_id uuid;
+declare s proj_output_pilot_submissions; c proj_output_protected_copies; v proj_task_output_versions; f proj_files; v_id uuid;
 begin
-  select * into s from proj_output_pilot_submissions where version_id = p_version;
+  select * into s from proj_output_pilot_submissions where version_id = p_version for update;
   if not found then raise exception 'No pilot submission for this version' using errcode = 'P0002'; end if;
+  select * into v from proj_task_output_versions where id = p_version;
+  -- the attested evidence must be the one the submission itself recorded: the same source item and revision, the same digest (calculated by the server from the bytes it stored), the
+  -- stored review file's own size, and the task and workspace the version belongs to. A caller's values alone never establish this.
+  if s.source_sha256 is null or s.source_item_id is null or s.source_version_id is null then raise exception 'This submission recorded no source digest, so it cannot carry evidence' using errcode = '23514'; end if;
+  if lower(p_sha256) is distinct from s.source_sha256 then raise exception 'The evidence digest does not match the submitted file' using errcode = '23514'; end if;
+  if p_source_item is distinct from s.source_item_id or p_source_version is distinct from s.source_version_id then raise exception 'The evidence is not for the file and revision that were submitted' using errcode = '23514'; end if;
+  select * into f from proj_files where id = v.file_id and project_id = v.project_id and deleted_at is null;
+  if not found or f.size_bytes is distinct from p_size then raise exception 'The evidence is not for the stored copy of this submission' using errcode = '23514'; end if;
+  if p_protected_item is null or p_protected_item = p_source_item then raise exception 'The protected copy must be a different item from the source' using errcode = '23514'; end if;
+  if not exists (select 1 from file_workspaces w where w.id = s.workspace_id and w.scope_kind = 'project' and w.scope_id = v.project_id) then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
   select * into c from proj_output_protected_copies where version_id = p_version;
   if found then
-    if c.protected_item_id = p_protected_item and c.protected_version_id = p_protected_version and c.sha256 = lower(p_sha256) then return c.id; end if;
+    if c.protected_item_id = p_protected_item and c.protected_version_id = p_protected_version and c.sha256 = lower(p_sha256) and c.source_item_id = p_source_item and c.source_version_id = p_source_version then return c.id; end if;
     raise exception 'This version already has a protected copy' using errcode = '23505';
   end if;
   insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, recorded_by)
@@ -353,28 +367,28 @@ create table if not exists proj_output_approval_checks (
 alter table proj_output_approval_checks enable row level security;
 revoke all on table proj_output_approval_checks from public, anon, authenticated;
 
-create or replace function proj_pilot_approval_check_record(p_version uuid, p_actor uuid, p_protected_version text, p_sha256 text)
-returns uuid
+-- ONE transaction for an approval of a pilot submission. The trusted server has JUST re-read the protected copy and passes what it saw (version and digest). In this single call the
+-- database acts for the verified reviewer, confirms the evidence is still verified and equal to what was seen and the switch is on, records the check, runs the ordinary decision
+-- function (which re-checks authority and that this is the current version) and lets the approval guard consume the check. A refusal or an interruption rolls ALL of it back, so no usable
+-- check can outlive a decision; a later attempt must be verified again. Service role only.
+create or replace function proj_pilot_decide_approved(p_actor uuid, p_version uuid, p_protected_version text, p_sha256 text, p_note text)
+returns jsonb
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
-declare c proj_output_protected_copies; v_id uuid;
+declare c proj_output_protected_copies; r jsonb; v proj_task_output_versions;
 begin
+  perform file_act_as(p_actor);
+  select * into v from proj_task_output_versions where id = p_version for update;
+  if not found then raise exception 'Version not found' using errcode = 'P0002'; end if;
   select * into c from proj_output_protected_copies where version_id = p_version for share;
   if not found or c.state <> 'verified' then raise exception 'The protected copy is not verified' using errcode = '23514'; end if;
   if c.protected_version_id <> p_protected_version or c.sha256 <> lower(p_sha256) then raise exception 'The fresh check does not match the recorded copy' using errcode = '23514'; end if;
-  insert into proj_output_approval_checks (version_id, checked_by, protected_version_id, sha256) values (p_version, p_actor, p_protected_version, lower(p_sha256)) returning id into v_id;
-  return v_id;
+  insert into proj_output_approval_checks (version_id, checked_by, protected_version_id, sha256) values (p_version, p_actor, p_protected_version, lower(p_sha256));
+  r := proj_decide_task_output(p_version, 'approved', p_note);
+  delete from proj_output_approval_checks where version_id = p_version and consumed_at is null;
+  return r;
 end;
-$$;
-
--- Server-only: a decision that was refused or interrupted leaves NO usable check behind.
-create or replace function proj_pilot_approval_check_discard(p_version uuid, p_actor uuid)
-returns void
-language sql security definer
-set search_path = public, pg_temp
-as $$
-  delete from proj_output_approval_checks where version_id = p_version and checked_by = p_actor and consumed_at is null;
 $$;
 
 -- One submission, one claim. Before any byte is stored the caller CLAIMS the submission's stable identity together with the SHA-256 of the exact source revision it read. A second
@@ -385,6 +399,9 @@ create table if not exists proj_pilot_submission_claims (
   client_key    text not null,
   workspace_id  uuid not null references file_workspaces(id),
   source_sha256 text not null check (source_sha256 ~ '^[0-9a-f]{64}$'),
+  source_item_id text not null,
+  source_version_id text not null,
+  language      text not null check (language in ('en', 'ar')),
   state         text not null default 'open' check (state in ('open', 'done')),
   version_id    uuid references proj_task_output_versions(id),
   claimed_by    uuid not null references auth.users(id),
@@ -413,7 +430,7 @@ end;
 $$;
 revoke all on function proj_pilot_submit_check(uuid, uuid) from public, anon, authenticated;
 
-create or replace function proj_pilot_submission_claim(p_task uuid, p_client_key text, p_workspace uuid, p_sha256 text)
+create or replace function proj_pilot_submission_claim(p_task uuid, p_client_key text, p_workspace uuid, p_sha256 text, p_item text, p_version text, p_language text)
 returns jsonb
 language plpgsql security definer
 set search_path = public, pg_temp
@@ -423,11 +440,12 @@ begin
   w := proj_pilot_submit_check(p_task, p_workspace);
   if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
   if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then raise exception 'The source digest is required' using errcode = '22023'; end if;
-  insert into proj_pilot_submission_claims (task_id, client_key, workspace_id, source_sha256, claimed_by) values (p_task, p_client_key, w.id, p_sha256, auth.uid()) on conflict do nothing;
+  if p_item is null or p_version is null or p_language not in ('en', 'ar') then raise exception 'The source file and language are required' using errcode = '22023'; end if;
+  insert into proj_pilot_submission_claims (task_id, client_key, workspace_id, source_sha256, source_item_id, source_version_id, language, claimed_by) values (p_task, p_client_key, w.id, p_sha256, p_item, p_version, p_language, auth.uid()) on conflict do nothing;
   get diagnostics n = row_count;
   select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
   if c.workspace_id <> w.id then raise exception 'That submission belongs to another workspace' using errcode = '23514'; end if;
-  if c.source_sha256 <> p_sha256 then return jsonb_build_object('state', 'mismatch'); end if;
+  if c.source_sha256 <> p_sha256 or c.source_item_id <> p_item or c.source_version_id <> p_version or c.language <> p_language then return jsonb_build_object('state', 'mismatch'); end if;
   if c.state = 'done' then return jsonb_build_object('state', 'done', 'version_id', c.version_id); end if;
   if n = 1 then return jsonb_build_object('state', 'claimed'); end if;                -- inserted by THIS call
   if c.claimed_at < now() - interval '5 minutes' then
@@ -468,7 +486,7 @@ begin
   if c.claimed_by <> auth.uid() then raise exception 'This submission is being made by someone else' using errcode = '23514'; end if;
   r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
   v_id := (r->>'id')::uuid;
-  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, source_sha256) values (v_id, w.id, auth.uid(), p_sha256) on conflict (version_id) do nothing;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, source_sha256, source_item_id, source_version_id, language) values (v_id, w.id, auth.uid(), p_sha256, c.source_item_id, c.source_version_id, c.language) on conflict (version_id) do nothing;
   update proj_pilot_submission_claims set state = 'done', version_id = v_id where task_id = p_task and client_key = p_client_key;
   return r;
 end;
@@ -543,12 +561,12 @@ revoke all on function file_folder_authority(text, uuid, uuid), file_workspace_g
 grant execute on function file_folder_authority(text, uuid, uuid), file_workspace_get(text, uuid),
   file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
 
-revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_guard() from public, anon, authenticated;
-revoke all on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text), proj_pilot_submission_release(uuid, text) from public, anon;
-grant execute on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text), proj_pilot_submission_release(uuid, text) to authenticated;
-revoke all on function proj_pilot_approval_check_discard(uuid, uuid), file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) from public, anon, authenticated;
+revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_decide_approved(uuid, uuid, text, text, text), proj_pilot_approval_guard() from public, anon, authenticated;
+revoke all on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text, text, text, text), proj_pilot_submission_release(uuid, text) from public, anon;
+grant execute on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text, text, text, text), proj_pilot_submission_release(uuid, text) to authenticated;
+revoke all on function file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_check_discard(uuid, uuid), file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) to service_role;
+    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_decide_approved(uuid, uuid, text, text, text), file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) to service_role;
   end if;
 end $$;

@@ -34,15 +34,9 @@ export type OfferableResult = { kind: "ok"; files: OfferableFile[] } | { kind: "
 export async function loadOfferableFiles(opportunityId: string, client?: SupabaseClient): Promise<OfferableResult> {
   try {
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
-    const [files, proposals] = await Promise.all([
-      db.from("crm_files").select("id, label, original_name, size_bytes, purpose, mime_type, kind, deleted_at")
-        .eq("opportunity_id", opportunityId).eq("kind", "file").is("deleted_at", null).eq("purpose", "brief")
-        .in("mime_type", ["application/pdf", "image/jpeg", "image/png", "image/webp"]).order("created_at", { ascending: false }),
-      db.from("crm_proposals").select("file_id").eq("opportunity_id", opportunityId).not("file_id", "is", null),
-    ]);
-    if (files.error || proposals.error) { console.error("[crm] offerable files read failed", (files.error ?? proposals.error)?.message); return { kind: "failed" }; }
-    const linked = new Set((proposals.data ?? []).map((p: { file_id: string }) => p.file_id));     // a proposal-linked file is never offered, whatever it is labelled
-    return { kind: "ok", files: (files.data ?? []).filter((f: { id: string }) => !linked.has(f.id)).map((f: { id: string; label: string | null; original_name: string | null; size_bytes: number | null; purpose: string }) => ({ id: f.id, label: f.label ?? f.original_name ?? "File", name: f.original_name ?? "", sizeBytes: f.size_bytes, purpose: f.purpose })) };
+    const { data, error } = await db.rpc("crm_handover_offerable_files", { p_opportunity: opportunityId });     // the database applies the SAME eligibility rule as clearing and selecting
+    if (error) { console.error("[crm] offerable files read failed", error.message); return { kind: "failed" }; }
+    return { kind: "ok", files: ((data ?? []) as { id: string; label: string; name: string; size_bytes: number | null; purpose: string }[]).map((f) => ({ id: f.id, label: f.label, name: f.name, sizeBytes: f.size_bytes, purpose: f.purpose })) };
   } catch (e) { console.error("[crm] offerable files read threw", e); return { kind: "failed" }; }
 }
 

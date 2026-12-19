@@ -19,9 +19,9 @@ export interface WorkspaceStore {
   /** When the cloud was last observed for this workspace (ISO time), or null. */
   lastChecked?(workspaceId: string): Promise<string | null>;
   /** Server-only: record that THIS decision's fresh check passed (bound to the deciding person and the exact protected version and bytes). */
-  recordApprovalCheck?(versionId: string, c: { protectedVersionId: string; sha256: string }): Promise<void>;
+  /** ONE database transaction: check, decision and consumption together. A refusal or an interruption leaves nothing usable behind. */
+  decideApproved?(versionId: string, c: { protectedVersionId: string; sha256: string }, note: string | null): Promise<Record<string, unknown>>;
   /** Server-only: remove any unused approval check of this person for this version (a refused or interrupted decision leaves nothing reusable). */
-  discardApprovalChecks?(versionId: string): Promise<void>;
   bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
   listRecorded(workspaceId: string): Promise<RecordedItem[]>;
   recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
@@ -65,13 +65,33 @@ export async function isUnderRoot(d: Deps, item: CloudItem, rootId: string): Pro
   return false;
 }
 
-/** The stored folder identity must still be a real folder of THIS library, named as recorded, and still under the configured library root. If it has been moved out or replaced, nothing is read or written there. Returns a plain sentence when it is not, or null when it is fine. */
+/** The id of the configured library root. "root" is Graph's alias: the real parent id of the top-level folders is looked up, so an ancestry walk can compare ids. */
+async function libraryRootId(d: Deps): Promise<string | null> {
+  if (d.rootFolderId !== "root") return d.rootFolderId;
+  const r = await d.port.getItem("root"); return r && r.isFolder ? r.id : null;
+}
+
+/**
+ * The stored folder identity must still be a real folder of THIS library with the COMPLETE canonical ancestry recorded at binding: its own name and every parent name up to the
+ * configured library root (for example Sales / 2027 / OPP-0001). The same name moved to another year or branch, a folder replaced by a look-alike, or one moved out of the library
+ * is refused: nothing is read or written there. Returns a plain sentence when it is not, or null when it is fine.
+ */
 export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<string | null> {
+  const lost = "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
   try {
-    const root = await d.port.getItem(ws.rootItemId);
-    if (!root || !root.isFolder || root.isShortcut || root.driveId !== d.driveId) return "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
-    const last = ws.pathKey.split("/").pop();
-    if (root.name !== last || !(await isUnderRoot(d, root, d.rootFolderId))) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
+    const segs = ws.pathKey.split("/").filter(Boolean);
+    let cur = await d.port.getItem(ws.rootItemId);
+    if (!cur || !cur.isFolder || cur.isShortcut || cur.driveId !== d.driveId || !segs.length) return lost;
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (cur.name !== segs[i]) return lost;
+      if (!cur.parentId) return lost;
+      const parent: CloudItem | null = await d.port.getItem(cur.parentId);
+      if (!parent || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId) return lost;
+      cur = parent;
+      if (i === 0) break;
+    }
+    const lib = await libraryRootId(d);
+    if (!lib || cur.id !== lib) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
     return null;
   } catch { return "The working folder could not be checked just now. Nothing was changed. Try again."; }
 }
@@ -107,8 +127,8 @@ export async function checkNow(d: Deps, ws: Workspace, classify: Classify) {
     for (const it of seen.values()) {
       const c = classify(it);
       if (!c) { unmatched.push(it.name); continue; }
-      await d.store.recordItem(ws.id, { driveItemId: it.id, name: it.name, etag: it.etag, versionId: it.versionId, size: it.size, ...c, state: "matched" });
-      matched.push(it.name);
+      try { await d.store.recordItem(ws.id, { driveItemId: it.id, name: it.name, etag: it.etag, versionId: it.versionId, size: it.size, ...c, state: "matched" }); matched.push(it.name); }
+      catch (e) { if (/another task or language/.test(e instanceof Error ? e.message : "")) unmatched.push(it.name); else throw e; }   // an item moved to a different task or language folder is not re-bound: it is reported, not trusted
     }
     const missing: string[] = [];
     if (!incomplete) {
@@ -140,7 +160,12 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
   const now = d.now ?? (() => new Date());
   try {
     const done = await d.store.getProtectedCopy(o.versionId);
-    if (done) return { status: "verified", copy: done, reused: true };
+    if (done) {                                                                              // a saved copy alone is not "verified now": it is re-read and re-hashed, otherwise the answer says only that it was already submitted
+      const again = await verifyEvidence(d, o.versionId, o.maxBytes, o.protectedFolderName);
+      if (again.status === "ok") return { status: "verified", copy: again.copy, reused: true };
+      if (again.status === "off") return off;
+      return { status: "unavailable", message: `Already submitted. Its protected copy could not be re-checked just now (${again.message}).` };
+    }
     await d.store.beginSubmission?.(o.versionId, ws.id);                                     // from here the version cannot be approved until verified evidence is bound                      // double click / retry after a lost answer: no second copy
     const src = await d.port.getItem(o.sourceItemId);
     if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };

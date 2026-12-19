@@ -17,7 +17,7 @@ const MAX_HOPS = 3;
 const MAX_PERMISSION_PAGES = 5;
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
 
-export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string; /** Our own application (client) id: the only application allowed to write in the Protected area. */ clientId?: string };
+export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string; /** Our own application (client) id: the only application allowed to write in the Protected area. */ clientId?: string; /** Object ids of the people or groups EXPECTED to read the Protected area (the reviewers). A reader not listed here is unexpected, so protection is not proven. Empty: no person or group may be listed at all. */ readerIds?: string[] };
 
 export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const f = deps.fetchImpl ?? fetch;
@@ -155,8 +155,10 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
           if (roles.length === 0) return "unknown";
           if (g.inheritedFrom?.id && g.inheritedFrom.id !== deps.protectedRootId) return "inherited";   // inherited from the project or library: ordinary staff access
           if (apps.some((a: any) => a.id !== deps.clientId)) return "inherited";            // an unexpected application
+          if (apps.length > 0 && people.length > 0) return "unknown";                        // a mixed application and person grant cannot be judged entry by entry
           if (apps.length > 0) { if (roles.some((r) => r === "write" || r === "owner")) appWrites = true; continue; }
           if (roles.some((r) => r !== "read")) return "inherited";                          // a person or group may only read: no view-plus-edit, no delete
+          if (!people.every((x: any) => typeof x.id === "string" && (deps.readerIds ?? []).includes(x.id))) return "unknown";   // a reader nobody named as the expected audience (reviewers) is unexpected: not proof
         }
         return appWrites ? "restricted" : "unknown";
       } catch { return "unknown"; }

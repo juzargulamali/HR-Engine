@@ -61,6 +61,21 @@ as $$
 $$;
 revoke all on function crm_file_is_handover_eligible(uuid) from public, anon, authenticated;
 
+-- The list OFFERED to the owner is the same rule, not a lookalike filter: only files that crm_file_is_handover_eligible accepts, and only display fields. Readable by whoever may read the enquiry.
+create or replace function crm_handover_offerable_files(p_opportunity uuid)
+returns table (id uuid, label text, name text, size_bytes bigint, purpose text)
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null or not crm_handover_can_read(p_opportunity) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return query select f.id, coalesce(f.label, f.original_name, 'File'), coalesce(f.original_name, ''), f.size_bytes, f.purpose
+               from crm_files f where f.opportunity_id = p_opportunity and crm_file_is_handover_eligible(f.id) order by f.created_at desc;
+end;
+$$;
+revoke all on function crm_handover_offerable_files(uuid) from public, anon;
+grant execute on function crm_handover_offerable_files(uuid) to authenticated;
+
 create table if not exists crm_file_clearances (
   id                 uuid primary key default gen_random_uuid(),
   file_id            uuid not null references crm_files(id),

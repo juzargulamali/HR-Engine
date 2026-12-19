@@ -4,14 +4,14 @@ import { IncompatibleScope } from "@/lib/m365/store";
 import type { Runtime } from "@/lib/m365/runtime";
 
 // The staff-facing cloud actions, against the in-memory drive and a stubbed database. SIMULATED: no Microsoft service is contacted.
-const state = vi.hoisted(() => ({ runtime: null as unknown, client: null as unknown }));
+const state = vi.hoisted(() => ({ runtime: null as unknown, client: null as unknown, admin: null as unknown }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 vi.mock("@/lib/m365/context", () => ({
-  db: async () => state.client, adminClient: () => null,
+  db: async () => state.client, adminClient: () => state.admin,
   scopeOf: async (_c: unknown, kind: string, id: string) => ({ kind, id, companyId: "co", ref: "UAE-P-1", segments: [kind === "project" ? "Projects" : "Sales", "2027", "UAE-P-1"] }),
   runtimeFor: async () => state.runtime,
 }));
-import { checkWorkspaceNow, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
+import { attachCloudFile, checkWorkspaceNow, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
 
 const P = "00000000-0000-4000-8000-000000000001", T = "00000000-0000-4000-8000-000000000002";
 type Authority = "provision" | "task" | "read" | null;
@@ -28,13 +28,15 @@ function world(o: { enabled?: boolean; authority?: Authority; wsThrows?: boolean
   };
   return { drive, calls, ws, store };
 }
+/** The workspace folder at its COMPLETE canonical place: library root / Projects / 2027 / UAE-P-1. */
+const canonRoot = async (w: ReturnType<typeof world>) => { let p = "root"; for (const seg of ["Projects", "2027", "UAE-P-1"]) p = (await w.drive.ensureFolder(p, seg)).id; return p; };
 const rt = (w: ReturnType<typeof world>): Runtime => ({ deps: { enabled: true, port: w.drive, store: w.store as never, rootFolderId: "root", driveId: w.drive.driveId, protectedRootId: w.drive.protectedRootId }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root" });
 const stubClient = (o: { outputLabel?: string | null; inputs?: { label: string; language: string; state?: string; replaced_by?: string | null }[]; projectId?: string; planned?: string | null } = {}) => ({
   from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: table === "proj_dp_lines" ? (o.planned !== undefined ? { id: "line-1" } : null) : table === "proj_trk_line_ext" ? { language: o.planned ?? null } : { id: T, project_id: o.projectId ?? P, output_label: o.outputLabel === undefined ? "Opening video" : o.outputLabel }, error: null }) }) }) }),
   rpc: async (fn: string) => fn === "proj_project_handover_id" ? { data: o.inputs ? "h-1" : null, error: null } : fn === "proj_handover_inputs" ? { data: (o.inputs ?? []).map((i) => ({ state: "available", replaced_by: null, received_at: null, ...i })), error: null } : { data: null, error: { message: "unexpected" } },
 });
 const use = (w: ReturnType<typeof world>, c = stubClient()) => { state.runtime = rt(w); state.client = c; };
-beforeEach(() => { state.runtime = null; state.client = null; });
+beforeEach(() => { state.runtime = null; state.client = null; state.admin = null; });
 
 describe("nothing touches the cloud before the switches, the person's rights and the workspace scope are confirmed", () => {
   const actions: [string, (k?: never) => Promise<unknown>][] = [
@@ -70,7 +72,7 @@ describe("nothing touches the cloud before the switches, the person's rights and
 
 describe("Check now only looks", () => {
   it("makes no folder, even when a project task has no folders yet, and reads only inside the workspace", async () => {
-    const w = world({ authority: "read" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root; w.drive.requests.length = 0;
+    const w = world({ authority: "read" }); const root = (await canonRoot(w)); w.ws.rootItemId = root; w.drive.requests.length = 0;
     w.drive.put(root, "notes.txt", new Uint8Array([1])); use(w);
     expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: true });
     expect(w.drive.stop("ensureFolder")).toBe(0);
@@ -89,7 +91,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect(w.drive.stop("ensureFolder")).toBe(0);
   });
   it("one valid language is used and the other is refused; no information or both gives two independent languages", async () => {
-    const w = world({ authority: "task" }); w.ws.rootItemId = (await w.drive.ensureFolder("root", "UAE-P-1")).id;
+    const w = world({ authority: "task" }); w.ws.rootItemId = (await canonRoot(w));
     use(w, stubClient({ inputs: [{ label: "Client brief", language: "ar" }] }));
     expect(await getTaskFileContext(P, T)).toMatchObject({ languages: ["ar"], inputs: [{ label: "Client brief", language: "ar" }] });
     expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: false, message: expect.stringContaining("Arabic only") });
@@ -111,7 +113,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect((await getTaskFileContext(P, T)).inputs.map((i) => i.label)).toEqual(["Current drawing"]);
   });
   it("a file outside this task's folder for this language is refused before a single byte is read", async () => {
-    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root;
+    const w = world({ authority: "task" }); const root = (await canonRoot(w)); w.ws.rootItemId = root;
     use(w);
     await openTaskFolder(P, T, "en");
     const outside = w.drive.put(root, "elsewhere.pdf", new Uint8Array([1, 2]));
@@ -121,7 +123,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect(w.drive.stop("readVersion")).toBe(0);
   });
   it("a file that changed after it was listed says so plainly", async () => {
-    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root;
+    const w = world({ authority: "task" }); const root = (await canonRoot(w)); w.ws.rootItemId = root;
     use(w);
     const f = await openTaskFolder(P, T, "en");
     const lf = (await w.drive.ensureFolder((await w.drive.ensureFolder(root, "Work")).id, T)); const lang = await w.drive.ensureFolder(lf.id, "en");
@@ -130,5 +132,90 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect(f.ok).toBe(true);
     expect(await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: item.id, versionId: stale })).toMatchObject({ ok: false, message: "This file changed. Select the latest version." });
     expect(w.drive.stop("readVersion")).toBe(0);
+  });
+});
+
+describe("the stored folder must keep its COMPLETE canonical ancestry", () => {
+  it("the same name moved to another year or another branch is refused, before anything is read", async () => {
+    const w = world({ authority: "read" }); const root = await canonRoot(w); w.ws.rootItemId = root; use(w);
+    expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: true });                                   // in place: fine
+    const y2028 = (await w.drive.ensureFolder((await w.drive.ensureFolder("root", "Projects")).id, "2028")).id;
+    w.drive.move(root, y2028);                                                                                     // same final name, another year
+    expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: false, message: expect.stringMatching(/not where it was prepared/) });
+    const other = (await w.drive.ensureFolder((await w.drive.ensureFolder("root", "Archive")).id, "2027")).id;
+    w.drive.move(root, other);                                                                                     // a look-alike branch
+    expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: false });
+  });
+});
+
+// The Sales attach: claim first, store the exact revision, register it. A lost reply after the database committed must never delete the committed bytes; a definite refusal removes only unreferenced bytes.
+describe("attach from the Microsoft folder: simultaneous, refused and lost-reply registrations", () => {
+  const OPP = "00000000-0000-4000-8000-0000000000a1";
+  const PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+  type Mode = "ok" | "refused" | "lost-reply";
+  function attachWorld(mode: Mode) {
+    const w = world({ authority: "provision" }); const log: string[] = [];
+    const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { state: string; file?: string }>();
+    const client = {
+      auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
+      rpc: async (fn: string, a: Record<string, unknown>) => {
+        log.push(fn);
+        if (fn === "crm_create_upload_intent") return { data: [{ intent_id: "i1" }], error: null };
+        if (fn === "crm_get_upload_intent") return { data: [{ id: "i1", final_path: "co/opp/brief.pdf" }], error: null };
+        if (fn === "crm_register_uploaded_file") {
+          if (mode === "refused") return { data: null, error: { message: "refused: not allowed" } };
+          files.set("f-1", "co/opp/brief.pdf");                                                       // the database committed
+          return mode === "lost-reply" ? { data: null, error: { message: "fetch failed" } } : { data: "f-1", error: null };
+        }
+        if (fn === "crm_file_request_save") return { data: "r-1", error: null };
+        return { data: null, error: null, a };
+      },
+    };
+    const adm = {
+      rpc: async (fn: string, a: Record<string, unknown>) => {
+        log.push(fn); const key = `${a.p_item}/${a.p_version}`;
+        if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { claims.set(key, { state: "claimed" }); return { data: { state: "claimed" }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file } : { state: "busy" }, error: null }; }
+        if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file) claims.delete(key); return { data: null, error: null }; }
+        if (fn === "crm_file_attach_cloud") { bindings.push(String(a.p_file)); const c = claims.get(key); if (c) c.file = String(a.p_file); return { data: a.p_file, error: null }; }
+        return { data: null, error: null };
+      },
+      storage: { from: () => ({ upload: async (path: string) => { objects.add(path); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
+      from: () => ({ select: () => ({ eq: (_c: string, path: string) => ({ is: () => ({ maybeSingle: async () => ({ data: [...files.values()].includes(path) ? { id: "f-1" } : null, error: null }) }) }) }) }),
+    };
+    return { w, log, objects, files, bindings, claims, client, adm };
+  }
+  const setup = async (mode: Mode) => {
+    const t = attachWorld(mode); const root = await canonRoot(t.w); t.w.ws.rootItemId = root;
+    const item = t.w.drive.put(root, "brief.pdf", PDF);
+    state.runtime = rt(t.w); state.client = t.client; state.admin = t.adm;
+    return { ...t, item };
+  };
+  const run = (item: { id: string; versionId: string | null }) => attachCloudFile({ opportunityId: OPP, label: "Client brief", kind: "client_brief", itemId: item.id, versionId: item.versionId ?? "" });
+
+  it("a clean attach stores one object, one file and one binding", async () => {
+    const t = await setup("ok");
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
+  });
+  it("two simultaneous attaches: one succeeds, the other is told it is busy and stores nothing", async () => {
+    const t = await setup("ok");
+    const [a, b] = await Promise.all([run(t.item), run(t.item)]);
+    expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1);
+    expect([a, b].find((x) => !x.ok)?.message).toMatch(/already being attached/);
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
+  });
+  it("a definite refusal removes only the unreferenced bytes and releases the claim", async () => {
+    const t = await setup("refused");
+    expect(await run(t.item)).toMatchObject({ ok: false });
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+  });
+  it("a lost reply after a committed registration keeps the committed bytes and finishes the attach, with no duplicate", async () => {
+    const t = await setup("lost-reply");
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect(t.log).not.toContain("storage.remove");
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
+    // the person retries anyway: the finished file is reused, nothing is stored twice
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect([t.objects.size, t.files.size, new Set(t.bindings).size]).toEqual([1, 1, 1]);   // the database keeps ONE binding per file (on conflict do nothing)
   });
 });

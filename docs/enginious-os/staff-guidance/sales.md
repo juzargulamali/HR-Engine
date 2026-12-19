@@ -359,10 +359,10 @@ Everyone with Sales access in your company can view the company's enquiries, inc
 - links: Enquiries -> /sales/opportunities
 - screens: /sales/opportunities/[id]
 
-On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder goes to the enquiry's folder and Check now is an optional refresh; neither appears when it is off.
+On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder opens the enquiry's folder in Microsoft under your own sign-in (one click, no sharing link) and Check now is an optional refresh that only looks; neither appears when it is off.
 
 1. Add each document you need under Documents to collect, with who chases it.
-2. For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so and shows it as missing if it is moved or deleted; choose the latest file again.
+2. For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.
 3. If it is wrong, press Needs revision; if it is not needed, press Not needed.
 4. Only the owner or a founder changes the list; everyone in Sales can read it.
 

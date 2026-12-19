@@ -102,7 +102,7 @@ describe("graph adapter", () => {
     await expect(down.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).rejects.toMatchObject({ kind: "unavailable" });
   });
   it("proves an item restricted only from its OWN complete permission list: no link, no other application, no person above read, our app can write; anything missing, partial or unidentified is not proof", async () => {
-    const mkp = (pages: unknown[][], status = 200) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app",
+    const mkp = (pages: unknown[][], status = 200) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", readerIds: ["rev"],
       fetchImpl: (async () => { const v = pages[Math.min(i, pages.length - 1)]; const last = i >= pages.length - 1; i++; return json({ value: v, ...(last ? {} : { "@odata.nextLink": "https://graph.microsoft.com/v1.0/next" }) }, status); }) as unknown as typeof fetch }); };
     const app = { grantedToV2: { application: { id: "app" } }, roles: ["write"] };
     const reader = { grantedToV2: { user: { id: "rev" } }, roles: ["read"] };
@@ -113,6 +113,9 @@ describe("graph adapter", () => {
     expect(await mkp([[app, { grantedToV2: { application: { id: "other-app" } }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");   // an unexpected application
     expect(await mkp([[app, { grantedToV2: { user: { id: "x" } }, roles: ["read"], inheritedFrom: { id: "PROJECT" } }]]).protectionOf("F")).toBe("inherited");
     expect(await mkp([[app, { link: { type: "view" }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");                       // direct sharing link
+    expect(await mkp([[app, { grantedToV2: { user: { id: "stranger" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");   // a reader nobody named as the expected audience
+    expect(await mkp([[app, { grantedToV2: { group: { id: "all-staff" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");   // an arbitrary read group
+    expect(await mkp([[app, { grantedToIdentitiesV2: [{ application: { id: "app" } }, { user: { id: "rev" } }], roles: ["write"] }]]).protectionOf("F")).toBe("unknown");   // a mixed application and person grant
     expect(await mkp([[app, { roles: ["read"] }]]).protectionOf("F")).toBe("unknown");          // an entry that does not say who it is for
     expect(await mkp([[reader]]).protectionOf("F")).toBe("unknown");                            // our own grant is not visible: the list is not the real one
     expect(await mkp([[{ ...app, roles: ["read"] }, reader]]).protectionOf("F")).toBe("unknown");   // the app cannot write: not a usable protected area

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { getTaskFileContext, getWorkspaceView, openTaskFolder, openWorkspace, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
@@ -21,6 +21,20 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
   const [result, setResult] = useState<Record<string, SubmitView>>({});
   const [pending, start] = useTransition();
   const [prep, setPrep] = useState<string | null>(null);
+  // After the person opened the folder and comes back to this tab, refresh THAT task and language ONCE (no polling). "Refresh list" stays as the manual fallback.
+  const returning = useRef<Set<"en" | "ar">>(new Set());
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "hidden") return; const ls = [...returning.current]; returning.current.clear();
+      for (const l of ls) start(async () => {
+        const f = await openTaskFolder(projectId, taskId, l);
+        setFolders((p) => ({ ...p, [l]: f }));
+        if (f.ok) setLoadedAt((p) => ({ ...p, [l]: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }));
+      });
+    };
+    window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [projectId, taskId, start]);
   useEffect(() => {
     let live = true;
     Promise.all([getWorkspaceView("project", projectId), getTaskFileContext(projectId, taskId)])
@@ -40,7 +54,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
     if (opener) { if (f.ok && f.webUrl) { opener.opener = null; opener.location.href = f.webUrl; } else opener.close(); }   // the person lands IN the folder under their own Microsoft sign-in; no token, no download address
   });
   // ONE click opens the real folder: the tab is opened in the click itself (so it is not blocked), then pointed at the folder once the server has confirmed the person may use it.
-  const openFolder = (l: "en" | "ar") => load(l, typeof window === "undefined" ? null : window.open("", "_blank"));
+  const openFolder = (l: "en" | "ar") => { returning.current.add(l); load(l, typeof window === "undefined" ? null : window.open("", "_blank")); };
   const submit = (l: "en" | "ar", itemId: string, versionId: string) => start(async () => {
     const r = await submitCloudExport({ projectId, taskId, language: l, itemId, versionId });
     setResult((p) => ({ ...p, [`${l}:${itemId}`]: r }));

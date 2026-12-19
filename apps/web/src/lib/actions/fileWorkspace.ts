@@ -153,31 +153,40 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
     if (!ATTACH_EXT.test(item.name)) return { ok: false, message: "That kind of file cannot be attached here." };
   } catch (e) { return { ok: false, message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
   const { data: au } = await client.auth.getUser(); const me = au.user?.id ?? null;
-  // The same revision attached again is the same file: nothing is stored twice.
-  const prior = await adm.from("crm_file_cloud_items").select("file_id, crm_files!inner(deleted_at)").eq("workspace_id", ws.id).eq("drive_item_id", item.id).eq("version_id", p.data.versionId).is("crm_files.deleted_at", null).maybeSingle();
-  let fileId = (prior.data as { file_id?: string } | null)?.file_id ?? null;
+  // CLAIM (workspace, item, revision) BEFORE any side effect: a simultaneous attach is told it is busy and stores nothing; a retry after a lost reply finds the finished file.
+  const claim = await adm.rpc("crm_file_cloud_claim", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId });
+  if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The file could not be attached." };
+  const cs = (claim.data ?? {}) as { state?: string; file_id?: string };
+  if (cs.state === "busy") return { ok: false, message: "This file is already being attached. Wait a moment, then check the row." };
+  let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
+  const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId });
   if (!fileId) {
     // Read the EXACT revision once and keep it as the person's own private upload (same size, type and content checks as any upload): no second upload by the person, no link to a folder others cannot open.
     let bytes: Uint8Array;
     try { bytes = await g.rt.deps.port.readVersion(item.id, p.data.versionId, CRM_MAX_FILE_BYTES); }
-    catch (e) { return { ok: false, message: e instanceof CloudError && e.kind === "conflict" ? "This file changed. Select the latest version." : `The file could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+    catch (e) { await release(); return { ok: false, message: e instanceof CloudError && e.kind === "conflict" ? "This file changed. Select the latest version." : `The file could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
     const mime = /\.pdf$/i.test(item.name) ? "application/pdf" : /\.png$/i.test(item.name) ? "image/png" : /\.jpe?g$/i.test(item.name) ? "image/jpeg" : /\.webp$/i.test(item.name) ? "image/webp" : /\.docx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : /\.xlsx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : /\.pptx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : /\.csv$/i.test(item.name) ? "text/csv" : "text/plain";
     const metaError = validateCrmFileMeta({ name: item.name, size: bytes.length, type: mime }) ?? inspectCrmFileBytes(bytes, fileExtension(item.name));
-    if (metaError) return { ok: false, message: metaError };
+    if (metaError) { await release(); return { ok: false, message: metaError }; }
     const purpose = p.data.kind === "client_brief" ? "brief" : p.data.kind === "purchase_order" ? "purchase_order" : "other";
     const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: p.data.label });
     const intent = (intentRes.data as { intent_id: string }[] | null)?.[0];
-    if (intentRes.error || !intent) return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
+    if (intentRes.error || !intent) { await release(); return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") }; }
     const got = await client.rpc("crm_get_upload_intent", { p_intent_id: intent.intent_id });
     const row = (got.data as { id: string; final_path: string }[] | null)?.[0];
-    if (!row) return { ok: false, message: "The file could not be stored. Nothing was changed." };
+    if (!row) { await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
     const put = await adm.storage.from("crm-files").upload(row.final_path, bytes, { contentType: mime, upsert: false });
-    if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
+    if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
     const mark = await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
-    if (mark.error) { await adm.storage.from("crm-files").remove([row.final_path]); return { ok: false, message: "The upload expired. Try again." }; }
+    if (mark.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: "The upload expired. Try again." }; }
     const reg = await client.rpc("crm_register_uploaded_file", { p_intent_id: row.id });
-    if (reg.error || !reg.data) { await adm.storage.from("crm-files").remove([row.final_path]); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }
-    fileId = String(reg.data);
+    if (reg.error || !reg.data) {
+      // The reply may have been lost AFTER the database committed: look at the durable result before touching the bytes. Only a path with no registered file is removed.
+      const committed = await adm.from("crm_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
+      if (committed.data?.id) fileId = String(committed.data.id);
+      else if (!committed.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }
+      else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
+    } else fileId = String(reg.data);
   }
   const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size });
   if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
@@ -330,7 +339,7 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
 
   // 3. CLAIM the stable identity (workspace, task, language, file, revision) with that fingerprint BEFORE any side effect: a simultaneous request is told it is busy; a retry after a lost
   //    answer finds the finished version; a retry whose bytes differ is refused. Nothing is stored by anyone who does not hold the claim.
-  const claim = await client.rpc("proj_pilot_submission_claim", { p_task: p.data.taskId, p_client_key: clientKey, p_workspace: ws.id, p_sha256: sha });
+  const claim = await client.rpc("proj_pilot_submission_claim", { p_task: p.data.taskId, p_client_key: clientKey, p_workspace: ws.id, p_sha256: sha, p_item: item.id, p_version: p.data.versionId, p_language: p.data.language });
   if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The submission was refused.", state: "unavailable" };
   const cs = (claim.data ?? {}) as { state?: string; version_id?: string };
   if (cs.state === "mismatch") return { ok: false, message: "This file changed. Select the latest version.", state: "unavailable" };
@@ -346,12 +355,20 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
     // ONE database transaction creates the version, marks it as awaiting verified evidence (with the source fingerprint) and ends the claim.
     const { data: sub, error } = await client.rpc("proj_pilot_submit_task_output", { p_task: p.data.taskId, p_file: stored.fileId, p_item_count: p.data.itemCount ?? 1, p_note: p.data.note ?? null, p_client_key: clientKey, p_expected_current: null, p_workspace: ws.id, p_sha256: sha });
     const m = (sub ?? {}) as { id?: string; version_no?: number };
+    let committed: { id?: string; version_no?: number } = m;
     if (error || !m.id) {
+      // A lost reply may follow a COMMITTED submission: ask the claim for the durable outcome before cleaning anything up.
+      const again = await client.rpc("proj_pilot_submission_claim", { p_task: p.data.taskId, p_client_key: clientKey, p_workspace: ws.id, p_sha256: sha, p_item: item.id, p_version: p.data.versionId, p_language: p.data.language });
+      const st = (again.data ?? {}) as { state?: string; version_id?: string };
+      if (st.state === "done" && st.version_id) { const v = await client.from("proj_task_output_versions").select("id, version_no").eq("id", st.version_id).maybeSingle(); if (v.data) committed = { id: v.data.id, version_no: v.data.version_no }; }
+      else if (again.error) return { ok: false, message: "The submission may have been recorded. Check the list, then try again.", state: "retry" };            // unknown: delete nothing
+    }
+    if (!committed.id) {
       await discardStored(client, stored.fileId);                                               // no unrelated visible file and no orphaned object after a refused submit
       await client.rpc("proj_pilot_submission_release", { p_task: p.data.taskId, p_client_key: clientKey });
       return { ok: false, message: error ? error.message.replace(/^.*?:\s*/, "") || "The submission was refused." : "The submission was not recorded.", state: "unavailable" };
     }
-    made = { id: m.id, version_no: m.version_no };
+    made = { id: committed.id, version_no: committed.version_no };
   } else return { ok: false, message: "The submission could not be started. Try again.", state: "retry" };
 
   const r = await protectExport(rt.deps, ws, { versionId: made.id, sourceItemId: p.data.itemId, sourceVersionId: p.data.versionId, expectedSha256: sha, protectedFolderId: prot.id, protectedFolderName: prot.name, maxBytes: cap });
@@ -404,7 +421,13 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
   const mark = await adm.rpc("proj_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
   if (mark.error) { await adm.storage.from(BUCKET).remove([row.final_path]); return { error: "The upload expired. Try again." }; }
   const reg = await client.rpc("proj_register_uploaded_file", { p_intent_id: row.id });
-  if (reg.error || !reg.data) { await adm.storage.from(BUCKET).remove([row.final_path]); return { error: reg.error?.message ?? "The file could not be registered." }; }
+  if (reg.error || !reg.data) {
+    // The reply may have been lost AFTER the database committed: read the durable result first. Only bytes with no registered file are removed.
+    const committed = await adm.from("proj_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
+    if (committed.data?.id) return { fileId: String(committed.data.id) };
+    if (committed.error) return { error: "The submission may have been stored. Nothing was deleted; try again." };
+    await adm.storage.from(BUCKET).remove([row.final_path]); return { error: reg.error?.message ?? "The file could not be registered." };
+  }
   return { fileId: String(reg.data) };
 }
 

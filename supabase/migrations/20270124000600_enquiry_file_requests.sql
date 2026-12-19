@@ -86,6 +86,64 @@ create table if not exists crm_file_cloud_items (
 alter table crm_file_cloud_items enable row level security;
 revoke all on table crm_file_cloud_items from public, anon, authenticated;
 
+-- One attach, one claim. Before anything is stored the trusted server CLAIMS (workspace, item, revision) for the person. A second simultaneous attach is 'busy' and stores nothing; a
+-- retry after a lost reply finds the finished file ('done') and reuses it; a claim abandoned for 5 minutes can be taken over; a finished claim whose file was removed can be claimed again.
+create table if not exists crm_file_cloud_claims (
+  workspace_id  uuid not null references file_workspaces(id),
+  drive_item_id text not null,
+  version_id    text not null,
+  claimed_by    uuid not null references auth.users(id),
+  claimed_at    timestamptz not null default now(),
+  file_id       uuid references crm_files(id),
+  primary key (workspace_id, drive_item_id, version_id)
+);
+alter table crm_file_cloud_claims enable row level security;
+revoke all on table crm_file_cloud_claims from public, anon, authenticated;
+
+create or replace function crm_file_cloud_claim(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare o crm_opportunities; w file_workspaces; c crm_file_cloud_claims; n integer; live boolean;
+begin
+  perform file_act_as(p_actor);
+  select * into o from crm_opportunities where id = p_opportunity;
+  if not found or not crm_handover_can_act(p_opportunity) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry' and scope_id = o.id;
+  if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
+  if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  insert into crm_file_cloud_claims (workspace_id, drive_item_id, version_id, claimed_by) values (w.id, p_item, p_version, p_actor) on conflict do nothing;
+  get diagnostics n = row_count;
+  select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
+  if c.file_id is not null then
+    select exists (select 1 from crm_files f where f.id = c.file_id and f.deleted_at is null) into live;
+    if live then return jsonb_build_object('state', 'done', 'file_id', c.file_id); end if;
+    delete from crm_file_cloud_items where file_id = c.file_id;                        -- the earlier copy was removed: this revision may be attached again
+    update crm_file_cloud_claims set file_id = null, claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
+  if c.claimed_at < now() - interval '5 minutes' then
+    update crm_file_cloud_claims set claimed_by = p_actor, claimed_at = now() where workspace_id = w.id and drive_item_id = p_item and version_id = p_version;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  return jsonb_build_object('state', 'busy');
+end;
+$$;
+
+create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid, p_item text, p_version text)
+returns void
+language sql security definer
+set search_path = public, pg_temp
+as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null; $$;
+revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_release(uuid, uuid, text, text) to service_role;
+  end if;
+end $$;
+
 create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint)
 returns uuid
 language plpgsql security definer
@@ -104,6 +162,7 @@ begin
   if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
   insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), p_actor)
   on conflict (file_id) do nothing;
+  update crm_file_cloud_claims set file_id = f.id where workspace_id = w.id and drive_item_id = p_item and version_id = p_version and file_id is null;
   insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, observed_size, state, recorded_by)
   values (w.id, p_item, 'enquiry_file', left(btrim(p_name), 200), p_version, greatest(coalesce(p_size, 0), 0), 'matched', p_actor)
   on conflict (workspace_id, drive_item_id) do update set observed_name = excluded.observed_name, observed_version = excluded.observed_version, observed_size = excluded.observed_size, observed_at = now(), state = 'matched', recorded_by = excluded.recorded_by;

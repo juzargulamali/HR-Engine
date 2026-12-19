@@ -39,10 +39,11 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       const times = ((data ?? []) as Raw[]).map((r) => String(r.observed_at ?? "")).filter(Boolean).sort();
       return times.length ? times[times.length - 1]! : null;
     },
-    async recordApprovalCheck(versionId, c) {
+    async decideApproved(versionId, c, note) {
       if (!env.admin) throw new Error("the trusted server connection is not configured");
-      const { error } = await env.admin.rpc("proj_pilot_approval_check_record", { p_version: versionId, p_actor: env.actorId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256 });
-      if (error) fail("could not record the approval check", error);
+      const { data, error } = await env.admin.rpc("proj_pilot_decide_approved", { p_actor: env.actorId, p_version: versionId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256, p_note: note });
+      if (error) throw Object.assign(new Error(error.message), { decisionRefused: true });
+      return (data ?? {}) as Record<string, unknown>;
     },
     async bindWorkspace(kind, scopeId, loc) {
       if (!env.admin) throw new Error("the trusted server connection is not configured");     // the folder identity is written by the trusted server only, for the verified person
@@ -77,10 +78,6 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       await this.beginSubmission!(c.versionId, workspaceId);
       const done = await env.admin.rpc("proj_protected_copy_attest", { p_version: c.versionId, p_source_item: c.sourceItemId, p_source_version: c.sourceVersionId, p_protected_item: c.protectedItemId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256, p_size: c.sizeBytes });
       if (done.error) fail("could not record the evidence", done.error);
-    },
-    async discardApprovalChecks(versionId) {
-      if (!env.admin) return;
-      await env.admin.rpc("proj_pilot_approval_check_discard", { p_version: versionId, p_actor: env.actorId });
     },
     async markEvidence(versionId, state) {
       if (!env.admin) throw new Error("the trusted server connection is not configured");

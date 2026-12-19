@@ -33,10 +33,10 @@ export function HandoverInputsList({ inputs, canReceive, canReview = false, asPr
               {i.replacedBy ? <p className="text-xs text-muted-foreground" data-testid="input-replaced">A newer file replaces this one{inputs.find((n) => n.id === i.replacedBy)?.reviewState === "awaiting_review" ? ", once its review is done" : ""}. This one is kept for reference.</p> : null}
               {i.state !== "available" ? <p className="text-xs text-destructive">{STATE_NOTE[i.state]}</p> : null}
             </div>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={pending || i.state !== "available"} onClick={() => open(i.id)}>Open</Button>
-              {canReview && i.reviewState === "awaiting_review" && i.state === "available" ? <Button type="button" size="sm" disabled={pending} onClick={() => review(i.id)}>Review this change</Button> : null}
-              {canReceive && !i.receivedAt && i.state === "available" ? <Button type="button" size="sm" disabled={pending} onClick={() => receive(i.id)}>Mark received</Button> : null}
+            <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+              <Button type="button" size="sm" className="min-h-10 sm:min-h-8" variant="outline" disabled={pending || i.state !== "available"} onClick={() => open(i.id)}>Open</Button>
+              {canReview && i.reviewState === "awaiting_review" && i.state === "available" ? <Button type="button" size="sm" className="min-h-10 sm:min-h-8" disabled={pending} onClick={() => review(i.id)}>Review this change</Button> : null}
+              {canReceive && !i.receivedAt && i.state === "available" ? <Button type="button" size="sm" className="min-h-10 sm:min-h-8" disabled={pending} onClick={() => receive(i.id)}>Mark received</Button> : null}
             </div>
           </li>
         ))}
@@ -80,8 +80,8 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
                 <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!confirm[f.id]} onChange={(e) => setConfirm((p) => ({ ...p, [f.id]: e.target.checked }))} />
                   <span>I confirm this exact file ({f.name}, {size(f.sizeBytes)}) is a clean technical copy with no prices, and everyone assigned to the project ({receivers}) may see it. I have checked its contents: the system cannot detect prices inside a file.</span></label>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <label>Language <select aria-label={`Language of ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={lang[f.id] ?? "both"} onChange={(e) => setLang((p) => ({ ...p, [f.id]: e.target.value as "en" | "ar" | "both" }))}><option value="both">English and Arabic</option><option value="en">English</option><option value="ar">Arabic</option></select></label>
-                  {chosen.some((c) => c.state !== "withdrawn") ? <label>Replaces <select aria-label={`Replaced by ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={repl[f.id] ?? ""} onChange={(e) => setRepl((p) => ({ ...p, [f.id]: e.target.value }))}><option value="">A new file (replaces nothing)</option>{chosen.filter((c) => c.state !== "withdrawn").map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label> : null}
+                  <label>Language <select aria-label={`Language of ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={lang[f.id] ?? "both"} onChange={(e) => { const v = e.target.value as "en" | "ar" | "both"; setLang((p) => ({ ...p, [f.id]: v })); setRepl((p) => { const cur = chosen.find((c) => c.id === p[f.id]); return cur && cur.language !== v ? { ...p, [f.id]: "" } : p; }); }}><option value="both">English and Arabic</option><option value="en">English</option><option value="ar">Arabic</option></select></label>
+                  {chosen.some((c) => c.state !== "withdrawn" && c.language === (lang[f.id] ?? "both")) ? <label>Replaces <select aria-label={`Replaced by ${f.label}`} className="ml-1 h-8 rounded-md border bg-background px-1" value={repl[f.id] ?? ""} onChange={(e) => setRepl((p) => ({ ...p, [f.id]: e.target.value }))}><option value="">A new file (replaces nothing)</option>{chosen.filter((c) => c.state !== "withdrawn" && c.language === (lang[f.id] ?? "both")).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label> : null}
                 </div>
                 <Button type="button" size="sm" disabled={pending || !confirm[f.id]} onClick={() => share(f.id)}>Share with project</Button>
               </li>

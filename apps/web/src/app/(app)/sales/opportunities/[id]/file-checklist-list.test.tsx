@@ -42,7 +42,10 @@ describe("FileChecklistList", () => {
     const attached = { ...(req as object), state: "received", fileId: "f1" } as never;
     render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "changed" }} />);
     expect(screen.getByText(/Changed in Microsoft since it was attached/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add latest file" })).toBeTruthy();                              // the chooser is offered directly; nothing is replaced until a file is chosen
     cleanup(); render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "missing" }} />);
-    expect(screen.getByText(/Missing in Microsoft/)).toBeTruthy();
+    expect(screen.getByText(/Missing in Microsoft/)).toBeTruthy(); expect(screen.getByRole("button", { name: "Add latest file" })).toBeTruthy();
+    cleanup(); render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "current" }} />);
+    expect(screen.queryByRole("button", { name: "Add latest file" })).toBeNull();
   });
 });

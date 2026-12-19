@@ -169,4 +169,34 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     expect(await st()).toEqual(["missing"]);
     expect(await count(OUT, `select * from crm_file_cloud_items`)).toBe(0);
   });
+
+  it("two simultaneous attaches of one revision are decided before any side effect: one claimed, one busy; then done reuses the file; a definite refusal releases; a stale claim is taken over; a removed copy may be attached again", async () => {
+    const claim = async (who: string, item: string, ver: string) => (await admin<{ v: { state: string; file_id?: string } }>(`select crm_file_cloud_claim('${who}', '${OPP}', '${WSID}', '${item}', '${ver}') as v`))[0]!.v;
+    const objects = async () => Number((await admin<{ n: string }>(`select count(*) as n from crm_files where opportunity_id = '${OPP}' and kind = 'file'`))[0]!.n);
+    const before = await objects();
+    const both = await Promise.all([claim(OWN, "cloud-2", "v1"), claim(OWN, "cloud-2", "v1")]);
+    expect(both.map((x) => x.state).sort()).toEqual(["busy", "claimed"]);                      // exactly one may store bytes
+    await expect(admin(`select crm_file_cloud_claim('${PEER}', '${OPP}', '${WSID}', 'cloud-2', 'v1')`)).rejects.toThrow(/Only the owner/);   // a peer cannot claim
+    // a definite refusal (nothing stored) releases the claim, and the next try starts clean
+    await admin(`select crm_file_cloud_release('${OWN}', '${WSID}', 'cloud-2', 'v1')`);
+    expect((await claim(OWN, "cloud-2", "v1")).state).toBe("claimed");
+    // the reply was lost after the file was registered: the retry finds the finished file and reuses it
+    const up = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'two.pdf', 'two.pdf', '${CO2}/${OPP}/${id()}-two.pdf', 'application/pdf', 99, 'brief', '${OWN}') returning id`))[0]!.id;
+    const fid = (await admin<{ v: string }>(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'cloud-2', 'v1', '${up}', 'two.pdf', 99) as v`))[0]!.v;
+    expect(fid).toBe(up);
+    const retry = await claim(OWN, "cloud-2", "v1");
+    expect(retry).toEqual({ state: "done", file_id: up });
+    expect(await objects()).toBe(before + 1);                                                  // one stored file, never a second
+    expect(await admin(`select 1 from crm_file_cloud_items where drive_item_id = 'cloud-2'`)).toHaveLength(1);
+    // a claim left behind by a crashed attempt is taken over after five minutes, not before
+    await claim(OWN, "cloud-3", "v1");
+    expect((await claim(OWN, "cloud-3", "v1")).state).toBe("busy");
+    await admin(`update crm_file_cloud_claims set claimed_at = now() - interval '6 minutes' where drive_item_id = 'cloud-3'`);
+    expect((await claim(OWN, "cloud-3", "v1")).state).toBe("claimed");
+    // the saved copy was removed from the checklist: the same revision may be attached again, with the old binding cleared
+    await admin(`update crm_files set deleted_at = now() where id = '${up}'`);
+    expect((await claim(OWN, "cloud-2", "v1")).state).toBe("claimed");
+    expect(await admin(`select 1 from crm_file_cloud_items where file_id = '${up}'`)).toHaveLength(0);
+    expect(await admin(`select 1 from crm_files where id = '${up}'`)).toHaveLength(1);        // history is kept: the row is only marked removed
+  });
 });

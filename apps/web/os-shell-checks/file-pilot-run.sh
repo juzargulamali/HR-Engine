@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Rebuilds the throwaway local database, seeds the fictional people, builds the fictional enquiries and runs the connected browser flow. LOCAL STACK ONLY.
+# Restart the production server (next start) before EACH run: the in-memory fake drive lives inside it, and leftover protection and rename state from an earlier run would break section H.
 # Needs the local stack already running (data API, sign-in/Storage stand-in, the production build on port 3000). Usage: LOCAL_ENV=... SCRATCH=... file-pilot-run.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$HERE/../../.."
