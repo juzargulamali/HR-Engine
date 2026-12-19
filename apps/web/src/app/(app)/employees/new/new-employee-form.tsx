@@ -220,25 +220,9 @@ export function NewEmployeeForm({
             </div>
           </details>
 
-          <details className="rounded-md border border-border p-4">
-            <summary className="cursor-pointer text-sm font-medium">Opening balances (optional)</summary>
-            <div className="mt-4 space-y-4">
-              <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                Only for someone who already has leave or comp days from elsewhere.
-                <InfoHint label="Opening balances">For a mid-year hire or a transfer. Leave blank for a fresh start with nothing carried over. Opening balances are recorded once; they are never repeated.</InfoHint>
-              </span>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="openingAnnualLeaveDays">Annual leave balance (days)</Label>
-                  <Input id="openingAnnualLeaveDays" name="openingAnnualLeaveDays" type="number" min={0} step={0.5} placeholder="0" className="h-11" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="openingCompDays">Comp days earned to date</Label>
-                  <Input id="openingCompDays" name="openingCompDays" type="number" min={0} step={0.5} placeholder="0" className="h-11" />
-                </div>
-              </div>
-            </div>
-          </details>
+          <p className="rounded-md border border-border p-4 text-sm text-muted-foreground" data-testid="leave-balances-later">
+            Leave balances are confirmed after the employee is added: open their profile, Leave tab, and use <span className="font-medium text-foreground">Confirm leave balances</span>. Adding the employee never waits for it.
+          </p>
 
           {state.error ? (
             <Alert variant="destructive" data-testid="create-error">

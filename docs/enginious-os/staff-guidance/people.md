@@ -92,27 +92,43 @@ Operations Manager is given per company, inside a person's Projects access, by a
 - links: Employees -> /employees; Add employee -> /employees/new
 - screens: /employees/new
 
-An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you do not type them. You enter the name and hire date once; the employee number is given automatically when you save (the next one in a single series shared by every company, such as E007, and it stays with the person). You may add the contract, salary and opening leave balances now or later. Pressing the button twice never creates a second person.
+An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you never type them. You enter the name and hire date once; the employee number is given automatically when you save (the next in one series shared by every company, such as E007, and it stays with the person). You may add the contract and salary now or later. Leave balances are confirmed afterwards, on the Leave tab. Pressing twice never creates a second person.
 
 1. Open Employees and press Add employee.
 2. Choose the company, then fill in the name and hire date. Do not look for an employee number field: it is assigned when you save.
-3. Add the job, department, manager, contract and salary if you have them; leave the rest for later.
+3. Add the job, department, manager, contract and salary if you have them; leave the rest for later. Leave balances are confirmed after the person is added.
 4. Press the button at the bottom. The Onboarding page for that person opens (see Finish onboarding a new employee below).
 
 ## Finish a new employee's remaining steps
 - id: people-employee-remaining-steps
 - area: people
 - status: published
-- keywords: finish onboarding; remaining steps; what is left; incomplete employee; resume onboarding; continue adding employee; contract missing; salary missing; opening balances; needs attention; what is missing for employee
+- keywords: finish onboarding; remaining steps; what is left; incomplete employee; resume onboarding; continue adding employee; contract missing; salary missing; opening balances; confirm leave balances; needs attention; what is missing for employee
 - links: Employees -> /employees
 - screens: /employees/[id]
 
-A new employee's profile lists what is still to do: contract, salary, documents, opening leave balances (optional) and the account invitation. The list is worked out from what is already saved, so you can leave at any point and come back, on any device, to the same person. The Employees list flags the same people under Needs attention.
+A new employee's profile lists what is still to do: contract, salary, documents, Confirm leave balances (optional, it never blocks) and the account invitation. The list is worked out from what is already saved, so you can leave at any point and come back, on any device, to the same person. The Employees list flags the same people under Needs attention.
 
 1. Open Employees, find the person by name or employee number, and open them. Rows marked Needs attention are the ones with steps left.
 2. On the Overview, press the button beside a step. The form opens with the person and company already filled in.
 3. Save it; the step is marked done when you return to the Overview.
 4. A step that does not apply to this person says Not applicable.
+
+## Confirm an employee's leave balances
+- id: people-confirm-leave-balances
+- area: people
+- status: published
+- keywords: confirm leave balances; confirm balances; opening balance; opening leave balance; leave days remaining; annual leave days left; recovery days left; leave balance pending; balance needs review; correct leave balance; new starter leave; fresh start; imported balance; unclassified recovery
+- links: Employees -> /employees
+- screens: /employees; /employees/[id]
+
+An HR Admin confirms, once per person, how many Annual and Recovery Leave days they have left. The Employees list shows Pending, Confirmed or Needs review under Leave balances, with a filter; there is no confirm-everyone button. Adding an employee never waits for it.
+
+1. Open the person's Leave tab and Confirm leave balances. It shows the hire date, country, balances now, days already deducted for approved future leave and pending requests (not counted). The date is today in their own calendar, or the joining date for a new starter; an earlier date is only offered when it can be rebuilt reliably.
+2. Type the days left. An empty box leaves that kind unconfirmed; 0 confirms zero. A brand new starter can press Confirm 0 and 0. On a joining date, say whether the Annual figure already includes that day's entitlement (imported balance) or it should be added (new starter).
+3. If Recovery is higher than what is spendable now, give each part with its earned date or documented expiry date, adding up exactly; or tick that you have no dates, and the days stay unclassified for review, never expiring on their own, to classify later.
+4. Press Preview: current amount, your figure, the exact difference, the date and the balance afterwards. Leave already deducted is not subtracted again, only the difference is posted, and a match posts nothing. Do not approve a real request to test it.
+5. Give a reason when asked (always for a correction), tick the box and press Confirm. If balances changed meanwhile, the form says so and reloads them keeping your figures. The monthly Annual and daily Recovery jobs stay off until the owner switches them on. JARVIS cannot confirm or change balances: use the screens.
 
 ## Change someone's job title or pay
 - id: people-change-job-or-pay
