@@ -22,9 +22,10 @@ describe("handover input actions (fictional ids; the database makes every decisi
     expect(rpc).not.toHaveBeenCalled();
   });
   it("passes the confirmation to the database and shows its refusal in words", async () => {
-    rpc.mockResolvedValueOnce({ data: ID, error: null });
+    rpc.mockResolvedValueOnce({ data: ID, error: null }).mockResolvedValueOnce({ data: ID, error: null });
     expect(await selectHandoverInput(ID, ID, ID, true)).toEqual({ error: null });
-    expect(rpc).toHaveBeenCalledWith("crm_handover_select_input", { p_handover_id: ID, p_file_id: ID, p_audience_confirmed: true });
+    expect(rpc).toHaveBeenNthCalledWith(1, "crm_file_clear_for_project", { p_file_id: ID, p_audience_confirmed: true });
+    expect(rpc).toHaveBeenNthCalledWith(2, "crm_handover_select_input", { p_handover_id: ID, p_file_id: ID, p_audience_confirmed: true });
     rpc.mockResolvedValueOnce({ data: null, error: { message: "A priced or authorising document stays on the enquiry." } });
     expect((await selectHandoverInput(ID, ID, ID, true)).error).toMatch(/priced or authorising/);
     rpc.mockResolvedValueOnce({ data: null, error: { message: "permission denied for function" } });

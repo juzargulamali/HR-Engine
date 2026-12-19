@@ -110,7 +110,7 @@ export const currenciesOf = (...totals: Record<string, number>[]): string[] => [
 export type ReportOpp = Pick<
   CrmOpportunityRow,
   "id" | "company_id" | "owner_id" | "stage" | "currency" | "source" | "created_at" | "first_response_at" | "closed_at" | "stage_changed_at" | "lost_reason" | "evidence_reference"
-> & { value: number | null; /** false = commercial fields restricted for this person: counted as restricted, never as "no value". */ commercial_visible?: boolean };
+> & { value: number | null };
 
 const openOnly = (opps: readonly ReportOpp[]) => opps.filter((o) => isCrmOpen(o.stage));
 
@@ -120,12 +120,10 @@ export interface Bucket {
   totals: Record<string, number>;
   /** Opportunities in the bucket with no value recorded (so a total can be read as "at least"). */
   unvalued: number;
-  /** Opportunities whose value this person may not see (not "no value": their value exists but is restricted). Totals then cover only what is visible. */
-  restricted: number;
 }
 
 function bucketOf(opps: readonly ReportOpp[]): Bucket {
-  return { count: opps.length, totals: totalsByCurrency(opps.map((o) => ({ currency: o.currency, value: o.value }))), unvalued: opps.filter((o) => o.value == null && o.commercial_visible !== false).length, restricted: opps.filter((o) => o.commercial_visible === false).length };
+  return { count: opps.length, totals: totalsByCurrency(opps.map((o) => ({ currency: o.currency, value: o.value }))), unvalued: opps.filter((o) => o.value == null).length };
 }
 
 /**

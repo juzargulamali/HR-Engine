@@ -5,7 +5,7 @@ import { CRM_EVIDENCE_TYPES, CRM_LOST_REASONS } from "@enginious-hr/domain";
 import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
 import { StageBadge } from "@/components/sales/badges";
-import { formatDate, formatMoney, formatMoneyOrRestricted, todayInDubai } from "@/components/sales/format";
+import { formatDate, formatMoney, todayInDubai } from "@/components/sales/format";
 import { getCrmContext } from "@/lib/crm/context";
 import { loadOpportunityDetailResult } from "@/lib/crm/data";
 import { buildOppView } from "../view";
@@ -76,7 +76,7 @@ export default async function CloseOpportunityPage({ params, searchParams }: { p
           version={opp.version}
           initialOutcome={outcome === "lost" ? "lost" : "won"}
           onHold={view.isHold}
-          valueText={formatMoneyOrRestricted(detail.item.value, opp.currency, detail.item.commercialVisible)}
+          valueText={formatMoney(detail.item.value, opp.currency)}
           hasValue={detail.item.value != null}
           openFollowUps={view.openFollowUps.length}
           today={todayInDubai()}

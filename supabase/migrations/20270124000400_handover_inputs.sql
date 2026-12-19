@@ -1,17 +1,128 @@
 -- Sales to Projects: the inputs Sales chooses to hand over (ADDITIVE; touches no existing row).
 --
--- A commercial original (priced PO, quotation, proposal, closure evidence) never reaches the project through this path. Sales uploads a SEPARATELY PREPARED clean
--- technical document (a drawing, a client brief, a spec) as an ordinary enquiry file, then chooses it for the handover and CONFIRMS ITS AUDIENCE (the whole assigned
--- team can see it). Files already on an enquiry stay private to the enquiry's owner and the two designated authorities (migration 20270124000200) until someone
--- authorised makes this explicit choice, one file at a time. Nothing is selected by default and nothing is reclassified in bulk.
+-- READ is not ACTION. Every active Sales member of the company (crm_has_access) can see an enquiry, its commercial material and the list of chosen inputs, as before.
+-- CHOOSING, WITHDRAWING and CLEARING are actions: only the current owner of the enquiry or a founder of the company (the same rule as crm_require_owner_or_founder).
+-- A peer, a former owner and a Sales member with no capability can read; none of them can clear, choose or withdraw.
 --
--- WHO MAY CHOOSE: the current owner of the enquiry or a designated commercial authority (crm_can_view_commercial). Nobody else, however privileged otherwise.
+-- A commercial original (priced PO, quotation, proposal, closure evidence) never reaches the project. A file reaches the project only when it has been SEPARATELY CLEARED:
+-- the owner (or a founder) clears one exact stored file (path + size + type, recorded at clearance) and confirms the audience (everyone assigned to the project can see it).
+-- A file that is linked to a proposal or a quotation, or tagged as a PO, proposal or authorising e-mail, can never be cleared, however it is labelled (brief / other).
+-- A file that is not cleared stays inside Sales. The clearance is rechecked every time the file is opened, listed or chosen; deleting, re-tagging or linking the file to a
+-- proposal afterwards stops access at once (an already issued 60-second link and a downloaded copy cannot be recalled).
+-- Nothing is selected by default and nothing is reclassified in bulk. A changed drawing is a NEW file, so it needs NEW clearance and a NEW choice; the old choice stays.
+--
 -- WHO RECEIVES: the project manager named on the handover (preview, receipt, clarification), and after the PM accepts, every active member of the project.
--- A changed drawing is a NEW file, so it needs a NEW choice; the old choice stays as it was. Receipt by the PM and acceptance of the handover are separate facts.
--- File bytes are not copied: access is issued per request after the check below, so withdrawing a choice or removing the file stops new access at once
--- (an already issued 60-second link and a downloaded copy cannot be recalled).
+-- Receipt by the PM and acceptance of the handover are separate facts. File bytes are not copied: access is issued per request after the checks below.
 --
--- ROLLBACK: drop the five functions, then the table (deleting only these selection records).
+-- ROLLBACK: drop the functions, then the two tables (deleting only these clearance and selection records).
+
+-- READ check: an active Sales member of the opportunity's company. ACTION check: the current owner or a founder of that company.
+create or replace function crm_handover_can_read(p_opportunity_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select exists (select 1 from crm_opportunities o where o.id = p_opportunity_id and crm_has_access(o.company_id));
+$$;
+create or replace function crm_handover_can_act(p_opportunity_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select exists (select 1 from crm_opportunities o where o.id = p_opportunity_id and crm_has_access(o.company_id)
+                 and (o.owner_id = auth.uid() or crm_is_founder(o.company_id)));
+$$;
+revoke all on function crm_handover_can_read(uuid), crm_handover_can_act(uuid) from public, anon;
+grant execute on function crm_handover_can_read(uuid), crm_handover_can_act(uuid) to authenticated;
+
+-- Is this file one a project may ever see? Never when it is linked to a proposal or quotation, or tagged as a priced / authorising original.
+create or replace function crm_file_is_commercial_original(p_file_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select coalesce((select f.purpose in ('purchase_order', 'proposal', 'authorised_email') from crm_files f where f.id = p_file_id), true)
+      or exists (select 1 from crm_proposals pr where pr.file_id = p_file_id)
+      or exists (select 1 from crm_quotation_lines ql where ql.image_file_id = p_file_id);
+$$;
+revoke all on function crm_file_is_commercial_original(uuid) from public, anon, authenticated;
+
+create table if not exists crm_file_clearances (
+  id                 uuid primary key default gen_random_uuid(),
+  file_id            uuid not null references crm_files(id),
+  opportunity_id     uuid not null references crm_opportunities(id),
+  company_id         uuid not null references companies(id),
+  storage_path       text not null,
+  size_bytes         bigint not null,
+  mime_type          text not null,
+  cleared_by         uuid not null references auth.users(id),
+  cleared_at         timestamptz not null default now(),
+  audience_confirmed boolean not null check (audience_confirmed),
+  revoked_at         timestamptz,
+  revoked_by         uuid references auth.users(id)
+);
+create unique index if not exists uq_crm_file_clearances_active on crm_file_clearances(file_id) where revoked_at is null;
+alter table crm_file_clearances enable row level security;
+revoke all on table crm_file_clearances from public, anon, authenticated;
+grant select on table crm_file_clearances to authenticated;
+drop policy if exists crm_file_clearances_select on crm_file_clearances;
+create policy crm_file_clearances_select on crm_file_clearances for select using (crm_handover_can_read(opportunity_id));
+
+-- Is the clearance of this input still good right now? (exact stored file, not deleted, not commercial, clearance not revoked)
+create or replace function crm_input_still_cleared(p_file_id uuid, p_clearance_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from crm_file_clearances c join crm_files f on f.id = c.file_id
+    where c.id = p_clearance_id and c.file_id = p_file_id and c.revoked_at is null
+      and f.deleted_at is null and f.kind = 'file' and f.storage_path = c.storage_path and f.size_bytes = c.size_bytes and f.mime_type = c.mime_type
+      and not crm_file_is_commercial_original(f.id));
+$$;
+revoke all on function crm_input_still_cleared(uuid, uuid) from public, anon, authenticated;
+
+create or replace function crm_file_clear_for_project(p_file_id uuid, p_audience_confirmed boolean)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare f crm_files; v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into f from crm_files where id = p_file_id and deleted_at is null for share;
+  if not found then raise exception 'File not found' using errcode = 'P0002'; end if;
+  if not crm_handover_can_act(f.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can clear a file for the project' using errcode = '42501'; end if;
+  if not coalesce(p_audience_confirmed, false) then raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514'; end if;
+  if f.kind <> 'file' then raise exception 'Only an uploaded file can be handed over, not a link' using errcode = '23514'; end if;
+  if crm_file_is_commercial_original(f.id) then
+    raise exception 'A priced, proposal-linked or authorising document stays on the enquiry. Upload a separately prepared technical copy instead' using errcode = '23514';
+  end if;
+  if f.mime_type not in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp') then raise exception 'Only a PDF or a picture can be handed over' using errcode = '23514'; end if;
+  select id into v_id from crm_file_clearances where file_id = f.id and revoked_at is null;
+  if v_id is not null then return v_id; end if;
+  insert into crm_file_clearances (file_id, opportunity_id, company_id, storage_path, size_bytes, mime_type, cleared_by, audience_confirmed)
+  values (f.id, f.opportunity_id, f.company_id, f.storage_path, f.size_bytes, f.mime_type, auth.uid(), true) returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create or replace function crm_file_clearance_revoke(p_file_id uuid)
+returns void
+language plpgsql security definer
+set search_path = public
+as $$
+declare c crm_file_clearances;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into c from crm_file_clearances where file_id = p_file_id and revoked_at is null for update;
+  if not found then return; end if;
+  if not crm_handover_can_act(c.opportunity_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  update crm_file_clearances set revoked_at = now(), revoked_by = auth.uid() where id = c.id;
+end;
+$$;
+revoke all on function crm_file_clear_for_project(uuid, boolean), crm_file_clearance_revoke(uuid) from public, anon;
+grant execute on function crm_file_clear_for_project(uuid, boolean), crm_file_clearance_revoke(uuid) to authenticated;
 
 create table if not exists crm_handover_inputs (
   id                 uuid primary key default gen_random_uuid(),
@@ -19,6 +130,7 @@ create table if not exists crm_handover_inputs (
   opportunity_id     uuid not null references crm_opportunities(id),
   company_id         uuid not null references companies(id),
   file_id            uuid not null references crm_files(id),
+  clearance_id       uuid not null references crm_file_clearances(id),
   selected_by        uuid not null references auth.users(id),
   selected_at        timestamptz not null default now(),
   audience_confirmed boolean not null check (audience_confirmed),
@@ -35,7 +147,7 @@ alter table crm_handover_inputs enable row level security;
 revoke all on table crm_handover_inputs from public, anon, authenticated;
 grant select on table crm_handover_inputs to authenticated;
 drop policy if exists crm_handover_inputs_select on crm_handover_inputs;
-create policy crm_handover_inputs_select on crm_handover_inputs for select using (crm_can_view_commercial(opportunity_id));
+create policy crm_handover_inputs_select on crm_handover_inputs for select using (crm_handover_can_read(opportunity_id));
 
 -- Who may see / open the chosen inputs of a handover, and in which role.
 create or replace function crm_handover_input_viewer(p_handover_id uuid)
@@ -48,7 +160,7 @@ begin
   if auth.uid() is null then return null; end if;
   select * into h from proj_handovers where id = p_handover_id;
   if not found then return null; end if;
-  if crm_can_view_commercial(h.crm_opportunity_id) then return 'sales'; end if;
+  if crm_handover_can_read(h.crm_opportunity_id) then return 'sales'; end if;
   if h.pm_user_id = auth.uid() and h.status in ('pm_assigned', 'clarification_requested', 'accepted', 'submitted') and proj_has_access(h.company_id) then return 'pm'; end if;
   if h.status = 'accepted' and h.project_id is not null and proj_is_active_member(h.project_id) then return 'member'; end if;
   return null;
@@ -62,12 +174,12 @@ returns uuid
 language plpgsql security definer
 set search_path = public
 as $$
-declare h proj_handovers; f crm_files; v_id uuid;
+declare h proj_handovers; f crm_files; v_id uuid; v_clear uuid;
 begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
   select * into h from proj_handovers where id = p_handover_id for update;
   if not found then raise exception 'Handover not found' using errcode = 'P0002'; end if;
-  if not crm_can_view_commercial(h.crm_opportunity_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not crm_handover_can_act(h.crm_opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can choose inputs' using errcode = '42501'; end if;
   if h.status not in ('draft', 'clarification_requested') then raise exception 'Inputs can be chosen while the handover is a draft or waiting for clarification' using errcode = '23514'; end if;
   if not coalesce(p_audience_confirmed, false) then
     raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514';
@@ -75,16 +187,14 @@ begin
   select * into f from crm_files where id = p_file_id and opportunity_id = h.crm_opportunity_id and deleted_at is null for share;
   if not found then raise exception 'File not found on this enquiry' using errcode = 'P0002'; end if;
   if f.kind <> 'file' then raise exception 'Only an uploaded file can be handed over, not a link' using errcode = '23514'; end if;
-  if f.purpose in ('purchase_order', 'proposal', 'authorised_email') then
-    raise exception 'A priced or authorising document stays on the enquiry. Upload a separately prepared technical copy instead' using errcode = '23514';
-  end if;
-  if f.mime_type not in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp') then
-    raise exception 'Only a PDF or a picture can be handed over' using errcode = '23514';
+  select id into v_clear from crm_file_clearances where file_id = f.id and revoked_at is null;
+  if v_clear is null or not crm_input_still_cleared(f.id, v_clear) then
+    raise exception 'This file has not been cleared for the project. Clear a separately prepared technical copy first' using errcode = '23514';
   end if;
   select id into v_id from crm_handover_inputs where handover_id = h.id and file_id = f.id and withdrawn_at is null;
   if v_id is not null then return v_id; end if;                       -- repeated click or retry: the same choice
-  insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, selected_by, audience_confirmed)
-  values (h.id, h.crm_opportunity_id, h.company_id, f.id, auth.uid(), true) returning id into v_id;
+  insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, clearance_id, selected_by, audience_confirmed)
+  values (h.id, h.crm_opportunity_id, h.company_id, f.id, v_clear, auth.uid(), true) returning id into v_id;
   return v_id;
 end;
 $$;
@@ -99,7 +209,7 @@ begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
   select * into i from crm_handover_inputs where id = p_input_id for update;
   if not found then raise exception 'Not found' using errcode = 'P0002'; end if;
-  if not crm_can_view_commercial(i.opportunity_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not crm_handover_can_act(i.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can withdraw an input' using errcode = '42501'; end if;
   if i.withdrawn_at is null then update crm_handover_inputs set withdrawn_at = now(), withdrawn_by = auth.uid() where id = i.id; end if;
 end;
 $$;
@@ -117,7 +227,7 @@ begin
     select jsonb_agg(jsonb_build_object(
       'id', i.id, 'file_id', i.file_id, 'label', coalesce(f.label, f.original_name), 'name', f.original_name, 'mime_type', f.mime_type, 'size_bytes', f.size_bytes,
       'selected_at', i.selected_at, 'received_at', i.received_at,
-      'state', case when i.withdrawn_at is not null then 'withdrawn' when f.deleted_at is not null then 'unavailable' else 'available' end)
+      'state', case when i.withdrawn_at is not null then 'withdrawn' when not crm_input_still_cleared(i.file_id, i.clearance_id) then 'unavailable' else 'available' end)
       order by i.selected_at, i.id)
     from crm_handover_inputs i join crm_files f on f.id = i.file_id
     where i.handover_id = p_handover_id and (i.withdrawn_at is null or role_ = 'sales')
@@ -139,7 +249,7 @@ begin
   if role_ is null then raise exception 'Not allowed' using errcode = '42501'; end if;
   if i.withdrawn_at is not null then raise exception 'This input was withdrawn' using errcode = '23514'; end if;
   select * into f from crm_files where id = i.file_id;
-  if f.deleted_at is not null or f.storage_path is null then raise exception 'This file is no longer available' using errcode = '23514'; end if;
+  if f.storage_path is null or not crm_input_still_cleared(i.file_id, i.clearance_id) then raise exception 'This file is no longer available to the project' using errcode = '23514'; end if;
   return jsonb_build_object('storage_path', f.storage_path, 'name', f.original_name);
 end;
 $$;

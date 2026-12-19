@@ -48,8 +48,6 @@ const stageRank = (stage: string): string => String(Math.max(0, (CRM_STAGE_IDS a
 export interface SortableEnquiry {
   opp: { id: string; reference: string; title: string; stage: string; company_id: string; owner_id: string; currency: string; created_at: string; install_start: string | null; event_start: string | null; first_response_at: string | null };
   value: number | null;
-  /** False = restricted for this person. Absent = visible. */
-  commercialVisible?: boolean;
   ownerName: string;
   agency: { name: string } | null;
   client: { name: string } | null;
@@ -216,8 +214,8 @@ export function listFromItems<T extends SortableEnquiry>(all: readonly T[], quer
   for (const i of sel) by.set(i.opp.stage, [...(by.get(i.opp.stage) ?? []), i]);
   const stages = [...by.entries()].map(([stage, rows]) => {
     const totals: Record<string, number> = {};
-    for (const r of rows) if (r.value != null && r.commercialVisible !== false) totals[r.opp.currency] = (totals[r.opp.currency] ?? 0) + r.value;
-    return { stage, count: rows.length, unvalued: rows.filter((r) => r.value == null && r.commercialVisible !== false).length, restricted: rows.filter((r) => r.commercialVisible === false).length, totals };
+    for (const r of rows) if (r.value != null) totals[r.opp.currency] = (totals[r.opp.currency] ?? 0) + r.value;
+    return { stage, count: rows.length, unvalued: rows.filter((r) => r.value == null).length, totals };
   }).sort((a, b) => a.stage.localeCompare(b.stage));
   const byDue = (a: T, b: T) => compareNullable(a.nextFollowUp?.due_at, b.nextFollowUp?.due_at, "asc") || a.opp.reference.localeCompare(b.opp.reference);
   const items = query.perStage != null

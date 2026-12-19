@@ -5,7 +5,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmAvailabilityButton, DecideApprovalButton, ZohoForm } from "./commercial-forms";
 import { dateRangeText } from "./helpers";
-import { Fact, Muted, Panel, RestrictedPanel } from "./parts";
+import { Fact, Muted, Panel } from "./parts";
 import { RequestApprovalButton, RequestAvailabilityButton } from "./quick-actions";
 import { LoadError } from "@/components/workspace/states";
 import { anyFailed, type OppView } from "./view";
@@ -82,7 +82,6 @@ const APPROVAL_HINT = "An internal decision by a founder, recorded under their n
 
 function ApprovalSection({ view }: { view: OppView }) {
   const { detail, opp, ctx, policy, isOpen, canEdit, canDecide } = view;
-  if (opp.commercial_visible === false) return <RestrictedPanel title="2. Internal approval" />;
   const latest = detail.approvals[0] ?? null;
   const pending = detail.approvals.find((a) => a.state === "pending") ?? null;
   const latestProposal = detail.proposals[0] ?? null;
@@ -148,7 +147,6 @@ const ZOHO_BY_HAND = "Typed in by hand from Zoho Books. Nothing syncs: this syst
 
 function ZohoSection({ view }: { view: OppView }) {
   const { detail, opp, canEdit, isLost } = view;
-  if (opp.commercial_visible === false) return <RestrictedPanel title="3. Zoho Books references" />;
   const z = detail.zoho;
   if (anyFailed(view, "zoho")) {
     return (

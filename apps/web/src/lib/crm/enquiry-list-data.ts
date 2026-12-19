@@ -14,8 +14,6 @@ export type ListOpp = Pick<CrmOpportunityRow,
 export interface EnquiryListItem {
   opp: ListOpp;
   value: number | null;
-  /** False = the value is restricted for this person (show "Restricted", never "Value not set"). */
-  commercialVisible?: boolean;
   companyName: string;
   /** The Sales time zone of the enquiry's company: the clock its next follow-up is shown and judged on. */
   timeZone?: string;
@@ -26,7 +24,7 @@ export interface EnquiryListItem {
   openFollowUps: number;
   availability: AvailabilityDisplay;
 }
-export interface StageSummary { stage: string; count: number; unvalued: number; /** Enquiries whose value this person may not see (counted apart from "no value"). */ restricted?: number; totals: Record<string, number> }
+export interface StageSummary { stage: string; count: number; unvalued: number; totals: Record<string, number> }
 export interface EnquiryList {
   /** Every enquiry the person may see. */
   total: number;
@@ -43,7 +41,7 @@ export interface EnquiryList {
 
 interface RpcRow {
   id: string; reference: string; title: string; company_id: string; owner_id: string; stage: CrmOpportunityRow["stage"]; stage_before_hold: CrmOpportunityRow["stage_before_hold"]; version: number;
-  currency: string; value: number | string | null; commercial_visible?: boolean; source: string; created_at: string; install_start: string | null; event_start: string | null; event_end: string | null; first_response_at: string | null;
+  currency: string; value: number | string | null; source: string; created_at: string; install_start: string | null; event_start: string | null; event_end: string | null; first_response_at: string | null;
   availability_state: CrmOpportunityRow["availability_state"]; availability_covers: CrmOpportunityRow["availability_covers"]; technologies: CrmOpportunityRow["technologies"];
   agency_name: string | null; client_name: string | null; open_follow_ups: number; next: { id: string; title: string; due_at: string; assigned_to: string } | null;
 }
@@ -78,11 +76,11 @@ export async function loadEnquiryList(ctx: CrmContext, query: EnquiryListQuery):
   return {
     total: Number(r.total), matched: Number(r.matched), source: "database",
     needs: { overdue: Number(r.needs.overdue), due_today: Number(r.needs.due_today), no_first_response: Number(r.needs.no_first_response), no_next_action: Number(r.needs.no_next_action) },
-    stages: r.stages.map((s) => ({ stage: s.stage, count: Number(s.count), unvalued: Number(s.unvalued), restricted: Number((s as { restricted?: number }).restricted ?? 0), totals: Object.fromEntries(Object.entries(s.totals ?? {}).map(([k, v]) => [k, Number(v)])) })),
+    stages: r.stages.map((s) => ({ stage: s.stage, count: Number(s.count), unvalued: Number(s.unvalued), totals: Object.fromEntries(Object.entries(s.totals ?? {}).map(([k, v]) => [k, Number(v)])) })),
     items: r.rows.map((o) => ({
       opp: { id: o.id, reference: o.reference, title: o.title, company_id: o.company_id, owner_id: o.owner_id, stage: o.stage, stage_before_hold: o.stage_before_hold, version: o.version, currency: o.currency,
         source: o.source, created_at: o.created_at, install_start: o.install_start, event_start: o.event_start, first_response_at: o.first_response_at },
-      value: num(o.value), commercialVisible: o.commercial_visible !== false, companyName: ctx.companyName(o.company_id), timeZone: zoneOfCompanies(ctx.companies)(o.company_id), ownerName: ctx.personName(o.owner_id),
+      value: num(o.value), companyName: ctx.companyName(o.company_id), timeZone: zoneOfCompanies(ctx.companies)(o.company_id), ownerName: ctx.personName(o.owner_id),
       agency: o.agency_name ? { name: o.agency_name } : null, client: o.client_name ? { name: o.client_name } : null,
       nextFollowUp: o.next, openFollowUps: Number(o.open_follow_ups),
       availability: availabilityDisplay({ availabilityState: o.availability_state, availabilityCovers: o.availability_covers, installStart: o.install_start, eventStart: o.event_start, eventEnd: o.event_end, technologies: o.technologies ?? [] }),

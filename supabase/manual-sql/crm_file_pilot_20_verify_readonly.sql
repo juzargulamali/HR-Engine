@@ -1,0 +1,24 @@
+-- READ-ONLY. Run AFTER migrations 20270124000300, ...0400 and ...0500 on the hosted database. Changes nothing. Every row should say ok.
+select 'proj file reference guard' as check_name,
+       case when exists (select 1 from pg_trigger where tgname = 'proj_files_reference_guard' and not tgisinternal) and exists (select 1 from pg_trigger where tgname = 'proj_file_ref_lock_guard' and not tgisinternal) then 'ok' else 'MISSING' end as result
+union all select 'handover tables',
+       case when to_regclass('public.crm_handover_inputs') is not null and to_regclass('public.crm_file_clearances') is not null then 'ok' else 'MISSING' end
+union all select 'file integration tables',
+       case when to_regclass('public.file_integration_settings') is not null and to_regclass('public.file_workspaces') is not null and to_regclass('public.file_item_refs') is not null
+             and to_regclass('public.proj_output_pilot_submissions') is not null and to_regclass('public.proj_output_protected_copies') is not null then 'ok' else 'MISSING' end
+union all select 'pilot approval guard trigger',
+       case when exists (select 1 from pg_trigger where tgname = 'proj_pilot_approval_guard' and not tgisinternal) then 'ok' else 'MISSING' end
+union all select 'Microsoft switch is off everywhere it is stored',
+       case when not exists (select 1 from file_integration_settings where microsoft_enabled) then 'ok (off)' else 'ON for at least one company: owner decision, not a fault' end
+union all select 'ordinary users cannot attest evidence (no execute for authenticated/anon)',
+       case when not has_function_privilege('authenticated', 'public.proj_protected_copy_attest(uuid,text,text,text,text,text,bigint)', 'execute')
+             and not has_function_privilege('authenticated', 'public.proj_pilot_submission_begin(uuid,uuid,uuid)', 'execute')
+             and not has_function_privilege('anon', 'public.proj_protected_copy_attest(uuid,text,text,text,text,text,bigint)', 'execute') then 'ok' else 'EXPOSED' end
+union all select 'no stored token or temporary link columns',
+       case when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name in ('file_workspaces', 'file_item_refs', 'file_integration_settings', 'proj_output_protected_copies')
+                               and column_name ~* '(token|secret|password|download_url|upload_url)') then 'ok' else 'REVIEW' end
+union all select 'no commercial column is withdrawn from the Sales roles (reading is unchanged)',
+       case when has_column_privilege('authenticated', 'public.crm_opportunities', 'value', 'select') then 'ok' else 'CHANGED' end;
+
+select 'preservation counts (compare with the preflight)' as section, (select count(*) from crm_opportunities) as enquiries, (select count(*) from crm_files) as files,
+       (select count(*) from crm_proposals) as proposals, (select count(*) from proj_task_output_versions) as output_versions, (select count(*) from proj_files) as project_files;

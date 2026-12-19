@@ -13,7 +13,7 @@ export interface EnquiryRow {
   scope: string | null; waiting_on: string | null;
 }
 
-const COLUMNS = "id, company_id, reference, title, stage, owner_id, version, agency_org_id, client_org_id, currency, brief, event_start, event_end, install_start, location, technologies, scope, waiting_on";
+const COLUMNS = "id, company_id, reference, title, stage, owner_id, version, agency_org_id, client_org_id, currency, value, budget_note, brief, event_start, event_end, install_start, location, technologies, scope, waiting_on";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type EnquiryLookup = { ok: true; row: EnquiryRow } | { ok: false; reason: "not_found" | "other_company" | "unreadable" };
@@ -22,12 +22,8 @@ export async function readEnquiry(supabase: SupabaseClient, id: string, companyI
   if (!UUID.test(id)) return { ok: false, reason: "not_found" };
   const r = await supabase.from("crm_opportunities").select(COLUMNS).eq("id", id).maybeSingle();
   if (r.error) return { ok: false, reason: "unreadable" };
-  const base = r.data as Omit<EnquiryRow, "value" | "budget_note"> | null;
-  if (!base) return { ok: false, reason: "not_found" };
-  // Value and budget note are commercial: the database returns them only for the owner and the two designated authorities (migration 20270124000200); anyone else gets null.
-  const c = await supabase.from("crm_opportunity_commercial").select("value, budget_note").eq("id", id).maybeSingle();
-  if (c.error) return { ok: false, reason: "unreadable" };
-  const row = { ...base, value: (c.data as { value: number | null } | null)?.value ?? null, budget_note: (c.data as { budget_note: string | null } | null)?.budget_note ?? null } as EnquiryRow;
+  const row = r.data as EnquiryRow | null;
+  if (!row) return { ok: false, reason: "not_found" };
   // An enquiry of another company is never used for the selected one: the panel's company and the enquiry's company must be the same (a proposal is bound to its company).
   if (row.company_id !== companyId) return { ok: false, reason: "other_company" };
   return { ok: true, row };

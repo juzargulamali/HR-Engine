@@ -9,7 +9,7 @@ import { loadQuotationList, type QuotationListItem } from "@/lib/crm/quotations/
 import { QUOTATION_STATE_LABEL, quotationState } from "@/lib/crm/quotations/model";
 import { crmStageLabel } from "@enginious-hr/domain";
 import { RecordEstimateSentButton } from "./estimate-sent-form";
-import { Muted, Panel, RestrictedPanel } from "./parts";
+import { Muted, Panel } from "./parts";
 import { money } from "./quotations/[proposalId]/money";
 import { anyFailed, type OppView } from "./view";
 
@@ -19,7 +19,6 @@ import { anyFailed, type OppView } from "./view";
  */
 export async function QuotationsPanel({ view }: { view: OppView }) {
   const { detail, opp, canEdit, isOpen } = view;
-  if (opp.commercial_visible === false) return <RestrictedPanel title="Estimates" description="Estimates and quotations for this enquiry." />;
   // The list is built from this enquiry's proposal versions and shows which are waiting for approval: either failing is "could not load" (never "No estimate yet").
   if (anyFailed(view, "proposals", "approvals")) return <LoadError what="the estimates" retryHref={`/sales/opportunities/${opp.id}?tab=quotations`} note="Nothing can be started or opened here until the proposal versions load." />;
   let items: QuotationListItem[];

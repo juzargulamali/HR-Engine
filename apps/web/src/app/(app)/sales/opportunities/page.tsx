@@ -9,7 +9,7 @@ import { InfoHint } from "@/components/ui/info-hint";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AvailabilityBadge, DueText, StageBadge } from "@/components/sales/badges";
 import { CompanySwitch } from "@/components/sales/company-switch";
-import { formatDate, formatMoney, formatMoneyOrRestricted } from "@/components/sales/format";
+import { formatDate, formatMoney } from "@/components/sales/format";
 import { QuickAddEnquiry } from "@/components/sales/quick-add-enquiry";
 import { ClickableRow } from "@/components/workspace/clickable-row";
 import { ColumnsMenu } from "@/components/workspace/columns-menu";
@@ -259,7 +259,7 @@ function BoardView({ rows, stages, ctx, here, evidence }: { rows: EnquiryListIte
     const s = stages.find((x) => boardColumnFor(x.stage) === c.id && x.stage === c.id);
     return {
       ...c, tone: BOARD_TONE[c.id], total: s?.count ?? 0,
-      hint: c.id === "won" || c.id === "lost" ? <span>Entered through its form</span> : s && s.count > 0 ? <CurrencyTotals totals={s.totals} unvalued={s.unvalued} restricted={s.restricted ?? 0} emptyText="No value yet" /> : undefined,
+      hint: c.id === "won" || c.id === "lost" ? <span>Entered through its form</span> : s && s.count > 0 ? <CurrencyTotals totals={s.totals} unvalued={s.unvalued} emptyText="No value yet" /> : undefined,
     };
   });
   const meta: Record<string, BoardMeta> = {};
@@ -268,7 +268,7 @@ function BoardView({ rows, stages, ctx, here, evidence }: { rows: EnquiryListIte
     const targets = boardMoveTargets({ stage: i.opp.stage, stageBeforeHold: i.opp.stage_before_hold, canEdit, ownerName: i.ownerName });
     meta[i.opp.id] = {
       stage: i.opp.stage, version: i.opp.version, stageBeforeHold: i.opp.stage_before_hold, timeZone: i.timeZone ?? CRM_TIME_ZONE,
-      valueText: formatMoneyOrRestricted(i.value, i.opp.currency, i.commercialVisible), hasValue: i.value != null || i.commercialVisible === false, openFollowUps: i.openFollowUps,
+      valueText: formatMoney(i.value, i.opp.currency), hasValue: i.value != null, openFollowUps: i.openFollowUps,
       evidence: evidence?.[i.opp.id] ?? null,
     };
     return {
@@ -398,7 +398,7 @@ function Cell({ column, item: i, href }: { column: EnquiryColumn; item: EnquiryL
       const d = installOrShowDate(i.opp);
       return d ? <span className="whitespace-nowrap">{formatDate(d)}<span className="block text-sm text-muted-foreground">{i.opp.install_start ? "Installation" : "Show"}</span></span> : <span className="text-muted-foreground">—</span>;
     }
-    case "value": return <>{formatMoneyOrRestricted(i.value, i.opp.currency, i.commercialVisible)}</>;
+    case "value": return <>{formatMoney(i.value, i.opp.currency)}</>;
     case "source": return <>{crmSourceLabel(i.opp.source)}</>;
     case "availability": return closed ? <span className="text-muted-foreground">—</span> : <AvailabilityBadge state={i.availability} />;
     case "created": return <>{formatDate(i.opp.created_at)}</>;

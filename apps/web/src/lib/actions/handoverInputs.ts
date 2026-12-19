@@ -18,7 +18,10 @@ export async function selectHandoverInput(opportunityId: string, handoverId: str
   const ids = z.object({ o: uuid, h: uuid, f: uuid }).safeParse({ o: opportunityId, h: handoverId, f: fileId });
   if (!ids.success) return { error: "Missing file." };
   if (audienceConfirmed !== true) return { error: "Confirm that everyone assigned to the project may see this file." };
-  const { error } = await (await db()).rpc("crm_handover_select_input", { p_handover_id: ids.data.h, p_file_id: ids.data.f, p_audience_confirmed: true });
+  const client = await db();
+  const cleared = await client.rpc("crm_file_clear_for_project", { p_file_id: ids.data.f, p_audience_confirmed: true });
+  if (cleared.error) return { error: friendlyCrmError(cleared.error.message) };
+  const { error } = await client.rpc("crm_handover_select_input", { p_handover_id: ids.data.h, p_file_id: ids.data.f, p_audience_confirmed: true });
   if (error) return { error: friendlyCrmError(error.message) };
   revalidatePath(`/sales/opportunities/${ids.data.o}/handover`);
   return { error: null };

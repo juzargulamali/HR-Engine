@@ -1,5 +1,5 @@
 -- File workspace foundation for the Microsoft pilot (ADDITIVE; touches no existing row). THE SWITCH IS OFF BY DEFAULT: with no settings row, or microsoft_enabled = false,
--- every function below refuses to record anything and the app makes no Microsoft call. Privacy and file-reference protections (migrations ...0200, ...0300, ...0400) do not
+-- every function below refuses to record anything and the app makes no Microsoft call. File-reference and handover protections (migrations ...0300, ...0400) do not
 -- depend on this switch.
 --
 -- What is stored is IDENTITY, never trust: for each enquiry or project one workspace binds a tenant, site, drive and root item to the company and the enquiry / project;
@@ -8,7 +8,7 @@
 -- output version together with an independently calculated SHA-256 of the protected copy, and that binding is write-once.
 --
 -- Tokens, temporary download URLs and upload sessions are never stored here.
--- ROLLBACK: drop the functions, then proj_output_protected_copies, file_item_refs, file_workspaces, file_integration_settings (in that order).
+-- ROLLBACK: drop trigger proj_pilot_approval_guard and the functions, then proj_output_protected_copies, proj_output_pilot_submissions, file_item_refs, file_workspaces, file_integration_settings (in that order).
 
 create table if not exists file_integration_settings (
   company_id        uuid primary key references companies(id),
@@ -72,9 +72,20 @@ create table if not exists file_item_refs (
 alter table file_item_refs enable row level security;
 revoke all on table file_item_refs from public, anon, authenticated;
 
+-- A pilot submission is an output version whose evidence is a protected copy in the cloud workspace. It is begun ONLY by the trusted server (service role); an ordinary
+-- signed-in user cannot create, change or attest one. While it exists, the version cannot be approved until a verified protected copy is bound to it.
+create table if not exists proj_output_pilot_submissions (
+  version_id    uuid primary key references proj_task_output_versions(id),
+  workspace_id  uuid not null references file_workspaces(id),
+  requested_by  uuid not null references auth.users(id),
+  requested_at  timestamptz not null default now()
+);
+alter table proj_output_pilot_submissions enable row level security;
+revoke all on table proj_output_pilot_submissions from public, anon, authenticated;
+
 create table if not exists proj_output_protected_copies (
   id                   uuid primary key default gen_random_uuid(),
-  version_id           uuid not null unique references proj_task_output_versions(id),
+  version_id           uuid not null unique references proj_output_pilot_submissions(version_id),
   workspace_id         uuid not null references file_workspaces(id),
   source_item_id       text not null,
   source_version_id    text not null,
@@ -82,14 +93,16 @@ create table if not exists proj_output_protected_copies (
   protected_version_id text not null,
   sha256               text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   size_bytes           bigint not null check (size_bytes >= 0),
+  state                text not null default 'verified' check (state in ('verified', 'changed', 'withdrawn')),
+  state_at             timestamptz not null default now(),
   verified_at          timestamptz not null default now(),
   recorded_by          uuid not null references auth.users(id)
 );
 alter table proj_output_protected_copies enable row level security;
 revoke all on table proj_output_protected_copies from public, anon, authenticated;
 
--- Who may see / write a workspace of this scope. An enquiry workspace holds commercial originals, so it follows the enquiry's commercial rule (current owner and the two
--- designated authorities). A project workspace is for the project team: anyone who can see the project's details reads it; managing it takes project management.
+-- Who may see / write a workspace of this scope. An enquiry workspace holds commercial originals: every active Sales member of the company may READ it (as the enquiry itself); managing it
+-- (binding, recording items) is an ACTION for the current owner or a founder, never granted by read access. A project workspace is for the project team: anyone who can see the project's details reads it; managing it takes project management.
 create or replace function file_scope_company(p_kind text, p_scope uuid)
 returns uuid
 language sql stable security definer
@@ -106,7 +119,7 @@ language sql stable security definer
 set search_path = public
 as $$
   select case p_kind
-    when 'enquiry' then crm_can_view_commercial(p_scope)
+    when 'enquiry' then case when p_write then crm_handover_can_act(p_scope) else crm_handover_can_read(p_scope) end
     when 'project' then case when p_write then proj_can_manage(p_scope) else proj_can_view_details(p_scope) end
     else false end;
 $$;
@@ -181,39 +194,98 @@ begin
 end;
 $$;
 
--- Bind a verified protected copy to ONE output version. Write-once: a second, different binding for the same version is refused; the same one is a harmless retry.
-create or replace function proj_protected_copy_record(p_version uuid, p_workspace uuid, p_source_item text, p_source_version text, p_protected_item text, p_protected_version text, p_sha256 text, p_size bigint)
-returns uuid
+-- Server-only (service role): the trusted server has itself read the source revision, copied it, read the protected copy back and calculated its SHA-256. An ordinary
+-- client cannot call these, so it cannot attest evidence for itself. The caller identity is passed in and checked here against the task.
+create or replace function proj_pilot_submission_begin(p_version uuid, p_workspace uuid, p_actor uuid)
+returns void
 language plpgsql security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
-declare v proj_task_output_versions; t proj_tasks; w file_workspaces; c proj_output_protected_copies; v_id uuid;
+declare v proj_task_output_versions; t proj_tasks; w file_workspaces; ok boolean;
 begin
-  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
   select * into v from proj_task_output_versions where id = p_version;
   if not found then raise exception 'Version not found' using errcode = 'P0002'; end if;
   select * into t from proj_tasks where id = v.task_id;
   select * into w from file_workspaces where id = p_workspace and scope_kind = 'project' and scope_id = v.project_id;
   if not found then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
-  if not (t.assignee_id = auth.uid() or proj_can_manage(v.project_id)) then raise exception 'Not allowed' using errcode = '42501'; end if;
-  if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  select (t.assignee_id = p_actor or exists (select 1 from proj_projects p where p.id = v.project_id and p.pm_user_id = p_actor)) into ok;
+  if not coalesce(ok, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
   if v.status <> 'awaiting' then raise exception 'This version has already been decided' using errcode = '23514'; end if;
-  select * into c from proj_output_protected_copies where version_id = v.id;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by) values (v.id, w.id, p_actor) on conflict (version_id) do nothing;
+end;
+$$;
+
+create or replace function proj_protected_copy_attest(p_version uuid, p_source_item text, p_source_version text, p_protected_item text, p_protected_version text, p_sha256 text, p_size bigint)
+returns uuid
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; c proj_output_protected_copies; v_id uuid;
+begin
+  select * into s from proj_output_pilot_submissions where version_id = p_version;
+  if not found then raise exception 'No pilot submission for this version' using errcode = 'P0002'; end if;
+  select * into c from proj_output_protected_copies where version_id = p_version;
   if found then
     if c.protected_item_id = p_protected_item and c.protected_version_id = p_protected_version and c.sha256 = lower(p_sha256) then return c.id; end if;
     raise exception 'This version already has a protected copy' using errcode = '23505';
   end if;
   insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, recorded_by)
-  values (v.id, w.id, p_source_item, p_source_version, p_protected_item, p_protected_version, lower(p_sha256), p_size, auth.uid()) returning id into v_id;
+  values (p_version, s.workspace_id, p_source_item, p_source_version, p_protected_item, p_protected_version, lower(p_sha256), p_size, s.requested_by) returning id into v_id;
   return v_id;
 end;
 $$;
 
--- The reviewer's door to the exact evidence of a version: returns the protected copy that was bound at submission, or nothing. There is no fallback to a "latest" file.
+-- The server marks evidence 'changed' (a re-read no longer matches) or 'withdrawn'. A state never returns to 'verified'.
+create or replace function proj_protected_copy_mark(p_version uuid, p_state text)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if p_state not in ('changed', 'withdrawn') then raise exception 'Unknown state' using errcode = '22023'; end if;
+  update proj_output_protected_copies set state = p_state, state_at = now() where version_id = p_version and state = 'verified';
+end;
+$$;
+
+-- Approval is refused while a pilot submission has no verified, unchanged, unwithdrawn protected copy. Versions that are not pilot submissions are untouched.
+create or replace function proj_pilot_approval_guard()
+returns trigger
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare st text;
+begin
+  if new.status = 'approved' and old.status is distinct from 'approved' and exists (select 1 from proj_output_pilot_submissions s where s.version_id = new.id) then
+    select c.state into st from proj_output_protected_copies c where c.version_id = new.id;
+    if st is distinct from 'verified' then
+      raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(st, 'pending') using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
+create trigger proj_pilot_approval_guard before update of status on proj_task_output_versions for each row execute function proj_pilot_approval_guard();
+
+-- What a reviewer sees about the evidence of a version: 'none' (not a pilot submission), 'pending', 'verified', 'changed' or 'withdrawn'. There is no fallback to a "latest" file.
+create or replace function proj_pilot_evidence_state(p_version uuid)
+returns text
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not exists (select 1 from proj_output_pilot_submissions s where s.version_id = v.id) then return 'none'; end if;
+  return coalesce((select c.state from proj_output_protected_copies c where c.version_id = v.id), 'pending');
+end;
+$$;
+
 create or replace function proj_protected_copy_get(p_version uuid)
 returns jsonb
 language plpgsql stable security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare v proj_task_output_versions; c proj_output_protected_copies; w file_workspaces;
 begin
@@ -222,14 +294,19 @@ begin
   select * into c from proj_output_protected_copies where version_id = v.id;
   if not found then return null; end if;
   select * into w from file_workspaces where id = c.workspace_id;
-  return jsonb_build_object('version_id', v.id, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
+  return jsonb_build_object('version_id', v.id, 'state', c.state, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
                             'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at);
 end;
 $$;
 
 revoke all on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text),
-  proj_protected_copy_record(uuid, uuid, text, text, text, text, text, bigint), proj_protected_copy_get(uuid) from public, anon;
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
 grant execute on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text),
-  proj_protected_copy_record(uuid, uuid, text, text, text, text, text, bigint), proj_protected_copy_get(uuid) to authenticated;
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
+
+revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_guard() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text) to service_role;
+  end if;
+end $$;

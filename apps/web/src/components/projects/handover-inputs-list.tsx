@@ -40,8 +40,8 @@ export function HandoverInputsList({ inputs, canReceive }: { inputs: HandoverInp
 }
 
 /** Sales side: nothing is ticked by default; each file needs its own audience confirmation. */
-export function HandoverInputsChooser({ opportunityId, handoverId, offerable, chosen, receivers, editable }: {
-  opportunityId: string; handoverId: string; offerable: OfferableFile[]; chosen: HandoverInput[]; receivers: string; editable: boolean;
+export function HandoverInputsChooser({ opportunityId, handoverId, offerable, chosen, receivers, editable, readOnlyReason }: {
+  opportunityId: string; handoverId: string; offerable: OfferableFile[]; chosen: HandoverInput[]; receivers: string; editable: boolean; readOnlyReason?: string | null;
 }) {
   const [confirm, setConfirm] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +51,7 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
   const withdraw = (id: string) => start(async () => { setError(null); const r = await withdrawHandoverInput(opportunityId, id); if (r.error) setError(r.error); });
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Receiving: {receivers}. Choose only files that are safe for the whole project team: a drawing, the client brief or a technical specification. Priced orders, quotations and authorising emails stay on the enquiry. Nothing is chosen unless you choose it, and a changed drawing needs a new choice.</p>
+      <p className="text-sm text-muted-foreground">Receiving: {receivers}. Choose only files that are safe for the whole project team: a drawing, the client brief or a technical specification. Priced orders, quotations, proposals and authorising emails stay on the enquiry, even if a file is labelled brief. Nothing is chosen unless you choose it, and a changed drawing needs a new choice.</p>
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       {chosen.filter((c) => c.state !== "withdrawn").length > 0 ? (
         <ul className="divide-y rounded-md border">
@@ -76,7 +76,7 @@ export function HandoverInputsChooser({ opportunityId, handoverId, offerable, ch
             ))}
           </ul>
         )
-      ) : <p className="text-xs text-muted-foreground">Files can be chosen while the handover is a draft or waiting for clarification.</p>}
+      ) : <p className="text-xs text-muted-foreground">{readOnlyReason ?? "Files can be chosen while the handover is a draft or waiting for clarification."}</p>}
     </div>
   );
 }

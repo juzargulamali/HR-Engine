@@ -7,7 +7,7 @@ const AGENCY = "ag", CLIENT = "cl", ZETA = "other-agency";
 const NOW = new Date("2026-11-10T08:00:00Z");
 
 const opp = (id: string, extra: Partial<OppLite> = {}): OppLite => ({
-  id, company_id: CO, reference: `UAE-${id}`, title: `Job ${id}`, stage: "new", agency_org_id: null, client_org_id: null, owner_id: "u", currency: "AED", closed_at: null, created_at: "", ...extra,
+  id, company_id: CO, reference: `UAE-${id}`, title: `Job ${id}`, stage: "new", agency_org_id: null, client_org_id: null, owner_id: "u", currency: "AED", value: null, closed_at: null, created_at: "", ...extra,
 });
 const ok = <T,>(data: T): Section<T> => ({ status: "ok", data });
 const base = { companyId: CO, now: NOW, proposals: [] as ProposalLite[], zoho: [] as ZohoLite[], activities: [] as ActivityLite[], followUps: [] as FollowUpLite[], projects: ok<ProjectLite[]>([]), handovers: ok(new Map<string, string>()) };

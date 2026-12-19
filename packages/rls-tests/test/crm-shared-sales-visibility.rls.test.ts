@@ -1,0 +1,99 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RlsTestDatabase } from "../src/harness";
+
+// Shared Sales visibility (the rule behind PR #132): every ACTIVE Sales member of a company reads that company's enquiries and commercial material, before and after a
+// reassignment; reading never grants an action. Fictional data. Everything below is observed as the signed-in person under the normal app role.
+const MIG = path.join(path.dirname(new URL(import.meta.url).pathname), "../../../supabase/migrations");
+const id = () => randomUUID();
+const CO = id(), OTHER_CO = id();
+const U = { jz: id(), owner: id(), peer: id(), basic: id(), former: id(), revoked: id(), inactive: id(), foreign: id(), support: id(), pm: id(), tech: id(), member: id(), finance: id(), audit: id() };
+
+describe("Shared Sales visibility: read for every active Sales member of the company, action only for the owner or a founder", () => {
+  const db = new RlsTestDatabase();
+  const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
+  const count = async (user: string, sql: string) => ((await db.asUser(user, async (q) => (await q(sql)).rows)) as unknown[]).length;
+  const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  let OPP = "", FILE = "", PROP = "";
+
+  beforeAll(async () => {
+    await db.setup();
+    await db.seed(`
+      insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Fictional Shared LLC', 'AE', 'AED'), ('${OTHER_CO}', 'Fictional Other LLC', 'AE', 'AED');
+      insert into auth.users (id, email) values ${Object.entries(U).map(([k, v]) => `('${v}', '${k}@shared-visibility.test')`).join(", ")};`);
+    await admin(`grant select, insert, update, delete on all tables in schema public to authenticated`);
+    await admin(`
+      insert into crm_company_grants (user_id, company_id, capabilities) values
+        ('${U.jz}', '${CO}', '{founder}'), ('${U.owner}', '${CO}', '{}'), ('${U.peer}', '${CO}', '{}'), ('${U.basic}', '${CO}', '{}'), ('${U.former}', '${CO}', '{}'),
+        ('${U.support}', '${CO}', '{confirm_availability,manage_access}'), ('${U.audit}', '${CO}', '{view_audit}'), ('${U.foreign}', '${OTHER_CO}', '{}');
+      insert into crm_company_grants (user_id, company_id, capabilities, revoked_at) values ('${U.revoked}', '${CO}', '{}', now()), ('${U.inactive}', '${CO}', '{}', null);
+      insert into proj_company_settings (company_id, reference_code) values ('${CO}', 'UAE') on conflict do nothing;
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.pm}', '${CO}', '{}'), ('${U.tech}', '${CO}', '{}'), ('${U.member}', '${CO}', '{}');
+      update profiles set is_active = false where id = '${U.inactive}';`);
+    const org = (await db.asUserCommit(U.jz, async (q) => (await q(`select crm_create_organisation_profile(p_name => 'Fictional Client', p_roles => '{client}', p_country_code => 'AE') as id`)).rows[0] as { id: string })).id;
+    OPP = (await admin<{ id: string }>(`insert into crm_opportunities (company_id, reference, title, stage, source, client_org_id, owner_id, created_by, value, currency, payment_terms)
+      values ('${CO}', 'OPP-SV-0001', 'Fictional enquiry', 'qualified', 'direct_client', '${org}', '${U.owner}', '${U.owner}', 123456, 'AED', '50% advance') returning id`))[0]!.id;
+    FILE = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by)
+      values ('${OPP}', '${CO}', 'file', 'Priced PO', 'po.pdf', '${CO}/${OPP}/${id()}-po.pdf', 'application/pdf', 1000, 'purchase_order', '${U.owner}') returning id`))[0]!.id;
+    PROP = (await admin<{ id: string }>(`insert into crm_proposals (opportunity_id, company_id, version, status, file_id, created_by) values ('${OPP}', '${CO}', 1, 'draft', '${FILE}', '${U.owner}') returning id`))[0]!.id;
+  });
+  afterAll(async () => db.teardown());
+
+  const READERS = ["jz", "owner", "peer", "basic", "former", "support", "audit"] as const;
+  const DENIED = ["revoked", "inactive", "foreign", "pm", "tech", "member", "finance"] as const;
+  const surfaces = [
+    ["the enquiry with its value and payment terms", `select value, payment_terms from crm_opportunities where id = '${"${OPP}"}'`],
+    ["the commercial files", `select id from crm_files where opportunity_id = '${"${OPP}"}'`],
+    ["the proposals", `select id from crm_proposals where opportunity_id = '${"${OPP}"}'`],
+  ] as const;
+  const q = (sql: string) => sql.replaceAll("${OPP}", OPP);
+
+  it("every active Sales member of the company reads value, terms, files and proposals; basic salespeople and support-only grants included", async () => {
+    for (const u of READERS) for (const [what, sql] of surfaces) expect(await count(U[u], q(sql)), `${u} reads ${what}`).toBe(1);
+  });
+
+  it("nobody outside the company's active Sales membership reads any of it (revoked, inactive, other company, PM, technician, project member, finance, anonymous)", async () => {
+    for (const u of DENIED) for (const [what, sql] of surfaces) expect(await count(U[u], q(sql)), `${u} reads ${what}`).toBe(0);
+    await expect(count(null as unknown as string, q(surfaces[0][1]))).rejects.toThrow(/permission denied/);
+  });
+
+  it("reading grants no action: a peer cannot add a proposal, change a proposal, reassign, or attach evidence; the owner and a founder can", async () => {
+    await expect(call(U.peer, `crm_add_proposal('${OPP}', 'x', null)`)).rejects.toThrow(/owner|founder|Only/i);
+    await expect(call(U.peer, `crm_set_proposal_status('${PROP}', 'sent', current_date)`)).rejects.toThrow(/owner|founder|Only/i);
+    await expect(call(U.peer, `crm_assign_owner('${OPP}', '${U.peer}', 'taking it')`)).rejects.toThrow(/permission|assign|Only|not allowed/i);
+    await expect(call(U.support, `crm_assign_owner('${OPP}', '${U.support}', 'taking it')`)).rejects.toThrow(/./);
+    expect(await call(U.owner, `crm_add_proposal('${OPP}', 'v2', null)`)).toBeTruthy();
+  });
+
+  it("after a reassignment the peer, the new owner and the FORMER owner all still read; the former owner gains and keeps no action", async () => {
+    await admin(`update crm_opportunities set owner_id = '${U.peer}' where id = '${OPP}'`);
+    for (const u of ["owner", "peer", "former", "basic", "jz"] as const) for (const [what, sql] of surfaces) expect(await count(U[u], q(sql)), `${u} after reassignment: ${what}`).toBeGreaterThan(0);
+    await expect(call(U.owner, `crm_add_proposal('${OPP}', 'late', null)`)).rejects.toThrow(/owner|founder|Only/i);
+    expect(await call(U.peer, `crm_add_proposal('${OPP}', 'by new owner', null)`)).toBeTruthy();
+    await admin(`update crm_opportunities set owner_id = '${U.owner}' where id = '${OPP}'`);
+  });
+
+  it("a revoked grant or a deactivated account loses reading on the next call", async () => {
+    await admin(`update crm_company_grants set revoked_at = now() where user_id = '${U.basic}'`);
+    expect(await count(U.basic, q(surfaces[0][1]))).toBe(0);
+    await admin(`update crm_company_grants set revoked_at = null where user_id = '${U.basic}'`);
+    await admin(`update profiles set is_active = false where id = '${U.former}'`);
+    expect(await count(U.former, q(surfaces[1][1]))).toBe(0);
+    await admin(`update profiles set is_active = true where id = '${U.former}'`);
+  });
+
+  it("the audit log stays under its own permission: only view_audit (or a founder through the same capability) reads it, not other Sales members", async () => {
+    await admin(`insert into crm_audit_log (table_name, row_id, company_id, action) values ('crm_opportunities', '${OPP}', '${CO}', 'update')`);
+    expect(await count(U.audit, `select 1 from crm_audit_log where company_id = '${CO}'`)).toBeGreaterThan(0);
+    for (const u of ["owner", "peer", "basic", "former", "support"] as const) expect(await count(U[u], `select 1 from crm_audit_log where company_id = '${CO}'`), u).toBe(0);
+  });
+
+  it("a person who is both a Sales member and a project member keeps Sales reading; a project role alone gives none", async () => {
+    await admin(`insert into proj_company_grants (user_id, company_id, capabilities) values ('${U.peer}', '${CO}', '{}') on conflict do nothing`);
+    expect(await count(U.peer, q(surfaces[0][1]))).toBe(1);
+    expect(await count(U.member, q(surfaces[0][1]))).toBe(0);
+  });
+});
