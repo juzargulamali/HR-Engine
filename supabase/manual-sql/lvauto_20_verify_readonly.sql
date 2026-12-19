@@ -17,7 +17,14 @@ with fn(sig, role_ok, role_no, what, definer) as (values
   ('public.lbc_facts(uuid,date)',                                                       null,            'authenticated', 'internal helper', false),
   ('public.lbc_evidence_token(uuid)',                                                   null,            'authenticated', 'internal helper', false),
   ('public.lbc_assert_hr(uuid,text)',                                                   null,            'authenticated', 'internal helper', false),
-  ('public.comp_day_replay_lots(uuid,date)',                                            null,            'authenticated', 'internal helper', false)
+  ('public.comp_day_replay_lots(uuid,date)',                                            null,            'authenticated', 'internal helper', false),
+  ('public.lbc_issue_entitlement_basis(uuid,uuid,date,text,numeric,numeric,jsonb,text)', null,           'authenticated', 'service-only entitlement basis issuer', true),
+  ('public.lbc_fte_signature(uuid)',                                                    null,            'authenticated', 'internal helper', false),
+  ('public.lbc_entitlement_to_date(uuid,date)',                                         null,            'authenticated', 'internal helper', false),
+  ('public.lbc_active_leave_policy_id(text,date)',                                      null,            'authenticated', 'internal helper', false),
+  ('public.lbc_actor_is_hr(uuid,uuid,text)',                                            null,            'authenticated', 'internal helper', false),
+  ('public.lbc_annual_future_detail(uuid,date)',                                        null,            'authenticated', 'internal helper', false),
+  ('public.leave_ledger_employee_lock()',                                               null,            'authenticated', 'ledger writer lock trigger function', false)
 ), fnrows as (
   select row_number() over () as n, f.*, to_regprocedure(f.sig) as oid from fn f
 )
@@ -64,6 +71,24 @@ union all select 61, 'check', 'a ledger row posted by a confirmation always has 
 union all select 62, 'check', 'every current confirmation has resulting_balance >= 0 and posted_delta equals the ledger rows it posted (annual leave)',
        case when not exists (select 1 from leave_balance_confirmations c where c.leave_kind = 'annual' and c.status in ('current', 'superseded')
                               and c.posted_delta + c.grant_due <> coalesce((select sum(l.amount_days) from leave_ledger l where l.reference_type = 'balance_confirmation' and l.reference_id = c.id), 0)) then 'OK' else 'NOT OK' end
+union all select 54, 'check', 'leave_entitlement_bases exists, row level security is on, and no API role (anon, authenticated) has any privilege on it',
+       case when to_regclass('public.leave_entitlement_bases') is null then 'NOT OK (missing)'
+            when not (select relrowsecurity from pg_class where oid = 'public.leave_entitlement_bases'::regclass) then 'NOT OK (row level security off)'
+            when has_table_privilege('anon', 'public.leave_entitlement_bases', 'select') or has_table_privilege('authenticated', 'public.leave_entitlement_bases', 'select')
+              or has_table_privilege('anon', 'public.leave_entitlement_bases', 'insert') or has_table_privilege('authenticated', 'public.leave_entitlement_bases', 'insert')
+              or has_table_privilege('anon', 'public.leave_entitlement_bases', 'update') or has_table_privilege('authenticated', 'public.leave_entitlement_bases', 'update')
+              or has_table_privilege('anon', 'public.leave_entitlement_bases', 'delete') or has_table_privilege('authenticated', 'public.leave_entitlement_bases', 'delete') then 'NOT OK (an API role has table privileges)'
+            else 'OK' end
+union all select 55, 'check', 'service_role (where the platform has it) can execute lbc_issue_entitlement_basis; the web server uses it to issue the entitlement basis HR confirms against',
+       case when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
+            when to_regprocedure('public.lbc_issue_entitlement_basis(uuid,uuid,date,text,numeric,numeric,jsonb,text)') is not null
+             and has_function_privilege('service_role', 'public.lbc_issue_entitlement_basis(uuid,uuid,date,text,numeric,numeric,jsonb,text)', 'execute') then 'OK' else 'NOT OK' end
+union all select 56, 'check', 'the ledger writer lock trigger leave_ledger_employee_lock is installed on leave_ledger (before insert)',
+       case when exists (select 1 from pg_trigger where tgrelid = 'public.leave_ledger'::regclass and tgname = 'leave_ledger_employee_lock' and not tgisinternal and (tgtype & 2) = 2 and (tgtype & 4) = 4) then 'OK' else 'NOT OK' end
+union all select 57, 'check', 'no entitlement basis is consumed twice and none is consumed after it expired (a basis is single use and lasts 15 minutes)',
+       case when to_regclass('public.leave_entitlement_bases') is not null and not exists (select 1 from leave_entitlement_bases where consumed_at is not null and consumed_at > expires_at) then 'OK' else 'NOT OK' end
+union all select 63, 'check', 'every current or superseded confirmation posted its annual ledger rows with created_at equal to its own boundary_at (the boundary is taken under the employee lock, so a later grant always sorts after it)',
+       case when not exists (select 1 from leave_balance_confirmations c join leave_ledger l on l.reference_type = 'balance_confirmation' and l.reference_id = c.id where l.created_at <> c.boundary_at) then 'OK' else 'NOT OK' end
 union all select 70, 'information', 'confirmations by kind and status (annual current / recovery current / superseded)',
        (select coalesce(string_agg(leave_kind || ':' || status || '=' || n, ', ' order by leave_kind, status), 'none') from (select leave_kind, status, count(*) n from leave_balance_confirmations group by 1, 2) x)
 order by 1;

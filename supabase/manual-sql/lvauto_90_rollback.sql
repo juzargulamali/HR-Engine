@@ -9,8 +9,11 @@
 -- A confirmation that posted nothing (an exact match, or needs_review) is only dropped if you deliberately run, in this same session BEFORE this file:   set lvauto.accept_drop_unposted_confirmations = 'yes';
 -- (dropping it puts those people back to "held": the scheduled run will not accrue them until HR confirms again).
 -- FORWARD RECOVERY once anything was posted (this file will refuse, by design): NEVER delete or undo a staff balance and never edit a posted row. Switch both jobs OFF (lvauto_71_disable_jobs.sql),
--- then correct through the application: HR opens the person, "Correct" posts a superseding confirmation (kind 'correction') that re-states the figure and posts only the signed difference as a new ledger row,
--- or, for a Recovery credit, the Recovery credit reduction approval. Every correction keeps the earlier confirmation, its reason and its ledger rows.
+-- then correct through the application: HR opens the person and uses "Confirm leave balances" again, with a reason. Because a current confirmation exists the system records it as a superseding confirmation (kind 'correction') that re-states the figure and posts only the signed difference as a new ledger row.
+-- A Recovery credit can be reduced in the application only where it is a single credit that arrived through an attendance-window Recovery credit request (that reduction arrives as a request in Approvals); an opening-balance or confirmation credit has no reduction screen: leave it and ask the system owner.
+-- Every correction keeps the earlier confirmation, its reason and its ledger rows.
+-- GUARD ORDER: the guard below is evaluated at run time, so run it (it refuses with nothing changed) BEFORE a first posting to learn that rollback is still possible, and AGAIN after every posting or job switch-on: after the first posting it must refuse.
+-- NEW OBJECTS (QA changes to rows 77 and 79, still unpublished): the entitlement basis table leave_entitlement_bases and its functions lbc_issue_entitlement_basis, lbc_fte_signature, lbc_entitlement_to_date, lbc_active_leave_policy_id, lbc_actor_is_hr, and the trigger leave_ledger_employee_lock on leave_ledger. Those are dropped too; the trigger is removed only when nothing was posted (a posting leaves the guard refusing).
 begin;
 
 do $$
@@ -57,12 +60,14 @@ do $$
 declare r record;
 begin
   if to_regclass('public.leave_balance_confirmations') is null and to_regclass('public.recovery_credit_classifications') is null and to_regclass('public.automation_job_settings') is null then return; end if;
+  drop trigger if exists leave_ledger_employee_lock on public.leave_ledger;
+  drop table if exists public.leave_entitlement_bases cascade;
   for r in
     select p.oid::regprocedure as sig from pg_proc p
     where p.pronamespace = 'public'::regnamespace
       and (p.proname like 'lbc\_%' or p.proname in (
         'hr_leave_balance_facts', 'hr_confirm_leave_balances', 'hr_preview_recovery_classification', 'hr_classify_recovery_credit', 'hr_leave_balance_status', 'hr_leave_automation_status',
-        'leave_accrual_post_batch', 'comp_expiry_post_batch', 'automation_job_enabled', 'automation_record_run', 'comp_day_replay_lots',
+        'leave_accrual_post_batch', 'comp_expiry_post_batch', 'automation_job_enabled', 'automation_record_run', 'comp_day_replay_lots', 'leave_ledger_employee_lock',
         'leave_balance_confirmations_immutable', 'recovery_credit_classifications_immutable', 'automation_job_settings_audit'))
   loop
     execute format('drop function if exists %s cascade', r.sig);

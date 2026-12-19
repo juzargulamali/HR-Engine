@@ -1,5 +1,5 @@
 -- OWNER DECISION: switch BOTH leave automation jobs OFF (kill switch). Not a migration. Safe to run any number of times. Touches only automation_job_settings (audited); posts, changes and deletes NO ledger row.
--- After this the posting batches refuse every row, so a scheduled run that still fires posts nothing and records itself as 'disabled'.
+-- After this the posting batches refuse every row, and the two scheduled routes answer 'disabled' (HTTP 200, entriesPosted 0, with the preview of what a run would do) WITHOUT posting. A disabled run records NO row in automation_job_runs (only an enabled run is recorded), so an empty run history after switch-off is expected, not a fault.
 begin;
 do $$
 begin

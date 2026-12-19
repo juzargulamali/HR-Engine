@@ -3,6 +3,7 @@
 -- Run lvauto_20_verify_readonly.sql first (all 'check' rows OK) and decide per job. Nothing happens unless you name the job in THIS session before running the file:
 --     set lvauto.enable = 'leave_accrual';        -- or 'comp_day_expiry' or 'both'
 -- With no setting (or any other value) the file stops with a message and changes nothing.
+-- A saved confirmation is a stored baseline, not an active job: nothing runs until you switch a job on here AND a schedule exists (a separate deployment decision).
 -- Before enabling leave_accrual: HR has confirmed the people they want accrued (the scheduled run holds every unconfirmed person with an imported, adjusted or opening balance; see lvauto_30_report_status_readonly.sql).
 -- Before enabling comp_day_expiry: HR has dated or accepted every Recovery credit they want kept (an undated credit never expires; a dated one that has lapsed is swept on the next run).
 -- To switch OFF again run lvauto_71_disable_jobs.sql. Switching OFF stops further postings; it does not undo anything already posted (see lvauto_90_rollback.sql, forward recovery).
