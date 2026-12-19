@@ -24,11 +24,14 @@ export class FakeDrive implements CloudFilePort {
   }
   /** Test helper: what the service can prove about one folder's permissions. */
   setProtection(folderId: string, state: "restricted" | "inherited" | "unknown") { this.protection.set(folderId, state); }
-  async protectionOf(folderId: string): Promise<"restricted" | "inherited" | "unknown"> {
+  async protectionOf(itemId: string): Promise<"restricted" | "inherited" | "unknown"> {
     this.count("protectionOf"); this.maybeFail("protectionOf", () => undefined);
-    const explicit = this.protection.get(folderId); if (explicit) return explicit;
-    let cur = this.items.get(folderId)?.item; let hops = 0;
-    while (cur && hops++ < 12) { if (cur.id === this.protectedRootId) return "restricted"; cur = cur.parentId ? this.items.get(cur.parentId)?.item : undefined; }
+    let cur = this.items.get(itemId)?.item; let hops = 0;
+    while (cur && hops++ < 12) {                                                              // the item's OWN permissions first, then each folder above it up to the Protected area
+      const explicit = this.protection.get(cur.id); if (explicit && explicit !== "restricted") return explicit;
+      if (cur.id === this.protectedRootId) return "restricted";
+      cur = cur.parentId ? this.items.get(cur.parentId)?.item : undefined;
+    }
     return "inherited";
   }
   private id(p: string) { return `${p}-${++this.seq}`; }

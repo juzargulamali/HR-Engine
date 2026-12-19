@@ -18,7 +18,9 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
   const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
   const call = async <T = unknown>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (q) => (await q(`select ${expr} as v`)).rows[0] as { v: T })).v;
   let OPP = "", P = "", TASK = "", WS = "", V1 = "", V2 = "", V4 = "";
-  const ws = (user: string, kind: string, scope: string, drive = "drive-1", root = "root-1") => call<string>(user, `file_workspace_bind('${kind}', '${scope}', 'tenant-1', 'site-1', '${drive}', '${root}', 'Projects/2027/UAE-P-0001')`);
+  // binding is SERVER-ONLY: the trusted connection acts FOR the person it authenticated, and the database decides what that person may do; the canonical path comes from the record itself
+  const canon = async (kind: string, scope: string) => (await admin<{ p: string }>(`select file_canonical_path('${kind}', '${scope}') as p`))[0]!.p;
+  const ws = async (user: string, kind: string, scope: string, drive = "drive-1", root = "root-1", pathKey?: string) => (await admin<{ v: string }>(`select file_workspace_bind('${user}', '${kind}', '${scope}', 'tenant-1', 'site-1', '${drive}', '${root}', '${pathKey ?? await canon(kind, scope)}') as v`))[0]!.v;
 
   beforeAll(async () => {
     await db.setupBefore("20261115000000_crm_access_audit_settings.sql");
@@ -90,17 +92,26 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
     expect(await call(U.rf, `file_workspace_get('enquiry', '${OPP}')`)).toMatchObject({ root_item_id: "root-enq" });
     expect(await call(U.omar, `file_workspace_get('enquiry', '${OPP}')`)).toMatchObject({ root_item_id: "root-enq" });
     await expect(call(U.pm, `file_workspace_get('enquiry', '${OPP}')`)).rejects.toThrow(/Not allowed/);
-    await expect(call(U.omar, `file_item_ref_record('${WS}', 'x', 'enquiry_file', null, null, 'x.pdf', null, null, 1, 'matched')`)).rejects.toThrow(/Not allowed/);
+    const recA = (actor: string, ws_: string, item: string, purpose: string, task: string | null, lang: string | null) => admin(`select file_item_ref_record('${actor}', '${ws_}', '${item}', '${purpose}', ${task ? `'${task}'` : "null"}, ${lang ? `'${lang}'` : "null"}, 'x.pdf', null, null, 1, 'matched')`);
+    const enqWs = (await admin<{ id: string }>(`select id from file_workspaces where scope_kind = 'enquiry'`))[0]!.id;
+    await recA(U.omar, enqWs, "enq-item-1", "enquiry_file", null, null);                         // a PEER pressing Check now records what the cloud shows: a read right is enough, no write right is granted
+    await expect(recA(U.pm, enqWs, "enq-item-2", "enquiry_file", null, null)).rejects.toThrow(/Not allowed/);      // the PM cannot read the commercial enquiry
+    await expect(recA(U.omar, enqWs, "enq-item-3", "working_file", null, null)).rejects.toThrow(/does not belong/);   // a project item in an enquiry workspace is refused
+    expect(await admin(`select 1 from crm_opportunities where id = '${OPP}' and owner_id = '${U.sara}'`)).toHaveLength(1);   // reading changed nothing and gave nobody a write
+    await expect(call(U.omar, `file_item_ref_record('${U.omar}', '${enqWs}', 'x', 'enquiry_file', null, null, 'x.pdf', null, null, 1, 'matched')`)).rejects.toThrow(/permission denied/);   // a signed-in client cannot call it at all
+    await expect(call(U.sara, `file_workspace_bind('${U.sara}', 'enquiry', '${OPP}', 'tenant-1', 'site-1', 'drive-1', 'forged-root', 'Sales/2027/X')`)).rejects.toThrow(/permission denied/);
+    await expect(ws(U.sara, "enquiry", OPP, "drive-1", "root-enq", "Sales/2027/ANOTHER")).rejects.toThrow(/not the one for this record/);   // a forged path is refused
   });
 
   it("the same cloud item seen twice (Explorer sync and web) is ONE entry; a task and language stick once set", async () => {
-    const rec = (user: string, name: string, lang: string | null) => call<string>(user, `file_item_ref_record('${WS}', 'item-77', 'working_file', '${TASK}', ${lang ? `'${lang}'` : "null"}, '${name}', 'etag-1', 'v3', 100, 'matched')`);
+    const rec = async (user: string, name: string, lang: string | null) => (await admin<{ v: string }>(`select file_item_ref_record('${user}', '${WS}', 'item-77', 'working_file', '${TASK}', ${lang ? `'${lang}'` : "null"}, '${name}', 'etag-1', 'v3', 100, 'matched') as v`))[0]!.v;
     const a = await rec(U.eng, "video-en.mp4", "en");
     const b = await rec(U.eng, "video-en (renamed).mp4", "ar");
     expect(b).toBe(a);
-    const row = (await admin<{ observed_name: string; language: string }>(`select observed_name, language from file_item_refs`))[0]!;
+    const row = (await admin<{ observed_name: string; language: string }>(`select observed_name, language from file_item_refs where drive_item_id = 'item-77'`))[0]!;
     expect(row).toMatchObject({ observed_name: "video-en (renamed).mp4", language: "en" });
-    await expect(call(U.crew, `file_item_ref_record('${WS}', 'item-78', 'working_file', null, null, 'x.mp4', null, null, 1, 'matched')`)).rejects.toThrow(/Not allowed/);
+    await expect(admin(`select file_item_ref_record('${U.crew}', '${WS}', 'item-78', 'working_file', '${TASK}', 'en', 'x.mp4', null, null, 1, 'matched')`)).rejects.toThrow(/Not allowed/);   // a crew member of another task
+    await expect(admin(`select file_item_ref_record('${U.eng}', '${WS}', 'item-79', 'working_file', '${TASK}', 'fr', 'x.mp4', null, null, 1, 'matched')`)).rejects.toThrow(/one language/);
   });
 
   const begin = (v: string, actor: string) => admin(`select proj_pilot_submission_begin('${v}', '${WS}', '${actor}')`);
@@ -150,17 +161,24 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
   // ---- atomic submission, fresh checks bound to the decision, concurrency (real PostgreSQL connections)
   const newVersionFile = async (name: string) => (await admin<{ id: string }>(`insert into proj_files (project_id, kind, label, original_name, storage_path, mime_type, size_bytes, uploaded_by) values ('${P}', 'file', '${name}', '${name}.pdf', '${P}/${id()}/${id()}-${name}.pdf', 'application/pdf', 100, '${U.eng}') returning id`))[0]!.id;
   const check = (v: string, actor: string, protectedVer: string, sha = SHA) => admin(`select proj_pilot_approval_check_record('${v}', '${actor}', '${protectedVer}', '${sha}')`);
+  const SRC = "b".repeat(64);
+  const submit = async (user: string, f: string, key: string, sha = SRC) => {
+    const c = await call<{ state: string }>(user, `proj_pilot_submission_claim('${TASK}', '${key}', '${WS}', '${sha}')`);
+    if (c.state !== "claimed" && c.state !== "done") return c;
+    return call<{ id: string; version_no: number }>(user, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, '${key}', null, '${WS}', '${sha}')`);
+  };
   const decide = (user: string, v: string) => call<{ id: string }>(user, `proj_decide_task_output('${v}', 'approved', 'ok')`);
 
   it("ONE transaction creates the version and its pending marker: a pilot version is never an ordinary approvable one; a retry returns the same version; a wrong workspace creates nothing", async () => {
     await call(U.pm, `proj_set_task_output('${TASK}', 'Fictional video', 1, true, null)`);
     const f = await newVersionFile("atomic");
     const before = (await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length;
-    await expect(call(U.crew, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`)).rejects.toThrow(/Not allowed/);
-    await expect(call(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${id()}')`)).rejects.toThrow(/does not belong to this project/);
+    await expect(submit(U.crew, f, "atomic-key-0001")).rejects.toThrow(/Not allowed/);
+    await expect(call(U.eng, `proj_pilot_submission_claim('${TASK}', 'atomic-key-0001', '${id()}', '${SRC}')`)).rejects.toThrow(/does not belong to this project/);
+    await expect(call(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}', '${SRC}')`)).rejects.toThrow(/not started here/);   // no claim, no version
     expect((await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length).toBe(before);   // nothing was created by the refusals
-    const r1 = await call<{ id: string; version_no: number }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`);
-    const r2 = await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'atomic-key-0001', null, '${WS}')`);
+    const r1 = await submit(U.eng, f, "atomic-key-0001") as { id: string; version_no: number };
+    const r2 = await submit(U.eng, f, "atomic-key-0001") as { id: string };
     expect(r2.id).toBe(r1.id);                                                                                     // retry, double click: the same version
     expect((await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length).toBe(before + 1);
     expect(await admin(`select 1 from proj_output_pilot_submissions where version_id = '${r1.id}'`)).toHaveLength(1);
@@ -189,7 +207,7 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
 
   it("concurrent connections: evidence that becomes changed while a decision is in flight is refused; nothing is approved on stale evidence", async () => {
     const f = await newVersionFile("race");
-    const r = await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, 'race-key-00001', null, '${WS}')`);
+    const r = await submit(U.eng, f, "race-key-00001") as { id: string };
     await attest(r.id, "prot-5", "p-v5"); await check(r.id, U.pm, "p-v5");
     let release!: () => void; const hold = new Promise<void>((res) => { release = res; });
     let marked!: () => void; const markedP = new Promise<void>((res) => { marked = res; });
@@ -209,4 +227,47 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
       await expect(db.asUser(U.jz, async (q) => q(`select * from ${t}`))).rejects.toThrow(/permission denied/);
     }
   });
+
+  it("one submission, one claim: simultaneous requests on real connections make exactly one version; a retry returns it; a different digest on retry is refused; an abandoned claim can be taken over", async () => {
+    const key = "claim-key-0001", f = await newVersionFile("claimed");
+    const before = (await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length;
+    const claims = await Promise.all([1, 2, 3, 4].map(() => call<{ state: string }>(U.eng, `proj_pilot_submission_claim('${TASK}', '${key}', '${WS}', '${SRC}')`)));
+    expect(claims.filter((c) => c.state === "claimed")).toHaveLength(1);                         // exactly one caller may store anything
+    expect(claims.filter((c) => c.state === "busy")).toHaveLength(3);
+    const won = await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, '${key}', null, '${WS}', '${SRC}')`);
+    expect((await call<{ state: string; version_id: string }>(U.eng, `proj_pilot_submission_claim('${TASK}', '${key}', '${WS}', '${SRC}')`))).toMatchObject({ state: "done", version_id: won.id });   // lost reply: the retry finds it
+    expect((await call<{ state: string }>(U.eng, `proj_pilot_submission_claim('${TASK}', '${key}', '${WS}', '${"c".repeat(64)}')`))).toMatchObject({ state: "mismatch" });   // different bytes on retry
+    expect((await admin(`select 1 from proj_task_output_versions where task_id = '${TASK}'`)).length).toBe(before + 1);
+    expect(await admin(`select 1 from proj_output_pilot_submissions where version_id = '${won.id}' and source_sha256 = '${SRC}'`)).toHaveLength(1);   // the digest is part of the durable record
+    // a released claim lets a later attempt start; a stale open claim is taken over
+    const k2 = "claim-key-0002";
+    expect((await call<{ state: string }>(U.eng, `proj_pilot_submission_claim('${TASK}', '${k2}', '${WS}', '${SRC}')`)).state).toBe("claimed");
+    await call(U.eng, `proj_pilot_submission_release('${TASK}', '${k2}')`);
+    expect((await call<{ state: string }>(U.eng, `proj_pilot_submission_claim('${TASK}', '${k2}', '${WS}', '${SRC}')`)).state).toBe("claimed");
+    await admin(`update proj_pilot_submission_claims set claimed_at = now() - interval '10 minutes' where client_key = '${k2}'`);
+    expect((await call<{ state: string }>(U.pm, `proj_pilot_submission_claim('${TASK}', '${k2}', '${WS}', '${SRC}')`)).state).toBe("claimed");
+    await expect(call(U.eng, `proj_pilot_submit_task_output('${TASK}', '${f}', 1, null, '${k2}', null, '${WS}', '${SRC}')`)).rejects.toThrow(/someone else/);
+  });
+
+  it("a rejected or interrupted decision leaves no reusable check; the switch turned off after a good check, or evidence changed, blocks approval at commit", async () => {
+    const f = await newVersionFile("decide");
+    const r = await submit(U.eng, f, "decide-key-0001") as { id: string };
+    await attest(r.id, "prot-d", "p-vd"); await check(r.id, U.pm, "p-vd");
+    await admin(`select proj_pilot_approval_check_discard('${r.id}', '${U.pm}')`);                // what the server does after ANY refused or interrupted decision
+    await expect(decide(U.pm, r.id)).rejects.toThrow(/not freshly checked/);
+    await check(r.id, U.pm, "p-vd");
+    await admin(`update file_integration_settings set microsoft_enabled = false`);
+    await expect(decide(U.pm, r.id)).rejects.toThrow(/switched off/);                          // revalidated at commit, even with a good check on file
+    await admin(`update file_integration_settings set microsoft_enabled = true`);
+    await admin(`select proj_protected_copy_mark('${r.id}', 'changed')`);
+    await expect(decide(U.pm, r.id)).rejects.toThrow(/not verified \(changed\)/);             // evidence changed after the check
+    expect(await admin(`select 1 from proj_task_output_versions where id = '${r.id}' and status = 'approved'`)).toHaveLength(0);
+    await admin(`update proj_output_protected_copies set state = 'verified' where version_id = '${r.id}'`);
+    await check(r.id, U.pm, "p-vd");
+    await admin(`update proj_output_approval_checks set checked_at = now() - interval '31 seconds' where version_id = '${r.id}'`);
+    await expect(decide(U.pm, r.id)).rejects.toThrow(/not freshly checked/);                    // 30 seconds, not 2 minutes
+    await check(r.id, U.pm, "p-vd"); await decide(U.pm, r.id);
+    expect(await admin(`select 1 from proj_output_approval_checks where version_id = '${r.id}' and consumed_at is null`)).toHaveLength(0);   // nothing reusable is left
+  });
+
 });

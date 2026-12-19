@@ -14,9 +14,10 @@ const GRAPH = `${GRAPH_ORIGIN}/v1.0`;
 const CUR = "current:";
 const MAX_PAGES = 50;                                                                       // bounded paging: a runaway or looping history is an error, not an endless read
 const MAX_HOPS = 3;
+const MAX_PERMISSION_PAGES = 5;
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
 
-export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string };
+export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string; /** Our own application (client) id: the only application allowed to write in the Protected area. */ clientId?: string };
 
 export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const f = deps.fetchImpl ?? fetch;
@@ -124,21 +125,40 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       if (pinned) await still();                                                             // ... and AFTER it: an edit during the read means the bytes cannot be vouched for
       return out;
     },
-    async protectionOf(folderId) {
+    /**
+     * Can the OS PROVE that this exact item (a folder or the copy itself) is closed to everyone except the app and plain readers? Graph cannot say who inherits what in a SharePoint
+     * library (inheritedFrom is omitted there) and lists only the permissions visible to the app, so a name, a position under the protected root, or an empty list proves nothing.
+     * "restricted" only when ALL of this holds on the item's OWN permission list: it was read completely (bounded paging, no unread page), every entry names who it is for, there is
+     * no sharing link, no application other than ours, no person or group with more than read, the app itself holds a write role (so the list really is the item's), and nothing is
+     * reported as inherited from outside the protected root. Anything else is "inherited" (a way in exists) or "unknown" (cannot prove): both keep submission and approval unavailable.
+     */
+    async protectionOf(itemId) {
       try {
-        const res = await call("GET", `${drive}/items/${encodeURIComponent(folderId)}/permissions`);
-        if (!res.ok) return "unknown";                                                      // the app may not be allowed to read permissions: that is "cannot prove", never "restricted"
-        const j = (await res.json()) as { value?: Record<string, any>[] };
-        const grants = j.value ?? [];
-        if (!deps.protectedRootId || grants.length === 0) return "unknown";
-        for (const g of grants) {
-          const roles: string[] = g.roles ?? [];
-          const app = !!g.grantedToV2?.application || !!g.grantedTo?.application;
-          if (g.link) return "inherited";                                                   // a sharing link is a way in the OS did not create
-          if (g.inheritedFrom?.id && g.inheritedFrom.id !== deps.protectedRootId) return "inherited";   // permissions inherited from the project or library are ordinary staff access
-          if (!app && roles.some((r) => r !== "read")) return "inherited";                  // only the app may write; everyone else is read-only
+        const grants: Record<string, any>[] = [];
+        let url: string | null = `${drive}/items/${encodeURIComponent(itemId)}/permissions`;
+        for (let page = 0; url; page++) {
+          if (page >= MAX_PERMISSION_PAGES) return "unknown";                              // more pages than we read: incomplete, never "restricted"
+          const res = await call("GET", url);
+          if (!res.ok) return "unknown";                                                    // the app may not be allowed to read permissions: cannot prove
+          const j = (await res.json()) as { value?: Record<string, any>[]; "@odata.nextLink"?: string };
+          grants.push(...(j.value ?? []));
+          url = j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null;
         }
-        return "restricted";
+        if (!deps.protectedRootId || !deps.clientId || grants.length === 0) return "unknown";
+        let appWrites = false;
+        for (const g of grants) {
+          const roles: string[] = Array.isArray(g.roles) ? g.roles : [];
+          if (g.link) return "inherited";                                                   // a sharing link is a way in the OS did not create
+          const apps = [g.grantedToV2?.application, g.grantedTo?.application, ...(g.grantedToIdentitiesV2 ?? []).map((x: any) => x?.application)].filter(Boolean);
+          const people = [g.grantedToV2?.user, g.grantedToV2?.group, g.grantedToV2?.siteUser, g.grantedToV2?.siteGroup, g.grantedTo?.user, ...(g.grantedToIdentitiesV2 ?? []).flatMap((x: any) => [x?.user, x?.group, x?.siteUser, x?.siteGroup])].filter(Boolean);
+          if (apps.length === 0 && people.length === 0) return "unknown";                   // an entry that does not say who it is for cannot be judged
+          if (roles.length === 0) return "unknown";
+          if (g.inheritedFrom?.id && g.inheritedFrom.id !== deps.protectedRootId) return "inherited";   // inherited from the project or library: ordinary staff access
+          if (apps.some((a: any) => a.id !== deps.clientId)) return "inherited";            // an unexpected application
+          if (apps.length > 0) { if (roles.some((r) => r === "write" || r === "owner")) appWrites = true; continue; }
+          if (roles.some((r) => r !== "read")) return "inherited";                          // a person or group may only read: no view-plus-edit, no delete
+        }
+        return appWrites ? "restricted" : "unknown";
       } catch { return "unknown"; }
     },
   };

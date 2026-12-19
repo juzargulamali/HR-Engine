@@ -24,6 +24,24 @@ union all select 'approval check recorder is service-only',
        case when to_regprocedure('public.proj_pilot_approval_check_record(uuid,uuid,text,text)') is not null
              and not has_function_privilege('authenticated', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute')
              and not has_function_privilege('anon', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'folder binding and observations are server-only (a signed-in user cannot name a folder or an item)',
+       case when to_regprocedure('public.file_workspace_bind(uuid,text,uuid,text,text,text,text,text)') is not null
+             and to_regprocedure('public.file_item_ref_record(uuid,uuid,text,text,uuid,text,text,text,text,bigint,text)') is not null
+             and not has_function_privilege('authenticated', 'public.file_workspace_bind(uuid,text,uuid,text,text,text,text,text)', 'execute')
+             and not has_function_privilege('authenticated', 'public.file_item_ref_record(uuid,uuid,text,text,uuid,text,text,text,text,bigint,text)', 'execute')
+             and not has_function_privilege('anon', 'public.file_workspace_bind(uuid,text,uuid,text,text,text,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'one submission, one claim: the claim table has no client privileges and the claim and submit functions exist for signed-in users only',
+       case when to_regclass('public.proj_pilot_submission_claims') is not null
+             and not has_table_privilege('authenticated', 'public.proj_pilot_submission_claims', 'select')
+             and to_regprocedure('public.proj_pilot_submission_claim(uuid,text,uuid,text)') is not null
+             and to_regprocedure('public.proj_pilot_submit_task_output(uuid,uuid,integer,text,text,integer,uuid,text)') is not null
+             and not has_function_privilege('anon', 'public.proj_pilot_submission_claim(uuid,text,uuid,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'a refused decision leaves no usable approval check (discard is service-only)',
+       case when to_regprocedure('public.proj_pilot_approval_check_discard(uuid,uuid)') is not null
+             and not has_function_privilege('authenticated', 'public.proj_pilot_approval_check_discard(uuid,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'one handover eligibility rule exists (never callable by clients)',
+       case when to_regprocedure('public.crm_file_is_handover_eligible(uuid)') is not null
+             and not has_function_privilege('authenticated', 'public.crm_file_is_handover_eligible(uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'folder authority check exists and is for signed-in users only',
        case when to_regprocedure('public.file_folder_authority(text,uuid,uuid)') is not null and not has_function_privilege('anon', 'public.file_folder_authority(text,uuid,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'atomic pilot submit exists and is for signed-in users only',

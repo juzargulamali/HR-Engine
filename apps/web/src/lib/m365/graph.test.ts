@@ -101,17 +101,26 @@ describe("graph adapter", () => {
     const down = createGraphAdapter({ driveId: "d", getToken: async () => "t", fetchImpl: (async () => { throw new TypeError("network"); }) as unknown as typeof fetch });
     await expect(down.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).rejects.toMatchObject({ kind: "unavailable" });
   });
-  it("proves a Protected folder restricted only when nothing is inherited from outside the protected area, no link exists and only the app can write; otherwise it cannot prove it", async () => {
-    const grants = (value: unknown[], status = 200) => mk(() => json({ value }, status));
-    const mkp = (value: unknown[], status = 200) => createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", fetchImpl: (async () => json({ value }, status)) as unknown as typeof fetch });
+  it("proves an item restricted only from its OWN complete permission list: no link, no other application, no person above read, our app can write; anything missing, partial or unidentified is not proof", async () => {
+    const mkp = (pages: unknown[][], status = 200) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app",
+      fetchImpl: (async () => { const v = pages[Math.min(i, pages.length - 1)]; const last = i >= pages.length - 1; i++; return json({ value: v, ...(last ? {} : { "@odata.nextLink": "https://graph.microsoft.com/v1.0/next" }) }, status); }) as unknown as typeof fetch }); };
     const app = { grantedToV2: { application: { id: "app" } }, roles: ["write"] };
-    expect(await mkp([app, { grantedToV2: { user: { id: "rev" } }, roles: ["read"], inheritedFrom: { id: "PROOT" } }]).protectionOf("F")).toBe("restricted");
-    expect(await mkp([app, { grantedToV2: { user: { id: "staff" } }, roles: ["write"] }]).protectionOf("F")).toBe("inherited");          // ordinary staff can edit
-    expect(await mkp([app, { grantedToV2: { user: { id: "x" } }, roles: ["read"], inheritedFrom: { id: "PROJECT" } }]).protectionOf("F")).toBe("inherited");
-    expect(await mkp([app, { link: { type: "view" }, roles: ["read"] }]).protectionOf("F")).toBe("inherited");
-    expect(await mkp([], 200).protectionOf("F")).toBe("unknown");
-    expect(await mkp([], 403).protectionOf("F")).toBe("unknown");                              // the app may not read permissions: cannot prove, so not restricted
-    expect(await grants([app]).adapter.protectionOf("F")).toBe("unknown");                      // no configured protected area at all
+    const reader = { grantedToV2: { user: { id: "rev" } }, roles: ["read"] };
+    expect(await mkp([[app, reader]]).protectionOf("F")).toBe("restricted");
+    expect(await mkp([[app], [reader]]).protectionOf("F")).toBe("restricted");                 // a later page is read too
+    expect(await mkp([[app, { grantedToV2: { user: { id: "staff" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");   // a person who can edit
+    expect(await mkp([[app, { grantedToV2: { user: { id: "o" } }, roles: ["owner"] }]]).protectionOf("F")).toBe("inherited");
+    expect(await mkp([[app, { grantedToV2: { application: { id: "other-app" } }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");   // an unexpected application
+    expect(await mkp([[app, { grantedToV2: { user: { id: "x" } }, roles: ["read"], inheritedFrom: { id: "PROJECT" } }]]).protectionOf("F")).toBe("inherited");
+    expect(await mkp([[app, { link: { type: "view" }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");                       // direct sharing link
+    expect(await mkp([[app, { roles: ["read"] }]]).protectionOf("F")).toBe("unknown");          // an entry that does not say who it is for
+    expect(await mkp([[reader]]).protectionOf("F")).toBe("unknown");                            // our own grant is not visible: the list is not the real one
+    expect(await mkp([[{ ...app, roles: ["read"] }, reader]]).protectionOf("F")).toBe("unknown");   // the app cannot write: not a usable protected area
+    expect(await mkp([[app, reader]], 403).protectionOf("F")).toBe("unknown");                  // cannot read permissions: cannot prove
+    expect(await mkp([[]]).protectionOf("F")).toBe("unknown");
+    const endless = createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", fetchImpl: (async () => json({ value: [app], "@odata.nextLink": "https://graph.microsoft.com/v1.0/more" })) as unknown as typeof fetch });
+    expect(await endless.protectionOf("F")).toBe("unknown");                                    // more pages than are read is incomplete
+    expect(await createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", fetchImpl: (async () => json({ value: [app] })) as unknown as typeof fetch }).protectionOf("F")).toBe("unknown");   // no configured protected area or app id
   });
   it("takes the copied item id from the Location of a 303 when the body does not name it", async () => {
     const { adapter } = mk(() => new Response("", { status: 303, headers: { Location: "https://contoso.sharepoint.com/_api/drives/d/items/NEW-ITEM?x=1" } }));

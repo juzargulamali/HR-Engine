@@ -7,9 +7,10 @@ import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFil
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, protectExport, verifyEvidence, type Classify, type Workspace } from "@/lib/m365/service";
+import { checkNow, ensureWorkspace, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { CloudError, type CloudItem } from "@/lib/m365/types";
+import { safeFolderName } from "@/lib/m365/approval";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
 // switch on (a failed read of it means off), (3) may THIS person do THIS here (decided in the database), (4) is the recorded workspace the configured site and library. Only
@@ -86,6 +87,7 @@ export async function checkWorkspaceNow(kind: "enquiry" | "project", scopeId: st
   const g = await gate(await db(), kind, scopeId, { need: "read", requireWorkspace: true });
   if ("stop" in g) return g.stop;
   const ws = g.ws!;
+  const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
   try {
     const classify = kind === "enquiry" ? ENQUIRY_CLASSIFY : await observeProjectFolders(g.rt, ws);
     const r = await checkNow(g.rt.deps, ws, classify);
@@ -167,6 +169,7 @@ async function taskGate(projectId: string, taskId: string, language: string): Pr
   if (!ctx.ok) return { stop: { ok: false, message: ctx.message ?? "The task could not be loaded." } };
   if (!ctx.hasOutput) return { stop: { ok: false, message: "This task has no file output, so it has no working folder." } };
   if (!(ctx.languages as string[]).includes(language)) return { stop: { ok: false, message: `This task works in ${ctx.languages[0] === "ar" ? "Arabic" : "English"} only.` } };
+  const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws!); if (moved) return { stop: { ok: false, message: moved } };
   return { ok: { client, rt: g.rt, ws: g.ws!, scope: g.scope, ctx } };
 }
 
@@ -197,7 +200,7 @@ export async function openTaskFolder(projectId: string, taskId: string, language
 
 export type SubmitView = { ok: boolean; message: string; state?: "verified" | "pending" | "unavailable" | "retry" | "off"; versionNo?: number };
 
-const stable = (task: string, item: string, version: string) => `cloud-${sha256Hex(new TextEncoder().encode(`${task}|${item}|${version}`)).slice(0, 40)}`;
+const stable = (workspace: string, task: string, language: string, item: string, version: string) => `cloud-${sha256Hex(new TextEncoder().encode(`${workspace}|${task}|${language}|${item}|${version}`)).slice(0, 40)}`;
 
 /**
  * Submit ONE chosen version of a working file for review. Nothing is read, stored or created until the caller, task, language, workspace and the file's exact folder are
@@ -210,7 +213,7 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
   const tg = await taskGate(p.data.projectId, p.data.taskId, p.data.language);
   if ("stop" in tg) return { ok: false, message: tg.stop.message, state: tg.stop.off ? "off" : undefined };
   const { client, rt, ws, scope } = tg.ok;
-  const clientKey = stable(p.data.taskId, p.data.itemId, p.data.versionId);
+  const clientKey = stable(ws.id, p.data.taskId, p.data.language, p.data.itemId, p.data.versionId);
   const cap = Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES);
   let bytes: Uint8Array | null = null; let name = "export"; let item: CloudItem | null = null;
   try {
@@ -226,26 +229,43 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
     name = item.name;
   } catch (e) { return { ok: false, message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was submitted.`, state: "retry" }; }
 
-  // An earlier attempt of THIS submission may already have made the version: reuse it, never store the file or make a version twice.
-  const prior = await client.from("proj_task_output_versions").select("id, version_no, file_id").eq("task_id", p.data.taskId).eq("client_key", clientKey).maybeSingle();
-  let made: { id: string; version_no?: number } | null = prior.data ? { id: prior.data.id, version_no: prior.data.version_no } : null;
-  let sha: string | undefined;
-  if (!made) {
-    try { bytes = await rt.deps.port.readVersion(item.id, p.data.versionId, cap); }
-    catch (e) { return { ok: false, message: e instanceof CloudError && e.kind === "conflict" ? "This file changed. Select the latest version." : `The file could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was submitted.`, state: e instanceof CloudError && e.kind === "conflict" ? "unavailable" : "retry" }; }
-    sha = sha256Hex(bytes);
+  // 1. THE DESTINATION FIRST: a known missing or unproven Protected folder is refused before a byte is read or stored, so no ordinary-looking file, version or message is left behind.
+  const prot = await ensureProtectedFolder(rt, scope.ref);
+  if ("error" in prot) return { ok: false, state: "unavailable", message: `${prot.error} Nothing was submitted.` };
+
+  // 2. Read the exact chosen revision once. Its SHA-256 is the submission's durable fingerprint.
+  let sha: string;
+  try { bytes = await rt.deps.port.readVersion(item.id, p.data.versionId, cap); }
+  catch (e) { return { ok: false, message: e instanceof CloudError && e.kind === "conflict" ? "This file changed. Select the latest version." : `The file could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was submitted.`, state: e instanceof CloudError && e.kind === "conflict" ? "unavailable" : "retry" }; }
+  sha = sha256Hex(bytes);
+
+  // 3. CLAIM the stable identity (workspace, task, language, file, revision) with that fingerprint BEFORE any side effect: a simultaneous request is told it is busy; a retry after a lost
+  //    answer finds the finished version; a retry whose bytes differ is refused. Nothing is stored by anyone who does not hold the claim.
+  const claim = await client.rpc("proj_pilot_submission_claim", { p_task: p.data.taskId, p_client_key: clientKey, p_workspace: ws.id, p_sha256: sha });
+  if (claim.error) return { ok: false, message: claim.error.message.replace(/^.*?:\s*/, "") || "The submission was refused.", state: "unavailable" };
+  const cs = (claim.data ?? {}) as { state?: string; version_id?: string };
+  if (cs.state === "mismatch") return { ok: false, message: "This file changed. Select the latest version.", state: "unavailable" };
+  if (cs.state === "busy") return { ok: false, message: "This file is already being submitted. Wait a moment, then check the list.", state: "retry" };
+  let made: { id: string; version_no?: number } | null = null;
+  if (cs.state === "done" && cs.version_id) {
+    const prior = await client.from("proj_task_output_versions").select("id, version_no").eq("id", cs.version_id).maybeSingle();
+    if (!prior.data) return { ok: false, message: "The earlier submission could not be read. Try again.", state: "retry" };
+    made = { id: prior.data.id, version_no: prior.data.version_no };
+  } else if (cs.state === "claimed") {
     const stored = await storeProjectBytes(client, p.data.projectId, name, bytes);
-    if ("error" in stored) return { ok: false, message: stored.error, state: "unavailable" };
-    // ONE database transaction creates the version AND marks it as awaiting verified evidence, so there is never an approvable pilot version without a pending marker.
-    const { data: sub, error } = await client.rpc("proj_pilot_submit_task_output", { p_task: p.data.taskId, p_file: stored.fileId, p_item_count: p.data.itemCount ?? 1, p_note: p.data.note ?? null, p_client_key: clientKey, p_expected_current: null, p_workspace: ws.id });
-    if (error) return { ok: false, message: error.message.replace(/^.*?:\s*/, "") || "The submission was refused.", state: "unavailable" };
+    if ("error" in stored) { await client.rpc("proj_pilot_submission_release", { p_task: p.data.taskId, p_client_key: clientKey }); return { ok: false, message: stored.error, state: "unavailable" }; }
+    // ONE database transaction creates the version, marks it as awaiting verified evidence (with the source fingerprint) and ends the claim.
+    const { data: sub, error } = await client.rpc("proj_pilot_submit_task_output", { p_task: p.data.taskId, p_file: stored.fileId, p_item_count: p.data.itemCount ?? 1, p_note: p.data.note ?? null, p_client_key: clientKey, p_expected_current: null, p_workspace: ws.id, p_sha256: sha });
     const m = (sub ?? {}) as { id?: string; version_no?: number };
-    if (!m.id) return { ok: false, message: "The submission was not recorded." };
+    if (error || !m.id) {
+      await discardStored(client, stored.fileId);                                               // no unrelated visible file and no orphaned object after a refused submit
+      await client.rpc("proj_pilot_submission_release", { p_task: p.data.taskId, p_client_key: clientKey });
+      return { ok: false, message: error ? error.message.replace(/^.*?:\s*/, "") || "The submission was refused." : "The submission was not recorded.", state: "unavailable" };
+    }
     made = { id: m.id, version_no: m.version_no };
-  }
-  const prot = await ensureProtectedFolder(rt, ws, scope.ref);
-  if ("error" in prot) return { ok: true, state: "pending", versionNo: made.version_no, message: `Version ${made.version_no} was submitted. ${prot.error} It cannot be approved until its protected copy is verified. Submit again to retry; no second version is made.` };
-  const r = await protectExport(rt.deps, ws, { versionId: made.id, sourceItemId: p.data.itemId, sourceVersionId: p.data.versionId, expectedSha256: sha, protectedFolderId: prot.id, maxBytes: cap });
+  } else return { ok: false, message: "The submission could not be started. Try again.", state: "retry" };
+
+  const r = await protectExport(rt.deps, ws, { versionId: made.id, sourceItemId: p.data.itemId, sourceVersionId: p.data.versionId, expectedSha256: sha, protectedFolderId: prot.id, protectedFolderName: prot.name, maxBytes: cap });
   revalidatePath(`/projects/${p.data.projectId}`); revalidatePath("/projects/work");
   if (r.status === "verified") return { ok: true, state: "verified", versionNo: made.version_no, message: `Version ${made.version_no} submitted with a verified copy of exactly this file.` };
   if (r.status === "pending") return { ok: true, state: "pending", versionNo: made.version_no, message: `Version ${made.version_no} was submitted. The protected copy is still being made, so it cannot be approved yet. Submit again to continue.` };
@@ -253,11 +273,26 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
   return { ok: r.status !== "unavailable", state: r.status === "unavailable" ? "unavailable" : "retry", versionNo: made.version_no, message: `Version ${made.version_no} was submitted, but its evidence is not verified: ${r.message} It cannot be approved until it is.` };
 }
 
-/** The project's protected folder: under the owner-provisioned restricted area, one folder per project. Never inside the working folders ordinary staff edit. */
-async function ensureProtectedFolder(rt: Live, ws: Workspace, projectRef: string): Promise<{ id: string } | { error: string }> {
-  if (!rt.deps.protectedRootId) return { error: "The restricted Protected area is not set up for this library yet, so no protected copy can be made." };
-  try { return { id: (await rt.deps.port.ensureFolder(rt.deps.protectedRootId, projectRef.replace(/[^A-Za-z0-9._-]+/g, "_"))).id }; }
-  catch { return { error: "The protected folder could not be prepared just now." }; }
+/** Remove a review snapshot that never became part of a version (unreferenced, so the reference guard allows it) and its stored object. */
+async function discardStored(client: SupabaseClient, fileId: string): Promise<void> {
+  try {
+    const { data: path } = await client.rpc("proj_remove_file", { p_file_id: fileId });
+    const adm = admin();
+    if (adm && typeof path === "string" && path) await adm.storage.from(BUCKET).remove([path]);
+  } catch { /* best effort: the file is unreferenced and hidden once removed */ }
+}
+
+/** The project's OWN protected folder, directly under the owner-provisioned restricted area, proven restricted BEFORE anything is stored. */
+async function ensureProtectedFolder(rt: Live, projectRef: string): Promise<{ id: string; name: string } | { error: string }> {
+  const root = rt.deps.protectedRootId;
+  if (!root) return { error: "The restricted Protected area is not set up for this library yet, so no protected copy can be made." };
+  const name = safeFolderName(projectRef);
+  try {
+    const f = await rt.deps.port.ensureFolder(root, name);
+    if (!f.isFolder || f.parentId !== root || f.name !== name) return { error: "The project's protected folder is not where it should be." };
+    if ((await rt.deps.port.protectionOf(f.id)) !== "restricted") return { error: "The project's protected folder could not be proven read-only for reviewers and closed to ordinary staff edits and deletes. The owner checks its permissions." };
+    return { id: f.id, name };
+  } catch { return { error: "The protected folder could not be checked just now. Try again." }; }
 }
 
 const BUCKET = "proj-files";
@@ -307,7 +342,7 @@ export async function recheckEvidence(projectId: string, versionId: string): Pro
   if (!scope) return { ok: false, message: "The project could not be loaded." };
   const rt = await runtimeFor(client, scope);
   if ("off" in rt) return { ok: false, message: rt.reason };
-  const r = await verifyEvidence(rt.deps, versionId, Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES));
+  const r = await verifyEvidence(rt.deps, versionId, Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES), safeFolderName(scope.ref));
   revalidatePath(`/projects/${projectId}`);
   if (r.status === "ok") return { ok: true, message: "The protected copy is still exactly what was submitted." };
   if (r.status === "off") return { ok: false, message: "The Microsoft file integration is switched off." };

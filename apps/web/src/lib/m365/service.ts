@@ -20,6 +20,8 @@ export interface WorkspaceStore {
   lastChecked?(workspaceId: string): Promise<string | null>;
   /** Server-only: record that THIS decision's fresh check passed (bound to the deciding person and the exact protected version and bytes). */
   recordApprovalCheck?(versionId: string, c: { protectedVersionId: string; sha256: string }): Promise<void>;
+  /** Server-only: remove any unused approval check of this person for this version (a refused or interrupted decision leaves nothing reusable). */
+  discardApprovalChecks?(versionId: string): Promise<void>;
   bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
   listRecorded(workspaceId: string): Promise<RecordedItem[]>;
   recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
@@ -61,6 +63,17 @@ async function isUnderRoot(d: Deps, item: CloudItem, rootId: string): Promise<bo
     cur = await d.port.getItem(cur.parentId);
   }
   return false;
+}
+
+/** The stored folder identity must still be a real folder of THIS library, named as recorded, and still under the configured library root. If it has been moved out or replaced, nothing is read or written there. Returns a plain sentence when it is not, or null when it is fine. */
+export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<string | null> {
+  try {
+    const root = await d.port.getItem(ws.rootItemId);
+    if (!root || !root.isFolder || root.isShortcut || root.driveId !== d.driveId) return "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
+    const last = ws.pathKey.split("/").pop();
+    if (root.name !== last || !(await isUnderRoot(d, root, d.rootFolderId))) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
+    return null;
+  } catch { return "The working folder could not be checked just now. Nothing was changed. Try again."; }
 }
 
 export type Classify = (item: CloudItem) => { purpose: string; taskId: string | null; language: string | null } | null;
@@ -122,7 +135,7 @@ export type SubmitResult =
  * Submit one export for review: copy the chosen version (not "the latest"), wait for the copy to finish, verify the bytes, then bind. Anything short of a verified, bound
  * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
  */
-export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; expectedSha256?: string; protectedFolderId: string; maxBytes: number }): Promise<SubmitResult> {
+export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; expectedSha256?: string; protectedFolderId: string; /** The exact folder name of THIS project under the Protected area. */ protectedFolderName: string; maxBytes: number }): Promise<SubmitResult> {
   if (!d.enabled || !(await d.store.isEnabled())) return off;
   const now = d.now ?? (() => new Date());
   try {
@@ -134,7 +147,7 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
     if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
     const dest = await d.port.getItem(o.protectedFolderId);
     if (!d.protectedRootId) return { status: "unavailable", message: "The restricted Protected area is not set up for this library, so a protected copy cannot be made yet. The owner sets it up once (see the pilot checklist)." };
-    if (!dest || !dest.isFolder || dest.driveId !== d.driveId || !(dest.id === d.protectedRootId || (await isUnderRoot(d, dest, d.protectedRootId)))) return { status: "unavailable", message: "The protected folder is not inside the restricted Protected area." };
+    if (!dest || !dest.isFolder || dest.isShortcut || dest.driveId !== d.driveId || dest.parentId !== d.protectedRootId || dest.name !== o.protectedFolderName) return { status: "unavailable", message: "The protected folder is not this project's own folder inside the restricted Protected area." };
     if ((await d.port.protectionOf(dest.id)) !== "restricted") return { status: "unavailable", message: "The Protected folder could not be proven read-only for reviewers and closed to ordinary staff edits and deletes, so no protected copy was made. The owner checks the folder's permissions." };
     if (src.size > o.maxBytes) return { status: "unavailable", message: "This export is larger than the pilot verifies. Submit a smaller export." };
     const versionId = o.sourceVersionId ?? src.versionId;                                    // the version the person chose, fixed now
@@ -165,6 +178,7 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
     const copy = await d.port.getItem(copyItemId);
     if (!copy || !copy.versionId) return { status: "pending" };
     if (copy.driveId !== d.driveId || copy.parentId !== o.protectedFolderId) return { status: "unavailable", message: "The protected copy is not where it should be." };
+    if ((await d.port.protectionOf(copy.id)) !== "restricted") return { status: "unavailable", message: "The protected copy could not be proven read-only for reviewers and closed to ordinary staff edits and deletes, so it is not used as evidence. The owner checks the folder's permissions." };
     const copyBytes = await d.port.readVersion(copy.id, copy.versionId, o.maxBytes);
     if (sha256Hex(copyBytes) !== want) return { status: "unavailable", message: "The protected copy does not match the export. Nothing was submitted." };
 
@@ -182,7 +196,7 @@ async function listAll(d: Deps, folderId: string): Promise<CloudItem[]> {
 export type EvidenceResult = { status: "off" } | { status: "ok"; bytes: Uint8Array; copy: ProtectedCopy } | { status: "missing" | "unavailable" | "mismatch" | "retry"; message: string };
 
 /** The reviewer's check, repeated at the decision: the recorded protected copy is still there, is the recorded version, and still hashes to the recorded value. No "latest" fallback. */
-export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number): Promise<EvidenceResult> {
+export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number, expectedFolderName?: string): Promise<EvidenceResult> {
   if (!d.enabled || !(await d.store.isEnabled())) return off;
   try {
     const c = await d.store.getProtectedCopy(versionId);
@@ -194,7 +208,9 @@ export async function verifyEvidence(d: Deps, versionId: string, maxBytes: numbe
     if (item.versionId !== c.protectedVersionId) { await d.store.markEvidence?.(versionId, "changed"); return { status: "mismatch", message: "The protected copy was edited after it was made, so it no longer matches what was submitted." }; }
     // the destination is proven restricted AGAIN at the decision, not only when the copy was made
     const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
-    if (!parent || !(parent.id === d.protectedRootId || (await isUnderRoot(d, parent, d.protectedRootId!))) || (await d.port.protectionOf(parent.id)) !== "restricted") return { status: "unavailable", message: "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes." };
+    const PROOF = "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes.";
+    if (!parent || !parent.isFolder || parent.parentId !== d.protectedRootId || (expectedFolderName !== undefined && parent.name !== expectedFolderName)) return { status: "unavailable", message: "The protected copy is not in this project's own folder of the Protected area." };
+    if ((await d.port.protectionOf(parent.id)) !== "restricted" || (await d.port.protectionOf(item.id)) !== "restricted") return { status: "unavailable", message: PROOF };   // the folder AND the actual file
     const versions = await d.port.listVersions(item.id);
     if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected version no longer exists." }; }
     const bytes = await d.port.readVersion(item.id, c.protectedVersionId, maxBytes);

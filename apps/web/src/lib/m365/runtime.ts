@@ -37,7 +37,7 @@ export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient 
   let port: CloudFilePort; let rootFolderId: string; let label: string; let protectedRootId: string | null;
   if (localTest) { const c = localTestCloud(cfg.driveId); port = c; rootFolderId = c.rootId; label = "Test adapter (not Microsoft)"; protectedRootId = c.protectedRootId; }
   else {
-    port = createGraphAdapter({ driveId: cfg.driveId, getToken: tokenProvider(cfg.tenantId, cfg.clientId), protectedRootId: env.M365_PROTECTED_ROOT_ITEM_ID });
+    port = createGraphAdapter({ driveId: cfg.driveId, getToken: tokenProvider(cfg.tenantId, cfg.clientId), protectedRootId: env.M365_PROTECTED_ROOT_ITEM_ID, clientId: cfg.clientId });
     rootFolderId = env.M365_ROOT_ITEM_ID ?? "root";
     label = "Microsoft 365"; protectedRootId = env.M365_PROTECTED_ROOT_ITEM_ID || null;
   }

@@ -24,6 +24,7 @@ class MemStore implements WorkspaceStore {
     this.copies.set(c.versionId, { versionId: c.versionId, protectedItemId: c.protectedItemId, protectedVersionId: c.protectedVersionId, sha256: c.sha256, sizeBytes: c.sizeBytes, verifiedAt: "2027-03-01T00:00:00Z" });
   }
 }
+const PN = "Submitted";                                                                    // the project's own folder under the Protected area
 const setup = (over: Partial<Deps> = {}) => {
   const drive = new FakeDrive(); const store = new MemStore();
   const deps: Deps = { enabled: true, port: drive, store, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, now: () => new Date("2027-03-01T10:00:00Z"), ...over };
@@ -49,7 +50,7 @@ describe("switched off", () => {
     const ws: Workspace = { id: "w", driveRef: drive.driveId, rootItemId: "root", pathKey: "x" };
     expect(await ensureWorkspace(deps, "project", "p1", ["Projects", "2027", "P-1"])).toEqual({ status: "off" });
     expect(await checkNow(deps, ws, classify)).toEqual({ status: "off" });
-    expect(await protectExport(deps, ws, { versionId: "v1", sourceItemId: "i", protectedFolderId: "f", maxBytes: 1 })).toEqual({ status: "off" });
+    expect(await protectExport(deps, ws, { versionId: "v1", sourceItemId: "i", protectedFolderId: "f", protectedFolderName: "f", maxBytes: 1 })).toEqual({ status: "off" });
     expect(await verifyEvidence(deps, "v1", 1)).toEqual({ status: "off" });
     expect(drive.requests).toEqual([]); expect(store.calls).toEqual([]);
   });
@@ -59,14 +60,14 @@ describe("database switch", () => {
   it("environment on but database off: no cloud call is made", async () => {
     const { drive, store, deps } = setup(); store.dbOn = false;
     expect(await ensureWorkspace(deps, "project", "p1", ["Projects"])).toEqual({ status: "off" });
-    expect(await protectExport(deps, { id: "w", driveRef: drive.driveId, rootItemId: "root", pathKey: "x" }, { versionId: "v", sourceItemId: "i", protectedFolderId: "f", maxBytes: 1 })).toEqual({ status: "off" });
+    expect(await protectExport(deps, { id: "w", driveRef: drive.driveId, rootItemId: "root", pathKey: "x" }, { versionId: "v", sourceItemId: "i", protectedFolderId: "f", protectedFolderName: "f", maxBytes: 1 })).toEqual({ status: "off" });
     expect(drive.requests).toEqual([]);
   });
   it("a protected folder outside the workspace is refused before any copy", async () => {
     const { drive, deps } = setup();
     const w = await ensureWorkspace(deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
     const item = drive.put(w.workspace.rootItemId, "a.mp4", enc("X")); const elsewhere = await drive.ensureFolder("root", "Elsewhere");
-    expect(await protectExport(deps, w.workspace, { versionId: "v", sourceItemId: item.id, protectedFolderId: elsewhere.id, maxBytes: 100 })).toMatchObject({ status: "unavailable", message: expect.stringContaining("not inside") });
+    expect(await protectExport(deps, w.workspace, { versionId: "v", sourceItemId: item.id, protectedFolderId: elsewhere.id, protectedFolderName: "Elsewhere", maxBytes: 100 })).toMatchObject({ status: "unavailable", message: expect.stringContaining("own folder") });
     expect(drive.stop("startCopy")).toBe(0);
   });
 });
@@ -157,13 +158,13 @@ describe("submitting an export", () => {
   it("copies the chosen version, verifies the bytes and binds it; v1 is bound to v1 even after the draft is edited, and v2 is a separate bound copy", async () => {
     const { drive, store, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "launch-en.mp4", enc("V1-BYTES"));
-    const r1 = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 });
+    const r1 = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
     expect(r1).toMatchObject({ status: "verified", reused: false }); if (r1.status !== "verified") throw new Error();
     expect(r1.copy.sha256).toBe(sha256Hex(enc("V1-BYTES")));
     drive.edit(item.id, enc("V2-BYTES-EDITED-AFTER-SUBMISSION"));
     const ev = await verifyEvidence(deps, "ver-1", 1000);
     expect(ev).toMatchObject({ status: "ok" }); if (ev.status === "ok") expect(new TextDecoder().decode(ev.bytes)).toBe("V1-BYTES");
-    const r2 = await protectExport(deps, ws, { versionId: "ver-2", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 });
+    const r2 = await protectExport(deps, ws, { versionId: "ver-2", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
     expect(r2).toMatchObject({ status: "verified" });
     const ev2 = await verifyEvidence(deps, "ver-2", 1000); if (ev2.status !== "ok") throw new Error(); expect(new TextDecoder().decode(ev2.bytes)).toBe("V2-BYTES-EDITED-AFTER-SUBMISSION");
     expect(store.copies.size).toBe(2);
@@ -173,7 +174,7 @@ describe("submitting an export", () => {
     const item = drive.put(root, "launch-en.mp4", enc("CHOSEN"));
     const chosen = item.versionId!;
     drive.edit(item.id, enc("REPLACED-DURING-COPY"));
-    const r = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, sourceVersionId: chosen, protectedFolderId: prot, maxBytes: 1000 });
+    const r = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, sourceVersionId: chosen, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
     if (r.status !== "verified") throw new Error(JSON.stringify(r));
     expect(r.copy.sha256).toBe(sha256Hex(enc("CHOSEN")));
   });
@@ -181,7 +182,7 @@ describe("submitting an export", () => {
     const { drive, deps, ws, root, prot } = await ready({ maxPolls: 1 });
     drive.copyPollsUntilDone = 3;
     const item = drive.put(root, "launch-en.mp4", enc("DATA"));
-    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 };
+    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 };
     expect(await protectExport(deps, ws, o)).toEqual({ status: "pending" });
     drive.copyPollsUntilDone = 0;
     const [a, b] = await Promise.all([protectExport(deps, ws, o), protectExport(deps, ws, o)]).catch(() => [null, null] as const);
@@ -193,7 +194,7 @@ describe("submitting an export", () => {
     const { drive, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "launch-en.mp4", enc("DATA"));
     drive.failNext({ op: "startCopy", kind: "timeout", times: 1, lostSuccess: true });
-    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 };
+    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 };
     expect(await protectExport(deps, ws, o)).toMatchObject({ status: "retry" });
     expect(await protectExport(deps, ws, o)).toMatchObject({ status: "verified" });
     expect(drive.stop("startCopy")).toBe(1);
@@ -202,7 +203,7 @@ describe("submitting an export", () => {
     const { drive, store, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "launch-en.mp4", enc("DATA"));
     drive.failNext({ op: "getCopyStatus", kind: "throttled", times: 1 });
-    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 };
+    const o = { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 };
     await protectExport(deps, ws, o);                                                         // first attempt: throttled -> retry; the copy exists
     const copy = (await drive.listChildren(prot, null)).items[0]!;
     drive.corrupt(copy.id, copy.versionId!);
@@ -214,7 +215,7 @@ describe("submitting an export", () => {
     const { drive, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "launch-en.mp4", enc("DATA"));
     expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "missing" });
-    await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 });
+    await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
     const copy = (await drive.listChildren(prot, null)).items[0]!;
     drive.corrupt(copy.id, copy.versionId!);
     expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "mismatch" });
@@ -223,7 +224,7 @@ describe("submitting an export", () => {
   });
   it("refuses an item outside the workspace, a shortcut, a foreign-drive item, a missing version and an oversized export (300 MB and 1 GB are metadata only)", async () => {
     const { drive, deps, ws, root, prot } = await ready();
-    const o = (id: string, extra = {}) => ({ versionId: `v-${id}`, sourceItemId: id, protectedFolderId: prot, maxBytes: 1000, ...extra });
+    const o = (id: string, extra = {}) => ({ versionId: `v-${id}`, sourceItemId: id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000, ...extra });
     const outside = drive.put("root", "outside.mp4", enc("X"));
     const sc = drive.put(root, "sc.mp4", enc("X"), { shortcut: true });
     const fo = drive.put(root, "fo.mp4", enc("X"), { foreignDrive: true });
@@ -240,7 +241,7 @@ describe("submitting an export", () => {
     const { drive, store, deps, ws, root, prot } = await ready();
     const item = drive.put(root, "launch-en.mp4", enc("DATA"));
     drive.failNext({ op: "getItem", kind: "unavailable", times: 1 });
-    const r = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 });
+    const r = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
     expect(r).toMatchObject({ status: "retry" }); expect(store.copies.size).toBe(0);
   });
 });
@@ -248,10 +249,10 @@ describe("submitting an export", () => {
 describe("the Protected destination must be PROVEN restricted", () => {
   async function ready(over: Partial<Deps> = {}) {
     const s = setup(over); const w = await ensureWorkspace(s.deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
-    const prot = await s.drive.ensureFolder(s.drive.protectedRootId, "P-1");
+    const prot = await s.drive.ensureFolder(s.drive.protectedRootId, "Submitted");
     return { ...s, ws: w.workspace, root: w.workspace.rootItemId, prot: prot.id };
   }
-  const run = (deps: Deps, ws: Workspace, id: string, prot: string) => protectExport(deps, ws, { versionId: "ver-1", sourceItemId: id, protectedFolderId: prot, maxBytes: 1000 });
+  const run = (deps: Deps, ws: Workspace, id: string, prot: string) => protectExport(deps, ws, { versionId: "ver-1", sourceItemId: id, protectedFolderId: prot, protectedFolderName: PN, maxBytes: 1000 });
   it("a folder whose permissions are inherited or cannot be read gets no copy, no copy call and no evidence; a restricted one does", async () => {
     for (const state of ["inherited", "unknown"] as const) {
       const { drive, store, deps, ws, root, prot } = await ready();

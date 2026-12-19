@@ -70,7 +70,7 @@ describe("nothing touches the cloud before the switches, the person's rights and
 
 describe("Check now only looks", () => {
   it("makes no folder, even when a project task has no folders yet, and reads only inside the workspace", async () => {
-    const w = world({ authority: "read" }); const root = (await w.drive.ensureFolder("root", "WS")).id; w.ws.rootItemId = root; w.drive.requests.length = 0;
+    const w = world({ authority: "read" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root; w.drive.requests.length = 0;
     w.drive.put(root, "notes.txt", new Uint8Array([1])); use(w);
     expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: true });
     expect(w.drive.stop("ensureFolder")).toBe(0);
@@ -89,7 +89,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect(w.drive.stop("ensureFolder")).toBe(0);
   });
   it("one valid language is used and the other is refused; no information or both gives two independent languages", async () => {
-    const w = world({ authority: "task" }); w.ws.rootItemId = (await w.drive.ensureFolder("root", "WS")).id;
+    const w = world({ authority: "task" }); w.ws.rootItemId = (await w.drive.ensureFolder("root", "UAE-P-1")).id;
     use(w, stubClient({ inputs: [{ label: "Client brief", language: "ar" }] }));
     expect(await getTaskFileContext(P, T)).toMatchObject({ languages: ["ar"], inputs: [{ label: "Client brief", language: "ar" }] });
     expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: false, message: expect.stringContaining("Arabic only") });
@@ -111,7 +111,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect((await getTaskFileContext(P, T)).inputs.map((i) => i.label)).toEqual(["Current drawing"]);
   });
   it("a file outside this task's folder for this language is refused before a single byte is read", async () => {
-    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "WS")).id; w.ws.rootItemId = root;
+    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root;
     use(w);
     await openTaskFolder(P, T, "en");
     const outside = w.drive.put(root, "elsewhere.pdf", new Uint8Array([1, 2]));
@@ -121,7 +121,7 @@ describe("one task: its languages, its folder and what may be submitted", () => 
     expect(w.drive.stop("readVersion")).toBe(0);
   });
   it("a file that changed after it was listed says so plainly", async () => {
-    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "WS")).id; w.ws.rootItemId = root;
+    const w = world({ authority: "task" }); const root = (await w.drive.ensureFolder("root", "UAE-P-1")).id; w.ws.rootItemId = root;
     use(w);
     const f = await openTaskFolder(P, T, "en");
     const lf = (await w.drive.ensureFolder((await w.drive.ensureFolder(root, "Work")).id, T)); const lang = await w.drive.ensureFolder(lf.id, "en");

@@ -31,6 +31,15 @@ as $$
   select coalesce((select s.microsoft_enabled from file_integration_settings s where s.company_id = p_company_id), false)
      and (crm_has_access(p_company_id) or proj_has_access(p_company_id));
 $$;
+-- The raw company switch, with no caller check (used inside a decision's own trigger, where the caller has already been authorised).
+create or replace function file_integration_switch(p_company_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select coalesce((select s.microsoft_enabled from file_integration_settings s where s.company_id = p_company_id), false);
+$$;
+revoke all on function file_integration_switch(uuid) from public, anon, authenticated;
 revoke all on function file_integration_enabled(uuid) from public, anon;
 grant execute on function file_integration_enabled(uuid) to authenticated;
 
@@ -78,7 +87,8 @@ create table if not exists proj_output_pilot_submissions (
   version_id    uuid primary key references proj_task_output_versions(id),
   workspace_id  uuid not null references file_workspaces(id),
   requested_by  uuid not null references auth.users(id),
-  requested_at  timestamptz not null default now()
+  requested_at  timestamptz not null default now(),
+  source_sha256 text check (source_sha256 is null or source_sha256 ~ '^[0-9a-f]{64}$')
 );
 alter table proj_output_pilot_submissions enable row level security;
 revoke all on table proj_output_pilot_submissions from public, anon, authenticated;
@@ -150,22 +160,51 @@ begin
 end;
 $$;
 
--- Idempotent: the same binding returns the same workspace; a different binding for the same scope is refused (never silently rebound).
-create or replace function file_workspace_bind(p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_root_item text, p_path_key text)
+-- SERVER-ONLY helpers. The trusted server (service role) acts FOR a verified person: it passes the person it authenticated, and the database makes every business decision about
+-- that person here. The signed-in client can call none of these, so it can never bind a folder, name a root item, or record an observation of its own accord.
+create or replace function file_act_as(p_actor uuid)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if p_actor is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', p_actor::text, 'role', 'authenticated')::text, true);   -- this transaction only
+end;
+$$;
+revoke all on function file_act_as(uuid) from public, anon, authenticated;
+
+-- The one folder path a scope may have, decided from the business record itself (never from the caller): Sales/<year>/<enquiry reference> or Projects/<year>/<project reference>.
+create or replace function file_canonical_path(p_kind text, p_scope uuid)
+returns text
+language sql stable security definer
+set search_path = public
+as $$
+  select case p_kind
+    when 'enquiry' then (select 'Sales/' || to_char(o.created_at at time zone 'UTC', 'YYYY') || '/' || o.reference from crm_opportunities o where o.id = p_scope)
+    when 'project' then (select 'Projects/' || to_char(p.created_at at time zone 'UTC', 'YYYY') || '/' || p.reference from proj_projects p where p.id = p_scope) end;
+$$;
+revoke all on function file_canonical_path(text, uuid) from public, anon, authenticated;
+
+-- Idempotent: the same binding returns the same workspace; a different binding for the same scope is refused (never silently rebound). SERVICE ROLE ONLY: the actor must be allowed to
+-- manage this scope, the site and library must be the configured ones, and the folder path must be the canonical path of THIS record.
+create or replace function file_workspace_bind(p_actor uuid, p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_root_item text, p_path_key text)
 returns uuid
 language plpgsql security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
 declare v_company uuid := file_scope_company(p_kind, p_scope); w file_workspaces; v_id uuid;
 begin
-  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  perform file_act_as(p_actor);
   if v_company is null or not file_scope_can(p_kind, p_scope, true) then raise exception 'Not allowed' using errcode = '42501'; end if;
   if not file_integration_enabled(v_company) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
   if not exists (select 1 from file_integration_settings s where s.company_id = v_company and s.tenant_ref = p_tenant and s.site_ref = p_site and s.library_ref = p_drive) then
     raise exception 'That site and library are not the configured ones' using errcode = '23514';
   end if;
+  if p_path_key is distinct from file_canonical_path(p_kind, p_scope) then raise exception 'That folder is not the one for this record' using errcode = '23514'; end if;
+  if p_root_item is null or length(btrim(p_root_item)) = 0 or length(p_root_item) > 200 then raise exception 'A folder identity is required' using errcode = '22023'; end if;
   insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by)
-  values (v_company, p_kind, p_scope, p_tenant, p_site, p_drive, p_root_item, p_path_key, auth.uid())
+  values (v_company, p_kind, p_scope, p_tenant, p_site, p_drive, p_root_item, p_path_key, p_actor)
   on conflict (scope_kind, scope_id) do nothing returning id into v_id;
   if v_id is not null then return v_id; end if;
   select * into w from file_workspaces where scope_kind = p_kind and scope_id = p_scope;
@@ -188,26 +227,37 @@ begin
 end;
 $$;
 
--- Record an item the server has verified under the workspace root. Upsert by (workspace, item id): the same item seen again (Explorer sync and web) is ONE entry.
-create or replace function file_item_ref_record(p_workspace uuid, p_item text, p_purpose text, p_task uuid, p_language text, p_name text, p_etag text, p_version text, p_size bigint, p_state text)
+-- Record an item the server has verified under the workspace root (an OBSERVATION: identity and name only, never content). SERVICE ROLE ONLY, for a named actor. Upsert by (workspace,
+-- item id): the same item seen again (Explorer sync and web) is ONE entry. Who may record: anyone who may READ the scope may record what the cloud shows for the enquiry or the
+-- project inputs (a Sales peer pressing Check now needs no write right); an item of ONE task needs that task's own assignee, team head or the manager. Nothing here changes a business record.
+create or replace function file_item_ref_record(p_actor uuid, p_workspace uuid, p_item text, p_purpose text, p_task uuid, p_language text, p_name text, p_etag text, p_version text, p_size bigint, p_state text)
 returns uuid
 language plpgsql security definer
-set search_path = public
+set search_path = public, pg_temp
 as $$
-declare w file_workspaces; v_id uuid;
+declare w file_workspaces; v_id uuid; t proj_tasks;
 begin
   select * into w from file_workspaces where id = p_workspace;
-  if not found or auth.uid() is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not found then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform file_act_as(p_actor);
   if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
-  if not (file_scope_can(w.scope_kind, w.scope_id, true)
-          or (p_task is not null and w.scope_kind = 'project' and exists (select 1 from proj_tasks t where t.id = p_task and t.project_id = w.scope_id and t.assignee_id = auth.uid()))) then
-    raise exception 'Not allowed' using errcode = '42501';
+  if p_state is not null and p_state not in ('matched', 'missing', 'moved_out') then raise exception 'Unknown state' using errcode = '22023'; end if;
+  if (w.scope_kind = 'enquiry' and p_purpose <> 'enquiry_file') or (w.scope_kind = 'project' and p_purpose not in ('project_input', 'working_file', 'submission_export')) then
+    raise exception 'That kind of item does not belong in this workspace' using errcode = '23514';
   end if;
-  if p_task is not null and (w.scope_kind <> 'project' or not exists (select 1 from proj_tasks t where t.id = p_task and t.project_id = w.scope_id)) then
-    raise exception 'That task is not on this project' using errcode = '23514';
+  if p_task is null then
+    if p_language is not null then raise exception 'A language belongs to a task' using errcode = '23514'; end if;
+    if p_purpose in ('working_file', 'submission_export') then raise exception 'A working file belongs to a task' using errcode = '23514'; end if;
+    if not file_scope_can(w.scope_kind, w.scope_id, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  else
+    if w.scope_kind <> 'project' then raise exception 'That task is not on this project' using errcode = '23514'; end if;
+    select * into t from proj_tasks where id = p_task and project_id = w.scope_id;
+    if not found then raise exception 'That task is not on this project' using errcode = '23514'; end if;
+    if p_language is null or p_language not in ('en', 'ar') then raise exception 'A task folder has one language' using errcode = '23514'; end if;
+    if not (file_scope_can('project', w.scope_id, true) or proj_task_actor_role(t) is not null) then raise exception 'Not allowed' using errcode = '42501'; end if;
   end if;
   insert into file_item_refs (workspace_id, drive_item_id, purpose, task_id, language, observed_name, observed_etag, observed_version, observed_size, state, recorded_by)
-  values (w.id, p_item, p_purpose, p_task, p_language, p_name, p_etag, p_version, p_size, coalesce(p_state, 'matched'), auth.uid())
+  values (w.id, p_item, p_purpose, p_task, p_language, p_name, p_etag, p_version, p_size, coalesce(p_state, 'matched'), p_actor)
   on conflict (workspace_id, drive_item_id) do update
     set observed_name = excluded.observed_name, observed_etag = excluded.observed_etag, observed_version = excluded.observed_version, observed_size = excluded.observed_size,
         observed_at = now(), state = excluded.state, recorded_by = excluded.recorded_by,
@@ -318,27 +368,108 @@ begin
 end;
 $$;
 
--- ONE transaction: the output version and the mandatory pending evidence marker. A failure, a timeout or a lost answer can never leave a pilot version that looks like an ordinary
--- approvable one. The same client key returns the same version (no duplicate, no stray review file after a retry). The caller must be the task's assignee or the project manager,
--- and the workspace must be the project's own.
-create or replace function proj_pilot_submit_task_output(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid)
-returns jsonb
-language plpgsql security definer
+-- Server-only: a decision that was refused or interrupted leaves NO usable check behind.
+create or replace function proj_pilot_approval_check_discard(p_version uuid, p_actor uuid)
+returns void
+language sql security definer
 set search_path = public, pg_temp
 as $$
-declare t proj_tasks; w file_workspaces; r jsonb; v_id uuid;
+  delete from proj_output_approval_checks where version_id = p_version and checked_by = p_actor and consumed_at is null;
+$$;
+
+-- One submission, one claim. Before any byte is stored the caller CLAIMS the submission's stable identity together with the SHA-256 of the exact source revision it read. A second
+-- simultaneous request finds the claim ('busy') and does nothing; a retry after a lost answer finds it 'done' with the version; a retry whose bytes differ from the first read is
+-- 'mismatch'. A claim abandoned for 5 minutes can be taken over. Nothing is stored for anyone who does not hold the claim.
+create table if not exists proj_pilot_submission_claims (
+  task_id       uuid not null references proj_tasks(id),
+  client_key    text not null,
+  workspace_id  uuid not null references file_workspaces(id),
+  source_sha256 text not null check (source_sha256 ~ '^[0-9a-f]{64}$'),
+  state         text not null default 'open' check (state in ('open', 'done')),
+  version_id    uuid references proj_task_output_versions(id),
+  claimed_by    uuid not null references auth.users(id),
+  claimed_at    timestamptz not null default now(),
+  primary key (task_id, client_key)
+);
+alter table proj_pilot_submission_claims enable row level security;
+revoke all on table proj_pilot_submission_claims from public, anon, authenticated;
+
+create or replace function proj_pilot_submit_check(p_task uuid, p_workspace uuid)
+returns file_workspaces
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare t proj_tasks; w file_workspaces;
 begin
   if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
-  if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
   select * into t from proj_tasks where id = p_task;
   if not found then raise exception 'Task not found' using errcode = 'P0002'; end if;
   select * into w from file_workspaces where id = p_workspace and scope_kind = 'project' and scope_id = t.project_id;
   if not found then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
   if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
   if not (t.assignee_id = auth.uid() or exists (select 1 from proj_projects p where p.id = t.project_id and p.pm_user_id = auth.uid())) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return w;
+end;
+$$;
+revoke all on function proj_pilot_submit_check(uuid, uuid) from public, anon, authenticated;
+
+create or replace function proj_pilot_submission_claim(p_task uuid, p_client_key text, p_workspace uuid, p_sha256 text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare w file_workspaces; c proj_pilot_submission_claims; n integer;
+begin
+  w := proj_pilot_submit_check(p_task, p_workspace);
+  if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then raise exception 'The source digest is required' using errcode = '22023'; end if;
+  insert into proj_pilot_submission_claims (task_id, client_key, workspace_id, source_sha256, claimed_by) values (p_task, p_client_key, w.id, p_sha256, auth.uid()) on conflict do nothing;
+  get diagnostics n = row_count;
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if c.workspace_id <> w.id then raise exception 'That submission belongs to another workspace' using errcode = '23514'; end if;
+  if c.source_sha256 <> p_sha256 then return jsonb_build_object('state', 'mismatch'); end if;
+  if c.state = 'done' then return jsonb_build_object('state', 'done', 'version_id', c.version_id); end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;                -- inserted by THIS call
+  if c.claimed_at < now() - interval '5 minutes' then
+    update proj_pilot_submission_claims set claimed_by = auth.uid(), claimed_at = now() where task_id = p_task and client_key = p_client_key;
+    return jsonb_build_object('state', 'claimed');                                          -- an abandoned claim is taken over
+  end if;
+  return jsonb_build_object('state', 'busy');
+end;
+$$;
+
+create or replace function proj_pilot_submission_release(p_task uuid, p_client_key text)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  delete from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key and state = 'open' and claimed_by = auth.uid();
+end;
+$$;
+
+-- ONE transaction: the output version, the mandatory pending evidence marker (with the source digest) and the end of the claim. A failure, a timeout or a lost answer can never
+-- leave a pilot version that looks like an ordinary approvable one. The same client key returns the same version (no duplicate, no stray review file after a retry). The caller must
+-- hold the open claim with the same digest, be the task's assignee or the project manager, and the workspace must be the project's own.
+create or replace function proj_pilot_submit_task_output(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid, p_sha256 text)
+returns jsonb
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare w file_workspaces; r jsonb; v_id uuid; c proj_pilot_submission_claims;
+begin
+  w := proj_pilot_submit_check(p_task, p_workspace);
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if not found or c.source_sha256 is distinct from p_sha256 then raise exception 'This submission was not started here' using errcode = '23514'; end if;
+  if c.state = 'done' then
+    return jsonb_build_object('id', c.version_id, 'existing', true, 'version_no', (select version_no from proj_task_output_versions where id = c.version_id));
+  end if;
+  if c.claimed_by <> auth.uid() then raise exception 'This submission is being made by someone else' using errcode = '23514'; end if;
   r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
   v_id := (r->>'id')::uuid;
-  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by) values (v_id, w.id, auth.uid()) on conflict (version_id) do nothing;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, source_sha256) values (v_id, w.id, auth.uid(), p_sha256) on conflict (version_id) do nothing;
+  update proj_pilot_submission_claims set state = 'done', version_id = v_id where task_id = p_task and client_key = p_client_key;
   return r;
 end;
 $$;
@@ -354,16 +485,20 @@ declare c proj_output_protected_copies; k proj_output_approval_checks;
 begin
   if new.status = 'approved' and old.status is distinct from 'approved' and exists (select 1 from proj_output_pilot_submissions s where s.version_id = new.id) then
     select * into c from proj_output_protected_copies where version_id = new.id for update;
+    if not file_integration_switch((select s2.company_id from file_workspaces s2 where s2.id = (select ps.workspace_id from proj_output_pilot_submissions ps where ps.version_id = new.id))) then
+      raise exception 'The Microsoft file integration is switched off, so this submission cannot be approved now' using errcode = '23514';
+    end if;
     if not found or c.state <> 'verified' then
       raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(c.state, 'pending') using errcode = '23514';
     end if;
     select * into k from proj_output_approval_checks
-      where version_id = new.id and checked_by = auth.uid() and consumed_at is null and checked_at > now() - interval '2 minutes' and sha256 = c.sha256 and protected_version_id = c.protected_version_id
+      where version_id = new.id and checked_by = auth.uid() and consumed_at is null and checked_at > now() - interval '30 seconds' and sha256 = c.sha256 and protected_version_id = c.protected_version_id
       order by checked_at desc limit 1 for update;
     if not found then
       raise exception 'The exact submitted file was not freshly checked. Check it again, then approve' using errcode = '23514';
     end if;
     update proj_output_approval_checks set consumed_at = now() where id = k.id;
+    delete from proj_output_approval_checks where version_id = new.id and consumed_at is null;      -- no other check for this version stays usable
   end if;
   return new;
 end;
@@ -403,16 +538,17 @@ begin
 end;
 $$;
 
-revoke all on function file_folder_authority(text, uuid, uuid), file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
-grant execute on function file_folder_authority(text, uuid, uuid), file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
-  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
+revoke all on function file_folder_authority(text, uuid, uuid), file_workspace_get(text, uuid),
+  file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
+grant execute on function file_folder_authority(text, uuid, uuid), file_workspace_get(text, uuid),
+  file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
 
 revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_guard() from public, anon, authenticated;
-revoke all on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid) from public, anon;
-grant execute on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid) to authenticated;
+revoke all on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text), proj_pilot_submission_release(uuid, text) from public, anon;
+grant execute on function proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid, text), proj_pilot_submission_claim(uuid, text, uuid, text), proj_pilot_submission_release(uuid, text) to authenticated;
+revoke all on function proj_pilot_approval_check_discard(uuid, uuid), file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text) to service_role;
+    grant execute on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_check_discard(uuid, uuid), file_workspace_bind(uuid, text, uuid, text, text, text, text, text), file_item_ref_record(uuid, uuid, text, text, uuid, text, text, text, text, bigint, text) to service_role;
   end if;
 end $$;

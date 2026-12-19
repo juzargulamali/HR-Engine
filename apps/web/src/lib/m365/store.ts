@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ProtectedCopy, RecordedItem, Workspace, WorkspaceStore } from "./service";
 
-// The OS side of the file workspace: every read and write goes through the database functions of migration 20270124000500, as the signed-in person, so the database makes
-// each permission decision. The ONLY service-role use is the evidence path (begin a pilot submission, attest a verified copy, mark evidence changed or withdrawn): those
-// functions are not callable by an ordinary user, so a client cannot attest anything for itself.
+// The OS side of the file workspace: every read goes through the database functions of migration 20270124000500 as the signed-in person. The service-role calls are the
+// writes of cloud identity and evidence (bind a folder, record an observed item, begin a pilot submission, attest a verified copy, mark evidence, record or discard an approval check): each
+// takes the verified actor and the database decides what that person may do; a signed-in client cannot call any of them, so it cannot name a folder, an item or evidence for itself.
 type Raw = Record<string, any>;
 const fail = (what: string, e: { message: string } | null) => { throw new Error(`${what}: ${e?.message ?? "no answer"}`); };
 
@@ -45,7 +45,8 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       if (error) fail("could not record the approval check", error);
     },
     async bindWorkspace(kind, scopeId, loc) {
-      const { data, error } = await env.db.rpc("file_workspace_bind", { p_kind: kind, p_scope: scopeId, p_tenant: env.tenantRef, p_site: env.siteRef, p_drive: loc.driveRef, p_root_item: loc.rootItemId, p_path_key: loc.pathKey });
+      if (!env.admin) throw new Error("the trusted server connection is not configured");     // the folder identity is written by the trusted server only, for the verified person
+      const { data, error } = await env.admin.rpc("file_workspace_bind", { p_actor: env.actorId, p_kind: kind, p_scope: scopeId, p_tenant: env.tenantRef, p_site: env.siteRef, p_drive: loc.driveRef, p_root_item: loc.rootItemId, p_path_key: loc.pathKey });
       if (error || !data) return fail("could not bind the workspace", error);
       return { id: String(data), driveRef: loc.driveRef, rootItemId: loc.rootItemId, pathKey: loc.pathKey };
     },
@@ -55,7 +56,8 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       return ((data ?? []) as Raw[]).filter((r) => r.state === "matched").map((r) => ({ driveItemId: String(r.drive_item_id), name: String(r.name), purpose: String(r.purpose), taskId: r.task_id ?? null, language: r.language ?? null }));
     },
     async recordItem(workspaceId, i) {
-      const { error } = await env.db.rpc("file_item_ref_record", { p_workspace: workspaceId, p_item: i.driveItemId, p_purpose: i.purpose, p_task: i.taskId, p_language: i.language, p_name: i.name, p_etag: i.etag, p_version: i.versionId, p_size: i.size, p_state: i.state });
+      if (!env.admin) throw new Error("the trusted server connection is not configured");
+      const { error } = await env.admin.rpc("file_item_ref_record", { p_actor: env.actorId, p_workspace: workspaceId, p_item: i.driveItemId, p_purpose: i.purpose, p_task: i.taskId, p_language: i.language, p_name: i.name, p_etag: i.etag, p_version: i.versionId, p_size: i.size, p_state: i.state });
       if (error) fail("could not record the item", error);
     },
     async getProtectedCopy(versionId): Promise<ProtectedCopy | null> {
@@ -75,6 +77,10 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       await this.beginSubmission!(c.versionId, workspaceId);
       const done = await env.admin.rpc("proj_protected_copy_attest", { p_version: c.versionId, p_source_item: c.sourceItemId, p_source_version: c.sourceVersionId, p_protected_item: c.protectedItemId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256, p_size: c.sizeBytes });
       if (done.error) fail("could not record the evidence", done.error);
+    },
+    async discardApprovalChecks(versionId) {
+      if (!env.admin) return;
+      await env.admin.rpc("proj_pilot_approval_check_discard", { p_version: versionId, p_actor: env.actorId });
     },
     async markEvidence(versionId, state) {
       if (!env.admin) throw new Error("the trusted server connection is not configured");

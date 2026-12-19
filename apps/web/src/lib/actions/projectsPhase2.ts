@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { freshApprovalCheck } from "@/lib/m365/approval";
+import { freshApprovalCheck, discardApprovalCheck } from "@/lib/m365/approval";
 import { createClient } from "@/lib/supabase/server";
 import type { SiteAssignment } from "@/lib/projects/site-assignments";
 import { setupNotice } from "@/lib/projects/teams/model";
@@ -62,6 +62,7 @@ export async function decideTaskOutput(_prev: S, fd: FormData): Promise<S> {
   // A version submitted from a cloud working file is approved only after a fresh server-side check of its protected copy; the database refuses without it.
   if (p.data.decision === "approved") { const blocked = await freshApprovalCheck(p.data.projectId, p.data.versionId); if (blocked) return { error: blocked }; }
   const { data, error } = await (await createClient()).rpc("proj_decide_task_output", { p_version_id: p.data.versionId, p_decision: p.data.decision, p_note: p.data.note ?? null });
+  if (p.data.decision === "approved") await discardApprovalCheck(p.data.projectId, p.data.versionId);     // whatever happened, no unused check outlives this decision
   if (error) return fail(error.message);
   refreshProjects(p.data.projectId);
   const r = (data ?? {}) as { unchanged?: boolean; version_no?: number };
