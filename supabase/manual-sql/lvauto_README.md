@@ -6,7 +6,7 @@ Aggregate only: no file prints a name or a per-person amount. Read-only files ar
 
 ## What this installs
 
-Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
+Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). Rows 80 and 81 are installed too (owner-reported after #133 merged: 71 OK, 0 failing, both switches OFF). **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
 
 | Row | Migration | Adds |
 |---|---|---|
