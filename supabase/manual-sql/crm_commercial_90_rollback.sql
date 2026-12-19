@@ -3,6 +3,7 @@
 -- THIS WIDENS ACCESS: it restores the company-wide read rule, so every person with a Sales grant can again read the value, PO reference, files, quotations,
 -- closure and audit rows of every enquiry in their company. Run it only to recover from a fault in the new rule, then re-apply the migration as soon as it is fixed.
 -- It does not delete or rewrite any data, history or designation. It refuses to run unless the confirmation below is changed on purpose.
+begin;   -- one transaction: if the confirmation below stops the script, NOTHING is changed (also under a runner that continues after an error)
 do $$
 declare v_confirm text := 'NO';   -- change to: YES-WIDEN-ACCESS
 begin
@@ -28,7 +29,8 @@ drop policy if exists crm_audit_log_select on crm_audit_log;
 create policy crm_audit_log_select on crm_audit_log for select
   using ((company_id is not null and crm_has_capability(company_id, 'view_audit')) or (company_id is null and crm_is_any_founder()));
 drop trigger if exists crm_files_commercial_guard on crm_files;
-drop trigger if exists crm_files_commercial_guard on crm_upload_intents;
+drop trigger if exists crm_upload_intents_commercial_guard on crm_upload_intents;
 drop trigger if exists crm_owner_change_guard on crm_opportunities;
 -- Project file guard (20270124000300): removing it re-allows deleting a referenced file. Keep it unless it is the fault.
 -- drop trigger if exists proj_files_reference_guard on proj_files;
+commit;

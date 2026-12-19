@@ -9,7 +9,8 @@ import { CloudError, type CloudFilePort } from "./types";
 const enc = (s: string) => new TextEncoder().encode(s);
 
 class MemStore implements WorkspaceStore {
-  ws = new Map<string, Workspace>(); items = new Map<string, RecordedItem & { state: string }>(); copies = new Map<string, ProtectedCopy>(); calls: string[] = []; failBind = 0;
+  dbOn = true; ws = new Map<string, Workspace>(); items = new Map<string, RecordedItem & { state: string }>(); copies = new Map<string, ProtectedCopy>(); calls: string[] = []; failBind = 0;
+  async isEnabled() { this.calls.push("isEnabled"); return this.dbOn; }
   async getWorkspace(k: "enquiry" | "project", id: string) { this.calls.push("getWorkspace"); return this.ws.get(`${k}:${id}`) ?? null; }
   async bindWorkspace(k: "enquiry" | "project", id: string, loc: { rootItemId: string; driveRef: string; pathKey: string }) {
     this.calls.push("bind"); if (this.failBind-- > 0) throw new Error("db down");
@@ -51,6 +52,22 @@ describe("switched off", () => {
     expect(await protectExport(deps, ws, { versionId: "v1", sourceItemId: "i", protectedFolderId: "f", maxBytes: 1 })).toEqual({ status: "off" });
     expect(await verifyEvidence(deps, "v1", 1)).toEqual({ status: "off" });
     expect(drive.requests).toEqual([]); expect(store.calls).toEqual([]);
+  });
+});
+
+describe("database switch", () => {
+  it("environment on but database off: no cloud call is made", async () => {
+    const { drive, store, deps } = setup(); store.dbOn = false;
+    expect(await ensureWorkspace(deps, "project", "p1", ["Projects"])).toEqual({ status: "off" });
+    expect(await protectExport(deps, { id: "w", driveRef: drive.driveId, rootItemId: "root", pathKey: "x" }, { versionId: "v", sourceItemId: "i", protectedFolderId: "f", maxBytes: 1 })).toEqual({ status: "off" });
+    expect(drive.requests).toEqual([]);
+  });
+  it("a protected folder outside the workspace is refused before any copy", async () => {
+    const { drive, deps } = setup();
+    const w = await ensureWorkspace(deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
+    const item = drive.put(w.workspace.rootItemId, "a.mp4", enc("X")); const elsewhere = await drive.ensureFolder("root", "Elsewhere");
+    expect(await protectExport(deps, w.workspace, { versionId: "v", sourceItemId: item.id, protectedFolderId: elsewhere.id, maxBytes: 100 })).toMatchObject({ status: "unavailable", message: expect.stringContaining("not inside") });
+    expect(drive.stop("startCopy")).toBe(0);
   });
 });
 

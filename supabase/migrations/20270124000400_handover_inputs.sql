@@ -156,6 +156,7 @@ begin
   if not found then raise exception 'Not found' using errcode = 'P0002'; end if;
   select * into h from proj_handovers where id = i.handover_id;
   if h.pm_user_id is distinct from auth.uid() or not proj_has_access(h.company_id) then raise exception 'Only the project manager on this handover can record receipt' using errcode = '42501'; end if;
+  if crm_handover_input_viewer(i.handover_id) is distinct from 'pm' then raise exception 'Only the project manager on this handover can record receipt' using errcode = '42501'; end if;
   if i.withdrawn_at is not null then raise exception 'This input was withdrawn' using errcode = '23514'; end if;
   if i.received_at is null then update crm_handover_inputs set received_at = now(), received_by = auth.uid(), received_note = nullif(btrim(p_note), '') where id = i.id; end if;
 end;

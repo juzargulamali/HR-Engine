@@ -17,6 +17,8 @@ export interface WorkspaceStore {
   bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
   listRecorded(workspaceId: string): Promise<RecordedItem[]>;
   recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
+  /** The database switch (file_integration_enabled). The service asks it BEFORE any cloud call, in addition to the environment switch. */
+  isEnabled(): Promise<boolean>;
   getProtectedCopy(versionId: string): Promise<ProtectedCopy | null>;
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
@@ -27,7 +29,7 @@ const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
 export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scopeId: string, pathSegments: string[]) {
-  if (!d.enabled) return off;
+  if (!d.enabled || !(await d.store.isEnabled())) return off;
   try {
     const existing = await d.store.getWorkspace(kind, scopeId);
     if (existing) return { status: "ready" as const, workspace: existing, created: false };
@@ -55,7 +57,7 @@ export type Observation = { status: "observed"; observedAt: string; matched: str
 
 /** "Check now": looks only inside the workspace root, reports what the CLOUD showed at the stated time, and says nothing about unsynced local changes. */
 export async function checkNow(d: Deps, ws: Workspace, classify: Classify) {
-  if (!d.enabled) return off;
+  if (!d.enabled || !(await d.store.isEnabled())) return off;
   const now = d.now ?? (() => new Date());
   const maxPages = d.maxPages ?? 20, maxDepth = d.maxDepth ?? 4;
   try {
@@ -110,7 +112,7 @@ export type SubmitResult =
  * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
  */
 export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; protectedFolderId: string; maxBytes: number }): Promise<SubmitResult> {
-  if (!d.enabled) return off;
+  if (!d.enabled || !(await d.store.isEnabled())) return off;
   const now = d.now ?? (() => new Date());
   try {
     const done = await d.store.getProtectedCopy(o.versionId);
@@ -118,6 +120,8 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
     const src = await d.port.getItem(o.sourceItemId);
     if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };
     if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
+    const dest = await d.port.getItem(o.protectedFolderId);
+    if (!dest || !dest.isFolder || dest.driveId !== d.driveId || !(dest.id === ws.rootItemId || (await isUnderRoot(d, dest, ws.rootItemId)))) return { status: "unavailable", message: "The protected folder is not inside this workspace." };
     if (src.size > o.maxBytes) return { status: "unavailable", message: "This export is larger than the pilot verifies. Submit a smaller export." };
     const versionId = o.sourceVersionId ?? src.versionId;                                    // the version the person chose, fixed now
     if (!versionId) return { status: "unavailable", message: "The service did not report a version for this file." };
@@ -162,7 +166,7 @@ export type EvidenceResult = { status: "off" } | { status: "ok"; bytes: Uint8Arr
 
 /** The reviewer's check, repeated at the decision: the recorded protected copy is still there, is the recorded version, and still hashes to the recorded value. No "latest" fallback. */
 export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number): Promise<EvidenceResult> {
-  if (!d.enabled) return off;
+  if (!d.enabled || !(await d.store.isEnabled())) return off;
   try {
     const c = await d.store.getProtectedCopy(versionId);
     if (!c) return { status: "missing", message: "No verified copy was bound to this version." };

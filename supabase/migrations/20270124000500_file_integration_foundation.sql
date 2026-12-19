@@ -47,7 +47,8 @@ create table if not exists file_workspaces (
   state         text not null default 'ready' check (state in ('ready', 'failed')),
   bound_by      uuid not null references auth.users(id),
   bound_at      timestamptz not null default now(),
-  unique (scope_kind, scope_id)
+  unique (scope_kind, scope_id),
+  unique (drive_ref, root_item_id)          -- one cloud folder is the root of ONE workspace
 );
 alter table file_workspaces enable row level security;
 revoke all on table file_workspaces from public, anon, authenticated;
@@ -173,7 +174,9 @@ begin
     set observed_name = excluded.observed_name, observed_etag = excluded.observed_etag, observed_version = excluded.observed_version, observed_size = excluded.observed_size,
         observed_at = now(), state = excluded.state, recorded_by = excluded.recorded_by,
         task_id = coalesce(file_item_refs.task_id, excluded.task_id), language = coalesce(file_item_refs.language, excluded.language)
+    where file_item_refs.task_id is not distinct from excluded.task_id or file_item_refs.task_id is null     -- an item of another task is never overwritten
   returning id into v_id;
+  if v_id is null then raise exception 'That item belongs to another task' using errcode = '23505'; end if;
   return v_id;
 end;
 $$;
