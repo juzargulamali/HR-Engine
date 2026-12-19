@@ -276,7 +276,7 @@ export default async function EmployeeDetailPage({
           employeeId={employee.id}
           canRecordOvernightRecovery={canEditCore || isManager}
           canDecide={canEditCore || isManager}
-          openingBalances={canEditCore ? { employeeName: `${employee.first_name} ${employee.last_name}`, companyName, open: focus.step === "opening-balances" } : undefined}
+          confirmBalances={canEditCore ? { employeeName: `${employee.first_name} ${employee.last_name}`, companyName, open: focus.step === "opening-balances" } : undefined}
         />
       ) : null}
 

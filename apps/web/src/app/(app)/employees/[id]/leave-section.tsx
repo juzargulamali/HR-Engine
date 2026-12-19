@@ -8,7 +8,10 @@ import Link from "next/link";
 import { LoadError } from "@/components/workspace/states";
 import { formatDate } from "@/components/sales/format";
 import { OvernightRecoveryForm } from "./overnight-recovery-form";
-import { OpeningBalancesCard } from "./opening-balances-form";
+import { ConfirmLeaveBalancesCard } from "./confirm-leave-balances-form";
+import { BalanceStatusBadge } from "./balance-status-badge";
+import { readAutomationStatus, readLeaveBalanceFacts, type RpcClient } from "@/lib/hr/leaveBalanceData";
+import { automationLine } from "@/lib/hr/leaveBalances";
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
   submitted: "secondary",
@@ -28,18 +31,18 @@ const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "dest
 export async function LeaveSection({
   employeeId,
   canRecordOvernightRecovery = false,
-  openingBalances,
+  confirmBalances,
   canDecide = false,
 }: {
   employeeId: string;
   /** The viewer may decide this person's requests (HR Admin, or their manager): a pending request then links to its row in Approvals, where the decision is made on the original request. */
   canDecide?: boolean;
   canRecordOvernightRecovery?: boolean;
-  /** Present only for an HR Admin of the employee's company: the setup step "Opening balances" (recorded once). `open` expands it (the person came from the setup step). */
-  openingBalances?: { employeeName: string; companyName: string; open: boolean };
+  /** Present only for an HR Admin of the employee's company: the "Confirm leave balances" form. `open` expands it (the person came from the setup step). */
+  confirmBalances?: { employeeName: string; companyName: string; open: boolean };
 }) {
   const supabase = await createClient();
-  const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, { data: recoveryCreditRequests, error: recoveryError }, openingLeave, openingComp] = await Promise.all([
+  const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, { data: recoveryCreditRequests, error: recoveryError }, balanceFacts, automation] = await Promise.all([
     supabase.from("leave_balances").select("leave_type_code, balance_days").eq("employee_id", employeeId),
     supabase.rpc("comp_day_spendable", { p_employee_id: employeeId }),
     supabase
@@ -58,13 +61,10 @@ export async function LeaveSection({
       .eq("employee_id", employeeId)
       .order("work_date", { ascending: false })
       .limit(20),
-    // Whether each kind of opening balance is already on the ledger: a kind that is recorded is never offered again. Only asked for the HR Admin who can record one.
-    openingBalances
-      ? supabase.from("leave_ledger").select("id", { count: "exact", head: true }).eq("employee_id", employeeId).eq("reference_type", "opening_balance")
-      : Promise.resolve({ count: null as number | null, error: null }),
-    openingBalances
-      ? supabase.from("comp_day_ledger").select("id", { count: "exact", head: true }).eq("employee_id", employeeId).eq("source", "opening_balance")
-      : Promise.resolve({ count: null as number | null, error: null }),
+    // The confirmation facts (hire date, country, balances, days already deducted, pending requests, status) and the automation status, only for the HR Admin who can
+    // confirm. Both come from the database functions through this viewer's own session; a failed read says so below and never shows zero.
+    confirmBalances ? readLeaveBalanceFacts(supabase as unknown as RpcClient, employeeId) : Promise.resolve(null),
+    confirmBalances ? readAutomationStatus(supabase as unknown as RpcClient) : Promise.resolve(null),
   ]);
 
   // Each part stands alone: a failed read says so (never "0 days" or "No ... yet") and the other parts still show.
@@ -82,14 +82,20 @@ export async function LeaveSection({
                 {b.leave_type_code.replace(/_/g, " ")}
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-semibold">{b.balance_days} days</CardContent>
+            <CardContent className="space-y-1">
+              <p className="text-2xl font-semibold">{b.balance_days} days</p>
+              {balanceFacts?.facts && b.leave_type_code === "annual" ? <BalanceStatusBadge status={balanceFacts.facts.annual.status} testId="annual-card-status" label="Balance" /> : null}
+            </CardContent>
           </Card>
         ))}
         <Card>
           <CardHeader>
             <CardTitle className="text-sm font-medium text-muted-foreground">Comp-off</CardTitle>
           </CardHeader>
-          <CardContent className="text-2xl font-semibold">{Number(compBalance)} days</CardContent>
+          <CardContent className="space-y-1">
+            <p className="text-2xl font-semibold">{Number(compBalance)} days</p>
+            {balanceFacts?.facts ? <BalanceStatusBadge status={balanceFacts.facts.recovery.status} testId="recovery-card-status" label="Balance" /> : null}
+          </CardContent>
         </Card>
       </div>
       )}
@@ -184,18 +190,18 @@ export async function LeaveSection({
         )}
       </div>
 
-      {openingBalances ? (
-        openingLeave.error || openingComp.error ? (
-          <LoadError what="whether opening balances were recorded" retryHref={`${here}?tab=leave`} note="Recording is withheld until this loads, so a balance is never entered twice." />
-        ) : (
-          <OpeningBalancesCard
-            employeeId={employeeId}
-            employeeName={openingBalances.employeeName}
-            companyName={openingBalances.companyName}
-            leaveRecorded={(openingLeave.count ?? 0) > 0}
-            compRecorded={(openingComp.count ?? 0) > 0}
-            open={openingBalances.open}
+      {confirmBalances ? (
+        balanceFacts?.facts ? (
+          <ConfirmLeaveBalancesCard
+            facts={balanceFacts.facts}
+            employeeName={confirmBalances.employeeName}
+            companyName={confirmBalances.companyName}
+            open={confirmBalances.open}
+            automationLines={automation?.jobs ? automation.jobs.map(automationLine) : null}
+            automationError={automation?.error ?? null}
           />
+        ) : (
+          <LoadError what="the leave balances to confirm" retryHref={`${here}?tab=leave`} note="Confirming is withheld until this loads, so a figure is never saved against balances you could not see. This is a problem loading the information, not zero days." />
         )
       ) : null}
 

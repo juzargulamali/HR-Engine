@@ -58,12 +58,12 @@ describe("createEmployee", () => {
     await run({ countryCode: "PL" });
     expect(wrote("employees")[0]!.row.country_code).toBe("PL");
   });
-  it("writes contract, pay and opening balances only when asked, and a contract with no start date starts on the hire date", async () => {
+  it("writes contract and pay only when asked, and a contract with no start date starts on the hire date; leave balances are never written at creation (they are confirmed afterwards)", async () => {
     const r = await run({ contractType: "permanent", basicSalary: "5000", otherAllowance: "500", openingAnnualLeaveDays: "3", openingCompDays: "1" });
     expect(wrote("employment_contracts")[0]!.row).toMatchObject({ employee_id: EMP, contract_type: "permanent", start_date: "2026-11-01", version_no: 1 });
     expect(wrote("compensation_details")[0]!.row).toMatchObject({ base_salary: 5000, currency: "SAR", effective_from: "2026-11-01", allowances: { other: 500 } });
-    expect(wrote("leave_ledger")).toHaveLength(1);
-    expect(wrote("comp_day_ledger")).toHaveLength(1);
+    expect(wrote("leave_ledger")).toHaveLength(0);
+    expect(wrote("comp_day_ledger")).toHaveLength(0);
     expect(r.redirect).toBe(`/employees/${EMP}/onboarding?created=1`);
   });
   it("leaving everything optional out writes only the employee, and the profile opens on its Overview with the setup checklist", async () => {
@@ -98,14 +98,10 @@ describe("createEmployee", () => {
     expect(r.redirect).not.toMatch(/violates|boom/);
     expect(wrote("employees")).toHaveLength(1);
   });
-  it("an opening balance already on record is not posted again, and the unique index's refusal counts as already recorded", async () => {
-    selects["leave_ledger:list"] = { data: [{ id: "x" }], error: null };
-    await run({ openingAnnualLeaveDays: "3" });
+  it("an opening-balance figure sent to the retired creation fields is ignored: nothing is posted to either ledger", async () => {
+    await run({ openingAnnualLeaveDays: "3", openingCompDays: "1" });
     expect(wrote("leave_ledger")).toHaveLength(0);
-    selects["leave_ledger:list"] = { data: [], error: null };
-    insertResults.leave_ledger = { error: { code: "23505", message: "duplicate" } };
-    const r = await run({ openingAnnualLeaveDays: "3" });
-    expect(r.redirect).not.toContain("notice");
+    expect(wrote("comp_day_ledger")).toHaveLength(0);
   });
   it("checks a department and a manager belong to the company", async () => {
     selects.departments = { data: null, error: null };
