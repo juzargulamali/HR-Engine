@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 
 // 20270123001100: the automation switches (OFF by default), run bookkeeping, HR status scoping and the write-time-verified posting batches
 // (leave_accrual_post_batch, comp_expiry_post_batch), against real PostgreSQL. FICTIONAL data only. Country AE.
@@ -8,6 +9,8 @@ const id = () => randomUUID();
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const CO = { a: id(), b: id() };
 const U = { hr: id(), hrB: id(), emp: id() };
+const POLICY = id();
+const POLICY_PL = id();
 const SYSTEM = "00000000-0000-0000-0000-000000000000";
 
 describe("leave automation: switches, statuses and the posting batches", () => {
@@ -18,12 +21,12 @@ describe("leave automation: switches, statuses and the posting batches", () => {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const addDays = (iso: string, d: number) => new Date(Date.parse(iso + "T00:00:00Z") + d * 86400000).toISOString().slice(0, 10);
 
-  async function employee(o: { company?: string; annual?: number; opening?: boolean; comp?: number } = {}) {
+  async function employee(o: { company?: string; annual?: number; opening?: boolean; comp?: number; country?: string } = {}) {
     n += 1;
     const user = id();
     const emp = id();
     await admin(`insert into auth.users (id, email) values ('${user}', 'aut${n}@example.invalid');
-      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${emp}', '${user}', 'AUT${n}', '${o.company ?? CO.a}', 'AE', 'Fictional', 'Person${n}', '2024-01-01')`);
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${emp}', '${user}', 'AUT${n}', '${o.company ?? CO.a}', '${o.country ?? "AE"}', 'Fictional', 'Person${n}', '2024-01-01')`);
     if (o.annual !== undefined)
       await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, created_by) values ('${emp}', 'annual', '2024-01-01', '${o.opening ? "adjustment" : "accrual"}', ${o.annual}, '${o.opening ? "opening_balance" : "policy_run"}', '${SYSTEM}')`);
     if (o.comp !== undefined)
@@ -31,15 +34,31 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     return { emp, user };
   }
   const facts = (uid: string, emp: string) => db.asUser(uid, async (q) => (await q("select hr_leave_balance_facts($1, null) as v", [emp])).rows[0].v as Row);
-  async function confirmImported(emp: string, figure: number, covered: number, reason: string | null = null) {
+  /** The basis the web server action would issue (real calculator numbers, protected service-role function). `covered` is kept for old call sites and is NOT used: the entitlement is always the calculator's. */
+  async function confirmImported(emp: string, figure: number, _covered?: number, reason: string | null = null) {
     const f = await facts(U.hr, emp);
+    const e = (await admin(`select hire_date::text as h, country_code as c from employees where id = '${emp}'`))[0]!;
+    const calc = computeConfirmationBasis({ countryCode: e.c, hireDate: e.h, confirmedThrough: f.confirmed_through, mode: "imported_balance" });
+    if (!calc.ok) throw new Error(calc.reason);
+    const basis = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${emp}', '${f.confirmed_through}', 'imported_balance', ${calc.entitlementCovered}, 0, '{}'::jsonb, null) as v`))[0]!.v as Row;
     return db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v",
-      [emp, f.confirmed_through, JSON.stringify({ figure, mode: "imported_balance", entitlement_covered: covered, grant_due: 0, basis: {} }), reason, f.evidence_token, id()])).rows[0].v as Row);
+      [emp, f.confirmed_through, JSON.stringify({ figure, mode: "imported_balance", basis_id: basis.basis_id }), reason, f.evidence_token, id()])).rows[0].v as Row);
+  }
+  /** What the planner puts on every Annual row: the evidence it was planned from, read from the same tables the batch re-reads. */
+  async function evidenceFor(emp: string) {
+    const r = (await admin(`select hire_date::text as h, country_code as c, lbc_fte_signature(id) as sig, lbc_active_leave_policy_id(country_code, current_date) as pol from employees where id = '${emp}'`))[0]!;
+    return { expected_hire_date: r.h, expected_country: r.c, expected_fte_signature: r.sig, expected_policy_version_id: r.pol };
   }
   const net = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`))[0]!.v);
   const month = () => today.slice(0, 7);
-  const accrual = async (rows: Row[], run = id()) => (await admin(`select leave_accrual_post_batch('${run}', '${JSON.stringify(rows)}'::jsonb) as v`))[0]!.v as Row;
-  const expiry = async (rows: Row[], run = id()) => (await admin(`select comp_expiry_post_batch('${run}', '${JSON.stringify(rows)}'::jsonb) as v`))[0]!.v as Row;
+  const accrual = async (rows: Row[], run = id()) => {
+    const full = await Promise.all(rows.map(async (r) => ("expected_hire_date" in r || r.noEvidence ? r : { ...(await evidenceFor(r.employee_id)), ...r })));
+    return (await admin(`select leave_accrual_post_batch('${run}', '${JSON.stringify(full)}'::jsonb) as v`))[0]!.v as Row;
+  };
+  const expiry = async (rows: Row[], run = id()) => {
+    const full = await Promise.all(rows.map(async (r) => ("expected_country" in r ? r : { expected_country: (await admin(`select country_code as c from employees where id = '${r.employee_id}'`))[0]?.c ?? "AE", ...r })));
+    return (await admin(`select comp_expiry_post_batch('${run}', '${JSON.stringify(full)}'::jsonb) as v`))[0]!.v as Row;
+  };
   const setSwitch = (job: string, on: boolean) => admin(`update automation_job_settings set enabled = ${on}, enabled_at = ${on ? "now()" : "null"}, enabled_by = ${on ? "'test'" : "null"} where job_key = '${job}'`);
   const arow = (emp: string, conf: string | null, o: Row = {}) => ({ employee_id: emp, leave_type_code: "annual", amount_days: 30, txn_date: today, idempotency_key: `accrual:${emp}:annual:${month()}`, max_balance_days: null, expected_confirmation_id: conf, expected_grants: 0, entitlement_to_date: 90, ...o });
 
@@ -47,7 +66,13 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     await db.setup();
     await admin(`insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO.b}', 'Fictional Birch LLC', 'AE', 'AED');
       insert into auth.users (id, email) values ('${U.hr}', 'hr@example.invalid'), ('${U.hrB}', 'hrb@example.invalid'), ('${U.emp}', 'emp@example.invalid');
-      insert into user_roles (user_id, role, company_id) values ('${U.hr}', 'hr_admin', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.emp}', 'employee', '${CO.a}')`);
+      insert into user_roles (user_id, role, company_id) values ('${U.hr}', 'hr_admin', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.emp}', 'employee', '${CO.a}');
+      insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
+        values ('${POLICY}', 'AE', 'leave_rules', 1, '2020-01-01', 'active', '{}'::jsonb, '${U.hr}', '${U.hr}', now());
+      insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY}', 'annual', 'Annual Leave', 'monthly_accrual');
+      insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
+        values ('${POLICY_PL}', 'PL', 'leave_rules', 1, '2020-01-01', 'active', '{}'::jsonb, '${U.hr}', '${U.hr}', now());
+      insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) values ('${POLICY_PL}', 'annual', 'Annual Leave', 'monthly_accrual')`);
     today = (await admin(`select (now() at time zone 'Asia/Dubai')::date::text as d`))[0]!.d;
   }, 120_000);
   afterAll(async () => {
@@ -132,11 +157,16 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     it("the cap is re-checked against the SQL balance at write time", async () => {
       const { emp: e } = await employee({ annual: 40, opening: true });
       const c = (await confirmImported(e, 40, 60)).annual.confirmation_id as string;
-      const r = await accrual([arow(e, c, { max_balance_days: 50 })]);
-      expect(r.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 10, reason: expect.stringMatching(/reduced/i) });
-      expect(await net(e)).toBe(50);
-      const r2 = await accrual([arow(e, c, { max_balance_days: 50, idempotency_key: `accrual:${e}:annual:${addDays(today, 35).slice(0, 7)}`, expected_grants: 10, entitlement_to_date: 130 })]);
-      expect(r2.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/policy maximum/i) });
+      await admin(`update policy_leave_types set max_balance_days = 50 where policy_version_id = '${POLICY}' and leave_type_code = 'annual'`);
+      try {
+        const r = await accrual([arow(e, c, { max_balance_days: 50 })]);
+        expect(r.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 10, reason: expect.stringMatching(/reduced/i) });
+        expect(await net(e)).toBe(50);
+        const r2 = await accrual([arow(e, c, { max_balance_days: 50, idempotency_key: `accrual:${e}:annual:${addDays(today, 35).slice(0, 7)}`, expected_grants: 10, entitlement_to_date: 130 })]);
+        expect(r2.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/policy maximum/i) });
+      } finally {
+        await admin(`update policy_leave_types set max_balance_days = null where policy_version_id = '${POLICY}' and leave_type_code = 'annual'`);
+      }
     });
 
     it("refusals: Recovery is never accrued; an unconfirmed employee with an opening balance or an adjustment is held; an unconfirmed valid record posts only if nothing moved", async () => {
@@ -144,7 +174,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const rec = await accrual([arow(e, null, { leave_type_code: "recovery" })]);
       expect(rec.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/Recovery Leave is never accrued/) });
       // unconfirmed, valid record (an accrual only): needs the ledger count it was planned on
-      const noCount = await accrual([arow(e, null, { expected_grants: undefined, entitlement_to_date: undefined })]);
+      const noCount = await accrual([arow(e, null, { expected_grants: undefined, entitlement_to_date: undefined })]); 
       expect(noCount.rows[0]).toMatchObject({ outcome: "stale" });
       const ok = await accrual([arow(e, null, { expected_ledger_count: 1, amount_days: 2.5 })]);
       expect(ok.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 2.5 });
@@ -154,10 +184,11 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const held = await accrual([arow(h, null, { expected_ledger_count: 1 })]);
       expect(held.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/HR must confirm/) });
       // a needs-review confirmation is held too
-      const { emp: nr } = await employee({});
+      const { emp: nr } = await employee({ country: "PL" }); // Poland with no contract history: the calculator (and the database) cannot decide
       const f = await facts(U.hr, nr);
+      const nb = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${nr}', '${f.confirmed_through}', 'imported_balance', null, 0, '{}'::jsonb, 'No FTE history') as v`))[0]!.v as Row;
       const c = (await db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, null, $4, $5) as v",
-        [nr, f.confirmed_through, JSON.stringify({ figure: 5, mode: "imported_balance", entitlement_covered: null, grant_due: 0, basis: {}, basis_missing_reason: "No FTE history" }), f.evidence_token, id()])).rows[0].v as Row)).annual.confirmation_id as string;
+        [nr, f.confirmed_through, JSON.stringify({ figure: 5, mode: "imported_balance", basis_id: nb.basis_id }), f.evidence_token, id()])).rows[0].v as Row)).annual.confirmation_id as string;
       const review = await accrual([arow(nr, c)]);
       expect(review.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/held for review/) });
     });
@@ -183,10 +214,11 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const { emp: e } = await employee({ annual: 18, opening: true });
       const c1 = (await confirmImported(e, 18, 60)).annual.confirmation_id as string;
       const f = await facts(U.hr, e);
+      const bid = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${e}', '${f.confirmed_through}', 'imported_balance', 60, 0, '{}'::jsonb, null) as v`))[0]!.v.basis_id as string;
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
       const conf = db.asUserCommit(U.hr, async (q) => {
-        const v = (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, f.confirmed_through, JSON.stringify({ figure: 20, mode: "imported_balance", entitlement_covered: 60, grant_due: 0, basis: {} }), "fix", f.evidence_token, id()])).rows[0].v as Row;
+        const v = (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [e, f.confirmed_through, JSON.stringify({ figure: 20, mode: "imported_balance", basis_id: bid }), "fix", f.evidence_token, id()])).rows[0].v as Row;
         await gate;
         return v;
       });
