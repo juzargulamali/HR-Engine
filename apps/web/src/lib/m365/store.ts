@@ -7,7 +7,10 @@ import type { ProtectedCopy, RecordedItem, Workspace, WorkspaceStore } from "./s
 type Raw = Record<string, any>;
 const fail = (what: string, e: { message: string } | null) => { throw new Error(`${what}: ${e?.message ?? "no answer"}`); };
 
-export type StoreEnv = { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; tenantRef: string; siteRef: string; actorId: string };
+export type StoreEnv = { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; tenantRef: string; siteRef: string; driveRef?: string; actorId: string };
+
+/** The recorded workspace is in a different tenant, site or library than the configured one. It is never used. */
+export class IncompatibleScope extends Error { constructor() { super("This working folder belongs to a different Microsoft site or library than the one configured, so it is not used."); } }
 
 export function createDbStore(env: StoreEnv): WorkspaceStore {
   const toWs = (j: Raw): Workspace => ({ id: String(j.id), driveRef: String(j.drive_ref), rootItemId: String(j.root_item_id), pathKey: String(j.path_key) });
@@ -20,7 +23,26 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
     async getWorkspace(kind, scopeId) {
       const { data, error } = await env.db.rpc("file_workspace_get", { p_kind: kind, p_scope: scopeId });
       if (error) return fail("could not read the workspace", error);
-      return data ? toWs(data as Raw) : null;
+      if (!data) return null;
+      const j = data as Raw;
+      if (String(j.tenant_ref) !== env.tenantRef || String(j.site_ref) !== env.siteRef || (env.driveRef && String(j.drive_ref) !== env.driveRef)) throw new IncompatibleScope();
+      return toWs(j);
+    },
+    async authority(kind, scopeId, taskId) {
+      const { data, error } = await env.db.rpc("file_folder_authority", { p_kind: kind, p_scope: scopeId, p_task: taskId ?? null });
+      if (error) return null;                                                                // a failed read is "nothing allowed"
+      return data === "provision" || data === "task" || data === "read" ? data : null;
+    },
+    async lastChecked(workspaceId) {
+      const { data, error } = await env.db.rpc("file_item_refs_list", { p_workspace: workspaceId });
+      if (error) return null;
+      const times = ((data ?? []) as Raw[]).map((r) => String(r.observed_at ?? "")).filter(Boolean).sort();
+      return times.length ? times[times.length - 1]! : null;
+    },
+    async recordApprovalCheck(versionId, c) {
+      if (!env.admin) throw new Error("the trusted server connection is not configured");
+      const { error } = await env.admin.rpc("proj_pilot_approval_check_record", { p_version: versionId, p_actor: env.actorId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256 });
+      if (error) fail("could not record the approval check", error);
     },
     async bindWorkspace(kind, scopeId, loc) {
       const { data, error } = await env.db.rpc("file_workspace_bind", { p_kind: kind, p_scope: scopeId, p_tenant: env.tenantRef, p_site: env.siteRef, p_drive: loc.driveRef, p_root_item: loc.rootItemId, p_path_key: loc.pathKey });

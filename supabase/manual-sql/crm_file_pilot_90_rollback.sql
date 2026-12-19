@@ -12,7 +12,7 @@ drop table if exists crm_file_requests;
 drop trigger if exists proj_pilot_approval_guard on proj_task_output_versions;
 drop function if exists proj_pilot_approval_guard(), proj_pilot_evidence_state(uuid), proj_protected_copy_get(uuid), proj_protected_copy_mark(uuid, text),
   proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_pilot_submission_begin(uuid, uuid, uuid), proj_pilot_submit_task_output(uuid, uuid, integer, text, text, integer, uuid), proj_pilot_approval_check_record(uuid, uuid, text, text),
-  file_item_refs_list(uuid), file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_workspace_get(text, uuid), file_workspace_bind(text, uuid, text, text, text, text, text),
+  file_item_refs_list(uuid), file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_workspace_get(text, uuid), file_workspace_bind(text, uuid, text, text, text, text, text), file_folder_authority(text, uuid, uuid),
   file_scope_can(text, uuid, boolean), file_scope_company(text, uuid), file_integration_enabled(uuid);
 drop table if exists proj_output_approval_checks, proj_output_protected_copies, proj_output_pilot_submissions, file_item_refs, file_workspaces, file_integration_settings;
 drop table if exists crm_handover_inputs, crm_file_clearances;

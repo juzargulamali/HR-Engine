@@ -3,6 +3,7 @@ import { readM365Config } from "./config";
 import { createGraphAdapter } from "./graph";
 import { FakeDrive } from "./fake";
 import { createDbStore } from "./store";
+import { createGraphTokenProvider } from "./token";
 import type { Deps } from "./service";
 import type { CloudFilePort } from "./types";
 
@@ -21,15 +22,11 @@ export function localTestCloud(driveId = "drive-local"): FakeDrive {
   return globalThis.__localFakeDrive;
 }
 
-async function tokenFrom(env: Record<string, string | undefined>, tenant: string, clientId: string): Promise<string> {
-  const secret = env.M365_CLIENT_SECRET;
-  if (!secret) throw new Error("the app credential is not configured");
-  const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`, {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(15_000),
-    body: new URLSearchParams({ client_id: clientId, client_secret: secret, scope: "https://graph.microsoft.com/.default", grant_type: "client_credentials" }),
-  });
-  if (!res.ok) throw new Error("could not sign the app in");
-  return String(((await res.json()) as { access_token?: string }).access_token ?? "");
+const providers = new Map<string, () => Promise<string>>();
+function tokenProvider(tenantId: string, clientId: string) {                              // one provider per app registration, so the token is reused across calls
+  const k = `${tenantId}/${clientId}`;
+  if (!providers.has(k)) providers.set(k, createGraphTokenProvider({ tenantId, clientId }));
+  return providers.get(k)!;
 }
 
 export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; actorId: string; env?: Record<string, string | undefined> }): Promise<Runtime> {
@@ -37,13 +34,13 @@ export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient 
   const cfg = readM365Config(env);
   const localTest = env.M365_LOCAL_TEST_ADAPTER === "1" && !env.VERCEL && cfg.enabled;
   if (!cfg.enabled) return { off: true, reason: cfg.reason };
-  let port: CloudFilePort; let rootFolderId: string; let label: string;
-  if (localTest) { const c = localTestCloud(cfg.driveId); port = c; rootFolderId = c.rootId; label = "Test adapter (not Microsoft)"; }
+  let port: CloudFilePort; let rootFolderId: string; let label: string; let protectedRootId: string | null;
+  if (localTest) { const c = localTestCloud(cfg.driveId); port = c; rootFolderId = c.rootId; label = "Test adapter (not Microsoft)"; protectedRootId = c.protectedRootId; }
   else {
-    port = createGraphAdapter({ driveId: cfg.driveId, getToken: () => tokenFrom(env, cfg.tenantId, cfg.clientId) });
+    port = createGraphAdapter({ driveId: cfg.driveId, getToken: tokenProvider(cfg.tenantId, cfg.clientId), protectedRootId: env.M365_PROTECTED_ROOT_ITEM_ID });
     rootFolderId = env.M365_ROOT_ITEM_ID ?? "root";
-    label = "Microsoft 365";
+    label = "Microsoft 365"; protectedRootId = env.M365_PROTECTED_ROOT_ITEM_ID || null;
   }
-  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, tenantRef: cfg.tenantId, siteRef: cfg.siteId, actorId: o.actorId });
-  return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId };
+  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId });
+  return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId, protectedRootId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId };
 }

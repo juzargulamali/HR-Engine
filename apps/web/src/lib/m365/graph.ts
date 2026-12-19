@@ -8,12 +8,15 @@ import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type
 // the one configured drive; there is no tenant-wide search, no sharing-link creation and no personal credential. A token is requested by a caller-supplied function and is
 // never logged, stored or put in an error message; neither are temporary download URLs or upload sessions.
 
-const GRAPH = "https://graph.microsoft.com/v1.0";
+const GRAPH_ORIGIN = "https://graph.microsoft.com";
+const GRAPH = `${GRAPH_ORIGIN}/v1.0`;
+/** The CURRENT content of a file is not in the service's version list; it is read from the item itself. Its id here is "current:" plus the content tag, so a later edit gives a different id and the old choice can no longer be read. */
+const CUR = "current:";
 const MAX_PAGES = 50;                                                                       // bounded paging: a runaway or looping history is an error, not an endless read
 const MAX_HOPS = 3;
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
 
-export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number };
+export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string };
 
 export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const f = deps.fetchImpl ?? fetch;
@@ -25,7 +28,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   };
   async function call(method: string, url: string, init: { body?: unknown; auth?: boolean; raw?: boolean } = {}): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (init.auth !== false) headers.Authorization = `Bearer ${await deps.getToken()}`;
+    if (init.auth !== false && new URL(url).origin === GRAPH_ORIGIN) headers.Authorization = `Bearer ${await deps.getToken()}`;   // the app token goes to the Graph origin ONLY, never to a download, monitor or paging link elsewhere
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
     let res: Response;
     try { res = await f(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: AbortSignal.timeout(deps.timeoutMs ?? 15_000), redirect: init.raw ? "follow" : "manual" }); }
@@ -34,11 +37,13 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     if (res.status === 401 || res.status === 403) throw new CloudError("forbidden", "the app is not allowed to do this");
     return res;
   }
+  const webUrlOf = (u: unknown): string | null => { try { const x = new URL(String(u)); return x.protocol === "https:" && SAFE_HOST.test(x.hostname) ? x.toString() : null; } catch { return null; } };
   const toItem = (j: Record<string, any>): CloudItem => ({
     id: String(j.id), name: String(j.name ?? ""), parentId: j.parentReference?.id ?? null, isFolder: !!j.folder, isShortcut: !!j.remoteItem,
-    driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: null, modifiedAt: j.lastModifiedDateTime ?? null,
+    driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: !j.folder && !j.remoteItem && j.cTag ? `${CUR}${j.cTag}` : null, modifiedAt: j.lastModifiedDateTime ?? null,
+    webUrl: j.folder ? webUrlOf(j.webUrl) : null,
   });
-  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime";
+  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime,webUrl";
 
   return {
     async ensureFolder(parentId, name) {
@@ -59,10 +64,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT}`);
       if (res.status === 404) return null;
       if (!res.ok) throw new CloudError("unavailable", `could not read the item (${res.status})`);
-      const item = toItem(await res.json());
-      if (item.isFolder || item.isShortcut) return item;
-      const versions = await this.listVersions(item.id);                                     // the first entry is the current version (UNVERIFIED ordering: confirm in the owner's test site)
-      return { ...item, versionId: versions[0]?.id ?? null };
+      return toItem(await res.json());                                                       // no version-history call here: listing a folder must not cost one request per file
     },
     async listChildren(folderId, cursor): Promise<Page<CloudItem>> {
       const url = cursor ? guardUrl(cursor) : `${drive}/items/${encodeURIComponent(folderId)}/children?$top=200&${SELECT}`;
@@ -73,7 +75,9 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       return { items: (j.value ?? []).map(toItem), nextCursor: j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null };
     },
     async listVersions(itemId): Promise<CloudVersion[]> {
-      const out: CloudVersion[] = [];
+      const cur = await this.getItem(itemId);
+      if (!cur) throw new CloudError("not_found", "item");
+      const out: CloudVersion[] = cur.versionId ? [{ id: cur.versionId, size: cur.size, modifiedAt: cur.modifiedAt }] : [];   // the current content first, then the PREVIOUS versions
       let url: string | null = `${drive}/items/${encodeURIComponent(itemId)}/versions`;
       for (let page = 0; url; page++) {
         if (page >= MAX_PAGES) throw new CloudError("unavailable", "the version history is too long to read safely");
@@ -87,7 +91,8 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       return out;
     },
     async startCopy(itemId, versionId, destFolderId, newName): Promise<CopyHandle> {
-      // driveItem copy copies the item's CURRENT content. An exact older version cannot be copied this way, so the adapter refuses unless the chosen version is still current.
+      // A driveItem copy copies the item's CURRENT content. An earlier version cannot be copied exactly, so only the pinned current content is accepted, and only while it is still current.
+      if (!versionId.startsWith(CUR)) throw new CloudError("conflict", "an earlier version cannot be copied exactly; the chosen version is no longer the current one");
       const cur = await this.getItem(itemId);
       if (!cur) throw new CloudError("not_found", "item");
       if (cur.versionId !== versionId) throw new CloudError("conflict", "the chosen version is no longer the current one, so it cannot be copied exactly");
@@ -111,14 +116,44 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       return { state: "failed" };
     },
     async readVersion(itemId, versionId, maxBytes) {
-      let res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content`);
-      for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {                       // the content URL is pre-authorised: follow it by hand, only to a Microsoft host, without the app token
-        const to = res.headers.get("Location");
-        if (!to || hop >= MAX_HOPS) throw new CloudError("unavailable", "could not follow the download");
-        res = await call("GET", guardUrl(to), { auth: false });
-      }
-      if (res.status === 404) throw new CloudError("not_found", "version");
-      if (!res.ok) throw new CloudError("unavailable", `could not read the version (${res.status})`);
+      const pinned = versionId.startsWith(CUR);
+      const still = async () => { const now = await this.getItem(itemId); if (!now || now.versionId !== versionId) throw new CloudError("conflict", "the chosen version is no longer the current one"); };
+      if (pinned) await still();                                                             // metadata checked BEFORE the read ...
+      const route = pinned ? `${drive}/items/${encodeURIComponent(itemId)}/content` : `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content`;
+      const out = await readBounded(await follow(route), maxBytes);
+      if (pinned) await still();                                                             // ... and AFTER it: an edit during the read means the bytes cannot be vouched for
+      return out;
+    },
+    async protectionOf(folderId) {
+      try {
+        const res = await call("GET", `${drive}/items/${encodeURIComponent(folderId)}/permissions`);
+        if (!res.ok) return "unknown";                                                      // the app may not be allowed to read permissions: that is "cannot prove", never "restricted"
+        const j = (await res.json()) as { value?: Record<string, any>[] };
+        const grants = j.value ?? [];
+        if (!deps.protectedRootId || grants.length === 0) return "unknown";
+        for (const g of grants) {
+          const roles: string[] = g.roles ?? [];
+          const app = !!g.grantedToV2?.application || !!g.grantedTo?.application;
+          if (g.link) return "inherited";                                                   // a sharing link is a way in the OS did not create
+          if (g.inheritedFrom?.id && g.inheritedFrom.id !== deps.protectedRootId) return "inherited";   // permissions inherited from the project or library are ordinary staff access
+          if (!app && roles.some((r) => r !== "read")) return "inherited";                  // only the app may write; everyone else is read-only
+        }
+        return "restricted";
+      } catch { return "unknown"; }
+    },
+  };
+  async function follow(route: string): Promise<Response> {
+    let res = await call("GET", route);
+    for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {                       // the content URL is pre-authorised: follow it by hand, only to a Microsoft host, without the app token
+      const to = res.headers.get("Location");
+      if (!to || hop >= MAX_HOPS) throw new CloudError("unavailable", "could not follow the download");
+      res = await call("GET", guardUrl(to));
+    }
+    if (res.status === 404) throw new CloudError("not_found", "version");
+    if (!res.ok) throw new CloudError("unavailable", `could not read the version (${res.status})`);
+    return res;
+  }
+  async function readBounded(res: Response, maxBytes: number): Promise<Uint8Array> {
       const declared = Number(res.headers.get("Content-Length") ?? 0);
       if (declared > maxBytes) { await res.body?.cancel().catch(() => undefined); throw new CloudError("too_large", "larger than the pilot verifies"); }
       if (!res.body) { const b = new Uint8Array(await res.arrayBuffer()); if (b.length > maxBytes) throw new CloudError("too_large", "larger than the pilot verifies"); return b; }
@@ -134,6 +169,5 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const out = new Uint8Array(total); let at = 0;
       for (const c of chunks) { out.set(c, at); at += c.length; }
       return out;
-    },
-  };
+  }
 }

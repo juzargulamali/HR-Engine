@@ -3,54 +3,86 @@
 import { useEffect, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { WorkspaceControls } from "@/components/files/workspace-controls";
-import { getWorkspaceView, openTaskFolder, submitCloudExport, type SubmitView, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
+import { getTaskFileContext, getWorkspaceView, openTaskFolder, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
 
 const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const LANG_NAME = { en: "English", ar: "Arabic" } as const;
+const IN_LANG = { en: "English", ar: "Arabic", both: "English and Arabic" } as const;
 
 /**
- * My Work / task page: where this task's working files live in the cloud, per language, and a SEPARATE "Submit for review" for one chosen version. Editing the working file in
- * Word, Explorer or the browser never submits anything. Absent entirely while the integration is off.
+ * My Work / task page: what this task needs, where to work, and ONE button to send the chosen file for review. Work happens in Microsoft or the synced Windows folder; saving there
+ * never submits anything. Absent when the integration is off, and absent for a task with no file output (hardware-only work has no creative controls).
  */
 export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: string; taskId: string; canSubmit: boolean }) {
   const [view, setView] = useState<WorkspaceView | null>(null);
-  const [lang, setLang] = useState<"en" | "ar">("en");
-  const [folder, setFolder] = useState<TaskFolderView | null>(null);
+  const [ctx, setCtx] = useState<TaskFileContext | null>(null);
+  const [folders, setFolders] = useState<Partial<Record<"en" | "ar", TaskFolderView>>>({});
+  const [loadedAt, setLoadedAt] = useState<Partial<Record<"en" | "ar", string>>>({});
   const [result, setResult] = useState<Record<string, SubmitView>>({});
   const [pending, start] = useTransition();
-  useEffect(() => { let live = true; getWorkspaceView("project", projectId).then((v) => { if (live) setView(v); }).catch(() => { if (live) setView({ mode: "failed", message: "The working folder could not be loaded. Nothing was changed." }); }); return () => { live = false; }; }, [projectId]);
+  useEffect(() => {
+    let live = true;
+    Promise.all([getWorkspaceView("project", projectId), getTaskFileContext(projectId, taskId)])
+      .then(([v, c]) => { if (live) { setView(v); setCtx(c); } })
+      .catch(() => { if (live) { setView({ mode: "failed", message: "The working folder could not be loaded. Nothing was changed." }); setCtx(null); } });
+    return () => { live = false; };
+  }, [projectId, taskId]);
   if (!view || view.mode === "off") return null;
   if (view.mode === "failed") return <Alert variant="destructive" role="alert">{view.message}</Alert>;
-  const load = (l: "en" | "ar") => start(async () => { setLang(l); setFolder(await openTaskFolder(projectId, taskId, l)); });
-  const submit = (itemId: string, versionId: string) => start(async () => {
-    const r = await submitCloudExport({ projectId, taskId, itemId, versionId, clientKey: `cloud-${taskId}-${itemId}-${versionId}`.slice(0, 80) });
-    setResult((p) => ({ ...p, [itemId]: r })); setFolder(await openTaskFolder(projectId, taskId, lang));
+  if (!ctx) return null;
+  if (!ctx.ok) return <Alert variant="destructive" role="alert">{ctx.message ?? "The task's files could not be loaded."}</Alert>;
+  if (!ctx.hasOutput) return null;                                                          // no expected output: nothing to submit, no folder to offer
+  const load = (l: "en" | "ar") => start(async () => { const f = await openTaskFolder(projectId, taskId, l); setFolders((p) => ({ ...p, [l]: f })); if (f.ok) setLoadedAt((p) => ({ ...p, [l]: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })); });
+  const submit = (l: "en" | "ar", itemId: string, versionId: string) => start(async () => {
+    const r = await submitCloudExport({ projectId, taskId, language: l, itemId, versionId });
+    setResult((p) => ({ ...p, [`${l}:${itemId}`]: r }));
+    await load(l);
   });
+  const single = ctx.languages.length === 1;
   return (
-    <section aria-label="Working files" className="space-y-2 rounded-md border p-3 text-sm" data-testid="task-working-files">
-      <p className="font-medium">Working files <span className="text-xs font-normal text-muted-foreground">({view.label})</span>{view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
-      <div className="flex gap-2" role="group" aria-label="Language">
-        {(["en", "ar"] as const).map((l) => <Button key={l} type="button" size="sm" variant={folder && lang === l ? "default" : "outline"} disabled={pending} onClick={() => load(l)}>{l === "en" ? "English folder" : "Arabic folder"}</Button>)}
+    <section aria-label="Working files" className="space-y-3 rounded-md border p-3 text-sm" data-testid="task-working-files">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">Your files for this task{view.mode === "none" || view.mode === "ready" ? <span className="ml-2 text-xs font-normal text-muted-foreground">({view.label})</span> : null}{(view.mode === "none" || view.mode === "ready") && view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
+        <span className="text-xs text-muted-foreground" data-testid="task-needs">Needed: {ctx.outputLabel}{single ? <> · <span data-testid="task-language">{LANG_NAME[ctx.languages[0]!]} only</span></> : null}</span>
       </div>
-      {!folder ? <p className="text-xs text-muted-foreground">Open the English or the Arabic folder. Each language has its own folder and its own submission.</p> : !folder.ok ? <Alert variant="destructive" role="alert">{folder.message}</Alert> : (
-        <div className="space-y-2">
-          <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{folder.path}</span>. Save your file there; submitting for review is a separate step below.</p>
-          {folder.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Move older files out of it, or open it in Microsoft to see the rest.</Alert> : null}
-          {folder.items?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
-            <ul className="divide-y rounded-md border">
-              {folder.items?.map((i) => (
-                <li key={i.id} className="space-y-1 p-2" data-testid={`working-file-${i.name}`}>
-                  <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{i.name} <span className="text-xs font-normal text-muted-foreground">{size(i.sizeBytes)} · version {i.versionId ?? "unknown"}</span></span>
-                    {canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(i.id, i.versionId!)}>Submit for review</Button> : null}</p>
-                  {i.tooLarge ? <p className="text-xs text-muted-foreground">This file is larger than the {Math.round((folder.maxBytes ?? 0) / 1048576)} MB the pilot verifies. It stays in Microsoft and cannot be submitted here yet.</p> : null}
-                  {result[i.id] ? <Alert variant={result[i.id]!.state === "verified" ? "default" : "destructive"} role="status" data-testid="submit-result">{result[i.id]!.message}</Alert> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      <WorkspaceControls kind="project" scopeId={projectId} view={view} />
+      {ctx.inputs.length ? (
+        <p className="text-xs text-muted-foreground" data-testid="task-inputs">From Sales: {ctx.inputs.map((i) => `${i.label} (${IN_LANG[i.language]})`).join(", ")}</p>
+      ) : null}
+      {view.mode === "none" ? <Alert role="status" data-testid="no-workspace">The working folder has not been prepared yet. The Project Manager prepares it once from the project's Files page, and it then appears here.</Alert> : null}
+      {view.mode === "ready" ? ctx.languages.map((l) => {
+        const f = folders[l];
+        return (
+          <div key={l} className="space-y-2" data-testid={`lang-${l}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              {single ? null : <span className="font-medium">{LANG_NAME[l]}</span>}
+              <Button type="button" size="sm" variant={f?.ok ? "outline" : "default"} disabled={pending} onClick={() => load(l)} data-testid={`open-folder-${l}`}>{f?.ok ? "Refresh list" : single ? "Open working folder" : `Open ${LANG_NAME[l]} folder`}</Button>
+              {f?.ok && f.webUrl ? <a href={f.webUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-medium underline underline-offset-2" data-testid={`folder-link-${l}`}>Open in Microsoft</a> : null}
+              {f?.ok && loadedAt[l] ? <span className="text-xs text-muted-foreground" data-testid={`last-checked-${l}`}>Last checked {loadedAt[l]}</span> : null}
+            </div>
+            {!f ? null : !f.ok ? <Alert variant="destructive" role="alert">{f.message}</Alert> : (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{f.path}</span>. Save your work there. Saving never submits; choose the file below when it is ready.</p>
+                {f.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Open it in Microsoft to see the rest.</Alert> : null}
+                {f.items?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
+                  <ul className="divide-y rounded-md border">
+                    {f.items?.map((i) => {
+                      const r = result[`${l}:${i.id}`];
+                      return (
+                        <li key={i.id} className="space-y-1 p-2" data-testid={`working-file-${i.name}`}>
+                          <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{i.name} <span className="text-xs font-normal text-muted-foreground">{size(i.sizeBytes)}</span></span>
+                            {canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(l, i.id, i.versionId!)}>Submit for review</Button> : null}</p>
+                          {i.tooLarge ? <p className="text-xs text-muted-foreground">This file is larger than the {Math.round((f.maxBytes ?? 0) / 1048576)} MB the pilot verifies. It stays in Microsoft and cannot be submitted here yet.</p> : null}
+                          {r ? <Alert variant={r.state === "verified" ? "default" : "destructive"} role="status" data-testid="submit-result">{r.message}</Alert> : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }) : null}
     </section>
   );
 }

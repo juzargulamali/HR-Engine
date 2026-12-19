@@ -24,6 +24,8 @@ union all select 'approval check recorder is service-only',
        case when to_regprocedure('public.proj_pilot_approval_check_record(uuid,uuid,text,text)') is not null
              and not has_function_privilege('authenticated', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute')
              and not has_function_privilege('anon', 'public.proj_pilot_approval_check_record(uuid,uuid,text,text)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
+union all select 'folder authority check exists and is for signed-in users only',
+       case when to_regprocedure('public.file_folder_authority(text,uuid,uuid)') is not null and not has_function_privilege('anon', 'public.file_folder_authority(text,uuid,uuid)', 'execute') then 'ok' else 'MISSING or EXPOSED' end
 union all select 'atomic pilot submit exists and is for signed-in users only',
        case when exists (select 1 from pg_proc where proname = 'proj_pilot_submit_task_output' and pronamespace = 'public'::regnamespace)
              and not has_function_privilege('anon', (select oid from pg_proc where proname = 'proj_pilot_submit_task_output' and pronamespace = 'public'::regnamespace limit 1), 'execute') then 'ok' else 'MISSING or EXPOSED' end

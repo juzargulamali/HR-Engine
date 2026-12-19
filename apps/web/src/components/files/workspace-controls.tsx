@@ -12,6 +12,8 @@ export function WorkspaceControls({ kind, scopeId, view }: { kind: "enquiry" | "
   const [mode, setMode] = useState(view.mode);
   const [path, setPath] = useState(view.mode === "ready" ? view.path : "");
   const [pending, start] = useTransition();
+  const lastIso = check?.ok ? check.observedAt : view.mode === "ready" ? view.lastChecked : null;
+  const checkedAt = lastIso ? new Date(lastIso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : null;
   if (view.mode === "off") return null;
   if (view.mode === "failed") return <Alert variant="destructive" role="alert">{view.message}</Alert>;
   const open = () => start(async () => { setMsg(null); const r = await openWorkspace(kind, scopeId); setMsg({ ok: r.ok, text: r.message }); if (r.ok) { setMode("ready"); setPath(r.path ?? ""); } });
@@ -21,10 +23,10 @@ export function WorkspaceControls({ kind, scopeId, view }: { kind: "enquiry" | "
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Working folder <span className="text-xs font-normal text-muted-foreground">({view.label})</span>{view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
         <div className="flex gap-2">
-          {mode === "ready" ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={run}>Check now</Button> : <Button type="button" size="sm" disabled={pending} onClick={open}>Open working folder</Button>}
+          {mode === "ready" ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={run}>Check now</Button> : view.canOpen ? <Button type="button" size="sm" disabled={pending} onClick={open}>Open working folder</Button> : null}
         </div>
       </div>
-      {mode === "ready" ? <p className="text-xs text-muted-foreground" data-testid="workspace-path">Folder: <span className="font-mono">{path}</span>. Files you add there appear here after Check now.</p> : <p className="text-xs text-muted-foreground">No working folder yet. Opening it creates one folder for this record, once.</p>}
+      {mode === "ready" ? <p className="text-xs text-muted-foreground" data-testid="workspace-path">Folder: <span className="font-mono">{path}</span>. Check now is optional: it refreshes what the cloud shows.{checkedAt ? <> Last checked <span data-testid="last-checked">{checkedAt}</span>.</> : null}</p> : <p className="text-xs text-muted-foreground">{view.canOpen ? "No working folder yet. Opening it creates one folder for this record, once." : "The working folder has not been prepared yet. The person who manages this prepares it."}</p>}
       {msg ? <Alert variant={msg.ok ? "default" : "destructive"} role={msg.ok ? "status" : "alert"}>{msg.text}</Alert> : null}
       {check?.ok ? (
         <div className="space-y-1 text-xs" data-testid="workspace-check" role="status">

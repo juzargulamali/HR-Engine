@@ -68,6 +68,20 @@ describe("Shared Sales visibility: read for every active Sales member of the com
     expect(await call(U.owner, `crm_add_proposal('${OPP}', 'v2', null)`)).toBeTruthy();
   });
 
+  it("what a peer CAN do on main is stated, not hidden: any active same-company Sales member may add an upload or a link on any enquiry (not read-only); removing another person's file, and every other action, stays with the owner or a founder; outsiders can do none of it", async () => {
+    const intent = (u: string, name: string) => call(u, `(select quarantine_path from crm_create_upload_intent('${OPP}', '${name}', 'application/pdf', 10, '${name}', 'other', 'x'))`);
+    for (const u of ["peer", "basic", "support"] as const) expect(await intent(U[u], `${u}-brief.pdf`), `${u} may start an upload`).toBeTruthy();
+    for (const u of ["peer", "basic"] as const) {
+      expect(await call(U[u], `crm_register_file('${OPP}', 'link', 'other', 'Link by ${u}', null, null, null, null, 'https://www.example.com/${u}')`), `${u} may add a link`).toBeTruthy();
+    }
+    for (const u of ["revoked", "inactive", "foreign", "pm", "tech", "member", "finance"] as const) {
+      await expect(intent(U[u], `${u}.pdf`), `${u} may not upload`).rejects.toThrow(/./);
+      await expect(call(U[u], `crm_register_file('${OPP}', 'link', 'other', 'x', null, null, null, null, 'https://www.example.com/x')`), `${u} may not add a link`).rejects.toThrow(/./);
+    }
+    // a peer cannot remove a file someone else added
+    await expect(call(U.peer, `crm_remove_file('${FILE}')`)).rejects.toThrow(/./);
+  });
+
   it("after a reassignment the peer, the new owner and the FORMER owner all still read; the former owner gains and keeps no action", async () => {
     await admin(`update crm_opportunities set owner_id = '${U.peer}' where id = '${OPP}'`);
     for (const u of ["owner", "peer", "former", "basic", "jz"] as const) for (const [what, sql] of surfaces) expect(await count(U[u], q(sql)), `${u} after reassignment: ${what}`).toBeGreaterThan(0);

@@ -36,29 +36,82 @@ describe("graph adapter", () => {
   });
   const versions = (ids: string[], next?: string) => json({ value: ids.map((id) => ({ id, size: 3, lastModifiedDateTime: "2027-03-01T00:00:00Z" })), ...(next ? { "@odata.nextLink": next } : {}) });
   const itemJson = (cTag: string) => json({ id: "i1", name: "a.mp4", file: {}, cTag, eTag: "E1", parentReference: { id: "p", driveId: "drive-1" }, size: 3 });
-  it("keeps the content tag (cTag) apart from the real version id, even when they differ, and reads the id from the version history across pages", async () => {
-    const { calls, adapter } = mk((c) => c.url.includes("/versions") ? (c.url.includes("page2") ? versions(["1.0"]) : versions(["3.0", "2.0"], "https://contoso.sharepoint.com/versions?page2")) : itemJson("CTAG-xyz"));
+  it("names the CURRENT content from the item itself (current:<cTag>, no history call per item) and lists previous versions separately, across pages", async () => {
+    const { calls, adapter } = mk((c) => c.url.includes("/versions") ? (c.url.includes("page2") ? versions(["1.0"]) : versions(["2.0"], "https://contoso.sharepoint.com/versions?page2")) : itemJson("CTAG-xyz"));
     const it = (await adapter.getItem("i1"))!;
-    expect(it.contentTag).toBe("CTAG-xyz");
-    expect(it.versionId).toBe("3.0");
-    expect(it.versionId).not.toBe(it.contentTag);
-    expect((await adapter.listVersions("i1")).map((v) => v.id)).toEqual(["3.0", "2.0", "1.0"]);
-    expect(calls.filter((c) => c.url.includes("/versions")).length).toBeGreaterThanOrEqual(2);
+    expect(it.contentTag).toBe("CTAG-xyz"); expect(it.versionId).toBe("current:CTAG-xyz");
+    expect(calls.filter((c) => c.url.includes("/versions"))).toHaveLength(0);                 // listing or reading an item costs no history request
+    expect((await adapter.listVersions("i1")).map((v) => v.id)).toEqual(["current:CTAG-xyz", "2.0", "1.0"]);
+  });
+  it("listing a folder makes ONE request and never reads version history per file", async () => {
+    const { calls, adapter } = mk(() => json({ value: [1, 2, 3].map((n) => ({ id: `f${n}`, name: `f${n}.pdf`, file: {}, cTag: `c${n}`, parentReference: { id: "p", driveId: "drive-1" }, size: 3 })) }));
+    const page = await adapter.listChildren("root", null);
+    expect(page.items.map((i) => i.versionId)).toEqual(["current:c1", "current:c2", "current:c3"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toContain("/drives/drive-1/items/root/children");                  // the default root alias is a valid item id in the configured drive
   });
   it("refuses a version history that loops forever, and one that points off Microsoft", async () => {
     const loop = mk(() => versions(["1.0"], "https://contoso.sharepoint.com/versions?again"));
     await expect(loop.adapter.listVersions("i1")).rejects.toThrow(/too long/);
     await expect(mk(() => versions(["1.0"], "https://evil.example/v")).adapter.listVersions("i1")).rejects.toThrow(/does not point at Microsoft/);
   });
-  it("refuses to copy a version that is no longer current (an exact older version cannot be copied) and sends no token to the monitor URL", async () => {
-    const { calls, adapter } = mk((c) => c.method === "GET" && c.url.includes("/versions") ? versions(["2.0", "1.0"])
-      : c.method === "GET" && c.url.includes("/items/i1?") ? itemJson("c-new")
+  it("copies only the pinned CURRENT content, refuses an earlier version and a content change, and sends no token to the monitor URL", async () => {
+    const { calls, adapter } = mk((c) => c.method === "GET" && c.url.includes("/items/i1?") ? itemJson("c-new")
       : c.method === "POST" ? new Response("", { status: 202, headers: { Location: "https://contoso.sharepoint.com/monitor/abc" } }) : json({ status: "completed", resourceId: "copy-1" }));
-    await expect(adapter.startCopy("i1", "1.0", "dest", "n.mp4")).rejects.toMatchObject({ kind: "conflict" });
+    await expect(adapter.startCopy("i1", "1.0", "dest", "n.mp4")).rejects.toMatchObject({ kind: "conflict" });          // an earlier version cannot be copied exactly
+    await expect(adapter.startCopy("i1", "current:c-old", "dest", "n.mp4")).rejects.toMatchObject({ kind: "conflict" });  // the content changed since it was chosen
     expect(calls.some((c) => c.method === "POST")).toBe(false);
-    const h = await adapter.startCopy("i1", "2.0", "dest", "n.mp4");
+    const h = await adapter.startCopy("i1", "current:c-new", "dest", "n.mp4");
     expect(await adapter.getCopyStatus(h)).toEqual({ state: "completed", resultItemId: "copy-1" });
     expect(calls.at(-1)!.auth).toBeUndefined();
+  });
+  it("reads CURRENT content from the item content route and a PREVIOUS version from the version route, each re-checked against the pinned content tag", async () => {
+    const { calls, adapter } = mk((c) => c.url.includes("/items/i1?") ? itemJson("c1") : new Response(new Uint8Array([7, 7])));
+    expect(Array.from(await adapter.readVersion("i1", "current:c1", 10))).toEqual([7, 7]);
+    expect(calls.map((c) => c.url.replace(/^.*\/items\//, "").replace(/\?.*$/, ""))).toEqual(["i1", "i1/content", "i1"]);    // metadata before, content, metadata after
+    calls.length = 0;
+    expect(Array.from(await adapter.readVersion("i1", "2.0", 10))).toEqual([7, 7]);
+    expect(calls).toHaveLength(1); expect(calls[0]!.url).toContain("/items/i1/versions/2.0/content");
+  });
+  it("refuses bytes when the content changed before the read or DURING it", async () => {
+    let meta = 0;
+    const before = mk((c) => c.url.includes("/items/i1?") ? itemJson("c-moved") : new Response("x"));
+    await expect(before.adapter.readVersion("i1", "current:c1", 10)).rejects.toMatchObject({ kind: "conflict" });
+    expect(before.calls.some((c) => c.url.endsWith("/content"))).toBe(false);
+    const during = mk((c) => c.url.includes("/items/i1?") ? itemJson(++meta === 1 ? "c1" : "c2") : new Response("x"));
+    await expect(during.adapter.readVersion("i1", "current:c1", 10)).rejects.toMatchObject({ kind: "conflict" });
+  });
+  it("sends the app token to the Graph origin only: not to the download redirect, a continuation link or the copy monitor", async () => {
+    const { calls, adapter } = mk((c) => c.url.includes("/items/i1?") ? itemJson("c1") : c.url.startsWith("https://graph.microsoft.com") ? new Response("", { status: 302, headers: { Location: "https://contoso.sharepoint.com/dl/abc" } }) : new Response(new Uint8Array([1])));
+    await adapter.readVersion("i1", "current:c1", 10);
+    const off = calls.filter((c) => !c.url.startsWith("https://graph.microsoft.com"));
+    expect(off.length).toBeGreaterThan(0); for (const c of off) expect(c.auth).toBeUndefined();
+    expect(calls.filter((c) => c.url.startsWith("https://graph.microsoft.com")).every((c) => c.auth === "Bearer SECRET-TOKEN")).toBe(true);
+  });
+  it("maps throttling during a read or a copy to a retryable error, and a redirect loop or a redirect to another host to a refusal", async () => {
+    for (const run of [(a: ReturnType<typeof mk>["adapter"]) => a.readVersion("i1", "2.0", 10), (a: ReturnType<typeof mk>["adapter"]) => a.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })]) {
+      await expect(run(mk(() => new Response("", { status: 429, headers: { "Retry-After": "5" } })).adapter)).rejects.toMatchObject({ kind: "throttled" });
+    }
+    const loop = mk(() => new Response("", { status: 302, headers: { Location: "https://contoso.sharepoint.com/again" } }));
+    await expect(loop.adapter.readVersion("i1", "2.0", 10)).rejects.toThrow(/could not follow/);
+  });
+  it("an interrupted copy job is pending while running, failed when Microsoft says so, and an unreachable monitor is an error, never a success", async () => {
+    expect(await mk(() => json({ status: "inProgress" })).adapter.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).toEqual({ state: "pending" });
+    expect(await mk(() => json({ status: "failed" })).adapter.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).toEqual({ state: "failed" });
+    const down = createGraphAdapter({ driveId: "d", getToken: async () => "t", fetchImpl: (async () => { throw new TypeError("network"); }) as unknown as typeof fetch });
+    await expect(down.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).rejects.toMatchObject({ kind: "unavailable" });
+  });
+  it("proves a Protected folder restricted only when nothing is inherited from outside the protected area, no link exists and only the app can write; otherwise it cannot prove it", async () => {
+    const grants = (value: unknown[], status = 200) => mk(() => json({ value }, status));
+    const mkp = (value: unknown[], status = 200) => createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", fetchImpl: (async () => json({ value }, status)) as unknown as typeof fetch });
+    const app = { grantedToV2: { application: { id: "app" } }, roles: ["write"] };
+    expect(await mkp([app, { grantedToV2: { user: { id: "rev" } }, roles: ["read"], inheritedFrom: { id: "PROOT" } }]).protectionOf("F")).toBe("restricted");
+    expect(await mkp([app, { grantedToV2: { user: { id: "staff" } }, roles: ["write"] }]).protectionOf("F")).toBe("inherited");          // ordinary staff can edit
+    expect(await mkp([app, { grantedToV2: { user: { id: "x" } }, roles: ["read"], inheritedFrom: { id: "PROJECT" } }]).protectionOf("F")).toBe("inherited");
+    expect(await mkp([app, { link: { type: "view" }, roles: ["read"] }]).protectionOf("F")).toBe("inherited");
+    expect(await mkp([], 200).protectionOf("F")).toBe("unknown");
+    expect(await mkp([], 403).protectionOf("F")).toBe("unknown");                              // the app may not read permissions: cannot prove, so not restricted
+    expect(await grants([app]).adapter.protectionOf("F")).toBe("unknown");                      // no configured protected area at all
   });
   it("takes the copied item id from the Location of a 303 when the body does not name it", async () => {
     const { adapter } = mk(() => new Response("", { status: 303, headers: { Location: "https://contoso.sharepoint.com/_api/drives/d/items/NEW-ITEM?x=1" } }));
@@ -66,19 +119,19 @@ describe("graph adapter", () => {
   });
   it("refuses an oversized version before reading it, and stops a streamed body with no length header at the limit", async () => {
     const { adapter } = mk(() => new Response("x", { status: 200, headers: { "Content-Length": "999999" } }));
-    await expect(adapter.readVersion("i", "v", 1000)).rejects.toMatchObject({ kind: "too_large" });
+    await expect(adapter.readVersion("i", "2.0", 1000)).rejects.toMatchObject({ kind: "too_large" });
     let pulled = 0;
     const stream = new ReadableStream<Uint8Array>({ pull(ctl) { pulled += 400; ctl.enqueue(new Uint8Array(400)); if (pulled > 100_000) ctl.close(); } });
     const big = mk(() => new Response(stream, { status: 200 }));
-    await expect(big.adapter.readVersion("i", "v", 1000)).rejects.toMatchObject({ kind: "too_large" });
+    await expect(big.adapter.readVersion("i", "2.0", 1000)).rejects.toMatchObject({ kind: "too_large" });
     expect(pulled).toBeLessThan(5000);                                                       // cancelled early, never buffered whole
-    expect(Array.from(await mk(() => new Response(new Uint8Array([1, 2, 3]))).adapter.readVersion("i", "v", 1000))).toEqual([1, 2, 3]);
+    expect(Array.from(await mk(() => new Response(new Uint8Array([1, 2, 3]))).adapter.readVersion("i", "2.0", 1000))).toEqual([1, 2, 3]);
   });
   it("follows a download redirect only to a Microsoft host, by hand, without the app token", async () => {
     const ok = mk((c) => c.auth ? new Response("", { status: 302, headers: { Location: "https://contoso.sharepoint.com/dl/abc" } }) : new Response(new Uint8Array([9])));
-    expect(Array.from(await ok.adapter.readVersion("i", "v", 10))).toEqual([9]);
+    expect(Array.from(await ok.adapter.readVersion("i", "2.0", 10))).toEqual([9]);
     expect(ok.calls.at(-1)!.auth).toBeUndefined();
     const bad = mk(() => new Response("", { status: 302, headers: { Location: "https://evil.example/steal" } }));
-    await expect(bad.adapter.readVersion("i", "v", 10)).rejects.toThrow(/does not point at Microsoft/);
+    await expect(bad.adapter.readVersion("i", "2.0", 10)).rejects.toThrow(/does not point at Microsoft/);
   });
 });

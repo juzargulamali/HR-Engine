@@ -14,6 +14,12 @@ export type ProtectedCopy = { versionId: string; protectedItemId: string; protec
 /** What the OS stores. Implemented over the database functions of migration 20270124000500; a fake implements it in tests. */
 export interface WorkspaceStore {
   getWorkspace(kind: "enquiry" | "project", scopeId: string): Promise<Workspace | null>;
+  /** What the caller may do with this scope's folders, decided in the database. "provision" creates folders, "task" opens one task's folders, "read" only looks. A failed read is null. */
+  authority?(kind: "enquiry" | "project", scopeId: string, taskId?: string | null): Promise<"provision" | "task" | "read" | null>;
+  /** When the cloud was last observed for this workspace (ISO time), or null. */
+  lastChecked?(workspaceId: string): Promise<string | null>;
+  /** Server-only: record that THIS decision's fresh check passed (bound to the deciding person and the exact protected version and bytes). */
+  recordApprovalCheck?(versionId: string, c: { protectedVersionId: string; sha256: string }): Promise<void>;
   bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
   listRecorded(workspaceId: string): Promise<RecordedItem[]>;
   recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
@@ -27,7 +33,7 @@ export interface WorkspaceStore {
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
 
-export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
+export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
 const off = { status: "off" as const };
 const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
 const CHANGED_WHILE_COPYING = "The working file changed after you chose this version, so that exact version cannot be copied. Choose the current version and submit again. Your working file was not changed.";
@@ -127,7 +133,9 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
     if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };
     if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
     const dest = await d.port.getItem(o.protectedFolderId);
-    if (!dest || !dest.isFolder || dest.driveId !== d.driveId || !(dest.id === ws.rootItemId || (await isUnderRoot(d, dest, ws.rootItemId)))) return { status: "unavailable", message: "The protected folder is not inside this workspace." };
+    if (!d.protectedRootId) return { status: "unavailable", message: "The restricted Protected area is not set up for this library, so a protected copy cannot be made yet. The owner sets it up once (see the pilot checklist)." };
+    if (!dest || !dest.isFolder || dest.driveId !== d.driveId || !(dest.id === d.protectedRootId || (await isUnderRoot(d, dest, d.protectedRootId)))) return { status: "unavailable", message: "The protected folder is not inside the restricted Protected area." };
+    if ((await d.port.protectionOf(dest.id)) !== "restricted") return { status: "unavailable", message: "The Protected folder could not be proven read-only for reviewers and closed to ordinary staff edits and deletes, so no protected copy was made. The owner checks the folder's permissions." };
     if (src.size > o.maxBytes) return { status: "unavailable", message: "This export is larger than the pilot verifies. Submit a smaller export." };
     const versionId = o.sourceVersionId ?? src.versionId;                                    // the version the person chose, fixed now
     if (!versionId) return { status: "unavailable", message: "The service did not report a version for this file." };
@@ -152,6 +160,8 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
       }
       if (!copyItemId) return { status: "pending" };                                         // queued is not done
     }
+    const srcAfter = await d.port.getItem(src.id);                                          // the source is re-read after the copy: an edit during the copy means the copy cannot be vouched for
+    if (!srcAfter || srcAfter.versionId !== src.versionId) return { status: "unavailable", message: CHANGED_WHILE_COPYING };
     const copy = await d.port.getItem(copyItemId);
     if (!copy || !copy.versionId) return { status: "pending" };
     if (copy.driveId !== d.driveId || copy.parentId !== o.protectedFolderId) return { status: "unavailable", message: "The protected copy is not where it should be." };
@@ -179,6 +189,10 @@ export async function verifyEvidence(d: Deps, versionId: string, maxBytes: numbe
     if (!c) return { status: "missing", message: "No verified copy was bound to this version." };
     const item = await d.port.getItem(c.protectedItemId);
     if (!item) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected copy is no longer available." }; }
+    if (item.isFolder || item.isShortcut || item.driveId !== d.driveId) return { status: "unavailable", message: "The protected copy is not where it should be." };
+    // the destination is proven restricted AGAIN at the decision, not only when the copy was made
+    const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
+    if (!parent || !(parent.id === d.protectedRootId || (await isUnderRoot(d, parent, d.protectedRootId!))) || (await d.port.protectionOf(parent.id)) !== "restricted") return { status: "unavailable", message: "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes." };
     const versions = await d.port.listVersions(item.id);
     if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected version no longer exists." }; }
     const bytes = await d.port.readVersion(item.id, c.protectedVersionId, maxBytes);

@@ -140,7 +140,7 @@ export function RegisterView({ projectId, register, filter, rows, isReviewer, fe
                   {r.current ? <span className="text-os-ui text-muted-foreground">Version {r.current.version_no}{quantityText(r, r.current) ? ` · ${quantityText(r, r.current)}` : ""}</span> : null}
                 </div>
                 <p className="break-words text-os-ui text-muted-foreground">Task: <Link href={`/projects/${projectId}/work?task=${r.task_id}${r.current ? `&version=${r.current.id}` : ""}`} className="underline-offset-4 hover:underline" data-testid={`deliverable-task-link-${r.task_id}`}>{r.task_title}</Link> · Owner {r.assignee_name ?? "not named"}{r.milestone ? ` · Milestone ${r.milestone.title}` : ""}</p>
-                {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
+                {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} projectId={projectId} canRecheck={r.current?.can_decide ?? isReviewer(r)} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
                 <p className="text-os-ui font-medium">{nextOutputAction(r, { isAssignee: false, isReviewer: isReviewer(r) })}</p>
                 {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} /> : null}
               </li>

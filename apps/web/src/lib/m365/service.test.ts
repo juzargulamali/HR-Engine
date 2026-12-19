@@ -26,7 +26,7 @@ class MemStore implements WorkspaceStore {
 }
 const setup = (over: Partial<Deps> = {}) => {
   const drive = new FakeDrive(); const store = new MemStore();
-  const deps: Deps = { enabled: true, port: drive, store, rootFolderId: "root", driveId: drive.driveId, now: () => new Date("2027-03-01T10:00:00Z"), ...over };
+  const deps: Deps = { enabled: true, port: drive, store, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, now: () => new Date("2027-03-01T10:00:00Z"), ...over };
   return { drive, store, deps };
 };
 const classify = (it: { name: string }) => it.name.endsWith(".mp4") ? { purpose: "working_file", taskId: "task-1", language: it.name.includes("-ar") ? "ar" : "en" } : null;
@@ -151,7 +151,7 @@ describe("Check now", () => {
 describe("submitting an export", () => {
   async function ready(over: Partial<Deps> = {}) {
     const s = setup(over); const w = await ensureWorkspace(s.deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
-    const prot = await s.drive.ensureFolder(w.workspace.rootItemId, "Submitted");
+    const prot = await s.drive.ensureFolder(s.drive.protectedRootId, "Submitted");
     return { ...s, ws: w.workspace, root: w.workspace.rootItemId, prot: prot.id };
   }
   it("copies the chosen version, verifies the bytes and binds it; v1 is bound to v1 even after the draft is edited, and v2 is a separate bound copy", async () => {
@@ -242,6 +242,51 @@ describe("submitting an export", () => {
     drive.failNext({ op: "getItem", kind: "unavailable", times: 1 });
     const r = await protectExport(deps, ws, { versionId: "ver-1", sourceItemId: item.id, protectedFolderId: prot, maxBytes: 1000 });
     expect(r).toMatchObject({ status: "retry" }); expect(store.copies.size).toBe(0);
+  });
+});
+
+describe("the Protected destination must be PROVEN restricted", () => {
+  async function ready(over: Partial<Deps> = {}) {
+    const s = setup(over); const w = await ensureWorkspace(s.deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
+    const prot = await s.drive.ensureFolder(s.drive.protectedRootId, "P-1");
+    return { ...s, ws: w.workspace, root: w.workspace.rootItemId, prot: prot.id };
+  }
+  const run = (deps: Deps, ws: Workspace, id: string, prot: string) => protectExport(deps, ws, { versionId: "ver-1", sourceItemId: id, protectedFolderId: prot, maxBytes: 1000 });
+  it("a folder whose permissions are inherited or cannot be read gets no copy, no copy call and no evidence; a restricted one does", async () => {
+    for (const state of ["inherited", "unknown"] as const) {
+      const { drive, store, deps, ws, root, prot } = await ready();
+      const item = drive.put(root, "a.mp4", enc("DATA")); drive.setProtection(prot, state);
+      expect(await run(deps, ws, item.id, prot)).toMatchObject({ status: "unavailable", message: expect.stringContaining("could not be proven") });
+      expect(drive.stop("startCopy")).toBe(0); expect(store.copies.size).toBe(0);
+    }
+    const ok = await ready(); const item = ok.drive.put(ok.root, "a.mp4", enc("DATA"));
+    expect(await run(ok.deps, ok.ws, item.id, ok.prot)).toMatchObject({ status: "verified" });
+  });
+  it("a folder outside the restricted Protected area, or no configured area at all, is refused before any read", async () => {
+    const a = await ready(); const item = a.drive.put(a.root, "a.mp4", enc("DATA")); const open = await a.drive.ensureFolder(a.root, "Submitted");
+    expect(await run(a.deps, a.ws, item.id, open.id)).toMatchObject({ status: "unavailable", message: expect.stringContaining("restricted Protected area") });
+    const b = await ready({ protectedRootId: null }); const it2 = b.drive.put(b.root, "a.mp4", enc("DATA"));
+    expect(await run(b.deps, b.ws, it2.id, b.prot)).toMatchObject({ status: "unavailable", message: expect.stringContaining("not set up") });
+    expect(a.drive.stop("startCopy") + b.drive.stop("startCopy")).toBe(0);
+  });
+  it("the source changing DURING the copy means nothing is bound", async () => {
+    const { drive, store, deps, ws, root, prot } = await ready();
+    const item = drive.put(root, "a.mp4", enc("BEFORE"));
+    const real = drive.startCopy.bind(drive);
+    drive.startCopy = async (...a) => { const h = await real(...a); drive.edit(item.id, enc("AFTER")); return h; };
+    expect(await run(deps, ws, item.id, prot)).toMatchObject({ status: "unavailable", message: expect.stringContaining("changed") });
+    expect(store.copies.size).toBe(0);
+  });
+  it("the decision-time check fails when the Protected folder stops being provably restricted, even though the bytes still match", async () => {
+    const { drive, store, deps, ws, root, prot } = await ready();
+    const item = drive.put(root, "a.mp4", enc("DATA"));
+    expect(await run(deps, ws, item.id, prot)).toMatchObject({ status: "verified" });
+    expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "ok" });
+    drive.setProtection(prot, "inherited");
+    expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "unavailable", message: expect.stringContaining("can no longer be proven") });
+    drive.setProtection(prot, "unknown");
+    expect(await verifyEvidence(deps, "ver-1", 1000)).toMatchObject({ status: "unavailable" });
+    expect(store.copies.size).toBe(1);
   });
 });
 

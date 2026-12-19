@@ -125,6 +125,31 @@ as $$
 $$;
 revoke all on function file_scope_can(text, uuid, boolean) from public, anon, authenticated;
 
+-- What may THIS caller do with the working folder of a scope, decided in the database BEFORE the server touches the cloud:
+--   'provision' = may create the workspace and its folders (the enquiry's Sales owner or a founder; the project's manager),
+--   'task'      = may open and fill the folders of ONE task (its assignee, its team head, or the manager), and nothing else,
+--   'read'      = may read the workspace record,
+--   null        = nothing, or the integration is switched off for the company. A failed or empty answer is never "allowed".
+create or replace function file_folder_authority(p_kind text, p_scope uuid, p_task uuid default null)
+returns text
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare v_company uuid; t proj_tasks;
+begin
+  if auth.uid() is null then return null; end if;
+  v_company := file_scope_company(p_kind, p_scope);
+  if v_company is null or not file_integration_enabled(v_company) then return null; end if;
+  if file_scope_can(p_kind, p_scope, true) then return 'provision'; end if;
+  if p_kind = 'project' and p_task is not null then
+    select * into t from proj_tasks where id = p_task and project_id = p_scope;
+    if found and proj_task_actor_role(t) is not null then return 'task'; end if;
+  end if;
+  if file_scope_can(p_kind, p_scope, false) then return 'read'; end if;
+  return null;
+end;
+$$;
+
 -- Idempotent: the same binding returns the same workspace; a different binding for the same scope is refused (never silently rebound).
 create or replace function file_workspace_bind(p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_root_item text, p_path_key text)
 returns uuid
@@ -378,9 +403,9 @@ begin
 end;
 $$;
 
-revoke all on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
+revoke all on function file_folder_authority(text, uuid, uuid), file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
   file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) from public, anon;
-grant execute on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
+grant execute on function file_folder_authority(text, uuid, uuid), file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
   file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text), file_item_refs_list(uuid), proj_protected_copy_get(uuid), proj_pilot_evidence_state(uuid) to authenticated;
 
 revoke all on function proj_pilot_submission_begin(uuid, uuid, uuid), proj_protected_copy_attest(uuid, text, text, text, text, text, bigint), proj_protected_copy_mark(uuid, text), proj_pilot_approval_check_record(uuid, uuid, text, text), proj_pilot_approval_guard() from public, anon, authenticated;

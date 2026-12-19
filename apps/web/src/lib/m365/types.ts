@@ -18,6 +18,8 @@ export type CloudItem = {
   /** The id of the item's current version, as listed by the service's version history. Null for a folder, or when the history could not name one. */
   versionId: string | null;
   modifiedAt: string | null;
+  /** The browser address of a FOLDER, for a signed-in person to open under their own Microsoft identity. Never a download or app address. Null when unknown. */
+  webUrl?: string | null;
 };
 export type CloudVersion = { id: string; size: number; modifiedAt: string | null };
 export type Page<T> = { items: T[]; nextCursor: string | null };
@@ -35,6 +37,8 @@ export interface CloudFilePort {
   getCopyStatus(handle: CopyHandle): Promise<CopyStatus>;
   /** Bytes of one exact version. The OS refuses anything bigger than maxBytes instead of relaying it. */
   readVersion(itemId: string, versionId: string, maxBytes: number): Promise<Uint8Array>;
+  /** Can the service PROVE this folder is restricted: read-only for reviewers, no ordinary staff edit or delete, nothing inherited from outside the protected area? "unknown" is never "restricted". */
+  protectionOf(folderId: string): Promise<"restricted" | "inherited" | "unknown">;
 }
 
 export class CloudError extends Error {

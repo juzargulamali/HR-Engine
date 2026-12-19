@@ -14,9 +14,22 @@ export class FakeDrive implements CloudFilePort {
   copyPollsUntilDone = 1;
   readonly driveId: string;
   readonly rootId: string;
+  /** The owner-provisioned restricted area (SIMULATED): folders under it are restricted unless a test says otherwise. */
+  readonly protectedRootId = "protected-root";
+  private protection = new Map<string, "restricted" | "inherited" | "unknown">();
   constructor(driveId = "drive-test", rootId = "root") {
     this.driveId = driveId; this.rootId = rootId;
     this.items.set(rootId, { item: { id: rootId, name: "root", parentId: null, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e0", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
+    this.items.set(this.protectedRootId, { item: { id: this.protectedRootId, name: "Protected", parentId: rootId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "ep", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
+  }
+  /** Test helper: what the service can prove about one folder's permissions. */
+  setProtection(folderId: string, state: "restricted" | "inherited" | "unknown") { this.protection.set(folderId, state); }
+  async protectionOf(folderId: string): Promise<"restricted" | "inherited" | "unknown"> {
+    this.count("protectionOf"); this.maybeFail("protectionOf", () => undefined);
+    const explicit = this.protection.get(folderId); if (explicit) return explicit;
+    let cur = this.items.get(folderId)?.item; let hops = 0;
+    while (cur && hops++ < 12) { if (cur.id === this.protectedRootId) return "restricted"; cur = cur.parentId ? this.items.get(cur.parentId)?.item : undefined; }
+    return "inherited";
   }
   private id(p: string) { return `${p}-${++this.seq}`; }
   private now() { return `2027-03-01T00:${String(this.seq % 60).padStart(2, "0")}:00Z`; }

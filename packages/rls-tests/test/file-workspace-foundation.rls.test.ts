@@ -68,6 +68,21 @@ describe("File workspaces: off by default, bound by identity, write-once evidenc
     expect(await admin(`select 1 from file_workspaces`)).toHaveLength(1);
   });
 
+  it("who may create folders is decided in the database first: the manager provisions, the assignee opens only their own task, a peer or outsider gets nothing, and an off switch gives nothing to anyone", async () => {
+    const auth = (u: string, kind: string, scope: string, task: string | null = null) => call<string | null>(u, `file_folder_authority('${kind}', '${scope}', ${task ? `'${task}'` : "null"})`);
+    expect(await auth(U.pm, "project", P)).toBe("provision");
+    expect(await auth(U.eng, "project", P, TASK)).toBe("task");                               // the assignee, for THEIR task only
+    expect(await auth(U.eng, "project", P)).not.toBe("provision");
+    expect(await auth(U.crew, "project", P, TASK)).not.toBe("task");                         // another member is not the task's assignee
+    expect(await auth(U.outsider, "project", P, TASK)).toBeNull();
+    expect(await auth(U.sara, "enquiry", OPP)).toBe("provision");                             // the enquiry owner
+    expect(await auth(U.omar, "enquiry", OPP)).toBe("read");                                  // a Sales peer reads, never provisions
+    expect(await auth(U.pm, "enquiry", OPP)).toBeNull();
+    await admin(`update file_integration_settings set microsoft_enabled = false`);
+    for (const [u, k, sc] of [[U.pm, "project", P], [U.eng, "project", P], [U.sara, "enquiry", OPP]] as const) expect(await auth(u, k, sc, TASK), `${u} while off`).toBeNull();
+    await admin(`update file_integration_settings set microsoft_enabled = true`);
+  });
+
   it("an enquiry workspace: every Sales member of the company READS it; only the owner or a founder manages it; the PM is refused", async () => {
     await expect(ws(U.pm, "enquiry", OPP)).rejects.toThrow(/Not allowed/);
     await expect(ws(U.omar, "enquiry", OPP)).rejects.toThrow(/Not allowed/);                 // a peer reads, but binding is an action
