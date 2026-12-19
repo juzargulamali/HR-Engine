@@ -1,0 +1,232 @@
+-- File workspace foundation for the Microsoft pilot (ADDITIVE; touches no existing row). THE SWITCH IS OFF BY DEFAULT: with no settings row, or microsoft_enabled = false,
+-- every function below refuses to record anything and the app makes no Microsoft call. Privacy and file-reference protections (migrations ...0200, ...0300, ...0400) do not
+-- depend on this switch.
+--
+-- What is stored is IDENTITY, never trust: for each enquiry or project one workspace binds a tenant, site, drive and root item to the company and the enquiry / project;
+-- each observed cloud item is bound to that workspace, and to a task and language when it is a working or export file. A filename, URL, path or client-supplied item id is
+-- never an identity: the server writes these rows after it has verified the item under the workspace root (apps/web/src/lib/m365). A submitted export is bound to an OS
+-- output version together with an independently calculated SHA-256 of the protected copy, and that binding is write-once.
+--
+-- Tokens, temporary download URLs and upload sessions are never stored here.
+-- ROLLBACK: drop the functions, then proj_output_protected_copies, file_item_refs, file_workspaces, file_integration_settings (in that order).
+
+create table if not exists file_integration_settings (
+  company_id        uuid primary key references companies(id),
+  microsoft_enabled boolean not null default false,
+  tenant_ref        text,
+  site_ref          text,
+  library_ref       text,
+  updated_by        uuid references auth.users(id),
+  updated_at        timestamptz not null default now(),
+  constraint file_integration_configured check (not microsoft_enabled or (tenant_ref is not null and site_ref is not null and library_ref is not null))
+);
+alter table file_integration_settings enable row level security;
+revoke all on table file_integration_settings from public, anon, authenticated;     -- owner-provisioned only; no policy
+
+create or replace function file_integration_enabled(p_company_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select coalesce((select s.microsoft_enabled from file_integration_settings s where s.company_id = p_company_id), false)
+     and (crm_has_access(p_company_id) or proj_has_access(p_company_id));
+$$;
+revoke all on function file_integration_enabled(uuid) from public, anon;
+grant execute on function file_integration_enabled(uuid) to authenticated;
+
+create table if not exists file_workspaces (
+  id            uuid primary key default gen_random_uuid(),
+  company_id    uuid not null references companies(id),
+  scope_kind    text not null check (scope_kind in ('enquiry', 'project')),
+  scope_id      uuid not null,
+  tenant_ref    text not null,
+  site_ref      text not null,
+  drive_ref     text not null,
+  root_item_id  text not null,
+  path_key      text not null check (length(path_key) between 1 and 300),
+  state         text not null default 'ready' check (state in ('ready', 'failed')),
+  bound_by      uuid not null references auth.users(id),
+  bound_at      timestamptz not null default now(),
+  unique (scope_kind, scope_id)
+);
+alter table file_workspaces enable row level security;
+revoke all on table file_workspaces from public, anon, authenticated;
+
+create table if not exists file_item_refs (
+  id              uuid primary key default gen_random_uuid(),
+  workspace_id    uuid not null references file_workspaces(id),
+  drive_item_id   text not null,
+  purpose         text not null check (purpose in ('enquiry_file', 'project_input', 'working_file', 'submission_export')),
+  task_id         uuid references proj_tasks(id),
+  language        text check (language is null or language in ('en', 'ar')),
+  observed_name   text not null,
+  observed_etag   text,
+  observed_version text,
+  observed_size   bigint check (observed_size is null or observed_size >= 0),
+  observed_at     timestamptz not null default now(),
+  state           text not null default 'matched' check (state in ('matched', 'unmatched', 'moved_out', 'missing')),
+  recorded_by     uuid not null references auth.users(id),
+  unique (workspace_id, drive_item_id)
+);
+alter table file_item_refs enable row level security;
+revoke all on table file_item_refs from public, anon, authenticated;
+
+create table if not exists proj_output_protected_copies (
+  id                   uuid primary key default gen_random_uuid(),
+  version_id           uuid not null unique references proj_task_output_versions(id),
+  workspace_id         uuid not null references file_workspaces(id),
+  source_item_id       text not null,
+  source_version_id    text not null,
+  protected_item_id    text not null,
+  protected_version_id text not null,
+  sha256               text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  size_bytes           bigint not null check (size_bytes >= 0),
+  verified_at          timestamptz not null default now(),
+  recorded_by          uuid not null references auth.users(id)
+);
+alter table proj_output_protected_copies enable row level security;
+revoke all on table proj_output_protected_copies from public, anon, authenticated;
+
+-- Who may see / write a workspace of this scope. An enquiry workspace holds commercial originals, so it follows the enquiry's commercial rule (current owner and the two
+-- designated authorities). A project workspace is for the project team: anyone who can see the project's details reads it; managing it takes project management.
+create or replace function file_scope_company(p_kind text, p_scope uuid)
+returns uuid
+language sql stable security definer
+set search_path = public
+as $$
+  select case p_kind when 'enquiry' then (select o.company_id from crm_opportunities o where o.id = p_scope)
+                     when 'project' then (select p.company_id from proj_projects p where p.id = p_scope) end;
+$$;
+revoke all on function file_scope_company(text, uuid) from public, anon, authenticated;
+
+create or replace function file_scope_can(p_kind text, p_scope uuid, p_write boolean)
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select case p_kind
+    when 'enquiry' then crm_can_view_commercial(p_scope)
+    when 'project' then case when p_write then proj_can_manage(p_scope) else proj_can_view_details(p_scope) end
+    else false end;
+$$;
+revoke all on function file_scope_can(text, uuid, boolean) from public, anon, authenticated;
+
+-- Idempotent: the same binding returns the same workspace; a different binding for the same scope is refused (never silently rebound).
+create or replace function file_workspace_bind(p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_root_item text, p_path_key text)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare v_company uuid := file_scope_company(p_kind, p_scope); w file_workspaces; v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  if v_company is null or not file_scope_can(p_kind, p_scope, true) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_integration_enabled(v_company) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  if not exists (select 1 from file_integration_settings s where s.company_id = v_company and s.tenant_ref = p_tenant and s.site_ref = p_site and s.library_ref = p_drive) then
+    raise exception 'That site and library are not the configured ones' using errcode = '23514';
+  end if;
+  insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by)
+  values (v_company, p_kind, p_scope, p_tenant, p_site, p_drive, p_root_item, p_path_key, auth.uid())
+  on conflict (scope_kind, scope_id) do nothing returning id into v_id;
+  if v_id is not null then return v_id; end if;
+  select * into w from file_workspaces where scope_kind = p_kind and scope_id = p_scope;
+  if w.tenant_ref = p_tenant and w.site_ref = p_site and w.drive_ref = p_drive and w.root_item_id = p_root_item then return w.id; end if;
+  raise exception 'This % already has a workspace in another location' , p_kind using errcode = '23505';
+end;
+$$;
+
+create or replace function file_workspace_get(p_kind text, p_scope uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare w file_workspaces;
+begin
+  if auth.uid() is null or not file_scope_can(p_kind, p_scope, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select * into w from file_workspaces where scope_kind = p_kind and scope_id = p_scope;
+  if not found then return null; end if;
+  return jsonb_build_object('id', w.id, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'root_item_id', w.root_item_id, 'path_key', w.path_key, 'state', w.state);
+end;
+$$;
+
+-- Record an item the server has verified under the workspace root. Upsert by (workspace, item id): the same item seen again (Explorer sync and web) is ONE entry.
+create or replace function file_item_ref_record(p_workspace uuid, p_item text, p_purpose text, p_task uuid, p_language text, p_name text, p_etag text, p_version text, p_size bigint, p_state text)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare w file_workspaces; v_id uuid;
+begin
+  select * into w from file_workspaces where id = p_workspace;
+  if not found or auth.uid() is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  if not (file_scope_can(w.scope_kind, w.scope_id, true)
+          or (p_task is not null and w.scope_kind = 'project' and exists (select 1 from proj_tasks t where t.id = p_task and t.project_id = w.scope_id and t.assignee_id = auth.uid()))) then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+  if p_task is not null and (w.scope_kind <> 'project' or not exists (select 1 from proj_tasks t where t.id = p_task and t.project_id = w.scope_id)) then
+    raise exception 'That task is not on this project' using errcode = '23514';
+  end if;
+  insert into file_item_refs (workspace_id, drive_item_id, purpose, task_id, language, observed_name, observed_etag, observed_version, observed_size, state, recorded_by)
+  values (w.id, p_item, p_purpose, p_task, p_language, p_name, p_etag, p_version, p_size, coalesce(p_state, 'matched'), auth.uid())
+  on conflict (workspace_id, drive_item_id) do update
+    set observed_name = excluded.observed_name, observed_etag = excluded.observed_etag, observed_version = excluded.observed_version, observed_size = excluded.observed_size,
+        observed_at = now(), state = excluded.state, recorded_by = excluded.recorded_by,
+        task_id = coalesce(file_item_refs.task_id, excluded.task_id), language = coalesce(file_item_refs.language, excluded.language)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- Bind a verified protected copy to ONE output version. Write-once: a second, different binding for the same version is refused; the same one is a harmless retry.
+create or replace function proj_protected_copy_record(p_version uuid, p_workspace uuid, p_source_item text, p_source_version text, p_protected_item text, p_protected_version text, p_sha256 text, p_size bigint)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare v proj_task_output_versions; t proj_tasks; w file_workspaces; c proj_output_protected_copies; v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found then raise exception 'Version not found' using errcode = 'P0002'; end if;
+  select * into t from proj_tasks where id = v.task_id;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'project' and scope_id = v.project_id;
+  if not found then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
+  if not (t.assignee_id = auth.uid() or proj_can_manage(v.project_id)) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_integration_enabled(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
+  if v.status <> 'awaiting' then raise exception 'This version has already been decided' using errcode = '23514'; end if;
+  select * into c from proj_output_protected_copies where version_id = v.id;
+  if found then
+    if c.protected_item_id = p_protected_item and c.protected_version_id = p_protected_version and c.sha256 = lower(p_sha256) then return c.id; end if;
+    raise exception 'This version already has a protected copy' using errcode = '23505';
+  end if;
+  insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, recorded_by)
+  values (v.id, w.id, p_source_item, p_source_version, p_protected_item, p_protected_version, lower(p_sha256), p_size, auth.uid()) returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- The reviewer's door to the exact evidence of a version: returns the protected copy that was bound at submission, or nothing. There is no fallback to a "latest" file.
+create or replace function proj_protected_copy_get(p_version uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare v proj_task_output_versions; c proj_output_protected_copies; w file_workspaces;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select * into c from proj_output_protected_copies where version_id = v.id;
+  if not found then return null; end if;
+  select * into w from file_workspaces where id = c.workspace_id;
+  return jsonb_build_object('version_id', v.id, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
+                            'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at);
+end;
+$$;
+
+revoke all on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text),
+  proj_protected_copy_record(uuid, uuid, text, text, text, text, text, bigint), proj_protected_copy_get(uuid) from public, anon;
+grant execute on function file_workspace_bind(text, uuid, text, text, text, text, text), file_workspace_get(text, uuid),
+  file_item_ref_record(uuid, text, text, uuid, text, text, text, text, bigint, text),
+  proj_protected_copy_record(uuid, uuid, text, text, text, text, text, bigint), proj_protected_copy_get(uuid) to authenticated;
