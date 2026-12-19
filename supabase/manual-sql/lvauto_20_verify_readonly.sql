@@ -1,4 +1,4 @@
--- READ-ONLY verifier for 20270123000900 / 20270123001000 / 20270123001100 (rows 77 to 79). Changes nothing. Aggregate OK / NOT OK rows only: no names, no per-person amounts.
+-- READ-ONLY verifier for 20270123000900 / 20270123001000 / 20270123001100 (rows 77 to 79) and 20270124000100 / 20270124000200 (rows 80 and 81: owner binding, change log, readiness, switch protocol, future-hire hold). Changes nothing. Aggregate OK / NOT OK rows only: no names, no per-person amounts.
 -- Every 'check' row must say OK. Run it as the database owner (postgres) in the Supabase SQL editor; it reads catalogues only plus two counts.
 with fn(sig, role_ok, role_no, what, definer) as (values
   -- signature, roles that MUST be able to execute, roles that must NOT, description
@@ -34,6 +34,19 @@ with fn(sig, role_ok, role_no, what, definer) as (values
   ('public.leave_ledger_employee_lock()',                                               null,            'authenticated', 'ledger writer lock trigger function', false)
 ), fnrows as (
   select row_number() over () as n, f.*, to_regprocedure(f.sig) as oid from fn f
+), fn2(sig, role_ok, what, definer) as (values
+  -- rows 80 and 81
+  ('public.leave_automation_is_operator()',                                          'authenticated', 'owner check for the page (never raises)', true),
+  ('public.leave_automation_readiness()',                                            'authenticated', 'owner / service readiness review (aggregate)', true),
+  ('public.owner_leave_automation_state()',                                          'authenticated', 'owner switch state', true),
+  ('public.owner_leave_automation_set(text,boolean,integer,text,text,uuid)',         'authenticated', 'owner switch change (enable with review, pause always)', true),
+  ('public.lbc_owner_actor()',                                                       null,            'internal owner check', true),
+  ('public.lbc_assert_owner()',                                                      null,            'internal owner assertion', true),
+  ('public.lbc_readiness_compute()',                                                 null,            'internal readiness computation', true),
+  ('public.lbc_leave_review_rows()',                                                 null,            'internal reviewed-population rows', true),
+  ('public.automation_job_settings_log_change()',                                    null,            'switch change logger', true)
+), fnrows2 as (
+  select row_number() over () as n, f.*, to_regprocedure(f.sig) as oid from fn2 f
 )
 select 1 as row_no, 'check' as kind, 'tables exist: leave_balance_confirmations, recovery_credit_classifications, automation_job_settings, automation_job_runs' as what,
        case when to_regclass('public.leave_balance_confirmations') is not null and to_regclass('public.recovery_credit_classifications') is not null
@@ -99,4 +112,41 @@ union all select 63, 'check', 'every current or superseded confirmation posted i
        case when not exists (select 1 from leave_balance_confirmations c join leave_ledger l on l.reference_type = 'balance_confirmation' and l.reference_id = c.id where l.created_at <> c.boundary_at) then 'OK' else 'NOT OK' end
 union all select 70, 'information', 'confirmations by kind and status (annual current / recovery current / superseded)',
        (select coalesce(string_agg(leave_kind || ':' || status || '=' || n, ', ' order by leave_kind, status), 'none') from (select leave_kind, status, count(*) n from leave_balance_confirmations group by 1, 2) x)
+union all select 80, 'check', 'rows 80 and 81 tables exist with row level security on: leave_automation_operators, automation_job_changes; automation_job_settings has state_version',
+       case when to_regclass('public.leave_automation_operators') is null or to_regclass('public.automation_job_changes') is null then 'NOT OK (rows 80 and 81 are not installed)'
+            when not (select relrowsecurity from pg_class where oid = 'public.leave_automation_operators'::regclass) or not (select relrowsecurity from pg_class where oid = 'public.automation_job_changes'::regclass) then 'NOT OK (row level security off)'
+            when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'automation_job_settings' and column_name = 'state_version') then 'NOT OK (state_version missing)' else 'OK' end
+union all select 81, 'check', 'no API role (anon, authenticated) has any privilege on leave_automation_operators or automation_job_changes',
+       case when to_regclass('public.leave_automation_operators') is null or to_regclass('public.automation_job_changes') is null then 'NOT OK (rows 80 and 81 are not installed)'
+            when not exists (select 1 from (values ('public.leave_automation_operators'), ('public.automation_job_changes')) t(r), (values ('anon'), ('authenticated')) g(role), (values ('select'), ('insert'), ('update'), ('delete'), ('truncate')) p(priv)
+                             where has_table_privilege(g.role, t.r, p.priv)) then 'OK' else 'NOT OK' end
+union all select 82, 'check', 'the change log is append-only (guard triggers) and every switch change is recorded (version bump and log triggers on automation_job_settings)',
+       case when to_regclass('public.automation_job_changes') is null then 'NOT OK (rows 80 and 81 are not installed)'
+            when exists (select 1 from pg_trigger where tgrelid = 'public.automation_job_changes'::regclass and tgname = 'automation_job_changes_immutable')
+             and exists (select 1 from pg_trigger where tgrelid = 'public.automation_job_changes'::regclass and tgname = 'automation_job_changes_no_truncate')
+             and exists (select 1 from pg_trigger where tgrelid = 'public.automation_job_settings'::regclass and tgname = 'automation_job_settings_version_bump')
+             and exists (select 1 from pg_trigger where tgrelid = 'public.automation_job_settings'::regclass and tgname = 'automation_job_settings_log_change') then 'OK' else 'NOT OK' end
+union all select 83, 'check', 'every switch that is ON has a recorded enable in the change log (no switch was turned on without a trace)',
+       case when to_regclass('public.automation_job_changes') is null then 'NOT OK (rows 80 and 81 are not installed)'
+            when not exists (select 1 from automation_job_settings s where s.enabled and not exists (select 1 from automation_job_changes c where c.job_key = s.job_key and c.action in ('enable', 'sql_enable'))) then 'OK' else 'NOT OK' end
+union all select 84, 'check', 'the two posting batches carry the future-hire hold and the in-flight lock (row 81 bodies are installed)',
+       case when to_regprocedure('public.lbc_accrual_one(uuid,jsonb)') is null or to_regprocedure('public.lbc_expiry_one(uuid,jsonb)') is null then 'NOT OK (missing)'
+            when pg_get_functiondef('public.lbc_accrual_one(uuid,jsonb)'::regprocedure) like '%confirmation_pending%' and pg_get_functiondef('public.lbc_expiry_one(uuid,jsonb)'::regprocedure) like '%confirmation_pending%'
+             and pg_get_functiondef('public.leave_accrual_post_batch(uuid,jsonb)'::regprocedure) like '%pg_advisory_xact_lock_shared%' and pg_get_functiondef('public.comp_expiry_post_batch(uuid,jsonb)'::regprocedure) like '%pg_advisory_xact_lock_shared%' then 'OK'
+            else 'NOT OK (row 81 is not installed)' end
+union all select 85, 'check', 'service_role (where the platform has it) can execute leave_automation_readiness',
+       case when not exists (select 1 from pg_roles where rolname = 'service_role') then 'OK (no service_role on this database)'
+            when to_regprocedure('public.leave_automation_readiness()') is not null and has_function_privilege('service_role', 'public.leave_automation_readiness()', 'execute') then 'OK' else 'NOT OK' end
+union all select 86, 'information', 'owner binding: active operators (aggregate; the owner pack lvauto_80 provisions one)', (select case when to_regclass('public.leave_automation_operators') is null then 'not installed' else (select count(*)::text from leave_automation_operators where active) end)
+union all select 87, 'information', 'switch changes recorded (app and SQL)', (select case when to_regclass('public.automation_job_changes') is null then 'not installed' else (select count(*)::text from automation_job_changes) end)
+union all select 100 + n, 'check', 'function ' || sig || ' (' || what || '): exists, '
+         || case when role_ok is not null then 'authenticated can execute, anon cannot' else 'authenticated and anon cannot execute' end,
+       case when oid is null then 'NOT OK (missing: rows 80 and 81 not installed?)'
+            when definer and not (select prosecdef from pg_proc where pg_proc.oid = fnrows2.oid) then 'NOT OK (not security definer)'
+            when not coalesce((select p.proconfig::text like '%search_path%' from pg_proc p where p.oid = fnrows2.oid), false) then 'NOT OK (search_path not pinned)'
+            when role_ok is not null and not has_function_privilege('authenticated', oid, 'execute') then 'NOT OK (authenticated cannot execute)'
+            when has_function_privilege('anon', oid, 'execute') then 'NOT OK (anon can execute)'
+            when role_ok is null and has_function_privilege('authenticated', oid, 'execute') then 'NOT OK (authenticated can execute)'
+            else 'OK' end
+from fnrows2
 order by 1;
