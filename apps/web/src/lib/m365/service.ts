@@ -89,7 +89,7 @@ const MAX_HOPS = 16;
 async function proveAncestry(d: Deps, item: CloudItem): Promise<string[] | null> {
   const ids: string[] = []; let cur = item;
   for (let hops = 0; hops < MAX_HOPS; hops++) {
-    if (!cur.parentId) return ids;                                                            // reached the library itself
+    if (!cur.parentId) return cur.isRoot ? ids : null;                                        // the library itself is POSITIVELY marked; a folder with no parent information is unproven
     const parent: CloudItem | null = await d.port.getItem(cur.parentId);
     if (!parent || parent.id !== cur.parentId || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId) return null;
     ids.push(parent.id); cur = parent;

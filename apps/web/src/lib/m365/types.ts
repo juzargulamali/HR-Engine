@@ -18,6 +18,8 @@ export type CloudItem = {
   /** The id of the item's current version, as listed by the service's version history. Null for a folder, or when the history could not name one. */
   versionId: string | null;
   modifiedAt: string | null;
+  /** True ONLY for the library's own root, positively reported by the service (the root facet). A missing parent id on any other item is incomplete metadata, never proof of the library root. */
+  isRoot?: boolean;
   /** The browser address of a FOLDER, for a signed-in person to open under their own Microsoft identity. Never a download or app address. Null when unknown. */
   webUrl?: string | null;
 };

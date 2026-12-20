@@ -139,3 +139,20 @@ describe("root checks prove ancestry from the cloud's own answers", () => {
     expect(await verifyRoots(depsOf(d, store()))).toEqual(expect.any(String));
   });
 });
+
+describe("new preparation: an ancestor with no parent information is unproven", () => {
+  it("nothing is created or bound when an intermediate ancestor of either root omits its parent", async () => {
+    for (const which of ["work", "protected"]) {
+      const d = new FakeDrive(); const binds: unknown[] = []; const mid = await d.ensureFolder("library", "mid"); const w0 = d.stop("ensureFolder");
+      d.move(which === "work" ? "root" : d.protectedRootId, mid.id);
+      const real = d.getItem.bind(d); d.getItem = async (x: string) => { const i = await real(x); return i && x === mid.id ? { ...i, parentId: null, isRoot: undefined } : i; };
+      const r = await ensureWorkspace(depsOf(d, store({ binds })), "enquiry", "e1", PATH);
+      expect(r.status, which).toBe("unavailable"); expect(d.stop("ensureFolder"), which).toBe(w0); expect(binds, which).toHaveLength(0);
+    }
+  });
+  it("the actual Graph adapter marks the drive root (root facet) and nothing else", async () => {
+    const mk = (item: Record<string, unknown>) => createGraphAdapter({ driveId: "drive-test", getToken: async () => "t", protectedRootId: "P", clientId: "app", readerIds: [], fetchImpl: (async () => new Response(JSON.stringify(item), { status: 200, headers: { "Content-Type": "application/json" } })) as never });
+    expect((await mk({ id: "LIB", name: "root", folder: {}, root: {}, parentReference: { driveId: "drive-test" } }).getItem("LIB"))!.isRoot).toBe(true);
+    expect((await mk({ id: "F", name: "f", folder: {}, parentReference: { driveId: "drive-test" } }).getItem("F"))!.isRoot).toBeFalsy();
+  });
+});

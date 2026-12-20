@@ -23,7 +23,7 @@ export class FakeDrive implements CloudFilePort {
   private protection = new Map<string, "restricted" | "inherited" | "unknown">();
   constructor(driveId = "drive-test", rootId = "root") {
     this.driveId = driveId; this.rootId = rootId;
-    this.items.set(this.libraryId, { item: { id: this.libraryId, name: "library", parentId: null, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e-lib", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });   // the library itself: no parent
+    this.items.set(this.libraryId, { item: { id: this.libraryId, name: "library", parentId: null, isRoot: true, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e-lib", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });   // the library itself: no parent
     this.items.set(rootId, { item: { id: rootId, name: "root", parentId: this.libraryId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e0", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
     this.items.set(this.protectedRootId, { item: { id: this.protectedRootId, name: "Protected", parentId: this.libraryId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "ep", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
   }

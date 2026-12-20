@@ -503,3 +503,36 @@ describe("opening a task folder checks each folder Microsoft returns", () => {
     expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: true }); expect(w.drive.stop("ensureFolder")).toBe(3); expect(w.drive.stop("listChildren")).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------- round 4: incomplete parent metadata is NOT the library root
+describe("a folder with no parent information is unproven, never the library root", () => {
+  const OPP = "00000000-0000-4000-8000-000000000009";
+  async function base() {
+    const w = world({ authority: "read" }); const root = await canonRoot(w); w.ws.rootItemId = root; w.drive.put(root, "brief.pdf", new Uint8Array([4, 5]));
+    const recorded: string[] = []; (w.store as Record<string, unknown>).recordItem = async (_w: string, i: { name: string }) => { recorded.push(i.name); };
+    return { w, root, recorded };
+  }
+  /** The drive answers as usual except that ONE item loses its parent information (what an incomplete answer looks like). */
+  const blank = (w: ReturnType<typeof world>, id: string) => { const real = w.drive.getItem.bind(w.drive); w.drive.getItem = async (x: string) => { const i = await real(x); return i && x === id ? { ...i, parentId: null, isRoot: undefined } : i; }; };
+  it("POSITIVE CONTROL: complete metadata lists and records", async () => {
+    const { w, recorded } = await base(); use(w);
+    expect((await listEnquiryCloudFiles(OPP)).items?.map((i) => i.name)).toEqual(["brief.pdf"]); expect(recorded).toEqual(["brief.pdf"]);
+  });
+  it.each([
+    ["the working root", () => "root"],
+    ["the Protected root", (w: ReturnType<typeof world>) => w.drive.protectedRootId],
+  ])("%s with no parent information: no listing, no observation", async (_n, pick) => {
+    const { w, recorded } = await base(); blank(w, pick(w)); use(w); w.drive.requests.length = 0;
+    const r = await listEnquiryCloudFiles(OPP);
+    expect(r.ok).toBe(false); expect(r.items).toBeUndefined(); expect(w.drive.stop("listChildren")).toBe(0); expect(recorded).toEqual([]);
+    expect(await checkWorkspaceNow("enquiry", OPP)).toMatchObject({ ok: false });
+  });
+  it("an intermediate folder (Sales) with no parent information: existing workspace refused", async () => {
+    const { w, recorded } = await base(); const sales = (await w.drive.listChildren("root", null)).items.find((i) => i.name === "Projects")!; blank(w, sales.id); use(w); w.drive.requests.length = 0;
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false); expect(w.drive.stop("listChildren")).toBe(0); expect(recorded).toEqual([]);
+  });
+  it("an intermediate ancestor of the Protected root with no parent information: existing workspace refused", async () => {
+    const { w, recorded } = await base(); const mid = await w.drive.ensureFolder("library", "mid"); w.drive.move(w.drive.protectedRootId, mid.id); blank(w, mid.id); use(w); w.drive.requests.length = 0;
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false); expect(w.drive.stop("listChildren")).toBe(0); expect(recorded).toEqual([]);
+  });
+});
