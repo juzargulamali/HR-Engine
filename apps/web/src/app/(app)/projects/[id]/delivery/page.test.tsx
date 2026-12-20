@@ -8,6 +8,7 @@ import { creativeFacts } from "@/lib/projects/delivery-plan/creative";
 const loadRegister = vi.fn();
 const loadOsExtras = vi.fn();
 let status = "active";
+vi.mock("@/components/projects/sales-inputs-panel", () => ({ SalesInputsPanel: () => null }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("notFound"); }, redirect: () => { throw new Error("redirect"); } }));
 vi.mock("@/lib/projects/context", () => ({ getProjectsContext: async () => ({ userId: "u1" }) }));
 vi.mock("@/lib/projects/data", () => ({

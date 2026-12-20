@@ -6,6 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InfoHint } from "@/components/ui/info-hint";
 import { Muted } from "@/components/projects/parts";
+import { EvidencePanel } from "@/components/projects/deliverables/evidence-panel";
 import { AssignReviewerDialog, DecideDialog, ExpectedOutputDialog, LinkFeedbackDialog, OpenOutputButton, RerouteDialog, SubmitVersionDialog } from "@/components/projects/deliverables/output-forms";
 import {
   fileLabel, formatAt, groupByActivation, NEEDS_REVIEWER_HELP, nextOutputAction, OUTPUT_STATE_LABELS, OUTPUT_STATE_TONE, quantityText, REGISTER_FILTERS, registerCounts, reviewStateWord,
@@ -31,7 +32,7 @@ function Times({ v, tz }: { v: OutputVersion; tz: string | null }) {
   );
 }
 
-function VersionBody({ v, row, tz, linkFeedback }: { v: OutputVersion; row: Pick<RegisterRow, "output_qty">; tz: string | null; linkFeedback?: React.ReactNode }) {
+function VersionBody({ v, row, tz, linkFeedback, projectId, canRecheck }: { v: OutputVersion; row: Pick<RegisterRow, "output_qty">; tz: string | null; linkFeedback?: React.ReactNode; projectId?: string; canRecheck?: boolean }) {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">Version {v.version_no}</span><span data-testid={`output-version-state-${v.version_no}`}><OsBadge tone={v.status === "approved" ? "green" : v.status === "changes_requested" ? "amber" : v.status === "awaiting" ? (v.needs_reviewer ? "red" : "blue") : "quiet"}>{reviewStateWord(v)}</OsBadge></span>{quantityText(row, v) ? <span className="text-os-ui text-muted-foreground">{quantityText(row, v)}</span> : null}</div>
@@ -42,6 +43,7 @@ function VersionBody({ v, row, tz, linkFeedback }: { v: OutputVersion; row: Pick
       {v.note ? <p className="whitespace-pre-wrap break-words text-os-ui"><span className="text-muted-foreground">Submitter&apos;s note: </span>{v.note}</p> : null}
       {v.decision_note ? <p className="whitespace-pre-wrap break-words text-os-ui"><span className="text-muted-foreground">Reviewer&apos;s feedback: </span>{v.decision_note}</p> : null}
       {v.feedback.length > 0 ? <ul className="space-y-0.5 text-os-ui" data-testid="output-feedback">{v.feedback.map((f) => <li key={f.id} className="break-words"><span className="text-muted-foreground">Client feedback ({f.source}, {f.status.replace("_", " ")}): </span>{f.text}</li>)}</ul> : null}
+      {projectId ? <EvidencePanel projectId={projectId} versionId={v.id} canRecheck={!!canRecheck} /> : null}
       {linkFeedback}
     </div>
   );
@@ -86,12 +88,12 @@ export function TaskOutputSection({ projectId, task, row, tz, files, flags, focu
       <p className="text-sm font-medium" data-testid="task-output-next">{nextOutputAction(row, { isAssignee: flags.viewerIsAssignee, isReviewer: mayDecide })}</p>
       {focus && cur && focus.id !== cur.id ? <Alert variant="warning" role="status" data-testid="output-version-stale">Version {focus.version_no} is no longer the current one: version {cur.version_no} was submitted after it. What is shown and reviewed here is version {cur.version_no}; a link to an older version never approves a newer one.</Alert> : null}
       {cur?.needs_reviewer ? <Alert variant="warning" role="status" data-testid="output-needs-reviewer"><p className="font-medium">Needs an Operations reviewer</p><p className="text-os-ui">{NEEDS_REVIEWER_HELP} <Link href="/people-access" className="underline">Open People &amp; Access</Link>.</p></Alert> : null}
-      {cur ? <VersionBody v={cur} row={row} tz={tz} /> : null}
+      {cur ? <VersionBody v={cur} row={row} tz={tz} projectId={projectId} canRecheck={mayDecide} /> : null}
       {prior ? <p className="whitespace-pre-wrap break-words rounded-md bg-[hsl(var(--field))] px-2.5 py-1.5 text-os-ui" data-testid="output-prior-feedback"><span className="font-medium">Earlier feedback, on version {prior.version_no}{prior.decided_by_name ? ` (${prior.decided_by_name})` : ""}: </span>{prior.decision_note}</p> : null}
       {!flags.readOnly ? (
         <div className="flex flex-wrap items-center gap-2">
           {flags.canSubmit && open ? <SubmitVersionDialog projectId={projectId} taskId={task.id} label={row.output_label} expected={row.output_qty ?? 1} nextNo={(cur?.version_no ?? 0) + 1} files={files} /> : null}
-          {mayDecide && cur && cur.status === "awaiting" && cur.is_current !== false ? <DecideDialog projectId={projectId} versionId={cur.id} versionNo={cur.version_no} label={row.output_label} /> : null}
+          {mayDecide && cur && cur.status === "awaiting" && cur.is_current !== false ? <DecideDialog projectId={projectId} versionId={cur.id} versionNo={cur.version_no} label={row.output_label} fileName={cur.file?.accessible && cur.file.name ? cur.file.name : null} /> : null}
           {cur && cur.status === "awaiting" && cur.can_reroute ? <RerouteDialog projectId={projectId} versionId={cur.id} versionNo={cur.version_no} restricted={!!cur.evidence_restricted} /> : null}
           {cur && cur.status === "awaiting" && cur.can_assign ? <AssignReviewerDialog projectId={projectId} versionId={cur.id} versionNo={cur.version_no} current={cur.reviewer_id ?? ""} eligible={cur.eligible_reviewers ?? []} /> : null}
           {flags.canDefine && open ? <ExpectedOutputDialog projectId={projectId} taskId={task.id} taskVersion={task.version} current={{ label: row.output_label, qty: row.output_qty, required: row.output_required }} /> : null}
@@ -138,7 +140,7 @@ export function RegisterView({ projectId, register, filter, rows, isReviewer, fe
                   {r.current ? <span className="text-os-ui text-muted-foreground">Version {r.current.version_no}{quantityText(r, r.current) ? ` · ${quantityText(r, r.current)}` : ""}</span> : null}
                 </div>
                 <p className="break-words text-os-ui text-muted-foreground">Task: <Link href={`/projects/${projectId}/work?task=${r.task_id}${r.current ? `&version=${r.current.id}` : ""}`} className="underline-offset-4 hover:underline" data-testid={`deliverable-task-link-${r.task_id}`}>{r.task_title}</Link> · Owner {r.assignee_name ?? "not named"}{r.milestone ? ` · Milestone ${r.milestone.title}` : ""}</p>
-                {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
+                {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} projectId={projectId} canRecheck={r.current?.can_decide ?? isReviewer(r)} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
                 <p className="text-os-ui font-medium">{nextOutputAction(r, { isAssignee: false, isReviewer: isReviewer(r) })}</p>
                 {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} /> : null}
               </li>

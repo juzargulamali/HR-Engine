@@ -1,3 +1,4 @@
+import { TaskWorkingFiles } from "./task-working-files";
 import { TaskOutputSection } from "@/components/projects/deliverables/output-views";
 import { InfoHint } from "@/components/ui/info-hint";
 import Link from "next/link";
@@ -58,6 +59,7 @@ export function TaskDetailBody({ data, view, taskHref, focusVersionId }: { data:
         focusVersionId={focusVersionId}
         flags={{ canDefine: data.leader, canSubmit: data.role !== null, viewerIsAssignee: task.assignee_id === data.viewerId, canReview: data.leader && task.assignee_id !== data.viewerId, readOnly: data.readOnly }}
       />
+      {!data.readOnly ? <TaskWorkingFiles projectId={view.project.id} taskId={task.id} canSubmit={data.role !== null} /> : null}
       {data.output.state === "unavailable" ? <Muted>⚠ The expected output could not be read just now. The rest of the task is unaffected; reload to try again.</Muted> : null}
 
       {data.planLink ? (

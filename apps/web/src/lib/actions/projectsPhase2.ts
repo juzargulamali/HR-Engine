@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { approveWithFreshCheck } from "@/lib/m365/approval";
 import { createClient } from "@/lib/supabase/server";
 import type { SiteAssignment } from "@/lib/projects/site-assignments";
 import { setupNotice } from "@/lib/projects/teams/model";
@@ -58,7 +59,12 @@ export async function submitTaskOutput(_prev: S, fd: FormData): Promise<S> {
 export async function decideTaskOutput(_prev: S, fd: FormData): Promise<S> {
   const p = z.object({ projectId: uuid, versionId: uuid, decision: z.enum(["approved", "changes_requested"]), note: optionalText }).safeParse(Object.fromEntries(fd));
   if (!p.success) return { error: firstIssue(p.error) };
-  const { data, error } = await (await createClient()).rpc("proj_decide_task_output", { p_version_id: p.data.versionId, p_decision: p.data.decision, p_note: p.data.note ?? null });
+  // A version submitted from a cloud working file is approved only through ONE database transaction after a fresh server-side check of its protected copy.
+  let data: unknown = null; let error: { message: string } | null = null;
+  const pilot = p.data.decision === "approved" ? await approveWithFreshCheck(p.data.projectId, p.data.versionId, p.data.note ?? null) : ({ kind: "ordinary" } as const);
+  if (pilot.kind === "blocked") return { error: pilot.message };
+  if (pilot.kind === "done") data = pilot.data;
+  else { const res = await (await createClient()).rpc("proj_decide_task_output", { p_version_id: p.data.versionId, p_decision: p.data.decision, p_note: p.data.note ?? null }); data = res.data; error = res.error; }
   if (error) return fail(error.message);
   refreshProjects(p.data.projectId);
   const r = (data ?? {}) as { unchanged?: boolean; version_no?: number };

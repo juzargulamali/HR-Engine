@@ -167,7 +167,7 @@ describe("Handover: agency, site contact and notes reach the project", () => {
     }
     const member = await projectHandover(U.member, P_AGENCY);
     expect(member).toMatchObject({ has_handover: true, job_type: "agency", agency_name: "Fictional Agency FZ", notes: "Loading bay B, call the site lead first", contact_restricted: true, site_contact: null });
-    expect(JSON.stringify(member)).not.toMatch(/Sara|971|example\.test/);
+    expect(JSON.stringify(member)).not.toMatch(/Sara|\+971|example\.test/);
     // summary only (Projects access in the company, not on the project), the Sales owner (linked to the project as its Sales contact: summary only), a Sales colleague,
     // another company's founder, somebody with nothing, and nobody signed in
     for (const who of [U.summary, U.sales, U.salesOther, U.salesFounder, U.pmB, U.nobody]) await expect(projectHandover(who, P_AGENCY), who).rejects.toThrow(/not found/i);

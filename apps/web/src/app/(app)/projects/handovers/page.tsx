@@ -20,6 +20,7 @@ import type { ProjHandoverRow } from "@/types/projects";
 import { firstParam, parseRecordId, withParams } from "@/components/workspace/url-state";
 import { closedHandovers, CLOSED_HANDOVER_STATUSES, HANDOVER_HISTORY_PAGE, HANDOVER_PARAM, OPEN_HANDOVER_STATUSES, parseHistoryPage, splitOpenHandovers } from "@/lib/projects/handover-list";
 import { AssignPmForm, HandoverDecision } from "./handover-actions";
+import { HandoverInputsSection } from "@/components/projects/handover-inputs-section";
 
 export const metadata = { title: "Handovers" };
 
@@ -119,6 +120,7 @@ export default async function HandoversPage({ searchParams }: { searchParams?: P
             {canChoose ? <AssignPmForm handoverId={h.id} people={people} current={h.pm_user_id} /> : h.status === "submitted" ? <Muted>Only a founder, or someone they gave PM assignment to, can name the Project Manager.</Muted> : null}
             {/* The same read-only brief Sales sees on the enquiry's handover page (one component), so the two sides cannot drift. An accepted brief is frozen by the database. */}
             {h.status === "accepted" ? <Muted>Accepted brief, kept as agreed: it can no longer be changed, by Sales or by anyone else.</Muted> : null}
+            <HandoverInputsSection handoverId={h.id} canReceive={h.pm_user_id === ctx.userId} retryHref={`/projects/handovers?${HANDOVER_PARAM}=${h.id}`} />
             <HandoverBrief h={h} clarification={clarificationOf(h)} salesHref={salesHref(h)} parties={partiesBy.get(h.id)} />
             {salesHref(h) ? <Link href={salesHref(h) as string} className="inline-block text-sm font-medium text-accent underline-offset-4 hover:underline" data-testid="handover-open-enquiry">Open the enquiry in Sales ({h.crm_reference})</Link> : null}
           </div>
