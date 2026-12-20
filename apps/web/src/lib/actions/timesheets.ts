@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { resolveInitialApprover } from "./approvals";
 
 async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>>) {
@@ -110,23 +111,27 @@ export async function submitTimesheet(timesheetId: string): Promise<{ error: str
   const resolved = await resolveInitialApprover(supabase, "timesheet", employee.company_id, employee.id, employee.userId);
   if ("error" in resolved) return resolved;
 
-  const { data, error } = await supabase.rpc("submit_timesheet", { p_timesheet_id: timesheetId });
+  const { data, error } = await callOnce(() => supabase.rpc("submit_timesheet", { p_timesheet_id: timesheetId }));
   revalidatePath("/timesheets");
   revalidatePath(`/timesheets/${timesheetId}`);
   revalidatePath("/approvals");
-  if (error) return { error: timesheetRefusal(error.message, "The timesheet was not submitted. It is still a draft: check it and try again.") };
-  if (data !== "submitted" && data !== "already_submitted") return { error: "The timesheet may not have been submitted. Reload the page and check its status." };
-  return { error: null };
+  if (data === "submitted" || data === "already_submitted") return { error: null };
+  if (error && (TIMESHEET_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not submitted. It is still a draft: check it and try again.") };
+  // No answer (lost connection or lost reply): it may have been submitted. Read it once; never say "still a draft" on a guess.
+  const now = await freshStatus(supabase, "timesheets", timesheetId);
+  if (now === "submitted" || now === "pending_approval") return { error: null };
+  return { error: COULD_NOT_CONFIRM };
 }
 
 /** One database call (cancel_timesheet): the timesheet is cancelled and every open approval step is closed in the same transaction. */
 export async function cancelTimesheet(timesheetId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("cancel_timesheet", { p_timesheet_id: timesheetId });
+  const { data, error } = await callOnce(() => supabase.rpc("cancel_timesheet", { p_timesheet_id: timesheetId }));
   revalidatePath("/timesheets");
   revalidatePath(`/timesheets/${timesheetId}`);
   revalidatePath("/approvals");
-  if (error) return { error: timesheetRefusal(error.message, "The timesheet was not cancelled. Reload the page and check its status.") };
-  if (data !== "cancelled" && data !== "already_cancelled") return { error: "The timesheet may not have been cancelled. Reload the page and check its status." };
-  return { error: null };
+  if (data === "cancelled" || data === "already_cancelled") return { error: null };
+  if (error && (TIMESHEET_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: timesheetRefusal(error.message, "The timesheet was not cancelled. Reload the page and check its status.") };
+  if ((await freshStatus(supabase, "timesheets", timesheetId)) === "cancelled") return { error: null };
+  return { error: COULD_NOT_CONFIRM };
 }

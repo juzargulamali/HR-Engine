@@ -2694,6 +2694,10 @@ export interface Database {
         Args: { p_request_id: string };
         Returns: undefined;
       };
+      submit_payroll_run: {
+        Args: { p_run_id: string };
+        Returns: string;
+      };
       submit_reimbursement_claim: {
         Args: { p_claim_id: string };
         Returns: string;

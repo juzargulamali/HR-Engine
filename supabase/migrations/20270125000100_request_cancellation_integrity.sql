@@ -10,6 +10,7 @@
 --      closure of every pending approval step IN THE SAME TRANSACTION as a cancellation, on every write path (direct writes too).
 --   2. approval_source_guard: an approval step of a claim / timesheet can be created or decided only while the request itself is
 --      waiting (submitted / pending_approval), exists, and has no other open step. A decided or closed step is never reopened.
+--      A claim with no expense line is never approved, advanced or newly routed (it can be rejected or cancelled).
 --   3. claim_line_claim_lock: an expense line changes only under the claim's row lock and only while it is a draft (so the last line
 --      cannot be removed while a submit is in flight).
 --   4. submit_reimbursement_claim / cancel_reimbursement_claim / submit_timesheet / cancel_timesheet: one transaction each, an honest
@@ -139,6 +140,16 @@ begin
       raise exception 'This % was cancelled by the person who sent it, so there is nothing to decide. Refresh the page.', v_noun using errcode = '23514';
     end if;
     raise exception 'This % is no longer waiting for a decision (status: %). Refresh the page.', v_noun, v_status using errcode = '23514';
+  end if;
+
+  -- A claim with no expense is never approved, advanced or newly routed. Drafts cannot be submitted empty (request_status_guard); this covers
+  -- a claim that was already submitted empty before this file. It can still be rejected by its approver or cancelled by its owner.
+  if new.entity_type = 'reimbursement_claim' and (tg_op = 'INSERT' or new.decision = 'approved')
+     and not exists (select 1 from reimbursement_claim_lines l where l.claim_id = new.entity_id and l.amount > 0) then
+    if tg_op = 'INSERT' then
+      raise exception 'This claim has no expense, so it cannot be sent for a decision. Cancel it and start a new claim.' using errcode = '23514';
+    end if;
+    raise exception 'This claim has no expense, so it cannot be approved. Reject it, or ask the person who sent it to cancel it.' using errcode = '23514';
   end if;
 
   if tg_op = 'INSERT' and exists (

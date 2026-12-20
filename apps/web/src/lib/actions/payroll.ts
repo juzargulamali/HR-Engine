@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
+import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, ENCASHMENT_QUANTITY_FIXED, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
 
 const createRunSchema = z.object({
@@ -46,6 +47,9 @@ export async function regenerateLines(runId: string): Promise<{ error: string | 
   return { error: error?.message ?? null };
 }
 
+/** Refusals written for the person by submit_payroll_run(), the status guard, the encashment hold and the approval routing. */
+const PAYROLL_REFUSALS = /^(Payroll run not found|This payroll run |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver|.*on hold)/;
+
 export async function submitPayrollRun(runId: string, companyId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const {
@@ -61,37 +65,23 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
   const resolved = await resolveInitialApprover(supabase, "payroll_export_run", companyId, "", user.id); // employee_id unused for payroll's role-based steps
   if ("error" in resolved) return resolved;
 
-  // Only a DRAFT is submitted. An old page, a second request or a retry after a lost reply finds the run already moved on: nothing is written
-  // and the answer says so (the database refuses the same moves for a direct write: payroll_runs_status_transition_guard).
-  const { data: moved, error: updateError } = await supabase.from("payroll_export_runs").update({ status: "submitted" }).eq("id", runId).eq("status", "draft").select("id");
-  if (updateError) { revalidatePath(`/payroll/${runId}`); return { error: updateError.message }; }
-  if (!moved || moved.length === 0) {
-    const { data: now, error: readError } = await supabase.from("payroll_export_runs").select("status").eq("id", runId).maybeSingle();
-    revalidatePath("/payroll");
-    revalidatePath(`/payroll/${runId}`);
-    if (readError || !now) return { error: "This run was not submitted, and its current status could not be loaded. Reload the page to see where it stands." };
-    return { error: `This run was not submitted again: it is no longer a draft (status: ${String(now.status).replace(/_/g, " ")}). Nothing was changed. This page has been refreshed.` };
-  }
-
-  const { error: approvalError } = await supabase.rpc("create_initial_approval", {
-    p_entity_type: "payroll_export_run",
-    p_entity_id: runId,
-  });
-  if (approvalError) {
-    // Without this, a failure here leaves the run stuck "submitted" with no approval step and no one able to act on it. It goes back to
-    // draft (not cancelled) so Finance can press "Submit for approval" again. The recovery only ever undoes THIS submit: it matches a run
-    // that is still "submitted", and the database refuses it once an approval step exists, so it cannot undo another request's success.
-    const { data: reverted, error: revertError } = await supabase.from("payroll_export_runs").update({ status: "draft" }).eq("id", runId).eq("status", "submitted").select("id");
-    revalidatePath("/payroll");
-    revalidatePath(`/payroll/${runId}`);
-    if (!revertError && reverted && reverted.length === 1) return { error: `Could not route this run for approval, so it was reverted to draft: ${approvalError.message}. Please try submitting again.` };
-    return { error: `Could not route this run for approval: ${approvalError.message}. It was not changed back to draft, because it has moved on or is already with an approver. Reload the page to see where it stands.` };
-  }
-
+  // ONE database call (submit_payroll_run): the status move and the first approval step succeed or fail together, as the signed-in person.
+  // Only a draft is submitted; a repeat on a run already waiting changes nothing. The call is made once and never resent.
+  const { data, error } = await callOnce(() => supabase.rpc("submit_payroll_run", { p_run_id: runId }));
   revalidatePath("/payroll");
   revalidatePath(`/payroll/${runId}`);
   revalidatePath("/approvals");
-  return { error: null };
+  if (data === "submitted" || data === "already_submitted") return { error: null };
+  // The database refused: the whole call was rolled back, so the run, its lines and its history are as they were.
+  if (error && databaseAnswered(error)) {
+    const message = error.message ?? "";
+    if (PAYROLL_REFUSALS.test(message)) return { error: /Reload the page|Nothing was changed/.test(message) ? message : `${message} Nothing was changed.` };
+    return { error: `Could not submit this run for approval: ${message || "the database refused it"}. Nothing was changed.` };
+  }
+  // No answer (lost connection or lost reply): the run may have been submitted. Read it once; never report a draft on a guess.
+  const now = await freshStatus(supabase, "payroll_export_runs", runId);
+  if (now === "submitted" || now === "pending_approval") return { error: null };
+  return { error: COULD_NOT_CONFIRM };
 }
 
 export async function markPayrollSent(runId: string): Promise<{ error: string | null }> {

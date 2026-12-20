@@ -3,6 +3,8 @@
 --
 -- What the counts mean. Rows 2 to 9 are records that existed before the correction. The migration does NOT change any of them:
 --   * a pending step on a cancelled, decided or missing request can no longer be decided (the database refuses) and no longer shows in the approver's queue or counts;
+--   * a claim already submitted with no expense (row 7) stays where it is: it can no longer be approved or sent to an approver, only rejected by its approver or
+--     cancelled by the person who sent it. Nothing is rejected or cancelled automatically;
 --   * a claim that was cancelled and then approved, or already exported, is left exactly as it is. Whether to reverse it is an OWNER DECISION (flagged, not repaired).
 -- What this cannot tell (row 14): history older than the audit log, or changed outside the app, leaves no trace to count.
 select 1 as row_no, 'check' as kind, 'the tables this correction guards exist (claims, claim lines, timesheets, approvals)' as check_name,

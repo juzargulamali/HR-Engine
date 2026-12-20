@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
+import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { resolveInitialApprover } from "./approvals";
 import { addNumberedClaimLine } from "@enginious-hr/domain";
 import { discardHrUpload, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
@@ -192,13 +193,17 @@ export async function submitClaim(claimId: string): Promise<{ error: string | nu
   const resolved = await resolveInitialApprover(supabase, "reimbursement_claim", employee.company_id, employee.id, employee.userId);
   if ("error" in resolved) return resolved;
 
-  const { data, error } = await supabase.rpc("submit_reimbursement_claim", { p_claim_id: claimId });
+  const { data, error } = await callOnce(() => supabase.rpc("submit_reimbursement_claim", { p_claim_id: claimId }));
   revalidatePath("/reimbursements");
   revalidatePath(`/reimbursements/${claimId}`);
   revalidatePath("/approvals");
-  if (error) return { error: claimRefusal(error.message, "The claim was not submitted. It is still a draft: check it and try again.") };
-  if (data !== "submitted" && data !== "already_submitted") return { error: "The claim may not have been submitted. Reload the page and check its status." };
-  return { error: null };
+  if (data === "submitted" || data === "already_submitted") return { error: null };
+  // The database refused (nothing changed): its own words when they are written for the person, one plain sentence otherwise.
+  if (error && (CLAIM_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not submitted. It is still a draft: check it and try again.") };
+  // No answer (lost connection or lost reply): the claim may have been submitted. Read it once; never say "still a draft" on a guess.
+  const now = await freshStatus(supabase, "reimbursement_claims", claimId);
+  if (now === "submitted" || now === "pending_approval") return { error: null };
+  return { error: COULD_NOT_CONFIRM };
 }
 
 /**
@@ -208,13 +213,15 @@ export async function submitClaim(claimId: string): Promise<{ error: string | nu
  */
 export async function cancelClaim(claimId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("cancel_reimbursement_claim", { p_claim_id: claimId });
+  const { data, error } = await callOnce(() => supabase.rpc("cancel_reimbursement_claim", { p_claim_id: claimId }));
   revalidatePath("/reimbursements");
   revalidatePath(`/reimbursements/${claimId}`);
   revalidatePath("/approvals");
-  if (error) return { error: claimRefusal(error.message, "The claim was not cancelled. Reload the page and check its status.") };
-  if (data !== "cancelled" && data !== "already_cancelled") return { error: "The claim may not have been cancelled. Reload the page and check its status." };
-  return { error: null };
+  if (data === "cancelled" || data === "already_cancelled") return { error: null };
+  if (error && (CLAIM_REFUSALS.test(error.message ?? "") || databaseAnswered(error))) return { error: claimRefusal(error.message, "The claim was not cancelled. Reload the page and check its status.") };
+  // No answer: the claim may have been cancelled. Read it once; never say "not cancelled" on a guess.
+  if ((await freshStatus(supabase, "reimbursement_claims", claimId)) === "cancelled") return { error: null };
+  return { error: COULD_NOT_CONFIRM };
 }
 
 /**

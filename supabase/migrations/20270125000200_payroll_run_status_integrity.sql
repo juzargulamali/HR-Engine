@@ -18,14 +18,29 @@
 --      This also means a step left pending on a run that is not waiting (possible before this correction) can no longer be decided.
 -- Trusted contexts (migrations, the service role, owner SQL: no signed-in person) are not restricted, as with the existing payroll guards.
 -- Currencies, amounts, approval routes, the sent-date rule, the correction rules and the leave-encashment hold are untouched.
+--   3. submit_payroll_run(): the status move and the first approval step in one transaction (see section 3 below).
 -- Additive and repeatable. Independent of 20270125000100 (either can be installed, rolled back or re-applied without the other).
 
-create or replace function public.payroll_run_has_approval_step(p_run_id uuid)
-returns boolean language sql stable security definer set search_path = public, pg_temp as $$
-  select exists (select 1 from approvals a where a.entity_type = 'payroll_export_run' and a.entity_id = p_run_id);
+-- Whether a run has any approval step (or, with p_pending_only, a step still waiting for a decision). Finance cannot read approval rows
+-- directly, and the status guard and submit_payroll_run() below run as the signed-in person, so this definer helper answers for them. It
+-- answers ONLY an active Finance person of the run's own company; anyone else (ordinary staff, another company, a deactivated account,
+-- a signed-out caller) is refused and learns nothing.
+drop function if exists public.payroll_run_has_approval_step(uuid);   -- an earlier draft of this file: unscoped, one argument
+create or replace function public.payroll_run_has_approval_step(p_run_id uuid, p_pending_only boolean default false)
+returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_company uuid;
+begin
+  select r.company_id into v_company from payroll_export_runs r where r.id = p_run_id;
+  if auth.uid() is null or v_company is null or not public.pay_session_active() or not public.has_role('finance'::app_role, v_company) then
+    raise exception 'Not allowed' using errcode = '42501';
+  end if;
+  return exists (select 1 from approvals a where a.entity_type = 'payroll_export_run' and a.entity_id = p_run_id
+                 and (not coalesce(p_pending_only, false) or a.decision = 'pending'));
+end;
 $$;
-revoke all on function public.payroll_run_has_approval_step(uuid) from public, anon;
-grant execute on function public.payroll_run_has_approval_step(uuid) to authenticated;
+revoke all on function public.payroll_run_has_approval_step(uuid, boolean) from public, anon;
+grant execute on function public.payroll_run_has_approval_step(uuid, boolean) to authenticated;
 
 create or replace function public.payroll_run_status_transition_guard()
 returns trigger language plpgsql set search_path = public, pg_temp as $$
@@ -90,3 +105,50 @@ drop trigger if exists approvals_payroll_run_guard on public.approvals;
 create trigger approvals_payroll_run_guard
   before insert or update of decision on public.approvals
   for each row execute function public.approval_payroll_run_guard();
+
+-- ---------------------------------------------------------------------------------------------------------------- 3. submit in one transaction
+-- "Submit for approval" as ONE call: the status move and the first approval step succeed or fail together, so a reply lost on the way back
+-- can never leave a run submitted with nobody to decide it. It runs as the signed-in person (SECURITY INVOKER): the row policies, the
+-- active-session guard, the leave-encashment hold, the status guard above and create_initial_approval()'s own checks (workflow, approver,
+-- no self-approval) all apply exactly as they do to the two separate requests the earlier web build makes.
+--   'submitted'          the draft was submitted and routed now; or a run found submitted with NO approval step at all (a lost reply of the
+--                        earlier two-request build) was routed now, at the explicit request of its company's Finance
+--   'already_submitted'  the run is already waiting on a pending step: nothing changed (double press, lost reply, second tab)
+-- Anything else is refused with the run's status. A failure rolls everything back: the draft, its lines and its history are untouched.
+create or replace function public.submit_payroll_run(p_run_id uuid)
+returns text language plpgsql set search_path = public, pg_temp as $$
+declare
+  v_status request_status;
+  v_moved integer;
+begin
+  select r.status into v_status from payroll_export_runs r where r.id = p_run_id for update;
+  if not found then
+    raise exception 'Payroll run not found, or it is not yours to submit.' using errcode = 'P0002';
+  end if;
+
+  if v_status = 'draft' then
+    update payroll_export_runs set status = 'submitted' where id = p_run_id and status = 'draft';
+    get diagnostics v_moved = row_count;
+    if v_moved <> 1 then
+      raise exception 'Payroll run not found, or it is not yours to submit.' using errcode = 'P0002';
+    end if;
+    perform create_initial_approval('payroll_export_run', p_run_id);
+    return 'submitted';
+  end if;
+
+  if v_status in ('submitted', 'pending_approval') then
+    if public.payroll_run_has_approval_step(p_run_id, true) then
+      return 'already_submitted';
+    end if;
+    if v_status = 'submitted' and not public.payroll_run_has_approval_step(p_run_id) then
+      perform create_initial_approval('payroll_export_run', p_run_id);
+      return 'submitted';
+    end if;
+    raise exception 'This payroll run is marked % but no approval step is open for it. Nothing was changed. It needs the administrator.', replace(v_status::text, '_', ' ') using errcode = '23514';
+  end if;
+
+  raise exception 'This payroll run is no longer a draft (status: %), so it cannot be submitted again. Reload the page to see where it stands.', replace(v_status::text, '_', ' ') using errcode = '23514';
+end;
+$$;
+revoke all on function public.submit_payroll_run(uuid) from public, anon;
+grant execute on function public.submit_payroll_run(uuid) to authenticated;

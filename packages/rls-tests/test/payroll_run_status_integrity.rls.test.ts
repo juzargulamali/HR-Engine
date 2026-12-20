@@ -273,6 +273,134 @@ describe.each([
     expect((await run(id)).status).toBe("pending_approval");
   });
 
+  // ---- Second QA round: submit_payroll_run() keeps the status move and the first approval step in one transaction.
+  const rpc = async (user: string, id: string) => (await as(user, `select submit_payroll_run($1) as r`, [id])).rows[0]!.r as string;
+
+  it("QA2-1 (the defect, both builds): the two-request submit whose reply is lost after the status write leaves a submitted run nobody can decide", async () => {
+    const id = await draftRun();
+    // Request 1 commits; its reply never reaches the browser, so request 2 (the routing) is never sent.
+    await as(U.gen, `update payroll_export_runs set status = 'submitted' where id = $1 and status = 'draft'`, [id]);
+    expect(await run(id)).toMatchObject({ status: "submitted", lines: 1 });
+    expect(await steps(id)).toEqual([]);
+    // The corrected-once app's next press only submits a draft: it changes nothing and routes nothing.
+    expect((await as(U.gen, `update payroll_export_runs set status = 'submitted' where id = $1 and status = 'draft'`, [id])).rowCount).toBe(0);
+    expect(await steps(id)).toEqual([]);
+    if (before) return;
+    // AFTER: an explicit "Submit for approval" by the company's Finance routes that run, once. Nothing is rerouted on its own.
+    expect(await rpc(U.gen, id)).toBe("submitted");
+    expect(await steps(id)).toMatchObject([{ step_order: 1, decision: "pending", approver_id: U.fin }]);
+    expect(await rpc(U.gen, id)).toBe("already_submitted");
+    expect(await steps(id)).toHaveLength(1);
+    expect(await history(id)).toEqual(["new>draft", "draft>submitted"]);
+  });
+
+  it.runIf(!before)("QA2-1: one call submits and routes; a lost reply, a double press and two calls at once leave exactly one step", async () => {
+    const id = await draftRun();
+    expect(await rpc(U.gen, id)).toBe("submitted"); // suppose this answer never arrived...
+    expect(await run(id)).toMatchObject({ status: "submitted", lines: 1, total: 500, authorized_by: null, sent_at: null });
+    expect(await steps(id)).toMatchObject([{ step_order: 1, decision: "pending", approver_id: U.fin }]); // never the generator
+    expect(await rpc(U.gen, id)).toBe("already_submitted"); // ...the next press says so and changes nothing
+    expect(await steps(id)).toHaveLength(1);
+    expect(await history(id)).toEqual(["new>draft", "draft>submitted"]);
+
+    const twice = await draftRun();
+    const both = await Promise.all([rpc(U.gen, twice), rpc(U.gen, twice)]);
+    expect([...both].sort()).toEqual(["already_submitted", "submitted"]);
+    expect(await steps(twice)).toHaveLength(1);
+    expect(await history(twice)).toEqual(["new>draft", "draft>submitted"]);
+
+    // The normal path carries on from there, and a repeat while the chief has it is still only "already submitted".
+    await decide(U.fin, (await steps(id))[0]!.id, "approved");
+    expect(await rpc(U.gen, id)).toBe("already_submitted");
+    expect((await run(id)).status).toBe("pending_approval");
+    expect(await steps(id)).toHaveLength(2);
+    await decide(U.ceo, (await steps(id))[1]!.id, "approved");
+    expect(await run(id)).toMatchObject({ status: "approved", authorized_by: U.ceo, lines: 1, total: 500 });
+  });
+
+  it.runIf(!before)("QA2-1: a failure before routing completes leaves the draft exactly as it was, and it can be submitted afterwards", async () => {
+    const id = await draftRun();
+    const was = await run(id);
+    await admin(`delete from user_roles where user_id = '${U.fin}' and role = 'finance'`); // only the generator holds Finance: step 1 cannot be routed (no self-approval)
+    try {
+      await expect(rpc(U.gen, id)).rejects.toThrow();
+      expect(await run(id)).toEqual(was); // still a draft, same line, no stamp
+      expect(await steps(id)).toEqual([]);
+      expect(await history(id)).toEqual(["new>draft"]); // the status move was rolled back with the failed routing
+    } finally {
+      await admin(`insert into user_roles (user_id, role, company_id, granted_at) values ('${U.fin}', 'finance', '${COMPANY}', now() - interval '30 days')`);
+    }
+    // The leave-encashment hold refuses the whole call too.
+    const held = await draftRun();
+    await admin(`insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency) values ('${held}', '${E.emp}', 'leave_encashment', 'Fictional encashment', 1, 'AED')`);
+    await expect(rpc(U.gen, held)).rejects.toThrow(/on hold/);
+    expect((await run(held)).status).toBe("draft");
+    expect(await steps(held)).toEqual([]);
+    expect(await rpc(U.gen, id)).toBe("submitted");
+    expect(await steps(id)).toHaveLength(1);
+  });
+
+  it.runIf(!before)("QA2-1: a stale tab after approval, after sending, after rejection or after cancelling is refused and nothing changes", async () => {
+    const approved = await approvedRun();
+    const sent = await approvedRun();
+    await as(U.gen, `update payroll_export_runs set sent_at = now() where id = $1`, [sent]);
+    const rejected = await draftRun();
+    await rpc(U.gen, rejected);
+    await decide(U.fin, (await steps(rejected))[0]!.id, "rejected");
+    const cancelled = await draftRun();
+    await as(U.gen, `update payroll_export_runs set status = 'cancelled' where id = $1`, [cancelled]);
+    for (const id of [approved, sent, rejected, cancelled]) {
+      const was = await run(id);
+      const stepsWere = await steps(id);
+      const historyWas = await history(id);
+      await expect(rpc(U.gen, id)).rejects.toThrow(NOT_A_DRAFT);
+      expect(await run(id)).toEqual(was); // status, lines and total, who authorised it and when, the sent date
+      expect(await steps(id)).toEqual(stepsWere);
+      expect(await history(id)).toEqual(historyWas);
+    }
+  });
+
+  it.runIf(!before)("QA2-1: who may submit is unchanged, and a waiting run with no open step is refused rather than rerouted", async () => {
+    const id = await draftRun();
+    for (const user of [U.finOther, U.emp, U.ceo]) await expect(rpc(user, id)).rejects.toThrow(/not found, or it is not yours/);
+    await expect(rpc(U.finGone, id)).rejects.toThrow();
+    await expect(db.seed(`set role anon; select submit_payroll_run('${id}')`)).rejects.toThrow(/permission denied/);
+    await db.seed("reset role");
+    expect(await run(id)).toMatchObject({ status: "draft", lines: 1 });
+    expect(await steps(id)).toEqual([]);
+
+    // A historical oddity (a decided step, nothing pending, run still marked submitted): not repaired by a button press.
+    const odd = await draftRun();
+    await rpc(U.gen, odd);
+    await admin(`update approvals set decision = 'approved', decided_at = now() where entity_id = '${odd}'`);
+    const stepsWere = await steps(odd);
+    await expect(rpc(U.gen, odd)).rejects.toThrow(/no approval step is open for it\. Nothing was changed/);
+    expect((await run(odd)).status).toBe("submitted");
+    expect(await steps(odd)).toEqual(stepsWere);
+  });
+
+  // The helper is created by this migration; its first draft (reviewed head bb1a38c5) answered anyone signed in.
+  it.runIf(!before)("QA2-2: the approval-step helper answers only an active Finance person of the run's own company", async () => {
+    const id = await draftRun();
+    await submit(U.gen, id);
+    const ask = (user: string, sig: string) => as(user, `select payroll_run_has_approval_step(${sig}) as r`.replace("$1", "$1::uuid"), [id]).then((r) => r.rows[0]!.r as boolean);
+    for (const user of [U.emp, U.finOther, U.finGone, U.ceo]) {
+      await expect(ask(user, "$1")).rejects.toThrow(/Not allowed/);
+      await expect(ask(user, "$1, true")).rejects.toThrow(/Not allowed/);
+      await expect(as(user, `select payroll_run_has_approval_step($1) as r`, [randomUUID()])).rejects.toThrow(/Not allowed/); // an unknown run looks the same
+    }
+    await expect(db.seed(`set role anon; select payroll_run_has_approval_step('${id}')`)).rejects.toThrow(/permission denied/);
+    await db.seed("reset role");
+    expect(await ask(U.gen, "$1")).toBe(true);
+    expect(await ask(U.fin, "$1, true")).toBe(true);
+    // ...and the guard it serves still works for Finance.
+    await expect(as(U.gen, `update payroll_export_runs set status = 'draft' where id = $1`, [id])).rejects.toThrow(WITH_APPROVER);
+    const free = await draftRun();
+    await as(U.gen, `update payroll_export_runs set status = 'submitted' where id = $1`, [free]); // the earlier build's first request, no step yet
+    expect((await as(U.gen, `select payroll_run_has_approval_step($1) as r`, [free])).rows[0]!.r).toBe(false);
+    expect((await as(U.gen, `update payroll_export_runs set status = 'draft' where id = $1 and status = 'submitted'`, [free])).rowCount).toBe(1); // its recovery still works
+  });
+
   it.runIf(!before)("the leave-encashment hold still decides first", async () => {
     const id = await draftRun();
     await admin(`insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency) values ('${id}', '${E.emp}', 'leave_encashment', 'Fictional encashment', 1, 'AED')`);

@@ -210,6 +210,84 @@ describe.each([
     await as(U.fin, `delete from payroll_export_runs where id = $1`, [run]); // a draft run: releases the valid claim for the other tests
   });
 
+  // ------------------------------------------------------------------------------------------------ second QA round, item 3
+  // A claim that was ALREADY submitted with no expense before this correction (the new submit rule only protects drafts). Built the way
+  // history left it: submitted normally, then its expense removed by a trusted write, so both builds start from the same rows.
+  it("QA2-3: a previously submitted claim with no expense cannot be approved, advanced or freshly routed; rejecting and cancelling still work", async () => {
+    const legacyEmpty = async (amount = 40) => {
+      const id = await draftClaim("emp", [amount]);
+      await legacySubmit(U.emp, "reimbursement_claims", "reimbursement_claim", id);
+      return id;
+    };
+    const strip = (id: string) => admin(`delete from reimbursement_claim_lines where claim_id = '${id}'`);
+    const NO_EXPENSE_APPROVE = /This claim has no expense, so it cannot be approved\. Reject it, or ask the person who sent it to cancel it\./;
+    const NO_EXPENSE_ROUTE = /This claim has no expense, so it cannot be sent for a decision\. Cancel it and start a new claim\./;
+
+    // (a) waiting on its first step
+    const a = await legacyEmpty();
+    await strip(a);
+    expect(await claim(a)).toEqual({ status: "submitted", total: 0, lines: 0 });
+    const aStep = (await steps(a))[0]!;
+    // (b) waiting on its second step (step one was approved while it still had an expense)
+    const b = await legacyEmpty(2011.99);
+    await decide(U.mgr, (await steps(b))[0]!.id, "approved");
+    await strip(b);
+    const bStep = (await steps(b))[1]!;
+    expect(bStep).toMatchObject({ step_order: 2, decision: "pending" });
+    // (c) submitted with no step at all (an earlier routing failure)
+    const c = await draftClaim("emp", [40]);
+    await as(U.emp, `update reimbursement_claims set status = 'submitted' where id = $1`, [c]);
+    await strip(c);
+    // (d), (e) two more like (a), to reject and to cancel
+    const d = await legacyEmpty();
+    await strip(d);
+    const e = await legacyEmpty();
+    await strip(e);
+
+    if (before) {
+      // The defect: all three paths succeed and the claim is approved at AED 0.00.
+      await as(U.emp, `select create_initial_approval('reimbursement_claim', $1)`, [c]);
+      expect((await steps(c)).map((x) => x.decision)).toEqual(["pending"]); // fresh routing
+      await decide(U.mgr, aStep.id, "approved");
+      expect(await claim(a)).toEqual({ status: "approved", total: 0, lines: 0 }); // approval
+      await decide(bStep.approver_id!, bStep.id, "approved");
+      expect((await claim(b)).status).toBe("approved"); // advancement to the end
+      return;
+    }
+
+    await expect(decide(U.mgr, aStep.id, "approved")).rejects.toThrow(NO_EXPENSE_APPROVE);
+    await expect(decide(bStep.approver_id!, bStep.id, "approved")).rejects.toThrow(NO_EXPENSE_APPROVE);
+    await expect(as(U.emp, `select create_initial_approval('reimbursement_claim', $1)`, [c])).rejects.toThrow(NO_EXPENSE_ROUTE);
+    await expect(as(U.emp, `select submit_reimbursement_claim($1)`, [c])).rejects.toThrow(NO_EXPENSE_ROUTE); // the repeat-submit path routes a step-less claim: refused too
+    expect(await claim(a)).toEqual({ status: "submitted", total: 0, lines: 0 });
+    expect((await claim(b)).status).toBe("pending_approval");
+    expect(await claim(c)).toEqual({ status: "submitted", total: 0, lines: 0 });
+    expect((await steps(a)).map((x) => x.decision)).toEqual(["pending"]);
+    expect((await steps(b)).map((x) => x.decision)).toEqual(["approved", "pending"]);
+    expect(await steps(c)).toEqual([]);
+    // A repeat submit of one that IS waiting still answers "already submitted" and changes nothing.
+    expect((await as(U.emp, `select submit_reimbursement_claim($1) as r`, [a])).rows[0].r).toBe("already_submitted");
+    expect(await steps(a)).toHaveLength(1);
+
+    // Zero export lines: none of them reaches a payroll run.
+    const run = randomUUID();
+    await as(U.fin, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 3, 2032, $3)`, [run, COMPANY, U.fin]);
+    await as(U.fin, `select generate_payroll_export_lines($1)`, [run]);
+    expect(await admin(`select 1 from payroll_export_lines where source_reference_type = 'reimbursement_claim' and source_reference_id in ('${a}', '${b}', '${c}', '${d}', '${e}')`)).toEqual([]);
+    await as(U.fin, `delete from payroll_export_runs where id = $1`, [run]);
+
+    // The legitimate ways out are untouched: the approver may reject, the owner may cancel (every case, with or without a step).
+    await decide(U.mgr, (await steps(d))[0]!.id, "rejected", "No expense on it");
+    expect((await claim(d)).status).toBe("rejected");
+    for (const id of [a, b, c, e]) expect((await as(U.emp, `select cancel_reimbursement_claim($1) as r`, [id])).rows[0].r).toBe("cancelled");
+    expect((await steps(a)).concat(await steps(b), await steps(e)).filter((x) => x.decision === "pending")).toEqual([]);
+    // Nothing was disposed of automatically, and a valid claim is unaffected.
+    const valid = await draftClaim("other", [87]);
+    await as(U.other, `select submit_reimbursement_claim($1)`, [valid]);
+    await decide(U.mgr, (await steps(valid))[0]!.id, "approved");
+    expect(await claim(valid)).toEqual({ status: "approved", total: 87, lines: 1 });
+  });
+
   if (before) return;
 
   // ================================================================================================ AFTER only
@@ -625,8 +703,15 @@ describe("installing on a database that already holds mismatches (no silent repa
     await expect(as(U.mgr, `select decide_leave_approval($1, 'rejected', 'late')`, [staleStep])).rejects.toThrow(WITHDRAWN);
     expect(await everything()).toEqual(snapshot); // a refused decision leaves the old rows exactly as they were (owner decision, not a repair)
 
+    // The claim that was submitted empty before the install: its step is still there, but it cannot be approved; nothing was disposed of.
+    const emptyStep = (await admin<{ id: string }>(`select a.id from approvals a join reimbursement_claims c on c.id = a.entity_id where a.entity_type = 'reimbursement_claim' and a.decision = 'pending' and c.status = 'submitted' and not exists (select 1 from reimbursement_claim_lines l where l.claim_id = c.id)`));
+    expect(emptyStep).toHaveLength(1);
+    await expect(as(U.mgr, `select decide_leave_approval($1, 'approved', null)`, [emptyStep[0]!.id])).rejects.toThrow(/has no expense, so it cannot be approved/);
+    expect(await everything()).toEqual(snapshot);
+
     const v = await info("c1appr_20_verify_readonly.sql");
     for (const row of Object.values(v).filter((x) => x.kind === "check")) expect(row.result, row.check_name).toBe("OK");
+    expect(v["expense claims waiting for a decision with no expense (cannot be approved; reject or cancel: owner or approver decision, nothing automatic)"]!.result).toBe("1");
     const p = await info("c1appr_00_preflight_readonly.sql");
     expect(p["already installed? (the three triggers present)"]!.result).toBe("yes (re-apply is safe)");
     expect(p["cancelled expense claims that still have a pending approval step"]!.result).toBe("1"); // still reported after install
