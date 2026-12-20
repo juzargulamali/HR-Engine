@@ -61,7 +61,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.",
     "steps": [
       "Open Approvals from the menu or from My Day.",
-      "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it."
+      "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
+      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim."
     ],
     "links": [
       {
@@ -741,7 +742,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open My Reimbursements and choose a claim, or start a new one there.",
       "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
-      "Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled."
+      "Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
+      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet."
     ],
     "links": [
       {
