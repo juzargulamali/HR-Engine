@@ -4,26 +4,43 @@ import { useState, useTransition } from "react";
 import { decideApproval } from "@/lib/actions/approvals";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 export function DecisionButtons({ approvalId }: { approvalId: string }) {
-  const [pending, startTransition] = useTransition();
+  const [pendingT, startTransition] = useTransition();
+  // Off while a save of unknown outcome has not been compared with the server: a decision is never sent twice by accident.
+  const held = useWritesHeld();
+  const pending = pendingT || held;
   const [error, setError] = useState<string | null>(null);
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  const interruptedText = useInterruptedText(interrupted);
+  const shown = error ?? interruptedText;
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
 
   function approve() {
     if (!window.confirm("Approve this request?")) return;
     startTransition(async () => {
-      const result = await decideApproval({ approvalId, decision: "approved" });
-      setError(result.error);
+      setInterrupted(null);
+      try {
+        const result = await decideApproval({ approvalId, decision: "approved" });
+        setError(result.error);
+      } catch {
+        setInterrupted("your decision");
+      }
     });
   }
 
   function confirmReject() {
     startTransition(async () => {
-      const result = await decideApproval({ approvalId, decision: "rejected", comments: reason.trim() || undefined });
-      setError(result.error);
-      if (!result.error) setRejecting(false);
+      setInterrupted(null);
+      try {
+        const result = await decideApproval({ approvalId, decision: "rejected", comments: reason.trim() || undefined });
+        setError(result.error);
+        if (!result.error) setRejecting(false);
+      } catch {
+        setInterrupted("your decision");
+      }
     });
   }
 
@@ -45,7 +62,7 @@ export function DecisionButtons({ approvalId }: { approvalId: string }) {
             Confirm reject
           </Button>
         </div>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {shown ? <p className="text-sm text-destructive">{shown}</p> : null}
       </div>
     );
   }
@@ -60,7 +77,7 @@ export function DecisionButtons({ approvalId }: { approvalId: string }) {
           Reject
         </Button>
       </div>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {shown ? <p className="text-sm text-destructive">{shown}</p> : null}
     </div>
   );
 }

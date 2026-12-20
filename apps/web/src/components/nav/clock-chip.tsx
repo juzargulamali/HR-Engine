@@ -35,7 +35,9 @@ export function ClockChip({ openSince, serverNowIso, unknown = false, className 
       <span className={cn("os-top-ctl flex h-9 flex-none gap-1 pl-3 pr-1 text-os-ui font-medium in-[.os-signature]:pointer-coarse:min-h-[40px]!", className)}>
         <Link href="/attendance-clock" aria-label="Attendance status could not be loaded. Open the attendance clock to check." className="flex items-center gap-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <Clock className="h-3.5 w-3.5 flex-none" aria-hidden />
-          <span className="whitespace-nowrap">Clock status unknown</span>
+          {/* A shorter visible label on narrow phones, so the header is not wider than the screen (a wider page pushes the fixed bottom notices off the visible area). The link keeps its full accessible description. */}
+          <span className="whitespace-nowrap min-[420px]:hidden">Status unknown</span>
+          <span className="hidden whitespace-nowrap min-[420px]:inline">Clock status unknown</span>
         </Link>
         <button
           type="button"

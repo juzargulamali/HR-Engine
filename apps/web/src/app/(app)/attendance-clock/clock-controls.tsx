@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
+import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 type WorkMode = "office" | "wfh" | "site_work" | "client_meeting" | "business_travel";
 
@@ -45,7 +46,13 @@ export function ClockControls({
   colleagues: { id: string; name: string }[];
 }) {
   const [pending, startTransition] = useTransition();
+  // While a save of unknown outcome has not been compared with the server (see ConnectionStatus), the buttons stay off so nothing is sent twice.
+  const held = useWritesHeld();
+  const off = pending || held;
   const [error, setError] = useState<string | null>(null);
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  const interruptedText = useInterruptedText(interrupted);
+  const shown = error ?? interruptedText;
   const [notice, setNotice] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
 
@@ -68,22 +75,28 @@ export function ClockControls({
       return;
     }
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
-      const location = workMode === "site_work" ? await captureLocation() : undefined;
-      const result = await clockIn({
-        workMode,
-        projectName: projectName.trim() || undefined,
-        projectLeadEmployeeId: projectLeadEmployeeId || undefined,
-        location,
-      });
-      setError(result.error);
-      if (!result.error) {
-        resetForm();
-        if (location) {
-          const note = locationNote(location);
-          if (note) setNotice(note);
+      try {
+        const location = workMode === "site_work" ? await captureLocation() : undefined;
+        const result = await clockIn({
+          workMode,
+          projectName: projectName.trim() || undefined,
+          projectLeadEmployeeId: projectLeadEmployeeId || undefined,
+          location,
+        });
+        setError(result.error);
+        if (!result.error) {
+          resetForm();
+          if (location) {
+            const note = locationNote(location);
+            if (note) setNotice(note);
+          }
         }
+      } catch {
+        // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
+        setInterrupted("your clock-in");
       }
     });
   }
@@ -94,36 +107,48 @@ export function ClockControls({
       return;
     }
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
-      const closingLocation = currentWorkMode === "site_work" ? await captureLocation() : undefined;
-      const openingLocation = workMode === "site_work" ? await captureLocation() : undefined;
-      const result = await switchWorkSegment({
-        workMode,
-        projectName: projectName.trim() || undefined,
-        projectLeadEmployeeId: projectLeadEmployeeId || undefined,
-        closingLocation,
-        openingLocation,
-      });
-      setError(result.error);
-      if (!result.error) {
-        resetForm();
-        const note = (closingLocation && locationNote(closingLocation)) || (openingLocation && locationNote(openingLocation));
-        if (note) setNotice(note);
+      try {
+        const closingLocation = currentWorkMode === "site_work" ? await captureLocation() : undefined;
+        const openingLocation = workMode === "site_work" ? await captureLocation() : undefined;
+        const result = await switchWorkSegment({
+          workMode,
+          projectName: projectName.trim() || undefined,
+          projectLeadEmployeeId: projectLeadEmployeeId || undefined,
+          closingLocation,
+          openingLocation,
+        });
+        setError(result.error);
+        if (!result.error) {
+          resetForm();
+          const note = (closingLocation && locationNote(closingLocation)) || (openingLocation && locationNote(openingLocation));
+          if (note) setNotice(note);
+        }
+      } catch {
+        // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
+        setInterrupted("the change of work mode");
       }
     });
   }
 
   function handleClockOut() {
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
-      const location = currentWorkMode === "site_work" ? await captureLocation() : undefined;
-      const result = await clockOut({ location });
-      setError(result.error);
-      if (!result.error && location) {
-        const note = locationNote(location);
-        if (note) setNotice(note);
+      try {
+        const location = currentWorkMode === "site_work" ? await captureLocation() : undefined;
+        const result = await clockOut({ location });
+        setError(result.error);
+        if (!result.error && location) {
+          const note = locationNote(location);
+          if (note) setNotice(note);
+        }
+      } catch {
+        // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
+        setInterrupted("your clock-out");
       }
     });
   }
@@ -163,7 +188,7 @@ export function ClockControls({
       {!isClockedIn ? (
         <div className="space-y-4">
           {workModeFields}
-          <Button disabled={pending} onClick={handleClockIn}>
+          <Button disabled={off} onClick={handleClockIn}>
             {pending ? "Clocking in…" : "Clock In"}
           </Button>
         </div>
@@ -171,26 +196,26 @@ export function ClockControls({
         <div className="space-y-4 border-t border-border pt-4">
           {workModeFields}
           <div className="flex gap-2">
-            <Button disabled={pending} onClick={handleSwitch}>
+            <Button disabled={off} onClick={handleSwitch}>
               {pending ? "Switching…" : "Switch work mode"}
             </Button>
-            <Button variant="outline" disabled={pending} onClick={() => setSwitching(false)}>
+            <Button variant="outline" disabled={off} onClick={() => setSwitching(false)}>
               Cancel
             </Button>
           </div>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={pending} onClick={() => setSwitching(true)}>
+          <Button variant="outline" disabled={off} onClick={() => setSwitching(true)}>
             Switch work mode
           </Button>
-          <Button variant="destructive" disabled={pending} onClick={handleClockOut}>
+          <Button variant="destructive" disabled={off} onClick={handleClockOut}>
             {pending ? "Clocking out…" : "Clock Out"}
           </Button>
         </div>
       )}
       {notice ? <Alert variant="warning">{notice}</Alert> : null}
-      {error ? <Alert variant="destructive">{error}</Alert> : null}
+      {shown ? <Alert variant="destructive">{shown}</Alert> : null}
     </div>
   );
 }

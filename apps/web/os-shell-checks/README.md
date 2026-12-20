@@ -217,3 +217,21 @@ node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-self
 # node os-shell-checks/dob-form-flow.mjs            # real browser: populated HR form (correct the date, older prefilled form keeps the newer date, outdated explicit edit refused, removal checkbox) and the self-service form (own date visible, no date input, phone saved); restores the data
 # node os-shell-checks/privbd-gate-check.mjs <url> [<url>...]   # Stage C gate: asks each deployment for /api/release-capability; a 404 or a missing flag prints HOLD / GATE CLOSED (exit 1)
 # Finance-only login (PR #122 follow-up): seed/boundary-fixtures.sh adds fin.only@e2e.local (Fiona, Finance grant on the UAE company, no HR/executive/manager/admin role); the gateway and browser checks cover it per private field with a populated metadata control.
+
+## Installable app (Stage 6A)
+
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-flow.mjs   # manifest and icons before sign-in, no worker, shortcuts, install sheet, offline bar, 390/820/1280 px light and dark, display session kept on /tv, QR decode (sets and restores one display flag on the local test account fin@)
+BASE_URL=http://127.0.0.1:3100 RESTART_CMD=<script that restarts next start with another VERCEL_GIT_COMMIT_SHA> node os-shell-checks/pwa-update-flow.mjs   # build A to build B on the same address (start the first server with VERCEL_GIT_COMMIT_SHA=aaaaaaa1)
+```
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-workflow-flow.mjs   # the four shortcuts against real workflows: content per person, attendance rows before/after, no camera or write, clock, approval, task, scan, sheet fit, focus, standalone Back, spent install prompt
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-resume-flow.mjs     # sign-out then Back, revoked, deactivated, account switch, lost grant, temporary failure, offline
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-flow.mjs  # offline before an action, committed save with the answer lost, retry, one approval
+```
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-resume-pending-flow.mjs     # every kind of return with the identity answer and the page read HELD, then released
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-pending-flow.mjs  # an uncertain save stays locked until the page is re-read; failed read, Check again, offline refusal, approval
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-delayed-refresh-flow.mjs  # delayed page reads: a read delivered while hidden again, the old Sales screen after identity 2, a newer loss, Check again during a pending read, a data read that fails (revokes and restores one LOCAL table privilege), offline refusal; writes a request trace
+```
+After a reset and a seed, run `notify pgrst, 'reload schema'` on the local database before a flow (a stale data-service cache shows "could not load"). Simulated devices only (Playwright emulation); physical-device results are in `docs/enginious-os/modules/pwa-installable-app.md` section 9.

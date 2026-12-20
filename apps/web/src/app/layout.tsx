@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Manrope, Sora } from "next/font/google";
 import { cn } from "@/lib/utils";
 import "./globals.css";
@@ -8,6 +8,7 @@ import "./os-sig-my-day.css";
 import "./os-sig-projects.css";
 import "./os-sig-sales-chat.css";
 import "./os-sig-modules.css";
+import { PWA_NAME, PWA_THEME_COLOR } from "@/lib/pwa/config";
 
 const manrope = Manrope({ subsets: ["latin"], variable: "--font-manrope" });
 const sora = Sora({ subsets: ["latin"], variable: "--font-sora" });
@@ -15,7 +16,12 @@ const sora = Sora({ subsets: ["latin"], variable: "--font-sora" });
 export const metadata: Metadata = {
   title: { default: "ENGINIOUS OS", template: "%s · ENGINIOUS OS" },
   description: "ENGINIOUS OS — Enginious's internal operations platform: people, attendance, leave and Sales & CRM.",
+  // The installable app (manifest at /manifest.webmanifest, built by app/manifest.ts). The launcher label is "Enginious OS"; installing stays optional.
+  applicationName: PWA_NAME,
+  appleWebApp: { capable: true, title: PWA_NAME, statusBarStyle: "black" },
 };
+
+export const viewport: Viewport = { themeColor: PWA_THEME_COLOR };
 
 // Runs before paint, straight from the server-rendered <head> — the only
 // way to apply a stored light-mode choice without a dark-then-light flash

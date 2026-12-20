@@ -89,5 +89,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // `os-preview` is the design-only ENGINIOUS OS preview: static sample data, no session, no database.
   // It is hidden in Production by its own layout gate (app/os-preview/_lib/gate.ts).
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|os-preview(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  // `manifest.webmanifest` (the installable app's manifest, static, no data) must load before sign-in, so a browser can read it on the sign-in page: exactly that one file is excluded. The launcher icons
+  // (/pwa/*.png and the apple icon) are already covered by the image-extension exclusion. No worker file exists, so none is excluded.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|manifest\\.webmanifest$|os-preview(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
 };
