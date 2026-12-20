@@ -222,3 +222,7 @@ Phone order: what needs you first, then your tasks (`docs/os-my-day.md`).
 
 
 **Signature shell (Phase 1B S1, draft PR, not merged):** the signed-in shell (floating sidebar and top bar, workspace panel, Chat/JARVIS and record-panel positions, project band with tabs) is restyled; routes, menus and permissions are unchanged. See `modules/signature-design.md`.
+
+## Account menu: Install Enginious OS (Stage 6A, draft PR; not merged)
+
+The account menu (`components/nav/user-menu.tsx`: bottom of the desktop sidebar, and inside the Open menu drawer on phone and tablet) has one added item, **Install Enginious OS**, between Appearance and Sign out. It opens a sheet with install steps for the current device and "Show other devices"; it is hidden when the page already runs as the installed app. Static public files added: `/manifest.webmanifest`, `/pwa/icon-192.png`, `/pwa/icon-512.png`, `/pwa/icon-maskable-512.png` (readable before sign-in; the proxy excludes only the manifest by name, the icons by the existing image rule). The four quick actions on the installed icon open `/attendance-clock`, `/projects/work`, `/approvals`, `/inventory/scan`; they only open screens. Details, limits and the pending items: [`modules/pwa-installable-app.md`](./modules/pwa-installable-app.md). A red offline bar and a "new version" bar (never reloads by itself) are shown at the top level of every signed-in screen.

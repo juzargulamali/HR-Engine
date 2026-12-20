@@ -217,3 +217,11 @@ node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-self
 # node os-shell-checks/dob-form-flow.mjs            # real browser: populated HR form (correct the date, older prefilled form keeps the newer date, outdated explicit edit refused, removal checkbox) and the self-service form (own date visible, no date input, phone saved); restores the data
 # node os-shell-checks/privbd-gate-check.mjs <url> [<url>...]   # Stage C gate: asks each deployment for /api/release-capability; a 404 or a missing flag prints HOLD / GATE CLOSED (exit 1)
 # Finance-only login (PR #122 follow-up): seed/boundary-fixtures.sh adds fin.only@e2e.local (Fiona, Finance grant on the UAE company, no HR/executive/manager/admin role); the gateway and browser checks cover it per private field with a populated metadata control.
+
+## Installable app (Stage 6A)
+
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-flow.mjs   # manifest and icons before sign-in, no worker, shortcuts, install sheet, offline bar, 390/820/1280 px light and dark, display session kept on /tv, QR decode (sets and restores one display flag on the local test account fin@)
+BASE_URL=http://127.0.0.1:3100 RESTART_CMD=<script that restarts next start with another VERCEL_GIT_COMMIT_SHA> node os-shell-checks/pwa-update-flow.mjs   # build A to build B on the same address (start the first server with VERCEL_GIT_COMMIT_SHA=aaaaaaa1)
+```
+Simulated devices only (Playwright emulation); physical-device results are in `docs/enginious-os/modules/pwa-installable-app.md` section 9.
