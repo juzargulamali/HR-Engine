@@ -21,8 +21,9 @@ export function EvidencePanel({ projectId, versionId, canRecheck }: { projectId:
   return (
     <div className={`rounded-md border p-2 text-xs ${v.state === "verified" ? "border-emerald-300" : "border-amber-400"}`} data-testid={`evidence-${v.state}`} role="status">
       <p className="font-medium">{WORDS[v.state]}</p>
-      {v.protectedItemId ? <p className="mt-0.5 text-muted-foreground">Protected copy item {v.protectedItemId}, version {v.protectedVersionId}, {v.sizeBytes} bytes, SHA-256 <span className="font-mono">{v.sha256?.slice(0, 16)}…</span></p> : null}
-      {canRecheck ? <Button type="button" size="sm" variant="outline" className="mt-1" disabled={pending} onClick={recheck}>Check the protected copy again</Button> : null}
+      {v.canAct && v.sha256 ? <p className="mt-0.5 text-muted-foreground">{v.sizeBytes} bytes, SHA-256 <span className="font-mono">{v.sha256.slice(0, 16)}…</span></p> : null}
+      {v.canAct === false ? <p className="mt-0.5 text-muted-foreground">{v.detailsUnavailable ? "The details could not be loaded just now. The status above is unchanged." : "Microsoft is not available to you on this record, so the copy cannot be re-checked here."} The stored review file stays available to open.</p> : null}
+      {canRecheck && v.canAct ? <Button type="button" size="sm" variant="outline" className="mt-1" disabled={pending} onClick={recheck}>Check the protected copy again</Button> : null}
       {note ? <p className="mt-1">{note}</p> : null}
     </div>
   );

@@ -18,6 +18,12 @@ export async function approveWithFreshCheck(projectId: string, versionId: string
   const st = await client.rpc("proj_pilot_evidence_state", { p_version: versionId });
   if (st.error) return { kind: "blocked", message: "The file evidence could not be loaded, so this cannot be approved yet. Try again." };
   if (st.data === "none") return { kind: "ordinary" };                                        // not a cloud submission: the ordinary approval applies
+  // The version names its own project and answers only inside the pilot; the project the screen sent must be that one. Checked BEFORE any cloud contact.
+  const own = await client.rpc("proj_protected_copy_get", { p_version: versionId });
+  if (own.error) return { kind: "blocked", message: "The file evidence could not be loaded, so this cannot be approved yet. Try again." };
+  const owned = (own.data ?? null) as { project_id?: string } | null;
+  if (!owned) return { kind: "blocked", message: "This file was submitted from Microsoft. Microsoft is not available to you on this record, so it cannot be approved here." };
+  if (owned.project_id !== projectId) return { kind: "blocked", message: "This version does not belong to this project, so it cannot be approved here." };
   const scope = await scopeOf(client, "project", projectId);
   if (!scope) return { kind: "blocked", message: "The project could not be loaded, so this cannot be approved yet." };
   const rt = await runtimeFor(client, scope);

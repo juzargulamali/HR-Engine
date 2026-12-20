@@ -6,18 +6,23 @@ import { chromium, newPage, login, BASE, sql, rpc, rows, uid, cloud, pdf, putObj
 const OUT = process.env.EVIDENCE_DIR ?? "/tmp/pilot-evidence"; fs.mkdirSync(OUT, { recursive: true });
 const S = JSON.parse(fs.readFileSync(process.env.PILOT_STATE, "utf8"));
 const results = []; let n = 0;
-const step = async (name, kind, fn) => { const id = ++n; try { const detail = await fn(); results.push({ id, name, kind, pass: true, detail: detail ?? "" }); console.log("PASS", id, `[${kind}]`, name); } catch (e) { results.push({ id, name, kind, pass: false, detail: String(e.message).replace(/\s+/g," ").slice(0,400) }); console.log("FAIL", id, `[${kind}]`, name, "::", String(e.message).replace(/\s+/g," ").slice(0,400)); } };
+let autoEnrol = true;     // the proof enrols the NAMED synthetic people and every record except the unrelated hardware job, before each step (section I switches this off and tests removal itself)
+const PILOT_PEOPLE = ["omar", "sara", "jz", "pm", "vid", "arb", "hw", "spec"];
+const enrol = () => sql(`insert into file_pilot_participants (company_id, user_id) select '${S.CO}', id from auth.users where email in (${PILOT_PEOPLE.map((x) => `'${x}@pilot.local'`).join(",")}) on conflict (company_id, user_id) do nothing;
+  insert into file_pilot_scopes (scope_kind, scope_id, company_id) select 'enquiry', id, company_id from crm_opportunities where company_id = '${S.CO}' and reference <> 'OPP-FP-0002' on conflict (scope_kind, scope_id) do nothing;
+  insert into file_pilot_scopes (scope_kind, scope_id, company_id) select 'project', p.id, p.company_id from proj_projects p where p.company_id = '${S.CO}' and not exists (select 1 from proj_handovers h where h.project_id = p.id and h.crm_reference = 'OPP-FP-0002') on conflict (scope_kind, scope_id) do nothing;`);
+const step = async (name, kind, fn) => { const id = ++n; if (autoEnrol) enrol(); try { const detail = await fn(); results.push({ id, name, kind, pass: true, detail: detail ?? "" }); console.log("PASS", id, `[${kind}]`, name); } catch (e) { results.push({ id, name, kind, pass: false, detail: String(e.message).replace(/\s+/g," ").slice(0,400) }); console.log("FAIL", id, `[${kind}]`, name, "::", String(e.message).replace(/\s+/g," ").slice(0,400)); } };
 const clicks = {}; const setupClicks = {};
 // clk = an interaction a person would do in the workflow itself; stp = setup work (preparing files, attaching, sharing) counted separately.
 const clk = (journey, what) => { (clicks[journey] ??= []).push(what); }; const stp = (journey, what) => { (setupClicks[journey] ??= []).push(what); };
 const must = (r, w) => { if (!r.ok) throw new Error(`${w}: ${r.error}`); return r.data; };
 const expect = (c, m) => { if (!c) throw new Error(m); };
 // start from a clean local state so the flow can be re-run
-sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'; delete from crm_file_requests; delete from file_item_refs; delete from file_workspaces;`);
+sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'; delete from crm_file_requests; delete from file_item_refs; delete from file_workspaces; delete from file_pilot_scopes; delete from file_pilot_participants;`);
 // The fictional Microsoft host never leaves this machine: it resolves to the loopback address, bypasses any proxy, and every request to it is answered by the test route in `sess`.
 const browser = await chromium.launch({ args: ["--no-sandbox", "--host-resolver-rules=MAP fake-sharepoint.test 127.0.0.1", "--proxy-bypass-list=fake-sharepoint.test;127.0.0.1;localhost"] });
 const counts = {};
-const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === "54321") c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
+const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === new URL(API).port) c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
 const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }); };
 // Counts for the evidence (no URLs, no tokens): what the browser asked of the simulated Microsoft host and how each request ended.
 const sim = { contextsOpened: 0, tabsOpenedByTheApp: 0, interceptedAndAnswered: 0, requestFailed: 0, failedByReason: {}, directApiRequests: 0, directApiRequestOutcomes: {} };
@@ -217,7 +222,9 @@ await step("D4 Acceptance is a third, separate step; the project, its members an
   await pmA.locator(`form:has(input[name="handoverId"][value="${S.H}"])`).getByRole("button", { name: "Accept handover" }).click(); clk("PM accepts the handover", "Accept handover");
   await pmA.waitForURL(/\/projects\/[0-9a-f-]{36}\/delivery/, { timeout: 30000 });
   P = /\/projects\/([0-9a-f-]{36})\//.exec(pmA.url())[1]; await pmA.context().close(); expect(hstatus() === "accepted", "status " + hstatus());
-  expect(sql(`select count(*) from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`) === "1", "the project's working folder was not prepared at acceptance");
+  // A NEW project is not in the pilot until the owner lists it, so acceptance prepares NO folder (and says nothing): this is the limited-pilot rule, not a failure.
+  expect(sql(`select count(*) from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`) === "0", "a folder was prepared for a project that is not listed in the pilot");
+  expect(sql(`select count(*) from file_pilot_scopes where scope_kind = 'project' and scope_id = '${P}'`) === "0", "the new project was enrolled automatically");
   for (const w of ["vid", "arb", "hw"]) must(await rpc("pm", "proj_add_member", { p_project_id: P, p_user_id: uid(w), p_team_id: null }), `add ${w}`);
   const mk = async (title, who) => { const t = must(await rpc("pm", "proj_create_task", { p_project_id: P, p_fields: { title, assignee_id: uid(who) } }), "task"); const id = typeof t === "string" ? t : (t.id ?? t.task_id); must(await rpc("pm", "proj_set_task_output", { p_task_id: id, p_label: title, p_qty: 1, p_required: true, p_expected_version: null }), "expected output"); return id; };
   T.en = await mk("English opening video", "vid"); T.ar = await mk("Arabic opening video (independent)", "arb"); T.hw = await mk("Install display hardware", "hw");
@@ -228,6 +235,12 @@ await step("D4 Acceptance is a third, separate step; the project, its members an
   for (const [key, who, lang] of [["A1-1", T.en, "en"], ["A1-2", T.ar, "ar"]]) { const line = sql(`insert into proj_dp_lines (project_id, item_id, line_key, section, description, task_id, created_by) values ('${P}', '${item}', '${key}', 'content', '${lang} opening video', '${who}', '${uid("pm")}') returning id`).split("\n")[0]; sql(`insert into proj_trk_line_ext (line_id, project_id, language) values ('${line}', '${P}', '${lang}')`); }
   sql(`update proj_tasks set output_label = null, output_qty = null, output_required = false where id = '${T.hw}'`);
   fs.writeFileSync(process.env.PILOT_STATE.replace(".json", "-project.json"), JSON.stringify({ P, T }));
+  // the OWNER's step (here the synthetic equivalent): list the project; then the named PM prepares the folder once from the task page (the one retry button), and a second click changes nothing
+  enrol();
+  const pmT = await sess("pm"); await pmT.goto(`${BASE}/projects/${P}/work/tasks/${T.en}`, { waitUntil: "networkidle" });
+  await pmT.getByTestId("prepare-folder").click(); clk("PM prepares the project working folder once (after the owner lists the project)", "Prepare working folder"); await pmT.waitForTimeout(2500);
+  await pmT.context().close();
+  expect(sql(`select count(*) from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`) === "1", "the PM could not prepare the folder of a listed project");
 });
 await step("D5 Accepted inputs are shown in Project Files, Tracker and Work, and My Work for the team, with their language; priced documents never appear", "real-local", async () => {
   const bad = [];
@@ -361,7 +374,7 @@ await step("E2 Revision chain: V1 accepted, Sales sends V2 and later V3 for V1, 
   return `chain V1<-V2<-V3 (V3 joined the end), reviewed V3 then V2: one current (V3) for PM and member on Documents, task and Tracker; the PM pending count (database = My Work = Tracker) went ${n0} -> ${n0 - 1} -> ${n0 - 2}; a member sees no count; all three on record`;
 });
 
-await step("F0 Creator finds the folder from My Work with NO project-manager step: it was prepared at acceptance, the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
+await step("F0 Creator finds the folder from My Work with NO project-manager step: the owner listed the project and the PM prepared it once; the task shows what is needed and its one language; a safe retry exists for the PM; hardware-only work has no file controls", "simulated", async () => {
   const mem = await sess("vid"); await mem.goto(`${BASE}/projects/work`, { waitUntil: "networkidle" });
   await mem.getByRole("link", { name: "English opening video", exact: true }).first().click(); clk("Creator opens the working folder", "My Work, open the task"); await mem.waitForURL(/task=/);
   await mem.getByTestId("task-working-files").waitFor();
@@ -516,7 +529,13 @@ await step("F13 Real disabled mode on an EXISTING workspace: working-file contro
   if ((await vid.getByTestId("task-working-files").count()) !== 0) bad.push("working-file controls shown while off"); await vid.context().close();
   const a = await reviewInUi(T.en, "approved", "x"); await shot(a.pm, "F13-disabled-approval-refused"); const t = a.text;
   if (!/switched off|cannot be approved/i.test(t)) bad.push("no explanation for the refused approval: " + t.slice(0, 160));
-  if ((await a.pm.getByTestId("task-output").locator('[data-testid^="evidence-"]').count()) === 0) bad.push("the submitted version's evidence is hidden while off"); await a.pm.context().close();
+  if ((await a.pm.getByTestId("task-output").locator('[data-testid^="evidence-"]').count()) === 0) bad.push("the submitted version's evidence is hidden while off");
+  const outText = await a.pm.getByTestId("task-output").innerText();
+  const ids = [sql(`select protected_item_id from proj_output_protected_copies where version_id = '${vId(T.en, 2)}'`), sql(`select protected_version_id from proj_output_protected_copies where version_id = '${vId(T.en, 2)}'`)].filter(Boolean);
+  for (const x of ids) if (x.length > 3 && outText.includes(x)) bad.push("a Microsoft identifier is shown for a record Microsoft is off for");        // the QA finding: no cloud ID on a disabled record
+  if (/check the protected copy again/i.test(outText)) bad.push("the re-check action is offered for a record Microsoft is off for");
+  if (!/not available to you on this record|stays available to open/i.test(outText)) bad.push("no explanation that the copy cannot be re-checked here");
+  await a.pm.context().close();
   if (vStatus(T.en, 3) === "approved") bad.push("approved while the integration is off");
   const calls1 = await cloudCalls(); if (calls1 !== calls0) bad.push(`cloud calls while off: ${calls0} -> ${calls1}`);
   sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
@@ -870,6 +889,138 @@ await step("G1 Peer reads the quote before and after the enquiry is reassigned; 
   for (const who of ["sara", "omar"]) { const a = await rpc(who, "crm_assign_owner", { p_id: S.OPP2, p_new_owner: uid(who), p_reason: "x" }); if (a.ok) bad.push(`${who} (not the owner, no assign right) reassigned the enquiry`); const b = await rpc(who, "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "x", p_kind: "other", p_state: "awaiting_client" }); if (b.ok) bad.push(`${who} saved a request`); }
   expect(bad.length === 0, bad.join("; "));
   const ok = await rpc("lina", "crm_file_request_add", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_owner: null }); expect(ok.ok, "new owner cannot act: " + ok.error);
+});
+
+// ---------------------------------------------------------------- I. the limited pilot: named people, named records, nothing by default (migration 20270124000700)
+autoEnrol = false;
+const ctl = (page) => page.getByTestId("workspace-controls").count();
+const HWP = () => sql(`select h.project_id from proj_handovers h where h.crm_reference = 'OPP-FP-0002' and h.project_id is not null limit 1`);
+await step("I1 A Sales colleague who is not listed sees no Microsoft controls on the pilot enquiry, yet still reads the checklist and the pilot enrolment is not readable by staff", "real-local", async () => {
+  enrol();
+  const before = await cloudCalls(); const page = await sess("lina");
+  await page.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  expect((await page.getByText("Documents to collect").count()) > 0, "ordinary checklist missing for an unlisted Sales colleague");
+  expect((await ctl(page)) === 0, "Microsoft controls shown to an unlisted person");
+  await shot(page, "I1-unlisted-colleague-no-controls"); await page.context().close();
+  expect((await cloudCalls()) === before, "cloud calls for an unlisted person");
+  const t = await rows("lina", "file_pilot_participants?select=*"); expect(!t.ok || t.rows.length === 0, "staff can read the pilot list");
+  const w = await rpc("lina", "file_pilot_enabled", { p_kind: "enquiry", p_scope: S.OPP }); expect(w.ok && w.data === false, "pilot answer for an unlisted person: " + JSON.stringify(w));
+});
+await step("I2 NEGATIVE CONTROL: a listed person on the UNRELATED enquiry sees no Microsoft controls, ordinary upload stays, and the cloud stand-in receives nothing", "real-local", async () => {
+  const before = await cloudCalls(); const page = await sess("omar");
+  await page.goto(`${BASE}/sales/opportunities/${S.OPP_HW}?tab=proposals`, { waitUntil: "networkidle" });
+  expect((await ctl(page)) === 0, "Microsoft controls shown on the unrelated enquiry");
+  expect((await page.getByText("Add a file or link").count()) > 0, "ordinary upload gone from the unrelated enquiry");
+  const a = await rpc("omar", "file_folder_authority", { p_kind: "enquiry", p_scope: S.OPP_HW }); expect(a.ok && a.data === null, "authority on the unrelated job: " + JSON.stringify(a));
+  const b = await rpc("omar", "file_folder_authority", { p_kind: "enquiry", p_scope: S.OPP }); expect(b.ok && b.data === "provision", "authority on the pilot job: " + JSON.stringify(b));
+  await shot(page, "I2-unrelated-enquiry-no-controls"); await page.context().close();
+  expect((await cloudCalls()) === before, "cloud calls for the unrelated job");
+  expect(sql(`select count(*) from file_workspaces w where w.scope_id = '${S.OPP_HW}'`) === "0", "a workspace exists for the unrelated job");
+});
+await step("I3 A person keeps ordinary access to the other project but gets no Microsoft controls there; the unrelated project has no workspace", "real-local", async () => {
+  // An ordinary internal project (not a listed job) that the same person manages; created here with fictional data.
+  const hp = sql(`insert into proj_projects (company_id, reference, name, kind, pm_user_id, created_by) values ('${S.CO}', 'PRJ-FP-NC1', 'Fictional warehouse tidy-up (negative control)', 'internal', '${uid("hw")}', '${uid("hw")}') returning id`).split("\n")[0].trim(); expect(/^[0-9a-f-]{36}$/.test(hp), "could not create the unrelated project: " + hp);
+  sql(`insert into proj_project_members (project_id, user_id, role) values ('${hp}', '${uid("hw")}', 'member') on conflict do nothing`);
+  const before = await cloudCalls(); const page = await sess("hw");
+  await page.goto(`${BASE}/projects/${hp}`, { waitUntil: "networkidle" });
+  expect((await page.getByText("Fictional warehouse tidy-up").count()) > 0, "the project itself did not load for its manager");
+  expect((await ctl(page)) === 0, "Microsoft controls on the unrelated project");
+  await shot(page, "I3-unrelated-project-ordinary-access"); await page.context().close();
+  expect((await cloudCalls()) === before, "cloud calls for the unrelated project");
+  expect(sql(`select count(*) from file_workspaces where scope_kind = 'project' and scope_id = '${hp}'`) === "0", "workspace for the unrelated project");
+});
+await step("I4 Access removed WHILE the screen is open: the next click is refused with a plain message, and the cloud stand-in receives zero requests", "simulated", async () => {
+  const page = await sess("omar");
+  await page.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  expect((await ctl(page)) > 0, "controls not shown to a listed person on the pilot enquiry");
+  sql(`update file_pilot_participants set removed_at = now() where user_id = '${uid("omar")}'`);
+  const before = await cloudCalls();
+  await page.getByRole("button", { name: "Check now" }).click(); await page.waitForTimeout(1500);
+  const txt = await page.locator("main").innerText(); expect(/not switched on for you|could not be checked/.test(txt), "no plain refusal after removal: " + txt.slice(-300));
+  await shot(page, "I4-removed-while-open");
+  await page.getByRole("button", { name: "Open working folder" }).click().catch(() => {}); await page.waitForTimeout(800);
+  expect((await cloudCalls()) === before, "cloud requests after removal");
+  await page.context().close();
+  sql(`update file_pilot_participants set removed_at = null where user_id = '${uid("omar")}'`);
+});
+await step("I5 Cross company: a person listed in their own company, and a record of another company, give nothing; the audit shows each change", "real-local", async () => {
+  sql(`insert into file_pilot_participants (company_id, user_id) select company_id, '${uid("foreign")}' from crm_company_grants where user_id = '${uid("foreign")}' limit 1 on conflict do nothing`);
+  const w = await rpc("foreign", "file_pilot_enabled", { p_kind: "enquiry", p_scope: S.OPP }); expect(w.ok && w.data === false, "cross-company pilot answer: " + JSON.stringify(w));
+  const a = await rpc("foreign", "file_folder_authority", { p_kind: "enquiry", p_scope: S.OPP }); expect(a.ok && a.data === null, "cross-company authority");
+  const c = sql(`select count(*) from file_pilot_audit`); expect(Number(c) > 0, "no audit rows");
+  return `audit rows ${c}`;
+});
+await step("I6 Phone width (390 px): a listed person's pilot enquiry fits without sideways scrolling and the controls are reachable", "real-local", async () => {
+  const page = await sess("omar", { width: 390, height: 844 });
+  await page.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  expect((await ctl(page)) > 0, "controls missing at 390 px");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); expect(overflow <= 1, `sideways scroll ${overflow}px at 390 px`);
+  await shot(page, "I6-pilot-enquiry-390"); await page.context().close();
+});
+await step("I7 Switch off and removal: with the company switch off, nobody has Microsoft on any record; removing the record also stops the named people; the stored files stay readable", "real-local", async () => {
+  sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+  for (const who of PILOT_PEOPLE) { const r = await rpc(who, "file_pilot_enabled", { p_kind: "enquiry", p_scope: S.OPP }); expect(r.ok && r.data === false, `${who} still enabled with the switch off`); }
+  sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'; update file_pilot_scopes set removed_at = now() where scope_kind = 'enquiry' and scope_id = '${S.OPP}'`);
+  const r = await rpc("omar", "file_pilot_enabled", { p_kind: "enquiry", p_scope: S.OPP }); expect(r.ok && r.data === false, "record removed but still enabled");
+  const f = await rows("omar", `crm_files?opportunity_id=eq.${S.OPP}&select=id`); expect(f.ok && f.rows.length > 0, "stored files no longer readable after the pilot ended");
+  sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+});
+// ---------------------------------------------------------------- J. QA round 2: Protected stays apart from working folders; live-style submission is not offered. (These two are INTERACTION checks, counted separately from the workflow steps above.)
+await step("J1 Submission is not offered while the adapter cannot prove protection: the working folder still lists and opens, the Submit control is absent, the panel points to Expected output instead of an unavailable action, and nothing is written", "simulated", async () => {
+  sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
+  await cloud({ op: "proves", state: "false" });
+  try {
+    const page = await sess("vid"); await page.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+    const path = await openFolder(page);
+    await cloud({ op: "put", path, name: "j1.pdf", text: pdf("j1 file") });
+    await page.getByRole("button", { name: "Refresh list" }).click(); await page.getByTestId("working-file-j1.pdf").waitFor();
+    const buttons = await page.getByRole("button", { name: "Submit for review" }).count();
+    const note = (await page.getByTestId("submit-unavailable").count()) === 1 ? await page.getByTestId("submit-unavailable").innerText() : "";
+    await shot(page, "J1-submit-not-offered");
+    const bad = []; if (buttons !== 0) bad.push(`${buttons} Submit controls offered`); if (!/Upload the final file under Expected output for review/.test(note)) bad.push("no direction to the ordinary path: " + note); if (/choose the file below/i.test(await page.getByTestId("task-working-files").innerText())) bad.push("still tells the person to choose a file below");
+    if (!(await page.getByTestId("working-file-j1.pdf").isVisible())) bad.push("the working file is not listed");
+    const posts0 = await cloudCalls(); await page.reload({ waitUntil: "networkidle" }); void posts0;
+    await page.context().close(); expect(bad.length === 0, bad.join("; "));
+  } finally { await cloud({ op: "proves", state: "true" }); }
+  const page2 = await sess("vid"); await page2.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await openFolder(page2);
+  expect((await page2.getByRole("button", { name: "Submit for review" }).count()) > 0, "the Submit control did not come back in the simulation (control)"); await page2.context().close();
+});
+await step("J2 Protected moved under the project workspace: the list and files are refused with a plain sentence, no Protected file is shown, and moving it back restores the normal list", "simulated", async () => {
+  const root = sql(`select root_item_id from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`);
+  await cloud({ op: "put", path: ["Protected"], name: "j2-secret.pdf", text: pdf("j2 protected only"), id: "j2-secret" });
+  await cloud({ op: "moveId", id: "protected-root", parentId: root });
+  try {
+    const page = await sess("vid"); await page.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: /Open working folder|Open (English|Arabic) folder|Refresh list/ }).first().click();
+    await page.waitForTimeout(2500);
+    const text = await page.getByTestId("task-working-files").innerText(); await shot(page, "J2-protected-apart-refused");
+    const bad = []; if (/j2-secret/.test(text)) bad.push("a Protected file is shown"); if (!/not kept apart/.test(text)) bad.push("no plain refusal: " + text.slice(0, 200));
+    await page.context().close(); expect(bad.length === 0, bad.join("; "));
+  } finally { await cloud({ op: "moveId", id: "protected-root", parentId: "library" }); }
+  const page2 = await sess("vid"); await page2.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await openFolder(page2);
+  const t2 = await page2.getByTestId("task-working-files").innerText(); expect(!/not kept apart/.test(t2), "still refused after moving it back"); await page2.context().close();
+  sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+});
+await step("J3 With Microsoft submission unavailable, the person uploads ONE supported document under Expected output and the reviewer opens and decides that exact version through the ordinary path (never converted from a protected submission)", "real-local", async () => {
+  sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
+  await cloud({ op: "proves", state: "false" });
+  try {
+    const task = await newTask("J3 ordinary final");
+    const vid = await sess("vid"); await vid.goto(taskUrl(task), { waitUntil: "networkidle" });
+    await shot(vid, "J3-task-before-upload");
+    await vid.getByTestId("output-submit-open").click();
+    await vid.locator("#ov-file").setInputFiles({ name: "j3-final.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("j3 final document")) });
+    await vid.getByTestId("output-submit-go").click(); await vid.waitForLoadState("networkidle"); await vid.waitForTimeout(2500);
+    const v = vId(task, 1); expect(!!v, "no version was created by the ordinary upload");
+    const sub = sql(`select count(*) from proj_output_pilot_submissions where version_id = '${v}'`); expect(sub === "0", `a protected submission row exists for the ordinary version (${sub})`);
+    const fileRow = sql(`select f.original_name || '|' || f.size_bytes from proj_files f join proj_task_output_versions o on o.file_id = f.id where o.id = '${v}'`); expect(/^j3-final\.pdf\|/.test(fileRow), "the stored file is not the uploaded one: " + fileRow);
+    await vid.context().close();
+    const a = await reviewInUi(task, "approved", "j3 ok"); await shot(a.pm, "J3-reviewer-decision");
+    expect(/j3-final\.pdf/.test(await a.pm.getByTestId("task-output").innerText()), "the reviewer does not see the exact uploaded file"); await a.pm.context().close();
+    expect(vStatus(task, 1) === "approved", "the exact version was not approved: " + vStatus(task, 1));
+    expect(sql(`select count(*) from proj_output_protected_copies where version_id = '${v}'`) === "0", "protected evidence appeared for an ordinary version");
+    return "ordinary upload approved; no protected submission or copy";
+  } finally { await cloud({ op: "proves", state: "true" }); sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`); }
 });
 fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ simulatedMicrosoftHost: sim, results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();

@@ -89,7 +89,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
             </div>
             {!f ? null : !f.ok ? <Alert variant="destructive" role="alert">{f.message}</Alert> : (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{f.path}</span>. Save your work there. Saving never submits; choose the file below when it is ready.</p>
+                <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{f.path}</span>. {view.mode === "ready" && view.canSubmit ? "Save your work there. Saving never submits; choose the file below when it is ready." : canSubmit ? <em className="not-italic" data-testid="submit-unavailable">Keep drafts in Microsoft. Upload the final file under Expected output for review.</em> : "Keep drafts in Microsoft."}</p>
                 {f.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Open it in Microsoft to see the rest.</Alert> : null}
                 {f.items?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
                   <ul className="divide-y rounded-md border">
@@ -98,7 +98,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
                       return (
                         <li key={i.id} className="space-y-1 p-2" data-testid={`working-file-${i.name}`}>
                           <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{i.name} <span className="text-xs font-normal text-muted-foreground">{size(i.sizeBytes)}</span></span>
-                            {canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(l, i.id, i.versionId!)}>Submit for review</Button> : null}</p>
+                            {canSubmit && view.canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(l, i.id, i.versionId!)}>Submit for review</Button> : null}</p>
                           {i.tooLarge ? <p className="text-xs text-muted-foreground">This file is larger than the {Math.round((f.maxBytes ?? 0) / 1048576)} MB the pilot verifies. It stays in Microsoft and cannot be submitted here yet.</p> : null}
                           {r ? <Alert variant={r.state === "verified" ? "default" : "destructive"} role="status" data-testid="submit-result">{r.message}</Alert> : null}
                         </li>

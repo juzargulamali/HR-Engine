@@ -40,5 +40,6 @@ insert into proj_company_grants (user_id, company_id, capabilities)
   select id, company, case when n = 'jz' then '{founder}'::text[] else '{}'::text[] end from people where n in ('jz', 'pm', 'vid', 'arb', 'hw', 'out', 'gone', 'spec');
 
 -- Microsoft switch: stored OFF here. The proof turns it on for the Expo company only, through the owner-style statement below, after proving the disabled state.
-insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref)
-  values ('00000000-0000-4000-8000-0000000fa001', false, 'tenant-local', 'site-local', 'drive-local');
+-- The owner-approved working and Protected folder identities are the in-memory test adapter's own ("root" and "protected-root"); a configuration that differs is refused.
+insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref, working_root_ref, protected_root_ref)
+  values ('00000000-0000-4000-8000-0000000fa001', false, 'tenant-local', 'site-local', 'drive-local', 'root', 'protected-root');
