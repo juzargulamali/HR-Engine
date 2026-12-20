@@ -67,7 +67,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the steps for your device in the sheet, or open Show other devices. If your browser offers it, press Install now.",
       "No button? Edge or Chrome on Windows: Install in the address bar or browser menu. Safari on a Mac: File, then Add to Dock. iPhone or iPad: in Safari, Share, then Add to Home Screen. Chrome on Android: menu, then Install app.",
       "Open Enginious OS from the new icon. Inside the installed app the Install entry is hidden.",
-      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, look at the page after reconnecting before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. If you come back to the app after a while it may briefly check that you are still signed in."
+      "If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, saving stays off until the page has been re-read from the server; then look at the page before you try again. When \"Refresh when you are ready\" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows \"Checking your session\" and re-reads the page before showing it again; anything you were typing is kept."
     ],
     "links": [
       {

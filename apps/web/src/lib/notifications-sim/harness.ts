@@ -50,6 +50,9 @@ export class NotificationSim {
     this.deviceSessions[reg.deviceId] = signedInUserId;
   }
 
+  /** Which accounts currently own a registration for this device (at most one: the latest registration replaces any earlier one). */
+  ownersOf(deviceId: string): string[] { return this.registrations.filter((r) => r.deviceId === deviceId).map((r) => r.userId); }
+
   /** Logout on a device: its subscription is unsubscribed (live delivery would delete the push endpoint) and the session cleared. */
   logout(deviceId: string): void {
     this.deviceSessions[deviceId] = null;

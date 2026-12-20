@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
-import { interruptedSaveMessage, useWritesHeld } from "@/lib/pwa/write-tracker";
+import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 type WorkMode = "office" | "wfh" | "site_work" | "client_meeting" | "business_travel";
 
@@ -50,6 +50,9 @@ export function ClockControls({
   const held = useWritesHeld();
   const off = pending || held;
   const [error, setError] = useState<string | null>(null);
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  const interruptedText = useInterruptedText(interrupted);
+  const shown = error ?? interruptedText;
   const [notice, setNotice] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
 
@@ -72,6 +75,7 @@ export function ClockControls({
       return;
     }
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
       try {
@@ -92,7 +96,7 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setError(interruptedSaveMessage("your clock-in"));
+        setInterrupted("your clock-in");
       }
     });
   }
@@ -103,6 +107,7 @@ export function ClockControls({
       return;
     }
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
       try {
@@ -123,13 +128,14 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setError(interruptedSaveMessage("the change of work mode"));
+        setInterrupted("the change of work mode");
       }
     });
   }
 
   function handleClockOut() {
     setError(null);
+    setInterrupted(null);
     setNotice(null);
     startTransition(async () => {
       try {
@@ -142,7 +148,7 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setError(interruptedSaveMessage("your clock-out"));
+        setInterrupted("your clock-out");
       }
     });
   }
@@ -209,7 +215,7 @@ export function ClockControls({
         </div>
       )}
       {notice ? <Alert variant="warning">{notice}</Alert> : null}
-      {error ? <Alert variant="destructive">{error}</Alert> : null}
+      {shown ? <Alert variant="destructive">{shown}</Alert> : null}
     </div>
   );
 }

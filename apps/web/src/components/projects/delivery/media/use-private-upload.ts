@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { finalizeProjectUpload, prepareProjectUpload } from "@/lib/actions/projectsFiles";
 import { checkUpload } from "@/lib/projects/media";
 import { createClient } from "@/lib/supabase/client";
-import { useWritesHeld } from "@/lib/pwa/write-tracker";
+import { getWriteState, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 export type UploadPhase = "idle" | "checking" | "uploading" | "verifying";
 export const UPLOAD_PHASE_TEXT: Record<UploadPhase, string> = { idle: "", checking: "Checking the file…", uploading: "Uploading privately…", verifying: "Checking the file's contents…" };
@@ -21,6 +21,7 @@ export function usePrivateUpload(projectId: string) {
   const held = useWritesHeld(); // a save of unknown outcome has not been compared with the server yet: no new upload until it has
   const upload = useCallback(async (file: File | null | undefined, opts: { label?: string; purpose?: string; restricted?: boolean } = {}): Promise<UploadResult> => {
     if (running.current) return { error: "An upload is already running." };
+    if (getWriteState().held) return { error: "A save was interrupted and its result is not known yet. Uploading stays off until this page has been re-read from the server; look at the project's files first." };
     const problem = checkUpload(file);
     if (problem || !file) return { error: problem ?? "Choose a file to upload." };
     running.current = true;

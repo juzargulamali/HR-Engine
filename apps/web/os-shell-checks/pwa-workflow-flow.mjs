@@ -113,7 +113,7 @@ for (const [label, vp, opts] of [["narrow phone 320 px", { width: 320, height: 6
   await p.waitForLoadState("networkidle");
   const launchers = [["Chat", p.getByRole("button", { name: /chat/i }).first()], ["JARVIS", p.getByRole("button", { name: "Open JARVIS" }).first()]];
   for (const [name, loc] of launchers) {
-    if ((await loc.count()) === 0) { results.push({ name: `${name} launcher: not shown for this fictional account in the local seed`, pass: true, status: "unavailable" }); console.log(`UNAVAILABLE ${name} launcher is not shown for the test account in this seed (JARVIS is pilot-gated); not tested, not counted as passed`); continue; }
+    if ((await loc.count()) === 0) { results.push({ name: `${name} launcher: not shown for this fictional account in the local seed (JARVIS stays gated; not enabled for this check)`, pass: null, status: "unavailable" }); console.log(`UNAVAILABLE ${name} launcher is not shown for the test account in this seed (JARVIS is pilot-gated); not tested, not counted as passed`); continue; }
     ok(`${name} launcher is reachable before going offline`, await hit(p, loc));
     await p.context().setOffline(true); await p.evaluate(() => window.dispatchEvent(new Event("offline"))); await p.getByTestId("offline-notice").waitFor();
     const nb = await p.getByTestId("offline-notice").boundingBox(); const lb = await loc.boundingBox();
@@ -125,4 +125,6 @@ for (const [label, vp, opts] of [["narrow phone 320 px", { width: 320, height: 6
 }
 await browser.close();
 writeFileSync(`${SHOTS}/pwa-workflow-results.json`, JSON.stringify(results, null, 2));
-const f = results.filter((r) => !r.pass); console.log(`${results.length - f.length}/${results.length} passed`); process.exit(f.length ? 1 : 0);
+const passed = results.filter((r) => r.pass === true).length, failed = results.filter((r) => r.pass === false), unavailable = results.filter((r) => r.status === "unavailable").length;
+writeFileSync(`${SHOTS}/pwa-workflow-summary.json`, JSON.stringify({ passed, failed: failed.length, unavailable, total: results.length }, null, 2));
+console.log(`${passed} passed, ${failed.length} failed, ${unavailable} unavailable (not counted as passed)`); process.exit(failed.length ? 1 : 0);

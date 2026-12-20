@@ -24,6 +24,8 @@ import { ConnectionStatus } from "@/components/pwa/connection-status";
 import { SessionGuard } from "@/components/pwa/session-guard";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // A new value on every server render of this layout: when the app re-reads the page (router.refresh), the changed value tells the client that fresh server data has been applied.
+  const renderToken = crypto.randomUUID();
   const session = await getCurrentSession();
 
   // Belt-and-braces: proxy.ts (this app's equivalent of Next middleware,
@@ -132,8 +134,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     {/* The floating panels render beside AppShell, so they sit outside its .os-signature root. This wrapper (display: contents, so it adds no box, no stacking context and no transform) gives them the same signed-in scope: the module rules in os-sig-sales-chat.css and the scoped touch minimums reach them. Auth and /tv never render it. */}
     <div className="os-signature contents">
     {/* Offline and "new version" notices for the installed app; it never reloads the page by itself. */}
-    <SessionGuard userId={session.userId} />
-    <ConnectionStatus build={process.env.VERCEL_GIT_COMMIT_SHA ?? null} />
+    <SessionGuard userId={session.userId} renderToken={renderToken} />
+    <ConnectionStatus build={process.env.VERCEL_GIT_COMMIT_SHA ?? null} userId={session.userId} renderToken={renderToken} />
     {/* Drawn (as a button) only while the person has a group; mounted whenever Chat could be read, so a link that opens one group works for someone whose first group is a project's. */}
     {chat.state === "ok" ? <Suspense fallback={null}><ChatLauncher userId={session.userId} initialGroups={chat.groups} /></Suspense> : null}
     {jarvis.available ? <JarvisLauncher companies={jarvis.companies} writes={jarvis.writes} maxInputChars={jarvis.maxInputChars} enabledActionIds={jarvis.enabledActionIds} /> : null}

@@ -286,13 +286,22 @@ describe("QA round: idempotent registration, assignment identity, per-project gr
     s2.register(reg("phone", "asg")); s2.register(reg("phone", "asg", { categories: { task_assigned: false } }));
     expect(s2.dispatch({ kind: "task_assigned", taskId: "T1", assigneeId: "asg", eventId: "e1" })).toEqual([]);
   });
-  it("defect1: a device re-registered under another account does not notify the previous account", () => {
+  it("defect1: a shared device re-registered by B is owned by B only; signing A back in WITHOUT a fresh registration does not revive A's old subscription", () => {
     const s = new NotificationSim(world(), RULES);
     s.register(reg("shared", "asg")); s.register(reg("shared", "other"));
+    expect(s.ownersOf("shared")).toEqual(["other"]); // B replaced A: only B owns the registration
+    // A's event: B owns the device, A has no registration left.
     expect(s.dispatch({ kind: "task_assigned", taskId: "T1", assigneeId: "asg", eventId: "e1" })).toEqual([]);
-    const w = world(); w.tasks.T1!.assigneeId = "other"; w.tasks.T1!.assignmentEventId = "e2";
-    const s2 = new NotificationSim(w, RULES); s2.register(reg("shared", "asg")); s2.register(reg("shared", "other"));
-    expect(s2.dispatch({ kind: "task_assigned", taskId: "T1", assigneeId: "other", eventId: "e2" }).map((m) => m.deviceId)).toEqual(["shared"]);
+    // The signed-in user on the device switches back to A, but A never registered again: nothing of A's old subscription comes back.
+    s.signInOnDevice("shared", "asg");
+    expect(s.ownersOf("shared")).toEqual(["other"]);
+    const w = world(); w.tasks.T1!.assignmentEventId = "e1b";
+    const s2 = new NotificationSim(w, RULES); s2.register(reg("shared", "asg")); s2.register(reg("shared", "other")); s2.signInOnDevice("shared", "asg");
+    expect(s2.dispatch({ kind: "task_assigned", taskId: "T1", assigneeId: "asg", eventId: "e1b" })).toEqual([]);
+    // B's own event still reaches B once B is the signed-in user again.
+    const w2 = world(); w2.tasks.T1!.assigneeId = "other"; w2.tasks.T1!.assignmentEventId = "e2";
+    const s3 = new NotificationSim(w2, RULES); s3.register(reg("shared", "asg")); s3.register(reg("shared", "other"));
+    expect(s3.dispatch({ kind: "task_assigned", taskId: "T1", assigneeId: "other", eventId: "e2" }).map((m) => m.deviceId)).toEqual(["shared"]);
   });
   it("defect1: two different devices of one person each still get a notice", () => {
     const s = new NotificationSim(world(), RULES);

@@ -14,17 +14,34 @@ describe("write tracker", () => {
     expect(getWriteState()).toMatchObject({ held: true, lastCertain: false });
     expect(interruptedSaveMessage("your clock-in")).toMatch(/may or may not have been recorded/);
     expect(interruptedSaveMessage("your clock-in")).not.toMatch(/has been saved|successfully|succeeded/i);
-    markWritesReconciled();
+    markWritesReconciled(getWriteState().holdId);
     expect(getWriteState()).toMatchObject({ held: false, reconciled: true });
     off();
   });
-  it("a save started offline never left the device: certain, nothing held", async () => {
-    window.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  it("a save started while the browser is offline is refused on the device: fetch is never called, so 'nothing was sent' is a fact", async () => {
+    const f = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    window.fetch = f;
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
     installWriteTracker();
     await expect(window.fetch("/x", { method: "POST" })).rejects.toBeTruthy();
+    expect(f).not.toHaveBeenCalled();
+    await expect(window.fetch("/y")).rejects.toBeTruthy(); // a read still goes to the network layer
+    expect(f).toHaveBeenCalledTimes(1);
     expect(getWriteState()).toMatchObject({ held: false, lastCertain: true });
     expect(interruptedSaveMessage("your decision")).toMatch(/nothing was sent/);
+  });
+  it("only the check for the current hold can release it; the message follows the state (held, then re-read)", async () => {
+    window.fetch = vi.fn().mockRejectedValue(new TypeError("x"));
+    installWriteTracker();
+    await expect(window.fetch("/x", { method: "POST" })).rejects.toBeTruthy();
+    const first = getWriteState().holdId;
+    await expect(window.fetch("/x", { method: "POST" })).rejects.toBeTruthy();
+    expect(getWriteState().holdId).toBe(first + 1);
+    expect(markWritesReconciled(first)).toBe(false); // an older loss's check
+    expect(getWriteState().held).toBe(true);
+    expect(interruptedSaveMessage("your decision")).toMatch(/saving stays off until this page has been re-read/);
+    expect(markWritesReconciled(first + 1)).toBe(true);
+    expect(interruptedSaveMessage("your decision")).toMatch(/re-read from the server and now shows what is recorded/);
   });
   it("reads and cancelled requests are ignored, and nothing is ever re-sent", async () => {
     const f = vi.fn().mockRejectedValueOnce(new TypeError("x")).mockRejectedValueOnce(new DOMException("a", "AbortError"));

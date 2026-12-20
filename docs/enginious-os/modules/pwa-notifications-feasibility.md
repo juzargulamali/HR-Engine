@@ -43,7 +43,7 @@
 Not run: any real device, browser permission prompt, push service, Vercel or Supabase behaviour. Facts quoted from code were read, not executed, except via the sim's fixtures.
 
 ## What the QA round tests now prove (local simulation only)
-* **Idempotent registration:** the same device id registered again is one subscription; the latest owner and opt-outs win; a device re-registered under another account never notifies the previous account; two different devices of one person each still notify (tests `defect1: ...`).
+* **Idempotent registration:** the same device id registered again is one subscription; the latest owner and opt-outs win; a device re-registered by another account is owned by that account only (`ownersOf`), and signing the first account back in without a fresh registration does not revive its old subscription (the replacement is proven by a revert: removing it fails three tests); two different devices of one person each still notify (tests `defect1: ...`).
 * **Assignment identity:** replay of one assignment event is suppressed; a genuine later assignment, including back to a previous assignee, notifies; an older event no longer matching the current assignment is suppressed (`defect2`).
 * **Per-project grants:** losing access to one project while keeping another suppresses that project's notices at dispatch and returns `denied` on open; the other project is unaffected (`defect3`). The per-project grant model (`World.projectGrants`) is a PROPOSED fixture; how the real app stores per-project grants is `Unverified`.
 * **Overdue after reassignment:** the "changed grants" test now uses a genuinely overdue task (due 2026-12-19, clock 2026-12-20) and checks the baseline sends before the reassignment.

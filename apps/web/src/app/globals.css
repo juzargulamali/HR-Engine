@@ -237,4 +237,10 @@ input:-webkit-autofill:focus {
 }
 
 /* The resume check (components/pwa/session-guard.tsx) hides everything except its own cover while a restored or long-suspended page is being confirmed; hidden content is also out of reach of keyboard and screen readers. */
-html[data-session-cover] body > *:not([data-session-cover-ui]) { visibility: hidden !important; }
+/* Instant, not eased: an element with `transition: all` would otherwise stay visible and usable for the length of its transition after the cover is set. */
+html[data-session-cover] body > *:not([data-session-cover-ui]),
+html[data-session-cover] body > *:not([data-session-cover-ui]) * { visibility: hidden !important; pointer-events: none !important; transition: none !important; animation: none !important; }
+
+/* The session cover's "Try again" for a slow check: shown by CSS alone after a moment, no timer in code. */
+@keyframes session-cover-late { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+.session-cover-late { opacity: 0; visibility: hidden; animation: session-cover-late 0s linear 3s forwards; }

@@ -229,4 +229,8 @@ BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa
 BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-resume-flow.mjs     # sign-out then Back, revoked, deactivated, account switch, lost grant, temporary failure, offline
 BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-flow.mjs  # offline before an action, committed save with the answer lost, retry, one approval
 ```
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-resume-pending-flow.mjs     # every kind of return with the identity answer and the page read HELD, then released
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-pending-flow.mjs  # an uncertain save stays locked until the page is re-read; failed read, Check again, offline refusal, approval
+```
 After a reset and a seed, run `notify pgrst, 'reload schema'` on the local database before a flow (a stale data-service cache shows "could not load"). Simulated devices only (Playwright emulation); physical-device results are in `docs/enginious-os/modules/pwa-installable-app.md` section 9.
