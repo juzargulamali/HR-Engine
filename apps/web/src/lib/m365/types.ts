@@ -39,8 +39,13 @@ export interface CloudFilePort {
   readVersion(itemId: string, versionId: string, maxBytes: number): Promise<Uint8Array>;
   /** Can the service PROVE this folder is restricted: read-only for reviewers, no ordinary staff edit or delete, nothing inherited from outside the protected area? "unknown" is never "restricted". */
   protectionOf(folderId: string): Promise<"restricted" | "inherited" | "unknown">;
+  /** True only when this adapter can PROVE a folder is restricted. The live Graph adapter cannot (it can only refute), so it is false there and real protected submission is refused before any write. Anything but `true` means it cannot. */
+  readonly provesProtection?: boolean;
 }
 
 export class CloudError extends Error {
   constructor(public kind: "timeout" | "throttled" | "not_found" | "forbidden" | "conflict" | "too_large" | "unavailable" | "switched_off", message: string) { super(message); }
 }
+
+/** The one sentence shown (and returned by the server action) while real protected submission is unavailable on the live adapter. */
+export const SUBMIT_UNAVAILABLE = "Submitting for review is not available yet for Microsoft folders. Your working files are not affected.";

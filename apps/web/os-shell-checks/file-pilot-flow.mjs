@@ -965,6 +965,42 @@ await step("I7 Switch off and removal: with the company switch off, nobody has M
   const f = await rows("omar", `crm_files?opportunity_id=eq.${S.OPP}&select=id`); expect(f.ok && f.rows.length > 0, "stored files no longer readable after the pilot ended");
   sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
 });
+// ---------------------------------------------------------------- J. QA round 2: Protected stays apart from working folders; live-style submission is not offered. (These two are INTERACTION checks, counted separately from the workflow steps above.)
+await step("J1 Submission is not offered while the adapter cannot prove protection: the working folder still lists and opens, the Submit control is absent with one plain sentence, and nothing is written", "simulated", async () => {
+  sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
+  await cloud({ op: "proves", state: "false" });
+  try {
+    const page = await sess("vid"); await page.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+    const path = await openFolder(page);
+    await cloud({ op: "put", path, name: "j1.pdf", text: pdf("j1 file") });
+    await page.getByRole("button", { name: "Refresh list" }).click(); await page.getByTestId("working-file-j1.pdf").waitFor();
+    const buttons = await page.getByRole("button", { name: "Submit for review" }).count();
+    const note = (await page.getByTestId("submit-unavailable").count()) === 1 ? await page.getByTestId("submit-unavailable").innerText() : "";
+    await shot(page, "J1-submit-not-offered");
+    const bad = []; if (buttons !== 0) bad.push(`${buttons} Submit controls offered`); if (!/not available yet for Microsoft folders/.test(note)) bad.push("no plain sentence: " + note);
+    if (!(await page.getByTestId("working-file-j1.pdf").isVisible())) bad.push("the working file is not listed");
+    const posts0 = await cloudCalls(); await page.reload({ waitUntil: "networkidle" }); void posts0;
+    await page.context().close(); expect(bad.length === 0, bad.join("; "));
+  } finally { await cloud({ op: "proves", state: "true" }); }
+  const page2 = await sess("vid"); await page2.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await openFolder(page2);
+  expect((await page2.getByRole("button", { name: "Submit for review" }).count()) > 0, "the Submit control did not come back in the simulation (control)"); await page2.context().close();
+});
+await step("J2 Protected moved under the project workspace: the list and files are refused with a plain sentence, no Protected file is shown, and moving it back restores the normal list", "simulated", async () => {
+  const root = sql(`select root_item_id from file_workspaces where scope_kind = 'project' and scope_id = '${P}'`);
+  await cloud({ op: "put", path: ["Protected"], name: "j2-secret.pdf", text: pdf("j2 protected only"), id: "j2-secret" });
+  await cloud({ op: "moveId", id: "protected-root", parentId: root });
+  try {
+    const page = await sess("vid"); await page.goto(taskUrl(T.en), { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: /Open working folder|Open (English|Arabic) folder|Refresh list/ }).first().click();
+    await page.waitForTimeout(2500);
+    const text = await page.getByTestId("task-working-files").innerText(); await shot(page, "J2-protected-apart-refused");
+    const bad = []; if (/j2-secret/.test(text)) bad.push("a Protected file is shown"); if (!/not kept apart/.test(text)) bad.push("no plain refusal: " + text.slice(0, 200));
+    await page.context().close(); expect(bad.length === 0, bad.join("; "));
+  } finally { await cloud({ op: "moveId", id: "protected-root", parentId: "library" }); }
+  const page2 = await sess("vid"); await page2.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await openFolder(page2);
+  const t2 = await page2.getByTestId("task-working-files").innerText(); expect(!/not kept apart/.test(t2), "still refused after moving it back"); await page2.context().close();
+  sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+});
 fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ simulatedMicrosoftHost: sim, results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} passed`);

@@ -18,6 +18,8 @@ export class FakeDrive implements CloudFilePort {
   readonly protectedRootId = "protected-root";
   /** The library (drive root) of the simulated site: the approved working root and the Protected root are folders INSIDE it, never the library itself. */
   readonly libraryId = "library";
+  /** The simulation CAN prove protection (this is the local positive path); the live adapter cannot. */
+  provesProtection = true;
   private protection = new Map<string, "restricted" | "inherited" | "unknown">();
   constructor(driveId = "drive-test", rootId = "root") {
     this.driveId = driveId; this.rootId = rootId;

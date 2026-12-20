@@ -30,6 +30,8 @@ export async function POST(req: Request) {
       case "list": { const out: { id: string; name: string; isFolder: boolean }[] = []; let cursor: string | null = null; const id = await walk(b.path ?? []); do { const pg = await cloud.listChildren(id, cursor); out.push(...pg.items.map((i) => ({ id: i.id, name: i.name, isFolder: i.isFolder }))); cursor = pg.nextCursor; } while (cursor); return NextResponse.json({ items: out }); }
       case "rename": cloud.rename(b.id!, b.name!); return NextResponse.json({ ok: true });
       case "move": cloud.move(b.id!, await walk(b.path ?? [])); return NextResponse.json({ ok: true });
+      case "proves": cloud.provesProtection = b.state === "true"; return NextResponse.json({ ok: true });     // local test only: behave like the live adapter (cannot prove protection) or like the simulation
+      case "moveId": cloud.move(b.id!, b.parentId!); return NextResponse.json({ ok: true });
       case "remove": cloud.remove(b.id!); return NextResponse.json({ ok: true });
       case "meta": { const parent = await walk(b.path ?? []); const it = cloud.putMeta(parent, b.name!, b.size ?? 0); return NextResponse.json({ id: it.id }); }
       case "pageSize": cloud.pageSize = b.pageSize ?? 200; return NextResponse.json({ ok: true });

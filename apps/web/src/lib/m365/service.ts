@@ -63,8 +63,13 @@ export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scop
     // inside the other. A refusal leaves nothing behind; a retry after a later failure finds the same folders (ensureFolder is idempotent by name).
     await d.store.preflightBind?.(kind, scopeId, { driveRef: d.driveId, pathKey: pathSegments.join("/") });
     const bad = await verifyRoots(d); if (bad) return { status: "unavailable" as const, message: bad };
-    let parent = d.rootFolderId;
-    for (const seg of pathSegments) parent = (await d.port.ensureFolder(parent, seg)).id;     // idempotent by name: a retry or a double click never duplicates
+    let parent = (await libraryRootId(d)) ?? d.rootFolderId;
+    for (const seg of pathSegments) {
+      const child = await d.port.ensureFolder(parent, seg);                                  // idempotent by name: a retry or a double click never duplicates
+      // what the cloud returns is checked before it is used for the next step or bound: a real folder of this library, directly under the folder asked for, with the name asked for
+      if (!child || !child.id || !child.isFolder || child.isShortcut || child.driveId !== d.driveId || child.parentId !== parent || child.name !== seg) return { status: "unavailable" as const, message: "Microsoft returned a folder that is not where it was asked to be. Nothing more was created and nothing was bound. Try again; the owner checks the setup if it repeats." };
+      parent = child.id;
+    }
     const workspace = await d.store.bindWorkspace(kind, scopeId, { rootItemId: parent, driveRef: d.driveId, pathKey: pathSegments.join("/") });
     return { status: "ready" as const, workspace, created: true };
   } catch (e) { return retry(e); }
@@ -75,17 +80,44 @@ export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scop
  * each a folder of the configured library (the id Microsoft returns is the id asked for), not a shortcut, not the library root, not the same folder and not inside one another. Read only.
  * Returns a plain sentence when anything is wrong, or null.
  */
+/** How far up the ancestry is read before it is called unproven. Exhausting it, or a missing or inconsistent ancestor, proves NOTHING (never "not inside"). */
+const MAX_HOPS = 16;
+/**
+ * The ids of every ancestor of an item, from its parent up to the library (the item with no parent), each one read from the cloud and checked: the id returned is the id asked for, it is
+ * a folder (not a shortcut) of the configured library. Returns null when the chain cannot be proven (missing or foreign ancestor, wrong answer, or longer than the bound).
+ */
+async function proveAncestry(d: Deps, item: CloudItem): Promise<string[] | null> {
+  const ids: string[] = []; let cur = item;
+  for (let hops = 0; hops < MAX_HOPS; hops++) {
+    if (!cur.parentId) return ids;                                                            // reached the library itself
+    const parent: CloudItem | null = await d.port.getItem(cur.parentId);
+    if (!parent || parent.id !== cur.parentId || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId) return null;
+    ids.push(parent.id); cur = parent;
+  }
+  return null;
+}
+const APART = "The Protected folder and the working folders are not kept apart (one is inside the other, or this could not be proven). Nothing was read, created or changed. The owner checks the setup.";
+
 export async function verifyRoots(d: Deps): Promise<string | null> {
   const BAD = "The configured Microsoft folders could not be proven to be the approved working and Protected folders. Nothing was created or changed. The owner checks the setup.";
-  {
-    if (!d.protectedRootId) return "The restricted Protected area is not set up for this library, so nothing was prepared. The owner sets it up once (see the pilot checklist).";
-    const folderOf = async (id: string) => { const i = await d.port.getItem(id); return i && i.id === id && i.isFolder && !i.isShortcut && i.driveId === d.driveId && i.parentId ? i : null; };   // no parent = the library itself
-    const work = await folderOf(d.rootFolderId); const prot = await folderOf(d.protectedRootId);
-    if (!work || !prot || work.id === prot.id) return BAD;
-    const inside = async (item: CloudItem, ancestor: string) => { let cur: CloudItem | null = item; for (let hops = 0; cur?.parentId && hops < 12; hops++) { if (cur.parentId === ancestor) return true; cur = await d.port.getItem(cur.parentId); } return false; };
-    if ((await inside(prot, work.id)) || (await inside(work, prot.id))) return BAD;
-    return null;                                                                              // a cloud failure while reading is thrown to the caller: it is a retry, never a verdict
-  }
+  if (!d.protectedRootId) return "The restricted Protected area is not set up for this library, so nothing was prepared. The owner sets it up once (see the pilot checklist).";
+  const folderOf = async (id: string) => { const i = await d.port.getItem(id); return i && i.id === id && i.isFolder && !i.isShortcut && i.driveId === d.driveId && i.parentId ? i : null; };   // no parent = the library itself
+  const work = await folderOf(d.rootFolderId); const prot = await folderOf(d.protectedRootId);
+  if (!work || !prot || work.id === prot.id) return BAD;
+  const aw = await proveAncestry(d, work); const ap = await proveAncestry(d, prot);
+  if (!aw || !ap) return APART;                                                               // an unproven ancestry is NOT proof of separation
+  if (ap.includes(work.id) || aw.includes(prot.id)) return BAD;
+  return null;                                                                                // a cloud failure while reading is thrown to the caller: it is a retry, never a verdict
+}
+
+/** Is the Protected area clear of this workspace (not the same folder, not inside it, not containing it), proven from the cloud's own answers? Null when proven apart, else a plain sentence. */
+async function protectedApartFrom(d: Deps, wsRootId: string, wsChain: string[]): Promise<string | null> {
+  if (!d.protectedRootId) return null;                                                        // no Protected area is in use here
+  const prot = await d.port.getItem(d.protectedRootId);
+  if (!prot || prot.id !== d.protectedRootId || !prot.isFolder || prot.isShortcut || prot.driveId !== d.driveId) return APART;
+  const ap = await proveAncestry(d, prot);
+  if (!ap || prot.id === wsRootId || ap.includes(wsRootId) || wsChain.includes(prot.id)) return APART;
+  return null;
 }
 
 /** Walk up from an item to the workspace root, with a depth limit. A item that is not under the root (moved out, foreign) is refused. */
@@ -115,19 +147,19 @@ export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<strin
   const lost = "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
   try {
     const segs = ws.pathKey.split("/").filter(Boolean);
-    let cur = await d.port.getItem(ws.rootItemId);
-    if (!cur || !cur.isFolder || cur.isShortcut || cur.driveId !== d.driveId || !segs.length) return lost;
+    let cur = await d.port.getItem(ws.rootItemId); const chain: string[] = [];
+    if (!cur || cur.id !== ws.rootItemId || !cur.isFolder || cur.isShortcut || cur.driveId !== d.driveId || !segs.length) return lost;
     for (let i = segs.length - 1; i >= 0; i--) {
       if (cur.name !== segs[i]) return lost;
       if (!cur.parentId) return lost;
       const parent: CloudItem | null = await d.port.getItem(cur.parentId);
-      if (!parent || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId) return lost;
-      cur = parent;
+      if (!parent || parent.id !== cur.parentId || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId) return lost;
+      cur = parent; chain.push(parent.id);
       if (i === 0) break;
     }
     const lib = await libraryRootId(d);
     if (!lib || cur.id !== lib) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
-    return null;
+    return await protectedApartFrom(d, ws.rootItemId, chain);                               // the Protected area is never reached through, or under, an ordinary workspace
   } catch { return "The working folder could not be checked just now. Nothing was changed. Try again."; }
 }
 
@@ -266,13 +298,17 @@ export async function verifyEvidence(d: Deps, versionId: string, maxBytes: numbe
     const seen = { protectedItemId: c.protectedItemId, protectedVersionId: c.protectedVersionId };
     const item = await d.port.getItem(c.protectedItemId);
     if (!item) { await d.store.markEvidence?.(versionId, "withdrawn", seen); return { status: "unavailable", message: "The protected copy is no longer available." }; }
-    if (item.isFolder || item.isShortcut || item.driveId !== d.driveId) return { status: "unavailable", message: "The protected copy is not where it should be." };
-    // the protected copy is made once and never edited: a newer version of it means someone changed it, even if the recorded version's bytes are intact
+    // 1. WHICH item and WHERE: the exact recorded item, in this library, directly in this project's own folder of the Protected area. Anything else is an inconclusive read, never evidence of a change.
+    const WRONG = { status: "unavailable" as const, message: "The protected copy is not where it should be. Nothing was changed." };
+    if (item.id !== c.protectedItemId || item.isFolder || item.isShortcut || item.driveId !== d.driveId) return WRONG;
+    const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
+    if (!parent || parent.id !== item.parentId || !parent.isFolder || parent.isShortcut || parent.driveId !== d.driveId || parent.parentId !== d.protectedRootId || (expectedFolderName !== undefined && parent.name !== expectedFolderName)) return { status: "unavailable", message: "The protected copy is not in this project's own folder of the Protected area. Nothing was changed." };
+    // 2. A USABLE revision: an answer with no revision is an incomplete read and says nothing about whether the copy changed.
+    if (!item.versionId) return { status: "unavailable", message: "Microsoft did not give a revision for the protected copy, so it could not be checked just now. Nothing was changed. Try again." };
+    // 3. Only now is a different revision of THAT item in THAT place an edit. The protected copy is made once and never edited: a newer version means someone changed it, even if the recorded version's bytes are intact.
     if (item.versionId !== c.protectedVersionId) { await d.store.markEvidence?.(versionId, "changed", seen); return { status: "mismatch", message: "The protected copy was edited after it was made, so it no longer matches what was submitted." }; }
     // the destination is proven restricted AGAIN at the decision, not only when the copy was made
-    const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
     const PROOF = "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes.";
-    if (!parent || !parent.isFolder || parent.parentId !== d.protectedRootId || (expectedFolderName !== undefined && parent.name !== expectedFolderName)) return { status: "unavailable", message: "The protected copy is not in this project's own folder of the Protected area." };
     if ((await d.port.protectionOf(parent.id)) !== "restricted" || (await d.port.protectionOf(item.id)) !== "restricted") return { status: "unavailable", message: PROOF };   // the folder AND the actual file
     const versions = await d.port.listVersions(item.id);
     if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn", seen); return { status: "unavailable", message: "The protected version no longer exists." }; }

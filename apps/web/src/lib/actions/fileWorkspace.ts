@@ -9,7 +9,7 @@ import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import { checkNow, ensureWorkspace, isUnderRoot, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { CloudError, type CloudItem } from "@/lib/m365/types";
+import { CloudError, SUBMIT_UNAVAILABLE, type CloudItem } from "@/lib/m365/types";
 import { safeFolderName } from "@/lib/m365/approval";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 
@@ -25,7 +25,7 @@ export type WorkspaceView =
   | { mode: "off"; reason: string }
   | { mode: "failed"; message: string }
   | { mode: "none"; label: string; test: boolean; canOpen: boolean }
-  | { mode: "ready"; label: string; test: boolean; path: string; observed: null; lastChecked: string | null; canOpen: boolean };
+  | { mode: "ready"; label: string; test: boolean; path: string; observed: null; lastChecked: string | null; canOpen: boolean; /** False when this adapter cannot prove the Protected folder is restricted (the live one): the Submit control is then not offered. */ canSubmit: boolean };
 
 type Gate = { stop: { ok: false; message: string; off?: boolean } } | { rt: Live; ws: Workspace | null; authority: "provision" | "task" | "read"; scope: Scope };
 
@@ -62,7 +62,7 @@ export async function getWorkspaceView(kind: "enquiry" | "project", scopeId: str
     if (!authority) return { mode: "failed", message: "You do not have access to this working folder." };
     const ws = await rt.deps.store.getWorkspace(kind, scopeId);
     const canOpen = authority === "provision";
-    return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen } : { mode: "none", label: rt.label, test: rt.test, canOpen };
+    return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen, canSubmit: rt.deps.port.provesProtection === true } : { mode: "none", label: rt.label, test: rt.test, canOpen };
   } catch (e) {
     console.error("[files] workspace view failed", (e as Error).message);
     return { mode: "failed", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "The working folder could not be loaded. Nothing was changed." };
@@ -339,6 +339,8 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
   const tg = await taskGate(p.data.projectId, p.data.taskId, p.data.language);
   if ("stop" in tg) return { ok: false, message: tg.stop.message, state: tg.stop.off ? "off" : undefined };
   const { client, rt, ws, scope } = tg.ok;
+  // The live adapter cannot prove the Protected folder is restricted, so a protected submission is refused HERE, before any folder, byte, claim, file or version exists.
+  if (rt.deps.port.provesProtection !== true) return { ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE };
   const clientKey = stable(ws.id, p.data.taskId, p.data.language, p.data.itemId, p.data.versionId);
   const cap = Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES);
   let bytes: Uint8Array | null = null; let name = "export"; let item: CloudItem | null = null;

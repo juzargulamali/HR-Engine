@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { getTaskFileContext, getWorkspaceView, openTaskFolder, openWorkspace, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
 
 const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -77,6 +78,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
           {prep ? <span className="ml-2" role="status">{prep}</span> : null}
         </Alert>
       ) : null}
+      {view.mode === "ready" && !view.canSubmit && canSubmit ? <p className="text-xs text-muted-foreground" data-testid="submit-unavailable">{SUBMIT_UNAVAILABLE}</p> : null}
       {view.mode === "ready" ? ctx.languages.map((l) => {
         const f = folders[l];
         return (
@@ -98,7 +100,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
                       return (
                         <li key={i.id} className="space-y-1 p-2" data-testid={`working-file-${i.name}`}>
                           <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{i.name} <span className="text-xs font-normal text-muted-foreground">{size(i.sizeBytes)}</span></span>
-                            {canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(l, i.id, i.versionId!)}>Submit for review</Button> : null}</p>
+                            {canSubmit && view.canSubmit ? <Button type="button" size="sm" disabled={pending || i.tooLarge || !i.versionId} onClick={() => submit(l, i.id, i.versionId!)}>Submit for review</Button> : null}</p>
                           {i.tooLarge ? <p className="text-xs text-muted-foreground">This file is larger than the {Math.round((f.maxBytes ?? 0) / 1048576)} MB the pilot verifies. It stays in Microsoft and cannot be submitted here yet.</p> : null}
                           {r ? <Alert variant={r.state === "verified" ? "default" : "destructive"} role="status" data-testid="submit-result">{r.message}</Alert> : null}
                         </li>

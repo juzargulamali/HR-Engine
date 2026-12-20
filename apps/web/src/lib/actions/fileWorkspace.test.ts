@@ -1,3 +1,4 @@
+import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDrive } from "@/lib/m365/fake";
@@ -14,7 +15,7 @@ vi.mock("@/lib/m365/context", () => ({
 }));
 import { approveWithFreshCheck } from "@/lib/m365/approval";
 import { getEvidenceView, recheckEvidence } from "./fileWorkspace";
-import { attachCloudFile, checkWorkspaceNow, getWorkspaceView, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
+import { listEnquiryCloudFiles, attachCloudFile, checkWorkspaceNow, getWorkspaceView, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
 
 const P = "00000000-0000-4000-8000-000000000001", T = "00000000-0000-4000-8000-000000000002";
 type Authority = "provision" | "task" | "read" | null;
@@ -382,5 +383,75 @@ describe("evidence routes: the version decides the project, the pilot decides th
     expect(await getEvidenceView(V)).toEqual({ state: "changed", canAct: false, detailsUnavailable: true });
     wire(client({ status: "verified", copy: { project_id: PA, sha256: "ab", size_bytes: 3, verified_at: "t", protected_item_id: "SECRET-ITEM" } }));
     const v = await getEvidenceView(V); expect(v).toMatchObject({ state: "verified", canAct: true }); expect(JSON.stringify(v)).not.toContain("SECRET-ITEM");
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------- QA round 2: Protected stays out of ordinary use; live submission refused before any write
+describe("Protected is never reached through an ordinary workspace", () => {
+  const OPP = "00000000-0000-4000-8000-000000000009";
+  async function moved() {
+    const w = world({ authority: "read" }); const root = await canonRoot(w); w.ws.rootItemId = root;
+    const pf = await w.drive.ensureFolder(w.drive.protectedRootId, "UAE-P-1"); w.drive.put(pf.id, "secret.pdf", new Uint8Array([1, 2, 3]));
+    w.drive.put(root, "brief.pdf", new Uint8Array([4, 5]));
+    const recorded: string[] = []; (w.store as Record<string, unknown>).recordItem = async (_w: string, i: { name: string }) => { recorded.push(i.name); };
+    return { w, root, recorded };
+  }
+  it("separate roots: the list returns only the workspace's own file and records it (positive control)", async () => {
+    const { w, recorded } = await moved(); use(w);
+    const r = await listEnquiryCloudFiles(OPP);
+    expect(r.items?.map((i) => i.name)).toEqual(["brief.pdf"]); expect(recorded).toEqual(["brief.pdf"]);
+  });
+  it("Protected moved under the workspace: the list, Check now and the Add file picker return nothing, record nothing and list no folder", async () => {
+    const { w, root, recorded } = await moved(); w.drive.move(w.drive.protectedRootId, root); use(w); w.drive.requests.length = 0;
+    const r = await listEnquiryCloudFiles(OPP);
+    expect(r.ok).toBe(false); expect(r.items).toBeUndefined(); expect(r.message).toMatch(/not kept apart/);
+    expect(await checkWorkspaceNow("enquiry", OPP)).toMatchObject({ ok: false });
+    expect(w.drive.stop("listChildren")).toBe(0); expect(w.drive.stop("readVersion")).toBe(0); expect(recorded).toEqual([]);
+  });
+  it("an incomplete ancestry of Protected is refused the same way (an unproven path cannot prove separation)", async () => {
+    const { w, recorded } = await moved(); w.drive.move(w.drive.protectedRootId, "GONE-ANCESTOR"); use(w);
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false); expect(recorded).toEqual([]);
+  });
+  it("Microsoft off, or a known configuration mismatch: zero Graph calls (preserved)", async () => {
+    const off = world({ authority: "read", enabled: false }); off.ws.rootItemId = await canonRoot(off); use(off); off.drive.requests.length = 0;
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false); expect(off.drive.requests).toEqual([]);
+  });
+  it("opening a task folder and attaching are refused while Protected is inside the workspace", async () => {
+    const { w, root } = await moved(); w.drive.move(w.drive.protectedRootId, root); w.store.authority = async () => "task"; use(w); w.drive.requests.length = 0;
+    expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: false }); expect(w.drive.stop("ensureFolder")).toBe(0);
+  });
+});
+
+describe("real protected submission is refused before any write on an adapter that cannot prove protection", () => {
+  async function prepareSubmit(proves: boolean) {
+    const w = world({ authority: "task" }); const root = await canonRoot(w); w.ws.rootItemId = root; w.drive.provesProtection = proves;
+    const calls: string[] = []; const c = stubClient(); const baseRpc = c.rpc;
+    (c as { rpc: unknown }).rpc = async (fn: string, a?: unknown) => { calls.push(fn); return (baseRpc as (f: string, a?: unknown) => Promise<unknown>)(fn, a); };
+    state.runtime = rt(w); state.client = c;
+    const lf = await w.drive.ensureFolder((await w.drive.ensureFolder((await w.drive.ensureFolder(root, "Work")).id, T)).id, "en");
+    const item = w.drive.put(lf.id, "export.pdf", new TextEncoder().encode("%PDF-1.4 x"));
+    if (!proves) w.drive.protectionOf = async () => "unknown";                                  // exactly what the actual adapter answers
+    calls.length = 0; w.drive.requests.length = 0;
+    return { w, item, calls };
+  }
+  it("the direct server action stops: zero folder writes, zero reads of the file, zero claims, zero stored files or versions, one plain sentence", async () => {
+    const { w, item, calls } = await prepareSubmit(false);
+    const r = await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: item.id, versionId: item.versionId! });
+    expect(r).toMatchObject({ ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE });
+    expect(w.drive.stop("ensureFolder")).toBe(0); expect(w.drive.stop("readVersion")).toBe(0); expect(w.drive.stop("startCopy")).toBe(0);
+    expect(calls.filter((f) => /claim|create_upload_intent|submit_task_output|submission_release/.test(f))).toEqual([]);
+  });
+  it("POSITIVE CONTROL (local simulation): an adapter that can prove protection still reaches the destination step", async () => {
+    const { w, item } = await prepareSubmit(true);
+    await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: item.id, versionId: item.versionId! });
+    expect(w.drive.stop("ensureFolder")).toBeGreaterThan(0);
+  });
+  it("the screen: the working-folder view says whether submission is offered (ordinary task folders unaffected)", async () => {
+    const live = world({ authority: "task" }); live.ws.rootItemId = await canonRoot(live); live.drive.provesProtection = false; use(live);
+    expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "ready", canSubmit: false });
+    expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: true });
+    const sim = world({ authority: "task" }); sim.ws.rootItemId = await canonRoot(sim); use(sim);
+    expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "ready", canSubmit: true });
   });
 });

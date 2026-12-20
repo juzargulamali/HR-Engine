@@ -47,6 +47,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime,webUrl";
 
   return {
+    provesProtection: false,                                                                  // see protectionOf: a non-owner caller can refute protection, never prove it
     async ensureFolder(parentId, name) {
       const res = await call("POST", `${drive}/items/${encodeURIComponent(parentId)}/children`, { body: { name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" } });
       if (res.status === 201 || res.status === 200) return toItem(await res.json());
