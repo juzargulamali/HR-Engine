@@ -18,13 +18,14 @@ vi.mock("@/components/workspace/list-memory", () => ({ BackLink: () => null }));
 
 const down = failing();
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};
+let rpcs: Record<string, FakeResult | (() => FakeResult)> = {};
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
-    const base = fakeSupabase(tables);
+    const base = fakeSupabase(tables, rpcs);
     return { ...base, from: (t: string) => (tables[t] === undefined ? base.from("__down__") : base.from(t)) };
   },
 }));
-beforeEach(() => { tables = { __down__: down }; });
+beforeEach(() => { tables = { __down__: down }; rpcs = {}; });
 
 async function settle(node: unknown): Promise<unknown> {
   if (Array.isArray(node)) return Promise.all(node.map(settle));
@@ -110,5 +111,54 @@ describe("payroll run page", () => {
     expect(html).not.toContain("250 days");
     expect(html).not.toContain("AED 250");
     expect(html).toContain("excludes leave encashment days recorded in this run");
+  });
+
+  // Session C1 recovery round: the one exceptional action on this page.
+  describe("a submitted run with no approval history (left by a lost reply of the earlier submit)", () => {
+    const noStep = () => { rpcs = { payroll_run_has_approval_step: row(false) }; };
+    const SEND = /<button(?![^>]*\sdisabled="")[^>]*>Send for approval/; // enabled (the class list mentions "disabled:" styles)
+    it("Finance is offered Send for approval, and nothing a draft offers (no edit, delete, add line, re-check or Submit)", async () => {
+      setup(run("submitted", null), [salary, bonus]);
+      noStep();
+      const html = await page();
+      expect(html).toMatch(SEND);
+      expect(html).toContain("was never sent to an approver");
+      expect(html).not.toMatch(/Submit for approval|Delete draft|Re-check for new lines|Add manual line|Mark as sent/);
+      expect(html).not.toMatch(/>Delete</);
+    });
+    it.each([
+      ["the helper says a step exists", row(true)],
+      ["the helper cannot be read", failing()],
+      ["the helper refuses (not Finance, not active, another company)", { data: null, error: { message: "Not allowed", code: "42501" } } as FakeResult],
+      ["the helper answers nothing", row(null)],
+      ["the helper answers something that is not exactly false", rows([])],
+    ])("not offered when %s", async (_name, answer) => {
+      setup(run("submitted", null), [salary]);
+      rpcs = { payroll_run_has_approval_step: answer };
+      expect(await page()).not.toContain("Send for approval");
+    });
+    it.each(["draft", "pending_approval", "approved", "rejected", "cancelled"])("never offered on a %s run, whatever the helper says", async (status) => {
+      setup(run(status, null), [salary]);
+      noStep();
+      expect(await page()).not.toContain("Send for approval");
+    });
+    it("not offered when the run carries an authorisation or a sent date, or its lines cannot be read", async () => {
+      noStep();
+      setup({ ...run("submitted", null), authorized_at: "2041-06-01T09:00:00Z" } as never, [salary]);
+      expect(await page()).not.toContain("Send for approval");
+      setup({ ...run("submitted", null), authorized_by: "u9" } as never, [salary]);
+      expect(await page()).not.toContain("Send for approval");
+      setup(run("submitted", "2041-06-02T09:00:00Z"), [salary]);
+      expect(await page()).not.toContain("Send for approval");
+      tables = { payroll_export_runs: row(run("submitted", null)), payroll_export_lines: failing(), employees: rows([]), companies: row({ default_currency: "AED" }) };
+      expect(await page()).not.toContain("Send for approval");
+    });
+    it("on hold (leave encashment in days): shown but disabled, with the reason", async () => {
+      setup(run("submitted", null), [salary, days]);
+      noStep();
+      const html = await page();
+      expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Send for approval/);
+      expect(html).toContain("cannot be sent for approval yet");
+    });
   });
 });

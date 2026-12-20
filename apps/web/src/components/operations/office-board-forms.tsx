@@ -74,7 +74,7 @@ export function AddDisplayDialog({ companyId, companyName }: { companyId: string
 }
 
 /** Revoke (or, for an already revoked display whose sign-in block failed, retry the block). Asks first; the board of that display clears on its next refresh. */
-export function RevokeDisplayButton({ displayId, userId, label, retry = false }: { displayId: string; userId: string; label: string; retry?: boolean }) {
+export function RevokeDisplayButton({ displayId, label, retry = false }: { displayId: string; label: string; retry?: boolean }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState<ActionState, FormData>(revokeDisplayAccount, INITIAL);
   const done = open && !pending && state.error === null && state !== INITIAL;
@@ -87,7 +87,7 @@ export function RevokeDisplayButton({ displayId, userId, label, retry = false }:
           <div className="space-y-3"><Alert role="status" data-testid="ops-board-revoked">Done.</Alert><Button type="button" onClick={() => setOpen(false)}>Close</Button></div>
         ) : (
           <form action={formAction} className="space-y-3">
-            <input type="hidden" name="displayId" value={displayId} /><input type="hidden" name="userId" value={userId} />
+            <input type="hidden" name="displayId" value={displayId} />
             {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
             {state.warning ? <Alert role="status" data-testid="ops-board-warning">{state.warning}</Alert> : null}
             <div className="flex gap-2">

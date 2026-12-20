@@ -14,13 +14,21 @@ import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/dom
 import { CLASSIFICATION_LABELS, ROUTE_LABELS, formatHoursMinutes } from "@/lib/recovery/labels";
 import { ClickableRow } from "@/components/workspace/clickable-row";
 import { LoadError } from "@/components/workspace/states";
-import { isQueueDecisionEligible } from "@/lib/approvals/pending";
+import { isQueueDecisionEligible, loadMyStaleApprovalIds, withoutStale } from "@/lib/approvals/pending";
+import { Alert } from "@/components/ui/alert";
 import { logServerError } from "@/lib/log";
 import { waitingAgeText } from "@/lib/my-day/waiting";
 
 export const metadata = { title: "Approvals" };
 
-export default async function ApprovalsPage() {
+/** One line for a person whose Approve or Reject met a step that was no longer open (see DecisionButtons). */
+const UPDATED_NOTICE: Record<string, string> = {
+  withdrawn: "That request was cancelled by the person who sent it, so there was nothing to decide. This list is up to date.",
+  closed: "That request was already decided or closed, so nothing was changed. This list is up to date.",
+};
+
+export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string }> } = {}) {
+  const updatedNotice = UPDATED_NOTICE[(await searchParams)?.updated ?? ""] ?? null;
   const session = await getCurrentSession();
   if (!session) return null;
 
@@ -43,17 +51,29 @@ export default async function ApprovalsPage() {
   // eligibility filtering below (queueDecisionEligible) narrows further, to
   // "waiting on YOUR decision" specifically, matching every other entity
   // type's own approver_id-only semantics.
-  const [{ data: ownApprovals, error: approvalsError }, { data: deciderRows, error: deciderError }] = await Promise.all([
-    supabase
-      .from("approvals")
-      .select("id, entity_type, entity_id, step_order, workflow_id, approver_id, queue_roles, created_at")
-      .eq("decision", "pending")
-      .or(`approver_id.eq.${session.userId},approver_id.is.null`)
-      .order("created_at", { ascending: true }),
+  // Steps whose expense claim or timesheet was cancelled or closed (rows from before cancelling closed its approval) are not waiting on anyone:
+  // the same list every count uses leaves them out. If that list cannot be read the page says it could not load.
+  let staleIds: string[] = [];
+  let staleError: { message: string } | null = null;
+  try {
+    staleIds = await loadMyStaleApprovalIds(supabase);
+  } catch (e) {
+    staleError = { message: e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e) };
+  }
+  const [{ data: ownApprovals, error: ownApprovalsError }, { data: deciderRows, error: deciderError }] = await Promise.all([
+    withoutStale(
+      supabase
+        .from("approvals")
+        .select("id, entity_type, entity_id, step_order, workflow_id, approver_id, queue_roles, created_at")
+        .eq("decision", "pending")
+        .or(`approver_id.eq.${session.userId},approver_id.is.null`),
+      staleIds,
+    ).order("created_at", { ascending: true }),
     // The Recovery Leave steps this person decides NOW, with the minimum their card shows. The tables' own policies hide some of them (a CEO / CTO cannot read an HR
     // Admin's request on the shared queue, nor its queue approval; a project lead cannot read the applicant's name): the database function checks the authority itself.
     supabase.rpc("recovery_decider_inbox"),
   ]);
+  const approvalsError = ownApprovalsError ?? staleError;
   track("Recovery Leave approvals", deciderError);
   // One list: what the table lets this person read, plus the inbox steps it did not (a queue step is still checked below against the person's own roles).
   const approvals = approvalsError
@@ -505,6 +525,8 @@ export default async function ApprovalsPage() {
         <h1 className="text-2xl font-semibold">Approvals</h1>
         <p className="text-muted-foreground">Requests waiting on your decision.</p>
       </div>
+
+      {updatedNotice ? <Alert data-testid="approvals-updated-notice">{updatedNotice}</Alert> : null}
 
       {failedReads.length > 0 ? <LoadError what={`part of your approvals (${failedReads.join(", ")})`} retryHref="/approvals" /> : null}
 

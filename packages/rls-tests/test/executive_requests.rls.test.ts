@@ -111,6 +111,8 @@ describe("CEO/CTO requests need no approver", () => {
       return db.asUserCommit(p.userId, async (q) => {
         const c = await q("insert into reimbursement_claims (employee_id, currency) values ($1, 'AED') returning id", [p.employeeId]);
         const claimId = c.rows[0].id as string;
+        // A claim needs an expense before it can be submitted (20270125000100).
+        await q("insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ($1, 1, '2027-03-01', 'fictional', 10)", [claimId]);
         await q("update reimbursement_claims set status = 'submitted' where id = $1", [claimId]);
         const a = await q("select create_initial_approval('reimbursement_claim', $1) as id", [claimId]);
         return { claimId, approvalId: a.rows[0].id as string };

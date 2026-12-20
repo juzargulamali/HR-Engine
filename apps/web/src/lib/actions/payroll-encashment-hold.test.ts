@@ -52,9 +52,12 @@ describe("encashment hold in the actions", () => {
   });
   it("submit of an unaffected run (genuine monetary 3) goes ahead", async () => {
     linesAre([{ component_code: "bonus", source_reference_type: null }]);
+    // Since the Session C1 second QA round the submit is one database call (submit_payroll_run), not a status write followed by a routing call.
+    rpc.mockResolvedValueOnce({ data: "submitted", error: null } as never);
     expect(await submitPayrollRun(RUN, "co")).toEqual({ error: null });
-    expect(writes().some((c) => c.startsWith("payroll_export_runs.update(status"))).toBe(true);
     expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("submit_payroll_run", { p_run_id: RUN });
+    expect(writes()).toEqual([]);
   });
   it("an already approved, unsent affected run cannot be marked sent", async () => {
     linesAre([{ component_code: "leave_encashment", source_reference_type: "leave_ledger" }]);

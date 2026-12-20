@@ -54,24 +54,35 @@ export async function createDisplayAccount(_prev: CreateDisplayState, formData: 
   return { error: null, created: { email, password, label } };
 }
 
-const revokeSchema = z.object({ displayId: z.string().uuid(), userId: z.string().uuid() });
+const revokeSchema = z.object({ displayId: z.string().uuid() });
+const verifiedUserId = z.string().uuid();
+const NOT_BLOCKED = "The display is revoked and its board will clear on the next refresh, but its sign-in could not be blocked. Press Revoke again to retry the block, or block the user in the Supabase dashboard.";
 
 /**
  * Revokes a display. The database record is revoked FIRST (every board read checks it, so the very next refresh is refused and the board clears), then the sign-in is blocked at the Auth service. If only the second
- * step fails the display is already revoked and the answer says so; pressing Revoke again is safe and retries the block. Sessions the display already holds cannot be ended by id from here; the database check ends
- * their access to the board at once, and the block stops any new sign-in and any token refresh.
+ * step fails the display is already revoked and the answer says so; pressing Revoke again is safe and retries the block (the database function is idempotent and answers the same account again). Sessions the display
+ * already holds cannot be ended by id from here; the database check ends their access to the board at once, and the block stops any new sign-in and any token refresh.
+ *
+ * WHICH account is blocked comes from the database and from nowhere else: `ops_tv_revoke_display` checks the caller is this company's Operations Manager (or a founder) and returns the account registered for that
+ * display. Nothing the browser sends names an account (a `userId` form field is not read), so a changed request cannot switch off a member of staff. If the database refuses, or its answer is not exactly one
+ * account id, no account is touched.
  */
 export async function revokeDisplayAccount(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  const parsed = revokeSchema.safeParse({ displayId: formData.get("displayId"), userId: formData.get("userId") });
+  const parsed = revokeSchema.safeParse({ displayId: formData.get("displayId") });
   if (!parsed.success) return { error: "That display could not be identified. Reload the page and try again." };
-  const { displayId, userId } = parsed.data;
+  const { displayId } = parsed.data;
 
-  const res = await opsTvRpc("ops_tv_revoke_display", { p_display_id: displayId });
-  // A display that is already revoked (the retry of a failed block) is not an error: the block below is what is being retried.
-  if (res.error && !/already revoked/i.test(res.error.message ?? "")) return { error: friendlyDisplayError(res.error, "Couldn’t revoke the display. Try again.") };
+  let res: Awaited<ReturnType<typeof opsTvRpc>>;
+  try { res = await opsTvRpc("ops_tv_revoke_display", { p_display_id: displayId }); }
+  catch { return { error: "Couldn’t revoke the display. Nothing was changed that we can confirm: reload the page to see its state, then try again." }; }
+  if (res.error) return { error: friendlyDisplayError(res.error, "Couldn’t revoke the display. Try again.") };
+
+  const account = verifiedUserId.safeParse(res.data);
+  revalidatePath("/operations/office-board");
+  // The display is revoked (the database said so without an error) but it did not name the account in a form we can trust: block nothing rather than guess.
+  if (!account.success) return { error: null, warning: NOT_BLOCKED };
 
   let blocked = true;
-  try { const ban = await createAdminClient().auth.admin.updateUserById(userId, { ban_duration: DISPLAY_BAN_DURATION }); blocked = !ban.error; } catch { blocked = false; }
-  revalidatePath("/operations/office-board");
-  return blocked ? { error: null } : { error: null, warning: "The display is revoked and its board will clear on the next refresh, but its sign-in could not be blocked. Press Revoke again to retry the block, or block the user in the Supabase dashboard." };
+  try { const ban = await createAdminClient().auth.admin.updateUserById(account.data, { ban_duration: DISPLAY_BAN_DURATION }); blocked = !ban.error; } catch { blocked = false; }
+  return blocked ? { error: null } : { error: null, warning: NOT_BLOCKED };
 }

@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 
-export function ClaimActions({ claimId, isDraft, isCancellable }: { claimId: string; isDraft: boolean; isCancellable: boolean }) {
+/** The same sentence the database answers with when a claim with no expense is submitted (request_status_guard). */
+const ADD_AN_EXPENSE = "Add an expense before submitting.";
+
+export function ClaimActions({ claimId, isDraft, isCancellable, hasExpense }: { claimId: string; isDraft: boolean; isCancellable: boolean; hasExpense: boolean }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -17,12 +20,14 @@ export function ClaimActions({ claimId, isDraft, isCancellable }: { claimId: str
           {isDraft ? (
             <Button
               disabled={pending}
-              onClick={() =>
+              onClick={() => {
+                // An empty claim is refused here first; the draft stays open with the form to add an expense. The database refuses it as well.
+                if (!hasExpense) return setError(ADD_AN_EXPENSE);
                 startTransition(async () => {
                   const result = await submitClaim(claimId);
                   setError(result.error);
-                })
-              }
+                });
+              }}
             >
               {pending ? "Submitting…" : "Submit for approval"}
             </Button>
