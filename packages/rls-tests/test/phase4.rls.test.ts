@@ -300,7 +300,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
     // either of them could have gone undetected indefinitely.
     it("lets the requester create the first approval via create_initial_approval() on their own just-submitted claim", async () => {
       const claimId = randomUUID();
-      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');`);
+      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');
+        insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${claimId}', 1, current_date, 'meals', 10);`); // a claim with no expense can no longer be routed (20270125000100)
       const { rows } = await db.asUser(USER_REPORT, async (query) => {
         const { rows: created } = await query("select create_initial_approval('reimbursement_claim', $1) as id", [claimId]);
         return query("select decision from approvals where id = $1", [created[0]?.id]);
@@ -322,7 +323,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
     // anymore — create_initial_approval() is the only way in.
     it("blocks a direct client INSERT into approvals entirely, even from the claim's own owner", async () => {
       const claimId = randomUUID();
-      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');`);
+      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');
+        insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${claimId}', 1, current_date, 'meals', 10);`); // a claim with no expense can no longer be routed (20270125000100)
       await expect(
         db.asUser(USER_REPORT, (query) =>
           query(
@@ -369,7 +371,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
     // backstop.
     it("returns the same approval id on a second call for the same claim, and never creates a second step-1 row", async () => {
       const claimId = randomUUID();
-      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');`);
+      await db.seed(`insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'submitted');
+        insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${claimId}', 1, current_date, 'meals', 10);`); // a claim with no expense can no longer be routed (20270125000100)
 
       await db.asUser(USER_REPORT, async (query) => {
         const { rows: first } = await query("select create_initial_approval('reimbursement_claim', $1) as id", [claimId]);
