@@ -124,7 +124,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
         </Card>
       ) : null}
 
-      {isOwner && (isDraft || isCancellable) ? <ClaimActions claimId={claim.id} isDraft={isDraft} isCancellable={isCancellable} /> : null}
+      {isOwner && (isDraft || isCancellable) ? <ClaimActions claimId={claim.id} isDraft={isDraft} isCancellable={isCancellable} hasExpense={(lines ?? []).length > 0} /> : null}
     </div>
   );
 }

@@ -46,7 +46,7 @@ export default async function OfficeBoardPage({ searchParams }: { searchParams: 
                     <Muted className="break-all">Signs in as {r.email ?? "(e-mail not available)"} · office time zone {r.officeTz}</Muted>
                     <Muted>{revoked && r.revokedAt ? `Revoked ${formatDateTime(r.revokedAt)}` : r.lastSeenAt ? `Last seen ${formatDateTime(r.lastSeenAt)}` : "Not seen yet"}{r.createdAt ? ` · set up ${formatDateTime(r.createdAt)}` : ""}</Muted>
                   </div>
-                  <RevokeDisplayButton displayId={r.id} userId={r.userId} label={r.label} retry={revoked} />
+                  <RevokeDisplayButton displayId={r.id} label={r.label} retry={revoked} />
                 </li>
               );
             })}

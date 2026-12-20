@@ -29,18 +29,32 @@ export function isQueueDecisionEligible({
 }
 
 /**
+ * The pending steps assigned to this person that can no longer be decided: an expense claim or timesheet that was cancelled, is otherwise
+ * closed, or no longer exists (rows left behind before cancelling closed its approval; the database refuses to decide them). They are not
+ * "waiting on me", so every count and list leaves them out. Throws when the read fails: a count that might include them is never shown as fact.
+ */
+export async function loadMyStaleApprovalIds(supabase: Supabase): Promise<string[]> {
+  const { data, error } = await supabase.rpc("my_stale_approval_ids");
+  if (error) throw error;
+  return ((data ?? []) as unknown[]).filter((id): id is string => typeof id === "string");
+}
+
+/** Leaves the stale steps out of a query on `approvals` (no filter when there are none). */
+export function withoutStale<Q extends { not: (column: string, operator: string, value: string) => Q }>(query: Q, staleIds: readonly string[]): Q {
+  return staleIds.length > 0 ? query.not("id", "in", `(${staleIds.join(",")})`) : query;
+}
+
+/**
  * How many approvals wait on this person's own decision: the steps routed to them by name, plus the Recovery Leave queue steps they decide now. The queue steps come
  * from the database's own list of what this person may decide (recovery_decider_inbox), because the tables hide some of them from a CEO / CTO (an HR Admin's request on
  * the shared queue) and the badge must agree with the Approvals page. Throws when any read fails, so the caller shows "could not load" and never a false zero.
  */
 export async function loadMyPendingApprovals(supabase: Supabase, viewer: { userId: string }): Promise<{ count: number; oldest: string | null }> {
-  const [direct, inbox] = await Promise.all([
-    // The oldest step comes from the same query as the count (ordered, one row): how long the longest-waiting decision has waited.
-    supabase.from("approvals").select("created_at", { count: "exact" }).eq("approver_id", viewer.userId).eq("decision", "pending").order("created_at", { ascending: true }).limit(1),
-    supabase.rpc("recovery_decider_inbox"),
-  ]);
-  if (direct.error) throw direct.error;
+  const [stale, inbox] = await Promise.all([loadMyStaleApprovalIds(supabase), supabase.rpc("recovery_decider_inbox")]);
   if (inbox.error) throw inbox.error;
+  // The oldest step comes from the same query as the count (ordered, one row): how long the longest-waiting decision has waited.
+  const direct = await withoutStale(supabase.from("approvals").select("created_at", { count: "exact" }).eq("approver_id", viewer.userId).eq("decision", "pending"), stale).order("created_at", { ascending: true }).limit(1);
+  if (direct.error) throw direct.error;
   // A step assigned to the person by name is already in the first count; add only the queue steps (no assigned person).
   const queueRows = (inbox.data ?? []).filter((r) => r.approver_id === null);
   const queued = new Set(queueRows.map((r) => r.approval_id));
@@ -80,12 +94,10 @@ const ENTITY_TITLE: Record<string, string> = {
  * through the person's own session: when it fails the items keep their type and age and simply do not name the person.
  */
 export async function loadMyPendingApprovalItems(supabase: Supabase, viewer: { userId: string }): Promise<PendingApprovalItem[]> {
-  const [direct, inbox] = await Promise.all([
-    supabase.from("approvals").select("id, entity_type, entity_id, created_at").eq("approver_id", viewer.userId).eq("decision", "pending").order("created_at", { ascending: true }).limit(1000),
-    supabase.rpc("recovery_decider_inbox"),
-  ]);
-  if (direct.error) throw direct.error;
+  const [stale, inbox] = await Promise.all([loadMyStaleApprovalIds(supabase), supabase.rpc("recovery_decider_inbox")]);
   if (inbox.error) throw inbox.error;
+  const direct = await withoutStale(supabase.from("approvals").select("id, entity_type, entity_id, created_at").eq("approver_id", viewer.userId).eq("decision", "pending"), stale).order("created_at", { ascending: true }).limit(1000);
+  if (direct.error) throw direct.error;
   const byStep = new Map<string, PendingApprovalItem>();
   for (const r of direct.data ?? []) {
     byStep.set(r.id as string, { approvalId: r.id as string, entityType: r.entity_type as string, entityId: r.entity_id as string, createdAt: r.created_at as string, title: ENTITY_TITLE[r.entity_type as string] ?? "Approval", dueDate: null });

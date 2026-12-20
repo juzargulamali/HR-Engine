@@ -81,6 +81,16 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const onHold = affected && !run.sent_at;
   const grandTotal = runTotalText(lines ?? [], historical);
 
+  // Exceptional recovery, this page only: a run marked "submitted" with NO approval history at all (left by a reply lost in the earlier
+  // two-request submit) can be sent to its first approver by Finance. Offered only on positive evidence: the signed-in helper (which
+  // answers only an active Finance person of this company) must say exactly `false`; an error or anything else offers nothing. The run must
+  // carry no authorisation and no sent date. The database rechecks all of it when the button is pressed (submit_payroll_run).
+  let needsRouting = false;
+  if (canManage && run.status === "submitted" && !run.authorized_by && !run.authorized_at && !run.sent_at && !linesError) {
+    const { data: hasStep, error: stepError } = await supabase.rpc("payroll_run_has_approval_step", { p_run_id: run.id });
+    needsRouting = !stepError && hasStep === false;
+  }
+
   return (
     <div className="space-y-6">
       <BackLink section="payroll" fallback="/payroll">Back to payroll</BackLink>
@@ -191,7 +201,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       ) : null}
 
       {canManage ? (
-        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} onHold={onHold} />
+        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} onHold={onHold} needsRouting={needsRouting} />
       ) : null}
     </div>
   );

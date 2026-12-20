@@ -30,11 +30,25 @@ const healthy = (): Record<string, FakeResult> => ({
   recovery_credit_requests: rows([]),
   profiles: row({ is_active: true, account_status: "active" }),
 });
-const render = async () => renderToStaticMarkup(await ApprovalsPage());
+const render = async (updated?: string) => renderToStaticMarkup(await ApprovalsPage(updated ? { searchParams: Promise.resolve({ updated }) } : undefined));
 
 beforeEach(() => { tables = healthy(); rpcs = { comp_day_spendable_many: rows([{ employee_id: "e1", spendable: 0, review_needed: 0 }]) }; grants = []; });
 
 describe("Approvals page", () => {
+  it("after a decision on a withdrawn or already-closed request, the reloaded list says briefly why the row went (Session C1, F-01)", async () => {
+    expect(await render("withdrawn")).toMatch(/data-testid="approvals-updated-notice"[^>]*>[^<]*cancelled by the person who sent it/);
+    expect(await render("closed")).toMatch(/data-testid="approvals-updated-notice"[^>]*>[^<]*already decided or closed/);
+    expect(await render()).not.toContain("approvals-updated-notice");
+    expect(await render("anything-else")).not.toContain("approvals-updated-notice"); // only the two known reasons are ever shown
+  });
+
+  it("when the list of withdrawn steps cannot be read the page says it could not load, never a list that might still offer a withdrawn request", async () => {
+    rpcs = { ...rpcs, my_stale_approval_ids: failing() };
+    const html = await render();
+    expect(html).toContain("Could not load your approvals");
+    expect(html).not.toContain("Aisha Khan");
+  });
+
   it("healthy: lists the request and flags a balance that does not cover it", async () => {
     const html = await render();
     expect(html).toContain("Aisha Khan");

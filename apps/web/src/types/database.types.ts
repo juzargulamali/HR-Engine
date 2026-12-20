@@ -2694,6 +2694,34 @@ export interface Database {
         Args: { p_request_id: string };
         Returns: undefined;
       };
+      payroll_run_has_approval_step: {
+        Args: { p_run_id: string; p_pending_only?: boolean };
+        Returns: boolean;
+      };
+      submit_payroll_run: {
+        Args: { p_run_id: string };
+        Returns: string;
+      };
+      submit_reimbursement_claim: {
+        Args: { p_claim_id: string };
+        Returns: string;
+      };
+      cancel_reimbursement_claim: {
+        Args: { p_claim_id: string };
+        Returns: string;
+      };
+      submit_timesheet: {
+        Args: { p_timesheet_id: string };
+        Returns: string;
+      };
+      cancel_timesheet: {
+        Args: { p_timesheet_id: string };
+        Returns: string;
+      };
+      my_stale_approval_ids: {
+        Args: Record<string, never>;
+        Returns: string[];
+      };
       record_attendance_and_recovery: {
         Args: {
           p_work_date: string;

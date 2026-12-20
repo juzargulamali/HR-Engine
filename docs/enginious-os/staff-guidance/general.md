@@ -44,6 +44,8 @@ Installing is optional: Enginious OS works in your browser exactly as before. In
 Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.
 
 1. Open Approvals from the menu or from My Day.
+2. If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.
+3. An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim.
 
 ## What JARVIS can and cannot do
 - id: jarvis-about
