@@ -6,7 +6,7 @@ Aggregate only: no file prints a name or a per-person amount. Read-only files ar
 
 ## What this installs
 
-Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
+Five migrations, installed in file-name order. Rows 77 to 79 are the confirmation and the posting batches (installed). Rows 80 and 81 are installed too. Owner-reported (not seen by Claude), and BEFORE #133 merged: rows 77 to 81 installed, `lvauto_20_verify_readonly.sql` 71 OK and 0 failing, both switches OFF, zero recorded runs and switch changes at verification, `lvauto_80` completed (one active operator, one binding ever). That is installation evidence, separate from post-deployment Production verification, which is still `Unverified`. **Rows 80 and 81** finish the automation: the owner binding, the switch change log, the readiness review, the in-app enable and pause, and the hold for people nobody has confirmed. They need only rows 77 to 79 and are independent of any other pending migration:
 
 | Row | Migration | Adds |
 |---|---|---|
@@ -22,7 +22,27 @@ Rows 80 and 81 install no job, change no switch, post no leave and reset nothing
 
 **Prerequisites: rows 69 to 76** (`20270123000100` to `20270123000800`, the #130 set) and rows 56 and 62. The HR work (confirming balances, classifying Recovery credits) can start as soon as rows 77 to 79 are installed AND the new web build is deployed WITH the server-side Supabase service key available to it (HR's Confirm step asks the database, through the service-only `lbc_issue_entitlement_basis`, for a one-use, 15-minute entitlement basis; without the key a confirmation cannot be saved). It does not wait for the jobs. Installing posts NO ledger row, changes NO balance and activates NO scheduler. Row 77 also adds a before-insert trigger on `leave_ledger` (`leave_ledger_employee_lock`) that serialises writers per employee; it posts nothing and changes no existing row.
 
-## Order for rows 80 and 81 (one-time owner setup, then everything is in the app)
+## Fresh installation: the ONE current sequence (rows 77 to 81)
+
+This is the only sequence to follow on a database that has none of rows 77 to 81. The two older "Order for rows..." sections below are historical (the original staged installs) and are superseded for a fresh installation. The existing hosted installation is already owner-reported complete (installed and verified before #133 merged); do not repeat it.
+
+1. **Confirm the existing prerequisites:** rows 69 to 76 and rows 56 and 62 are installed (see Prerequisites above).
+2. **Run `lvauto_00_preflight_readonly.sql`** (read-only): every `check` row `OK`.
+3. **Install migration rows 77, 78 and 79**, in file-name order (`20270123000900`, `…1000`, `…1100`). Each is additive and safe to run twice.
+4. **Run `lvauto_00b_preflight_rows_80_81_readonly.sql`** (read-only). It must come AFTER step 3, because its first check is that rows 77 to 79 are installed.
+5. **Install migration rows 80 and 81**, in file-name order (`20270124000100`, `…0200`).
+6. **Run the current combined verifier `lvauto_20_verify_readonly.sql`** (it covers rows 77 to 81; the original row-79-only verifier with 29 checks no longer exists): every `check` row `OK`, both switches `OFF`. The hosted owner report is 71 rows OK, none failing (rows marked `information` are counts, not checks).
+7. **Provision the owner once with `lvauto_80_provision_operator.sql`** (the operator provisioning SCRIPT, not the row 80 migration): set `lvauto.operator_email` first in the same session. Afterwards verifier information row 86 (active operators) reads 1.
+8. **Confirm the server configuration** for the web build: `CRON_SECRET` and `SUPABASE_SERVICE_ROLE_KEY` exist in the hosting project (never print their values).
+9. **Deploy the current web build, after row 81** (not after row 79).
+10. **Verify Production and the scheduled registration separately** (owner access): the owner page, both jobs `OFF`, and the three schedules in the hosting project. Database evidence does not stand in for these.
+11. **Leave both jobs OFF.** Activation is a separate owner decision, taken in the app (Review, then Enable from a fresh review). HR can start confirming balances as soon as rows 77 and 78 are installed and the build is live.
+
+Do not mix up: **row 80** is a migration (`20270124000100_...`); **`lvauto_80_provision_operator.sql`** is a one-off owner script that adds the first operator; **verifier row 86** is an information row that counts active operators.
+
+## HISTORICAL, superseded for a fresh installation: order used for rows 80 and 81 (one-time owner setup, then everything is in the app)
+
+Kept as evidence of the staged install. For a fresh installation follow the one current sequence above.
 
 1. `lvauto_00b_preflight_rows_80_81_readonly.sql`: every `check` row `OK`.
 2. Install rows 80 and 81 (file-name order). Each is additive and safe to run twice.
@@ -32,7 +52,9 @@ Rows 80 and 81 install no job, change no switch, post no leave and reset nothing
 6. **From here the owner works only in the app** (Admin > Background processing > Leave automation): Review, Enable, Pause, Resume. HR completing the last person never turns anything on. After the first activation a newly hired person without a confirmation is held for that kind only; confirmed people keep running.
 7. `lvauto_71_disable_jobs.sql` is the emergency pause when the app cannot be used (it is logged). `lvauto_70_enable_jobs.sql` is **retired**: it only stops with a message (enabling is done in the app against a review the server recorded). A database owner can still hand-type an `update` on `automation_job_settings`; the database does not try to stop a superuser, but it logs the change as `sql_enable` (verifier row 83).
 
-## Order for rows 77 to 79 (already installed)
+## HISTORICAL, superseded for a fresh installation: order used for rows 77 to 79 (installed first)
+
+Kept as evidence of the original staged install. Its verifier step used the then row-79-only `lvauto_20` (29 checks) and its deploy step came after row 79; both are superseded by the one current sequence above (combined verifier after row 81, deploy after row 81).
 
 
 1. `lvauto_00_preflight_readonly.sql`: every `check` row `OK`. Rows marked `information` are counts for you.
