@@ -36,11 +36,15 @@ describe("configuration", () => {
   it("is off unless explicitly switched on, including Preview and a half-configured production", () => {
     expect(readM365Config({}).enabled).toBe(false);
     expect(readM365Config({ M365_FILES_ENABLED: "true" }).enabled).toBe(false);
-    expect(readM365Config({ M365_FILES_ENABLED: "1" })).toMatchObject({ enabled: false, reason: expect.stringContaining("not fully configured") });
+    expect(readM365Config({ M365_FILES_ENABLED: "1", VERCEL_ENV: "production" })).toMatchObject({ enabled: false, reason: expect.stringContaining("not fully configured") });
     const full = { M365_FILES_ENABLED: "1", M365_TENANT_ID: "t", M365_SITE_ID: "s", M365_DRIVE_ID: "d", M365_CLIENT_ID: "c" };
+    expect(readM365Config(full).enabled).toBe(false);                                                // no environment named (a laptop, CI): never the real service
+    expect(readM365Config({ ...full, VERCEL_ENV: "staging" }).enabled).toBe(false);                  // an unknown environment name
+    expect(readM365Config({ ...full, VERCEL_ENV: "" }).enabled).toBe(false);
+    expect(readM365Config({ ...full, VERCEL_ENV: "production" }).enabled).toBe(true);
     expect(readM365Config({ ...full, VERCEL_ENV: "preview" }).enabled).toBe(false);
     expect(readM365Config({ ...full, VERCEL_ENV: "preview", M365_FILES_ENABLED_NONPROD: "1" }).enabled).toBe(true);
-    expect(readM365Config({ ...full, M365_MAX_PROTECTED_COPY_BYTES: "999999999999" })).toMatchObject({ maxProtectedCopyBytes: 50 * 1024 * 1024 });
+    expect(readM365Config({ ...full, VERCEL_ENV: "production", M365_MAX_PROTECTED_COPY_BYTES: "999999999999" })).toMatchObject({ maxProtectedCopyBytes: 50 * 1024 * 1024 });
   });
 });
 

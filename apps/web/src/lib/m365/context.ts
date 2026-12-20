@@ -25,5 +25,5 @@ export async function scopeOf(client: SupabaseClient, kind: "enquiry" | "project
 
 export async function runtimeFor(client: SupabaseClient, scope: Scope): Promise<Runtime> {
   const { data: auth } = await client.auth.getUser();
-  return getRuntime({ db: client, admin: adminClient(), companyId: scope.companyId, actorId: auth.user?.id ?? "" });
+  return getRuntime({ db: client, admin: adminClient(), companyId: scope.companyId, scope: { kind: scope.kind, id: scope.id }, actorId: auth.user?.id ?? "" });
 }

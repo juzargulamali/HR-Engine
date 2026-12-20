@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDrive } from "@/lib/m365/fake";
-import { IncompatibleScope } from "@/lib/m365/store";
+import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import type { Runtime } from "@/lib/m365/runtime";
 
 // The staff-facing cloud actions, against the in-memory drive and a stubbed database. SIMULATED: no Microsoft service is contacted.
@@ -11,7 +11,7 @@ vi.mock("@/lib/m365/context", () => ({
   scopeOf: async (_c: unknown, kind: string, id: string) => ({ kind, id, companyId: "co", ref: "UAE-P-1", segments: [kind === "project" ? "Projects" : "Sales", "2027", "UAE-P-1"] }),
   runtimeFor: async () => state.runtime,
 }));
-import { attachCloudFile, checkWorkspaceNow, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
+import { attachCloudFile, checkWorkspaceNow, getWorkspaceView, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
 
 const P = "00000000-0000-4000-8000-000000000001", T = "00000000-0000-4000-8000-000000000002";
 type Authority = "provision" | "task" | "read" | null;
@@ -62,6 +62,16 @@ describe("nothing touches the cloud before the switches, the person's rights and
     const r = await run() as { ok: boolean; message: string };
     // opening a workspace for the first time never reads one; the others must refuse
     if (_n !== "Open working folder") { expect(r.ok).toBe(false); expect(r.message).toMatch(/different Microsoft site|could not be read/); expect(w.drive.requests).toEqual([]); }
+  });
+  it("a FAILED permission read is 'could not be checked' (never off, never allowed) and makes zero cloud operations, in every action", async () => {
+    for (const [, run] of actions) { const w = world(); w.store.isEnabled = async () => { throw new PermissionUnreadable(); }; use(w); const r = await run() as { ok: boolean; message: string }; expect(r.ok).toBe(false); expect(r.message).toMatch(/could not be checked/); expect(w.drive.requests).toEqual([]); }
+    const w = world(); w.store.authority = async () => { throw new PermissionUnreadable(); }; use(w);
+    expect(await checkWorkspaceNow("project", P)).toMatchObject({ ok: false, message: expect.stringMatching(/could not be checked/) }); expect(w.drive.requests).toEqual([]);
+  });
+  it("the screen: not in the pilot hides the controls ('off'); a failed read shows a load error ('failed'), never 'off' or 'none'", async () => {
+    const off = world({ enabled: false }); use(off); expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "off" });
+    const bad = world(); bad.store.isEnabled = async () => { throw new PermissionUnreadable(); }; use(bad); expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "failed", message: expect.stringMatching(/could not be checked/) });
+    const none = world({ authority: null }); use(none); expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "failed" });
   });
   it("only the person who manages the scope may prepare the working folder; a task member and a reader may not", async () => {
     for (const authority of ["task", "read"] as const) { const w = world({ authority }); use(w); expect(await openWorkspace("project", P)).toMatchObject({ ok: false }); expect(w.drive.requests).toEqual([]); }
@@ -160,6 +170,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     // the checklist row as the database holds it; a test changes it to play "someone else changed or removed it meanwhile"
     const req: { current: ReqRow } = { current: { id: REQ, opportunity_id: OPP, label: "Client brief", kind: "client_brief", state: "awaiting_client", file_id: null, revision: 1 } };
     const saves: Record<string, unknown>[] = [];
+    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false };
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
@@ -184,6 +195,10 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
       rpc: async (fn: string, a: Record<string, unknown>) => {
         log.push(fn); const key = `${a.p_item}/${a.p_version}`;
         // the claim behaves as in the database: a token per attempt; note, release and bind act only for the CURRENT token
+        if (fn === "crm_file_cloud_claim" && hooks.stalePath) { const t = newToken(); claims.set(key, { token: t }); orphans.push({ path: hooks.stalePath, state: "pending" }); const sp = hooks.stalePath; hooks.stalePath = null; return { data: { state: "claimed", token: t, stale_path: sp }, error: null }; }   // an expired claim taken over, as the database does (and records the dead attempt's path)
+        if (fn === "crm_file_orphan_pending") return { data: orphans.filter((x) => x.state === "pending").map((x) => ({ storage_path: x.path })), error: null };
+        if (fn === "crm_file_orphan_check") { if (hooks.checkFails) return { data: null, error: { message: "db" } }; const x = orphans.find((o) => o.path === a.p_path); if (!x) return { data: false, error: null }; if ([...files.values()].includes(x.path)) { x.state = "kept"; return { data: false, error: null }; } return { data: true, error: null }; }
+        if (fn === "crm_file_orphan_removed") { const x = orphans.find((o) => o.path === a.p_path)!; x.state = "removed"; return { data: "removed", error: null }; }
         if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { const t = newToken(); claims.set(key, { token: t }); return { data: { state: "claimed", token: t }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file, token: c.token } : { state: "busy" }, error: null }; }
         if (fn === "crm_file_cloud_note_path") { const c = claims.get(key); if (!c || a.p_token == null || c.token !== a.p_token || c.file) return { data: null, error: { message: "23514: This attach was replaced by a newer one" } }; c.path = String(a.p_path); return { data: null, error: null }; }
         if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file && a.p_token != null && c.token === a.p_token) claims.delete(key); return { data: null, error: null }; }
@@ -193,7 +208,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
       storage: { from: () => ({ upload: async (path: string) => { objects.add(path); if (mode === "superseded") for (const c of claims.values()) c.token = newToken(); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
       from: () => ({ select: () => ({ eq: (_c: string, path: string) => ({ is: () => ({ maybeSingle: async () => ({ data: [...files.values()].includes(path) ? { id: "f-1" } : null, error: null }) }) }) }) }),
     };
-    return { w, log, objects, files, bindings, claims, client, adm, req, saves };
+    return { w, log, objects, files, bindings, claims, client, adm, req, saves, orphans, hooks };
   }
   const setup = async (mode: Mode) => {
     const t = attachWorld(mode); const root = await canonRoot(t.w); t.w.ws.rootItemId = root;
@@ -268,6 +283,25 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const r = await run(t.item, 1);
     expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
     expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size, t.saves.length]).toEqual([0, 0, 0, 0, 0]);
+  });
+  // ---- the unresolved cleanup case: an expired claim returns the dead attempt's storage path, and a stale Received row then makes the action release and leave
+  it("EXPIRED CLAIM + STALE RECEIVED ROW: the dead attempt's unreferenced bytes are removed BEFORE the stale-row exit (they were forgotten there)", async () => {
+    const t = await setup("ok"); const dead = "co/opp/dead-attempt.pdf"; t.objects.add(dead); t.hooks.stalePath = dead;
+    t.req.current = { ...t.req.current!, state: "received", file_id: "f-other", revision: 3 };
+    const r = await run(t.item, 1);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
+    expect(t.objects.has(dead)).toBe(false); expect(t.orphans[0]!.state).toBe("removed");             // settled with a record
+    expect([t.files.size, t.bindings.length, t.claims.size, t.saves.length]).toEqual([0, 0, 0, 0]);    // and the stale screen still stored and changed nothing
+  });
+  it("a dead attempt's path that DID register a file is never removed", async () => {
+    const t = await setup("ok"); const live = "co/opp/registered.pdf"; t.objects.add(live); t.files.set("f-live", live); t.hooks.stalePath = live;
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect(t.objects.has(live)).toBe(true); expect(t.orphans[0]!.state).toBe("kept");
+  });
+  it("a failed ownership lookup deletes nothing and keeps the record, and the attach itself still completes", async () => {
+    const t = await setup("ok"); const dead = "co/opp/uncertain.pdf"; t.objects.add(dead); t.hooks.stalePath = dead; t.hooks.checkFails = true;
+    expect(await run(t.item)).toMatchObject({ ok: true });
+    expect(t.objects.has(dead)).toBe(true); expect(t.orphans[0]!.state).toBe("pending");
   });
   it("the SAME attach repeated from a stale screen (the first reply was lost) finishes safely with one object, one file and one binding", async () => {
     const t = await setup("ok");

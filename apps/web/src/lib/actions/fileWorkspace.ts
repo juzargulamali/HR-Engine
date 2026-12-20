@@ -6,11 +6,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFileMeta, CRM_MAX_FILE_BYTES } from "@enginious-hr/domain";
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
-import { IncompatibleScope } from "@/lib/m365/store";
+import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import { checkNow, ensureWorkspace, isUnderRoot, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { CloudError, type CloudItem } from "@/lib/m365/types";
 import { safeFolderName } from "@/lib/m365/approval";
+import { sweepOrphanObjects } from "@/lib/m365/orphans";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
 // switch on (a failed read of it means off), (3) may THIS person do THIS here (decided in the database), (4) is the recorded workspace the configured site and library. Only
@@ -33,8 +34,12 @@ async function gate(client: SupabaseClient, kind: "enquiry" | "project", scopeId
   if (!scope) return { stop: { ok: false, message: "The record could not be loaded." } };
   const rt = await runtimeFor(client, scope);                                                  // environment switches only: reading configuration touches no network
   if ("off" in rt) return { stop: { ok: false, message: rt.reason, off: true } };
-  if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is switched off for this company.", off: true } };
-  const authority = (await rt.deps.store.authority?.(kind, scopeId, o.taskId ?? null)) ?? null;
+  // Pilot answer from the database (company switch, THIS person listed, THIS record listed). A failed read is "could not load" and stops, never "off" and never "allowed".
+  let authority: "provision" | "task" | "read" | null;
+  try {
+    if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is not switched on for you on this record.", off: true } };
+    authority = (await rt.deps.store.authority?.(kind, scopeId, o.taskId ?? null)) ?? null;
+  } catch (e) { return { stop: { ok: false, message: e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
   const rank = { read: 1, task: 2, provision: 3 } as const;
   if (!authority || rank[authority] < rank[o.need]) return { stop: { ok: false, message: o.need === "provision" ? "Only the person who manages this can prepare its working folder." : "You do not have access to this working folder." } };
   let ws: Workspace | null = null;
@@ -52,7 +57,7 @@ export async function getWorkspaceView(kind: "enquiry" | "project", scopeId: str
     if (!scope) return { mode: "failed", message: "The record could not be loaded." };
     const rt = await runtimeFor(client, scope);
     if ("off" in rt) return { mode: "off", reason: rt.reason };
-    if (!(await rt.deps.store.isEnabled())) return { mode: "off", reason: "The Microsoft file integration is switched off for this company." };
+    if (!(await rt.deps.store.isEnabled())) return { mode: "off", reason: "The Microsoft file integration is not switched on for you on this record." };
     const authority = (await rt.deps.store.authority?.(kind, scopeId, null)) ?? null;
     if (!authority) return { mode: "failed", message: "You do not have access to this working folder." };
     const ws = await rt.deps.store.getWorkspace(kind, scopeId);
@@ -60,7 +65,7 @@ export async function getWorkspaceView(kind: "enquiry" | "project", scopeId: str
     return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen } : { mode: "none", label: rt.label, test: rt.test, canOpen };
   } catch (e) {
     console.error("[files] workspace view failed", (e as Error).message);
-    return { mode: "failed", message: e instanceof IncompatibleScope ? e.message : "The working folder could not be loaded. Nothing was changed." };
+    return { mode: "failed", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "The working folder could not be loaded. Nothing was changed." };
   }
 }
 
@@ -171,11 +176,12 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
   let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
   const token = cs.token ?? null;
   if (!token) return { ok: false, message: "The file could not be attached. Nothing was changed. Try again." };       // every claim-controlled step needs the claim's token
+  // Abandoned bytes of a dead or superseded earlier attempt are settled FIRST, before any early exit below (a stale screen used to release and leave without ever reaching the cleanup).
+  // The database holds a durable record of each path; an object is removed only after it confirms no file row refers to it; a failed lookup or removal leaves the record pending.
+  await sweepOrphanObjects(adm, me, p.data.opportunityId);
   const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId, p_token: token });
   // A stale screen on a Received row may only REPEAT the attach that already completed (same stored file). Anything else is a different change: refuse before reading or storing bytes.
   if (rowStale && !(fileId && req.file_id === fileId)) { await release(); revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: STALE_ROW_CHANGED }; }
-  // A dead earlier attempt that never registered a file: remove its unreferenced bytes, but only after confirming no file row refers to them.
-  if (cs.stale_path) { const refd = await adm.from("crm_files").select("id").eq("storage_path", cs.stale_path).maybeSingle(); if (!refd.error && !refd.data) await adm.storage.from("crm-files").remove([cs.stale_path]); }
   if (!fileId) {
     // Read the EXACT revision once and keep it as the person's own private upload (same size, type and content checks as any upload): no second upload by the person, no link to a folder others cannot open.
     let bytes: Uint8Array;

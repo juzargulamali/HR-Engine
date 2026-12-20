@@ -117,6 +117,9 @@ describe("graph adapter", () => {
     expect(await mkp([[app, { grantedToV2: { group: { id: "all-staff" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");   // an arbitrary read group
     expect(await mkp([[app, { grantedToIdentitiesV2: [{ application: { id: "app" } }, { user: { id: "rev" } }], roles: ["write"] }]]).protectionOf("F")).toBe("unknown");   // a mixed application and person grant
     expect(await mkp([[app, { roles: ["read"] }]]).protectionOf("F")).toBe("unknown");          // an entry that does not say who it is for
+    expect(await mkp([[app]]).protectionOf("F")).toBe("unknown");                               // readers are named but none is visible: a partial view of the grants, not proof
+    expect(await mkp([[app], [], []]).protectionOf("F")).toBe("unknown");                       // clean extra pages prove nothing about what was hidden from the caller
+    expect(await mkp([[app, reader, { grantedToV2: { user: { id: "rev" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");   // the same reader ALSO listed with edit
     expect(await mkp([[reader]]).protectionOf("F")).toBe("unknown");                            // our own grant is not visible: the list is not the real one
     expect(await mkp([[{ ...app, roles: ["read"] }, reader]]).protectionOf("F")).toBe("unknown");   // the app cannot write: not a usable protected area
     expect(await mkp([[app, reader]], 403).protectionOf("F")).toBe("unknown");                  // cannot read permissions: cannot prove

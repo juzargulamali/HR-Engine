@@ -160,6 +160,12 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
           if (roles.some((r) => r !== "read")) return "inherited";                          // a person or group may only read: no view-plus-edit, no delete
           if (!people.every((x: any) => typeof x.id === "string" && (deps.readerIds ?? []).includes(x.id))) return "unknown";   // a reader nobody named as the expected audience (reviewers) is unexpected: not proof
         }
+        // VISIBILITY CANARY: the list is only what THIS caller can see, and a clean paged list does not show that nothing is hidden from it. When the owner named the expected readers, every one of
+        // them must be visible, read-only, on this very list: that proves the caller can see person grants here. A list that lacks one is a partial view, not proof (the owner's trial checks the
+        // same with a deliberate extra grant on a test folder; see the owner test card). With no named readers (application-only design) the canary is that trial, and it stays Unverified.
+        const seen = new Set<string>();
+        for (const g of grants) for (const x of [g.grantedToV2?.user, g.grantedToV2?.group, ...(g.grantedToIdentitiesV2 ?? []).flatMap((i: any) => [i?.user, i?.group])]) if (x && typeof x.id === "string") seen.add(x.id);
+        if ((deps.readerIds ?? []).some((id) => !seen.has(id))) return "unknown";
         return appWrites ? "restricted" : "unknown";
       } catch { return "unknown"; }
     },

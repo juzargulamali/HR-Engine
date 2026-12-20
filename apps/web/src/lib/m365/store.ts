@@ -7,7 +7,10 @@ import type { ProtectedCopy, RecordedItem, Workspace, WorkspaceStore } from "./s
 type Raw = Record<string, any>;
 const fail = (what: string, e: { message: string } | null) => { throw new Error(`${what}: ${e?.message ?? "no answer"}`); };
 
-export type StoreEnv = { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; tenantRef: string; siteRef: string; driveRef?: string; actorId: string };
+export type StoreEnv = { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; scope: { kind: "enquiry" | "project"; id: string }; tenantRef: string; siteRef: string; driveRef?: string; actorId: string };
+
+/** The permission read itself failed (not "off"): the screen says it could not load, and nothing is done. */
+export class PermissionUnreadable extends Error { constructor() { super("Microsoft availability could not be checked. Nothing was changed. Try again."); } }
 
 /** The recorded workspace is in a different tenant, site or library than the configured one. It is never used. */
 export class IncompatibleScope extends Error { constructor() { super("This working folder belongs to a different Microsoft site or library than the one configured, so it is not used."); } }
@@ -16,8 +19,9 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
   const toWs = (j: Raw): Workspace => ({ id: String(j.id), driveRef: String(j.drive_ref), rootItemId: String(j.root_item_id), pathKey: String(j.path_key) });
   return {
     async isEnabled() {
-      const { data, error } = await env.db.rpc("file_integration_enabled", { p_company_id: env.companyId });
-      if (error) return false;                                                               // a failed switch read means OFF, never "on"
+      // Company switch AND this signed-in person listed AND this enquiry or project listed (migration ...0700). A failed read throws: callers say "could not load", never "off" or "on".
+      const { data, error } = await env.db.rpc("file_pilot_enabled", { p_kind: env.scope.kind, p_scope: env.scope.id });
+      if (error) throw new PermissionUnreadable();
       return data === true;
     },
     async getWorkspace(kind, scopeId) {
@@ -30,7 +34,7 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
     },
     async authority(kind, scopeId, taskId) {
       const { data, error } = await env.db.rpc("file_folder_authority", { p_kind: kind, p_scope: scopeId, p_task: taskId ?? null });
-      if (error) return null;                                                                // a failed read is "nothing allowed"
+      if (error) throw new PermissionUnreadable();                                           // a failed read is "could not load", never "no access" or "allowed"
       return data === "provision" || data === "task" || data === "read" ? data : null;
     },
     async lastChecked(workspaceId) {
@@ -44,6 +48,11 @@ export function createDbStore(env: StoreEnv): WorkspaceStore {
       const { data, error } = await env.admin.rpc("proj_pilot_decide_approved", { p_actor: env.actorId, p_version: versionId, p_protected_version: c.protectedVersionId, p_sha256: c.sha256, p_note: note });
       if (error) throw Object.assign(new Error(error.message), { decisionRefused: true });
       return (data ?? {}) as Record<string, unknown>;
+    },
+    async preflightBind(kind, scopeId, loc) {
+      if (!env.admin) throw new Error("the trusted server connection is not configured");
+      const { error } = await env.admin.rpc("file_workspace_bind_check", { p_actor: env.actorId, p_kind: kind, p_scope: scopeId, p_tenant: env.tenantRef, p_site: env.siteRef, p_drive: loc.driveRef, p_path_key: loc.pathKey });
+      if (error) fail("the folder may not be prepared", error);
     },
     async bindWorkspace(kind, scopeId, loc) {
       if (!env.admin) throw new Error("the trusted server connection is not configured");     // the folder identity is written by the trusted server only, for the verified person

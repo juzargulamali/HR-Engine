@@ -25,7 +25,9 @@ export interface WorkspaceStore {
   bindWorkspace(kind: "enquiry" | "project", scopeId: string, loc: { rootItemId: string; driveRef: string; pathKey: string }): Promise<Workspace>;
   listRecorded(workspaceId: string): Promise<RecordedItem[]>;
   recordItem(workspaceId: string, item: { driveItemId: string; name: string; etag: string | null; versionId: string | null; size: number; purpose: string; taskId: string | null; language: string | null; state: "matched" | "missing" | "moved_out" }): Promise<void>;
-  /** The database switch (file_integration_enabled). The service asks it BEFORE any cloud call, in addition to the environment switch. */
+  /** Read-only, BEFORE any cloud folder exists: may this person bind this record in the configured site and library at this canonical path? Throws when not. */
+  preflightBind?(kind: "enquiry" | "project", scopeId: string, loc: { driveRef: string; pathKey: string }): Promise<void>;
+  /** The database answer for the signed-in person and THIS record (company switch, listed person, listed record). Throws when the read fails. The service asks it BEFORE any cloud call, in addition to the environment switch. */
   isEnabled(): Promise<boolean>;
   getProtectedCopy(versionId: string): Promise<ProtectedCopy | null>;
   /** Server-only: open the pilot submission for a version BEFORE any copy, so approval is blocked while the evidence is pending. */
@@ -37,15 +39,26 @@ export interface WorkspaceStore {
 
 export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
 const off = { status: "off" as const };
+const unreadable = { status: "retry" as const, message: "Microsoft availability could not be checked. Nothing was changed" };
+/** Environment switch, then the database's pilot answer. A failed permission read is "unreadable" (the screen says it could not load), never "off" and never "on". */
+async function gateState(d: Deps): Promise<"on" | "off" | "unreadable"> {
+  if (!d.enabled) return "off";
+  try { return (await d.store.isEnabled()) ? "on" : "off"; } catch { return "unreadable"; }
+}
 const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
 const CHANGED_WHILE_COPYING = "The working file changed after you chose this version, so that exact version cannot be copied. Choose the current version and submit again. Your working file was not changed.";
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
 export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scopeId: string, pathSegments: string[]) {
-  if (!d.enabled || !(await d.store.isEnabled())) return off;
+  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
   try {
     const existing = await d.store.getWorkspace(kind, scopeId);
     if (existing) return { status: "ready" as const, workspace: existing, created: false };
+    // ORDER IS THE SAFETY RULE: the database answers (pilot, configured site and library, canonical path) and the configured root is proven to be a real folder of this library BEFORE any
+    // cloud folder is created. A refusal here leaves nothing behind; a retry after a later failure finds the same folders (ensureFolder is idempotent by name).
+    await d.store.preflightBind?.(kind, scopeId, { driveRef: d.driveId, pathKey: pathSegments.join("/") });
+    const root = await d.port.getItem(d.rootFolderId);
+    if (!root || !root.isFolder || root.isShortcut || root.driveId !== d.driveId) throw new CloudError("not_found", "the configured pilot root is not a folder of the configured library");
     let parent = d.rootFolderId;
     for (const seg of pathSegments) parent = (await d.port.ensureFolder(parent, seg)).id;     // idempotent by name: a retry or a double click never duplicates
     const workspace = await d.store.bindWorkspace(kind, scopeId, { rootItemId: parent, driveRef: d.driveId, pathKey: pathSegments.join("/") });
@@ -101,7 +114,7 @@ export type Observation = { status: "observed"; observedAt: string; matched: str
 
 /** "Check now": looks only inside the workspace root, reports what the CLOUD showed at the stated time, and says nothing about unsynced local changes. */
 export async function checkNow(d: Deps, ws: Workspace, classify: Classify) {
-  if (!d.enabled || !(await d.store.isEnabled())) return off;
+  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
   const now = d.now ?? (() => new Date());
   const maxPages = d.maxPages ?? 20, maxDepth = d.maxDepth ?? 4;
   try {
@@ -156,7 +169,7 @@ export type SubmitResult =
  * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
  */
 export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; expectedSha256?: string; protectedFolderId: string; /** The exact folder name of THIS project under the Protected area. */ protectedFolderName: string; maxBytes: number }): Promise<SubmitResult> {
-  if (!d.enabled || !(await d.store.isEnabled())) return off;
+  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
   const now = d.now ?? (() => new Date());
   try {
     const done = await d.store.getProtectedCopy(o.versionId);
@@ -222,7 +235,7 @@ export type EvidenceResult = { status: "off" } | { status: "ok"; bytes: Uint8Arr
 
 /** The reviewer's check, repeated at the decision: the recorded protected copy is still there, is the recorded version, and still hashes to the recorded value. No "latest" fallback. */
 export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number, expectedFolderName?: string): Promise<EvidenceResult> {
-  if (!d.enabled || !(await d.store.isEnabled())) return off;
+  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
   try {
     const c = await d.store.getProtectedCopy(versionId);
     if (!c) return { status: "missing", message: "No verified copy was bound to this version." };

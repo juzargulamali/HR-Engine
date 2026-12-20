@@ -6,6 +6,6 @@ import { openWorkspace } from "@/lib/actions/fileWorkspace";
  * and the person who manages the record sees "Open working folder" to retry. Idempotent: the same record never gets a second folder.
  */
 export async function prepareWorkspaceQuietly(kind: "enquiry" | "project", id: string): Promise<void> {
-  try { const r = await openWorkspace(kind, id); if (!r.ok && !/switched off|off outside|not fully configured|Only the person/.test(r.message)) console.warn(`[files] ${kind} workspace not prepared at creation`); }
+  try { const r = await openWorkspace(kind, id); if (!r.ok && !/switched off|not switched on|off outside|off because|not fully configured|could not be checked|Only the person/.test(r.message)) console.warn(`[files] ${kind} workspace not prepared at creation`); }
   catch { console.warn(`[files] ${kind} workspace not prepared at creation`); }
 }

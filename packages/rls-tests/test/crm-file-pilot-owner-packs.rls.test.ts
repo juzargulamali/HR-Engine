@@ -84,4 +84,40 @@ describe("File pilot owner packs rehearsal", () => {
     const v = (await db.seed(pack("crm_file_pilot_20_verify_readonly.sql")) as unknown as { rows: { check_name?: string; result?: string }[] }[]);
     for (const r of (Array.isArray(v) ? v : [v]).flatMap((x) => x.rows ?? []).filter((x) => x.check_name)) expect(r.result, r.check_name).toMatch(/^ok/);
   });
+
+  // ------------------------------------------------------------------------------------------------ migration 20270124000700 (limited pilot): its own preflight, verify, preservation and rollback
+  const LP = "20270124000700_microsoft_limited_pilot.sql";
+  const rowsOf = async (file: string) => { const v = (await db.seed(pack(file)) as unknown as { rows: Record<string, string>[] }[]); return (Array.isArray(v) ? v : [v]).flatMap((r) => r.rows ?? []); };
+  it("limited pilot: preflight and preservation are read-only; the migration changes no row and enrols nobody; verify says ok everywhere", async () => {
+    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref) values ('${CO}', false, 't', 's', 'l') on conflict do nothing`);
+    const pre = await rowsOf("crm_file_pilot_30_limited_pilot_preflight_readonly.sql");
+    expect(pre.find((r) => /earlier pilot migrations/.test(r.check_name!))!.result).toBe("ok");
+    expect(pre.find((r) => /not installed yet/.test(r.check_name!))!.result).toMatch(/^ok/);
+    const fp = JSON.stringify(await rowsOf("crm_file_pilot_32_limited_pilot_preservation_readonly.sql"));
+    await db.applyMigration(LP);
+    expect(JSON.stringify(await rowsOf("crm_file_pilot_32_limited_pilot_preservation_readonly.sql"))).toBe(fp);          // not one row changed
+    expect(JSON.stringify(await counts())).toBe(JSON.stringify(before));
+    const ver = (await rowsOf("crm_file_pilot_31_limited_pilot_verify_readonly.sql")).filter((r) => r.check_name);
+    expect(ver.length).toBeGreaterThanOrEqual(8);
+    for (const r of ver) expect(r.result, r.check_name).toMatch(/^ok/);
+    expect(await admin(`select (select count(*) from file_pilot_participants) a, (select count(*) from file_pilot_scopes) b`)).toEqual([{ a: "0", b: "0" }]);
+    expect(JSON.stringify(await rowsOf("crm_file_pilot_30_limited_pilot_preflight_readonly.sql"))).toMatch(/already installed/);
+  });
+  it("limited pilot: applying the migration twice changes nothing; the guarded rollback refuses while enrolments exist, then restores the earlier function bodies, keeps every evidence row, and the migration re-applies", async () => {
+    const fns = async () => JSON.stringify(await admin(`select proname, md5(prosrc) from pg_proc where pronamespace = 'public'::regnamespace and proname like any (array['file_pilot%', 'file_workspace_bind%', 'crm_file_orphan%']) order by 1`));
+    const first = await fns(); await db.applyMigration(LP); expect(await fns()).toBe(first);
+    const fp = JSON.stringify(await rowsOf("crm_file_pilot_32_limited_pilot_preservation_readonly.sql"));
+    await admin(`insert into file_pilot_participants (company_id, user_id) values ('${CO}', '${U.sara}')`);
+    await expect(db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"))).rejects.toThrow(/enrolment, audit or recovery records exist/);
+    expect(await admin(`select to_regclass('public.file_pilot_participants') is not null as t`)).toEqual([{ t: true }]);       // nothing was removed by the refused run
+    await admin(`delete from file_pilot_participants; alter table file_pilot_audit disable trigger file_pilot_audit_frozen; delete from file_pilot_audit; alter table file_pilot_audit enable trigger file_pilot_audit_frozen`);
+    await db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"));
+    expect(await admin(`select to_regclass('public.file_pilot_scopes') as t, to_regprocedure('public.file_pilot_enabled(text,uuid)') as f`)).toEqual([{ t: null, f: null }]);
+    expect(JSON.stringify(await rowsOf("crm_file_pilot_32_limited_pilot_preservation_readonly.sql"))).toBe(fp);                  // the evidence rows are the same after the rollback
+    const authSrc = (await admin<{ s: string }>(`select prosrc as s from pg_proc where proname = 'file_folder_authority'`))[0]!.s;
+    expect(authSrc).toMatch(/file_integration_enabled\(v_company\)/); expect(authSrc).not.toMatch(/file_pilot/);                // the company-wide body is back
+    await db.applyMigration(LP);
+    expect(await fns()).toBe(first);
+    for (const r of (await rowsOf("crm_file_pilot_31_limited_pilot_verify_readonly.sql")).filter((x) => x.check_name)) expect(r.result, r.check_name).toMatch(/^ok/);
+  });
 });
