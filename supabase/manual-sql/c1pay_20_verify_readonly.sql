@@ -31,11 +31,16 @@ union all select 6, 'check', 'submit_payroll_run(uuid) exists, runs as the signe
                  and not has_function_privilege('anon', 'public.submit_payroll_run(uuid)', 'execute')
                  and not has_function_privilege('public', 'public.submit_payroll_run(uuid)', 'execute')
             then 'OK' else 'FAIL' end
-union all select 7, 'information', 'payroll runs carrying an authorisation stamp or a sent date whose status is not approved (left from before; not repaired: owner decision)',
+union all select 7, 'check', 'opening the first payroll approval step rechecks the run: no authorisation or sent date on it, and not on the leave-encashment hold',
+       case when (select p.prosrc like '%carries an authorisation or a sent date%' and p.prosrc like '%payroll_run_has_auto_encashment%' and p.prosrc like '%payroll_run_has_missing_encashment%'
+                  from pg_proc p where p.oid = to_regprocedure('public.approval_payroll_run_guard()'))
+                 and to_regprocedure('public.payroll_run_has_auto_encashment(uuid)') is not null and to_regprocedure('public.payroll_run_has_missing_encashment(uuid)') is not null
+            then 'OK' else 'FAIL' end
+union all select 8, 'information', 'payroll runs carrying an authorisation stamp or a sent date whose status is not approved (left from before; not repaired: owner decision)',
        (select count(*) from public.payroll_export_runs r where (r.authorized_by is not null or r.authorized_at is not null or r.sent_at is not null) and r.status <> 'approved')::text
-union all select 8, 'information', 'payroll runs waiting for a decision',
+union all select 9, 'information', 'payroll runs waiting for a decision',
        (select count(*) from public.payroll_export_runs where status in ('submitted', 'pending_approval'))::text
-union all select 9, 'information', 'payroll runs marked submitted with no approval step at all (a lost reply of the earlier build; not rerouted here: Finance presses Submit for approval again on the corrected build)',
+union all select 10, 'information', 'payroll runs marked submitted with no approval step at all (a lost reply of the earlier build; not rerouted here: Finance opens the run on the corrected build and presses Send for approval)',
        (select count(*) from public.payroll_export_runs r where r.status = 'submitted'
           and not exists (select 1 from public.approvals a where a.entity_type = 'payroll_export_run' and a.entity_id = r.id))::text
 order by 1;

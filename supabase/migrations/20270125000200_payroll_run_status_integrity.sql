@@ -75,6 +75,7 @@ create or replace function public.approval_payroll_run_guard()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_status request_status;
+  v_stamped boolean;
 begin
   if new.entity_type <> 'payroll_export_run' or auth.uid() is null then
     return new;
@@ -89,12 +90,23 @@ begin
   elsif new.decision <> 'pending' then
     return new;
   end if;
-  select r.status into v_status from payroll_export_runs r where r.id = new.entity_id for update;
+  select r.status, (r.authorized_by is not null or r.authorized_at is not null or r.sent_at is not null) into v_status, v_stamped
+    from payroll_export_runs r where r.id = new.entity_id for update;
   if not found then
     raise exception 'This payroll run no longer exists, so there is nothing to decide. Refresh the page.' using errcode = 'P0002';
   end if;
   if v_status not in ('submitted', 'pending_approval') then
     raise exception 'This payroll run is not waiting for a decision (status: %), so nothing was changed. Refresh the page.', replace(v_status::text, '_', ' ') using errcode = '23514';
+  end if;
+  -- Opening the FIRST step (routing). A normal submit has just passed the hold on its status move; a run that was already "submitted" with
+  -- no step (see submit_payroll_run) makes no status move, so the same conditions are checked here, at the database, for every routing path.
+  if tg_op = 'INSERT' and new.step_order = 1 then
+    if v_stamped then
+      raise exception 'This payroll run carries an authorisation or a sent date, so it cannot be sent for approval again. Nothing was changed. It needs the administrator.' using errcode = '23514';
+    end if;
+    if public.payroll_run_has_auto_encashment(new.entity_id) or public.payroll_run_has_missing_encashment(new.entity_id) then
+      raise exception 'This payroll run is on hold: an approved monetary basis for leave encashment is pending, so it cannot be sent for approval yet. Nothing was changed.' using errcode = '23514';
+    end if;
   end if;
   return new;
 end;

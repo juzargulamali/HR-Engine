@@ -379,6 +379,69 @@ describe.each([
     expect(await steps(odd)).toEqual(stepsWere);
   });
 
+  // ---- Recovery round: a run left "submitted" with no approval history is sent to its first approver only by an explicit, eligible request.
+  it.runIf(!before)("REC: a stranded run is routed once (normal call, two at once, lost reply, repeat): one pending step, same lines, no duplicate history, visible to its approver", async () => {
+    const strand = async () => { const id = await draftRun(); await as(U.gen, `update payroll_export_runs set status = 'submitted' where id = $1 and status = 'draft'`, [id]); return id; };
+    const linesOf = (id: string) => admin(`select id, amount, component_code, employee_id from payroll_export_lines where run_id = '${id}' order by id`);
+    const id = await strand();
+    const was = await run(id);
+    const linesWere = await linesOf(id);
+    expect(await steps(id)).toEqual([]);
+    expect((await as(U.gen, `select payroll_run_has_approval_step($1::uuid) as r`, [id])).rows[0]!.r).toBe(false); // what the page asks before offering the action
+    expect(await rpc(U.gen, id)).toBe("submitted"); // the normal click (its reply may be lost: the state is the same)
+    expect(await rpc(U.gen, id)).toBe("already_submitted"); // the press after a lost reply, or the second tab
+    expect(await steps(id)).toMatchObject([{ step_order: 1, decision: "pending", approver_id: U.fin }]);
+    expect(await run(id)).toEqual(was); // still submitted, same line count and total, no authorisation, no sent date
+    expect(await linesOf(id)).toEqual(linesWere);
+    expect(await history(id)).toEqual(["new>draft", "draft>submitted"]); // the send itself writes no second status move
+    expect((await as(U.gen, `select payroll_run_has_approval_step($1::uuid) as r`, [id])).rows[0]!.r).toBe(true); // a reload no longer offers the action
+    // The assigned approver sees it and can decide it.
+    expect((await as(U.fin, `select count(*)::int as n from approvals where entity_type = 'payroll_export_run' and entity_id = $1 and approver_id = auth.uid() and decision = 'pending'`, [id])).rows[0]!.n).toBe(1);
+    await decide(U.fin, (await steps(id))[0]!.id, "approved");
+    expect((await run(id)).status).toBe("pending_approval");
+
+    const twice = await strand(); // two tabs pressing at the same moment
+    expect([...(await Promise.all([rpc(U.gen, twice), rpc(U.gen, twice)]))].sort()).toEqual(["already_submitted", "submitted"]);
+    expect(await steps(twice)).toHaveLength(1);
+    expect(await history(twice)).toEqual(["new>draft", "draft>submitted"]);
+  });
+
+  it.runIf(!before)("REC: not eligible means not routed: authorisation or sent date on the run, the encashment hold, any earlier decision, the wrong person", async () => {
+    const strand = async () => { const id = await draftRun(); await as(U.gen, `update payroll_export_runs set status = 'submitted' where id = $1 and status = 'draft'`, [id]); return id; };
+    const STAMPED = /carries an authorisation or a sent date, so it cannot be sent for approval again\. Nothing was changed/;
+    for (const stamp of [`authorized_by = '${U.ceo}'`, `authorized_at = now()`, `sent_at = now()`]) {
+      const id = await strand();
+      await admin(`update payroll_export_runs set ${stamp} where id = '${id}'`); // history left by the earlier weakness, placed by a trusted write
+      const was = await run(id);
+      await expect(rpc(U.gen, id)).rejects.toThrow(STAMPED);
+      await expect(as(U.gen, `select create_initial_approval('payroll_export_run', $1)`, [id])).rejects.toThrow(STAMPED); // the routing call on its own as well
+      expect(await run(id)).toEqual(was);
+      expect(await steps(id)).toEqual([]);
+    }
+    const held = await strand();
+    await admin(`insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency) values ('${held}', '${E.emp}', 'leave_encashment', 'Fictional encashment', 1, 'AED')`);
+    await expect(rpc(U.gen, held)).rejects.toThrow(/on hold/);
+    await expect(as(U.gen, `select create_initial_approval('payroll_export_run', $1)`, [held])).rejects.toThrow(/on hold/);
+    expect(await steps(held)).toEqual([]);
+    // Any approval history at all (a decided, rejected or cancelled step and nothing pending): never rerouted.
+    for (const decision of ["approved", "rejected", "cancelled"]) {
+      const id = await draftRun();
+      await rpc(U.gen, id);
+      await admin(`update approvals set decision = '${decision}', decided_at = now() where entity_id = '${id}'`);
+      const stepsWere = await steps(id);
+      await expect(rpc(U.gen, id)).rejects.toThrow(/no approval step is open for it\. Nothing was changed/);
+      expect(await steps(id)).toEqual(stepsWere);
+    }
+    const other = await strand();
+    for (const user of [U.finOther, U.emp, U.ceo]) await expect(rpc(user, other)).rejects.toThrow(/not found, or it is not yours/);
+    await expect(rpc(U.finGone, other)).rejects.toThrow();
+    expect(await steps(other)).toEqual([]);
+    // A normal draft is unaffected by the new first-step checks.
+    const normal = await draftRun();
+    expect(await rpc(U.gen, normal)).toBe("submitted");
+    expect(await steps(normal)).toHaveLength(1);
+  });
+
   // The helper is created by this migration; its first draft (reviewed head bb1a38c5) answered anyone signed in.
   it.runIf(!before)("QA2-2: the approval-step helper answers only an active Finance person of the run's own company", async () => {
     const id = await draftRun();

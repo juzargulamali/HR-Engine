@@ -34,7 +34,7 @@ const COULD_NOT_CONFIRM = "We couldn't confirm the change. Refresh to check the 
 const writes = () => log.filter((c) => /\.(insert|update|delete)\(/.test(c));
 const submits = () => log.filter((c) => c === "rpc:submit_payroll_run");
 /** A run with no leave encashment (so the hold plays no part), a Finance workflow, and another Finance person as the first approver. */
-function world({ answer = { data: "submitted", error: null } as Answer | "throws", statusNow = "draft" as string | null, statusError = false } = {}) {
+function world({ answer = { data: "submitted", error: null } as Answer | "throws", statusNow = "draft" as string | null, statusError = false, pendingStep = true as boolean | null | "error" | "throws" } = {}) {
   script = (c) => {
     if (c.startsWith("payroll_export_lines.select")) return { data: [], error: null };
     if (c.startsWith("approval_workflows.select")) return { data: [{ id: "wf" }], error: null };
@@ -44,6 +44,10 @@ function world({ answer = { data: "submitted", error: null } as Answer | "throws
   };
   rpc = (fn) => {
     if (fn === "resolve_approver_for_company") return { data: "fin-2", error: null };
+    if (fn === "payroll_run_has_approval_step") {
+      if (pendingStep === "throws") throw new TypeError("fetch failed");
+      return pendingStep === "error" ? { data: null, error: { message: "Not allowed", code: "42501" } } : { data: pendingStep, error: null };
+    }
     if (fn !== "submit_payroll_run") return { data: null, error: null };
     if (answer === "throws") throw new TypeError("fetch failed");
     return answer;
@@ -102,5 +106,25 @@ describe("submitPayrollRun", () => {
     expect(await submitPayrollRun(RUN, "co")).toEqual({ error: COULD_NOT_CONFIRM });
     world({ answer: "throws", statusNow: null });
     expect(await submitPayrollRun(RUN, "co")).toEqual({ error: COULD_NOT_CONFIRM });
+  });
+
+  // Recovery round: "submitted" alone is not proof. A run can be marked submitted with no step (the stranded run this retry was for).
+  it.each([
+    ["no pending step", false],
+    ["the helper answers nothing", null],
+    ["the helper refuses", "error" as const],
+    ["the helper cannot be reached", "throws" as const],
+  ])("uncertain outcome on a run marked submitted, %s: never reported as waiting for approval", async (_name, pendingStep) => {
+    world({ answer: { data: null, error: { message: "TypeError: fetch failed" } }, statusNow: "submitted", pendingStep });
+    expect(await submitPayrollRun(RUN, "co")).toEqual({ error: COULD_NOT_CONFIRM });
+    expect(submits()).toHaveLength(1); // never sent again
+    expect(writes()).toEqual([]);
+  });
+
+  it("uncertain outcome, status submitted AND a real pending step confirmed: success, with exactly one confirmation read of each", async () => {
+    world({ answer: "throws", statusNow: "submitted", pendingStep: true });
+    expect(await submitPayrollRun(RUN, "co")).toEqual({ error: null });
+    expect(submits()).toHaveLength(1);
+    expect(log.filter((c) => c === "rpc:payroll_run_has_approval_step")).toHaveLength(1);
   });
 });

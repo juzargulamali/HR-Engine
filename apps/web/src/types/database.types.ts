@@ -2694,6 +2694,10 @@ export interface Database {
         Args: { p_request_id: string };
         Returns: undefined;
       };
+      payroll_run_has_approval_step: {
+        Args: { p_run_id: string; p_pending_only?: boolean };
+        Returns: boolean;
+      };
       submit_payroll_run: {
         Args: { p_run_id: string };
         Returns: string;

@@ -12,12 +12,15 @@ export function RunActions({
   status,
   sentAt,
   onHold = false,
+  needsRouting = false,
 }: {
   runId: string;
   companyId: string;
   status: string;
   sentAt: string | null;
   onHold?: boolean;
+  /** A submitted run with no approval history at all (decided on the server from positive evidence only). */
+  needsRouting?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +70,20 @@ export function RunActions({
               </Button>
             </>
           ) : null}
+          {status === "submitted" && needsRouting ? (
+            <Button
+              disabled={pending || onHold}
+              title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : undefined}
+              onClick={() =>
+                startTransition(async () => {
+                  const result = await submitPayrollRun(runId, companyId);
+                  setError(result.error);
+                })
+              }
+            >
+              {pending ? "Sending…" : "Send for approval"}
+            </Button>
+          ) : null}
           {status === "approved" && !sentAt ? (
             <Button
               disabled={pending || onHold}
@@ -83,6 +100,12 @@ export function RunActions({
             </Button>
           ) : null}
         </div>
+        {status === "submitted" && needsRouting ? (
+          <p className="text-sm text-muted-foreground">This run is marked submitted but was never sent to an approver. Send for approval sends it to the first approver once; nothing else about the run changes.</p>
+        ) : null}
+        {onHold && status === "submitted" && needsRouting ? (
+          <p className="text-sm text-muted-foreground">On hold: an approved monetary basis for leave encashment is pending, so this run cannot be sent for approval yet.</p>
+        ) : null}
         {onHold && (status === "draft" || (status === "approved" && !sentAt)) ? (
           <p className="text-sm text-muted-foreground">On hold: an approved monetary basis for leave encashment is pending, so this run cannot {status === "draft" ? "be submitted" : "be marked as sent"} yet.</p>
         ) : null}

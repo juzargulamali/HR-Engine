@@ -79,8 +79,13 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
     return { error: `Could not submit this run for approval: ${message || "the database refused it"}. Nothing was changed.` };
   }
   // No answer (lost connection or lost reply): the run may have been submitted. Read it once; never report a draft on a guess.
+  // "Submitted" alone proves nothing (a run can be marked submitted with no step): success is reported only when the status AND a real
+  // pending approval step are both confirmed. Anything else, or anything unreadable, gets the short sentence.
   const now = await freshStatus(supabase, "payroll_export_runs", runId);
-  if (now === "submitted" || now === "pending_approval") return { error: null };
+  if (now === "submitted" || now === "pending_approval") {
+    const waiting = await callOnce(() => supabase.rpc("payroll_run_has_approval_step", { p_run_id: runId, p_pending_only: true }));
+    if (!waiting.error && waiting.data === true) return { error: null };
+  }
   return { error: COULD_NOT_CONFIRM };
 }
 
