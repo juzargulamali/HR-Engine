@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { getTaskFileContext, getWorkspaceView, openTaskFolder, openWorkspace, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
 
 const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -78,7 +77,6 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
           {prep ? <span className="ml-2" role="status">{prep}</span> : null}
         </Alert>
       ) : null}
-      {view.mode === "ready" && !view.canSubmit && canSubmit ? <p className="text-xs text-muted-foreground" data-testid="submit-unavailable">{SUBMIT_UNAVAILABLE}</p> : null}
       {view.mode === "ready" ? ctx.languages.map((l) => {
         const f = folders[l];
         return (
@@ -91,7 +89,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
             </div>
             {!f ? null : !f.ok ? <Alert variant="destructive" role="alert">{f.message}</Alert> : (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{f.path}</span>. Save your work there. Saving never submits; choose the file below when it is ready.</p>
+                <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{f.path}</span>. {view.mode === "ready" && view.canSubmit ? "Save your work there. Saving never submits; choose the file below when it is ready." : canSubmit ? <em className="not-italic" data-testid="submit-unavailable">Keep drafts in Microsoft. Upload the final file under Expected output for review.</em> : "Keep drafts in Microsoft."}</p>
                 {f.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Open it in Microsoft to see the rest.</Alert> : null}
                 {f.items?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
                   <ul className="divide-y rounded-md border">

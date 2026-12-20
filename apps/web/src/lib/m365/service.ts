@@ -67,7 +67,7 @@ export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scop
     for (const seg of pathSegments) {
       const child = await d.port.ensureFolder(parent, seg);                                  // idempotent by name: a retry or a double click never duplicates
       // what the cloud returns is checked before it is used for the next step or bound: a real folder of this library, directly under the folder asked for, with the name asked for
-      if (!child || !child.id || !child.isFolder || child.isShortcut || child.driveId !== d.driveId || child.parentId !== parent || child.name !== seg) return { status: "unavailable" as const, message: "Microsoft returned a folder that is not where it was asked to be. Nothing more was created and nothing was bound. Try again; the owner checks the setup if it repeats." };
+      if (!isValidChild(d, child, parent, seg)) return { status: "unavailable" as const, message: "Microsoft returned a folder that is not where it was asked to be. Nothing more was created and nothing was bound. Try again; the owner checks the setup if it repeats." };
       parent = child.id;
     }
     const workspace = await d.store.bindWorkspace(kind, scopeId, { rootItemId: parent, driveRef: d.driveId, pathKey: pathSegments.join("/") });
@@ -96,6 +96,10 @@ async function proveAncestry(d: Deps, item: CloudItem): Promise<string[] | null>
   }
   return null;
 }
+/** What the cloud returned for a folder we asked for: a real folder of this library, directly under the folder asked for, with the name asked for. */
+export function isValidChild(d: Deps, c: CloudItem | null | undefined, parentId: string, name: string): c is CloudItem {
+  return !!c && !!c.id && c.isFolder && !c.isShortcut && c.driveId === d.driveId && c.parentId === parentId && c.name === name;
+}
 const APART = "The Protected folder and the working folders are not kept apart (one is inside the other, or this could not be proven). Nothing was read, created or changed. The owner checks the setup.";
 
 export async function verifyRoots(d: Deps): Promise<string | null> {
@@ -111,12 +115,12 @@ export async function verifyRoots(d: Deps): Promise<string | null> {
 }
 
 /** Is the Protected area clear of this workspace (not the same folder, not inside it, not containing it), proven from the cloud's own answers? Null when proven apart, else a plain sentence. */
-async function protectedApartFrom(d: Deps, wsRootId: string, wsChain: string[]): Promise<string | null> {
+async function protectedApartFrom(d: Deps, wsRootId: string, wsChain: string[], workingRootId: string): Promise<string | null> {
   if (!d.protectedRootId) return null;                                                        // no Protected area is in use here
   const prot = await d.port.getItem(d.protectedRootId);
   if (!prot || prot.id !== d.protectedRootId || !prot.isFolder || prot.isShortcut || prot.driveId !== d.driveId) return APART;
   const ap = await proveAncestry(d, prot);
-  if (!ap || prot.id === wsRootId || ap.includes(wsRootId) || wsChain.includes(prot.id)) return APART;
+  if (!ap || prot.id === wsRootId || prot.id === workingRootId || ap.includes(wsRootId) || ap.includes(workingRootId) || wsChain.includes(prot.id)) return APART;
   return null;
 }
 
@@ -159,7 +163,10 @@ export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<strin
     }
     const lib = await libraryRootId(d);
     if (!lib || cur.id !== lib) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
-    return await protectedApartFrom(d, ws.rootItemId, chain);                               // the Protected area is never reached through, or under, an ordinary workspace
+    if (!d.protectedRootId) return null;
+    const up = await proveAncestry(d, cur);                                                   // the working root's OWN ancestors: the whole root under Protected, or an unproven parent, refuses
+    if (!up) return APART;
+    return await protectedApartFrom(d, ws.rootItemId, [...chain, ...up], cur.id);                               // the Protected area is never reached through, or under, an ordinary workspace
   } catch { return "The working folder could not be checked just now. Nothing was changed. Try again."; }
 }
 

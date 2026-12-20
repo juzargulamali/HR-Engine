@@ -7,7 +7,7 @@ import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFil
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, isUnderRoot, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
+import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { CloudError, SUBMIT_UNAVAILABLE, type CloudItem } from "@/lib/m365/types";
 import { safeFolderName } from "@/lib/m365/approval";
@@ -306,9 +306,10 @@ export async function openTaskFolder(projectId: string, taskId: string, language
   if ("stop" in tg) return tg.stop;
   const { rt, ws } = tg.ok;
   try {
-    const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work");
-    const tf = await rt.deps.port.ensureFolder(work.id, taskId);
-    const lf = await rt.deps.port.ensureFolder(tf.id, language);
+    const BAD_CHILD = { ok: false as const, message: "Microsoft returned a folder that is not where it was asked to be. Nothing more was created. Try again; the owner checks the setup if it repeats." };
+    const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work"); if (!isValidChild(rt.deps, work, ws.rootItemId, "Work")) return BAD_CHILD;
+    const tf = await rt.deps.port.ensureFolder(work.id, taskId); if (!isValidChild(rt.deps, tf, work.id, taskId)) return BAD_CHILD;
+    const lf = await rt.deps.port.ensureFolder(tf.id, language); if (!isValidChild(rt.deps, lf, tf.id, language)) return BAD_CHILD;
     // Read every page the cloud returns, up to a bound; if the folder is bigger than that, say so instead of silently showing part of it.
     const listed: CloudItem[] = []; let cursor: string | null = null; let pages = 0; let incomplete = false;
     do {

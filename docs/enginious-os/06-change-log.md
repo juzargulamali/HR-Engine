@@ -8,6 +8,11 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-20 | draft PR #138 | working-folder checks completed (twelfth pass) | not merged
+* **Four facts kept apart.** Merged: no (draft). Required CI on the exact final head: recorded in the PR body. Hosted database: not applied, nothing run (no migration change). Production: not verified. Microsoft OFF.
+* **Reproduced on `c83a7ae9`, corrected:** the whole working root under Protected (or with an unproven parent) was still used by the existing-workspace picker, Check now and task folders; `openTaskFolder` used a Work, task or language folder with a wrong parent. Now refused before any listing, observation or folder operation. The panel no longer points to an unavailable action (it points to Expected output).
+* **Tests:** `actions/fileWorkspace.test.ts` (+10); browser J1 updated, J3 added. **Docs:** module section 4j, README stamp, this entry. No staff-guidance topic changed.
+
 ### 2026-12-20 | draft PR #138 | focused review of the Microsoft limited pilot (eleventh pass) | not merged
 * **Four facts kept apart.** Merged: no (draft). Required CI on the exact final head: recorded in the PR body. Hosted database: migration 0700 not applied, nothing run (no migration change in this pass). Production: not verified. Microsoft OFF; nobody enrolled.
 * **Reproduced first on `327724d6`, then corrected (local, simulated):** (1) the enquiry list walked into a Protected root moved under the workspace and recorded its PDF; a missing or too-deep ancestry and a child with the wrong parent still prepared and bound -> Protected separation and ancestry are proven before every use, returned folders are checked before use or binding. (2) a 200 file with no cTag, or an unrelated item with another tag, requested a permanent "changed" mark -> exact item, place and usable revision first. (3) the direct submit action made a folder (one POST) before refusing on the live adapter -> refused before any write; the Submit control is not offered.

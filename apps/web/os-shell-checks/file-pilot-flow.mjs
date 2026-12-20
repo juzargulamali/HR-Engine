@@ -966,7 +966,7 @@ await step("I7 Switch off and removal: with the company switch off, nobody has M
   sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
 });
 // ---------------------------------------------------------------- J. QA round 2: Protected stays apart from working folders; live-style submission is not offered. (These two are INTERACTION checks, counted separately from the workflow steps above.)
-await step("J1 Submission is not offered while the adapter cannot prove protection: the working folder still lists and opens, the Submit control is absent with one plain sentence, and nothing is written", "simulated", async () => {
+await step("J1 Submission is not offered while the adapter cannot prove protection: the working folder still lists and opens, the Submit control is absent, the panel points to Expected output instead of an unavailable action, and nothing is written", "simulated", async () => {
   sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
   await cloud({ op: "proves", state: "false" });
   try {
@@ -977,7 +977,7 @@ await step("J1 Submission is not offered while the adapter cannot prove protecti
     const buttons = await page.getByRole("button", { name: "Submit for review" }).count();
     const note = (await page.getByTestId("submit-unavailable").count()) === 1 ? await page.getByTestId("submit-unavailable").innerText() : "";
     await shot(page, "J1-submit-not-offered");
-    const bad = []; if (buttons !== 0) bad.push(`${buttons} Submit controls offered`); if (!/not available yet for Microsoft folders/.test(note)) bad.push("no plain sentence: " + note);
+    const bad = []; if (buttons !== 0) bad.push(`${buttons} Submit controls offered`); if (!/Upload the final file under Expected output for review/.test(note)) bad.push("no direction to the ordinary path: " + note); if (/choose the file below/i.test(await page.getByTestId("task-working-files").innerText())) bad.push("still tells the person to choose a file below");
     if (!(await page.getByTestId("working-file-j1.pdf").isVisible())) bad.push("the working file is not listed");
     const posts0 = await cloudCalls(); await page.reload({ waitUntil: "networkidle" }); void posts0;
     await page.context().close(); expect(bad.length === 0, bad.join("; "));
@@ -1000,6 +1000,27 @@ await step("J2 Protected moved under the project workspace: the list and files a
   const page2 = await sess("vid"); await page2.goto(taskUrl(T.en), { waitUntil: "networkidle" }); await openFolder(page2);
   const t2 = await page2.getByTestId("task-working-files").innerText(); expect(!/not kept apart/.test(t2), "still refused after moving it back"); await page2.context().close();
   sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`);
+});
+await step("J3 With Microsoft submission unavailable, the person uploads ONE supported document under Expected output and the reviewer opens and decides that exact version through the ordinary path (never converted from a protected submission)", "real-local", async () => {
+  sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
+  await cloud({ op: "proves", state: "false" });
+  try {
+    const task = await newTask("J3 ordinary final");
+    const vid = await sess("vid"); await vid.goto(taskUrl(task), { waitUntil: "networkidle" });
+    await shot(vid, "J3-task-before-upload");
+    await vid.getByTestId("output-submit-open").click();
+    await vid.locator("#ov-file").setInputFiles({ name: "j3-final.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("j3 final document")) });
+    await vid.getByTestId("output-submit-go").click(); await vid.waitForLoadState("networkidle"); await vid.waitForTimeout(2500);
+    const v = vId(task, 1); expect(!!v, "no version was created by the ordinary upload");
+    const sub = sql(`select count(*) from proj_output_pilot_submissions where version_id = '${v}'`); expect(sub === "0", `a protected submission row exists for the ordinary version (${sub})`);
+    const fileRow = sql(`select f.original_name || '|' || f.size_bytes from proj_files f join proj_task_output_versions o on o.file_id = f.id where o.id = '${v}'`); expect(/^j3-final\.pdf\|/.test(fileRow), "the stored file is not the uploaded one: " + fileRow);
+    await vid.context().close();
+    const a = await reviewInUi(task, "approved", "j3 ok"); await shot(a.pm, "J3-reviewer-decision");
+    expect(/j3-final\.pdf/.test(await a.pm.getByTestId("task-output").innerText()), "the reviewer does not see the exact uploaded file"); await a.pm.context().close();
+    expect(vStatus(task, 1) === "approved", "the exact version was not approved: " + vStatus(task, 1));
+    expect(sql(`select count(*) from proj_output_protected_copies where version_id = '${v}'`) === "0", "protected evidence appeared for an ordinary version");
+    return "ordinary upload approved; no protected submission or copy";
+  } finally { await cloud({ op: "proves", state: "true" }); sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'`); }
 });
 fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ simulatedMicrosoftHost: sim, results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();

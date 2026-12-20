@@ -455,3 +455,51 @@ describe("real protected submission is refused before any write on an adapter th
     expect(await getWorkspaceView("project", P)).toMatchObject({ mode: "ready", canSubmit: true });
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------- round 3: the WHOLE working root under Protected; task folders checked step by step
+describe("an existing workspace is used only while the roots are apart (both roots and their ancestors)", () => {
+  const OPP = "00000000-0000-4000-8000-000000000009";
+  async function whole() {
+    const w = world({ authority: "read" }); const root = await canonRoot(w); w.ws.rootItemId = root;
+    w.drive.put(root, "brief.pdf", new Uint8Array([4, 5]));
+    const recorded: string[] = []; (w.store as Record<string, unknown>).recordItem = async (_w: string, i: { name: string }) => { recorded.push(i.name); };
+    return { w, root, recorded };
+  }
+  it("POSITIVE CONTROL: separate roots list and record the workspace's own file", async () => {
+    const { w, recorded } = await whole(); use(w);
+    expect((await listEnquiryCloudFiles(OPP)).items?.map((i) => i.name)).toEqual(["brief.pdf"]); expect(recorded).toEqual(["brief.pdf"]);
+  });
+  it("the WHOLE working root moved under Protected (names and ids intact): picker, Check now and opening a task folder do nothing", async () => {
+    const { w, recorded } = await whole(); w.drive.move("root", w.drive.protectedRootId); w.store.authority = async () => "task"; use(w); w.drive.requests.length = 0;
+    const r = await listEnquiryCloudFiles(OPP);
+    expect(r.ok).toBe(false); expect(r.message).toMatch(/not kept apart/);
+    expect(await checkWorkspaceNow("enquiry", OPP)).toMatchObject({ ok: false });
+    expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: false });
+    expect(w.drive.stop("listChildren")).toBe(0); expect(w.drive.stop("ensureFolder")).toBe(0); expect(w.drive.stop("readVersion")).toBe(0); expect(recorded).toEqual([]);
+  });
+  it("the working root's parent missing (unproven ancestry): refused the same way", async () => {
+    const { w, recorded } = await whole(); w.drive.move("root", "GONE-PARENT"); use(w); w.drive.requests.length = 0;
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false); expect(w.drive.stop("listChildren")).toBe(0); expect(recorded).toEqual([]);
+  });
+  it("Protected is an ANCESTOR of the working root two levels up: refused", async () => {
+    const { w } = await whole(); const mid = await w.drive.ensureFolder(w.drive.protectedRootId, "mid"); w.drive.move("root", mid.id); use(w);
+    expect((await listEnquiryCloudFiles(OPP)).ok).toBe(false);
+  });
+});
+
+describe("opening a task folder checks each folder Microsoft returns", () => {
+  it.each([
+    ["Work", 1], ["the task folder", 2], ["the language folder", 3],
+  ])("%s returned with the wrong parent stops the walk: no further folder operation and no listing", async (_n, at) => {
+    const w = world({ authority: "task" }); const root = await canonRoot(w); w.ws.rootItemId = root;
+    let calls = 0; const real = w.drive.ensureFolder.bind(w.drive); const other = await w.drive.ensureFolder("root", "ELSEWHERE");
+    w.drive.ensureFolder = async (p: string, n: string) => { calls++; const c = await real(p, n); return calls === at ? { ...c, parentId: other.id } : c; };
+    use(w); w.drive.requests.length = 0; calls = 0;
+    const r = await openTaskFolder(P, T, "en");
+    expect(r.ok).toBe(false); expect(calls).toBe(at); expect(w.drive.stop("listChildren")).toBe(0);
+  });
+  it("POSITIVE CONTROL: valid children open the folder (3 folder operations, 1 listing)", async () => {
+    const w = world({ authority: "task" }); const root = await canonRoot(w); w.ws.rootItemId = root; use(w); w.drive.requests.length = 0;
+    expect(await openTaskFolder(P, T, "en")).toMatchObject({ ok: true }); expect(w.drive.stop("ensureFolder")).toBe(3); expect(w.drive.stop("listChildren")).toBe(1);
+  });
+});
