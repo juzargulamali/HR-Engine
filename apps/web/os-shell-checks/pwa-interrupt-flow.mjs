@@ -59,7 +59,7 @@ await page.goto(`${BASE}/attendance-clock`); await page.waitForLoadState("networ
 await page.route("**/attendance-clock", (route) => { const r = route.request(); return r.method() === "POST" && r.headers()["next-action"] ? route.abort("connectionreset") : route.continue(); });
 const before = c.posts, attemptsBefore = c.attempts; await clockIn.click(); await settle(3500);
 ok("answer lost before commit: server has no new session; page compared with the server and Clock In is still offered", sessions() === "closed:1" && (await clockIn.count()) === 1 && c.attempts === attemptsBefore + 1 && c.posts === before, `${sessions()} attempts=${c.attempts - attemptsBefore} reached=${c.posts - before}`);
-await page.getByTestId("reconciled-notice").getByRole("button", { name: /dismiss/i }).click().catch(() => {});
+await page.getByTestId("reconciled-notice").getByRole("button", { name: /dismiss/i }).click();
 await page.unroute("**/attendance-clock"); await clockIn.click(); await settle(2500);
 ok("the person's own retry then succeeds exactly once", sessions() === "closed:1,open:1" && c.posts === before + 1 && c.attempts === attemptsBefore + 2, `${sessions()} attempts=${c.attempts - attemptsBefore} reached=${c.posts - before}`);
 await page.getByRole("button", { name: /^Clock Out$/ }).click(); await settle(2000);

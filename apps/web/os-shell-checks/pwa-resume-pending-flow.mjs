@@ -64,7 +64,7 @@ for (const [label, ms] of [["10 s", 10_000], ["90 s", 90_000], ["6 min", 360_000
   ok("[short offline return] on reconnect it recovers by itself and the typed text is kept", await until(async () => (await page.locator(FIELD).isVisible()) && (await page.locator(FIELD).inputValue()) === "kept offline", 10000));
   await page.route("**/api/session**", (r) => r.fulfill({ status: 503, body: "{}" })); await away(page); await back(page);
   ok("[short 503] hidden and unusable, says it could not be confirmed (temporary), offers Try again", await until(async () => /could not confirm/i.test((await coverText(page)) ?? "")) && await locked(page, FIELD) && (await page.getByRole("button", { name: "Try again" }).count()) === 1 && !/signed out|session has ended|no access/i.test((await coverText(page)) ?? ""), `${await coverText(page)} | try again buttons ${await page.getByRole("button", { name: "Try again" }).count()} | locked ${await locked(page, FIELD)}`);
-  await page.unroute("**/api/session**"); await page.getByRole("button", { name: "Try again" }).click({ timeout: 3000 }).catch(() => {});
+  await page.unroute("**/api/session**"); await page.getByRole("button", { name: "Try again" }).click({ timeout: 3000 });
   ok("[short 503] Try again recovers and keeps the typed text", await until(async () => (await page.locator(FIELD).isVisible()) && (await page.locator(FIELD).inputValue()) === "kept offline", 10000));
   await page.context().close();
 }

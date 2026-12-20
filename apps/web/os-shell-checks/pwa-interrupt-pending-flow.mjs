@@ -14,6 +14,7 @@ const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now(
 const browser = await chromium.launch();
 const isAction = (r) => r.method() === "POST" && !!r.headers()["next-action"];
 const isSession = (r) => new URL(r.url()).pathname === "/api/session";
+function sessionAsks(page) { const c = { n: 0 }; page.on("request", (r) => { if (isSession(r)) c.n++; }); return c; }
 const isRead = (r) => r.method() === "GET" && r.headers().rsc === "1" && !r.headers()["next-router-prefetch"];
 function hold(page, test) {
   const held = []; let on = true; let seen = 0;
@@ -40,7 +41,8 @@ reset();
   await page.screenshot({ path: `${SHOTS}/pending-clock-read-held.png` });
   const again = page.getByRole("button", { name: "Check again" });
   ok("[while the page read is held] Check again is offered", (await again.count()) === 1);
-  await again.click({ timeout: 3000 }).catch(() => {}); await settle(1500);
+  const asks = sessionAsks(page); await again.click({ timeout: 3000 }); // a failed click is a failed check (no swallowed error)
+  ok("[Check again while the read is held] the click RAN its handler: a new identity request started", await until(async () => asks.n >= 1), `identity requests after the click: ${asks.n}`); await settle(1500);
   ok("[Check again while the read is still held] still blocked, still no claim of fresh data", await clockIn.isDisabled() && (await page.getByTestId("reconciled-notice").count()) === 0 && reached === 1, `reads asked=${read.seen()}`);
   await read.release();
   ok("[read applied] now the page shows the recorded state (Clock Out), the notice says it was re-read, and no second clock-in was offered or sent", await until(async () => (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1 && (await page.getByTestId("reconciled-notice").count()) === 1) && (await page.getByRole("button", { name: /^Clock In$/ }).count()) === 0 && reached === 1 && sessions() === "open:1", `${sessions()} reached=${reached}`);
@@ -59,7 +61,7 @@ reset();
   await session.release("503");
   ok("[authenticated read fails (503)] retry stays blocked and the banner says the page could not be re-read", await until(async () => /could not be re-read/i.test(await body(page))) && await clockIn.isDisabled() && (await page.getByTestId("reconciled-notice").count()) === 0);
   await page.screenshot({ path: `${SHOTS}/pending-clock-read-failed.png` });
-  await session.off(); await page.getByRole("button", { name: "Check again" }).click({ timeout: 3000 }).catch(() => {});
+  await session.off(); await page.getByRole("button", { name: "Check again" }).click({ timeout: 3000 });
   ok("[Check again after the failure] a successful read applied releases it, and only then", await until(async () => (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1 && (await page.getByTestId("reconciled-notice").count()) === 1) && reached === 1 && sessions() === "open:1", `${sessions()} reached=${reached}`);
   await page.context().close();
 }
@@ -84,7 +86,7 @@ reset();
   await page.route("**/attendance-clock", (route) => (isAction(route.request()) ? route.abort("connectionreset") : route.fallback()));
   await clockIn.click(); await until(async () => /re-read from the server/i.test(await body(page)) || (await page.getByTestId("reconciled-notice").count()) === 1, 10000);
   ok("[lost before commit] nothing recorded; after the read is applied Clock In is offered again", sessions() === "none" && await until(async () => await clockIn.isEnabled()), `${sessions()} started=${c.started}`);
-  await page.getByTestId("reconciled-notice").getByRole("button", { name: /dismiss/i }).click().catch(() => {});
+  await page.getByTestId("reconciled-notice").getByRole("button", { name: /dismiss/i }).click();
   await page.unroute("**/attendance-clock"); await clockIn.click(); await settle(2500);
   ok("[explicit retry] exactly one session and one more request", sessions() === "open:1" && c.started === 2, `${sessions()} started=${c.started}`);
   await page.getByRole("button", { name: /^Clock Out$/ }).click(); await settle(1500); await page.context().close();
@@ -115,7 +117,7 @@ reset();
   const approve = mgr.getByRole("button", { name: /^Approve$/ }); await approve.click(); await until(async () => read.seen() >= 1);
   ok("[approval, committed, answer lost, read held] decided once on the server, request count 1", psql("select decision||':'||count(*) from approvals group by decision") === "approved:1" && reached === 1);
   ok("[approval, read held] the decision buttons are disabled and no fresh-data claim", (await approve.isDisabled()) && (await mgr.getByTestId("reconciled-notice").count()) === 0 && /may or may not have been recorded/i.test(await body(mgr)));
-  await mgr.getByRole("button", { name: "Check again" }).click({ timeout: 3000 }).catch(() => {}); await settle(1200);
+  await mgr.getByRole("button", { name: "Check again" }).click({ timeout: 3000 }); await settle(1200);
   ok("[approval, Check again during the wait] still disabled", await approve.isDisabled() && reached === 1);
   await read.release();
   ok("[approval, read applied] the request is gone, no second decision was possible or sent", await until(async () => (await approve.count()) === 0 && (await mgr.getByTestId("reconciled-notice").count()) === 1) && reached === 1 && psql("select count(*) from approvals where decision='approved'") === "1");

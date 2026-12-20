@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 
 const refresh = vi.fn();
+/** What each page read carried: the number written into the cookie just before router.refresh() (see lib/pwa/fresh-read.tsx). A result "applied" is the layout echoing that value. */
+const sent: string[] = [];
+const cookie = () => document.cookie.match(/os_read=([^;]+)/)?.[1] ?? "";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 import { SessionGuard, askSession } from "./session-guard";
 
 const answer = (status: number, body: unknown = {}, type: ResponseType = "basic") => ({ ok: status >= 200 && status < 300, status, type, json: async () => body }) as unknown as Response;
-afterEach(() => { cleanup(); refresh.mockReset(); vi.restoreAllMocks(); delete document.documentElement.dataset.sessionCover; Object.defineProperty(navigator, "onLine", { value: true, configurable: true }); });
+beforeEach(() => { refresh.mockImplementation(() => { sent.push(cookie()); }); });
+afterEach(() => { cleanup(); refresh.mockReset(); sent.length = 0; vi.restoreAllMocks(); delete document.documentElement.dataset.sessionCover; Object.defineProperty(navigator, "onLine", { value: true, configurable: true }); });
 const vis = (state: "hidden" | "visible") => act(() => { Object.defineProperty(document, "visibilityState", { value: state, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
 const hide = () => vis("hidden");
 const show = () => vis("visible");
@@ -32,14 +36,14 @@ describe("askSession", () => {
 describe("SessionGuard", () => {
   it("covers the page the moment the app is left, before any return event", () => {
     vi.stubGlobal("fetch", vi.fn());
-    render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     expect(covered()).toBe(false);
     hide();
     expect(covered()).toBe(true); // synchronous: nothing can show on the way back
   });
   it("an ordinary short return: hidden until the identity answer, and STILL hidden until the page has been read again and applied", async () => {
     const d = deferred(); vi.stubGlobal("fetch", vi.fn(() => d.promise));
-    const { rerender } = render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    const { rerender } = render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     hide(); show();
     expect(await screen.findByTestId("session-cover")).toBeTruthy();
     expect(covered()).toBe(true);
@@ -48,25 +52,27 @@ describe("SessionGuard", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("refreshing"); // identity answered, page read not applied: STILL covered
     expect(covered()).toBe(true);
-    rerender(<SessionGuard userId="u1" renderToken="t2" onLeave={() => undefined} />); // fresh server data arrives
+    rerender(<SessionGuard userId="u1" readMark={sent[0]} onLeave={() => undefined} />); // fresh server data arrives
     await waitFor(() => expect(screen.queryByTestId("session-cover")).toBeNull());
     expect(covered()).toBe(false);
   });
   it("a page read that never completes keeps the cover, offers Try again, and a retry asks again", async () => {
     const f = vi.fn(async () => answer(200, { userId: "u1" })); vi.stubGlobal("fetch", f);
-    const { rerender } = render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    const { rerender } = render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     hide(); show();
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("refreshing");
     act(() => { screen.getByRole("button", { name: /try again/i }).click(); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
     expect(f).toHaveBeenCalledTimes(2);
-    rerender(<SessionGuard userId="u1" renderToken="t2" onLeave={() => undefined} />);
+    rerender(<SessionGuard userId="u1" readMark={sent[0]} onLeave={() => undefined} />); // the read asked for before Try again arrives: it is not the answer to the retry
+    expect(covered()).toBe(true);
+    rerender(<SessionGuard userId="u1" readMark={sent[1]} onLeave={() => undefined} />);
     await waitFor(() => expect(screen.queryByTestId("session-cover")).toBeNull());
   });
   it("a visibility event and a pageshow for the same return ask once", async () => {
     const d = deferred(); const f = vi.fn(() => d.promise); vi.stubGlobal("fetch", f);
-    render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     hide(); show(); restore();
     await act(async () => { await Promise.resolve(); });
     expect(f).toHaveBeenCalledTimes(1);
@@ -74,32 +80,32 @@ describe("SessionGuard", () => {
   it("a late answer to an older check, or a second suspension, can never lift the cover", async () => {
     const first = deferred(); const second = deferred();
     const f = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise); vi.stubGlobal("fetch", f);
-    const { rerender } = render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    const { rerender } = render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     hide(); show();
     await waitFor(() => expect(f).toHaveBeenCalledTimes(1));
     hide(); // the app is left again while the first answer is pending
     await act(async () => { first.resolve(answer(200, { userId: "u1" })); });
     expect(refresh).not.toHaveBeenCalled(); // the old answer is ignored
     expect(covered()).toBe(true);
-    rerender(<SessionGuard userId="u1" renderToken="t-unrelated" onLeave={() => undefined} />);
+    rerender(<SessionGuard userId="u1" readMark="someone-else.99" onLeave={() => undefined} />);
     expect(covered()).toBe(true); // an unrelated re-render does not lift it either
     show();
     await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
     await act(async () => { second.resolve(answer(200, { userId: "u1" })); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    rerender(<SessionGuard userId="u1" renderToken="t-fresh" onLeave={() => undefined} />);
+    rerender(<SessionGuard userId="u1" readMark={sent[sent.length - 1]} onLeave={() => undefined} />);
     await waitFor(() => expect(covered()).toBe(false));
   });
   it("leaves for sign-in when the session ended and for the current account on a switch (even after a short absence with a delayed answer)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => answer(0, {}, "opaqueredirect")));
     const leave = vi.fn();
-    render(<SessionGuard userId="u1" renderToken="t1" onLeave={leave} />);
+    render(<SessionGuard userId="u1" readMark="" onLeave={leave} />);
     hide(); show();
     await waitFor(() => expect(leave).toHaveBeenCalledWith(expect.stringMatching(/^\/login\?next=/)));
     cleanup();
     const d = deferred(); vi.stubGlobal("fetch", vi.fn(() => d.promise));
     const leave2 = vi.fn();
-    render(<SessionGuard userId="u1" renderToken="t1" onLeave={leave2} />);
+    render(<SessionGuard userId="u1" readMark="" onLeave={leave2} />);
     hide(); show();
     expect(covered()).toBe(true); // while the answer is delayed the first person's page stays hidden
     await act(async () => { d.resolve(answer(200, { userId: "other" })); });
@@ -110,7 +116,7 @@ describe("SessionGuard", () => {
     const f = vi.fn().mockResolvedValueOnce(answer(503)).mockResolvedValueOnce(answer(200, { userId: "u1" }));
     vi.stubGlobal("fetch", f);
     const leave = vi.fn();
-    const { rerender } = render(<SessionGuard userId="u1" renderToken="t1" onLeave={leave} />);
+    const { rerender } = render(<SessionGuard userId="u1" readMark="" onLeave={leave} />);
     hide(); show();
     const text = await screen.findByText(/could not confirm your session/i);
     expect(text.textContent).not.toMatch(/ended|sign in|no access/i);
@@ -118,14 +124,14 @@ describe("SessionGuard", () => {
     expect(leave).not.toHaveBeenCalled();
     act(() => { screen.getByRole("button", { name: /^try again$/i }).click(); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    rerender(<SessionGuard userId="u1" renderToken="t2" onLeave={leave} />);
+    rerender(<SessionGuard userId="u1" readMark={sent[0]} onLeave={leave} />);
     await waitFor(() => expect(screen.queryByTestId("session-cover")).toBeNull());
   });
   it("offline: stays covered, asks nothing, and checks again when the connection returns", async () => {
     const f = vi.fn().mockResolvedValue(answer(200, { userId: "u1" }));
     vi.stubGlobal("fetch", f);
     Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
-    const { rerender } = render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    const { rerender } = render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     hide(); show();
     await waitFor(() => expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("offline"));
     expect(f).not.toHaveBeenCalled();
@@ -133,12 +139,12 @@ describe("SessionGuard", () => {
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
     act(() => { window.dispatchEvent(new Event("online")); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    rerender(<SessionGuard userId="u1" renderToken="t2" onLeave={() => undefined} />);
+    rerender(<SessionGuard userId="u1" readMark={sent[0]} onLeave={() => undefined} />);
     await waitFor(() => expect(screen.queryByTestId("session-cover")).toBeNull());
   });
   it("a restored page (back/forward cache) is treated the same way", async () => {
     const d = deferred(); vi.stubGlobal("fetch", vi.fn(() => d.promise));
-    render(<SessionGuard userId="u1" renderToken="t1" onLeave={() => undefined} />);
+    render(<SessionGuard userId="u1" readMark="" onLeave={() => undefined} />);
     restore();
     expect(await screen.findByTestId("session-cover")).toBeTruthy();
     expect(covered()).toBe(true);
@@ -154,5 +160,49 @@ describe("SessionGuard", () => {
   it("no polling and no timers: only events trigger a check", () => {
     const src = readFileSync(path.join(__dirname, "session-guard.tsx"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(src).not.toMatch(/setInterval\(|setTimeout\(/);
+  });
+});
+
+describe("SessionGuard: delayed page reads (QA-3)", () => {
+  const G = (mark: string) => <SessionGuard userId="u1" readMark={mark} onLeave={() => undefined} />;
+  const same = () => vi.stubGlobal("fetch", vi.fn(async () => answer(200, { userId: "u1" })));
+  it("a second suspension during the page read: read 1 delivered while hidden keeps the cover, through the next return too", async () => {
+    same();
+    const { rerender } = render(G(""));
+    hide(); show();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    hide();
+    rerender(G(sent[0]!)); // read 1 arrives while the app is hidden again
+    expect(covered()).toBe(true);
+    expect(screen.queryByTestId("session-cover")).not.toBeNull();
+    show();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(covered()).toBe(true); // the old result did not make the next return "already read"
+    expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("refreshing");
+    rerender(G(sent[1]!));
+    await waitFor(() => expect(covered()).toBe(false));
+  });
+  it("lost access between visits: the OLD result applied after identity check 2 does not lift the cover; only the read asked for after identity 2 does", async () => {
+    same();
+    const { rerender } = render(G(""));
+    hide(); show();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1)); // read 1: prepared before the access was lost
+    hide(); show();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2)); // identity 2 succeeded, read 2 asked for
+    rerender(G(sent[0]!)); // only the OLD result arrives
+    expect(covered()).toBe(true);
+    expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("refreshing");
+    rerender(G(sent[1]!)); // the read asked for after identity 2
+    await waitFor(() => expect(covered()).toBe(false));
+  });
+  it("a result from another tab or an older page (a different page id) lifts nothing", async () => {
+    same();
+    const { rerender } = render(G(""));
+    hide(); show();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    rerender(G("another-tab.99"));
+    expect(covered()).toBe(true);
+    rerender(G(sent[0]!));
+    await waitFor(() => expect(covered()).toBe(false));
   });
 });

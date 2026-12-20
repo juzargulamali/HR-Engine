@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { listenForInstallPrompt } from "@/lib/pwa/install-prompt";
+import { hasReadFailure, readCovers, startFreshRead } from "@/lib/pwa/fresh-read";
 import { askSession, type SessionAnswer } from "@/components/pwa/session-guard";
 import { dismissWriteNotice, getWriteState, installWriteTracker, markWritesReconciled, subscribeWrites } from "@/lib/pwa/write-tracker";
 
@@ -22,7 +23,7 @@ export const VERSION_CHECK_MIN_GAP_MS = 30 * 60 * 1000;
  *     from a build that is gone shows the same notice. It never reloads by itself, so nobody loses a form, a scan or a save.
  * No service worker and no app-managed storage are involved.
  */
-export function ConnectionStatus({ build, userId = "", renderToken = "", checkVersion = defaultCheck, now = () => Date.now(), ask }: { build: string | null; userId?: string; renderToken?: string; checkVersion?: () => Promise<string | null>; now?: () => number; ask?: () => Promise<SessionAnswer> }) {
+export function ConnectionStatus({ build, userId = "", readMark = "", checkVersion = defaultCheck, now = () => Date.now(), ask }: { build: string | null; userId?: string; readMark?: string; checkVersion?: () => Promise<string | null>; now?: () => number; ask?: () => Promise<SessionAnswer> }) {
   const router = useRouter();
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   const writes = useSyncExternalStore(subscribeWrites, getWriteState, getWriteState);
@@ -31,8 +32,7 @@ export function ConnectionStatus({ build, userId = "", renderToken = "", checkVe
   const checking = writes.held && online && !failed;
   const last = useRef<number>(0);
   const attempt = useRef(0); // identifies the current reconcile attempt; older ones are ignored
-  const waiting = useRef<{ id: number; hold: number; token: string } | null>(null); // a page re-read that has been asked for and not yet applied
-  const tokenNow = useRef(renderToken);
+  const waiting = useRef<{ id: number; hold: number; read: number } | null>(null); // a page re-read that has been asked for and not yet applied: its number, and the loss it is for
   const deps = useRef({ ask, userId, router }); // read at call time, so the check below does not restart when a caller passes a new function object
   useEffect(() => { deps.current = { ask, userId, router }; });
 
@@ -48,7 +48,7 @@ export function ConnectionStatus({ build, userId = "", renderToken = "", checkVe
     const { ask: askNow, userId: who, router: nav } = deps.current;
     const answer = await (askNow ?? (() => askSession(who)))(); // an authenticated read of the person's own records, not the public build route
     if (id !== attempt.current) return; // a newer attempt, a newer loss or a lost connection took over
-    if (answer.kind === "same") { waiting.current = { id, hold, token: tokenNow.current }; nav.refresh(); return; } // released only when the fresh page is applied (effect below)
+    if (answer.kind === "same") { waiting.current = { id, hold, read: startFreshRead(() => nav.refresh()) }; return; } // released only when the result of THAT read is applied and its data loaded (effect below)
     if (answer.kind === "ended") { window.location.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`); return; }
     if (answer.kind === "other") { window.location.replace("/"); return; }
     setFailed(true); // could not be read: saving stays off, Check again is offered
@@ -61,12 +61,19 @@ export function ConnectionStatus({ build, userId = "", renderToken = "", checkVe
     return () => { attempt.current += 1; };
   }, [writes.held, writes.holdId, online, reconcile]);
 
-  // The page has been read again and the fresh result is on screen: only now may saving be offered again, and only for the hold this check was started for.
+  // The result of the read this check asked for is on screen: only now may saving be offered again, and only for the hold this check was started for. A read asked for earlier (before this
+  // check, or for an older loss) carries a smaller number and releases nothing. The layout is drawn before the screen's own data is read, so the release also waits one microtask, until
+  // the screens of this render have registered, and a screen that says "could not load" keeps the lock: the outcome is still unknown.
   useEffect(() => {
-    tokenNow.current = renderToken;
     const w = waiting.current;
-    if (w && w.id === attempt.current && renderToken !== w.token) { waiting.current = null; markWritesReconciled(w.hold); }
-  }, [renderToken]);
+    if (!w || w.id !== attempt.current || !readCovers(readMark, w.read)) return;
+    waiting.current = null;
+    void Promise.resolve().then(() => {
+      if (w.id !== attempt.current) return;
+      if (hasReadFailure(readMark)) { setFailed(true); return; }
+      markWritesReconciled(w.hold);
+    });
+  }, [readMark]);
 
   useEffect(() => {
     if (!build) return undefined; // a build that does not report its revision cannot be compared
@@ -124,7 +131,7 @@ export function ConnectionStatus({ build, userId = "", renderToken = "", checkVe
         </div>
       ) : null}
       {/* Which build this page is running; the update check compares it with the server's. */}
-      <span hidden data-testid="build-marker" data-build={build ?? ""} />
+      <span hidden data-testid="build-marker" data-build={build ?? ""} data-read-mark={readMark} />
     </>
   );
 }

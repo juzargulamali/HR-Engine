@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { readCovers, startFreshRead } from "@/lib/pwa/fresh-read";
 
 type Status = "ok" | "checking" | "refreshing" | "ended" | "changed" | "unavailable" | "offline";
 export type SessionAnswer = { kind: "same" } | { kind: "other" } | { kind: "ended" } | { kind: "unavailable" };
@@ -24,22 +25,21 @@ export async function askSession(userId: string, doFetch: typeof fetch = fetch):
 /**
  * Resume check for the signed-in shell. The moment the app is left (tab hidden, page put in the back/forward cache) the page is COVERED, and it stays covered through the return until
  * two things are confirmed by the server: (1) this browser is still signed in as the person the page was drawn for (GET /api/session, the ordinary server session), and (2) the
- * screen on display has been READ AGAIN and the fresh result applied (router.refresh; `renderToken` is a new value on every server render of the signed-in layout, so a changed token
- * means fresh server data is on the page). The second step is what catches a person who kept the same id but lost access to the screen meanwhile: the screen then shows its own refusal.
+ * screen on display has been READ AGAIN and the result of THAT read applied (router.refresh; each read is numbered and the layout echoes the number it received, see lib/pwa/fresh-read.tsx,
+ * so a read asked for before this return, or before a later absence, can never stand in for it). The second step is what catches a person who kept the same id but lost access to the screen meanwhile: the screen then shows its own refusal.
  * Every return is treated the same, however short; the cover is only a visibility rule, so a valid person's typed text and scroll position are untouched and nothing reloads.
  * Rules: one return is handled once (a pageshow and a visibility event together do not double-ask); an answer or a refresh that belongs to an older return, or to a return that was then
  * interrupted by another suspension, is ignored and can never lift the cover; a temporary failure or no connection keeps it covered with its own wording (never "no access") and recovers
  * by Try again or when the connection returns. No timer and no polling. This does not decide what a person may see: every screen and action still checks access on the server.
  */
-export function SessionGuard({ userId, renderToken = "", onLeave = (url: string) => window.location.replace(url) }: { userId: string; renderToken?: string; onLeave?: (url: string) => void }) {
+export function SessionGuard({ userId, readMark = "", onLeave = (url: string) => window.location.replace(url) }: { userId: string; readMark?: string; onLeave?: (url: string) => void }) {
   const router = useRouter();
   const [status, setStatus] = useState<Status>("ok");
   const statusRef = useRef<Status>("ok");
   const suspensions = useRef(0); // counts times the app was left
   const handling = useRef<number | null>(null); // the suspension number whose return is being handled right now
   const run = useRef(0); // identifies the current attempt; older attempts are ignored
-  const baseline = useRef<string | null>(null); // the render token seen when the page re-read was started
-  const tokenNow = useRef(renderToken);
+  const want = useRef<number | null>(null); // the number of the page read asked for by the CURRENT return; only a result sent after it counts
   const update = useCallback((s: Status) => { statusRef.current = s; setStatus(s); }, []);
   const cover = useCallback(() => { document.documentElement.dataset.sessionCover = "1"; }, []);
 
@@ -47,13 +47,13 @@ export function SessionGuard({ userId, renderToken = "", onLeave = (url: string)
     if (!force && handling.current === suspensions.current && statusRef.current !== "ok") return; // this return is already being handled
     handling.current = suspensions.current;
     const mine = ++run.current;
-    baseline.current = null;
+    want.current = null;
     cover();
     update("checking");
     if (typeof navigator !== "undefined" && navigator.onLine === false) { update("offline"); return; }
     const answer = await askSession(userId);
     if (mine !== run.current) return; // a newer attempt, or a new suspension, took over
-    if (answer.kind === "same") { baseline.current = tokenNow.current; update("refreshing"); router.refresh(); return; }
+    if (answer.kind === "same") { update("refreshing"); want.current = startFreshRead(() => router.refresh()); return; }
     if (answer.kind === "ended") { update("ended"); onLeave(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`); return; }
     if (answer.kind === "other") { update("changed"); onLeave("/"); return; }
     update("unavailable");
@@ -61,12 +61,11 @@ export function SessionGuard({ userId, renderToken = "", onLeave = (url: string)
 
   // The page has been read again and the fresh result is on screen: only now is it shown.
   useEffect(() => {
-    tokenNow.current = renderToken;
-    if (statusRef.current === "refreshing" && baseline.current !== null && renderToken !== baseline.current) { handling.current = null; baseline.current = null; update("ok"); }
-  }, [renderToken, update]);
+    if (statusRef.current === "refreshing" && want.current !== null && readCovers(readMark, want.current)) { handling.current = null; want.current = null; update("ok"); }
+  }, [readMark, update]);
 
   useEffect(() => {
-    const leave = () => { suspensions.current += 1; run.current += 1; handling.current = null; cover(); if (statusRef.current === "ok") update("checking"); };
+    const leave = () => { suspensions.current += 1; run.current += 1; handling.current = null; want.current = null; cover(); if (statusRef.current === "ok") update("checking"); };
     const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) void check(); };
     const onHide = (e: Event) => { if ((e as PageTransitionEvent).persisted) leave(); }; // a page that is going into the back/forward cache; a page that unloads needs no cover
     const onVisibility = () => { if (document.visibilityState === "hidden") leave(); else void check(); };

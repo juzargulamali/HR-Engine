@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 const refresh = vi.fn();
+/** The number each page read carried (written into the cookie just before router.refresh); the layout echoing it is that read being applied. */
+const sent: string[] = [];
+const cookie = () => document.cookie.match(/os_read=([^;]+)/)?.[1] ?? "";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { InstallEntry, InstallSheet, type BeforeInstallPromptEvent } from "./install-sheet";
@@ -110,11 +113,12 @@ describe("a save of uncertain outcome stays locked until the page has been read 
   const same = { kind: "same" } as const;
   const held = () => getWriteState().held;
   const defer = <T,>() => { let resolve: (v: T) => void = () => undefined; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; };
-  afterEach(() => resetWriteStateForTests());
+  beforeEach(() => { refresh.mockImplementation(() => { sent.push(cookie()); }); });
+  afterEach(() => { resetWriteStateForTests(); refresh.mockReset(); sent.length = 0; });
   it("the identity answer alone does not release it; only the fresh page applied does, and Check again changes nothing while waiting", async () => {
     const a = defer<{ kind: "same" }>();
     const ask = vi.fn(() => a.promise);
-    const { rerender } = render(<ConnectionStatus build={null} userId="u1" renderToken="t1" ask={ask} />);
+    const { rerender } = render(<ConnectionStatus build={null} userId="u1" readMark="" ask={ask} />);
     act(() => markWriteFailed(false));
     expect(held()).toBe(true);
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
@@ -127,34 +131,34 @@ describe("a save of uncertain outcome stays locked until the page has been read 
     act(() => { screen.getByRole("button", { name: "Check again" }).click(); });
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
     expect(held()).toBe(true);
-    rerender(<ConnectionStatus build={null} userId="u1" renderToken="t1" ask={ask} />); // same token: nothing fresh
+    rerender(<ConnectionStatus build={null} userId="u1" readMark="" ask={ask} />); // same token: nothing fresh
     expect(held()).toBe(true);
   });
   it("a failed read keeps it locked, says so, and Check again then releases it once the fresh page is applied", async () => {
     const ask = vi.fn().mockResolvedValueOnce({ kind: "unavailable" }).mockResolvedValueOnce(same);
-    const { rerender } = render(<ConnectionStatus build={null} userId="u1" renderToken="t1" ask={ask} />);
+    const { rerender } = render(<ConnectionStatus build={null} userId="u1" readMark="" ask={ask} />);
     act(() => markWriteFailed(false));
     await waitFor(() => expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/could not be re-read/));
     expect(held()).toBe(true);
     act(() => { screen.getByRole("button", { name: "Check again" }).click(); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     expect(held()).toBe(true);
-    rerender(<ConnectionStatus build={null} userId="u1" renderToken="t2" ask={ask} />);
+    rerender(<ConnectionStatus build={null} userId="u1" readMark={sent[0]} ask={ask} />);
     await waitFor(() => expect(held()).toBe(false));
     expect(getWriteState().reconciled).toBe(true);
     expect(screen.getByTestId("reconciled-notice").textContent).toMatch(/re-read from the server/);
   });
   it("a read that belongs to an older loss can never release a newer one", async () => {
     const ask = vi.fn().mockResolvedValue(same);
-    const { rerender } = render(<ConnectionStatus build={null} userId="u1" renderToken="t1" ask={ask} />);
+    const { rerender } = render(<ConnectionStatus build={null} userId="u1" readMark="" ask={ask} />);
     act(() => markWriteFailed(false));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1)); // read asked for loss number 1
     act(() => markWriteFailed(false)); // a newer loss happens before that read arrives
     expect(getWriteState().holdId).toBe(2);
-    rerender(<ConnectionStatus build={null} userId="u1" renderToken="t2" ask={ask} />); // the OLD read arrives
+    rerender(<ConnectionStatus build={null} userId="u1" readMark={sent[0]} ask={ask} />); // the OLD read arrives
     expect(held()).toBe(true); // still locked: it was not a read for the newer loss
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2)); // a new read was asked for
-    rerender(<ConnectionStatus build={null} userId="u1" renderToken="t3" ask={ask} />);
+    rerender(<ConnectionStatus build={null} userId="u1" readMark={sent[1]} ask={ask} />);
     await waitFor(() => expect(held()).toBe(false));
   });
 });
