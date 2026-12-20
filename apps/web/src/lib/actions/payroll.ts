@@ -61,22 +61,31 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
   const resolved = await resolveInitialApprover(supabase, "payroll_export_run", companyId, "", user.id); // employee_id unused for payroll's role-based steps
   if ("error" in resolved) return resolved;
 
-  const { error: updateError } = await supabase.from("payroll_export_runs").update({ status: "submitted" }).eq("id", runId);
-  if (updateError) return { error: updateError.message };
+  // Only a DRAFT is submitted. An old page, a second request or a retry after a lost reply finds the run already moved on: nothing is written
+  // and the answer says so (the database refuses the same moves for a direct write: payroll_runs_status_transition_guard).
+  const { data: moved, error: updateError } = await supabase.from("payroll_export_runs").update({ status: "submitted" }).eq("id", runId).eq("status", "draft").select("id");
+  if (updateError) { revalidatePath(`/payroll/${runId}`); return { error: updateError.message }; }
+  if (!moved || moved.length === 0) {
+    const { data: now, error: readError } = await supabase.from("payroll_export_runs").select("status").eq("id", runId).maybeSingle();
+    revalidatePath("/payroll");
+    revalidatePath(`/payroll/${runId}`);
+    if (readError || !now) return { error: "This run was not submitted, and its current status could not be loaded. Reload the page to see where it stands." };
+    return { error: `This run was not submitted again: it is no longer a draft (status: ${String(now.status).replace(/_/g, " ")}). Nothing was changed. This page has been refreshed.` };
+  }
 
   const { error: approvalError } = await supabase.rpc("create_initial_approval", {
     p_entity_type: "payroll_export_run",
     p_entity_id: runId,
   });
   if (approvalError) {
-    // Without this, a failure here leaves the run permanently stuck
-    // "submitted" with no approvals row and no one able to act on it.
-    // Unlike leave/reimbursement/timesheet, guard_payroll_run_client_update()
-    // allows a direct client transition back to 'draft' — reverting there
-    // (rather than 'cancelled') means Finance can just hit "Submit for
-    // approval" again from the run's own page instead of starting over.
-    await supabase.from("payroll_export_runs").update({ status: "draft" }).eq("id", runId);
-    return { error: `Could not route this run for approval, so it was reverted to draft: ${approvalError.message}. Please try submitting again.` };
+    // Without this, a failure here leaves the run stuck "submitted" with no approval step and no one able to act on it. It goes back to
+    // draft (not cancelled) so Finance can press "Submit for approval" again. The recovery only ever undoes THIS submit: it matches a run
+    // that is still "submitted", and the database refuses it once an approval step exists, so it cannot undo another request's success.
+    const { data: reverted, error: revertError } = await supabase.from("payroll_export_runs").update({ status: "draft" }).eq("id", runId).eq("status", "submitted").select("id");
+    revalidatePath("/payroll");
+    revalidatePath(`/payroll/${runId}`);
+    if (!revertError && reverted && reverted.length === 1) return { error: `Could not route this run for approval, so it was reverted to draft: ${approvalError.message}. Please try submitting again.` };
+    return { error: `Could not route this run for approval: ${approvalError.message}. It was not changed back to draft, because it has moved on or is already with an approver. Reload the page to see where it stands.` };
   }
 
   revalidatePath("/payroll");
