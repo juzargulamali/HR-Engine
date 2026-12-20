@@ -3,6 +3,7 @@ import { claimAmount } from "@/lib/format/claim-amount";
 import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { NewClaimForm } from "./new-claim-form";
@@ -43,6 +44,9 @@ export default async function ReimbursementsPage() {
       .order("claim_date", { ascending: false }),
     supabase.from("employees").select("company_id").eq("id", session.employeeId).single(),
   ]);
+
+  // "Awaiting approval." is said only for a claim whose waiting approval step was actually read (wording only).
+  const queued = await loadQueuedRequestIds(supabase, "reimbursement_claim", (claims ?? []).filter((c) => c.status === "submitted" || c.status === "pending_approval").map((c) => c.id));
 
   // The currency comes from the company; when it cannot be read the form is not shown with a made-up "AED".
   let defaultCurrency: string | null = "AED";
@@ -98,7 +102,7 @@ export default async function ReimbursementsPage() {
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={c.status} />
-                      <p className="text-sm text-muted-foreground">{statusNextAction(c.status)}</p>
+                      <p className="text-sm text-muted-foreground">{statusNextAction(c.status, { queued: queued?.has(c.id) })}</p>
                     </div>
                   </TableCell>
                   <TableCell>{c.status === "draft" ? <DeleteDraftClaimButton claimId={c.id} /> : null}</TableCell>

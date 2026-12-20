@@ -705,7 +705,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. JARVIS cannot read or change leave: use the screens.",
     "steps": [
       "Open My Leave.",
-      "Press the button for a new request and fill it in."
+      "Press the button for a new request and fill it in.",
+      "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Submitted.\" alone means the page could not confirm that yet: refresh, and ask HR if it stays that way."
     ],
     "links": [
       {
@@ -739,7 +740,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Your own clock in and clock out are on My Attendance Clock; your own attendance record is on My Attendance.",
     "steps": [
       "Open My Attendance Clock to clock in or out.",
-      "Open My Attendance to see your record."
+      "Open My Attendance to see your record.",
+      "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out."
     ],
     "links": [
       {
@@ -775,7 +777,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open My Reimbursements and choose a claim, or start a new one there.",
       "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
-      "Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
+      "Under a submitted claim, \"Awaiting approval.\" means it is with an approver now. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
       "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet."
     ],
     "links": [
@@ -1386,10 +1388,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.",
     "steps": [
-      "Open Payroll and open the run. If it was never sent to an approver, the page says so and shows Send for approval.",
+      "Open Payroll and open the run. If it was never sent to an approver, the page says \"Ready to send for approval.\" and shows Send for approval.",
       "Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.",
       "If the page says \"We couldn't confirm the change. Refresh to check the status.\", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.",
-      "The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed."
+      "The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason."
     ],
     "links": [
       {
@@ -2432,7 +2434,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Sales: confirm the enquiry as won, then prepare and submit the handover.",
       "Founder or Operations Manager: open Handovers and press Assign Project Manager.",
-      "Project Manager: press Accept handover (it opens the Tracker, where you press Bring in accepted technologies), add people under Team in the project header, and add tasks on Work. Everyone added is in the project's Chat.",
+      "Project Manager: press Accept handover (it opens the Tracker, where you press Bring in accepted technologies, or Add technology / activation when the handover is a brief with no list of technologies), add people under Team in the project header, and add tasks on Work. Everyone added is in the project's Chat.",
       "Project Manager: on Equipment, check the draft, tick its site runs and press Send to Warehouse; acknowledge the dispatch note when it comes.",
       "Project Manager: use Manage project, Complete project when the work is done. Warehouse: record the returns; the Project Manager confirms the return list."
     ],
@@ -2486,7 +2488,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open the project and choose the Tracker tab (the project opens there for the people who manage it; also the card on Work, and where Accept handover takes you). Each activation is one row: owner, ready-by date, Hardware, Content, other work and the next action; each status is a short phrase with a thin bar (hover it for the full count, for example \"0 of 2 finished · 1 draft\"). Open a row to see its requirements; search, or choose Mine or Needs attention, to narrow the list.",
       "Read the Needs attention line at the top. It keeps the critical items (open blockers, late or overdue work, an activation whose ready-by date has passed) and the next action in view; press it to open the next site date and every item, most urgent first. On a phone the line is short; press it to read the whole next step, and press Details under the project name to see the reference, Team, Feedback & changes, Chat and Manage project. Each item opens its row. Equipment that was only partly sent reads \"Sent 1 of 5, 4 outstanding\", never as delivered, and a requirement that was cancelled or deferred is shown as such, never as finished. A completed or archived project shows its history first and prompts only for equipment still out.",
-      "Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date.",
+      "Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date. On a plan with nothing in it yet (for example a handover that is a brief only), Add technology / activation and the Excel menu are in the middle of the page.",
       "Open a technology and press Add requirement, or Start from a sequence (Moodboard, Storyboard, First draft and so on, each waiting for the one before; rename, add or remove steps, give each an owner and dates).",
       "Use Who defines each section to hand a section to Engineering, Content, Programming or the Site Lead. Anyone can press Correction if something is wrong."
     ],
@@ -2591,7 +2593,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "You can prepare the plan in Excel (the Excel menu on the Tracker). Download template gives a workbook with a Deliverables sheet and an optional Breakdown sheet; a simple job needs only Deliverables. Export Excel gives the current plan with its IDs, so you can edit and import it again without making duplicates. Importing shows a preview first and changes nothing until you confirm; it never releases anything. Planned start dates, supply routes, details, milestones and waits-for are set on screen, not in the workbook.",
     "steps": [
-      "On the Tracker open the Excel menu and press Download template, or Export Excel to edit the current plan.",
+      "On the Tracker open the Excel menu and press Download template, or Export Excel to edit the current plan (Export Excel is offered once the plan has at least one row).",
       "Fill one row per technology. Keep the ID columns as they are; leave them empty for new rows.",
       "Press Import Excel and upload the file. Read the preview: Add, Update, Unchanged, Needs attention.",
       "Answer anything under Needs attention, such as a name that matches two people, then press Import.",

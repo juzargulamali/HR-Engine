@@ -17,7 +17,7 @@ const TONE_BY_STATUS: Record<string, OsTone> = {
 
 const NEXT_ACTION_BY_STATUS: Record<string, string> = {
   draft: "Not submitted yet.",
-  submitted: "Waiting to enter the approval queue.",
+  submitted: "Submitted.",
   pending_approval: "Waiting on the approver's decision.",
   approved: "Approved — no further action needed.",
   rejected: "Rejected — no further action needed.",
@@ -31,8 +31,12 @@ export function StatusBadge({ status }: { status: string }) {
 /**
  * `asApprover` swaps the pending_approval line to address the person who
  * can act on it, rather than the person waiting on someone else.
+ *
+ * `queued` is true only when a pending approval step was actually read for this request: then, and only then, a submitted request says
+ * "Awaiting approval.". The status alone does not prove an approver received it, so without that evidence it says only "Submitted.".
  */
-export function statusNextAction(status: string, { asApprover = false }: { asApprover?: boolean } = {}): string {
+export function statusNextAction(status: string, { asApprover = false, queued = false }: { asApprover?: boolean; queued?: boolean } = {}): string {
   if (asApprover && status === "pending_approval") return "Awaiting your decision below.";
+  if (queued && (status === "submitted" || status === "pending_approval")) return "Awaiting approval.";
   return NEXT_ACTION_BY_STATUS[status] ?? "";
 }

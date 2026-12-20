@@ -28,13 +28,13 @@ export function AssignPmForm({ handoverId, people, current }: { handoverId: stri
  * The assigned Project Manager's two choices, side by side at the top of the brief: Accept handover (creates exactly one project and opens its Work page; a repeated click opens
  * the same project) or Ask Sales a question (sends the brief back to Sales with the question). The actions and the database decide whether this person may.
  */
-export function HandoverDecision({ handoverId }: { handoverId: string }) {
+export function HandoverDecision({ handoverId, hasTechnologies = false }: { handoverId: string; hasTechnologies?: boolean }) {
   const [asking, setAsking] = useState(false);
   return (
     <div className="rounded-md border border-primary/50 bg-primary/5 p-3" data-testid="handover-decision">
       <p className="flex items-center gap-1 text-sm font-medium">Your decision as Project Manager
         <InfoHint label="your decision">
-          <p>After accepting, open the Tracker and press Bring in accepted technologies. That is a manual step: nothing is added to the plan automatically. Then break the scope into work.</p>
+          <p>{hasTechnologies ? "After accepting, open the Tracker and press Bring in accepted technologies. That is a manual step: nothing is added to the plan automatically. Then break the scope into work." : "This handover is a brief with no list of technologies. After accepting, open the Tracker and add the first activation, then break the scope into work."}</p>
           <p className="mt-1.5">The brief is kept as it was agreed: later changes in Sales do not overwrite it.</p>
         </InfoHint>
       </p>

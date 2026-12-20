@@ -45,6 +45,25 @@ describe("Leave page", () => {
     expect(html).toContain("2026-12-01");
   });
 
+  it("a submitted request says 'Awaiting approval.' only when its waiting approval step was read; otherwise only 'Submitted.'", async () => {
+    const submitted = rows([{ id: "r1", leave_type_code: "annual", start_date: "2026-12-01", end_date: "2026-12-02", total_days: 2, status: "submitted", reason: null }]);
+    tables = { ...tables, leave_requests: submitted, approvals: rows([{ entity_id: "r1" }]) };
+    let html = await renderLeave();
+    expect(html).toContain("Awaiting approval.");
+    expect(html).not.toContain("Waiting to enter the approval queue");
+    tables = { ...tables, approvals: rows([]) };          // no step was found: nothing proves an approver has it
+    html = await renderLeave();
+    expect(html).toContain("Submitted.");
+    expect(html).not.toContain("Awaiting approval.");
+    tables = { ...tables, approvals: failing() };         // the steps could not be read: the same modest line, and the request still shows
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    html = await renderLeave();
+    expect(html).toContain("Submitted.");
+    expect(html).not.toContain("Awaiting approval.");
+    expect(html).toContain("2026-12-01");
+    vi.restoreAllMocks();
+  });
+
   it("names who the leave requests go to, and calls the balance Recovery Leave", async () => {
     const html = await renderLeave();
     expect(html).toContain("Your leave requests go to");

@@ -42,6 +42,7 @@ for (const [name, email] of Object.entries(PERSONAS)) {
 console.log("\n=== founder mobile (390x844)");
 for (const [name, email] of Object.entries(PERSONAS)) {
   const { ctx, page } = await session(email, { width: 390, height: 844 });
+  await page.getByRole("navigation", { name: "Primary" }).waitFor(); // the bar is read once it is drawn (the page shows its loading state first)
   const tabs = await page.locator("nav[aria-label='Primary'] a, nav[aria-label='Primary'] button").evaluateAll((els) => els.map((e) => e.textContent.trim()));
   console.log(`  ${name} bottom bar: ${tabs.join(" | ")}`);
   ok(name === "nosales" ? !tabs.includes("Sales") : tabs.includes("Sales"), `${name}: Sales tab ${name === "nosales" ? "absent" : "present"}`);
@@ -62,7 +63,7 @@ for (const [name, email] of Object.entries(PERSONAS)) {
   }
   if (name === "founder") {
     await page.goto(`${BASE}/`, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "More" }).click(); await page.waitForTimeout(350);
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "More", exact: true }).click(); await page.waitForTimeout(350);
     const dlg = page.getByRole("dialog", { name: /ENGINIOUS OS menu/ }); ok(await dlg.isVisible(), "More opens the menu drawer");
     ok(await dlg.getByRole("link", { name: "People & HR" }).isVisible(), "drawer lists modules");
     await page.keyboard.press("Escape"); await page.waitForTimeout(350); ok(!(await dlg.isVisible()), "Escape closes the drawer");

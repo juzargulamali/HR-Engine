@@ -17,6 +17,7 @@ import { CalendarDays, Clock } from "lucide-react";
 import { OsStatCard } from "@/components/os/stat-card";
 import { EVENT_TYPE_LABELS } from "@/lib/recovery/labels";
 import { loadLeaveApprover, type LeaveApprover } from "@/lib/leave/approver";
+import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { loadLeaveTeam } from "@/lib/leave/team-data";
 import { TeamLeaveSection } from "./team-section";
 
@@ -74,6 +75,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
     me?.company_id ? loadLeaveApprover(supabase, { companyId: me.company_id, employeeId, userId: session.userId }).then((v): { ok: LeaveApprover } | { failed: true } => ({ ok: v })).catch((e) => { console.error("[leave] approver could not be loaded", e); return { failed: true as const }; }) : Promise.resolve({ failed: true as const }),
     loadLeaveTeam(supabase, { employeeId, grants: session.grants }, today),
   ]);
+  // "Awaiting approval." is said only for a request whose waiting approval step was actually read (wording only; nothing is decided from it).
+  const queued = await loadQueuedRequestIds(supabase, "leave_request", (requests ?? []).filter((r) => r.status === "submitted" || r.status === "pending_approval").map((r) => r.id));
   const recoveryFailed = !!recoveryRes.error;
   if (recoveryFailed) console.error("[leave] recovery requests could not be loaded", recoveryRes.error);
   const approver = "ok" in approverRes ? approverRes.ok : null;
@@ -193,7 +196,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={r.status} />
-                      <p className="text-sm text-muted-foreground">{statusNextAction(r.status)}</p>
+                      <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>
                     </div>
                   </TableCell>
                   <TableCell>

@@ -61,7 +61,7 @@ export default async function AttendancePage({
       );
     }
 
-    const { data: records } = await supabase
+    const { data: records, error: recordsError } = await supabase
       .from("attendance_records")
       .select("id, work_date, hours_worked, status")
       .eq("employee_id", session.employeeId)
@@ -74,6 +74,8 @@ export default async function AttendancePage({
           <h1 className="text-2xl font-semibold">My Attendance</h1>
           <p className="text-muted-foreground">HR fills this in daily — this is a read-only view of your record.</p>
         </div>
+        {/* A failed read is not "No attendance recorded yet". */}
+        {recordsError ? <LoadError what="your attendance record" retryHref="/attendance" /> : (
         <Card>
           <CardContent className="pt-6">
             <Table stack>
@@ -105,6 +107,7 @@ export default async function AttendancePage({
             </Table>
           </CardContent>
         </Card>
+        )}
       </div>
     );
   }
@@ -505,12 +508,13 @@ export default async function AttendancePage({
           recorded work today may earn Recovery Leave under your country&apos;s policy; the amount is decided per 24-hour window from the recorded clock time.
         </Alert>
       ) : null}
-      {registerError ? <Alert variant="destructive">Could not load the register: {registerError.message}</Alert> : null}
+      {/* A failed register read draws no counts and no table: zeros and "No active employees" would read as fact. */}
+      {registerError ? <LoadError what="the attendance register" retryHref={`/attendance?date=${workDate}&companyId=${companyId}`} note="No counts or rows are shown: this is a problem loading the information, not an empty register." /> : null}
       {openSessionsFailed ? <Alert variant="destructive">Could not load the open sessions, so Resolve is unavailable on this load. Nothing was changed; refresh to try again.</Alert> : null}
       {reviewReadFailed ? <Alert variant="destructive">Could not load review status for work on leave days. Those days still show as needing a decision; refresh to try again.</Alert> : null}
       {leaveReadFailed ? <Alert variant="destructive">Could not load approved leave, so the work-on-leave review cue may be missing on this load. Refresh to try again.</Alert> : null}
 
-      {!showManual ? (
+      {registerError ? null : !showManual ? (
         <>
           {reviewRowsNeeding.length > 0 ? (
             <Card data-testid="needs-review">
@@ -567,7 +571,7 @@ export default async function AttendancePage({
         </>
       ) : null}
 
-      {showManual ? (
+      {showManual && !registerError ? (
         <Card>
           <CardHeader>
             <CardTitle>

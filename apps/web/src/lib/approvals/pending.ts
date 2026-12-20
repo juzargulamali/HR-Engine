@@ -141,3 +141,15 @@ async function nameApprovals(supabase: Supabase, items: PendingApprovalItem[]): 
     return i;
   });
 }
+
+/**
+ * Which of these requests have an approval step waiting right now, read through the signed-in person's own session (the person who made a
+ * request may read its steps). Used only for wording ("Awaiting approval."): null when it could not be read, so the page then says no more than
+ * the status itself. Never decides anything.
+ */
+export async function loadQueuedRequestIds(supabase: Supabase, entityType: "leave_request" | "reimbursement_claim", ids: readonly string[]): Promise<Set<string> | null> {
+  if (ids.length === 0) return new Set();
+  const { data, error } = await supabase.from("approvals").select("entity_id").eq("entity_type", entityType).eq("decision", "pending").in("entity_id", [...ids]);
+  if (error) { console.error("[approvals] pending steps could not be loaded", error); return null; }
+  return new Set((data ?? []).map((r) => r.entity_id));
+}
