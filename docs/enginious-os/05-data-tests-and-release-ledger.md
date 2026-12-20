@@ -508,7 +508,7 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * **Third correction pass (delayed refreshes; local, fictional, simulated).** Page reads are numbered (cookie `os_read`, echoed by the layout as `readMark`, `lib/pwa/fresh-read.tsx`), so a result of an older read can no longer lift the resume cover or release a newer save hold; a screen that says "could not load" keeps the save lock. Tests added: `src/components/pwa/held-screens.test.tsx` (clocking, one approval, a private upload with the real controls), the delayed-read cases in `session-guard.test.tsx` and `pwa.test.tsx`; browser flow `os-shell-checks/pwa-delayed-refresh-flow.mjs`. No migration, no SQL. Browser behaviour of Next.js 16.3.5 with two reads outstanding is traced in `modules/pwa-installable-app.md` 6a.
 * **Not proven.** Anything on a physical device, Preview or Production; live notification delivery (not built).
 
-## Session C2: everyday workflow corrections (draft PR from `claude/confident-cray-66tufv`, from `main` `b2f95200`; not merged; four facts kept apart)
+## Session C2: everyday workflow corrections (draft PR from `claude/confident-cray-66tufv`, on `main` `9afb352`; not merged; four facts kept apart)
 
 * **Merged:** no (draft). **Required CI on the exact head:** see the pull request. **Hosted database:** no migration, no SQL, nothing to apply. **Production:** not deployed, not verified.
 * **Data model and access:** unchanged. One new read, `loadQueuedRequestIds` (`apps/web/src/lib/approvals/pending.ts`): pending rows of `approvals` for the signed-in person's own leave requests or claims, through their own session (`approvals_select` already lets the owner of a request read its steps), used for wording only.

@@ -422,9 +422,9 @@ Written against the code on the branch and the installed function definitions re
 
 **Not changed:** Leave, Recovery Leave, letters, the approval routes, Timesheets navigation (still no menu entry), comp-day policy, any reimbursement policy.
 
-## Session C2: first project action, truthful status lines, attendance read failures (draft PR from `claude/confident-cray-66tufv`, from `main` `b2f95200`; not merged; no migration, no policy or permission change; local only, fictional data)
+## Session C2: first project action, truthful status lines, attendance read failures (draft PR from `claude/confident-cray-66tufv`, on `main` `9afb352`; not merged; no migration, no policy or permission change; local only, fictional data)
 
-Each item was reproduced on a production build of `main` `b2f95200` before it was changed; the same script was run again on the corrected build (evidence in the PR).
+Each item was reproduced on a production build of `main` `b2f95200` before it was changed (PR #138 reached `main` afterwards and touches none of these screens); the same script was run again on the corrected build on `9afb352` (evidence in the PR).
 
 | Area | Before | Now | Source |
 |---|---|---|---|
