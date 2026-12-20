@@ -307,17 +307,36 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
     expect(Number(after.annual.current.hr_figure)).toBe(28);
   });
 
+  // The guard refuses a request whose charged days do not equal what the leave calendar counts for its dates (here Mon-Fri, no holidays). So the days recorded must be derived from the
+  // dates, never fixed: seven CONSECUTIVE days always hold exactly five weekdays, whatever weekday the run happens on. (An eight-day span with a fixed total of six was valid on only some weekdays.)
+  const weekdays = (from: string, to: string) => { let c = 0; for (let d = from; d <= to; d = addDays(d, 1)) { const w = new Date(d + "T00:00:00Z").getUTCDay(); if (w >= 1 && w <= 5) c += 1; } return c; }; // independent of the database function
+  const spans = async (anchor: string | null) => {
+    const asOf = anchor ?? today;
+    const e = await employee(`spanning${anchor ?? ""}`, { annual: 20 });
+    const start = addDays(asOf, -2);
+    const end = addDays(asOf, 4); // seven consecutive days spanning the date
+    const total = weekdays(start, end);
+    expect(total).toBe(5);
+    // the fixture calendar agrees with that independent count, for the whole request and for the days after the date
+    expect(Number((await admin(`select leave_expected_total_days('AE', '${start}', '${end}', false, false) as d`))[0]!.d)).toBe(total);
+    const after = weekdays(addDays(asOf, 1), end);
+    expect(Number((await admin(`select leave_expected_total_days('AE', '${addDays(asOf, 1)}', '${end}', false, false) as d`))[0]!.d)).toBe(after);
+    await approved(e, start, end, total, { deduct: total });
+    const f = await facts(U.hr, e, anchor);
+    // a refusal or an unreadable result must fail here with its own reason, not as "0 is not N" (Number(null) is 0)
+    expect(f.annual.reconstruct_note ?? null).toBeNull();
+    expect(f.annual.reconstructable).toBe(true);
+    expect(f.annual.future_deducted_days).not.toBeNull();
+    return { f, after, total };
+  };
   it("an approved absence that SPANS the date is apportioned (days after the date only); an unrecountable one is refused", async () => {
-    const e = await employee("spanning", { annual: 20 });
-    const start = addDays(today, -2);
-    const end = addDays(today, 5);
-    await approved(e, start, end, 6, { deduct: 6 });
-    const after = (await admin(`select leave_expected_total_days('AE', '${addDays(today, 1)}', '${end}', false, false) as d`))[0]!.d as string;
-    const expected = Math.round((6 * Number(after) / 6) * 100) / 100;
-    const f = await facts(U.hr, e);
-    expect(Number(f.annual.future_deducted_days)).toBe(expected);
-    expect(Number(f.annual.figure_as_of_date)).toBe(14 + expected);
+    const e0 = await spans(null);
+    const expected = Math.round((e0.total * e0.after / e0.total) * 100) / 100;
+    expect(Number(e0.f.annual.future_deducted_days)).toBe(expected);
+    expect(Number(e0.f.annual.figure_as_of_date)).toBe(20 - e0.total + expected);
     // no active leave policy for a country: the request cannot be recounted, so that date cannot be confirmed
+    const e = await employee("spanning-refused", { annual: 20 });
+    await approved(e, addDays(today, -2), addDays(today, 4), 5, { deduct: 5 });
     await admin(`update policy_versions set effective_to = '2020-01-02' where id = '${POLICY}'`);
     try {
       const g = await facts(U.hr, e);
@@ -327,6 +346,39 @@ describe("leave balance confirmation (HR) and Recovery classification", () => {
     } finally {
       await admin(`update policy_versions set effective_to = null where id = '${POLICY}'`);
     }
+  });
+
+  it("all seven weekdays: for every weekday as the confirmation date, the seven-day shape is valid and apportioned; the old eight-day shape with a fixed six is valid only when it holds six weekdays", async () => {
+    // The confirmation date is always today, so the weekday of the run cannot be chosen. This calls the database guard (the function behind the confirmation) directly for seven consecutive dates,
+    // which are every weekday once, and checks it against an independent JS count of weekdays.
+    const days = new Set<number>(); const eight = new Set<number>();
+    for (let k = 0; k < 7; k += 1) {
+      const date = addDays(today, k); days.add(new Date(date + "T00:00:00Z").getUTCDay());
+      const start = addDays(date, -2), end = addDays(date, 4), after = weekdays(addDays(date, 1), end);
+      const e = await employee(`wk${k}`, { annual: 20 });
+      await approved(e, start, end, 5, { deduct: 5 });
+      const seven = (await admin(`select lbc_annual_future_detail('${e}', '${date}') as v`))[0]!.v as Row;
+      expect(seven.refuse).toBeNull();
+      expect(Number(seven.future)).toBe(after);
+      // control: the earlier eight-day shape with a fixed total of six
+      const oldEnd = addDays(date, 5), w = weekdays(start, oldEnd); eight.add(w);
+      const o = await employee(`wk6-${k}`, { annual: 20 });
+      await approved(o, start, oldEnd, 6, { deduct: 6 });
+      const six = (await admin(`select lbc_annual_future_detail('${o}', '${date}') as v`))[0]!.v as Row;
+      if (w === 6) { expect(six.refuse).toBeNull(); expect(Number(six.future)).toBe(weekdays(addDays(date, 1), oldEnd)); }
+      else { expect(six.future).toBeNull(); expect(String(six.refuse)).toMatch(/day counts do not add up to the days charged/i); }
+    }
+    expect(days.size).toBe(7);
+    expect([...eight].sort()).toEqual([5, 6]); // both the valid six-day control and the refused five-day case were exercised
+  });
+  it("a request whose recorded days do not match its dates is still refused, with its own reason (the earlier fixed total of six on a five-weekday span)", async () => {
+    const e = await employee("mismatch", { annual: 20 });
+    const start = addDays(today, -2), end = addDays(today, 4); // five weekdays
+    await approved(e, start, end, 6, { deduct: 6 });
+    const f = await facts(U.hr, e);
+    expect(f.annual.reconstructable).toBe(false);
+    expect(f.annual.future_deducted_days).toBeNull();
+    expect(f.annual.reconstruct_note).toMatch(/day counts do not add up to the days charged/i);
   });
 
   it("pending requests are shown separately and never counted", async () => {

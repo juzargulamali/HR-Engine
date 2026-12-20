@@ -297,6 +297,21 @@ A payroll run is held when it has a leave-encashment line, which is a number of 
 4. The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again. Rejecting or deleting only restarts the run. The money value of leave encashment needs a separate rule that has not been agreed, so ask the owner.
 5. A run that was already marked as sent stays as history, with its original sent date. Days on it are a quantity, not a payment, and this page does not confirm that anything was paid.
 
+## A payroll run is submitted but no approver has it
+- id: people-payroll-not-with-approver
+- area: people
+- status: published
+- keywords: payroll submitted nobody approving; payroll stuck submitted; send for approval; payroll not in approvals; payroll run not with approver; approver cannot see payroll run
+- links: Payroll -> /payroll
+- screens: /payroll/[id]
+
+Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.
+
+1. Open Payroll and open the run. If it was never sent to an approver, the page says so and shows Send for approval.
+2. Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.
+3. If the page says "We couldn't confirm the change. Refresh to check the status.", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.
+4. The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed.
+
 ## Things a leaver has not handed back
 - id: people-leaver-asset-returns
 - area: people

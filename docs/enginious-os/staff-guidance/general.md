@@ -18,6 +18,21 @@ My Day is the home page. It shows what needs you today, according to what you ha
 4. Press an installation or the most urgent issue to open that project or record.
 5. The Task & milestone health card counts your live projects as Blocked, At risk or On track from their tasks and milestones only. Press the i beside its title for the rule.
 
+## Install Enginious OS as an app (optional)
+- id: install-app
+- area: general
+- status: published
+- keywords: install; install app; add to home screen; add to dock; app icon; shortcut on my phone; use like an app; pwa; open enginious os like an app; install on my phone; install on my computer
+- links: My Day -> /
+
+Installing is optional: Enginious OS works in your browser exactly as before. Installing adds an icon that opens My Day in its own window, with quick actions on the icon (Clock In / Out, My Work, Approvals, Scan QR) that only open the screen. You still sign in as usual, and you need a connection to use it.
+
+1. Open the account menu (your name at the bottom left on a computer; Open menu, then your name, on a phone or tablet) and choose Install Enginious OS.
+2. Read the steps for your device in the sheet, or open Show other devices. If your browser offers it, press Install now.
+3. No button? Edge or Chrome on Windows: Install in the address bar or browser menu. Safari on a Mac: File, then Add to Dock. iPhone or iPad: in Safari, Share, then Add to Home Screen. Chrome on Android: menu, then Install app.
+4. Open Enginious OS from the new icon. Inside the installed app the Install entry is hidden.
+5. If a red bar says you are offline, you can read the page but changes cannot be saved until you reconnect; if a save was cut off, saving stays off until the page has been re-read from the server; then look at the page before you try again. When "Refresh when you are ready" appears, a new version is waiting: nothing reloads by itself. Each time you come back to the app it briefly shows "Checking your session" and re-reads the page before showing it again; anything you were typing is kept.
+
 ## Decisions waiting for you
 - id: approvals
 - area: general

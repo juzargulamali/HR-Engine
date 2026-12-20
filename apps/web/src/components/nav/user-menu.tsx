@@ -5,6 +5,8 @@ import { ChevronsUpDown, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { InstallEntry } from "@/components/pwa/install-sheet";
+import { approvedStaffInstallUrl } from "@/lib/pwa/config";
 import { cn } from "@/lib/utils";
 
 function initials(name: string): string {
@@ -66,6 +68,8 @@ export function UserMenu({
         </button>
       )}
     >
+      {({ close }) => (
+      <>
       <div className="px-2.5 py-2">
         <p className="truncate text-sm font-medium">{fullName}</p>
         {email ? <p className="truncate text-sm text-muted-foreground">{email}</p> : null}
@@ -93,8 +97,12 @@ export function UserMenu({
         Account &amp; security
       </Link>
       <ThemeToggle variant="menu-item" />
+      {/* Optional help to install the app; hidden inside the installed app. The phone QR appears only for the owner-approved public address (unset until the cutover). */}
+      <InstallEntry qrUrl={approvedStaffInstallUrl(process.env.NEXT_PUBLIC_STAFF_INSTALL_URL)} onActivate={close} />
       <div className="my-1 h-px bg-border" />
       <div className="px-1 [&_button]:w-full [&_button]:justify-start">{signOutSlot}</div>
+      </>
+      )}
     </DropdownMenu>
   );
 }

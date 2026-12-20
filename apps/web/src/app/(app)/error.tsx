@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ReadFailureMarker } from "@/lib/pwa/fresh-read";
 
 /**
  * Segment-level error boundary for every authenticated page — catches an
@@ -22,8 +23,27 @@ export default function AppSegmentError({ error, reset }: { error: Error & { dig
     });
   }, [error]);
 
+  // A script from a build that has since been replaced cannot be loaded: that is "a new version is ready", not a fault. Trying again would fail the same way; only a refresh helps.
+  const outdated = /ChunkLoadError|Loading chunk|Failed to load chunk|dynamically imported module/i.test(`${error.name} ${error.message}`);
+  if (outdated) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center px-4">
+        <ReadFailureMarker />
+        <div role="alert" data-testid="outdated-page" className="os-card flex max-w-md flex-col items-center gap-4 p-8 text-center">
+          <h1 className="font-heading text-lg font-semibold">A new version of Enginious OS is ready</h1>
+          <p className="max-w-sm text-sm text-muted-foreground">This screen belongs to a newer version than the one open on this device. Your data is safe. Refresh when you are ready to continue.</p>
+          <Button type="button" onClick={() => window.location.reload()}>
+            <RotateCcw className="h-4 w-4" aria-hidden />
+            Refresh
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-[60vh] items-center justify-center px-4">
+    <ReadFailureMarker />
     <div role="alert" className="os-card flex max-w-md flex-col items-center gap-4 p-8 text-center">
       <div className="flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
         <TriangleAlert className="h-6 w-6" aria-hidden />

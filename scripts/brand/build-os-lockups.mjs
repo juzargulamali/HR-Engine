@@ -113,4 +113,5 @@ await lockup("light", LIGHT);
 // Symbol only, both tones, transparent (for small in-app uses).
 await sharp(await png(remapSymbol(crop(ICON.x, ICON.y, ICON.w, ICON.h), DARK), ICON.w, ICON.h).png().toBuffer()).toFile(path.join(BRAND, "enginious-os-symbol-dark.png"));
 await appIcon(256, path.join(ROOT, "apps/web/src/app/icon.png"));
-await appIcon(180, path.join(ROOT, "apps/web/src/app/apple-icon.png"));
+// apps/web/src/app/apple-icon.png is NOT written here: the approved "Obsidian Glass" launcher icon comes from scripts/brand/build-os-app-icons.mjs,
+// so rebuilding the lockups cannot revert it.

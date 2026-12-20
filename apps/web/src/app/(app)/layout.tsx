@@ -20,8 +20,14 @@ import { loadChatGroups } from "@/lib/chat/data";
 import { ChatLauncher } from "@/components/chat/chat-launcher";
 import { cookies } from "next/headers";
 import { COLLAPSE_COOKIE } from "@/components/nav/collapse-cookie";
+import { ConnectionStatus } from "@/components/pwa/connection-status";
+import { SessionGuard } from "@/components/pwa/session-guard";
+import { READ_COOKIE } from "@/lib/pwa/read-cookie";
+import { ReadMarkProvider } from "@/lib/pwa/fresh-read";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // The number the app wrote before it asked for this read (lib/pwa/fresh-read.tsx), echoed back so a check can tell its OWN read from an older one arriving late. Not an identity; grants nothing.
+  const readMark = (await cookies()).get(READ_COOKIE)?.value ?? "";
   const session = await getCurrentSession();
 
   // Belt-and-braces: proxy.ts (this app's equivalent of Next middleware,
@@ -115,7 +121,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const chat = await loadChatGroups().catch(() => ({ state: "error" as const }));
 
   return (
-    <>
+    <ReadMarkProvider value={readMark}>
     <AppShell session={session} clockOpenSince={clockOpenSince} clockLoadFailed={clockLoadFailed} hasPendingApprovals={hasPendingApprovals} crmGrants={crmGrants} projects={projects} inventory={inventory} budget={{ ...budget, ...(budgetWaiting ? { waiting: budgetWaiting } : {}) }} hasDirectReports={directReports.hasDirectReports} sidebarCollapsed={sidebarCollapsed}>
       <OsScope>
         {session.loadFailed || menuLoadFailed ? (
@@ -129,10 +135,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     </AppShell>
     {/* The floating panels render beside AppShell, so they sit outside its .os-signature root. This wrapper (display: contents, so it adds no box, no stacking context and no transform) gives them the same signed-in scope: the module rules in os-sig-sales-chat.css and the scoped touch minimums reach them. Auth and /tv never render it. */}
     <div className="os-signature contents">
+    {/* Offline and "new version" notices for the installed app; it never reloads the page by itself. */}
+    <SessionGuard userId={session.userId} readMark={readMark} />
+    <ConnectionStatus build={process.env.VERCEL_GIT_COMMIT_SHA ?? null} userId={session.userId} readMark={readMark} />
     {/* Drawn (as a button) only while the person has a group; mounted whenever Chat could be read, so a link that opens one group works for someone whose first group is a project's. */}
     {chat.state === "ok" ? <Suspense fallback={null}><ChatLauncher userId={session.userId} initialGroups={chat.groups} /></Suspense> : null}
     {jarvis.available ? <JarvisLauncher companies={jarvis.companies} writes={jarvis.writes} maxInputChars={jarvis.maxInputChars} enabledActionIds={jarvis.enabledActionIds} /> : null}
     </div>
-    </>
+    </ReadMarkProvider>
   );
 }
