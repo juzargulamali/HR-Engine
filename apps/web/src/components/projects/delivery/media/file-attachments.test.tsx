@@ -87,10 +87,15 @@ describe("FileAttachments", () => {
     fireEvent.change(screen.getByLabelText("Project file or link"), { target: { value: "f2" } });
     fireEvent.click(screen.getByRole("button", { name: "Attach" }));
     expect(await screen.findByText("That file is already attached here.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Choose an existing file" }));
+    // The notice is set before the pending transition ends, so the picker can still be disabled: wait until it is ready, then click once.
+    const reopen = screen.getByRole("button", { name: "Choose an existing file" });
+    await waitFor(() => expect((reopen as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(reopen);
     fireEvent.change(screen.getByLabelText("Project file or link"), { target: { value: "f2" } });
     linkPlanFile.mockResolvedValueOnce({ error: "You cannot attach files here" });
-    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    const attachOnce = await screen.findByRole("button", { name: "Attach" });
+    await waitFor(() => expect((attachOnce as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(attachOnce);
     expect(await screen.findByText("You cannot attach files here")).toBeTruthy();
   });
   it("a failed list read says it could not load, never 'no files'", () => {
@@ -136,7 +141,10 @@ describe("FileAttachments", () => {
     expect(await screen.findByText(/plan\.pdf was uploaded and is in the project's files, but it could not be attached here/)).toBeTruthy();
     // The retry only links the stored file: no second upload, no second finalize, one object and (once the link works) one link.
     linkPlanFile.mockResolvedValue({ error: null, notice: "Attached." });
-    fireEvent.click(screen.getByRole("button", { name: "Attach" }));
+    // The refusal message shows while the button still reads "Working…" and is disabled: wait for the enabled Attach button, then click once.
+    const attach = await screen.findByRole("button", { name: "Attach" });
+    await waitFor(() => expect((attach as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(attach);
     expect(await screen.findByText("Attached.")).toBeTruthy();
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(uploadToSignedUrl).toHaveBeenCalledTimes(1);
