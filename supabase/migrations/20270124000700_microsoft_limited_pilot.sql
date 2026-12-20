@@ -15,6 +15,11 @@
 --
 -- ROLLBACK (guarded, see supabase/manual-sql/crm_file_pilot_90_rollback.sql): re-create the six functions from ...0500/...0600, drop the new functions, then the tables.
 
+-- OWNER-APPROVED cloud identities. The two folder identities the app is configured with (the working root and the Protected root) must equal what the owner recorded here, set by the owner
+-- as database owner; empty means "not approved", so nothing is prepared, read or written. Additive columns on the settings table of ...0500 (no client privilege on that table).
+alter table file_integration_settings add column if not exists working_root_ref text;
+alter table file_integration_settings add column if not exists protected_root_ref text;
+
 create table if not exists file_pilot_participants (
   company_id uuid not null references companies(id),
   user_id    uuid not null references auth.users(id),
@@ -53,6 +58,10 @@ language plpgsql security definer set search_path = public, pg_temp
 as $$
 declare j jsonb := to_jsonb(case when tg_op = 'DELETE' then old else new end); v_change text; v_person boolean := tg_table_name = 'file_pilot_participants';
 begin
+  -- WHO or WHAT is enrolled is its identity: it cannot be edited in place (that would change an enrolment without an audit row, or hide it inside a removal). Remove the row and enrol the new one.
+  if tg_op = 'UPDATE' and (to_jsonb(old) - 'note' - 'removed_at' - 'added_at') is distinct from (to_jsonb(new) - 'note' - 'removed_at' - 'added_at') then
+    raise exception 'An enrolment cannot be re-pointed; remove it and enrol the new person or record' using errcode = '23514';
+  end if;
   if tg_op = 'INSERT' then v_change := 'enrolled';
   elsif tg_op = 'DELETE' then v_change := 'deleted';
   elsif old.removed_at is null and new.removed_at is not null then v_change := 'removed';
@@ -125,9 +134,24 @@ create table if not exists crm_file_orphan_objects (
 alter table crm_file_orphan_objects enable row level security;
 revoke all on table crm_file_orphan_objects from public, anon, authenticated;
 
--- ONLY the checks of file_workspace_bind that need no folder: the person may manage the record, the record is in the pilot for this person, the site and library are the configured ones and
--- the path is the canonical path of THIS record. The server calls it BEFORE it creates a cloud folder; file_workspace_bind calls it again before it writes. Service role only.
-create or replace function file_workspace_bind_check(p_actor uuid, p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_path_key text)
+-- Does what the app is CONFIGURED with equal what the owner APPROVED for this record's company? tenant, site, library, working root and Protected root. An approved value that is empty is "not
+-- approved" and never matches. Answers true or false only (no identifier is returned), so any signed-in caller can ask it; it grants nothing.
+create or replace function file_integration_config_ok(p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_working_root text, p_protected_root text)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from file_integration_settings s
+                  where s.company_id = file_scope_company(p_kind, p_scope)
+                    and s.tenant_ref is not null and s.tenant_ref = p_tenant and s.site_ref is not null and s.site_ref = p_site and s.library_ref is not null and s.library_ref = p_drive
+                    and s.working_root_ref is not null and s.working_root_ref = p_working_root and s.protected_root_ref is not null and s.protected_root_ref = p_protected_root
+                    and s.working_root_ref <> s.protected_root_ref);
+$$;
+revoke all on function file_integration_config_ok(text, uuid, text, text, text, text, text) from public, anon;
+grant execute on function file_integration_config_ok(text, uuid, text, text, text, text, text) to authenticated;
+
+-- ONLY the checks of file_workspace_bind that need no folder: the person may manage the record, the record is in the pilot for this person, the configured site, library, working root and
+-- Protected root are the owner-approved ones, and the path is the canonical path of THIS record. The server calls it BEFORE it creates a cloud folder; file_workspace_bind calls it again
+-- (with the owner-approved roots) before it writes. Service role only.
+create or replace function file_workspace_bind_check(p_actor uuid, p_kind text, p_scope uuid, p_tenant text, p_site text, p_drive text, p_working_root text, p_protected_root text, p_path_key text)
 returns void
 language plpgsql security definer set search_path = public, pg_temp
 as $$
@@ -136,13 +160,13 @@ begin
   perform file_act_as(p_actor);
   if v_company is null or not file_scope_can(p_kind, p_scope, true) then raise exception 'Not allowed' using errcode = '42501'; end if;
   if not file_pilot_enabled(p_kind, p_scope) then raise exception 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
-  if not exists (select 1 from file_integration_settings s where s.company_id = v_company and s.tenant_ref = p_tenant and s.site_ref = p_site and s.library_ref = p_drive) then
-    raise exception 'That site and library are not the configured ones' using errcode = '23514';
+  if not file_integration_config_ok(p_kind, p_scope, p_tenant, p_site, p_drive, p_working_root, p_protected_root) then
+    raise exception 'The configured Microsoft site, library or folders are not the ones the owner approved' using errcode = '23514';
   end if;
   if p_path_key is distinct from file_canonical_path(p_kind, p_scope) then raise exception 'That folder is not the one for this record' using errcode = '23514'; end if;
 end;
 $$;
-revoke all on function file_workspace_bind_check(uuid, text, uuid, text, text, text, text) from public, anon, authenticated;
+revoke all on function file_workspace_bind_check(uuid, text, uuid, text, text, text, text, text, text) from public, anon, authenticated;
 
 -- ---- functions re-stated with ONE added condition each (bodies otherwise identical to the installed ones in ...0500 and ...0600; the changed line is marked) ----
 
@@ -175,7 +199,7 @@ declare v_company uuid := file_scope_company(p_kind, p_scope); w file_workspaces
 begin
   perform file_act_as(p_actor);
   if v_company is null or not file_scope_can(p_kind, p_scope, true) then raise exception 'Not allowed' using errcode = '42501'; end if;
-  perform file_workspace_bind_check(p_actor, p_kind, p_scope, p_tenant, p_site, p_drive, p_path_key);      -- the same answers the server asked BEFORE it made any folder
+  perform file_workspace_bind_check(p_actor, p_kind, p_scope, p_tenant, p_site, p_drive, (select st.working_root_ref from file_integration_settings st where st.company_id = v_company), (select st.protected_root_ref from file_integration_settings st where st.company_id = v_company), p_path_key);      -- the same answers the server asked BEFORE it made any folder
   if p_root_item is null or length(btrim(p_root_item)) = 0 or length(p_root_item) > 200 then raise exception 'A folder identity is required' using errcode = '22023'; end if;
   insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by)
   values (v_company, p_kind, p_scope, p_tenant, p_site, p_drive, p_root_item, p_path_key, p_actor)
@@ -270,12 +294,26 @@ returns uuid
 language plpgsql security definer
 set search_path = public, pg_temp
 as $$
+begin
+  raise exception 'Use the form that names the acting person' using errcode = '23514';
+end;
+$$;
+
+create or replace function proj_protected_copy_attest(p_actor uuid, p_version uuid, p_source_item text, p_source_version text, p_protected_item text, p_protected_version text, p_sha256 text, p_size bigint)
+returns uuid
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
 declare s proj_output_pilot_submissions; c proj_output_protected_copies; v proj_task_output_versions; f proj_files; v_id uuid;
 begin
   select * into s from proj_output_pilot_submissions where version_id = p_version for update;
   if not found then raise exception 'No pilot submission for this version' using errcode = 'P0002'; end if;
   select * into v from proj_task_output_versions where id = p_version;
-  if not exists (select 1 from file_workspaces fw where fw.id = s.workspace_id and file_pilot_scope_active(fw.company_id, fw.scope_kind, fw.scope_id)) then raise exception 'The record is no longer part of the Microsoft pilot, so no evidence is recorded for it' using errcode = '23514'; end if;
+  perform file_act_as(p_actor);
+  -- the CURRENT person, the pilot (switch, person, record) and the project's own task are checked here, at the write
+  if v.id is null or not file_pilot_enabled('project', v.project_id) then raise exception 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
+  if not exists (select 1 from proj_tasks tt where tt.id = v.task_id and (tt.assignee_id = p_actor or exists (select 1 from proj_projects pp where pp.id = v.project_id and pp.pm_user_id = p_actor))) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if v.status <> 'awaiting' then raise exception 'This version has already been decided' using errcode = '23514'; end if;
   -- the attested evidence must be the one the submission itself recorded: the same source item and revision, the same digest (calculated by the server from the bytes it stored), the
   -- stored review file's own size, and the task and workspace the version belongs to. A caller's values alone never establish this.
   if s.source_sha256 is null or s.source_item_id is null or s.source_version_id is null then raise exception 'This submission recorded no source digest, so it cannot carry evidence' using errcode = '23514'; end if;
@@ -310,7 +348,7 @@ begin
     if not file_integration_switch(w.company_id) or not file_pilot_allows(w.company_id, auth.uid(), w.scope_kind, w.scope_id) then
       raise exception 'The Microsoft file integration is switched off for this person or this record, so this submission cannot be approved now' using errcode = '23514';
     end if;
-    if not found or c.state <> 'verified' then
+    if c.id is null or c.state is distinct from 'verified' then
       raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(c.state, 'pending') using errcode = '23514';
     end if;
     select * into k from proj_output_approval_checks
@@ -401,6 +439,55 @@ begin
 end;
 $$;
 
+create or replace function file_workspace_get(p_kind text, p_scope uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare w file_workspaces;
+begin
+  if auth.uid() is null or not file_scope_can(p_kind, p_scope, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_pilot_enabled(p_kind, p_scope) then return null; end if;                    -- Microsoft-only details (tenant, site, library, folder ids) are shown only inside the pilot
+  select * into w from file_workspaces where scope_kind = p_kind and scope_id = p_scope;
+  if not found then return null; end if;
+  return jsonb_build_object('id', w.id, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'root_item_id', w.root_item_id, 'path_key', w.path_key, 'state', w.state);
+end;
+$$;
+
+create or replace function file_item_refs_list(p_workspace uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare w file_workspaces;
+begin
+  select * into w from file_workspaces where id = p_workspace;
+  if not found or auth.uid() is null or not file_scope_can(w.scope_kind, w.scope_id, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_pilot_enabled(w.scope_kind, w.scope_id) then return '[]'::jsonb; end if;      -- file names and item ids from Microsoft are shown only inside the pilot
+  return coalesce((select jsonb_agg(jsonb_build_object('drive_item_id', r.drive_item_id, 'name', r.observed_name, 'purpose', r.purpose, 'task_id', r.task_id, 'language', r.language, 'state', r.state,
+                                                    'size', r.observed_size, 'observed_at', r.observed_at) order by r.observed_at, r.id)
+                   from file_item_refs r where r.workspace_id = w.id), '[]'::jsonb);
+end;
+$$;
+
+create or replace function proj_protected_copy_get(p_version uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; c proj_output_protected_copies; w file_workspaces;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_pilot_enabled('project', v.project_id) then return null; end if;               -- identifiers of the cloud copy are shown only inside the pilot (the STATUS stays readable: proj_pilot_evidence_state)
+  select * into c from proj_output_protected_copies where version_id = v.id;
+  if not found then return null; end if;
+  select * into w from file_workspaces where id = c.workspace_id;
+  return jsonb_build_object('version_id', v.id, 'project_id', v.project_id, 'state', c.state, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
+                            'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at);
+end;
+$$;
+
 -- Release also records the path the dead attempt had noted, so its bytes are not forgotten (the caller may remove them itself; the record is settled either way).
 create or replace function crm_file_cloud_release(p_actor uuid, p_workspace uuid, p_item text, p_version text, p_token uuid default null)
 returns void
@@ -417,38 +504,72 @@ begin
 end;
 $$;
 
--- The unresolved paths of ONE enquiry the person may change (pending, or removed and due for the second look).
+-- The server marks evidence 'changed' (a re-read no longer matches) or 'withdrawn'. A state never returns to 'verified'. It acts for a NAMED person: they must be the current, listed
+-- person on a listed record who may see the project, and the item and revision the server observed must be the ones recorded. A failed or revoked caller changes nothing.
+create or replace function proj_protected_copy_mark(p_actor uuid, p_version uuid, p_state text, p_protected_item text, p_protected_version text)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; c proj_output_protected_copies;
+begin
+  if p_state not in ('changed', 'withdrawn') then raise exception 'Unknown state' using errcode = '22023'; end if;
+  perform file_act_as(p_actor);
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or not proj_can_view_details(v.project_id) or not file_pilot_enabled('project', v.project_id) then raise exception '%', 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
+  select * into c from proj_output_protected_copies where version_id = p_version for update;
+  if not found then return; end if;
+  if c.protected_item_id is distinct from p_protected_item or c.protected_version_id is distinct from p_protected_version then raise exception 'The observation is not for the recorded protected copy' using errcode = '23514'; end if;
+  update proj_output_protected_copies set state = p_state, state_at = now() where version_id = p_version and state = 'verified';
+end;
+$$;
+-- The installed two-argument form names nobody: refused (the signature and its grants stay as installed, so a rollback restores it).
+create or replace function proj_protected_copy_mark(p_version uuid, p_state text)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+begin
+  raise exception 'Use the form that names the acting person' using errcode = '23514';
+end;
+$$;
+
+-- The unresolved paths of ONE enquiry the person may change (pending, or removed and due for the second look). Service role only. Two overlapping sweeps may be given the same path: that is
+-- safe, because every state change below is decided under its own row lock and is idempotent (a second acknowledgement cannot settle a path early).
 create or replace function crm_file_orphan_pending(p_actor uuid, p_opportunity uuid)
 returns table (storage_path text, state text)
 language plpgsql security definer set search_path = public, pg_temp
 as $$
 begin
   perform file_act_as(p_actor);
-  if not crm_handover_can_act(p_opportunity) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not crm_handover_can_act(p_opportunity) or not file_pilot_enabled('enquiry', p_opportunity) then raise exception '%', 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
   return query select o.storage_path, o.state from crm_file_orphan_objects o
     where o.opportunity_id = p_opportunity and (o.state = 'pending' or (o.state = 'removed' and o.recheck_at <= now())) order by o.noted_at limit 20;
 end;
 $$;
--- true only when NO file row (live or removed) refers to the path, so the object is unreferenced; a registered path is marked 'kept' and false is returned. An unknown path is false.
+-- Is this path safe to remove? true ONLY when no file row (live or soft-deleted) refers to it AND no upload intent can still register it. A registered path is 'kept' for good. An intent that
+-- is still open (pending or validated and not expired) is locked here, so an in-flight registration finishes first, and the answer is false and the record stays pending (recoverable): the
+-- path becomes removable only once the intent is rejected, expired or has registered nothing. An unknown path is false.
 create or replace function crm_file_orphan_check(p_actor uuid, p_opportunity uuid, p_path text)
 returns boolean
 language plpgsql security definer set search_path = public, pg_temp
 as $$
-declare o crm_file_orphan_objects;
+declare o crm_file_orphan_objects; i crm_upload_intents;
 begin
   perform file_act_as(p_actor);
-  if not crm_handover_can_act(p_opportunity) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not crm_handover_can_act(p_opportunity) or not file_pilot_enabled('enquiry', p_opportunity) then raise exception '%', 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
   select * into o from crm_file_orphan_objects where storage_path = p_path and opportunity_id = p_opportunity for update;
   if not found or o.state in ('kept', 'settled') then return false; end if;
-  if exists (select 1 from crm_files f where f.storage_path = p_path)
-     or exists (select 1 from crm_upload_intents i where i.final_path = p_path and i.status in ('pending', 'validated')) then
+  select * into i from crm_upload_intents where final_path = p_path for update;
+  if exists (select 1 from crm_files f where f.storage_path = p_path) then
     update crm_file_orphan_objects set state = 'kept', state_at = now() where storage_path = p_path;
     return false;
   end if;
+  if i.id is not null and i.status in ('pending', 'validated') and i.expires_at > now() then return false; end if;
   return true;
 end;
 $$;
--- The server confirms the object is gone. First confirmation -> 'removed' with a second look after 10 minutes; second -> 'settled'.
+-- The server confirms the object is gone. First confirmation (pending) -> 'removed' with a second look due in 10 minutes. A repeat, or a second worker's late acknowledgement, BEFORE that
+-- time changes nothing and answers 'removed'. Only when the delay has passed and the path is still unreferenced does the next confirmation settle it. A path that has meanwhile been
+-- registered is 'kept'. Decided here, under the row lock, whatever the caller does.
 create or replace function crm_file_orphan_removed(p_actor uuid, p_opportunity uuid, p_path text)
 returns text
 language plpgsql security definer set search_path = public, pg_temp
@@ -456,17 +577,26 @@ as $$
 declare o crm_file_orphan_objects;
 begin
   perform file_act_as(p_actor);
-  if not crm_handover_can_act(p_opportunity) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not crm_handover_can_act(p_opportunity) or not file_pilot_enabled('enquiry', p_opportunity) then raise exception '%', 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
   select * into o from crm_file_orphan_objects where storage_path = p_path and opportunity_id = p_opportunity for update;
-  if not found or o.state in ('kept', 'settled') then return coalesce(o.state, 'unknown'); end if;
-  if o.state = 'pending' then update crm_file_orphan_objects set state = 'removed', state_at = now(), recheck_at = now() + interval '10 minutes' where storage_path = p_path; return 'removed'; end if;
+  if not found then return 'unknown'; end if;
+  if o.state in ('kept', 'settled') then return o.state; end if;
+  if exists (select 1 from crm_files f where f.storage_path = p_path) then
+    update crm_file_orphan_objects set state = 'kept', state_at = now() where storage_path = p_path; return 'kept';
+  end if;
+  if o.state = 'pending' then
+    update crm_file_orphan_objects set state = 'removed', state_at = now(), recheck_at = now() + interval '10 minutes' where storage_path = p_path;
+    return 'removed';
+  end if;
+  if o.recheck_at is not null and o.recheck_at > now() then return 'removed'; end if;           -- early or duplicate acknowledgement: nothing changes
   update crm_file_orphan_objects set state = 'settled', state_at = now(), recheck_at = null where storage_path = p_path;
   return 'settled';
 end;
 $$;
+revoke all on function proj_protected_copy_mark(uuid, uuid, text, text, text), proj_protected_copy_attest(uuid, uuid, text, text, text, text, text, bigint) from public, anon, authenticated;
 revoke all on function crm_file_orphan_pending(uuid, uuid), crm_file_orphan_check(uuid, uuid, text), crm_file_orphan_removed(uuid, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) from public, anon, authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function crm_file_orphan_pending(uuid, uuid), crm_file_orphan_check(uuid, uuid, text), crm_file_orphan_removed(uuid, uuid, text), file_workspace_bind_check(uuid, text, uuid, text, text, text, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) to service_role;
+    grant execute on function crm_file_orphan_pending(uuid, uuid), crm_file_orphan_check(uuid, uuid, text), crm_file_orphan_removed(uuid, uuid, text), file_workspace_bind_check(uuid, text, uuid, text, text, text, text, text, text), proj_protected_copy_mark(uuid, uuid, text, text, text), proj_protected_copy_attest(uuid, uuid, text, text, text, text, text, bigint), crm_file_cloud_release(uuid, uuid, text, text, uuid) to service_role;
   end if;
 end $$;

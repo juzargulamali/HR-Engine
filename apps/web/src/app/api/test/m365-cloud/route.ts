@@ -12,6 +12,7 @@ export async function POST(req: Request) {
   const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number };
   const walk = async (segs: string[]) => {
     let cur = cloud.rootId;
+    if (segs[0] === "Protected") { cur = cloud.protectedRootId; segs = segs.slice(1); }   // the Protected root is a sibling of the working root inside the library
     for (const s of segs) {
       let cursor: string | null = null; let hit: string | null = null;
       do { const p = await cloud.listChildren(cur, cursor); hit = p.items.find((i) => i.isFolder && i.name === s)?.id ?? null; cursor = hit ? null : p.nextCursor; } while (cursor);

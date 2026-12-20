@@ -80,7 +80,7 @@ describe("ensureWorkspace: every database answer comes BEFORE any cloud folder e
     async preflightBind() { this.calls.push("preflightBind"); if (this.refuse) throw new Error(this.refuse); }
     async bindWorkspace(_k: string, _s: string, loc: { rootItemId: string; driveRef: string; pathKey: string }) { this.calls.push("bind"); if (this.failBindOnce) { this.failBindOnce = false; throw new Error("db down"); } this.binds++; this.ws = { id: "ws-1", ...loc }; return this.ws; }
   }
-  const mkDeps = (over: Partial<Deps> = {}) => { const drive = new FakeDrive(); const store = new Store(); return { drive, store, deps: { enabled: true, port: drive, store: store as unknown as WorkspaceStore, rootFolderId: "root", driveId: drive.driveId, ...over } as Deps }; };
+  const mkDeps = (over: Partial<Deps> = {}) => { const drive = new FakeDrive(); const store = new Store(); return { drive, store, deps: { enabled: true, port: drive, store: store as unknown as WorkspaceStore, rootFolderId: "root", protectedRootId: drive.protectedRootId, driveId: drive.driveId, ...over } as Deps }; };
   const path = ["Projects", "2027", "UAE-P-1"];
 
   it("a refusal by the database (record not in the pilot, wrong site or library, wrong path) creates NO folder and binds nothing", async () => {
@@ -95,15 +95,38 @@ describe("ensureWorkspace: every database answer comes BEFORE any cloud folder e
     expect(r).toMatchObject({ status: "retry", message: expect.stringContaining("could not be checked") });
     expect(drive.requests).toEqual([]);
   });
-  it("a configured root that is not a real folder of the configured library stops it before a folder is made", async () => {
-    const { drive, deps } = mkDeps({ rootFolderId: "missing-root" });
-    expect(await ensureWorkspace(deps, "project", "p1", path)).toMatchObject({ status: "retry" });
-    expect(drive.stop("ensureFolder")).toBe(0);
+  // Every one of these must stop BEFORE a folder exists: zero ensureFolder, zero binds. (The database half, "is the configured root the one the owner approved", is in the RLS test.)
+  const refusedBeforeAnyFolder = async (mk: () => ReturnType<typeof mkDeps> | Promise<ReturnType<typeof mkDeps>>) => {
+    const { drive, store, deps } = await mk(); const made = drive.stop("ensureFolder");                    // folders the TEST itself set up
+    expect(await ensureWorkspace(deps, "project", "p1", path)).toMatchObject({ status: "unavailable" });
+    expect(drive.stop("ensureFolder")).toBe(made); expect(drive.stop("startCopy")).toBe(0); expect(store.binds).toBe(0);
+  };
+  it("a configured working root that does not exist, is not a folder, is a shortcut or is the whole library stops it before a folder is made", async () => {
+    await refusedBeforeAnyFolder(() => mkDeps({ rootFolderId: "missing-root" }));
+    await refusedBeforeAnyFolder(() => { const m = mkDeps(); const f = m.drive.put("root", "a-file.txt", new Uint8Array([1])); m.deps.rootFolderId = f.id; return m; });
+    await refusedBeforeAnyFolder(() => { const m = mkDeps(); m.deps.rootFolderId = m.drive.libraryId; return m; });                 // library-wide
   });
-  it("a root in ANOTHER drive is refused the same way", async () => {
-    const { drive, deps } = mkDeps({ driveId: "some-other-library" });
-    expect(await ensureWorkspace(deps, "project", "p1", path)).toMatchObject({ status: "retry" });
-    expect(drive.stop("ensureFolder")).toBe(0);
+  it("a root in ANOTHER drive is refused the same way", async () => { await refusedBeforeAnyFolder(() => mkDeps({ driveId: "some-other-library" })); });
+  it("a wrong Protected root: missing, not in the library, equal to the working root, inside it, or containing it", async () => {
+    await refusedBeforeAnyFolder(() => mkDeps({ protectedRootId: null }));
+    await refusedBeforeAnyFolder(() => mkDeps({ protectedRootId: "no-such-folder" }));
+    await refusedBeforeAnyFolder(() => mkDeps({ protectedRootId: "root" }));                                                          // the same folder
+    await refusedBeforeAnyFolder(async () => { const m = mkDeps(); const inner = await m.drive.ensureFolder("root", "Inner"); m.deps.protectedRootId = inner.id; return m; });   // inside the working root
+    await refusedBeforeAnyFolder(async () => { const m = mkDeps(); const deep = await m.drive.ensureFolder("root", "X"); m.deps.rootFolderId = deep.id; m.deps.protectedRootId = "root"; return m; });   // the Protected root contains the working root
+  });
+  it("the identity the cloud RETURNS must be the one asked for (a wrong or substituted answer is refused, zero writes)", async () => {
+    await refusedBeforeAnyFolder(() => { const m = mkDeps(); const real = m.drive.getItem.bind(m.drive); m.drive.getItem = async (id: string) => { const i = await real(id); return i && id === "root" ? { ...i, id: "SOMETHING-ELSE" } : i; }; return m; });
+  });
+  it("another valid folder of the SAME library is not accepted when the owner approved a different one: the database pre-check refuses before any folder", async () => {
+    const m = mkDeps(); m.store.refuse = "The configured Microsoft site, library or folders are not the ones the owner approved";
+    const other = await m.drive.ensureFolder("library", "SomeOtherValidFolder"); m.deps.rootFolderId = other.id; const made = m.drive.stop("ensureFolder"); const reqs = m.drive.requests.length;
+    expect(await ensureWorkspace(m.deps, "project", "p1", path)).toMatchObject({ status: "retry" });
+    expect(m.drive.stop("ensureFolder")).toBe(made); expect(m.store.binds).toBe(0); expect(m.drive.requests.length).toBe(reqs);
+  });
+  it("an EXISTING workspace is checked by the database first, with no cloud request at all", async () => {
+    const m = mkDeps(); m.store.ws = { id: "w", driveRef: m.drive.driveId, rootItemId: "r", pathKey: path.join("/") }; m.store.refuse = "not approved";
+    expect(await ensureWorkspace(m.deps, "project", "p1", path)).toMatchObject({ status: "retry" });
+    expect(m.drive.requests).toEqual([]);
   });
   it("switched off at the database: no pre-check, no cloud request", async () => {
     const { drive, store, deps } = mkDeps(); store.enabled = false;

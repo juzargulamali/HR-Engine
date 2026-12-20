@@ -28,7 +28,7 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
   const enabled = (u: string, kind: string, scope: string) => call<boolean>(u, `file_pilot_enabled('${kind}', '${scope}')`);
   const canon = async (kind: string, scope: string) => (await admin<{ p: string }>(`select file_canonical_path('${kind}', '${scope}') as p`))[0]!.p;
   const bind = async (u: string, kind: string, scope: string, o: { site?: string; root?: string } = {}) => (await admin<{ v: string }>(`select file_workspace_bind('${u}', '${kind}', '${scope}', 'tenant-1', '${o.site ?? "site-1"}', 'drive-1', '${o.root ?? `root-${scope.slice(0, 8)}`}', '${await canon(kind, scope)}') as v`))[0]!.v;
-  const check = async (u: string, kind: string, scope: string, o: { site?: string; path?: string } = {}) => admin(`select file_workspace_bind_check('${u}', '${kind}', '${scope}', 'tenant-1', '${o.site ?? "site-1"}', 'drive-1', '${o.path ?? await canon(kind, scope)}')`);
+  const check = async (u: string, kind: string, scope: string, o: { site?: string; path?: string; working?: string; prot?: string } = {}) => admin(`select file_workspace_bind_check('${u}', '${kind}', '${scope}', 'tenant-1', '${o.site ?? "site-1"}', 'drive-1', '${o.working ?? "WORK-ROOT"}', '${o.prot ?? "PROT-ROOT"}', '${o.path ?? await canon(kind, scope)}')`);
   const workspaces = async () => (await admin(`select 1 from file_workspaces`)).length;
 
   beforeAll(async () => {
@@ -57,7 +57,7 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
   it("1. installing it enrols nobody: with the company switch ON, no person and no record is in the pilot, so Microsoft is off for EVERYONE, a founder included", async () => {
     expect(await admin(`select 1 from file_pilot_participants`)).toHaveLength(0);
     expect(await admin(`select 1 from file_pilot_scopes`)).toHaveLength(0);
-    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref) values ('${CO}', true, 'tenant-1', 'site-1', 'drive-1'), ('${CO2}', true, 'tenant-1', 'site-1', 'drive-1')`);
+    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref, working_root_ref, protected_root_ref) values ('${CO}', true, 'tenant-1', 'site-1', 'drive-1', 'WORK-ROOT', 'PROT-ROOT'), ('${CO2}', true, 'tenant-1', 'site-1', 'drive-1', 'WORK-ROOT', 'PROT-ROOT')`);
     for (const [u, k, s] of [[U.jz, "enquiry", E1], [U.sara, "enquiry", E1], [U.omar, "enquiry", E1], [U.pm, "project", P1], [U.eng, "project", P1], [U.x2, "enquiry", EX]] as const) {
       expect(await enabled(u, k, s), `${u} ${k}`).toBe(false);
       expect(await auth(u, k, s, T1), `${u} ${k} authority`).toBeNull();
@@ -103,10 +103,13 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
   it("5. the bind pre-check answers BEFORE any folder exists and writes nothing; a wrong site, library or path is refused too", async () => {
     await check(U.sara, "enquiry", E1);                                                      // allowed: nothing is written
     expect(await workspaces()).toBe(0);
-    await expect(check(U.sara, "enquiry", E1, { site: "site-OTHER" })).rejects.toThrow(/not the configured/);
+    await expect(check(U.sara, "enquiry", E1, { site: "site-OTHER" })).rejects.toThrow(/not the ones the owner approved/);
+    await expect(check(U.sara, "enquiry", E1, { working: "ANOTHER-FOLDER" })).rejects.toThrow(/not the ones the owner approved/);   // another valid folder of the same library
+    await expect(check(U.sara, "enquiry", E1, { prot: "WORK-ROOT" })).rejects.toThrow(/not the ones the owner approved/);
+    await check(U.sara, "enquiry", E1);
     await expect(check(U.sara, "enquiry", E1, { path: "Sales/2027/OTHER" })).rejects.toThrow(/not the one for this record/);
     await expect(check(U.omar, "enquiry", E1)).rejects.toThrow(/Not allowed|switched off/);
-    await expect(db.asUserCommit(U.sara, async (q) => q(`select file_workspace_bind_check('${U.sara}', 'enquiry', '${E1}', 'tenant-1', 'site-1', 'drive-1', '${await canon("enquiry", E1)}')`))).rejects.toThrow(/permission denied/);
+    await expect(db.asUserCommit(U.sara, async (q) => q(`select file_workspace_bind_check('${U.sara}', 'enquiry', '${E1}', 'tenant-1', 'site-1', 'drive-1', 'WORK-ROOT', 'PROT-ROOT', '${await canon("enquiry", E1)}')`))).rejects.toThrow(/permission denied/);
     expect(await workspaces()).toBe(0);
   });
 
@@ -173,7 +176,7 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
     expect(c.state).toBe("claimed");
     V1 = (await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${T1}', '${f}', 1, null, 'guard-key-0001', null, '${WS1}', '${SRC}')`)).id;
     await admin(`select proj_pilot_submission_begin('${V1}', '${WS1}', '${U.eng}')`);
-    await admin(`select proj_protected_copy_attest('${V1}', 'work-1', 'w-v4', 'prot-1', 'p-v1', '${SRC}', 100)`);
+    await admin(`select proj_protected_copy_attest('${U.eng}', '${V1}', 'work-1', 'w-v4', 'prot-1', 'p-v1', '${SRC}', 100)`);
     const decideA = (actor: string) => admin(`select proj_pilot_decide_approved('${actor}', '${V1}', 'p-v1', '${SRC}', 'ok')`);
     await removePerson(U.pm);
     await expect(decideA(U.pm)).rejects.toThrow(OFF);                                        // the reviewer who is not (or no longer) in the pilot cannot approve it, however the app is called
@@ -181,7 +184,7 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
     await expect(call(U.pm, `proj_decide_task_output('${V1}', 'approved', 'ok')`)).rejects.toThrow(/not freshly checked/);   // and nothing turns it into an ordinary approval
     await removeScope("project", P1);
     await expect(decideA(U.pm)).rejects.toThrow(OFF);
-    await expect(admin(`select proj_protected_copy_attest('${V1}', 'work-1', 'w-v4', 'prot-2', 'p-v2', '${SRC}', 100)`)).rejects.toThrow(/no longer part of the Microsoft pilot/);
+    await expect(admin(`select proj_protected_copy_attest('${U.eng}', '${V1}', 'work-1', 'w-v4', 'prot-2', 'p-v2', '${SRC}', 100)`)).rejects.toThrow(OFF);
     await enrolScope("project", P1);
     await admin(`update file_integration_settings set microsoft_enabled = false where company_id = '${CO}'`);
     await expect(decideA(U.pm)).rejects.toThrow(OFF);
@@ -258,7 +261,7 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
       expect(await orphan(P("kept-2"))).toBe("kept");
       expect(await checkO(U.sara, P("never-recorded"))).toBe(false);
       await admin(`insert into crm_file_orphan_objects (storage_path, opportunity_id) values ('${P("e1-only")}', '${E1}')`);
-      expect(await checkO(U.sara, P("e1-only"), E2)).toBe(false);                    // not this enquiry's record
+      await expect(checkO(U.sara, P("e1-only"), E2)).rejects.toThrow(OFF);           // not this enquiry's record (and that enquiry is not in the pilot)
     });
 
     it("16. a release after an upload was noted records the path too (the caller may remove the bytes itself; the record settles either way)", async () => {
@@ -274,6 +277,121 @@ describe("Microsoft limited pilot: named people, named records, nothing by defau
       await removePerson(U.sara);
       await expect(claim(U.sara, "cloud-item-4")).rejects.toThrow(OFF);                      // an un-enrolled owner cannot claim, so cannot reach any upload step
       await enrolPerson(U.sara);
+    });
+
+    it("18. confirmation is idempotent and the delay is enforced by the database: an early duplicate or a second worker's acknowledgement cannot settle a path", async () => {
+      await admin(`insert into crm_file_orphan_objects (storage_path, opportunity_id) values ('${P("dup-1")}', '${E1}')`);
+      const [a, b] = await Promise.all([removedO(U.sara, P("dup-1")), removedO(U.sara, P("dup-1"))]);   // two overlapping sweeps took the same pending path
+      expect([a, b]).toEqual(["removed", "removed"]);
+      expect(await orphan(P("dup-1"))).toBe("removed");
+      const due = (await admin<{ r: string }>(`select recheck_at::text as r from crm_file_orphan_objects where storage_path = '${P("dup-1")}'`))[0]!.r;
+      expect(await removedO(U.sara, P("dup-1"))).toBe("removed");                           // an EARLY duplicate acknowledgement changes nothing
+      expect((await admin<{ r: string }>(`select recheck_at::text as r from crm_file_orphan_objects where storage_path = '${P("dup-1")}'`))[0]!.r).toBe(due);
+      expect(await orphan(P("dup-1"))).toBe("removed");
+      await admin(`update crm_file_orphan_objects set recheck_at = now() - interval '1 minute' where storage_path = '${P("dup-1")}'`);
+      expect(await removedO(U.sara, P("dup-1"))).toBe("settled");
+      expect(await removedO(U.sara, P("dup-1"))).toBe("settled");                           // a repeat after settling is still settled, never an error
+    });
+
+    it("19. an OPEN upload intent keeps the path recoverable (pending, never 'kept', never removable) until it is rejected or expires; a late registration turns the second look into 'kept'", async () => {
+      const intent = (path: string, status: string, expires: string) => admin(`insert into crm_upload_intents (opportunity_id, company_id, user_id, original_name, mime_type, size_bytes, purpose, quarantine_path, final_path, status, expires_at)
+        values ('${E1}', '${CO}', '${U.sara}', 'x.pdf', 'application/pdf', 2048, 'other', 'q/${path}', '${path}', '${status}', ${expires})`);
+      await admin(`insert into crm_file_orphan_objects (storage_path, opportunity_id) values ('${P("open-1")}', '${E1}')`);
+      await intent(P("open-1"), "validated", "now() + interval '1 hour'");
+      expect(await checkO(U.sara, P("open-1"))).toBe(false);                                // a validated, unexpired intent could still register it
+      expect(await orphan(P("open-1"))).toBe("pending");                                    // and the record stays recoverable
+      await admin(`update crm_upload_intents set expires_at = now() - interval '1 minute' where final_path = '${P("open-1")}'`);
+      expect(await checkO(U.sara, P("open-1"))).toBe(true);                                 // expired: it can never register, so the bytes may go
+      await admin(`insert into crm_file_orphan_objects (storage_path, opportunity_id) values ('${P("late-1")}', '${E1}')`);
+      expect(await removedO(U.sara, P("late-1"))).toBe("removed");                           // first removal confirmed
+      await reg(P("late-1"), U.sara);                                                       // a late upload by the superseded attempt registers before the second look
+      await admin(`update crm_file_orphan_objects set recheck_at = now() - interval '1 minute' where storage_path = '${P("late-1")}'`);
+      expect(await removedO(U.sara, P("late-1"))).toBe("kept");
+      expect(await checkO(U.sara, P("late-1"))).toBe(false);
+    });
+
+    it("20. a person who is no longer in the pilot cannot read, check or settle recovery work, yet the trusted release still records what must not be forgotten", async () => {
+      const a = await claim(U.sara, "cloud-item-9"); await note(U.sara, a.token!, P("rel-1"), "cloud-item-9");
+      await admin(`insert into crm_file_orphan_objects (storage_path, opportunity_id) values ('${P("rem-1")}', '${E1}')`);
+      await removePerson(U.sara);
+      await expect(admin(`select * from crm_file_orphan_pending('${U.sara}', '${E1}')`)).rejects.toThrow(OFF);
+      await expect(checkO(U.sara, P("rem-1"))).rejects.toThrow(OFF);
+      await expect(removedO(U.sara, P("rem-1"))).rejects.toThrow(OFF);
+      expect(await orphan(P("rem-1"))).toBe("pending");                                      // untouched
+      await admin(`select crm_file_cloud_release('${U.sara}', '${WSE}', 'cloud-item-9', '${VER}', '${a.token}')`);
+      expect(await orphan(P("rel-1"))).toBe("pending");                                      // trusted cleanup on release still keeps the record
+      await enrolPerson(U.sara);
+    });
+
+    it("21. an enrolment cannot be re-pointed to another person or record without an audit row, nor hidden inside a removal; removal and re-enrolment stay audited", async () => {
+      const n = async () => Number((await admin<{ c: string }>(`select count(*)::text as c from file_pilot_audit`))[0]!.c);
+      const before = await n();
+      await expect(admin(`update file_pilot_participants set user_id = '${U.outsider}' where user_id = '${U.sara}'`)).rejects.toThrow(/cannot be re-pointed/);
+      await expect(admin(`update file_pilot_participants set user_id = '${U.outsider}', removed_at = now() where user_id = '${U.sara}'`)).rejects.toThrow(/cannot be re-pointed/);
+      await expect(admin(`update file_pilot_scopes set scope_id = '${id()}' where scope_id = '${E1}'`)).rejects.toThrow(/cannot be re-pointed|does not belong/);
+      await expect(admin(`update file_pilot_scopes set company_id = '${CO2}' where scope_id = '${E1}'`)).rejects.toThrow(/cannot be re-pointed|does not belong/);
+      expect(await n()).toBe(before);
+      await admin(`update file_pilot_participants set note = 'a note' where user_id = '${U.sara}'`);   // a note edit is allowed and is not an enrolment change
+      expect(await n()).toBe(before);
+      await removePerson(U.sara); await enrolPerson(U.sara);
+      expect(await n()).toBe(before + 2);
+    });
+  });
+
+  describe("Microsoft-only details and the evidence writes stay inside the pilot", () => {
+    it("22. an authorised OS reader who is unlisted, removed or on a disabled record still sees the protected STATUS but no workspace, item names, folder identifiers or copy identifiers", async () => {
+      await enrolPerson(U.pm); await enrolScope("project", P1);
+      const copy = await call<{ project_id: string; protected_item_id: string } | null>(U.pm, `proj_protected_copy_get('${V1}')`);
+      expect(copy?.project_id).toBe(P1); expect(copy?.protected_item_id).toBeTruthy();
+      expect(await call(U.pm, `file_workspace_get('project', '${P1}')`)).toMatchObject({ id: WS1 });
+      const states = async () => ({ st: await call<string>(U.pm, `proj_pilot_evidence_state('${V1}')`), get: await call(U.pm, `proj_protected_copy_get('${V1}')`), ws: await call(U.pm, `file_workspace_get('project', '${P1}')`), refs: await call<unknown[]>(U.pm, `file_item_refs_list('${WS1}')`) });
+      const open = await states();
+      expect(open.st).not.toBe("none");
+      const offs: Array<() => Promise<unknown>> = [
+        () => removePerson(U.pm),                                                                                                 // removed person
+        () => admin(`update file_pilot_participants set removed_at = null where user_id = '${U.pm}'`).then(() => removeScope("project", P1)),   // record not listed
+        () => enrolScope("project", P1).then(() => admin(`update file_integration_settings set microsoft_enabled = false where company_id = '${CO}'`)),   // disabled
+      ];
+      for (const off of offs) {
+        await off(); const x = await states();
+        expect(x.st).toBe(open.st);                                                         // the protected status is preserved
+        expect(x.get).toBeNull(); expect(x.ws).toBeNull(); expect(x.refs).toEqual([]);       // nothing Microsoft-specific
+        await enrolPerson(U.pm); await enrolScope("project", P1); await admin(`update file_integration_settings set microsoft_enabled = true where company_id = '${CO}'`);
+      }
+      expect((await states()).get).not.toBeNull();
+    });
+
+    it("23. evidence writes name the CURRENT person and match the recorded evidence: removed or wrong callers change nothing, the installed unnamed forms are refused", async () => {
+      const f = (await admin<{ id: string }>(`insert into proj_files (project_id, kind, label, original_name, storage_path, mime_type, size_bytes, uploaded_by) values ('${P1}', 'file', 'm', 'm.pdf', '${P1}/${id()}/${id()}-m.pdf', 'application/pdf', 100, '${U.eng}') returning id`))[0]!.id;
+      await call(U.eng, `proj_pilot_submission_claim('${T1}', 'guard-key-0003', '${WS1}', '${SRC}', 'work-3', 'w-v6', 'en')`);
+      const V = (await call<{ id: string }>(U.eng, `proj_pilot_submit_task_output('${T1}', '${f}', 1, null, 'guard-key-0003', null, '${WS1}', '${SRC}')`)).id;
+      await admin(`select proj_pilot_submission_begin('${V}', '${WS1}', '${U.eng}')`);
+      const attest = (actor: string, item = "prot-9") => admin(`select proj_protected_copy_attest('${actor}', '${V}', 'work-3', 'w-v6', '${item}', 'p-v9', '${SRC}', 100)`);
+      await expect(admin(`select proj_protected_copy_attest('${V}', 'work-3', 'w-v6', 'prot-9', 'p-v9', '${SRC}', 100)`)).rejects.toThrow(/names the acting person/);     // the installed form
+      await removePerson(U.crew); await expect(attest(U.crew)).rejects.toThrow(OFF);                                    // not in the pilot
+      await enrolPerson(U.crew); await expect(attest(U.crew)).rejects.toThrow(/Not allowed/);   // listed, but not this task's assignee or manager
+      await removePerson(U.eng); await expect(attest(U.eng)).rejects.toThrow(OFF); await enrolPerson(U.eng);
+      await attest(U.eng);
+      const state = async () => (await admin<{ state: string }>(`select state from proj_output_protected_copies where version_id = '${V}'`))[0]!.state;
+      const mark = (actor: string, st: string, item = "prot-9", ver = "p-v9") => admin(`select proj_protected_copy_mark('${actor}', '${V}', '${st}', '${item}', '${ver}')`);
+      await expect(admin(`select proj_protected_copy_mark('${V}', 'withdrawn')`)).rejects.toThrow(/names the acting person/);
+      await removePerson(U.pm); await expect(mark(U.pm, "withdrawn")).rejects.toThrow(OFF); expect(await state()).toBe("verified");   // removed while the read was pending: evidence intact
+      await enrolPerson(U.pm);
+      await expect(mark(U.pm, "withdrawn", "some-other-item")).rejects.toThrow(/not for the recorded protected copy/); expect(await state()).toBe("verified");
+      await expect(mark(U.pm, "withdrawn", "prot-9", "other-revision")).rejects.toThrow(/not for the recorded protected copy/); expect(await state()).toBe("verified");
+      await mark(U.pm, "changed"); expect(await state()).toBe("changed");
+    });
+
+    it("24. the working and Protected roots must be the owner-approved ones: no approval on file, or another valid folder, is refused at the pre-check AND at the bind", async () => {
+      await admin(`update file_integration_settings set working_root_ref = null where company_id = '${CO}'`);
+      await expect(check(U.sara, "enquiry", E1)).rejects.toThrow(/not the ones the owner approved/);
+      await expect(bind(U.sara, "enquiry", E1)).rejects.toThrow(/not the ones the owner approved/);
+      await admin(`update file_integration_settings set working_root_ref = 'WORK-ROOT', protected_root_ref = 'WORK-ROOT' where company_id = '${CO}'`);   // approved roots that are the same folder
+      await expect(check(U.sara, "enquiry", E1, { prot: "WORK-ROOT" })).rejects.toThrow(/not the ones the owner approved/);
+      await admin(`update file_integration_settings set protected_root_ref = 'PROT-ROOT' where company_id = '${CO}'`);
+      await check(U.sara, "enquiry", E1);
+      expect(await call<boolean>(U.sara, `file_integration_config_ok('enquiry', '${E1}', 'tenant-1', 'site-1', 'drive-1', 'WORK-ROOT', 'PROT-ROOT')`)).toBe(true);
+      expect(await call<boolean>(U.sara, `file_integration_config_ok('enquiry', '${E1}', 'tenant-1', 'site-1', 'drive-1', 'OTHER', 'PROT-ROOT')`)).toBe(false);
     });
   });
 });

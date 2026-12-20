@@ -101,36 +101,33 @@ describe("graph adapter", () => {
     const down = createGraphAdapter({ driveId: "d", getToken: async () => "t", fetchImpl: (async () => { throw new TypeError("network"); }) as unknown as typeof fetch });
     await expect(down.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).rejects.toMatchObject({ kind: "unavailable" });
   });
-  it("proves an item restricted only from its OWN complete permission list: no link, no other application, no person above read, our app can write; anything missing, partial or unidentified is not proof", async () => {
-    const mkp = (pages: unknown[][], status = 200) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", readerIds: ["rev"],
+  it("the live adapter REFUTES protection when it sees a way in, but never PROVES it: app-only, all expected readers visible, a clean complete list, extra pages and no reader list are all unverified", async () => {
+    const mkp = (pages: unknown[][], status = 200, readerIds: string[] | undefined = ["rev"]) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", readerIds,
       fetchImpl: (async () => { const v = pages[Math.min(i, pages.length - 1)]; const last = i >= pages.length - 1; i++; return json({ value: v, ...(last ? {} : { "@odata.nextLink": "https://graph.microsoft.com/v1.0/next" }) }, status); }) as unknown as typeof fetch }); };
     const app = { grantedToV2: { application: { id: "app" } }, roles: ["write"] };
     const reader = { grantedToV2: { user: { id: "rev" } }, roles: ["read"] };
-    expect(await mkp([[app, reader]]).protectionOf("F")).toBe("restricted");
-    expect(await mkp([[app], [reader]]).protectionOf("F")).toBe("restricted");                 // a later page is read too
-    expect(await mkp([[app, { grantedToV2: { user: { id: "staff" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");   // a person who can edit
+    // a clean, complete-looking list is NOT proof (a hidden grant or inherited access is invisible to a non-owner)
+    expect(await mkp([[app]], 200, undefined).protectionOf("F")).toBe("unknown");              // app-only, no reader configuration
+    expect(await mkp([[app]], 200, []).protectionOf("F")).toBe("unknown");
+    expect(await mkp([[app, reader]]).protectionOf("F")).toBe("unknown");                      // the app and every expected reader are visible
+    expect(await mkp([[app], [reader]]).protectionOf("F")).toBe("unknown");                    // paged completely
+    expect(await mkp([[app], [], []]).protectionOf("F")).toBe("unknown");                      // clean extra pages
+    // a way in that IS visible is refused outright
+    expect(await mkp([[app, { grantedToV2: { user: { id: "staff" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");   // an extra editor
     expect(await mkp([[app, { grantedToV2: { user: { id: "o" } }, roles: ["owner"] }]]).protectionOf("F")).toBe("inherited");
-    expect(await mkp([[app, { grantedToV2: { application: { id: "other-app" } }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");   // an unexpected application
+    expect(await mkp([[app, { grantedToV2: { application: { id: "other-app" } }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");
     expect(await mkp([[app, { grantedToV2: { user: { id: "x" } }, roles: ["read"], inheritedFrom: { id: "PROJECT" } }]]).protectionOf("F")).toBe("inherited");
-    expect(await mkp([[app, { link: { type: "view" }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");                       // direct sharing link
-    expect(await mkp([[app, { grantedToV2: { user: { id: "stranger" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");   // a reader nobody named as the expected audience
-    expect(await mkp([[app, { grantedToV2: { group: { id: "all-staff" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");   // an arbitrary read group
-    expect(await mkp([[app, { grantedToIdentitiesV2: [{ application: { id: "app" } }, { user: { id: "rev" } }], roles: ["write"] }]]).protectionOf("F")).toBe("unknown");   // a mixed application and person grant
-    expect(await mkp([[app, { roles: ["read"] }]]).protectionOf("F")).toBe("unknown");          // an entry that does not say who it is for
-    expect(await mkp([[app]]).protectionOf("F")).toBe("unknown");                               // readers are named but none is visible: a partial view of the grants, not proof
-    expect(await mkp([[app], [], []]).protectionOf("F")).toBe("unknown");                       // clean extra pages prove nothing about what was hidden from the caller
-    expect(await mkp([[app, reader, { grantedToV2: { user: { id: "rev" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");   // the same reader ALSO listed with edit
-    expect(await mkp([[reader]]).protectionOf("F")).toBe("unknown");                            // our own grant is not visible: the list is not the real one
-    expect(await mkp([[{ ...app, roles: ["read"] }, reader]]).protectionOf("F")).toBe("unknown");   // the app cannot write: not a usable protected area
-    expect(await mkp([[app, reader]], 403).protectionOf("F")).toBe("unknown");                  // cannot read permissions: cannot prove
+    expect(await mkp([[app, { link: { type: "view" }, roles: ["read"] }]]).protectionOf("F")).toBe("inherited");                       // a sharing link
+    expect(await mkp([[app, reader, { grantedToV2: { user: { id: "rev" } }, roles: ["write"] }]]).protectionOf("F")).toBe("inherited");
+    // missing inheritance information, unidentified entries, a stranger, partial views and failures are never proof either
+    expect(await mkp([[app, { grantedToV2: { user: { id: "stranger" } }, roles: ["read"] }]]).protectionOf("F")).toBe("unknown");
+    expect(await mkp([[app, { roles: ["read"] }]]).protectionOf("F")).toBe("unknown");
+    expect(await mkp([[reader]]).protectionOf("F")).toBe("unknown");
+    expect(await mkp([[app, reader]], 403).protectionOf("F")).toBe("unknown");
     expect(await mkp([[]]).protectionOf("F")).toBe("unknown");
     const endless = createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", fetchImpl: (async () => json({ value: [app], "@odata.nextLink": "https://graph.microsoft.com/v1.0/more" })) as unknown as typeof fetch });
-    expect(await endless.protectionOf("F")).toBe("unknown");                                    // more pages than are read is incomplete
-    // missing reader configuration (M365_PROTECTED_READER_IDS unset): an application-only grant is still proof of protection, but any named reader is an unexpected one, so nothing is proven
-    const noReaders = (list: unknown[]) => createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", fetchImpl: (async () => json({ value: list })) as unknown as typeof fetch });
-    expect(await noReaders([app]).protectionOf("F")).toBe("restricted");
-    expect(await noReaders([app, reader]).protectionOf("F")).toBe("unknown");
-    expect(await createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", fetchImpl: (async () => json({ value: [app] })) as unknown as typeof fetch }).protectionOf("F")).toBe("unknown");   // no configured protected area or app id
+    expect(await endless.protectionOf("F")).toBe("unknown");                                    // partial paging
+    expect(await createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", fetchImpl: (async () => json({ value: [app] })) as unknown as typeof fetch }).protectionOf("F")).toBe("unknown");
   });
   it("takes the copied item id from the Location of a 303 when the body does not name it", async () => {
     const { adapter } = mk(() => new Response("", { status: 303, headers: { Location: "https://contoso.sharepoint.com/_api/drives/d/items/NEW-ITEM?x=1" } }));

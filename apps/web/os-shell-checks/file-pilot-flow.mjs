@@ -529,7 +529,13 @@ await step("F13 Real disabled mode on an EXISTING workspace: working-file contro
   if ((await vid.getByTestId("task-working-files").count()) !== 0) bad.push("working-file controls shown while off"); await vid.context().close();
   const a = await reviewInUi(T.en, "approved", "x"); await shot(a.pm, "F13-disabled-approval-refused"); const t = a.text;
   if (!/switched off|cannot be approved/i.test(t)) bad.push("no explanation for the refused approval: " + t.slice(0, 160));
-  if ((await a.pm.getByTestId("task-output").locator('[data-testid^="evidence-"]').count()) === 0) bad.push("the submitted version's evidence is hidden while off"); await a.pm.context().close();
+  if ((await a.pm.getByTestId("task-output").locator('[data-testid^="evidence-"]').count()) === 0) bad.push("the submitted version's evidence is hidden while off");
+  const outText = await a.pm.getByTestId("task-output").innerText();
+  const ids = [sql(`select protected_item_id from proj_output_protected_copies where version_id = '${vId(T.en, 2)}'`), sql(`select protected_version_id from proj_output_protected_copies where version_id = '${vId(T.en, 2)}'`)].filter(Boolean);
+  for (const x of ids) if (x.length > 3 && outText.includes(x)) bad.push("a Microsoft identifier is shown for a record Microsoft is off for");        // the QA finding: no cloud ID on a disabled record
+  if (/check the protected copy again/i.test(outText)) bad.push("the re-check action is offered for a record Microsoft is off for");
+  if (!/not available to you on this record|stays available to open/i.test(outText)) bad.push("no explanation that the copy cannot be re-checked here");
+  await a.pm.context().close();
   if (vStatus(T.en, 3) === "approved") bad.push("approved while the integration is off");
   const calls1 = await cloudCalls(); if (calls1 !== calls0) bad.push(`cloud calls while off: ${calls0} -> ${calls1}`);
   sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);

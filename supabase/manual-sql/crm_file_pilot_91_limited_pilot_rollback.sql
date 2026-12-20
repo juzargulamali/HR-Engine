@@ -1,11 +1,19 @@
 -- ROLLBACK of migration 20270124000700 (microsoft limited pilot) ONLY (CHANGES THE DATABASE; the owner runs it only to undo the limited pilot). One transaction.
--- It REFUSES to run while any enrolment, audit or recovery record exists, so nothing is lost silently: export those rows first (the read-only preservation pack lists the counts).
--- It restores the ten functions to the exact bodies installed by migrations ...0500 and ...0600 (so the company-wide switch behaves as it did before), drops only the objects 0700 added,
--- and touches no workspace, submission, evidence, checklist or file row. The earlier rollback (crm_file_pilot_90_rollback.sql) is a separate, later step.
+-- It REFUSES to run while (a) the Microsoft company switch is ON for any company, (b) any enrolment, audit or recovery record exists, or (c) an owner-approved working or Protected root is
+-- recorded, so nothing is lost silently: switch off, export those rows and clear the approvals first (the read-only preservation pack lists the counts).
+-- It restores the fourteen functions to the exact bodies installed by migrations ...0500 and ...0600 (so the company-wide switch behaves as it did before), drops only the objects 0700 added
+-- (including the two additive columns it put on the settings table), and touches no workspace, submission, evidence, checklist or file row. The earlier rollback
+-- (crm_file_pilot_90_rollback.sql) is a separate, later step.
 begin;
 do $$ begin
+  if exists (select 1 from file_integration_settings where microsoft_enabled) then
+    raise exception 'The Microsoft company switch is ON for at least one company. Switch it off first; this script does not do that.';
+  end if;
   if exists (select 1 from file_pilot_participants) or exists (select 1 from file_pilot_scopes) or exists (select 1 from file_pilot_audit) or exists (select 1 from crm_file_orphan_objects) then
     raise exception 'Pilot enrolment, audit or recovery records exist. Export and review them first; this script does not delete them.';
+  end if;
+  if exists (select 1 from file_integration_settings where working_root_ref is not null or protected_root_ref is not null) then
+    raise exception 'Owner-approved working or Protected roots are recorded. Export and clear them first; this script does not delete them.';
   end if;
 end $$;
 
@@ -161,6 +169,17 @@ begin
 end;
 $$;
 
+create or replace function proj_protected_copy_mark(p_version uuid, p_state text)
+returns void
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if p_state not in ('changed', 'withdrawn') then raise exception 'Unknown state' using errcode = '22023'; end if;
+  update proj_output_protected_copies set state = p_state, state_at = now() where version_id = p_version and state = 'verified';
+end;
+$$;
+
 create or replace function proj_pilot_approval_guard()
 returns trigger
 language plpgsql security definer
@@ -186,6 +205,52 @@ begin
     delete from proj_output_approval_checks where version_id = new.id and consumed_at is null;      -- no other check for this version stays usable
   end if;
   return new;
+end;
+$$;
+
+create or replace function file_workspace_get(p_kind text, p_scope uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public
+as $$
+declare w file_workspaces;
+begin
+  if auth.uid() is null or not file_scope_can(p_kind, p_scope, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select * into w from file_workspaces where scope_kind = p_kind and scope_id = p_scope;
+  if not found then return null; end if;
+  return jsonb_build_object('id', w.id, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'root_item_id', w.root_item_id, 'path_key', w.path_key, 'state', w.state);
+end;
+$$;
+
+create or replace function file_item_refs_list(p_workspace uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare w file_workspaces;
+begin
+  select * into w from file_workspaces where id = p_workspace;
+  if not found or auth.uid() is null or not file_scope_can(w.scope_kind, w.scope_id, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('drive_item_id', r.drive_item_id, 'name', r.observed_name, 'purpose', r.purpose, 'task_id', r.task_id, 'language', r.language, 'state', r.state,
+                                                    'size', r.observed_size, 'observed_at', r.observed_at) order by r.observed_at, r.id)
+                   from file_item_refs r where r.workspace_id = w.id), '[]'::jsonb);
+end;
+$$;
+
+create or replace function proj_protected_copy_get(p_version uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; c proj_output_protected_copies; w file_workspaces;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select * into c from proj_output_protected_copies where version_id = v.id;
+  if not found then return null; end if;
+  select * into w from file_workspaces where id = c.workspace_id;
+  return jsonb_build_object('version_id', v.id, 'state', c.state, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
+                            'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at);
 end;
 $$;
 
@@ -236,12 +301,6 @@ returns void
 language sql security definer
 set search_path = public, pg_temp
 as $$ delete from crm_file_cloud_claims where workspace_id = p_workspace and drive_item_id = p_item and version_id = p_version and claimed_by = p_actor and file_id is null and p_token is not null and token = p_token; $$;
-revoke all on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) from public, anon, authenticated;
-do $$ begin
-  if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function crm_file_cloud_claim(uuid, uuid, uuid, text, text), crm_file_cloud_note_path(uuid, uuid, text, text, uuid, text), crm_file_cloud_release(uuid, uuid, text, text, uuid) to service_role;
-  end if;
-end $$;
 
 create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint, p_token uuid default null)
 returns uuid
@@ -273,37 +332,9 @@ begin
 end;
 $$;
 
-create or replace function crm_file_attach_cloud(p_actor uuid, p_opportunity uuid, p_workspace uuid, p_item text, p_version text, p_file uuid, p_name text, p_size bigint, p_token uuid default null)
-returns uuid
-language plpgsql security definer
-set search_path = public, pg_temp
-as $$
-declare o crm_opportunities; w file_workspaces; f crm_files; c crm_file_cloud_claims;
-begin
-  perform file_act_as(p_actor);
-  select * into o from crm_opportunities where id = p_opportunity;
-  if not found or not crm_handover_can_act(p_opportunity) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
-  select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry' and scope_id = o.id;
-  if not found then raise exception 'That folder does not belong to this enquiry' using errcode = '23514'; end if;
-  if not file_integration_switch(w.company_id) then raise exception 'The Microsoft file integration is switched off' using errcode = '23514'; end if;
-  if p_item is null or p_version is null then raise exception 'The file could not be recorded' using errcode = '23514'; end if;
-  -- Only the CURRENT claim (its token) may bind. A missing or stale token binds nothing.
-  select * into c from crm_file_cloud_claims where workspace_id = w.id and drive_item_id = p_item and version_id = p_version for update;
-  if p_token is null or not found or c.token <> p_token then raise exception 'This attach was replaced by a newer one' using errcode = '23514'; end if;
-  -- The file is this person's own upload, OR the exact file this claim already holds (registered by the earlier attempt on the same workspace, item and revision, then completed by another authorised person).
-  select * into f from crm_files where id = p_file and opportunity_id = o.id and kind = 'file' and deleted_at is null and (uploaded_by = p_actor or c.file_id = p_file);
-  if not found then raise exception 'That file is not an upload of this person on this enquiry' using errcode = '23514'; end if;
-  insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values (f.id, w.id, p_item, p_version, greatest(coalesce(p_size, 0), 0), f.uploaded_by)
-  on conflict (file_id) do nothing;
-  update crm_file_cloud_claims set file_id = f.id where workspace_id = w.id and drive_item_id = p_item and version_id = p_version and file_id is null;
-  insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, observed_size, state, recorded_by)
-  values (w.id, p_item, 'enquiry_file', left(btrim(p_name), 200), p_version, greatest(coalesce(p_size, 0), 0), 'matched', p_actor)
-  on conflict (workspace_id, drive_item_id) do update set observed_name = excluded.observed_name, observed_version = excluded.observed_version, observed_size = excluded.observed_size, observed_at = now(), state = 'matched', recorded_by = excluded.recorded_by;
-  return f.id;
-end;
-$$;
-
-drop function if exists file_pilot_enabled(text, uuid), file_pilot_allows(uuid, uuid, text, uuid), file_pilot_scope_active(uuid, text, uuid), file_workspace_bind_check(uuid, text, uuid, text, text, text, text),
+drop function if exists file_pilot_enabled(text, uuid), file_pilot_allows(uuid, uuid, text, uuid), file_pilot_scope_active(uuid, text, uuid),
+  file_workspace_bind_check(uuid, text, uuid, text, text, text, text, text, text), file_integration_config_ok(text, uuid, text, text, text, text, text),
+  proj_protected_copy_mark(uuid, uuid, text, text, text), proj_protected_copy_attest(uuid, uuid, text, text, text, text, text, bigint),
   crm_file_orphan_pending(uuid, uuid), crm_file_orphan_check(uuid, uuid, text), crm_file_orphan_removed(uuid, uuid, text);
 drop trigger if exists file_pilot_scopes_company on file_pilot_scopes;
 drop trigger if exists file_pilot_scopes_audit on file_pilot_scopes;
@@ -311,4 +342,5 @@ drop trigger if exists file_pilot_participants_audit on file_pilot_participants;
 drop trigger if exists file_pilot_audit_frozen on file_pilot_audit;
 drop function if exists file_pilot_scope_company_guard(), file_pilot_audit_row(), file_pilot_audit_frozen();
 drop table if exists crm_file_orphan_objects, file_pilot_scopes, file_pilot_participants, file_pilot_audit;
+alter table file_integration_settings drop column if exists working_root_ref, drop column if exists protected_root_ref;
 commit;

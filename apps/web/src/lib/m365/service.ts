@@ -33,7 +33,7 @@ export interface WorkspaceStore {
   /** Server-only: open the pilot submission for a version BEFORE any copy, so approval is blocked while the evidence is pending. */
   beginSubmission?(versionId: string, workspaceId: string): Promise<void>;
   /** Evidence no longer matches or no longer exists: recorded so approval is blocked (server-only in the database). */
-  markEvidence?(versionId: string, state: "changed" | "withdrawn"): Promise<void>;
+  markEvidence?(versionId: string, state: "changed" | "withdrawn", seen: { protectedItemId: string; protectedVersionId: string }): Promise<void>;
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
 
@@ -41,29 +41,51 @@ export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStor
 const off = { status: "off" as const };
 const unreadable = { status: "retry" as const, message: "Microsoft availability could not be checked. Nothing was changed" };
 /** Environment switch, then the database's pilot answer. A failed permission read is "unreadable" (the screen says it could not load), never "off" and never "on". */
-async function gateState(d: Deps): Promise<"on" | "off" | "unreadable"> {
+async function gateState(d: Deps): Promise<"on" | "off" | "unreadable" | "mismatch"> {
   if (!d.enabled) return "off";
-  try { return (await d.store.isEnabled()) ? "on" : "off"; } catch { return "unreadable"; }
+  try { return (await d.store.isEnabled()) ? "on" : "off"; } catch (e) { return (e as { code?: string })?.code === "config_mismatch" ? "mismatch" : "unreadable"; }
 }
+const mismatch = { status: "retry" as const, message: "The Microsoft setup does not match what the owner approved. Nothing was contacted or changed." };
+/** The one answer every entry point gives for a gate that is not "on" (the caller returns it as is). */
+function refused(g: "off" | "unreadable" | "mismatch") { return g === "off" ? off : g === "mismatch" ? mismatch : unreadable; }
 const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
 const CHANGED_WHILE_COPYING = "The working file changed after you chose this version, so that exact version cannot be copied. Choose the current version and submit again. Your working file was not changed.";
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
 export async function ensureWorkspace(d: Deps, kind: "enquiry" | "project", scopeId: string, pathSegments: string[]) {
-  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
+  const g = await gateState(d); if (g !== "on") return refused(g);
   try {
     const existing = await d.store.getWorkspace(kind, scopeId);
-    if (existing) return { status: "ready" as const, workspace: existing, created: false };
-    // ORDER IS THE SAFETY RULE: the database answers (pilot, configured site and library, canonical path) and the configured root is proven to be a real folder of this library BEFORE any
-    // cloud folder is created. A refusal here leaves nothing behind; a retry after a later failure finds the same folders (ensureFolder is idempotent by name).
+    // The database answers FIRST for an existing workspace too (owner-approved site, library and roots; canonical path), with no cloud contact at all.
+    if (existing) { await d.store.preflightBind?.(kind, scopeId, { driveRef: d.driveId, pathKey: existing.pathKey }); return { status: "ready" as const, workspace: existing, created: false }; }
+    // ORDER IS THE SAFETY RULE: the database answers (pilot, owner-approved site, library, working root and Protected root, canonical path) and then the cloud identities are proven BEFORE any
+    // cloud folder is created: both roots are the configured folders themselves (not another valid folder of the library), real folders, no shortcut, never the whole library, never one
+    // inside the other. A refusal leaves nothing behind; a retry after a later failure finds the same folders (ensureFolder is idempotent by name).
     await d.store.preflightBind?.(kind, scopeId, { driveRef: d.driveId, pathKey: pathSegments.join("/") });
-    const root = await d.port.getItem(d.rootFolderId);
-    if (!root || !root.isFolder || root.isShortcut || root.driveId !== d.driveId) throw new CloudError("not_found", "the configured pilot root is not a folder of the configured library");
+    const bad = await verifyRoots(d); if (bad) return { status: "unavailable" as const, message: bad };
     let parent = d.rootFolderId;
     for (const seg of pathSegments) parent = (await d.port.ensureFolder(parent, seg)).id;     // idempotent by name: a retry or a double click never duplicates
     const workspace = await d.store.bindWorkspace(kind, scopeId, { rootItemId: parent, driveRef: d.driveId, pathKey: pathSegments.join("/") });
     return { status: "ready" as const, workspace, created: true };
   } catch (e) { return retry(e); }
+}
+
+/**
+ * Prove, from what the cloud ITSELF reports, that the two configured roots are the folders the app was configured with and are safe to use: the working root and the Protected root are
+ * each a folder of the configured library (the id Microsoft returns is the id asked for), not a shortcut, not the library root, not the same folder and not inside one another. Read only.
+ * Returns a plain sentence when anything is wrong, or null.
+ */
+export async function verifyRoots(d: Deps): Promise<string | null> {
+  const BAD = "The configured Microsoft folders could not be proven to be the approved working and Protected folders. Nothing was created or changed. The owner checks the setup.";
+  {
+    if (!d.protectedRootId) return "The restricted Protected area is not set up for this library, so nothing was prepared. The owner sets it up once (see the pilot checklist).";
+    const folderOf = async (id: string) => { const i = await d.port.getItem(id); return i && i.id === id && i.isFolder && !i.isShortcut && i.driveId === d.driveId && i.parentId ? i : null; };   // no parent = the library itself
+    const work = await folderOf(d.rootFolderId); const prot = await folderOf(d.protectedRootId);
+    if (!work || !prot || work.id === prot.id) return BAD;
+    const inside = async (item: CloudItem, ancestor: string) => { let cur: CloudItem | null = item; for (let hops = 0; cur?.parentId && hops < 12; hops++) { if (cur.parentId === ancestor) return true; cur = await d.port.getItem(cur.parentId); } return false; };
+    if ((await inside(prot, work.id)) || (await inside(work, prot.id))) return BAD;
+    return null;                                                                              // a cloud failure while reading is thrown to the caller: it is a retry, never a verdict
+  }
 }
 
 /** Walk up from an item to the workspace root, with a depth limit. A item that is not under the root (moved out, foreign) is refused. */
@@ -114,7 +136,7 @@ export type Observation = { status: "observed"; observedAt: string; matched: str
 
 /** "Check now": looks only inside the workspace root, reports what the CLOUD showed at the stated time, and says nothing about unsynced local changes. */
 export async function checkNow(d: Deps, ws: Workspace, classify: Classify) {
-  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
+  const g = await gateState(d); if (g !== "on") return refused(g);
   const now = d.now ?? (() => new Date());
   const maxPages = d.maxPages ?? 20, maxDepth = d.maxDepth ?? 4;
   try {
@@ -169,7 +191,7 @@ export type SubmitResult =
  * copy is "pending" or "unavailable": the OS never records a submission it could not prove.
  */
 export async function protectExport(d: Deps, ws: Workspace, o: { versionId: string; sourceItemId: string; sourceVersionId?: string; expectedSha256?: string; protectedFolderId: string; /** The exact folder name of THIS project under the Protected area. */ protectedFolderName: string; maxBytes: number }): Promise<SubmitResult> {
-  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
+  const g = await gateState(d); if (g !== "on") return refused(g);
   const now = d.now ?? (() => new Date());
   try {
     const done = await d.store.getProtectedCopy(o.versionId);
@@ -180,6 +202,7 @@ export async function protectExport(d: Deps, ws: Workspace, o: { versionId: stri
       return { status: "unavailable", message: `Already submitted. Its protected copy could not be re-checked just now (${again.message}).` };
     }
     await d.store.beginSubmission?.(o.versionId, ws.id);                                     // from here the version cannot be approved until verified evidence is bound                      // double click / retry after a lost answer: no second copy
+    const badRoots = await verifyRoots(d); if (badRoots) return { status: "unavailable", message: badRoots };
     const src = await d.port.getItem(o.sourceItemId);
     if (!src || src.isFolder) return { status: "unavailable", message: "The export is not in the workspace any more." };
     if (!(await isUnderRoot(d, src, ws.rootItemId))) return { status: "unavailable", message: "The export is not inside this workspace." };
@@ -235,24 +258,29 @@ export type EvidenceResult = { status: "off" } | { status: "ok"; bytes: Uint8Arr
 
 /** The reviewer's check, repeated at the decision: the recorded protected copy is still there, is the recorded version, and still hashes to the recorded value. No "latest" fallback. */
 export async function verifyEvidence(d: Deps, versionId: string, maxBytes: number, expectedFolderName?: string): Promise<EvidenceResult> {
-  const g = await gateState(d); if (g === "off") return off; if (g === "unreadable") return unreadable;
+  const g = await gateState(d); if (g !== "on") return refused(g);
   try {
     const c = await d.store.getProtectedCopy(versionId);
     if (!c) return { status: "missing", message: "No verified copy was bound to this version." };
+    const badRoots = await verifyRoots(d); if (badRoots) return { status: "unavailable", message: badRoots };     // before any read of the item: a wrong library or root never marks evidence
+    const seen = { protectedItemId: c.protectedItemId, protectedVersionId: c.protectedVersionId };
     const item = await d.port.getItem(c.protectedItemId);
-    if (!item) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected copy is no longer available." }; }
+    if (!item) { await d.store.markEvidence?.(versionId, "withdrawn", seen); return { status: "unavailable", message: "The protected copy is no longer available." }; }
     if (item.isFolder || item.isShortcut || item.driveId !== d.driveId) return { status: "unavailable", message: "The protected copy is not where it should be." };
     // the protected copy is made once and never edited: a newer version of it means someone changed it, even if the recorded version's bytes are intact
-    if (item.versionId !== c.protectedVersionId) { await d.store.markEvidence?.(versionId, "changed"); return { status: "mismatch", message: "The protected copy was edited after it was made, so it no longer matches what was submitted." }; }
+    if (item.versionId !== c.protectedVersionId) { await d.store.markEvidence?.(versionId, "changed", seen); return { status: "mismatch", message: "The protected copy was edited after it was made, so it no longer matches what was submitted." }; }
     // the destination is proven restricted AGAIN at the decision, not only when the copy was made
     const parent = d.protectedRootId && item.parentId ? await d.port.getItem(item.parentId) : null;
     const PROOF = "The Protected folder can no longer be proven read-only for reviewers and closed to ordinary staff edits and deletes.";
     if (!parent || !parent.isFolder || parent.parentId !== d.protectedRootId || (expectedFolderName !== undefined && parent.name !== expectedFolderName)) return { status: "unavailable", message: "The protected copy is not in this project's own folder of the Protected area." };
     if ((await d.port.protectionOf(parent.id)) !== "restricted" || (await d.port.protectionOf(item.id)) !== "restricted") return { status: "unavailable", message: PROOF };   // the folder AND the actual file
     const versions = await d.port.listVersions(item.id);
-    if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn"); return { status: "unavailable", message: "The protected version no longer exists." }; }
+    if (!versions.some((v) => v.id === c.protectedVersionId)) { await d.store.markEvidence?.(versionId, "withdrawn", seen); return { status: "unavailable", message: "The protected version no longer exists." }; }
     const bytes = await d.port.readVersion(item.id, c.protectedVersionId, maxBytes);
-    if (sha256Hex(bytes) !== c.sha256) { await d.store.markEvidence?.(versionId, "changed"); return { status: "mismatch", message: "The protected copy no longer matches what was submitted." }; }
+    if (sha256Hex(bytes) !== c.sha256) { await d.store.markEvidence?.(versionId, "changed", seen); return { status: "mismatch", message: "The protected copy no longer matches what was submitted." }; }
     return { status: "ok", bytes, copy: c };
-  } catch (e) { const r = retry(e); return { status: "retry", message: r.message }; }
+  } catch (e) {
+    if ((e as { mismatch?: boolean })?.mismatch) return { status: "unavailable", message: "This evidence does not belong to this project or to the configured library. Nothing was read or changed." };
+    const r = retry(e); return { status: "retry", message: r.message };
+  }
 }

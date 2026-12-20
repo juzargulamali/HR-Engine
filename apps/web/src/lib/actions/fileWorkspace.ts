@@ -77,6 +77,7 @@ export async function openWorkspace(kind: "enquiry" | "project", scopeId: string
   const r = await ensureWorkspace(g.rt.deps, kind, scopeId, g.scope.segments);
   if (r.status === "off") return { ok: false, message: "The Microsoft file integration is switched off." };
   if (r.status === "retry") return { ok: false, message: `The working folder could not be prepared (${r.message}). Try again in a moment.` };
+  if (r.status === "unavailable") return { ok: false, message: `${r.message}` };
   revalidatePath(kind === "enquiry" ? `/sales/opportunities/${scopeId}` : `/projects/${scopeId}`);
   return { ok: true, message: r.created ? "The working folder is ready." : "The working folder was already there.", path: r.workspace.pathKey };
 }
@@ -202,13 +203,15 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
     const put = await adm.storage.from("crm-files").upload(row.final_path, bytes, { contentType: mime, upsert: false });
     if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
     const mark = await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
-    if (mark.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: "The upload expired. Try again." }; }
+    // The answer may have been lost AFTER the database committed, so this proves nothing about the bytes: the claim is released (which records the path durably) and the SAME ownership check
+    // used everywhere decides later whether they may be removed. Never a direct removal here.
+    if (mark.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: "The upload expired. Try again." }; }
     const reg = await client.rpc("crm_register_uploaded_file", { p_intent_id: row.id });
     if (reg.error || !reg.data) {
       // The reply may have been lost AFTER the database committed: look at the durable result before touching the bytes. Only a path with no registered file is removed.
       const committed = await adm.from("crm_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
       if (committed.data?.id) fileId = String(committed.data.id);
-      else if (!committed.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }
+      else if (!committed.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }   // a negative live lookup is not proof (a delayed transaction may still commit): the durable check decides
       else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
     } else fileId = String(reg.data);
   }
@@ -456,9 +459,13 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
   return { fileId: String(reg.data) };
 }
 
-export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; protectedItemId?: string; protectedVersionId?: string; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string };
+export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string;
+  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean };
 
-/** What a reviewer sees about the evidence of one version. A failed read says "unknown", never "none". */
+/**
+ * What a reviewer sees about the evidence of one version. The STATUS (pending, verified, changed, withdrawn) is always read from the ordinary status function, so a protected submission
+ * stays visibly protected even when the details cannot be read. No Microsoft identifier is ever returned. A failed read says "unknown", never "none".
+ */
 export async function getEvidenceView(versionId: string): Promise<EvidenceView> {
   if (!uuid.safeParse(versionId).success) return { state: "unknown", message: "Missing version." };
   const client = await db();
@@ -467,14 +474,22 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   const state = st.data as EvidenceView["state"];
   if (state === "none" || state === "pending") return { state };
   const c = await client.rpc("proj_protected_copy_get", { p_version: versionId });
+  if (c.error) return { state, canAct: false, detailsUnavailable: true };                      // the status is kept; the details could not be read
   const j = (c.data ?? null) as Record<string, any> | null;
-  return { state, protectedItemId: j?.protected_item_id, protectedVersionId: j?.protected_version_id, sha256: j?.sha256, sizeBytes: j?.size_bytes, verifiedAt: j?.verified_at };
+  if (!j) return { state, canAct: false };                                                    // not listed for this record: status only, no cloud details, no actions
+  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at };
 }
 
 /** Re-read the protected copy and compare it with what was recorded. A mismatch or a missing copy blocks approval (the database is told by the trusted server only). */
 export async function recheckEvidence(projectId: string, versionId: string): Promise<{ ok: boolean; message: string }> {
   if (!uuid.safeParse(versionId).success || !uuid.safeParse(projectId).success) return { ok: false, message: "Missing version." };
   const client = await db();
+  // The version decides the project, never the screen: the database names the project this evidence belongs to (and answers only inside the pilot) BEFORE any cloud contact.
+  const own = await client.rpc("proj_protected_copy_get", { p_version: versionId });
+  if (own.error) return { ok: false, message: "The evidence could not be loaded, so it was not re-checked. Nothing was changed. Try again." };
+  const j = (own.data ?? null) as { project_id?: string } | null;
+  if (!j) return { ok: false, message: "Microsoft is not available to you on this record, so the copy cannot be re-checked here. Nothing was changed." };
+  if (j.project_id !== projectId) return { ok: false, message: "This version does not belong to this project. Nothing was read or changed." };
   const scope = await scopeOf(client, "project", projectId);
   if (!scope) return { ok: false, message: "The project could not be loaded." };
   const rt = await runtimeFor(client, scope);

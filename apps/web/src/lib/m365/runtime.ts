@@ -47,6 +47,6 @@ export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient 
     rootFolderId = env.M365_ROOT_ITEM_ID;
     label = "Microsoft 365"; protectedRootId = env.M365_PROTECTED_ROOT_ITEM_ID || null;
   }
-  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, scope: o.scope, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId });
+  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, scope: o.scope, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId, workingRoot: rootFolderId, protectedRoot: protectedRootId });
   return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId, protectedRootId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId };
 }

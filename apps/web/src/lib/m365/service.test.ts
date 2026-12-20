@@ -270,7 +270,7 @@ describe("the Protected destination must be PROVEN restricted", () => {
   it("a folder outside the restricted Protected area, or no configured area at all, is refused before any read", async () => {
     const a = await ready(); const item = a.drive.put(a.root, "a.mp4", enc("DATA")); const open = await a.drive.ensureFolder(a.root, "Submitted");
     expect(await run(a.deps, a.ws, item.id, open.id)).toMatchObject({ status: "unavailable", message: expect.stringContaining("restricted Protected area") });
-    const b = await ready({ protectedRootId: null }); const it2 = b.drive.put(b.root, "a.mp4", enc("DATA"));
+    const b = await ready(); b.deps.protectedRootId = null; const it2 = b.drive.put(b.root, "a.mp4", enc("DATA"));
     expect(await run(b.deps, b.ws, it2.id, b.prot)).toMatchObject({ status: "unavailable", message: expect.stringContaining("not set up") });
     expect(a.drive.stop("startCopy") + b.drive.stop("startCopy")).toBe(0);
   });

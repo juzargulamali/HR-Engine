@@ -1,3 +1,4 @@
+import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDrive } from "@/lib/m365/fake";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
@@ -11,6 +12,8 @@ vi.mock("@/lib/m365/context", () => ({
   scopeOf: async (_c: unknown, kind: string, id: string) => ({ kind, id, companyId: "co", ref: "UAE-P-1", segments: [kind === "project" ? "Projects" : "Sales", "2027", "UAE-P-1"] }),
   runtimeFor: async () => state.runtime,
 }));
+import { approveWithFreshCheck } from "@/lib/m365/approval";
+import { getEvidenceView, recheckEvidence } from "./fileWorkspace";
 import { attachCloudFile, checkWorkspaceNow, getWorkspaceView, getTaskFileContext, openTaskFolder, openWorkspace, submitCloudExport } from "./fileWorkspace";
 
 const P = "00000000-0000-4000-8000-000000000001", T = "00000000-0000-4000-8000-000000000002";
@@ -170,7 +173,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     // the checklist row as the database holds it; a test changes it to play "someone else changed or removed it meanwhile"
     const req: { current: ReqRow } = { current: { id: REQ, opportunity_id: OPP, label: "Client brief", kind: "client_brief", state: "awaiting_client", file_id: null, revision: 1 } };
     const saves: Record<string, unknown>[] = [];
-    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false };
+    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false, intentOpen: true };   // intentOpen: the upload intent could still register the bytes (the database's ownership check refuses removal while it is)
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
@@ -197,15 +200,15 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
         // the claim behaves as in the database: a token per attempt; note, release and bind act only for the CURRENT token
         if (fn === "crm_file_cloud_claim" && hooks.stalePath) { const t = newToken(); claims.set(key, { token: t }); orphans.push({ path: hooks.stalePath, state: "pending" }); const sp = hooks.stalePath; hooks.stalePath = null; return { data: { state: "claimed", token: t, stale_path: sp }, error: null }; }   // an expired claim taken over, as the database does (and records the dead attempt's path)
         if (fn === "crm_file_orphan_pending") return { data: orphans.filter((x) => x.state === "pending").map((x) => ({ storage_path: x.path })), error: null };
-        if (fn === "crm_file_orphan_check") { if (hooks.checkFails) return { data: null, error: { message: "db" } }; const x = orphans.find((o) => o.path === a.p_path); if (!x) return { data: false, error: null }; if ([...files.values()].includes(x.path)) { x.state = "kept"; return { data: false, error: null }; } return { data: true, error: null }; }
+        if (fn === "crm_file_orphan_check") { if (hooks.checkFails) return { data: null, error: { message: "db" } }; const x = orphans.find((o) => o.path === a.p_path); if (!x) return { data: false, error: null }; if ([...files.values()].includes(x.path)) { x.state = "kept"; return { data: false, error: null }; } if (hooks.intentOpen) return { data: false, error: null }; return { data: true, error: null }; }
         if (fn === "crm_file_orphan_removed") { const x = orphans.find((o) => o.path === a.p_path)!; x.state = "removed"; return { data: "removed", error: null }; }
         if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { const t = newToken(); claims.set(key, { token: t }); return { data: { state: "claimed", token: t }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file, token: c.token } : { state: "busy" }, error: null }; }
         if (fn === "crm_file_cloud_note_path") { const c = claims.get(key); if (!c || a.p_token == null || c.token !== a.p_token || c.file) return { data: null, error: { message: "23514: This attach was replaced by a newer one" } }; c.path = String(a.p_path); return { data: null, error: null }; }
-        if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file && a.p_token != null && c.token === a.p_token) claims.delete(key); return { data: null, error: null }; }
+        if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file && a.p_token != null && c.token === a.p_token) { if (c.path && !orphans.some((o) => o.path === c.path)) orphans.push({ path: c.path, state: "pending" }); claims.delete(key); } return { data: null, error: null }; }
         if (fn === "crm_file_attach_cloud") { const c = claims.get(key); if (a.p_token == null || !c || c.token !== a.p_token) return { data: null, error: { message: "23514: This attach was replaced by a newer one" } }; bindings.push(String(a.p_file)); c.file = String(a.p_file); return { data: a.p_file, error: null }; }
         return { data: null, error: null };
       },
-      storage: { from: () => ({ upload: async (path: string) => { objects.add(path); if (mode === "superseded") for (const c of claims.values()) c.token = newToken(); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
+      storage: { from: () => ({ upload: async (path: string) => { objects.add(path); if (mode === "superseded") { for (const c of claims.values()) c.token = newToken(); hooks.intentOpen = false; if (!orphans.some((o) => o.path === path)) orphans.push({ path, state: "pending" }); } return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
       from: () => ({ select: () => ({ eq: (_c: string, path: string) => ({ is: () => ({ maybeSingle: async () => ({ data: [...files.values()].includes(path) ? { id: "f-1" } : null, error: null }) }) }) }) }),
     };
     return { w, log, objects, files, bindings, claims, client, adm, req, saves, orphans, hooks };
@@ -230,16 +233,27 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     expect([a, b].find((x) => !x.ok)?.message).toMatch(/already being attached/);
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
   });
-  it("a definite refusal removes only the unreferenced bytes and releases the claim", async () => {
+  it("a refusal answer does NOT prove a delayed transaction cannot commit: the bytes stay, recorded as pending, while the upload intent is open; the claim is released", async () => {
     const t = await setup("refused");
     expect(await run(t.item)).toMatchObject({ ok: false });
-    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([1, 0, 0, 0]);
+    expect(t.orphans).toEqual([{ path: "co/opp/brief.pdf", state: "pending" }]);              // recoverable, never forgotten
+    expect(t.log).not.toContain("storage.remove");
+    t.hooks.intentOpen = false;                                                                // the intent is closed or expired: the next attach's sweep may now remove them
+    await sweepOrphanObjects(t.adm as never, "u-1", OPP); expect(t.objects.size).toBe(0); expect(t.orphans[0]!.state).toBe("removed");
   });
   it("an attempt superseded by a takeover registers nothing, removes only its own bytes and leaves the newer claim untouched", async () => {
     const t = await setup("superseded");
     expect(await run(t.item)).toMatchObject({ ok: false });
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([0, 0, 0]);
     expect(t.claims.size).toBe(1);                                  // the stale release did not delete the newer attempt's claim
+  });
+  it("a failed validation response (mark) does not delete bytes either: the claim is released and the path stays recorded while the intent is open", async () => {
+    const t = await setup("ok"); const orig = t.client.rpc; t.client.rpc = async (fn: string, a: Record<string, unknown>) => fn === "crm_file_request_save" ? orig(fn, a) : orig(fn, a);
+    const adm = t.adm; const o = adm.rpc; adm.rpc = async (fn: string, a: Record<string, unknown>) => fn === "crm_mark_upload_intent" && a.p_status === "validated" ? { data: null, error: { message: "fetch failed" } } : o(fn, a);
+    expect(await run(t.item)).toMatchObject({ ok: false });
+    expect(t.log).not.toContain("storage.remove"); expect(t.objects.size).toBe(1);
+    expect(t.orphans).toEqual([{ path: "co/opp/brief.pdf", state: "pending" }]);
   });
   it("the database refusing the row (a client brief reused as the purchase order) is shown as said; the stored file and its one binding are kept, nothing is stored twice", async () => {
     const t = await setup("save-refused");
@@ -286,7 +300,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
   });
   // ---- the unresolved cleanup case: an expired claim returns the dead attempt's storage path, and a stale Received row then makes the action release and leave
   it("EXPIRED CLAIM + STALE RECEIVED ROW: the dead attempt's unreferenced bytes are removed BEFORE the stale-row exit (they were forgotten there)", async () => {
-    const t = await setup("ok"); const dead = "co/opp/dead-attempt.pdf"; t.objects.add(dead); t.hooks.stalePath = dead;
+    const t = await setup("ok"); const dead = "co/opp/dead-attempt.pdf"; t.objects.add(dead); t.hooks.stalePath = dead; t.hooks.intentOpen = false;
     t.req.current = { ...t.req.current!, state: "received", file_id: "f-other", revision: 3 };
     const r = await run(t.item, 1);
     expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
@@ -324,5 +338,49 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     // the person retries anyway: the finished file is reused, nothing is stored twice
     expect(await run(t.item)).toMatchObject({ ok: true });
     expect([t.objects.size, t.files.size, new Set(t.bindings).size]).toEqual([1, 1, 1]);   // the database keeps ONE binding per file (on conflict do nothing)
+  });
+});
+
+// The version names its own project and answers only inside the pilot. SIMULATED database; no cloud request may happen in any of these.
+describe("evidence routes: the version decides the project, the pilot decides the details, and nothing reaches the cloud on a mismatch", () => {
+  const V = "00000000-0000-4000-8000-0000000000c1", PA = "00000000-0000-4000-8000-0000000000d1", PB = "00000000-0000-4000-8000-0000000000d2";
+  const client = (o: { status: string; copy: Record<string, unknown> | null; copyError?: boolean; decide?: () => void }) => ({
+    rpc: async (fn: string) => {
+      if (fn === "proj_pilot_evidence_state") return { data: o.status, error: null };
+      if (fn === "proj_protected_copy_get") return o.copyError ? { data: null, error: { message: "db" } } : { data: o.copy, error: null };
+      return { data: null, error: null };
+    },
+  });
+  const wire = (c: unknown) => { const w = world(); state.runtime = rt(w); state.client = c; return w; };
+  it("approving a version of ANOTHER project is blocked before any cloud contact, and is never turned into an ordinary approval", async () => {
+    const w = wire(client({ status: "verified", copy: { project_id: PB } }));
+    expect(await approveWithFreshCheck(PA, V, null)).toMatchObject({ kind: "blocked", message: expect.stringContaining("does not belong to this project") });
+    expect(w.drive.requests).toEqual([]);
+  });
+  it("a protected submission whose project is not enrolled for this person is blocked, not ordinary (the details come back empty outside the pilot)", async () => {
+    const w = wire(client({ status: "verified", copy: null }));
+    expect(await approveWithFreshCheck(PA, V, null)).toMatchObject({ kind: "blocked", message: expect.stringContaining("not available to you") });
+    expect(w.drive.requests).toEqual([]);
+  });
+  it("a failed detail read blocks approval; a version with no pilot evidence stays an ordinary approval", async () => {
+    wire(client({ status: "verified", copy: null, copyError: true }));
+    expect(await approveWithFreshCheck(PA, V, null)).toMatchObject({ kind: "blocked" });
+    wire(client({ status: "none", copy: null }));
+    expect(await approveWithFreshCheck(PA, V, null)).toEqual({ kind: "ordinary" });
+  });
+  it("re-checking a version of another project, or outside the pilot, reads nothing from the cloud", async () => {
+    const w = wire(client({ status: "verified", copy: { project_id: PB } }));
+    expect(await recheckEvidence(PA, V)).toMatchObject({ ok: false, message: expect.stringContaining("does not belong") });
+    wire(client({ status: "verified", copy: null }));
+    expect(await recheckEvidence(PA, V)).toMatchObject({ ok: false, message: expect.stringContaining("not available to you") });
+    expect(w.drive.requests).toEqual([]);
+  });
+  it("the evidence view for an unlisted reader: the protected STATUS only, no identifiers; a failed detail read keeps the status too", async () => {
+    wire(client({ status: "verified", copy: null }));
+    expect(await getEvidenceView(V)).toEqual({ state: "verified", canAct: false });
+    wire(client({ status: "changed", copy: null, copyError: true }));
+    expect(await getEvidenceView(V)).toEqual({ state: "changed", canAct: false, detailsUnavailable: true });
+    wire(client({ status: "verified", copy: { project_id: PA, sha256: "ab", size_bytes: 3, verified_at: "t", protected_item_id: "SECRET-ITEM" } }));
+    const v = await getEvidenceView(V); expect(v).toMatchObject({ state: "verified", canAct: true }); expect(JSON.stringify(v)).not.toContain("SECRET-ITEM");
   });
 });
