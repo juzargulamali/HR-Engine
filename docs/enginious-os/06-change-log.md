@@ -8,6 +8,9 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-20 | draft PR #138 | library root proven positively (thirteenth pass) | not merged
+* Incomplete parent metadata no longer counts as the library root (`CloudItem.isRoot`); unproven locations are refused before any listing, observation, read or folder creation. Main `297e19a1` merged once. Tests as in module section 4k. Merged: no (draft); hosted DB not applied (no migration change); Production not verified; Microsoft OFF.
+
 ### 2026-12-20 | draft PR #138 | working-folder checks completed (twelfth pass) | not merged
 * **Four facts kept apart.** Merged: no (draft). Required CI on the exact final head: recorded in the PR body. Hosted database: not applied, nothing run (no migration change). Production: not verified. Microsoft OFF.
 * **Reproduced on `c83a7ae9`, corrected:** the whole working root under Protected (or with an unproven parent) was still used by the existing-workspace picker, Check now and task folders; `openTaskFolder` used a Work, task or language folder with a wrong parent. Now refused before any listing, observation or folder operation. The panel no longer points to an unavailable action (it points to Expected output).
