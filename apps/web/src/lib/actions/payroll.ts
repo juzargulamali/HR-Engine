@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
+import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { checkEncashmentHold, ENCASHMENT_LINE_KEPT, ENCASHMENT_QUANTITY_FIXED, HOLD_COULD_NOT_CHECK, HOLD_ERROR, isAutoEncashmentLine } from "./payroll-encashment-hold";
 
 const createRunSchema = z.object({
@@ -46,6 +47,9 @@ export async function regenerateLines(runId: string): Promise<{ error: string | 
   return { error: error?.message ?? null };
 }
 
+/** Refusals written for the person by submit_payroll_run(), the status guard, the encashment hold and the approval routing. */
+const PAYROLL_REFUSALS = /^(Payroll run not found|This payroll run |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver|.*on hold)/;
+
 export async function submitPayrollRun(runId: string, companyId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const {
@@ -61,28 +65,28 @@ export async function submitPayrollRun(runId: string, companyId: string): Promis
   const resolved = await resolveInitialApprover(supabase, "payroll_export_run", companyId, "", user.id); // employee_id unused for payroll's role-based steps
   if ("error" in resolved) return resolved;
 
-  const { error: updateError } = await supabase.from("payroll_export_runs").update({ status: "submitted" }).eq("id", runId);
-  if (updateError) return { error: updateError.message };
-
-  const { error: approvalError } = await supabase.rpc("create_initial_approval", {
-    p_entity_type: "payroll_export_run",
-    p_entity_id: runId,
-  });
-  if (approvalError) {
-    // Without this, a failure here leaves the run permanently stuck
-    // "submitted" with no approvals row and no one able to act on it.
-    // Unlike leave/reimbursement/timesheet, guard_payroll_run_client_update()
-    // allows a direct client transition back to 'draft' — reverting there
-    // (rather than 'cancelled') means Finance can just hit "Submit for
-    // approval" again from the run's own page instead of starting over.
-    await supabase.from("payroll_export_runs").update({ status: "draft" }).eq("id", runId);
-    return { error: `Could not route this run for approval, so it was reverted to draft: ${approvalError.message}. Please try submitting again.` };
-  }
-
+  // ONE database call (submit_payroll_run): the status move and the first approval step succeed or fail together, as the signed-in person.
+  // Only a draft is submitted; a repeat on a run already waiting changes nothing. The call is made once and never resent.
+  const { data, error } = await callOnce(() => supabase.rpc("submit_payroll_run", { p_run_id: runId }));
   revalidatePath("/payroll");
   revalidatePath(`/payroll/${runId}`);
   revalidatePath("/approvals");
-  return { error: null };
+  if (data === "submitted" || data === "already_submitted") return { error: null };
+  // The database refused: the whole call was rolled back, so the run, its lines and its history are as they were.
+  if (error && databaseAnswered(error)) {
+    const message = error.message ?? "";
+    if (PAYROLL_REFUSALS.test(message)) return { error: /Reload the page|Nothing was changed/.test(message) ? message : `${message} Nothing was changed.` };
+    return { error: `Could not submit this run for approval: ${message || "the database refused it"}. Nothing was changed.` };
+  }
+  // No answer (lost connection or lost reply): the run may have been submitted. Read it once; never report a draft on a guess.
+  // "Submitted" alone proves nothing (a run can be marked submitted with no step): success is reported only when the status AND a real
+  // pending approval step are both confirmed. Anything else, or anything unreadable, gets the short sentence.
+  const now = await freshStatus(supabase, "payroll_export_runs", runId);
+  if (now === "submitted" || now === "pending_approval") {
+    const waiting = await callOnce(() => supabase.rpc("payroll_run_has_approval_step", { p_run_id: runId, p_pending_only: true }));
+    if (!waiting.error && waiting.data === true) return { error: null };
+  }
+  return { error: COULD_NOT_CONFIRM };
 }
 
 export async function markPayrollSent(runId: string): Promise<{ error: string | null }> {

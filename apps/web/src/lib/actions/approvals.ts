@@ -93,7 +93,7 @@ const decideSchema = z.object({
  * is entity-generic (supabase/migrations/20260927000000_...sql), so this
  * doesn't need to know which kind of approval it's deciding.
  */
-export async function decideApproval(input: { approvalId: string; decision: "approved" | "rejected"; comments?: string }) {
+export async function decideApproval(input: { approvalId: string; decision: "approved" | "rejected"; comments?: string }): Promise<{ error: string | null; stale?: "withdrawn" | "closed" }> {
   const parsed = decideSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
 
@@ -122,5 +122,14 @@ export async function decideApproval(input: { approvalId: string; decision: "app
   revalidatePath("/approvals");
   revalidatePath("/leave");
   revalidatePath("/reimbursements");
-  return { error: error?.message ?? null };
+  if (!error) return { error: null };
+
+  // The decision was refused. When the step is no longer open (the person withdrew the request, or it was decided from another tab), say that
+  // in one sentence and mark the answer `stale`: the page reloads its list, so the row that could not be decided is gone.
+  const { data: approvalAfter } = await supabase.from("approvals").select("decision").eq("id", parsed.data.approvalId).maybeSingle();
+  const withdrawn = approvalAfter?.decision === "cancelled" || /was cancelled by the person who sent it/.test(error.message);
+  const closed = withdrawn || (approvalAfter && approvalAfter.decision !== "pending") || /already been decided|no longer waiting for a decision|no longer exists/.test(error.message);
+  if (withdrawn) return { error: "This request was cancelled by the person who sent it, so there is nothing to decide. Your list has been updated.", stale: "withdrawn" as const };
+  if (closed) return { error: "This request was already decided or closed, so nothing was changed. Your list has been updated.", stale: "closed" as const };
+  return { error: error.message };
 }

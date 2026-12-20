@@ -93,7 +93,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.",
     "steps": [
-      "Open Approvals from the menu or from My Day."
+      "Open Approvals from the menu or from My Day.",
+      "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
+      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim."
     ],
     "links": [
       {
@@ -771,7 +773,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own expense claims are on the My Reimbursements page, and each claim opens for its details.",
     "steps": [
-      "Open My Reimbursements and choose a claim, or start a new one there."
+      "Open My Reimbursements and choose a claim, or start a new one there.",
+      "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
+      "Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
+      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet."
     ],
     "links": [
       {
@@ -1365,6 +1370,35 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "screens": [
       "/payroll/[id]",
       "/approvals"
+    ]
+  },
+  {
+    "id": "people-payroll-not-with-approver",
+    "area": "people",
+    "title": "A payroll run is submitted but no approver has it",
+    "keywords": [
+      "payroll submitted nobody approving",
+      "payroll stuck submitted",
+      "send for approval",
+      "payroll not in approvals",
+      "payroll run not with approver",
+      "approver cannot see payroll run"
+    ],
+    "summary": "Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.",
+    "steps": [
+      "Open Payroll and open the run. If it was never sent to an approver, the page says so and shows Send for approval.",
+      "Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.",
+      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.",
+      "The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]"
     ]
   },
   {
