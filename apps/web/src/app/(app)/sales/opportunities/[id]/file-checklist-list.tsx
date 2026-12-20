@@ -53,7 +53,7 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
         </ul>
       )}
       {canEdit ? (
-        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } start(async () => { setError(null); const res = await addFileRequest({ opportunityId, label, kind }); if (res.error) setError(res.error); else setLabel(""); }); }}>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } const submitted = label; setLabel(""); start(async () => { setError(null); const res = await addFileRequest({ opportunityId, label: submitted, kind }); if (res.error) { setError(res.error); setLabel((cur) => cur || submitted); } }); }}>
           <label className="text-xs">Document<input aria-label="Document name" className="mt-1 block h-8 w-56 rounded-md border bg-background px-2 text-sm" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Final drawing (Arabic)" /></label>
           <label className="text-xs">Type<select aria-label="Document type" className="mt-1 block h-8 rounded-md border bg-background px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value)}>{KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
           <Button type="submit" size="sm" disabled={pending}>Add to the list</Button>
