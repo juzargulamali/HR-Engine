@@ -140,28 +140,60 @@ reset();
   await read.off(); await page.context().close();
 }
 
-// ── 4. identity and layout succeed but the AFFECTED DATA read fails: no false "now shows what is recorded", no unsafe retry; recovery only after the data loaded
-reset();
-{
-  // 430 px wide: at 390 px the pre-existing header grows 27 px wider than the screen when its clock pill reads "Clock status unknown" (which this step causes), the phone then widens its layout viewport and the fixed notice falls below the visible area. The header is left alone (separate review); see the evidence README.
-  note("--- 4"); const page = await open("/attendance-clock", { width: 430, height: 932 }, { isMobile: true, hasTouch: true });
+// ── 4. identity and layout succeed but the AFFECTED DATA read fails: no false "now shows what is recorded", no unsafe retry; recovery only after the data loaded.
+// Run at 390 x 844 (the phone the employee actually has) and 430 x 932 (comparison). The notice and its Check again button must FIT the visible viewport, receive a touch at the button's centre and
+// work with a normal tap: no forced click, no scripted scrolling. Header and viewport measurements are taken in the failure state BEFORE any tap or scroll.
+const measure = (page) => page.evaluate(() => {
+  const r = (e) => { const b = e.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) }; };
+  const n = document.querySelector("[data-testid=reconcile-notice]"); const b = n?.querySelector("button"); if (!n || !b) return null;
+  const br = r(b); const at = document.elementFromPoint(br.x + br.w / 2, br.y + br.h / 2); const vv = window.visualViewport;
+  const chip = document.querySelector("a[href='/attendance-clock'][aria-label*='could not be loaded']"); const refreshBtn = document.querySelector("button[aria-label='Try loading the clock status again']");
+  return { layoutW: document.documentElement.clientWidth, scrollW: document.documentElement.scrollWidth, layoutH: innerHeight, visualW: Math.round(vv.width), visualH: Math.round(vv.height), scale: vv.scale, notice: r(n), button: br, hitIsButton: at === b, chipLabel: chip?.textContent?.trim() ?? null, chip: chip ? r(chip) : null, refresh: refreshBtn ? r(refreshBtn) : null };
+});
+const fits = (m) => m && m.scrollW <= m.layoutW && m.layoutW === m.visualW && m.layoutH === m.visualH && m.notice.y >= 0 && m.notice.y + m.notice.h <= m.visualH && m.button.x >= 0 && m.button.x + m.button.w <= m.visualW && m.button.y >= 0 && m.button.y + m.button.h <= m.visualH;
+const SIZES = process.env.SIZES ? process.env.SIZES.split(",").map((s) => s.split("x").map(Number)) : [[390, 844], [430, 932]];
+const measurements = {};
+for (const [W, H] of SIZES) {
+  reset(); const tag = `[4 @${W}x${H}]`; note(`--- 4 ${W}x${H}`);
+  const page = await open("/attendance-clock", { width: W, height: H }, { isMobile: true, hasTouch: true });
   const clockIn = page.getByRole("button", { name: /^Clock In$/ }); let reached = 0;
   await page.route("**/attendance-clock", async (route) => { const r = route.request(); if (isAction(r)) { reached++; await route.fetch(); await route.abort("connectionreset"); } else await route.fallback(); });
   const read = gate(page, "page read", isRead, "hold");
   await clockIn.click(); await until(async () => read.asked() >= 1);
   sh("revoke select on attendance_sessions from authenticated;"); note("local table privilege revoked: the clock data read will fail");
   try {
-    await read.releaseNext(); await settle(2500);
+    await read.releaseNext(); await until(async () => (await page.getByTestId("reconcile-notice").count()) === 1 && /Could not load your clock status/i.test(await body(page)), 8000); await settle(600);
     const text = await body(page);
-    ok("[4] the page shows its own 'could not load' for the clock status", /Could not load your clock status/i.test(text), text.match(/(Could not load[^\n]*)/)?.[0] ?? "");
-    ok("[4] NO false 'now shows what is recorded' message and no reconciled notice", (await page.getByTestId("reconciled-notice").count()) === 0 && !/now shows what is recorded/i.test(text));
-    ok("[4] the outcome stays uncertain with a simple recheck, and no Clock In is available", /could not be re-read|could not be checked|Saving stays off/i.test(text) && (await page.getByRole("button", { name: "Check again" }).count()) === 1 && (await clockIn.count()) === 0, text.match(/(A save was interrupted[^\n]*)/)?.[0] ?? "");
-    await page.screenshot({ path: `${SHOTS}/delayed-4-data-read-failed.png` });
+    ok(`${tag} the page shows its own 'could not load' for the clock status`, /Could not load your clock status/i.test(text), text.match(/(Could not load[^\n]*)/)?.[0] ?? "");
+    ok(`${tag} NO false 'now shows what is recorded' message and no reconciled notice`, (await page.getByTestId("reconciled-notice").count()) === 0 && !/now shows what is recorded/i.test(text));
+    ok(`${tag} the outcome stays uncertain with a simple recheck, and no Clock In is available`, /could not be re-read|could not be checked|Saving stays off/i.test(text) && (await page.getByRole("button", { name: "Check again" }).count()) === 1 && (await clockIn.count()) === 0, text.match(/(A save was interrupted[^\n]*)/)?.[0] ?? "");
+    await page.screenshot({ path: `${SHOTS}/mobile-4-${W}x${H}-failure-state.png` }); // before any scroll or tap
+    const m = await measure(page); measurements[`${W}x${H}`] = m; note(`${tag} measurements before any tap: ${JSON.stringify(m)}`);
+    ok(`${tag} the page is not wider than the screen and the notice and its button are inside the visible viewport`, fits(m), JSON.stringify({ layoutW: m?.layoutW, scrollW: m?.scrollW, visual: `${m?.visualW}x${m?.visualH}`, notice: m?.notice, button: m?.button }));
+    ok(`${tag} the touch at the button's centre lands on the button`, m?.hitIsButton === true);
+    ok(`${tag} the clock label in the header`, !!m?.chipLabel, `label="${m?.chipLabel}" chip=${JSON.stringify(m?.chip)} refresh=${JSON.stringify(m?.refresh)}`);
   } finally { sh("grant select on attendance_sessions to authenticated;"); note("local table privilege restored"); }
   await read.off();
-  note("geometry before clicking Check again: " + JSON.stringify(await page.evaluate(() => { const n = document.querySelector("[data-testid=reconcile-notice]"); const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round); }; const b = n.querySelector("button"); const at = document.elementFromPoint(r(b)[0] + r(b)[2] / 2, r(b)[1] + r(b)[3] / 2); return { notice: r(n), span: r(n.querySelector("span")), button: r(b), hit: at?.tagName + ":" + (at?.textContent ?? "").slice(0, 30), vh: innerHeight, vvh: visualViewport.height, scale: visualViewport.scale, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; })));
-  await page.getByRole("button", { name: "Check again" }).click({ timeout: 4000 });
-  ok("[4] after the data loads and is on screen, it is released; shows the recorded clock-out state; one record, one request", await until(async () => (await page.getByTestId("reconciled-notice").count()) === 1 && (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1) && (await page.getByRole("button", { name: /^Clock In$/ }).count()) === 0 && reached === 1 && sessions() === "open:1", `${sessions()} reached=${reached}`);
+  const asks = []; page.on("request", (r) => { if (isSession(r)) asks.push(Date.now()); });
+  const mm = measurements[`${W}x${H}`];
+  if (mm) await page.touchscreen.tap(mm.button.x + mm.button.w / 2, mm.button.y + mm.button.h / 2); // a normal touch tap at the button's centre: no locator click, no scrolling, no force
+  ok(`${tag} a normal tap RAN Check again (a new identity request started)`, await until(async () => asks.length >= 1, 6000), `identity requests after the tap: ${asks.length}`);
+  ok(`${tag} after the data loads and is on screen it is released; Clock Out is shown; exactly one Clock In request and one open attendance record`, await until(async () => (await page.getByTestId("reconciled-notice").count()) === 1 && (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1) && (await page.getByRole("button", { name: /^Clock In$/ }).count()) === 0 && reached === 1 && sessions() === "open:1", `${sessions()} clock-in requests that reached the server=${reached}`);
+  await page.screenshot({ path: `${SHOTS}/mobile-4-${W}x${H}-recovered.png` });
+  await page.context().close();
+}
+writeFileSync(`${SHOTS}/mobile-recovery-measurements.json`, JSON.stringify(measurements, null, 2));
+
+// ── 4b. the normal header states at 390 px: nothing is wider than the screen (no horizontal scroll), the clock chip and its link are fully on screen
+reset();
+{
+  note("--- 4b"); const page = await open("/attendance-clock", { width: 390, height: 844 }, { isMobile: true, hasTouch: true });
+  const head = () => page.evaluate(() => { const c = document.querySelector("a[href='/attendance-clock'][aria-label^='Attendance:']"); const b = c?.getBoundingClientRect(); return { scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, label: c?.textContent?.trim() ?? null, right: b ? Math.round(b.right) : null }; });
+  const h1 = await head(); await page.screenshot({ path: `${SHOTS}/mobile-header-not-clocked-in-390.png` });
+  ok("[4b @390] 'Not clocked in': not wider than the screen, chip fully visible", h1.scrollW <= h1.clientW && h1.right !== null && h1.right <= h1.clientW, JSON.stringify(h1));
+  await page.getByRole("button", { name: /^Clock In$/ }).click(); await until(async () => (await page.getByRole("button", { name: /^Clock Out$/ }).count()) === 1); await settle(800);
+  const h2 = await head(); await page.screenshot({ path: `${SHOTS}/mobile-header-clocked-in-390.png` });
+  ok("[4b @390] 'Clocked in': not wider than the screen, chip fully visible", /Clocked in/.test(h2.label ?? "") && h2.scrollW <= h2.clientW && h2.right <= h2.clientW, JSON.stringify(h2));
   await page.context().close();
 }
 

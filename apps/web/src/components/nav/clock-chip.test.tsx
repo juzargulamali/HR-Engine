@@ -28,4 +28,11 @@ describe("Header clock badge", () => {
     fireEvent.click(screen.getByRole("button", { name: /try loading the clock status again/i }));
     expect(refresh).toHaveBeenCalledTimes(1);
   });
+  it("narrow phones get the shorter visible label; the full description stays on the link and the refresh control is kept", () => {
+    render(<ClockChip openSince={null} unknown serverNowIso={NOW} />);
+    expect(screen.getByText("Status unknown").className).toMatch(/min-\[420px\]:hidden/);
+    expect(screen.getByText("Clock status unknown").className).toMatch(/hidden/);
+    expect(screen.getByRole("link", { name: "Attendance status could not be loaded. Open the attendance clock to check." })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /try loading the clock status again/i })).toBeTruthy();
+  });
 });
