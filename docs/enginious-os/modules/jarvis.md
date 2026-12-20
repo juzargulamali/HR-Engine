@@ -486,7 +486,7 @@ Nothing in sections 0 to 18 changes. The HR queue adds **no capability, no read 
 
 The sensitive-data boundary of section 18 is unchanged: salary, identity numbers, document files and bank details never enter an answer. The queue itself keeps identity numbers and AI suggestion content out of its own rows, so a future approved read could not leak them from there either.
 
-## 20. JARVIS and an enquiry's commercial detail (2026-12-19; draft PR #132 (branch `claude/m365-sales-projects-pilot`, from `main` `b5fb2d10`; not merged))
+## 20. JARVIS and an enquiry's commercial detail (2026-12-19; PR #132, merged as `c9db55e7`; built from branch `claude/m365-sales-projects-pilot` on `main` `b5fb2d10`; release status in the 05 ledger section)
 * JARVIS reads as the signed-in person, so it sees what that person's own permissions allow. Every active Sales person of the company may view the enquiry's commercial detail, so JARVIS may report it to them; for anyone without a Sales grant (project staff, Finance, specialists, other companies) the database returns nothing and JARVIS must not guess a number or say the value is "not set". No JARVIS read code changed (`apps/web/src/lib/jarvis/sales/enquiry-read.ts` is as on `main`).
 * Writes are unchanged: `budget_note` stays on the owner/founder allowlist. Free text (notes, scope, chat) can carry prices typed by staff.
 * JARVIS may not choose, clear or share files with the project, nor open a working folder or submit a file: these are screen actions with their own checks. It may explain the steps from staff guidance topics `sales-commercial-access`, `sales-file-checklist`, `projects-handover` and `projects-working-files`.

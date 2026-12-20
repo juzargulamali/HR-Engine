@@ -19,3 +19,17 @@ describe("proxy matcher and the office board", () => {
     for (const p of ["/tv", "/api/tv/board"]) expect(re.test(p)).toBe(true);
   });
 });
+
+describe("proxy matcher and the installable app", () => {
+  it("serves the manifest before sign-in, and only the manifest file", () => {
+    expect(re.test("/manifest.webmanifest")).toBe(false);
+    for (const p of ["/manifest.webmanifest.bak", "/manifest", "/api/manifest.webmanifest"]) expect(re.test(p)).toBe(true);
+  });
+  it("serves the launcher icons before sign-in (static png) and nothing broader under /pwa", () => {
+    for (const p of ["/pwa/icon-192.png", "/pwa/icon-512.png", "/pwa/icon-maskable-512.png", "/apple-icon.png"]) expect(re.test(p)).toBe(false);
+    for (const p of ["/pwa", "/pwa/anything.html", "/sw.js", "/service-worker.js"]) expect(re.test(p)).toBe(true);
+  });
+  it("keeps the app, the API and the office display behind the proxy", () => {
+    for (const p of ["/", "/attendance-clock", "/projects/work", "/approvals", "/inventory/scan", "/api/release-capability", "/api/tv/board", "/tv"]) expect(re.test(p)).toBe(true);
+  });
+});
