@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { addFileRequest, removeFileRequest, saveFileRequest } from "@/lib/actions/fileRequests";
+import { addFileRequest, removeFileRequest, saveFileRequest, setFileRequestOwner } from "@/lib/actions/fileRequests";
 import { attachCloudFile, listEnquiryCloudFiles, type CloudFileOption } from "@/lib/actions/fileWorkspace";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
@@ -19,7 +19,8 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
   const [pending, start] = useTransition(); const [openRow, setOpenRow] = useState<string | null>(null);
-  const save = (r: { label: string; kind: string; state: FileRequestState; nextAction?: string; fileId?: string | null; ownerId?: string | null }) => start(async () => { setError(null); const res = await saveFileRequest({ opportunityId, ...r }); if (res.error) setError(res.error); });
+  // Every change names the row (its id) and the revision this screen is showing. If someone else changed or removed the row meanwhile, the database refuses, the message says so and the page shows the latest.
+  const save = (r: FileRequest, state: FileRequestState, nextAction?: string) => start(async () => { setError(null); const res = await saveFileRequest({ opportunityId, requestId: r.id, expectedRevision: r.revision, state, nextAction }); if (res.error) setError(res.error); });
   return (
     <div className="space-y-3" data-testid="file-checklist">
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
@@ -37,14 +38,14 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
                   {(r.state !== "received" && r.state !== "not_needed") || (r.state === "received" && r.fileId && (cloud[r.fileId] === "changed" || cloud[r.fileId] === "missing")) ? <Button type="button" size="sm" disabled={pending} onClick={() => setOpenRow(openRow === r.id ? null : r.id)}>{r.state === "received" ? "Add latest file" : "Add file"}</Button> : null}
-                  {r.state !== "needs_revision" && r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save({ label: r.label, kind: r.kind, state: "needs_revision", ownerId: r.ownerId, nextAction: "Ask the client for a revised copy" })}>Needs revision</Button> : null}
-                  {r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save({ label: r.label, kind: r.kind, state: "not_needed", ownerId: r.ownerId })}>Not needed</Button> : null}
-                  {r.state === "not_needed" || r.state === "needs_revision" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save({ label: r.label, kind: r.kind, state: "awaiting_client", ownerId: r.ownerId })}>Missing</Button> : null}
+                  {r.state !== "needs_revision" && r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "needs_revision", "Ask the client for a revised copy")}>Needs revision</Button> : null}
+                  {r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "not_needed")}>Not needed</Button> : null}
+                  {r.state === "not_needed" || r.state === "needs_revision" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "awaiting_client")}>Missing</Button> : null}
                   <select aria-label={`Who chases ${r.label}`} className="h-8 rounded-md border bg-background px-2 text-xs" value={r.ownerId ?? ""} disabled={pending}
-                    onChange={(e) => save({ label: r.label, kind: r.kind, state: r.state, fileId: r.fileId, nextAction: r.nextAction ?? undefined, ownerId: e.target.value || null })}>
+                    onChange={(e) => start(async () => { setError(null); const res = await setFileRequestOwner({ opportunityId, requestId: r.id, ownerId: e.target.value || null }); if (res.error) setError(res.error); })}>
                     {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
-                  <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => { setError(null); const res = await removeFileRequest(opportunityId, r.id); if (res.error) setError(res.error); })}>Remove</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => { setError(null); const res = await removeFileRequest(opportunityId, r.id, r.revision); if (res.error) setError(res.error); })}>Remove</Button>
                 </div>
               ) : null}
               {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} cloudReady={cloudReady} onSaved={() => setOpenRow(null)} onError={setError} /> : null}
@@ -74,8 +75,8 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
   // A file added as the client brief is never offered as a purchase order (the database refuses it too).
   const offered = request.kind === "purchase_order" ? files.filter((f) => f.purpose !== "brief") : files;
   const loadCloud = () => start(async () => { onError(null); const r = await listEnquiryCloudFiles(opportunityId); if (!r.ok) onError(r.message); else { setCloudList(r.items ?? []); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, move it nearer the top of the folder."); } });
-  const attachCloud = (id: string) => { const it = cloudList?.find((c) => c.id === id); if (!it) return; start(async () => { onError(null); const r = await attachCloudFile({ opportunityId, label: request.label, kind: request.kind, ownerId: request.ownerId, itemId: it.id, versionId: it.versionId }); if (!r.ok) onError(r.message); else onSaved(); }); };
-  const attach = (fileId: string) => start(async () => { onError(null); const res = await saveFileRequest({ opportunityId, label: request.label, kind: request.kind, state: "received", fileId, ownerId: request.ownerId }); if (res.error) onError(res.error); else onSaved(); });
+  const attachCloud = (id: string) => { const it = cloudList?.find((c) => c.id === id); if (!it) return; start(async () => { onError(null); const r = await attachCloudFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, itemId: it.id, versionId: it.versionId }); if (!r.ok) onError(r.message); else onSaved(); }); };
+  const attach = (fileId: string) => start(async () => { onError(null); const res = await saveFileRequest({ opportunityId, requestId: request.id, expectedRevision: request.revision, state: "received", fileId }); if (res.error) onError(res.error); else onSaved(); });
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null; if (!file) return;
     onError(null);

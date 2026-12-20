@@ -119,6 +119,14 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
   const count = async (user: string, sql: string) => ((await db.asUser(user, async (q) => (await q(sql)).rows)) as unknown[]).length;
   const A = id(), B = id(), CO2 = id(), OWN = id(), PEER = id(), OUT = id();
   let OPP = "", FILE = "", WSID = "", UP = "";
+  // Checklist rows are changed by row id and the revision the caller saw (migration ...0600). put() reads the current row first, as a screen that has just loaded would, and adds the row when the name is new.
+  const put = async (u: string, label: string, kind: string, state: string, next: string | null, f: string | null, owner: string | null) => {
+    const find = async () => (await admin<{ id: string; revision: string }>(`select id, revision from crm_file_requests where opportunity_id = '${OPP}' and lower(label) = lower('${label}')`))[0];
+    let r = await find();
+    if (!r) { await call(u, `crm_file_request_add('${OPP}', '${label}', '${kind}', ${owner ? `'${owner}'` : "null"})`); r = (await find())!; }
+    else if (owner) await call(u, `crm_file_request_set_owner('${r.id}', '${owner}')`);
+    return call<string>(u, `crm_file_request_save('${r.id}', ${r.revision}, '${state}', ${next ? `'${next}'` : "null"}, ${f ? `'${f}'` : "null"})`);
+  };
   beforeAll(async () => {
     await db.setup();
     await db.seed(`
@@ -134,16 +142,16 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
   });
   afterAll(async () => db.teardown());
   it("owner saves, a peer reads but cannot change, an outsider reads nothing; a received item must name an existing file; no duplicate upload is needed", async () => {
-    await call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'awaiting_client', 'Chase on Sunday', null, null)`);
-    await expect(call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'received', null, null, null)`)).rejects.toThrow(/received_has_file/);
-    await call(OWN, `crm_file_request_save('${OPP}', 'Client brief', 'client_brief', 'received', null, '${FILE}', null)`);
+    await put(OWN, "Client brief", "client_brief", "awaiting_client", "Chase on Sunday", null, null);
+    await expect(put(OWN, "Client brief", "client_brief", "received", null, null, null)).rejects.toThrow(/received_has_file/);
+    await put(OWN, "Client brief", "client_brief", "received", null, FILE, null);
     expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}'`)).toHaveLength(1);        // same label: updated, not duplicated
     expect(await count(PEER, `select * from crm_file_requests`)).toBe(1);
-    await expect(call(PEER, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'awaiting_client', null, null, null)`)).rejects.toThrow(/Only the owner/);
-    await expect(call(OUT, `crm_file_request_remove('${(await admin<{ id: string }>(`select id from crm_file_requests`))[0]!.id}')`)).rejects.toThrow(/Only the owner/);
+    await expect(put(PEER, "Drawing", "technical_drawing", "awaiting_client", null, null, null)).rejects.toThrow(/Only the owner/);
+    await expect(call(OUT, `crm_file_request_remove('${(await admin<{ id: string }>(`select id from crm_file_requests`))[0]!.id}', 1)`)).rejects.toThrow(/Only the owner/);
     expect(await count(OUT, `select * from crm_file_requests`)).toBe(0);
-    await expect(call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'awaiting_client', null, null, '${OUT}')`)).rejects.toThrow(/Sales team/);
-    expect(await call(A, `crm_file_request_save('${OPP}', 'Drawing', 'technical_drawing', 'needs_revision', 'Ask for DWG', null, '${PEER}')`)).toBeTruthy();    // a founder may
+    await expect(put(A, "Drawing", "technical_drawing", "awaiting_client", null, null, OUT)).rejects.toThrow(/Sales team/);
+    expect(await put(A, "Drawing", "technical_drawing", "needs_revision", "Ask for DWG", null, PEER)).toBeTruthy();    // a founder may
   });
 
   it("a file saved in the Microsoft folder attaches as ONE link row with its exact revision; changed and missing are reported; a peer or an off switch cannot attach", async () => {
@@ -163,7 +171,7 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     expect(again).toBe(first);                                                                   // the same revision twice is one file
     expect(await admin(`select 1 from crm_files where id = '${first}' and kind = 'file' and purpose = 'brief'`)).toHaveLength(1);
     expect(await admin(`select 1 from crm_file_cloud_items where file_id = '${first}' and version_id = 'current:v1'`)).toHaveLength(1);
-    await call(OWN, `crm_file_request_save('${OPP}', 'Cloud brief', 'client_brief', 'received', null, '${first}', null)`);
+    await put(OWN, "Cloud brief", "client_brief", "received", null, first, null);
     const st = async () => (await call<{ file_id: string; state: string }[] | null>(PEER, `(select json_agg(s) from crm_file_cloud_states('${OPP}') s)`))?.map((x) => x.state);
     await admin(`select file_item_ref_record('${OWN}', '${WSID}', 'cloud-1', 'enquiry_file', null, null, 'brief.pdf', 'e1', 'current:v1', 1234, 'matched')`);
     expect(await st()).toEqual(["current"]);
@@ -309,11 +317,11 @@ describe("Enquiry document checklist: read by every Sales member, changed only b
     const brief = (await admin<{ id: string }>(`insert into crm_files (opportunity_id, company_id, kind, label, original_name, storage_path, mime_type, size_bytes, purpose, uploaded_by) values ('${OPP}', '${CO2}', 'file', 'b.pdf', 'b.pdf', '${CO2}/${OPP}/${id()}-b.pdf', 'application/pdf', 60, 'brief', '${OWN}') returning id`))[0]!.id;
     const c1 = await claim("reuse-1");
     await admin(`select crm_file_attach_cloud('${OWN}', '${OPP}', '${WSID}', 'reuse-1', 'v1', '${brief}', 'b.pdf', 60, '${c1.token}')`);
-    await call(OWN, `crm_file_request_save('${OPP}', 'Reuse brief', 'client_brief', 'received', null, '${brief}', null)`);
+    await put(OWN, "Reuse brief", "client_brief", "received", null, brief, null);
     const again = await claim("reuse-1");                                                         // a second row choosing the same revision
     expect(again).toMatchObject({ state: "done", file_id: brief });                               // no second copy is stored
-    await expect(call(OWN, `crm_file_request_save('${OPP}', 'Reuse PO', 'purchase_order', 'received', null, '${brief}', null)`)).rejects.toThrow(/cannot also be the purchase order/);
-    await call(OWN, `crm_file_request_save('${OPP}', 'Reuse drawing', 'technical_drawing', 'received', null, '${brief}', null)`);   // another non-commercial row may share it
-    expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}' and label = 'Reuse PO'`)).toHaveLength(0);
+    await expect(put(OWN, "Reuse PO", "purchase_order", "received", null, brief, null)).rejects.toThrow(/cannot also be the purchase order/);
+    await put(OWN, "Reuse drawing", "technical_drawing", "received", null, brief, null);   // another non-commercial row may share it
+    expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}' and label = 'Reuse PO' and (file_id is not null or state = 'received')`)).toHaveLength(0);   // the row exists, empty: the brief was never attached to it
   });
 });

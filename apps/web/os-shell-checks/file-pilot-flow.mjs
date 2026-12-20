@@ -120,7 +120,7 @@ await step("C2 Database: read access alone does not allow any action (peer, form
   for (const who of ["sara", "lina"]) {
     const a = await rpc(who, "crm_handover_select_input", { p_handover_id: S.H, p_file_id: S.F.extract, p_audience_confirmed: true, p_language: "both", p_replaces: null });
     const b = await rpc(who, "crm_file_clear_for_project", { p_file_id: S.F.extract, p_audience_confirmed: true });
-    const c = await rpc(who, "crm_file_request_save", { p_opportunity_id: S.OPP, p_label: "x", p_kind: "other", p_state: "awaiting_client" });
+    const c = await rpc(who, "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: "x", p_kind: "other", p_owner: null });
     const d = await rpc(who, "crm_assign_owner", { p_id: S.OPP, p_new_owner: uid(who), p_reason: "test" });
     for (const [n, r] of [["select", a], ["clear", b], ["request", c], ["assign", d]]) if (r.ok) bad.push(`${who} could ${n}`);
   }
@@ -154,7 +154,11 @@ await step("C4 Screens: the peer SEES the enquiry, quote and files; the peer's r
   if (!intent.ok) bad.push("peer upload refused by the database: " + intent.error);
   const link = await rpc("sara", "crm_register_file", { p_opportunity_id: S.OPP, p_kind: "link", p_purpose: "other", p_label: "Peer link", p_url: "https://www.example.com/peer" });
   if (!link.ok) bad.push("peer link refused by the database: " + link.error);
-  const save = await rpc("sara", "crm_file_request_save", { p_opportunity_id: S.OPP, p_label: "x", p_kind: "other", p_state: "awaiting_client" }); if (save.ok) bad.push("peer saved a checklist item");
+  const save = await rpc("sara", "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: "x", p_kind: "other", p_owner: null }); if (save.ok) bad.push("peer added a checklist item");
+  const anyRow = sql(`select id || '|' || revision from crm_file_requests where opportunity_id = '${S.OPP}' limit 1`).split("|");
+  if (anyRow[0]) { const e1 = await rpc("sara", "crm_file_request_save", { p_request_id: anyRow[0], p_expected_revision: Number(anyRow[1]), p_state: "not_needed", p_next_action: null, p_file_id: null }); if (e1.ok) bad.push("peer changed a checklist item");
+    const e2 = await rpc("sara", "crm_file_request_set_owner", { p_request_id: anyRow[0], p_owner: uid("sara") }); if (e2.ok) bad.push("peer changed who chases");
+    const e3 = await rpc("sara", "crm_file_request_remove", { p_request_id: anyRow[0], p_expected_revision: Number(anyRow[1]) }); if (e3.ok) bad.push("peer removed a checklist item"); }
   expect(bad.length === 0, bad.join("; "));
 });
 
@@ -745,7 +749,8 @@ await step("H9b Checklist integrity with the normal Sales controls: a document n
   expect(briefNames.length > 0 && briefNames.every((n) => !names.includes(n)), `a brief is offered as the purchase order: ${names.join(", ")}`);
   expect(names.length > 1, "no file at all is offered for the purchase order row");
   await shot(a, "H9b-po-picker-without-briefs");
-  const direct = await rpc("omar", "crm_file_request_save", { p_opportunity_id: S.OPP, p_label: "H9b Customer PO", p_kind: "purchase_order", p_state: "received", p_next_action: null, p_file_id: S.F.extract, p_owner: null });
+  const [poId, poRev] = sql(`select id || '|' || revision from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H9b Customer PO'`).split("|");
+  const direct = await rpc("omar", "crm_file_request_save", { p_request_id: poId, p_expected_revision: Number(poRev), p_state: "received", p_next_action: null, p_file_id: S.F.extract });
   expect(!direct.ok && /cannot also be the purchase order/.test(String(direct.error)), `the database accepted a brief as the purchase order: ${JSON.stringify(direct)}`);
   expect(snap("H9b Customer PO").startsWith("purchase_order|awaiting_client|"), "the purchase order row changed after the refusal");
   // 4. an intentional state change from the normal control still works (and an owner change on a Received row keeps its file)
@@ -755,6 +760,77 @@ await step("H9b Checklist integrity with the normal Sales controls: a document n
   await a.waitForTimeout(1200); expect(snap("H9b Customer PO").startsWith("purchase_order|not_needed|"), `the state change did not save: ${snap("H9b Customer PO")}`);
   await a.context().close(); await b.context().close();
   return `duplicate refused with the row unchanged (${before.replace(/[0-9a-f-]{36}/g, "id")}); two screens made 1 row; ${briefNames.length} brief file(s) not offered for the purchase order; the database refused a direct attempt`;
+});
+
+await step("H9c Checklist integrity, stale screens and simultaneous names, with the normal Sales controls: a stale owner change keeps a newly attached file; a stale state change is refused with a plain message and the latest shown; a removed row is not recreated and a replacement is not overwritten; names that differ only by capitals make one row; ordinary changes still work", "real-local", async () => {
+  const R = (label) => sql(`select id || '|' || revision || '|' || kind || '|' || state || '|' || coalesce(file_id::text, '') || '|' || coalesce(owner_id::text, '') from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`);
+  const parts = (label) => { const r = R(label); if (!r) return null; const [id, revision, kind, state, file, owner] = r.split("|"); return { id, revision: Number(revision), kind, state, file, owner }; };
+  const addRow = async (pg, name, type) => { await pg.getByLabel("Document name").fill(name); await pg.getByLabel("Document type").selectOption({ label: type }); await pg.getByRole("button", { name: "Add to the list" }).click(); await pg.locator("li", { hasText: name }).first().waitFor({ timeout: 15000 }); };
+  const open = async (who) => { const pg = await sess(who); await pg.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); return pg; };
+  const attachExisting = async (pg, name) => { const li = pg.locator("li", { hasText: name }); await li.getByRole("button", { name: "Add file" }).click(); await li.getByLabel(`File received for ${name}`).selectOption({ index: 1 }); await li.getByText("Received").first().waitFor({ timeout: 15000 }); };
+  const A = await open("omar");
+  for (const [n, t] of [["H9c Stale owner", "Technical drawing"], ["H9c Stale state", "Technical drawing"], ["H9c Removed", "Site photos"], ["H9c Replaced", "Technical drawing"]]) await addRow(A, n, t);
+  // two more authorised screens (the founder), loaded NOW, while every row is still Missing: they become stale as soon as the owner changes anything
+  const B1 = await open("jz"), B2 = await open("jz"), B3 = await open("jz"), B4 = await open("jz");
+  const liOf = (pg, name) => pg.locator("li", { hasText: name }).first();
+  // 1. user A attaches a file to two Missing rows; the stale screens still show Missing
+  await attachExisting(A, "H9c Stale owner"); await attachExisting(A, "H9c Stale state");
+  const attached = parts("H9c Stale owner"); expect(attached.state === "received" && !!attached.file, "the attach did not save");
+  expect((await liOf(B1, "H9c Stale owner").getByText("Missing").count()) > 0, "the founder's screen is not stale as set up");
+  // 2. user B changes ONLY the person from the stale screen: the owner changes, Received and the file stay
+  const ownerSel = liOf(B1, "H9c Stale owner").getByLabel("Who chases H9c Stale owner");
+  const opts = await ownerSel.locator("option").evaluateAll((o) => o.map((x) => x.value)); const cur = await ownerSel.inputValue(); const other = opts.find((v) => v && v !== cur);
+  await ownerSel.selectOption(other); await B1.waitForFunction((v) => document.querySelector("select[aria-label='Who chases H9c Stale owner']")?.value === v, other, { timeout: 15000 }); await B1.waitForTimeout(1500);
+  const afterOwner = parts("H9c Stale owner");
+  expect(afterOwner.owner === other && afterOwner.state === "received" && afterOwner.file === attached.file, `the stale owner change lost the attachment: ${JSON.stringify(afterOwner)}`);
+  expect(afterOwner.revision === attached.revision, "an owner change moved the revision of what the row says");
+  await liOf(B1, "H9c Stale owner").getByText("Received").first().waitFor({ timeout: 15000 });
+  await shot(B1, "H9c-stale-owner-change-keeps-file");
+  // 3. user B2's stale screen still says Missing and asks for Not needed: refused with a plain message, the latest record is shown, nothing is overwritten
+  const keep = parts("H9c Stale state");
+  await liOf(B2, "H9c Stale state").getByRole("button", { name: "Not needed" }).click();
+  await B2.getByText(/changed by someone else/).first().waitFor({ timeout: 15000 });
+  expect((await B2.getByRole("dialog").count()) === 0, "a confirmation dialog appeared");
+  await liOf(B2, "H9c Stale state").getByText("Received").first().waitFor({ timeout: 15000 });         // the latest record is shown
+  expect(JSON.stringify(parts("H9c Stale state")) === JSON.stringify(keep), "the refused stale change altered the row");
+  await shot(B2, "H9c-stale-state-refused-latest-shown");
+  // 4. user A removes a row; B3's stale screen tries to change it: refused, nothing recreated, and the screen drops the row
+  const gone = parts("H9c Removed");
+  await liOf(A, "H9c Removed").getByRole("button", { name: "Remove" }).click(); await A.waitForFunction(() => !document.body.innerText.includes("H9c Removed"), null, { timeout: 15000 });
+  expect(parts("H9c Removed") === null, "the row was not removed");
+  await liOf(B3, "H9c Removed").getByRole("button", { name: "Not needed" }).click();
+  await B3.getByText(/removed from the list by someone else/).first().waitFor({ timeout: 15000 });
+  expect(parts("H9c Removed") === null, "an outdated screen recreated the removed row");
+  await B3.waitForFunction(() => !document.body.innerText.includes("H9c Removed"), null, { timeout: 15000 });
+  const direct = await rpc("jz", "crm_file_request_save", { p_request_id: gone.id, p_expected_revision: gone.revision, p_state: "not_needed", p_next_action: null, p_file_id: null });
+  expect(!direct.ok && /removed from the list/.test(String(direct.error)) && parts("H9c Removed") === null, `the database recreated a removed row: ${JSON.stringify(direct)}`);
+  await shot(B3, "H9c-removed-row-not-recreated");
+  // 5. removed and re-added under the same name by A (and attached); B4's stale screen must not touch the replacement
+  const old = parts("H9c Replaced");
+  await liOf(A, "H9c Replaced").getByRole("button", { name: "Remove" }).click(); await A.waitForFunction(() => !document.body.innerText.includes("H9c Replaced"), null, { timeout: 15000 });
+  await addRow(A, "H9c Replaced", "Site photos"); await attachExisting(A, "H9c Replaced");
+  const repl = parts("H9c Replaced"); expect(repl.id !== old.id && repl.state === "received", "the replacement is not a new received row");
+  await liOf(B4, "H9c Replaced").getByRole("button", { name: "Not needed" }).click();
+  await B4.getByText(/removed from the list by someone else/).first().waitFor({ timeout: 15000 });
+  expect(JSON.stringify(parts("H9c Replaced")) === JSON.stringify(repl), `the stale screen changed the replacement: ${JSON.stringify(parts("H9c Replaced"))}`);
+  await shot(B4, "H9c-replacement-not-overwritten");
+  // 6. three screens add the same document in different capitals at the same moment: exactly one requirement, the others are told
+  const C = await open("omar"), D = await open("jz"), names = ["H9c Client Brief", "h9c client brief", "H9C CLIENT BRIEF"];
+  for (const [pg, nm] of [[A, names[0]], [C, names[1]], [D, names[2]]]) await pg.getByLabel("Document name").fill(nm);
+  await Promise.all([A, C, D].map((pg) => pg.getByRole("button", { name: "Add to the list" }).click()));
+  await A.waitForTimeout(4500);
+  expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and lower(label) = 'h9c client brief'`) === "1", "differently capitalised names made more than one requirement");
+  const told = (await A.getByText("This document is already on the list").count()) + (await C.getByText("This document is already on the list").count()) + (await D.getByText("This document is already on the list").count());
+  expect(told === 2, `exactly two screens should have been told it is already on the list (told: ${told})`);
+  await shot(D, "H9c-capitals-one-requirement");
+  // 7. ordinary work still works: owner change and attach on fresh screens
+  await addRow(A, "H9c Ordinary", "Technical drawing");
+  const os = liOf(A, "H9c Ordinary").getByLabel("Who chases H9c Ordinary"); const oo = await os.locator("option").evaluateAll((o) => o.map((x) => x.value)); const oc = await os.inputValue(); const on = oo.find((v) => v && v !== oc);
+  await os.selectOption(on); await A.waitForTimeout(1500); expect(parts("H9c Ordinary").owner === on, "an ordinary owner change did not save");
+  await attachExisting(A, "H9c Ordinary"); const ord = parts("H9c Ordinary"); expect(ord.state === "received" && ord.owner === on, "an ordinary attach did not keep the new owner");
+  await os.selectOption(oc); await A.waitForTimeout(1500); expect(parts("H9c Ordinary").owner === oc && parts("H9c Ordinary").state === "received" && parts("H9c Ordinary").file === ord.file, "an owner change after an attach lost the file");
+  for (const pg of [A, B1, B2, B3, B4, C, D]) await pg.context().close();
+  return `stale owner change kept state+file (owner changed, revision unchanged); stale 'Not needed' refused with the latest shown; removed row not recreated (screen and database); replacement untouched; 3 capitalisations -> 1 requirement, ${told} told; ordinary owner change and attach worked`;
 });
 
 await step("H10 A Microsoft file that changed or went missing: Received row offers Add latest file directly; the old copy is kept and nothing is replaced until the person chooses", "simulated", async () => {
@@ -793,7 +869,7 @@ await step("G1 Peer reads the quote before and after the enquiry is reassigned; 
   const bad = [];
   for (const who of ["sara", "omar"]) { const a = await rpc(who, "crm_assign_owner", { p_id: S.OPP2, p_new_owner: uid(who), p_reason: "x" }); if (a.ok) bad.push(`${who} (not the owner, no assign right) reassigned the enquiry`); const b = await rpc(who, "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "x", p_kind: "other", p_state: "awaiting_client" }); if (b.ok) bad.push(`${who} saved a request`); }
   expect(bad.length === 0, bad.join("; "));
-  const ok = await rpc("lina", "crm_file_request_save", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_state: "awaiting_client" }); expect(ok.ok, "new owner cannot act: " + ok.error);
+  const ok = await rpc("lina", "crm_file_request_add", { p_opportunity_id: S.OPP2, p_label: "New owner list item", p_kind: "other", p_owner: null }); expect(ok.ok, "new owner cannot act: " + ok.error);
 });
 fs.writeFileSync(`${OUT}/results.json`, JSON.stringify({ simulatedMicrosoftHost: sim, results, clicks, setupClicks, interactionCounts: Object.fromEntries(Object.entries(clicks).map(([k, v]) => [k, { workflow: v.length, setup: (setupClicks[k.split(":")[0]] ?? []).length }])), counts: Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, { app: v.app, data: v.data, other: v.other, otherHosts: [...v.otherHosts] }])) }, null, 1));
 await browser.close();

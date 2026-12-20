@@ -356,36 +356,42 @@ describe("Handover inputs: chosen, cleared, received", () => {
     expect((await awaiting(U.pm)).find((r) => r.project_id === PROJECT)?.awaiting ?? 0).toBe(base);
   });
 
-  it("a client brief can never also be held as the purchase order: refused for an existing file, a kind change and after the file was cleared and chosen; ordinary use is unchanged", async () => {
-    const save = (u: string, label: string, kind: string, state: string, f: string | null, owner: string | null = null) =>
-      call<string>(u, `crm_file_request_save('${OPP}', '${label}', '${kind}', '${state}', null, ${f ? `'${f}'` : "null"}, ${owner ? `'${owner}'` : "null"})`);
-    const row = async (label: string) => (await admin<{ kind: string; state: string; file_id: string | null }>(`select kind, state, file_id from crm_file_requests where opportunity_id = '${OPP}' and label = '${label}'`))[0];
+  // Checklist rows are changed by row id and the revision the caller saw (migration ...0600).
+  const rowOf = async (label: string) => (await admin<{ id: string; revision: string; kind: string; state: string; file_id: string | null; owner_id: string | null }>(`select id, revision, kind, state, file_id, owner_id from crm_file_requests where opportunity_id = '${OPP}' and label = '${label}'`))[0];
+  const add = (u: string, label: string, kind: string, owner: string | null = null) => call<string>(u, `crm_file_request_add('${OPP}', '${label}', '${kind}', ${owner ? `'${owner}'` : "null"})`);
+  /** Attach/state change as a screen that has just loaded the row would. */
+  const saveRow = async (u: string, label: string, state: string, f: string | null, next: string | null = null) => {
+    const r = (await rowOf(label))!;
+    return call<string>(u, `crm_file_request_save('${r.id}', ${r.revision}, '${state}', ${next ? `'${next}'` : "null"}, ${f ? `'${f}'` : "null"})`);
+  };
+
+  it("a client brief can never also be held as the purchase order: refused for an existing file and after the file was cleared and chosen; ordinary use is unchanged", async () => {
     const eligible = async (f: string) => (await admin<{ e: boolean }>(`select crm_file_is_handover_eligible('${f}') as e`))[0]!.e;
     const CONFLICT = /cannot also be the purchase order/;
     const bf = await file("brief", "po-conflict-brief.pdf"); await clear(U.sara, bf);
     const inB = await call<string>(U.sara, `crm_handover_select_input('${H}', '${bf}', true, 'en')`);     // cleared AND chosen for the project first
     expect(await eligible(bf)).toBe(true);
     // 1. the conflicting association is refused at the database, and nothing about the file, its clearance or its choice changes
-    await expect(save(U.sara, "Customer PO", "purchase_order", "received", bf)).rejects.toThrow(CONFLICT);
-    await expect(save(U.rf, "Customer PO", "purchase_order", "received", bf)).rejects.toThrow(CONFLICT);   // a founder too
-    expect(await row("Customer PO")).toBeUndefined();
+    await add(U.sara, "Customer PO", "purchase_order");
+    await expect(saveRow(U.sara, "Customer PO", "received", bf)).rejects.toThrow(CONFLICT);
+    await expect(saveRow(U.rf, "Customer PO", "received", bf)).rejects.toThrow(CONFLICT);   // a founder too
+    expect(await rowOf("Customer PO")).toMatchObject({ kind: "purchase_order", state: "awaiting_client", file_id: null });
     expect(await eligible(bf)).toBe(true);
     expect((await call<{ id: string; state: string }[]>(U.sara, `proj_handover_inputs('${H}')`)).find((i) => i.id === inB)).toMatchObject({ state: "available" });
-    // 2. an existing purchase-order row cannot take it either, and a row cannot change KIND to purchase order while it holds it
-    await save(U.sara, "Customer PO", "purchase_order", "awaiting_client", null);
-    await expect(save(U.sara, "Customer PO", "purchase_order", "received", bf)).rejects.toThrow(CONFLICT);
-    expect(await row("Customer PO")).toMatchObject({ kind: "purchase_order", state: "awaiting_client", file_id: null });
-    await save(U.sara, "Brief row", "client_brief", "received", bf);
-    await expect(save(U.sara, "Brief row", "purchase_order", "received", bf)).rejects.toThrow(CONFLICT);
-    expect(await row("Brief row")).toMatchObject({ kind: "client_brief", state: "received", file_id: bf });
-    // 3. ordinary use still works: edits and state changes of the brief row, the same file on drawing rows, a file that really is the purchase order, an unclassified file
-    await save(U.sara, "Brief row", "client_brief", "needs_revision", bf);
-    await save(U.sara, "Brief row", "client_brief", "received", bf, U.omar);
-    await save(U.sara, "Drawing row", "technical_drawing", "received", bf);
+    // 2. a row's KIND is fixed when it is added, so a brief row cannot become a purchase-order row while it holds the file
+    await add(U.sara, "Brief row", "client_brief");
+    await saveRow(U.sara, "Brief row", "received", bf);
+    const br = (await rowOf("Brief row"))!;
+    expect(await rowOf("Brief row")).toMatchObject({ kind: "client_brief", state: "received", file_id: bf });
+    // 3. ordinary use still works: state changes of the brief row, the same file on a drawing row, a file that really is the purchase order, an unclassified file
+    await saveRow(U.sara, "Brief row", "needs_revision", bf, "Ask for a clearer copy");
+    await call(U.sara, `crm_file_request_set_owner('${br.id}', '${U.omar}')`);
+    await saveRow(U.sara, "Brief row", "received", bf);
+    await add(U.sara, "Drawing row", "technical_drawing"); await saveRow(U.sara, "Drawing row", "received", bf);
     const po = await file("purchase_order", "real-po.pdf"); const other = await file("other", "misc.pdf");
-    await save(U.sara, "Customer PO", "purchase_order", "received", po);
-    await save(U.sara, "Misc PO copy", "purchase_order", "received", other);
-    expect(await row("Customer PO")).toMatchObject({ state: "received", file_id: po });
+    await saveRow(U.sara, "Customer PO", "received", po);
+    await add(U.sara, "Misc PO copy", "purchase_order"); await saveRow(U.sara, "Misc PO copy", "received", other);
+    expect(await rowOf("Customer PO")).toMatchObject({ state: "received", file_id: po });
     expect(await eligible(po)).toBe(false);                                                             // a purchase order is never handover-eligible
     // 4. the existing commercial protections are unchanged: a brief linked to a proposal or a quotation image is still not eligible
     const linked = await file("brief", "brief-linked-to-proposal.pdf");
@@ -395,21 +401,14 @@ describe("Handover inputs: chosen, cleared, received", () => {
   });
 
   it("adding a document that is already on the list keeps the existing row (state, file, owner, kind); two screens adding at once add one; edits and state changes still work", async () => {
-    const add = (u: string, label: string, kind: string, owner: string | null = null) => call<string>(u, `crm_file_request_add('${OPP}', '${label}', '${kind}', ${owner ? `'${owner}'` : "null"})`);
-    const row = async (label: string) => (await admin<{ id: string; kind: string; state: string; file_id: string | null; owner_id: string | null }>(`select id, kind, state, file_id, owner_id from crm_file_requests where opportunity_id = '${OPP}' and label = '${label}'`))[0]!;
     const f = await file("brief", "dup-drawing.pdf");
-    await call(U.sara, `crm_file_request_add('${OPP}', 'Site drawings', 'technical_drawing', '${U.omar}')`);
-    await call<string>(U.sara, `crm_file_request_save('${OPP}', 'Site drawings', 'technical_drawing', 'received', 'next', '${f}', '${U.omar}')`);
-    const before = await row("Site drawings");
+    await add(U.sara, "Site drawings", "technical_drawing", U.omar);
+    await saveRow(U.sara, "Site drawings", "received", f, "next");
+    const before = (await rowOf("Site drawings"))!;
     expect(before).toMatchObject({ kind: "technical_drawing", state: "received", file_id: f, owner_id: U.omar });
-    // REPRODUCTION of the finding: the old Add form called the EDIT function with the same name. The edit function is an intentional upsert, so on a Received row it resets the state,
-    // clears the file and replaces owner and kind. That is right for an edit and wrong for Add, which is why Add now has its own insert-only function.
-    await call<string>(U.sara, `crm_file_request_save('${OPP}', 'Overwrite demo', 'technical_drawing', 'received', null, '${f}', '${U.omar}')`);
-    await call<string>(U.sara, `crm_file_request_save('${OPP}', 'Overwrite demo', 'purchase_order', 'awaiting_client', null, null, null)`);
-    expect(await row("Overwrite demo")).toMatchObject({ kind: "purchase_order", state: "awaiting_client", file_id: null, owner_id: U.sara });
     for (const [who, label, kind] of [[U.sara, "Site drawings", "purchase_order"], [U.sara, "site drawings", "other"], [U.rf, "  Site drawings  ", "client_brief"]] as const) {
       await expect(add(who, label, kind)).rejects.toThrow(/This document is already on the list/);
-      expect(await row("Site drawings")).toEqual(before);                                                  // nothing changed
+      expect(await rowOf("Site drawings")).toEqual(before);                                                // nothing changed, not even the revision
     }
     // two screens add the same new name at once: one adds, the other is told, one row
     const [a, b] = await Promise.allSettled([add(U.sara, "Two screens", "other"), add(U.rf, "Two screens", "other")]);
@@ -418,10 +417,11 @@ describe("Handover inputs: chosen, cleared, received", () => {
     expect(await admin(`select 1 from crm_file_requests where opportunity_id = '${OPP}' and lower(label) = 'two screens'`)).toHaveLength(1);
     // a peer still cannot add, and intentional edits and state changes still succeed
     await expect(add(U.omar, "Peer attempt", "other")).rejects.toThrow(/Only the owner of the enquiry or a founder/);
-    await call(U.sara, `crm_file_request_save('${OPP}', 'Site drawings', 'technical_drawing', 'needs_revision', 'Ask for DWG', '${f}', '${U.sara}')`);
-    expect(await row("Site drawings")).toMatchObject({ state: "needs_revision", file_id: f, owner_id: U.sara, kind: "technical_drawing" });
-    await call(U.rf, `crm_file_request_save('${OPP}', 'Site drawings', 'technical_drawing', 'received', null, '${f}', '${U.sara}')`);
-    expect(await row("Site drawings")).toMatchObject({ state: "received", file_id: f });
+    await saveRow(U.sara, "Site drawings", "needs_revision", f, "Ask for DWG");
+    await call(U.sara, `crm_file_request_set_owner('${before.id}', '${U.sara}')`);
+    expect(await rowOf("Site drawings")).toMatchObject({ state: "needs_revision", file_id: f, owner_id: U.sara, kind: "technical_drawing" });
+    await saveRow(U.rf, "Site drawings", "received", f);
+    expect(await rowOf("Site drawings")).toMatchObject({ state: "received", file_id: f });
   });
 
   it("when Sales ownership changes, the previous owner keeps READING (as a peer) but can no longer choose, clear or withdraw", async () => {

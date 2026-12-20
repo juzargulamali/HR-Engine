@@ -135,15 +135,25 @@ export async function listEnquiryCloudFiles(opportunityId: string): Promise<{ ok
   } catch (e) { return { ok: false, message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
 }
 
+const STALE_ROW_REMOVED = "This document was removed from the list by someone else. The latest list is shown.";
+const STALE_ROW_CHANGED = "This document was changed by someone else. The latest version is shown; check it and try again.";
+
 /** Attach ONE file from the enquiry's Microsoft folder to a checklist row: the exact revision is recorded once and the row becomes Received. No second upload, no clearance, no sharing link. */
-export async function attachCloudFile(input: { opportunityId: string; label: string; kind: string; ownerId?: string | null; itemId: string; versionId: string }): Promise<{ ok: boolean; message: string }> {
-  const p = z.object({ opportunityId: uuid, label: z.string().trim().min(1).max(120), kind: z.enum(["client_brief", "purchase_order", "technical_drawing", "site_photos", "other"]), ownerId: uuid.nullish(), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+export async function attachCloudFile(input: { opportunityId: string; requestId: string; expectedRevision: number; itemId: string; versionId: string }): Promise<{ ok: boolean; message: string }> {
+  const p = z.object({ opportunityId: uuid, requestId: uuid, expectedRevision: z.number().int().min(1), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
   if (!p.success) return { ok: false, message: "Choose the file to attach." };
   const client = await db();
   const g = await gate(client, "enquiry", p.data.opportunityId, { need: "provision", requireWorkspace: true });     // the owner or a founder, as for the checklist itself
   if ("stop" in g) return g.stop;
   const ws = g.ws!; const adm = admin();
   if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
+  // The row is named by its id, and its name and kind are read from the database, never taken from the screen. A row that was removed is refused here, before anything is read or stored.
+  const reqRes = await client.from("crm_file_requests").select("id, opportunity_id, label, kind, state, file_id, revision").eq("id", p.data.requestId).maybeSingle();
+  if (reqRes.error) return { ok: false, message: "The document list could not be loaded. Nothing was changed. Try again." };
+  const req = reqRes.data as { id: string; opportunity_id: string; label: string; kind: "client_brief" | "purchase_order" | "technical_drawing" | "site_photos" | "other"; state: string; file_id: string | null; revision: number | string } | null;
+  if (!req || req.opportunity_id !== p.data.opportunityId) { revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: STALE_ROW_REMOVED }; }
+  const rowStale = Number(req.revision) !== p.data.expectedRevision;
+  if (rowStale && req.state !== "received") { revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: STALE_ROW_CHANGED }; }   // someone changed it since this screen loaded: nothing is read or stored
   const moved = await verifyWorkspaceRoot(g.rt.deps, ws); if (moved) return { ok: false, message: moved };
   let item: CloudItem | null = null;
   try {
@@ -162,6 +172,8 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
   const token = cs.token ?? null;
   if (!token) return { ok: false, message: "The file could not be attached. Nothing was changed. Try again." };       // every claim-controlled step needs the claim's token
   const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId, p_token: token });
+  // A stale screen on a Received row may only REPEAT the attach that already completed (same stored file). Anything else is a different change: refuse before reading or storing bytes.
+  if (rowStale && !(fileId && req.file_id === fileId)) { await release(); revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: STALE_ROW_CHANGED }; }
   // A dead earlier attempt that never registered a file: remove its unreferenced bytes, but only after confirming no file row refers to them.
   if (cs.stale_path) { const refd = await adm.from("crm_files").select("id").eq("storage_path", cs.stale_path).maybeSingle(); if (!refd.error && !refd.data) await adm.storage.from("crm-files").remove([cs.stale_path]); }
   if (!fileId) {
@@ -172,8 +184,8 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
     const mime = /\.pdf$/i.test(item.name) ? "application/pdf" : /\.png$/i.test(item.name) ? "image/png" : /\.jpe?g$/i.test(item.name) ? "image/jpeg" : /\.webp$/i.test(item.name) ? "image/webp" : /\.docx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : /\.xlsx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : /\.pptx$/i.test(item.name) ? "application/vnd.openxmlformats-officedocument.presentationml.presentation" : /\.csv$/i.test(item.name) ? "text/csv" : "text/plain";
     const metaError = validateCrmFileMeta({ name: item.name, size: bytes.length, type: mime }) ?? inspectCrmFileBytes(bytes, fileExtension(item.name));
     if (metaError) { await release(); return { ok: false, message: metaError }; }
-    const purpose = p.data.kind === "client_brief" ? "brief" : p.data.kind === "purchase_order" ? "purchase_order" : "other";
-    const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: p.data.label });
+    const purpose = req.kind === "client_brief" ? "brief" : req.kind === "purchase_order" ? "purchase_order" : "other";
+    const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: req.label });
     const intent = (intentRes.data as { intent_id: string }[] | null)?.[0];
     if (intentRes.error || !intent) { await release(); return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") }; }
     const got = await client.rpc("crm_get_upload_intent", { p_intent_id: intent.intent_id });
@@ -196,8 +208,9 @@ export async function attachCloudFile(input: { opportunityId: string; label: str
   }
   const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size, p_token: token });
   if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
-  const saved = await client.rpc("crm_file_request_save", { p_opportunity_id: p.data.opportunityId, p_label: p.data.label, p_kind: p.data.kind, p_state: "received", p_next_action: null, p_file_id: fileId, p_owner: p.data.ownerId ?? null });
-  if (saved.error) return { ok: false, message: saved.error.message.replace(/^.*?:\s*/, "") };
+  // The database decides, under the row lock: the row must still be the one this screen showed. The same attach repeated succeeds without a change.
+  const saved = await client.rpc("crm_file_request_save", { p_request_id: req.id, p_expected_revision: p.data.expectedRevision, p_state: "received", p_next_action: null, p_file_id: fileId });
+  if (saved.error) { revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: saved.error.message.replace(/^\d{5}:\s*/, "") }; }
   revalidatePath(`/sales/opportunities/${p.data.opportunityId}`);
   return { ok: true, message: `${item.name} is attached.` };
 }

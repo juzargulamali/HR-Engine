@@ -75,4 +75,13 @@ describe("File pilot owner packs rehearsal", () => {
     for (const f of PILOT) await db.applyMigration(f);
     expect(await admin(`select to_regclass('public.crm_handover_inputs') is not null as t`)).toEqual([{ t: true }]);
   });
+
+  it("applying the migrations a second time changes nothing (idempotent), and verify still says ok everywhere", async () => {
+    const snap = async () => JSON.stringify(await admin(`select (select count(*) from pg_proc where proname like 'crm_file_request%') as fns, (select count(*) from pg_indexes where tablename = 'crm_file_requests') as idx, (select string_agg(column_name, ',' order by column_name) from information_schema.columns where table_name = 'crm_file_requests') as cols`));
+    const first = await snap();
+    for (const f of PILOT) await db.applyMigration(f);
+    expect(await snap()).toBe(first);
+    const v = (await db.seed(pack("crm_file_pilot_20_verify_readonly.sql")) as unknown as { rows: { check_name?: string; result?: string }[] }[]);
+    for (const r of (Array.isArray(v) ? v : [v]).flatMap((x) => x.rows ?? []).filter((x) => x.check_name)) expect(r.result, r.check_name).toMatch(/^ok/);
+  });
 });

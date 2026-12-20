@@ -4,13 +4,13 @@ import { createClient } from "@/lib/supabase/server";
 
 // The document checklist of one enquiry (migration 20270124000600). A failed read is "failed", never an empty checklist.
 export type FileRequestState = "awaiting_client" | "received" | "needs_revision" | "not_needed";
-export interface FileRequest { id: string; label: string; kind: string; state: FileRequestState; ownerId: string | null; nextAction: string | null; fileId: string | null; fileGone: boolean; updatedAt: string }
+export interface FileRequest { id: string; label: string; kind: string; state: FileRequestState; ownerId: string | null; nextAction: string | null; fileId: string | null; fileGone: boolean; updatedAt: string; /** The version of what the row says; the database refuses a change or removal made from an older one. */ revision: number }
 export type FileRequestsResult = { kind: "ok"; requests: FileRequest[] } | { kind: "failed" };
 
 export async function loadFileRequests(opportunityId: string, client?: SupabaseClient): Promise<FileRequestsResult> {
   try {
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
-    const { data, error } = await db.from("crm_file_requests").select("id, label, kind, state, owner_id, next_action, file_id, updated_at").eq("opportunity_id", opportunityId).order("label");
+    const { data, error } = await db.from("crm_file_requests").select("id, label, kind, state, owner_id, next_action, file_id, updated_at, revision").eq("opportunity_id", opportunityId).order("label");
     if (error) { console.error("[crm] file requests read failed", error.message); return { kind: "failed" }; }
     // A received item whose file was deleted or detached stops showing as received: the screen says the file is gone, and the row is Missing again.
     const ids = [...new Set((data ?? []).filter((r: Record<string, any>) => r.file_id).map((r: Record<string, any>) => r.file_id as string))];
@@ -22,7 +22,7 @@ export async function loadFileRequests(opportunityId: string, client?: SupabaseC
     }
     return { kind: "ok", requests: (data ?? []).map((r: Record<string, any>) => {
       const gone = r.state === "received" && (!r.file_id || !live.has(r.file_id));
-      return { id: r.id, label: r.label, kind: r.kind, state: (gone ? "awaiting_client" : r.state) as FileRequestState, ownerId: r.owner_id, nextAction: gone ? "The file was removed. Add it again." : r.next_action, fileId: gone ? null : r.file_id, fileGone: gone, updatedAt: r.updated_at };
+      return { id: r.id, label: r.label, kind: r.kind, state: (gone ? "awaiting_client" : r.state) as FileRequestState, ownerId: r.owner_id, nextAction: gone ? "The file was removed. Add it again." : r.next_action, fileId: gone ? null : r.file_id, fileGone: gone, updatedAt: r.updated_at, revision: Number(r.revision) };
     }) };
   } catch (e) { console.error("[crm] file requests read threw", e); return { kind: "failed" }; }
 }

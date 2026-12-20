@@ -150,15 +150,20 @@ describe("the stored folder must keep its COMPLETE canonical ancestry", () => {
 
 // The Sales attach: claim first, store the exact revision, register it. A lost reply after the database committed must never delete the committed bytes; a definite refusal removes only unreferenced bytes.
 describe("attach from the Microsoft folder: simultaneous, refused and lost-reply registrations", () => {
-  const OPP = "00000000-0000-4000-8000-0000000000a1";
+  const OPP = "00000000-0000-4000-8000-0000000000a1", REQ = "00000000-0000-4000-8000-0000000000b1";
+  type ReqRow = { id: string; opportunity_id: string; label: string; kind: string; state: string; file_id: string | null; revision: number } | null;
   const PDF = new TextEncoder().encode("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
-  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once" | "superseded" | "save-refused";
+  type Mode = "ok" | "refused" | "lost-reply" | "save-fails-once" | "superseded" | "save-refused" | "save-stale";
   let saveCalls = 0;
   function attachWorld(mode: Mode) {
     const w = world({ authority: "provision" }); const log: string[] = [];
+    // the checklist row as the database holds it; a test changes it to play "someone else changed or removed it meanwhile"
+    const req: { current: ReqRow } = { current: { id: REQ, opportunity_id: OPP, label: "Client brief", kind: "client_brief", state: "awaiting_client", file_id: null, revision: 1 } };
+    const saves: Record<string, unknown>[] = [];
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
+      from: (_t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: req.current, error: null }) }) }) }),
       rpc: async (fn: string, a: Record<string, unknown>) => {
         log.push(fn);
         if (fn === "crm_create_upload_intent") return { data: [{ intent_id: "i1" }], error: null };
@@ -170,7 +175,8 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
           return mode === "lost-reply" ? { data: null, error: { message: "fetch failed" } } : { data: "f-1", error: null };
         }
         if (fn === "crm_file_request_save" && mode === "save-refused") return { data: null, error: { message: "23514: This file was added as a client brief or technical document, so it cannot also be the purchase order. Add the purchase order as its own file" } };
-        if (fn === "crm_file_request_save") { saveCalls++; return mode === "save-fails-once" && saveCalls === 1 ? { data: null, error: { message: "fetch failed" } } : { data: "r-1", error: null }; }
+        if (fn === "crm_file_request_save" && mode === "save-stale") return { data: null, error: { code: "23514", message: "This document was changed by someone else. The latest version is shown; check it and try again." } };
+        if (fn === "crm_file_request_save") { saves.push(a); saveCalls++; return mode === "save-fails-once" && saveCalls === 1 ? { data: null, error: { message: "fetch failed" } } : { data: "r-1", error: null }; }
         return { data: null, error: null, a };
       },
     };
@@ -179,15 +185,15 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
         log.push(fn); const key = `${a.p_item}/${a.p_version}`;
         // the claim behaves as in the database: a token per attempt; note, release and bind act only for the CURRENT token
         if (fn === "crm_file_cloud_claim") { const c = claims.get(key); if (!c) { const t = newToken(); claims.set(key, { token: t }); return { data: { state: "claimed", token: t }, error: null }; } return { data: c.file ? { state: "done", file_id: c.file, token: c.token } : { state: "busy" }, error: null }; }
-        if (fn === "crm_file_cloud_note_path") { const c = claims.get(key); if (!c || a.p_token == null || c.token !== a.p_token || c.file) return { data: null, error: { message: "40001: This attach was replaced by a newer one" } }; c.path = String(a.p_path); return { data: null, error: null }; }
+        if (fn === "crm_file_cloud_note_path") { const c = claims.get(key); if (!c || a.p_token == null || c.token !== a.p_token || c.file) return { data: null, error: { message: "23514: This attach was replaced by a newer one" } }; c.path = String(a.p_path); return { data: null, error: null }; }
         if (fn === "crm_file_cloud_release") { const c = claims.get(key); if (c && !c.file && a.p_token != null && c.token === a.p_token) claims.delete(key); return { data: null, error: null }; }
-        if (fn === "crm_file_attach_cloud") { const c = claims.get(key); if (a.p_token == null || !c || c.token !== a.p_token) return { data: null, error: { message: "40001: This attach was replaced by a newer one" } }; bindings.push(String(a.p_file)); c.file = String(a.p_file); return { data: a.p_file, error: null }; }
+        if (fn === "crm_file_attach_cloud") { const c = claims.get(key); if (a.p_token == null || !c || c.token !== a.p_token) return { data: null, error: { message: "23514: This attach was replaced by a newer one" } }; bindings.push(String(a.p_file)); c.file = String(a.p_file); return { data: a.p_file, error: null }; }
         return { data: null, error: null };
       },
       storage: { from: () => ({ upload: async (path: string) => { objects.add(path); if (mode === "superseded") for (const c of claims.values()) c.token = newToken(); return { error: null }; }, remove: async (paths: string[]) => { log.push("storage.remove"); paths.forEach((x) => objects.delete(x)); return { error: null }; } }) },
       from: () => ({ select: () => ({ eq: (_c: string, path: string) => ({ is: () => ({ maybeSingle: async () => ({ data: [...files.values()].includes(path) ? { id: "f-1" } : null, error: null }) }) }) }) }),
     };
-    return { w, log, objects, files, bindings, claims, client, adm };
+    return { w, log, objects, files, bindings, claims, client, adm, req, saves };
   }
   const setup = async (mode: Mode) => {
     const t = attachWorld(mode); const root = await canonRoot(t.w); t.w.ws.rootItemId = root;
@@ -195,7 +201,7 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     state.runtime = rt(t.w); state.client = t.client; state.admin = t.adm;
     return { ...t, item };
   };
-  const run = (item: { id: string; versionId: string | null }) => attachCloudFile({ opportunityId: OPP, label: "Client brief", kind: "client_brief", itemId: item.id, versionId: item.versionId ?? "" });
+  const run = (item: { id: string; versionId: string | null }, expectedRevision = 1) => attachCloudFile({ opportunityId: OPP, requestId: REQ, expectedRevision, itemId: item.id, versionId: item.versionId ?? "" });
 
   it("a clean attach stores one object, one file and one binding", async () => {
     const t = await setup("ok");
@@ -238,6 +244,43 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);            // the file and its binding are kept
     expect(await run(t.item)).toMatchObject({ ok: true });
     expect([t.objects.size, t.files.size, new Set(t.bindings).size]).toEqual([1, 1, 1]);     // nothing stored or bound a second time
+  });
+  it("the row is named by id and revision: the save carries exactly those, and the name and kind come from the database row, not the screen", async () => {
+    const t = await setup("ok");
+    expect(await run(t.item, 1)).toMatchObject({ ok: true });
+    expect(t.saves).toEqual([{ p_request_id: REQ, p_expected_revision: 1, p_state: "received", p_next_action: null, p_file_id: "f-1" }]);
+  });
+  it("a row that another user removed is refused before anything is read, claimed or stored", async () => {
+    const t = await setup("ok"); t.req.current = null;
+    const r = await run(t.item);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/removed from the list by someone else/);
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size, t.saves.length]).toEqual([0, 0, 0, 0, 0]);
+    expect(t.log).not.toContain("crm_file_cloud_claim");
+  });
+  it("a row that another user changed (here: marked Not needed) is refused before anything is stored, and says so", async () => {
+    const t = await setup("ok"); t.req.current = { ...t.req.current!, state: "not_needed", revision: 2 };
+    const r = await run(t.item, 1);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size, t.saves.length]).toEqual([0, 0, 0, 0, 0]);
+  });
+  it("a stale screen on a Received row cannot swap in a different file: the claim is released and nothing is stored", async () => {
+    const t = await setup("ok"); t.req.current = { ...t.req.current!, state: "received", file_id: "f-other", revision: 3 };
+    const r = await run(t.item, 1);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size, t.saves.length]).toEqual([0, 0, 0, 0, 0]);
+  });
+  it("the SAME attach repeated from a stale screen (the first reply was lost) finishes safely with one object, one file and one binding", async () => {
+    const t = await setup("ok");
+    expect(await run(t.item, 1)).toMatchObject({ ok: true });
+    t.req.current = { ...t.req.current!, state: "received", file_id: "f-1", revision: 2 };      // the first attempt's save landed, so the row moved on
+    expect(await run(t.item, 1)).toMatchObject({ ok: true });
+    expect([t.objects.size, t.files.size, new Set(t.bindings).size]).toEqual([1, 1, 1]);
+  });
+  it("the database refusing a stale save at the last step is shown plainly; the stored file and its one binding are kept for the repeat", async () => {
+    const t = await setup("save-stale");
+    const r = await run(t.item);
+    expect(r).toMatchObject({ ok: false }); expect(r.message).toMatch(/changed by someone else/);
+    expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
   });
   it("a lost reply after a committed registration keeps the committed bytes and finishes the attach, with no duplicate", async () => {
     const t = await setup("lost-reply");
