@@ -60,7 +60,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Decisions that are waiting for you are listed on the Approvals page. The page is empty when nothing is waiting.",
     "steps": [
-      "Open Approvals from the menu or from My Day."
+      "Open Approvals from the menu or from My Day.",
+      "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it."
     ],
     "links": [
       {
@@ -738,7 +739,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Your own expense claims are on the My Reimbursements page, and each claim opens for its details.",
     "steps": [
-      "Open My Reimbursements and choose a claim, or start a new one there."
+      "Open My Reimbursements and choose a claim, or start a new one there.",
+      "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
+      "Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled."
     ],
     "links": [
       {

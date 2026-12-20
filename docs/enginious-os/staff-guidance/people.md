@@ -39,6 +39,8 @@ Your own clock in and clock out are on My Attendance Clock; your own attendance 
 Your own expense claims are on the My Reimbursements page, and each claim opens for its details.
 
 1. Open My Reimbursements and choose a claim, or start a new one there.
+2. Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says "Add an expense before submitting." and the claim stays a draft you can keep editing.
+3. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.
 
 ## Getting access to a module
 - id: people-access
