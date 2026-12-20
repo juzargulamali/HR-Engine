@@ -175,6 +175,15 @@ export async function deleteClaimLine(lineId: string, claimId: string): Promise<
   return { error: error?.message ?? null };
 }
 
+/** The database's own refusals are written for the person; an unexpected failure gets one plain sentence instead of a raw error. */
+const CLAIM_REFUSALS = /^(Add an expense before submitting\.|Claim not found|This claim |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver)/;
+const claimRefusal = (message: string | undefined, fallback: string) => (message && CLAIM_REFUSALS.test(message) ? message : fallback);
+
+/**
+ * One database call (submit_reimbursement_claim): the status move, the "at least one expense" rule and the routing to the first approver
+ * succeed or fail together. A refusal or a routing failure leaves the claim a draft with its expenses and receipts, so it can be corrected
+ * and submitted again; nothing is cancelled on failure. A repeated submit of a claim that is already waiting changes nothing.
+ */
 export async function submitClaim(claimId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const employee = await currentEmployee(supabase);
@@ -183,36 +192,29 @@ export async function submitClaim(claimId: string): Promise<{ error: string | nu
   const resolved = await resolveInitialApprover(supabase, "reimbursement_claim", employee.company_id, employee.id, employee.userId);
   if ("error" in resolved) return resolved;
 
-  const { error: updateError } = await supabase
-    .from("reimbursement_claims")
-    .update({ status: "submitted" })
-    .eq("id", claimId);
-  if (updateError) return { error: updateError.message };
-
-  const { error: approvalError } = await supabase.rpc("create_initial_approval", {
-    p_entity_type: "reimbursement_claim",
-    p_entity_id: claimId,
-  });
-  if (approvalError) {
-    // Without this, a failure here leaves the claim permanently stuck
-    // "submitted" with no approvals row and no one able to act on it —
-    // cancelling it makes the failure visible; its lines are untouched, so
-    // resubmitting means creating a fresh claim with the same lines.
-    await supabase.from("reimbursement_claims").update({ status: "cancelled" }).eq("id", claimId);
-    return { error: `Could not route this claim for approval, so it was cancelled: ${approvalError.message}. Please try submitting again.` };
-  }
-
+  const { data, error } = await supabase.rpc("submit_reimbursement_claim", { p_claim_id: claimId });
   revalidatePath("/reimbursements");
   revalidatePath(`/reimbursements/${claimId}`);
   revalidatePath("/approvals");
+  if (error) return { error: claimRefusal(error.message, "The claim was not submitted. It is still a draft: check it and try again.") };
+  if (data !== "submitted" && data !== "already_submitted") return { error: "The claim may not have been submitted. Reload the page and check its status." };
   return { error: null };
 }
 
+/**
+ * One database call (cancel_reimbursement_claim): the claim is cancelled and every open approval step is closed in the same transaction,
+ * so it leaves the approver's queue at once. A claim that was already decided is refused with its status; nothing reports success unless
+ * the database confirmed it.
+ */
 export async function cancelClaim(claimId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("reimbursement_claims").update({ status: "cancelled" }).eq("id", claimId);
+  const { data, error } = await supabase.rpc("cancel_reimbursement_claim", { p_claim_id: claimId });
   revalidatePath("/reimbursements");
-  return { error: error?.message ?? null };
+  revalidatePath(`/reimbursements/${claimId}`);
+  revalidatePath("/approvals");
+  if (error) return { error: claimRefusal(error.message, "The claim was not cancelled. Reload the page and check its status.") };
+  if (data !== "cancelled" && data !== "already_cancelled") return { error: "The claim may not have been cancelled. Reload the page and check its status." };
+  return { error: null };
 }
 
 /**

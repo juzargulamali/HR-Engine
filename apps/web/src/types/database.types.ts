@@ -2694,6 +2694,26 @@ export interface Database {
         Args: { p_request_id: string };
         Returns: undefined;
       };
+      submit_reimbursement_claim: {
+        Args: { p_claim_id: string };
+        Returns: string;
+      };
+      cancel_reimbursement_claim: {
+        Args: { p_claim_id: string };
+        Returns: string;
+      };
+      submit_timesheet: {
+        Args: { p_timesheet_id: string };
+        Returns: string;
+      };
+      cancel_timesheet: {
+        Args: { p_timesheet_id: string };
+        Returns: string;
+      };
+      my_stale_approval_ids: {
+        Args: Record<string, never>;
+        Returns: string[];
+      };
       record_attendance_and_recovery: {
         Args: {
           p_work_date: string;

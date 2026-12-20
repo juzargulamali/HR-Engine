@@ -136,6 +136,8 @@ describe("Deactivation makes people inactive for routing and role checks (A12)",
     it("a NEW claim routes to the next executive; the claim already pending on the deactivated person stays exactly where it is", async () => {
       const submit = (u: string, e: string) => db.asUserCommit(u, async (q) => {
         const c = await q(`insert into reimbursement_claims (employee_id, currency) values ('${e}', 'AED') returning id`);
+        // A claim needs an expense before it can be submitted (20270125000100).
+        await q(`insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${c.rows[0].id}', 1, '2027-03-01', 'fictional', 10)`);
         await q(`update reimbursement_claims set status = 'submitted' where id = '${c.rows[0].id}'`);
         return (await q(`select create_initial_approval('reimbursement_claim', '${c.rows[0].id}') as id`)).rows[0].id as string;
       });

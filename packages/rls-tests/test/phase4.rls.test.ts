@@ -275,7 +275,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
             requestId,
           ]),
         ),
-      ).rejects.toThrow(/row-level security/);
+        // Refused either by the lines policy or, since 20270125000100, by the claim-lock guard that fires just before it (same outcome, plainer words).
+      ).rejects.toThrow(/row-level security|Expenses can only be changed while the claim is a draft/);
     });
 
     it("lets the manager, HR Admin, Finance, and CEO see a claim; blocks an unrelated peer", async () => {

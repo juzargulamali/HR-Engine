@@ -89,6 +89,13 @@ export async function deleteTimesheetEntry(entryId: string, timesheetId: string)
   return { error: error?.message ?? null };
 }
 
+const TIMESHEET_REFUSALS = /^(Add at least one entry before submitting\.|Timesheet not found|This timesheet |This account is not active|No approver could be resolved|No approval workflow|This workflow has no first step|The resolved approver)/;
+const timesheetRefusal = (message: string | undefined, fallback: string) => (message && TIMESHEET_REFUSALS.test(message) ? message : fallback);
+
+/**
+ * One database call (submit_timesheet): the status move, the "at least one entry" rule and the routing succeed or fail together. A refusal or
+ * a routing failure leaves the timesheet a draft with its entries; nothing is cancelled on failure. A repeated submit changes nothing.
+ */
 export async function submitTimesheet(timesheetId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const employee = await currentEmployee(supabase);
@@ -103,30 +110,23 @@ export async function submitTimesheet(timesheetId: string): Promise<{ error: str
   const resolved = await resolveInitialApprover(supabase, "timesheet", employee.company_id, employee.id, employee.userId);
   if ("error" in resolved) return resolved;
 
-  const { error: updateError } = await supabase.from("timesheets").update({ status: "submitted" }).eq("id", timesheetId);
-  if (updateError) return { error: updateError.message };
-
-  const { error: approvalError } = await supabase.rpc("create_initial_approval", {
-    p_entity_type: "timesheet",
-    p_entity_id: timesheetId,
-  });
-  if (approvalError) {
-    // Without this, a failure here leaves the timesheet permanently stuck
-    // "submitted" with no approvals row and no one able to act on it —
-    // cancelling it makes the failure visible; its entries are untouched.
-    await supabase.from("timesheets").update({ status: "cancelled" }).eq("id", timesheetId);
-    return { error: `Could not route this timesheet for approval, so it was cancelled: ${approvalError.message}. Please try submitting again.` };
-  }
-
+  const { data, error } = await supabase.rpc("submit_timesheet", { p_timesheet_id: timesheetId });
   revalidatePath("/timesheets");
   revalidatePath(`/timesheets/${timesheetId}`);
   revalidatePath("/approvals");
+  if (error) return { error: timesheetRefusal(error.message, "The timesheet was not submitted. It is still a draft: check it and try again.") };
+  if (data !== "submitted" && data !== "already_submitted") return { error: "The timesheet may not have been submitted. Reload the page and check its status." };
   return { error: null };
 }
 
+/** One database call (cancel_timesheet): the timesheet is cancelled and every open approval step is closed in the same transaction. */
 export async function cancelTimesheet(timesheetId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("timesheets").update({ status: "cancelled" }).eq("id", timesheetId);
+  const { data, error } = await supabase.rpc("cancel_timesheet", { p_timesheet_id: timesheetId });
   revalidatePath("/timesheets");
-  return { error: error?.message ?? null };
+  revalidatePath(`/timesheets/${timesheetId}`);
+  revalidatePath("/approvals");
+  if (error) return { error: timesheetRefusal(error.message, "The timesheet was not cancelled. Reload the page and check its status.") };
+  if (data !== "cancelled" && data !== "already_cancelled") return { error: "The timesheet may not have been cancelled. Reload the page and check its status." };
+  return { error: null };
 }
