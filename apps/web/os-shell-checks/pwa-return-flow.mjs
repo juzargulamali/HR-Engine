@@ -1,0 +1,133 @@
+// Stage 6A post-release usability correction (owner decision): returning to Enginious OS after a tab, window or app switch must be seamless. LOCAL STACK ONLY (lib.mjs refuses any other address).
+// Fictional accounts; the only data it writes are a local grant row and one refused-save check, restored at the end. Simulated devices (Chromium emulation; the visibility and pageshow events are
+// dispatched the way the browser does when a tab is shown again). Needs the production build and `seed/base.sh`.
+// Proves: (1) twenty returns, no cover, no "Checking your session"/"Updating this page", no page read, typed text/scroll/open dialog kept, at most one silent request;
+// (2) after the quiet gap one silent request and still nothing visible; (3) two app tabs and another page; (4) a phone; (5) sign-out in another tab; (6) lost permission: the screen on display is
+// left alone but the next protected read and the next action are refused; (7) a page restored from the back/forward cache is still covered until the account is confirmed.
+import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
+import { mkdirSync, writeFileSync } from "node:fs";
+const SHOTS = process.env.SHOTS_DIR ?? "/tmp/pwa-shots"; mkdirSync(SHOTS, { recursive: true });
+const results = []; const ok = (n, c, d = "") => { results.push({ name: n, pass: !!c, detail: d }); console.log(`${c ? "PASS" : "FAIL"} ${n}${d ? ` :: ${d}` : ""}`); };
+const EMP = "emp@e2e.local";
+const uid = (e) => psql(`select id from auth.users where email='${e}'`);
+const browser = await chromium.launch({ ignoreDefaultArgs: ["--disable-back-forward-cache"], args: ["--enable-features=BackForwardCache", "--no-sandbox"] });
+const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+const away = (page) => page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+const back = (page) => page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+const restored = (page) => page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+/** Counts what the page asks for after this call: the session check, page reads (RSC), and every document/fetch request. */
+function watch(page) {
+  const c = { session: 0, reads: 0, all: 0 };
+  page.on("request", (r) => { const u = new URL(r.url()); if (!["document", "fetch", "xhr"].includes(r.resourceType())) return; c.all++; if (u.pathname === "/api/session") c.session++; if (r.method() === "GET" && r.headers().rsc === "1" && !r.headers()["next-router-prefetch"]) c.reads++; });
+  return c;
+}
+const cover = (page) => page.evaluate(() => ({ attr: document.documentElement.dataset.sessionCover ?? null, ui: !!document.querySelector("[data-testid=session-cover]"), text: /Checking your session|Updating this page|Reading this page again/.test(document.body.innerText) }));
+const clean = async (page) => { const c = await cover(page); return c.attr === null && !c.ui && !c.text; };
+const open = async (path = "/profile", ctxOpts = {}, viewport = { width: 1280, height: 900 }) => { const page = await newPage(browser, viewport, "dark", ctxOpts); await login(page, EMP); await page.goto(`${BASE}${path}`); await page.waitForLoadState("networkidle"); await settle(800); return page; };
+const FIELD = "#phone";
+
+// 1. twenty returns on the desktop
+{
+  const page = await open(); await page.locator(FIELD).fill("draft kept"); await page.evaluate(() => { window.__keep = 1; window.scrollTo(0, 120); });
+  const y0 = await page.evaluate(() => window.scrollY); const c = watch(page); let allClean = true, shown = true;
+  for (let i = 0; i < 20; i++) { await away(page); allClean &&= await clean(page); await back(page); allClean &&= await clean(page); shown &&= await page.locator(FIELD).isVisible(); }
+  await settle(800);
+  ok("[20 returns] no cover, no 'Checking your session' / 'Updating this page', at any moment", allClean, JSON.stringify(await cover(page)));
+  ok("[20 returns] the page stays on screen and usable", shown);
+  ok("[20 returns] no page read (no refresh) and at most one silent session request", c.reads === 0 && c.session <= 1, `reads ${c.reads}, session ${c.session}, all requests ${c.all}`);
+  ok("[20 returns] typed text, scroll position and the same document are kept", (await page.locator(FIELD).inputValue()) === "draft kept" && (await page.evaluate(() => window.__keep)) === 1 && (await page.evaluate(() => window.scrollY)) === y0, `scrollY ${y0}`);
+  await page.screenshot({ path: `${SHOTS}/return-after-20.png` });
+  await page.context().close();
+}
+
+// 2. after the quiet gap: one silent request, nothing visible
+{
+  const page = await open(); await page.clock.install({ time: Date.now() }); await page.reload(); await page.waitForLoadState("networkidle"); await settle(800);
+  await page.locator(FIELD).fill("kept after gap"); const c = watch(page);
+  await away(page); await page.clock.fastForward(61_000); await back(page); await settle(1200);
+  ok("[return after 61 s] exactly one silent session request, no page read, nothing shown", c.session === 1 && c.reads === 0 && await clean(page), `session ${c.session}, reads ${c.reads}`);
+  await away(page); await back(page); await away(page); await back(page); await settle(800);
+  ok("[quick returns right after] no further request", c.session === 1 && c.reads === 0, `session ${c.session}`);
+  ok("[return after 61 s] typed text kept", (await page.locator(FIELD).inputValue()) === "kept after gap");
+  await page.context().close();
+}
+
+// 3. two app tabs and another page in one window
+{
+  const a = await open(); const ctx = a.context(); const c = watch(a);
+  const b = await ctx.newPage(); await b.goto(`${BASE}/leave`); await b.waitForLoadState("networkidle");
+  const other = await ctx.newPage(); await other.goto("data:text/html,<title>another website</title><h1>Another website</h1>");
+  await a.locator(FIELD).fill("tab A draft"); await b.evaluate(() => { window.__b = 1; });
+  let okAll = true;
+  for (let i = 0; i < 6; i++) { for (const [from, to] of [[a, other], [other, b], [b, a]]) { await away(from).catch(() => {}); await to.bringToFront(); await back(to).catch(() => {}); } okAll &&= (await clean(a)) && (await clean(b)); }
+  await settle(800);
+  ok("[two app tabs and another page] nothing covered or refreshed in either app tab", okAll && c.reads === 0, `reads ${c.reads}, session ${c.session}`);
+  ok("[two app tabs and another page] each tab keeps its own screen, draft and document", (await a.locator(FIELD).inputValue()) === "tab A draft" && (await b.evaluate(() => window.__b)) === 1 && /\/leave$/.test(b.url()), `b ${new URL(b.url()).pathname}`);
+  await ctx.close();
+}
+
+// 4. a phone: background and resume (touch emulation), including a dialog left open
+{
+  const page = await open("/profile", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, { width: 390, height: 844 }); const c = watch(page);
+  await page.locator(FIELD).fill("phone draft"); await page.evaluate(() => { window.__keep = 1; });
+  let allClean = true;
+  for (let i = 0; i < 10; i++) { await away(page); await back(page); allClean &&= await clean(page); }
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide"))); await page.evaluate(() => window.dispatchEvent(new Event("pageshow"))); await settle(800); allClean &&= await clean(page); // a phone that freezes and thaws the page (not a bfcache restore)
+  ok("[phone] background and resume: nothing covered, no refresh, draft and document kept", allClean && c.reads === 0 && (await page.locator(FIELD).inputValue()) === "phone draft" && (await page.evaluate(() => window.__keep)) === 1, `reads ${c.reads}, session ${c.session}`);
+  await page.screenshot({ path: `${SHOTS}/return-phone.png` });
+  await page.context().close();
+}
+
+// 5. sign out in another tab
+{
+  const page = await open("/leave"); const ctx = page.context(); const other = await ctx.newPage(); await other.goto(`${BASE}/leave`); await other.waitForLoadState("networkidle");
+  await other.locator("button[aria-expanded]:has(span.brand-gradient):visible").first().click(); await other.getByRole("button", { name: /sign out/i }).first().click(); await other.waitForURL(/\/login/);
+  await away(page); await back(page); await page.waitForURL(/\/login/, { timeout: 8000 }).catch(() => {});
+  ok("[sign-out in another tab] on return the first tab goes to sign-in (silent check, first return)", /\/login/.test(page.url()) && !(await page.evaluate((e) => document.body.innerText.includes(e), EMP)), new URL(page.url()).pathname);
+  await ctx.close();
+}
+{ // inside the quiet gap the screen stays, but the very next protected request sends the person to sign-in
+  const page = await open("/leave"); const ctx = page.context(); await away(page); await back(page); await settle(1200); // first return makes the (silent) check
+  const other = await ctx.newPage(); await other.goto(`${BASE}/leave`); await other.locator("button[aria-expanded]:has(span.brand-gradient):visible").first().click(); await other.getByRole("button", { name: /sign out/i }).first().click(); await other.waitForURL(/\/login/);
+  await away(page); await back(page); await settle(800);
+  const stillShown = await page.evaluate((e) => document.body.innerText.includes(e), EMP);
+  await page.goto(`${BASE}/leave`).catch(() => {}); await settle(1000);
+  ok("[sign-out inside the quiet gap] the next protected request (navigation) is refused and goes to sign-in", /\/login/.test(page.url()), `screen stayed meanwhile: ${stillShown}, now ${new URL(page.url()).pathname}`);
+  await ctx.close();
+}
+
+// 6. lost permission: the screen on display is left alone; the next protected read and the next action are refused
+{
+  const page = await open("/sales/opportunities"); const grant = `update crm_company_grants set revoked_at = %s where user_id = '${uid(EMP)}'`;
+  try {
+    await page.getByRole("button", { name: /^add enquiry$/i }).first().click(); const d = page.getByRole("dialog", { name: /add an enquiry/i }); await d.waitFor();
+    await d.getByLabel("What is the enquiry?", { exact: true }).fill("Revoked-grant check"); await d.getByLabel("Where did it come from?", { exact: true }).selectOption("referral"); await d.getByLabel("Next action", { exact: true }).fill("Ring");
+    const f = d.getByRole("combobox", { name: /^End client/ }); await f.click(); await f.fill("orbit"); await page.getByRole("option", { name: /Orbit/ }).first().click();
+    psql(grant.replace("%s", "now()"));
+    const before = psql("select count(*) from crm_opportunities"); const c = watch(page);
+    await away(page); await back(page); await settle(1500);
+    ok("[lost permission] on return the open dialog and typed text are untouched (no refresh)", (await d.isVisible()) && (await d.getByLabel("What is the enquiry?", { exact: true }).inputValue()) === "Revoked-grant check" && c.reads === 0 && await clean(page), `reads ${c.reads}`);
+    await d.getByRole("button", { name: /^add enquiry$/i }).click(); await settle(2500);
+    const msg = (await d.locator("[role=alert]").allInnerTexts().catch(() => [])).join(" ");
+    ok("[lost permission] the next protected ACTION is refused and nothing is created", psql("select count(*) from crm_opportunities") === before && (msg.length > 0 || !(await page.locator("[data-open-record]").count())), `count ${before}, message: ${msg.slice(0, 90)}`);
+    await page.screenshot({ path: `${SHOTS}/return-lost-permission-action.png` });
+    await page.goto(`${BASE}/sales/follow-ups`); await page.waitForLoadState("networkidle"); await settle(800);
+    const txt = await page.evaluate(() => document.body.innerText);
+    ok("[lost permission] the next protected READ shows its own refusal, not the Sales content", !(await page.locator("h1", { hasText: /^Follow-ups$/ }).count()) && /access|permission|not available|not found/i.test(txt), txt.replace(/\n/g, " | ").slice(-110));
+  } finally { psql(grant.replace("%s", "null")); await page.context().close(); }
+}
+
+// 7. a page restored from the back/forward cache is still protected (covered until the account is confirmed)
+{
+  const page = await open("/leave"); let release; const gate = new Promise((r) => { release = r; });
+  await page.route("**/api/session**", async (route) => { await gate; await route.continue(); });
+  await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))); await restored(page); await settle(500);
+  const during = await cover(page); const hiddenWhile = !(await page.locator("main").first().isVisible().catch(() => false));
+  ok("[restored page] covered and unusable while the account is not yet confirmed", during.attr === "1" && hiddenWhile, JSON.stringify(during));
+  release(); await settle(1500);
+  ok("[restored page] uncovered once the same account is confirmed, with no page read", await clean(page) && await page.locator("main").first().isVisible());
+  await page.context().close();
+}
+await browser.close();
+writeFileSync(`${SHOTS}/pwa-return-results.json`, JSON.stringify(results, null, 2));
+const f = results.filter((r) => !r.pass); console.log(`${results.length - f.length}/${results.length} passed`); process.exit(f.length ? 1 : 0);

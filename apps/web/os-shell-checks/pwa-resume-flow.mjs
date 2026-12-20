@@ -1,6 +1,6 @@
 // Stage 6A correction: resume, Back and account changes. LOCAL STACK ONLY (lib.mjs refuses any other address). Fictional accounts; the only data it writes are session/ban/grant rows
 // of local test accounts, all restored at the end. Simulated devices: Chromium emulation, with the back/forward cache switched ON for the Back cases (Playwright turns it off by default).
-// Question answered: after sign-out, expiry, deactivation, an account switch or a lost grant, can a suspended or restored page show the previous person's data?
+// Owner decision (post-release): an ordinary return no longer covers or re-reads the page; only a page restored from the back/forward cache is covered. Question answered: after sign-out, expiry, deactivation, an account switch or a lost grant, can a suspended or restored page show the previous person's data?
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 const SHOTS = process.env.SHOTS_DIR ?? "/tmp/pwa-shots"; mkdirSync(SHOTS, { recursive: true });
@@ -54,15 +54,17 @@ for (const [label, end, undo] of [
   await page.context().close();
 }
 
-// 4. lost grant: the Sales screen is refused after the grant is revoked, on return (the page is re-read; the person's typed work is not the subject here)
+// 4. lost grant: on return the screen on display is NOT re-read (owner decision: ordinary returns are seamless); the next protected read is refused (pwa-return-flow.mjs also covers the next action)
 {
   const page = await ctxOf(); await login(page, EMP); await page.goto(`${BASE}/sales/follow-ups`); await page.waitForLoadState("networkidle");
   const h1 = (await page.locator("h1").first().innerText()).trim();
   ok("lost grant: before, the Sales screen is shown", h1 === "Follow-ups", h1);
   psql(`update crm_company_grants set revoked_at = now() where user_id = '${uid(EMP)}' and revoked_at is null`);
-  try { await resumeEvent(page, true); await settle(4500); const after = await page.evaluate(() => document.body.innerText);
+  try { await resumeEvent(page, false); await settle(2500);
+    ok("lost grant: on return nothing is covered or refreshed (the screen already loaded stays, as the owner accepted)", (await page.locator("h1", { hasText: /^Follow-ups$/ }).count()) === 1 && !(await page.getByTestId("session-cover").count()));
+    await page.reload(); await page.waitForLoadState("networkidle"); await settle(1000); const after = await page.evaluate(() => document.body.innerText);
     await page.screenshot({ path: `${SHOTS}/resume-lost-grant.png` });
-    ok("lost grant: on return the screen shows its own refusal, not the Sales content", !(await page.locator("h1", { hasText: /^Follow-ups$/ }).count()) && /access|permission|not available|not found/i.test(after), after.replace(/\n/g, " | ").slice(-160));
+    ok("lost grant: the next protected read (reload) shows its own refusal, not the Sales content", !(await page.locator("h1", { hasText: /^Follow-ups$/ }).count()) && /access|permission|not available|not found/i.test(after), after.replace(/\n/g, " | ").slice(-160));
   } finally { psql(`update crm_company_grants set revoked_at = null where user_id = '${uid(EMP)}'`); await page.context().close(); }
 }
 

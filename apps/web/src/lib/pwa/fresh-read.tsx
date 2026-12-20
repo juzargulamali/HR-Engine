@@ -4,15 +4,15 @@ import { READ_COOKIE } from "@/lib/pwa/read-cookie";
 import { createContext, createElement, useContext, useEffect, type ReactNode } from "react";
 
 /**
- * "Was this screen read from the server AFTER the check began?" answered exactly, for the two checks that depend on it (the resume cover in components/pwa/session-guard.tsx and
- * the lock on a save of uncertain outcome in components/pwa/connection-status.tsx).
+ * "Was this screen read from the server AFTER the check began?" answered exactly, for the check that depends on it (the lock on a save of uncertain outcome in components/pwa/connection-status.tsx).
+ * (The session guard used it too until the ordinary-return cover was removed; see components/pwa/session-guard.tsx.)
  *
  * Why it exists: a changed layout value only says that SOME read was applied, not that it was the one asked for. A read asked for earlier (before a second absence, or before a newer
  * lost save) can arrive late and look like the answer to the current check. So every read the app asks for is numbered: the number is written into a short-lived cookie immediately
  * before router.refresh(), the cookie travels with that read (the browser sends it with the request), the signed-in layout echoes the value it received (`readMark`), and a check
  * accepts a result only when the echo is at least the number of its own read. A read sent before the check began carries a smaller number and can never satisfy it.
  * The cookie holds a random per-page id and a counter. It is not an identity, grants nothing, is never read for access, expires after five minutes and is not used anywhere else.
- * Numbers are shared by both checks, so one never overtakes the other. Another tab can overwrite the cookie: that can only make a result look older, which keeps things covered or locked.
+ * Another tab can overwrite the cookie: that can only make a result look older, which keeps things covered or locked.
  */
 let page = "";
 let counter = 0;

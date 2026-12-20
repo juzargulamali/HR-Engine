@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
-import { readCovers, startFreshRead } from "@/lib/pwa/fresh-read";
 
-type Status = "ok" | "checking" | "refreshing" | "ended" | "changed" | "unavailable" | "offline";
+type Status = "ok" | "checking" | "ended" | "changed" | "unavailable" | "offline";
 export type SessionAnswer = { kind: "same" } | { kind: "other" } | { kind: "ended" } | { kind: "unavailable" };
 
 /** One small authenticated request. A redirect to sign-in (signed out, expired, deactivated) is "ended"; a 5xx or no answer is "unavailable", never a refusal. */
@@ -22,71 +20,76 @@ export async function askSession(userId: string, doFetch: typeof fetch = fetch):
   }
 }
 
+/** Least time between two silent checks on ordinary returns. A comparison of timestamps, not a timer: quick tab and window switches ask nothing at all. */
+export const QUIET_CHECK_GAP_MS = 60_000;
+
 /**
- * Resume check for the signed-in shell. The moment the app is left (tab hidden, page put in the back/forward cache) the page is COVERED, and it stays covered through the return until
- * two things are confirmed by the server: (1) this browser is still signed in as the person the page was drawn for (GET /api/session, the ordinary server session), and (2) the
- * screen on display has been READ AGAIN and the result of THAT read applied (router.refresh; each read is numbered and the layout echoes the number it received, see lib/pwa/fresh-read.tsx,
- * so a read asked for before this return, or before a later absence, can never stand in for it). The second step is what catches a person who kept the same id but lost access to the screen meanwhile: the screen then shows its own refusal.
- * Every return is treated the same, however short; the cover is only a visibility rule, so a valid person's typed text and scroll position are untouched and nothing reloads.
- * Rules: one return is handled once (a pageshow and a visibility event together do not double-ask); an answer or a refresh that belongs to an older return, or to a return that was then
- * interrupted by another suspension, is ignored and can never lift the cover; a temporary failure or no connection keeps it covered with its own wording (never "no access") and recovers
- * by Try again or when the connection returns. No timer and no polling. This does not decide what a person may see: every screen and action still checks access on the server.
+ * Session check for the signed-in shell (owner decision of the post-release usability review: ordinary returns must be seamless).
+ *
+ * Ordinary return (tab or window switch, brief backgrounding of the app): NOTHING is shown, hidden, refreshed or reloaded. The page, typed text, scroll position, open dialogs and
+ * selected tabs stay exactly as they were. At most one silent GET /api/session is made, and only if the last one was more than QUIET_CHECK_GAP_MS ago (one at a time; no timer, no polling).
+ * If it says the session ended or a different account is now signed in, the person is taken to sign-in / the current account, as before. A temporary failure or no connection says nothing at all.
+ * Information already on screen may therefore stay visible for a while after access is revoked (accepted by the owner); every server read and action still checks access on the server.
+ *
+ * Page restored from the back/forward cache (Back after a sign-out or an account change, `pageshow` with `persisted`): the page is COVERED the moment it is put away and stays covered until the
+ * server confirms this browser is still signed in as the person the page was drawn for, so a previous person's screen is never shown. That is the only case that covers the page.
+ * One return is handled once; an answer that belongs to an older attempt is ignored. This does not decide what a person may see: every screen and action still checks access on the server.
  */
-export function SessionGuard({ userId, readMark = "", onLeave = (url: string) => window.location.replace(url) }: { userId: string; readMark?: string; onLeave?: (url: string) => void }) {
-  const router = useRouter();
+export function SessionGuard({ userId, onLeave = (url: string) => window.location.replace(url) }: { userId: string; onLeave?: (url: string) => void }) {
   const [status, setStatus] = useState<Status>("ok");
   const statusRef = useRef<Status>("ok");
-  const suspensions = useRef(0); // counts times the app was left
-  const handling = useRef<number | null>(null); // the suspension number whose return is being handled right now
   const run = useRef(0); // identifies the current attempt; older attempts are ignored
-  const want = useRef<number | null>(null); // the number of the page read asked for by the CURRENT return; only a result sent after it counts
+  const quiet = useRef({ at: 0, busy: false }); // the last silent check, and whether one is under way
   const update = useCallback((s: Status) => { statusRef.current = s; setStatus(s); }, []);
   const cover = useCallback(() => { document.documentElement.dataset.sessionCover = "1"; }, []);
+  const leaveFor = useCallback((answer: SessionAnswer) => {
+    if (answer.kind === "ended") onLeave(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    else if (answer.kind === "other") onLeave("/");
+  }, [onLeave]);
 
-  const check = useCallback(async (force = false) => {
-    if (!force && handling.current === suspensions.current && statusRef.current !== "ok") return; // this return is already being handled
-    handling.current = suspensions.current;
+  // Ordinary return: silent, throttled, never visible.
+  const quietCheck = useCallback(async () => {
+    const q = quiet.current;
+    if (q.busy || statusRef.current !== "ok" || Date.now() - q.at < QUIET_CHECK_GAP_MS) return;
+    q.busy = true; q.at = Date.now();
+    try { leaveFor(await askSession(userId)); } finally { q.busy = false; }
+  }, [userId, leaveFor]);
+
+  // Page restored from the back/forward cache: covered until confirmed.
+  const confirmRestored = useCallback(async () => {
     const mine = ++run.current;
-    want.current = null;
     cover();
     update("checking");
     if (typeof navigator !== "undefined" && navigator.onLine === false) { update("offline"); return; }
     const answer = await askSession(userId);
-    if (mine !== run.current) return; // a newer attempt, or a new suspension, took over
-    if (answer.kind === "same") { update("refreshing"); want.current = startFreshRead(() => router.refresh()); return; }
-    if (answer.kind === "ended") { update("ended"); onLeave(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`); return; }
-    if (answer.kind === "other") { update("changed"); onLeave("/"); return; }
+    if (mine !== run.current) return;
+    quiet.current.at = Date.now();
+    if (answer.kind === "same") { update("ok"); return; }
+    if (answer.kind === "ended") { update("ended"); leaveFor(answer); return; }
+    if (answer.kind === "other") { update("changed"); leaveFor(answer); return; }
     update("unavailable");
-  }, [userId, router, onLeave, cover, update]);
-
-  // The page has been read again and the fresh result is on screen: only now is it shown.
-  useEffect(() => {
-    if (statusRef.current === "refreshing" && want.current !== null && readCovers(readMark, want.current)) { handling.current = null; want.current = null; update("ok"); }
-  }, [readMark, update]);
+  }, [userId, cover, update, leaveFor]);
 
   useEffect(() => {
-    const leave = () => { suspensions.current += 1; run.current += 1; handling.current = null; want.current = null; cover(); if (statusRef.current === "ok") update("checking"); };
-    const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) void check(); };
-    const onHide = (e: Event) => { if ((e as PageTransitionEvent).persisted) leave(); }; // a page that is going into the back/forward cache; a page that unloads needs no cover
-    const onVisibility = () => { if (document.visibilityState === "hidden") leave(); else void check(); };
-    const onOnline = () => { if (statusRef.current === "offline" || statusRef.current === "unavailable") void check(true); };
+    const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) void confirmRestored(); };
+    const onHide = (e: Event) => { if ((e as PageTransitionEvent).persisted) { run.current += 1; cover(); update("checking"); } }; // going into the back/forward cache; a page that unloads needs no cover
+    const onVisibility = () => { if (document.visibilityState === "visible") void quietCheck(); };
+    const onOnline = () => { if (statusRef.current === "offline" || statusRef.current === "unavailable") void confirmRestored(); };
     window.addEventListener("pageshow", onShow);
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     return () => { window.removeEventListener("pageshow", onShow); window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); };
-  }, [check, cover, update]);
+  }, [confirmRestored, quietCheck, cover, update]);
 
   useEffect(() => {
-    const covered = status !== "ok";
-    if (covered) document.documentElement.dataset.sessionCover = "1"; else delete document.documentElement.dataset.sessionCover;
+    if (status !== "ok") document.documentElement.dataset.sessionCover = "1"; else delete document.documentElement.dataset.sessionCover;
     return () => { delete document.documentElement.dataset.sessionCover; };
   }, [status]);
 
   if (status === "ok") return null;
   const text: Record<Exclude<Status, "ok">, { title: string; body: string }> = {
     checking: { title: "Checking your session", body: "One moment." },
-    refreshing: { title: "Updating this page", body: "Your session is confirmed. Reading this page again so it shows only what you may see." },
     ended: { title: "Your session has ended", body: "Taking you to sign in." },
     changed: { title: "A different account is signed in", body: "This page belonged to another account. Opening the current account." },
     unavailable: { title: "We could not confirm your session just now", body: "This is a temporary problem, not a sign-out. The page is hidden until it is confirmed; anything you were typing is kept." },
@@ -99,11 +102,11 @@ export function SessionGuard({ userId, readMark = "", onLeave = (url: string) =>
         <h2 id="session-cover-title" className="text-lg font-semibold">{t.title}</h2>
         <p className="text-sm text-muted-foreground">{t.body}</p>
         {status === "unavailable" || status === "offline" ? (
-          <button type="button" autoFocus className="min-h-11 rounded-md border border-border px-4 text-sm" onClick={() => void check(true)}>Try again</button>
+          <button type="button" autoFocus className="min-h-11 rounded-md border border-border px-4 text-sm" onClick={() => void confirmRestored()}>Try again</button>
         ) : null}
-        {status === "checking" || status === "refreshing" ? (
+        {status === "checking" ? (
           // Appears after a moment by CSS alone (no timer), for a slow connection: the person can start the check again.
-          <button type="button" className="session-cover-late min-h-11 rounded-md border border-border px-4 text-sm" onClick={() => void check(true)}>Try again</button>
+          <button type="button" className="session-cover-late min-h-11 rounded-md border border-border px-4 text-sm" onClick={() => void confirmRestored()}>Try again</button>
         ) : null}
       </div>
     </div>,
