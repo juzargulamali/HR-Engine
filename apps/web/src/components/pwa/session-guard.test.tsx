@@ -7,9 +7,14 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 const refresh = vi.fn(); // the guard must never ask for a page read of its own
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 import { SessionGuard, askSession, QUIET_CHECK_GAP_MS } from "./session-guard";
+import { announceSession } from "@/lib/pwa/session-channel";
+
+/** Same-origin BroadcastChannel stand-in: a message reaches the OTHER open channels, never the sender. */
+const channels: Array<{ onmessage: ((e: MessageEvent) => void) | null; closed: boolean; name: string; postMessage(d: unknown): void; close(): void }> = [];
+class FakeChannel { onmessage: ((e: MessageEvent) => void) | null = null; closed = false; constructor(public name: string) { channels.push(this); } postMessage(data: unknown) { for (const c of channels) if (c !== this && !c.closed && c.name === this.name) c.onmessage?.({ data } as MessageEvent); } close() { this.closed = true; } }
 
 const answer = (status: number, body: unknown = {}, type: ResponseType = "basic") => ({ ok: status >= 200 && status < 300, status, type, json: async () => body }) as unknown as Response;
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); channels.length = 0; vi.stubGlobal("BroadcastChannel", FakeChannel); });
 afterEach(() => { vi.useRealTimers(); cleanup(); refresh.mockReset(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.sessionCover; Object.defineProperty(navigator, "onLine", { value: true, configurable: true }); });
 const vis = (state: "hidden" | "visible") => act(() => { Object.defineProperty(document, "visibilityState", { value: state, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
 const hide = () => vis("hidden");
@@ -173,6 +178,62 @@ describe("SessionGuard: a page restored from the back/forward cache is still pro
     expect(covered()).toBe(true);
     await act(async () => { second.resolve(answer(200, { userId: "u1" })); });
     await waitFor(() => expect(covered()).toBe(false));
+  });
+});
+
+describe("SessionGuard: an explicit sign-out or account change in another tab (inside the quiet interval)", () => {
+  const G = (leave: (u: string) => void = () => undefined) => <SessionGuard userId="u1" onLeave={leave} />;
+  const settled = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
+  it("the sign-in page opened in another tab covers this one at once, without any return event, and the earlier account's page then leaves", async () => {
+    const d = deferred(); const f = vi.fn(() => d.promise); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    act(() => announceSession("login-page"));
+    expect(covered()).toBe(true); // before the answer: the earlier account's screen and unfinished form cannot be used
+    expect(await screen.findByTestId("session-cover")).toBeTruthy();
+    await act(async () => { d.resolve(answer(200, { userId: "other" })); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+    expect(covered()).toBe(true); // stays covered while leaving
+  });
+  it("a sign-out in another tab leaves for sign-in", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer(0, {}, "opaqueredirect")));
+    const leave = vi.fn();
+    render(G(leave));
+    act(() => announceSession("login-page"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith(expect.stringMatching(/^\/login\?next=/)));
+  });
+  it("if the same person simply signed in again, the cover lifts after the confirmation and nothing is reloaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer(200, { userId: "u1" })));
+    render(G());
+    act(() => announceSession("login-page"));
+    await waitFor(() => expect(screen.queryByTestId("session-cover")).toBeNull());
+    expect(covered()).toBe(false); expect(refresh).not.toHaveBeenCalled();
+  });
+  it("a signed-in page loaded in another tab makes one silent check at once (inside the quiet interval), with no cover", async () => {
+    const f = vi.fn(async () => answer(200, { userId: "other" })); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    hide(); show(); await settled(); // an ordinary return first: the first return checks, then the quiet gap applies
+    const first = f.mock.calls.length;
+    leave.mockClear();
+    act(() => announceSession("shell-loaded"));
+    expect(covered()).toBe(false); expect(screen.queryByTestId("session-cover")).toBeNull();
+    await waitFor(() => expect(f.mock.calls.length).toBe(first + 1));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+  });
+  it("ordinary returns still ask nothing extra and show nothing (the channel is not used on a return)", async () => {
+    const f = vi.fn(async () => answer(200, { userId: "u1" })); vi.stubGlobal("fetch", f);
+    render(G());
+    for (let i = 0; i < 10; i += 1) { hide(); show(); }
+    await settled();
+    expect(f.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(covered()).toBe(false);
+  });
+  it("this tab announces its own load to the others (one fixed word)", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer(200, { userId: "u1" })));
+    const heard = vi.fn(); const other = new FakeChannel("enginious-os-session"); other.onmessage = (e) => heard(e.data);
+    render(G());
+    expect(heard).toHaveBeenCalledWith("shell-loaded");
   });
 });
 

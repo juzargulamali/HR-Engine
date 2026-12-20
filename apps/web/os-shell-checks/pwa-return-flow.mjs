@@ -2,9 +2,9 @@
 // Fictional accounts; the only data it writes are a local grant row and one refused-save check, restored at the end. Simulated devices (Chromium emulation; the visibility and pageshow events are
 // dispatched the way the browser does when a tab is shown again). Needs the production build and `seed/base.sh`.
 // Proves: (1) twenty returns, no cover, no "Checking your session"/"Updating this page", no page read, typed text/scroll/open dialog kept, at most one silent request;
-// (2) after the quiet gap one silent request and still nothing visible; (3) two app tabs and another page; (4) a phone; (5) sign-out in another tab; (6) lost permission: the screen on display is
+// (2) after the quiet gap one silent request and still nothing visible; (3) two app tabs and another page; (4) a phone; (5) sign-out and account replacement in another tab (also inside the quiet interval: the other tab announces it, one fixed word, no data); (6) lost permission: the screen on display is
 // left alone but the next protected read and the next action are refused; (7) a page restored from the back/forward cache is still covered until the account is confirmed.
-import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
+import { chromium, newPage, login, BASE, PASSWORD, psql } from "./lib.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 const SHOTS = process.env.SHOTS_DIR ?? "/tmp/pwa-shots"; mkdirSync(SHOTS, { recursive: true });
 const results = []; const ok = (n, c, d = "") => { results.push({ name: n, pass: !!c, detail: d }); console.log(`${c ? "PASS" : "FAIL"} ${n}${d ? ` :: ${d}` : ""}`); };
@@ -23,7 +23,8 @@ function watch(page) {
 }
 const cover = (page) => page.evaluate(() => ({ attr: document.documentElement.dataset.sessionCover ?? null, ui: !!document.querySelector("[data-testid=session-cover]"), text: /Checking your session|Updating this page|Reading this page again/.test(document.body.innerText) }));
 const clean = async (page) => { const c = await cover(page); return c.attr === null && !c.ui && !c.text; };
-const open = async (path = "/profile", ctxOpts = {}, viewport = { width: 1280, height: 900 }) => { const page = await newPage(browser, viewport, "dark", ctxOpts); await login(page, EMP); await page.goto(`${BASE}${path}`); await page.waitForLoadState("networkidle"); await settle(800); return page; };
+const open = async (path = "/profile", ctxOpts = {}, viewport = { width: 1280, height: 900 }) => { const page = await newPage(browser, viewport, "dark", ctxOpts); if (process.env.NO_CHANNEL) await page.context().addInitScript(() => { delete window.BroadcastChannel; }); // NO_CHANNEL=1 reproduces the behaviour before the cross-tab signal (evidence only; the account-change checks are then expected to FAIL)
+  await login(page, EMP); await page.goto(`${BASE}${path}`); await page.waitForLoadState("networkidle"); await settle(800); return page; };
 const FIELD = "#phone";
 
 // 1. twenty returns on the desktop
@@ -86,13 +87,28 @@ const FIELD = "#phone";
   ok("[sign-out in another tab] on return the first tab goes to sign-in (silent check, first return)", /\/login/.test(page.url()) && !(await page.evaluate((e) => document.body.innerText.includes(e), EMP)), new URL(page.url()).pathname);
   await ctx.close();
 }
-{ // inside the quiet gap the screen stays, but the very next protected request sends the person to sign-in
-  const page = await open("/leave"); const ctx = page.context(); await away(page); await back(page); await settle(1200); // first return makes the (silent) check
-  const other = await ctx.newPage(); await other.goto(`${BASE}/leave`); await other.locator("button[aria-expanded]:has(span.brand-gradient):visible").first().click(); await other.getByRole("button", { name: /sign out/i }).first().click(); await other.waitForURL(/\/login/);
-  await away(page); await back(page); await settle(800);
-  const stillShown = await page.evaluate((e) => document.body.innerText.includes(e), EMP);
-  await page.goto(`${BASE}/leave`).catch(() => {}); await settle(1000);
-  ok("[sign-out inside the quiet gap] the next protected request (navigation) is refused and goes to sign-in", /\/login/.test(page.url()), `screen stayed meanwhile: ${stillShown}, now ${new URL(page.url()).pathname}`);
+{ // explicit sign-out and account replacement in another tab, INSIDE the quiet interval: the earlier account's screen and unfinished form cannot be used under the replacement account
+  const page = await open("/profile"); const ctx = page.context(); const MGR = "mgr@e2e.local";
+  await page.locator(FIELD).fill("unfinished form of the first account"); await away(page); await back(page); await settle(1200); // the first return makes the silent check: the quiet interval starts here
+  const c = watch(page);
+  const other = await ctx.newPage(); await other.goto(`${BASE}/leave`); await other.waitForLoadState("networkidle");
+  await other.locator("button[aria-expanded]:has(span.brand-gradient):visible").first().click(); await other.getByRole("button", { name: /sign out/i }).first().click(); await other.waitForURL(/\/login/);
+  await settle(1500); // no return event at all in the first tab
+  const usable = await page.locator(FIELD).fill("typed after sign-out", { timeout: 800 }).then(() => true, () => false);
+  const state = await page.evaluate((e) => ({ path: location.pathname, shows: document.body.innerText.includes(e), cover: document.documentElement.dataset.sessionCover ?? null }), EMP);
+  ok("[explicit sign-out in another tab, inside the quiet interval] the first tab is covered or gone at once, and its form cannot be used", !usable && (state.cover === "1" || state.path.startsWith("/login")) && !state.shows, JSON.stringify(state));
+  await other.getByLabel(/email/i).fill(MGR); await other.getByLabel(/password/i).first().fill(PASSWORD); await other.getByRole("button", { name: /sign in|log in/i }).click(); await other.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 });
+  await settle(2000);
+  const after = await page.evaluate((e) => ({ path: location.pathname, shows: document.body.innerText.includes(e), field: document.querySelector("#phone")?.value ?? null }), EMP);
+  ok("[account replaced inside the quiet interval] the first tab no longer shows the earlier account's screen or its unfinished text; it opens the current account", !after.shows && after.field !== "unfinished form of the first account" && !after.path.startsWith("/profile"), JSON.stringify(after));
+  ok("[sign-out and account change] the first tab made only the one confirming request, no page read", c.reads === 0 && c.session <= 2, `reads ${c.reads}, session ${c.session}`);
+  await ctx.close();
+}
+{ // a second account signed in over the first without a sign-out page in between: another tab loading the signed-in shell makes one silent check
+  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("first account draft"); await away(page); await back(page); await settle(1200);
+  await ctx.clearCookies(); const other = await ctx.newPage(); await login(other, "mgr@e2e.local"); await settle(2000);
+  const state = await page.evaluate((e) => ({ path: location.pathname, shows: document.body.innerText.includes(e), field: document.querySelector("#phone")?.value ?? null }), EMP);
+  ok("[account replaced with no sign-out page, inside the quiet interval] the first tab leaves the earlier account's screen", !state.shows && state.field !== "first account draft", JSON.stringify(state));
   await ctx.close();
 }
 

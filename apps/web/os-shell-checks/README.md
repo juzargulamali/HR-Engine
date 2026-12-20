@@ -231,6 +231,7 @@ BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa
 ```
 ```bash
 BASE_URL=http://127.0.0.1:3000 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-return-flow.mjs     # ordinary returns are seamless (needs seed/base.sh): 20 returns with no cover or wording, one silent request after the quiet gap, two app tabs and another page, a 390 px phone, sign-out in another tab, lost permission (next action and next read refused), a back/forward-cache restore covered until confirmed
+BASE_URL=http://127.0.0.1:3000 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-delayed-refresh-flow.mjs  # the save lock after an uncertain save: older reads do not release newer holds, a failed screen-data read keeps it locked, Check again during recovery, the 390 and 430 px layout with a normal tap, an offline save refused locally, one clock-in and one record (its return-cover cases were removed with the cover)
 BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-pending-flow.mjs  # an uncertain save stays locked until the page is re-read; failed read, Check again, offline refusal, approval
 BASE_URL=http://127.0.0.1:3000 LABEL=after node os-shell-checks/pwa-return-compare.mjs     # the same 20 tab switches counted on any build (run it on an older build's address for the before figures): what was held or unusable, page reads, session checks, requests
 ```

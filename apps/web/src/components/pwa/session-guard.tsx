@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { announceSession, listenForSession } from "@/lib/pwa/session-channel";
 
 type Status = "ok" | "checking" | "ended" | "changed" | "unavailable" | "offline";
 export type SessionAnswer = { kind: "same" } | { kind: "other" } | { kind: "ended" } | { kind: "unavailable" };
@@ -31,6 +32,10 @@ export const QUIET_CHECK_GAP_MS = 60_000;
  * If it says the session ended or a different account is now signed in, the person is taken to sign-in / the current account, as before. A temporary failure or no connection says nothing at all.
  * Information already on screen may therefore stay visible for a while after access is revoked (accepted by the owner); every server read and action still checks access on the server.
  *
+ * Explicit sign-out or account change in ANOTHER tab (lib/pwa/session-channel.ts): the tab that opens the sign-in page tells the others (one fixed word, no data); they are covered at once and confirm
+ * with the server, so an earlier account's screen and unfinished forms cannot be used under a replacement account within the quiet interval. A tab that loads a signed-in page tells the others, which make one silent check.
+ * This happens only when a page is loaded in full or the sign-in page is shown, never on an ordinary return, so ordinary switching stays seamless.
+ *
  * Page restored from the back/forward cache (Back after a sign-out or an account change, `pageshow` with `persisted`): the page is COVERED the moment it is put away and stays covered until the
  * server confirms this browser is still signed in as the person the page was drawn for, so a previous person's screen is never shown. That is the only case that covers the page.
  * One return is handled once; an answer that belongs to an older attempt is ignored. This does not decide what a person may see: every screen and action still checks access on the server.
@@ -55,7 +60,15 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
     try { leaveFor(await askSession(userId)); } finally { q.busy = false; }
   }, [userId, leaveFor]);
 
-  // Page restored from the back/forward cache: covered until confirmed.
+  // Another tab loaded a signed-in page: one silent check now (not throttled; one at a time). Acts only on "ended" or "another account".
+  const signalCheck = useCallback(async () => {
+    const q = quiet.current;
+    if (q.busy || statusRef.current !== "ok") return;
+    q.busy = true; q.at = Date.now();
+    try { leaveFor(await askSession(userId)); } finally { q.busy = false; }
+  }, [userId, leaveFor]);
+
+  // Page restored from the back/forward cache, or another tab opened the sign-in page: covered until confirmed.
   const confirmRestored = useCallback(async () => {
     const mine = ++run.current;
     cover();
@@ -74,13 +87,15 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
     const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) void confirmRestored(); };
     const onHide = (e: Event) => { if ((e as PageTransitionEvent).persisted) { run.current += 1; cover(); update("checking"); } }; // going into the back/forward cache; a page that unloads needs no cover
     const onVisibility = () => { if (document.visibilityState === "visible") void quietCheck(); };
+    announceSession("shell-loaded"); // a full load of a signed-in page: tell the other tabs once (no request is made by this)
+    const stopListening = listenForSession((signal) => { if (signal === "login-page") void confirmRestored(); else void signalCheck(); });
     const onOnline = () => { if (statusRef.current === "offline" || statusRef.current === "unavailable") void confirmRestored(); };
     window.addEventListener("pageshow", onShow);
     window.addEventListener("pagehide", onHide);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
-    return () => { window.removeEventListener("pageshow", onShow); window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); };
-  }, [confirmRestored, quietCheck, cover, update]);
+    return () => { window.removeEventListener("pageshow", onShow); window.removeEventListener("pagehide", onHide); document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("online", onOnline); stopListening(); };
+  }, [confirmRestored, quietCheck, signalCheck, cover, update]);
 
   useEffect(() => {
     if (status !== "ok") document.documentElement.dataset.sessionCover = "1"; else delete document.documentElement.dataset.sessionCover;
