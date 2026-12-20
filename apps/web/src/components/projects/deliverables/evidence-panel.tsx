@@ -1,0 +1,29 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { getEvidenceView, recheckEvidence, type EvidenceView } from "@/lib/actions/fileWorkspace";
+
+const WORDS: Record<EvidenceView["state"], string> = {
+  none: "", pending: "Evidence pending: the exact copy is not verified yet. This version cannot be approved.", verified: "Verified: the file below is byte for byte the file that was submitted.",
+  changed: "Changed: the protected copy no longer matches what was submitted. This version cannot be approved.", withdrawn: "Withdrawn: the protected copy is no longer available. This version cannot be approved.",
+  unknown: "The evidence could not be loaded. Reload to try again.",
+};
+
+/** Under a version in the deliverables register: only for a version submitted from a cloud working file. Absent for every other version. */
+export function EvidencePanel({ projectId, versionId, canRecheck }: { projectId: string; versionId: string; canRecheck: boolean }) {
+  const [v, setV] = useState<EvidenceView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  useEffect(() => { let live = true; getEvidenceView(versionId).then((r) => { if (live) setV(r); }).catch(() => { if (live) setV({ state: "unknown" }); }); return () => { live = false; }; }, [versionId]);
+  if (!v || v.state === "none") return null;
+  const recheck = () => start(async () => { const r = await recheckEvidence(projectId, versionId); setNote(r.message); setV(await getEvidenceView(versionId)); });
+  return (
+    <div className={`rounded-md border p-2 text-xs ${v.state === "verified" ? "border-emerald-300" : "border-amber-400"}`} data-testid={`evidence-${v.state}`} role="status">
+      <p className="font-medium">{WORDS[v.state]}</p>
+      {v.protectedItemId ? <p className="mt-0.5 text-muted-foreground">Protected copy item {v.protectedItemId}, version {v.protectedVersionId}, {v.sizeBytes} bytes, SHA-256 <span className="font-mono">{v.sha256?.slice(0, 16)}…</span></p> : null}
+      {canRecheck ? <Button type="button" size="sm" variant="outline" className="mt-1" disabled={pending} onClick={recheck}>Check the protected copy again</Button> : null}
+      {note ? <p className="mt-1">{note}</p> : null}
+    </div>
+  );
+}

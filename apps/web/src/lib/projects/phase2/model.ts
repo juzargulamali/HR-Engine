@@ -130,7 +130,8 @@ export function nextOutputAction(r: RegisterRow, who: { isAssignee: boolean; isR
       return who.isReviewer ? `Version ${c?.version_no} is waiting for your review.` : `Version ${c?.version_no} is waiting for review.`;
     }
     case "changes_requested": return who.isAssignee ? `Changes were requested on version ${r.current?.version_no}${r.current?.decision_note ? `: ${r.current.decision_note}` : ""}. Submit a new version.` : `Changes were requested on version ${r.current?.version_no}. ${r.assignee_name ?? "The assignee"} submits the next version.`;
-    case "approved": return `Version ${r.current?.version_no} was approved.`;
+    // Names the submitted file: approving a script or document is never an approval of a finished video or any other file.
+    case "approved": return r.current?.file?.name ? `Version ${r.current?.version_no} was approved: the submitted file ${r.current.file.name} only.` : `Version ${r.current?.version_no} was approved.`;
   }
 }
 /** A version's file or link in words, never revealing a restricted one the reader cannot open. */

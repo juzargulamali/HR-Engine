@@ -201,7 +201,7 @@ describe("Projects Phase 2: deliverables, versioned reviews, site schedule, Work
     // another company's file or a removed file cannot be referenced
     const foreign = await file(OTHER, "foreign-file");
     await expect(submit(U.pm, t, foreign)).rejects.toThrow(/not available to you/);
-    await admin(`update proj_files set deleted_at = now() where id = '${open}'`);
+    await admin(`alter table proj_files disable trigger proj_files_reference_guard; update proj_files set deleted_at = now() where id = '${open}'; alter table proj_files enable trigger proj_files_reference_guard`);
     await expect(submit(U.pm, t, open)).rejects.toThrow(/not available to you/);
     // the same external URL again is a NEW version, and a link is flagged as a mutable document
     const lk = await link(P, "Shared deck");

@@ -166,7 +166,7 @@ Won and Lost are closed on their own form, which asks for the evidence or the re
 2. Open More at the top, choose Close as won or Close as lost, and fill in the form.
 3. After Won, press the main button to prepare the handover. Write the scope of work: the brief cannot be submitted without it. Check the agency, and choose the Site contact from the enquiry's contacts (add the person under Contacts first if needed).
 4. Submit it, or answer the Project Manager's question and resubmit. When the project exists, Open project takes you to it if you have access.
-5. The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet.
+5. The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet. Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice; if the file it was meant to replace was withdrawn meanwhile, refresh the page and choose the file that is current now. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back.
 
 ## Find or add a client or agency
 - id: sales-clients-agencies
@@ -335,3 +335,34 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 2. Under Add version, write what changed and choose Upload a new file, Use a file already added or No document yet.
 3. Press Add version as a draft. If the file went up but the version did not, press Retry: the file is not uploaded again.
 4. After you send it to the client, press Record as sent on that version; record it as accepted when the client accepts it.
+
+## Who can see an enquiry's value, files and quotations
+- id: sales-commercial-access
+- area: sales
+- status: published
+- keywords: who can see the value; enquiry value; po not visible; files visible; commercial detail; who can see quotations; purchase order access; priced documents; colleague enquiry; reassigned enquiry; can i edit a colleague's enquiry
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+Everyone with Sales access in your company can view the company's enquiries, including value, files, proposals and quotations, whoever owns them. Viewing is all it gives: only the owner (or a founder) changes an enquiry, adds its files, chooses files for the project or approves, and only someone allowed to assign owners can reassign it. People outside Sales do not see this detail through their own roles. The audit history needs its own permission.
+
+1. To change something on a colleague's enquiry, ask the owner or a founder.
+2. To hand ownership over, a founder or someone with the assign-owner permission uses Assign owner. The former owner can still view it afterwards.
+3. Priced orders, quotations, proposals and anything linked to a proposal are never shared with the project, even if tagged as a brief.
+4. Do not type prices into activity notes or chat for the project team to read.
+
+## Collect the client's documents on an enquiry
+- id: sales-file-checklist
+- area: sales
+- status: published
+- keywords: documents to collect; checklist; client brief; drawing; site photos; chase client; waiting for the client; needs revision; working folder; open folder; check now; choose existing; add file; missing
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder opens the enquiry's folder in Microsoft under your own sign-in (one click, no sharing link) and Check now is an optional refresh that only looks; neither appears when it is off.
+
+1. Add each document you need under Documents to collect, with who chases it. A name that is already on the list is refused ("This document is already on the list"), whatever its capital letters, and the existing row, with its file, owner and type, is left as it is.
+2. For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.
+3. If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.
+4. Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with "This document was changed by someone else" (or "removed from the list by someone else") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added.
+

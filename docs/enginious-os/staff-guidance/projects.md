@@ -63,6 +63,22 @@ Each project has one group in Chat, named by the project's reference and name. I
 3. Write your message; type @ and choose a name to mention someone.
 4. An old Discussion link opens the same group. A completed or archived project's group is under Archived.
 
+## Work on a task's files in English and Arabic
+- id: projects-working-files
+- area: projects
+- status: published
+- keywords: working files; english folder; arabic folder; submit for review; protected copy; verified; evidence; file changed; reselect; large file stays in microsoft; open working folder; files from sales; later change from sales
+- links: My Work -> /projects/work
+- screens: /projects/[id]/work/tasks/[taskId]
+
+Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review this change; until then everyone keeps the accepted file. Only the newest reviewed change is current, in any review order. Your task shows what is needed, the one language that applies and the accepted inputs.
+
+1. From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.
+2. Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.
+3. Come back to the task tab: the list refreshes once by itself (press Refresh list if you do not see your file), then press Submit for review next to the file you want reviewed, once.
+4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
+5. Approving an output approves only the submitted file named on the screen, never a finished video. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
+
 ## Accept a Sales handover
 - id: projects-handover
 - area: projects
@@ -77,7 +93,7 @@ When Sales wins a job, the handover comes to Projects. Handovers waiting on you 
 2. Read the brief.
 3. Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.
 4. Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.
-5. If you press Accept twice, the same project opens: a second one is never created.
+5. Accepting twice opens the same project: a second one is never created. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot.
 
 ## The Projects page: every project you can open
 - id: projects-list-overview

@@ -1514,6 +1514,43 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-working-files",
+    "area": "projects",
+    "title": "Work on a task's files in English and Arabic",
+    "keywords": [
+      "working files",
+      "english folder",
+      "arabic folder",
+      "submit for review",
+      "protected copy",
+      "verified",
+      "evidence",
+      "file changed",
+      "reselect",
+      "large file stays in microsoft",
+      "open working folder",
+      "files from sales",
+      "later change from sales"
+    ],
+    "summary": "Files from Sales (Project Files, Tracker and Work) lists the drawings and brief Sales handed over, with their language. A later drawing shows beside the accepted one with Review this change; until then everyone keeps the accepted file. Only the newest reviewed change is current, in any review order. Your task shows what is needed, the one language that applies and the accepted inputs.",
+    "steps": [
+      "From My Work open your task and press Open working folder (English folder or Arabic folder when both apply); it opens the folder in Microsoft under your own sign-in in one click. Hardware-only tasks have no folder.",
+      "Save your export in that folder in Microsoft or the synced Windows folder; a saved file is never submitted by itself.",
+      "Come back to the task tab: the list refreshes once by itself (press Refresh list if you do not see your file), then press Submit for review next to the file you want reviewed, once.",
+      "If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.",
+      "Approving an output approves only the submitted file named on the screen, never a finished video. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder."
+    ],
+    "links": [
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]"
+    ]
+  },
+  {
     "id": "projects-handover",
     "area": "projects",
     "title": "Accept a Sales handover",
@@ -1534,7 +1571,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Read the brief.",
       "Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.",
       "Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.",
-      "If you press Accept twice, the same project opens: a second one is never created."
+      "Accepting twice opens the same project: a second one is never created. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot."
     ],
     "links": [
       {
@@ -3986,7 +4023,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open More at the top, choose Close as won or Close as lost, and fill in the form.",
       "After Won, press the main button to prepare the handover. Write the scope of work: the brief cannot be submitted without it. Check the agency, and choose the Site contact from the enquiry's contacts (add the person under Contacts first if needed).",
       "Submit it, or answer the Project Manager's question and resubmit. When the project exists, Open project takes you to it if you have access.",
-      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet."
+      "The chip My won: handover open on the Enquiries list finds your won enquiries whose handover is not accepted yet. Under Files for delivery on the handover page, choose the drawings and the client brief the project team needs. Upload a separately prepared technical copy first if the original carries prices. Nothing is chosen for you; tick the confirmation for each file (everyone assigned to the project can see it) and press Share with project. Priced orders, quotations and authorising emails cannot be shared this way. A changed drawing is a new file and needs a new choice; if the file it was meant to replace was withdrawn meanwhile, refresh the page and choose the file that is current now. Withdraw stops new access at once, but a file already opened or downloaded cannot be taken back."
     ],
     "links": [
       {
@@ -4397,6 +4434,77 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/sales/proposals"
+    ]
+  },
+  {
+    "id": "sales-commercial-access",
+    "area": "sales",
+    "title": "Who can see an enquiry's value, files and quotations",
+    "keywords": [
+      "who can see the value",
+      "enquiry value",
+      "po not visible",
+      "files visible",
+      "commercial detail",
+      "who can see quotations",
+      "purchase order access",
+      "priced documents",
+      "colleague enquiry",
+      "reassigned enquiry",
+      "can i edit a colleague's enquiry"
+    ],
+    "summary": "Everyone with Sales access in your company can view the company's enquiries, including value, files, proposals and quotations, whoever owns them. Viewing is all it gives: only the owner (or a founder) changes an enquiry, adds its files, chooses files for the project or approves, and only someone allowed to assign owners can reassign it. People outside Sales do not see this detail through their own roles. The audit history needs its own permission.",
+    "steps": [
+      "To change something on a colleague's enquiry, ask the owner or a founder.",
+      "To hand ownership over, a founder or someone with the assign-owner permission uses Assign owner. The former owner can still view it afterwards.",
+      "Priced orders, quotations, proposals and anything linked to a proposal are never shared with the project, even if tagged as a brief.",
+      "Do not type prices into activity notes or chat for the project team to read."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
+    ]
+  },
+  {
+    "id": "sales-file-checklist",
+    "area": "sales",
+    "title": "Collect the client's documents on an enquiry",
+    "keywords": [
+      "documents to collect",
+      "checklist",
+      "client brief",
+      "drawing",
+      "site photos",
+      "chase client",
+      "waiting for the client",
+      "needs revision",
+      "working folder",
+      "open folder",
+      "check now",
+      "choose existing",
+      "add file",
+      "missing"
+    ],
+    "summary": "On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder opens the enquiry's folder in Microsoft under your own sign-in (one click, no sharing link) and Check now is an optional refresh that only looks; neither appears when it is off.",
+    "steps": [
+      "Add each document you need under Documents to collect, with who chases it. A name that is already on the list is refused (\"This document is already on the list\"), whatever its capital letters, and the existing row, with its file, owner and type, is left as it is.",
+      "For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.",
+      "If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.",
+      "Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with \"This document was changed by someone else\" (or \"removed from the list by someone else\") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
     ]
   }
 ];
