@@ -224,4 +224,9 @@ node os-shell-checks/boundary-selftest.mjs && node os-shell-checks/boundary-self
 BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-flow.mjs   # manifest and icons before sign-in, no worker, shortcuts, install sheet, offline bar, 390/820/1280 px light and dark, display session kept on /tv, QR decode (sets and restores one display flag on the local test account fin@)
 BASE_URL=http://127.0.0.1:3100 RESTART_CMD=<script that restarts next start with another VERCEL_GIT_COMMIT_SHA> node os-shell-checks/pwa-update-flow.mjs   # build A to build B on the same address (start the first server with VERCEL_GIT_COMMIT_SHA=aaaaaaa1)
 ```
-Simulated devices only (Playwright emulation); physical-device results are in `docs/enginious-os/modules/pwa-installable-app.md` section 9.
+```bash
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-workflow-flow.mjs   # the four shortcuts against real workflows: content per person, attendance rows before/after, no camera or write, clock, approval, task, scan, sheet fit, focus, standalone Back, spent install prompt
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-resume-flow.mjs     # sign-out then Back, revoked, deactivated, account switch, lost grant, temporary failure, offline
+BASE_URL=http://127.0.0.1:3100 SHOTS_DIR=/tmp/pwa-shots node os-shell-checks/pwa-interrupt-flow.mjs  # offline before an action, committed save with the answer lost, retry, one approval
+```
+After a reset and a seed, run `notify pgrst, 'reload schema'` on the local database before a flow (a stale data-service cache shows "could not load"). Simulated devices only (Playwright emulation); physical-device results are in `docs/enginious-os/modules/pwa-installable-app.md` section 9.

@@ -93,4 +93,24 @@ describe("launcher icons", () => {
     for (let y = 0; y < 300; y++) for (let x = 0; x < 512; x++) { const [r, g, b] = px(big, x, y); if (r < 40 && g > 200 && b > 210) cyan++; }
     expect(cyan).toBeGreaterThan(2000);
   });
+
+  it("glass finish keeps the centre dark and full-bleed icons carry no edge ring or glint", async () => {
+    for (const f of [FILES.i512, FILES.maskable, FILES.apple]) {
+      const img = await load(f);
+      // Dark patch between the symbol and the OS brackets stays dark navy.
+      const cx = Math.round(img.width * 0.5), cy = Math.round(img.height * 0.6);
+      const [r, g, b] = px(img, cx, cy);
+      expect(Math.max(r, g, b)).toBeLessThan(70);
+    }
+    for (const f of [FILES.maskable, FILES.apple]) {
+      const img = await load(f);
+      // Corners and edges: no bright rim or specular glint (max channel stays navy-dark).
+      for (const [x, y] of [[0, 0], [img.width - 1, img.height - 1], [4, 4], [img.width - 5, img.height - 5], [Math.round(img.width * 0.1), Math.round(img.height * 0.1)]]) {
+        expect(Math.max(...px(img, x!, y!).slice(0, 3))).toBeLessThan(90);
+      }
+    }
+    // Rounded icon has a light rim at the top-left edge.
+    const big = await load(FILES.i512);
+    expect(Math.max(...px(big, 256, 2).slice(0, 3))).toBeGreaterThan(80);
+  });
 });

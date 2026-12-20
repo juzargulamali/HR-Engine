@@ -20,6 +20,10 @@ function businessToday(w: World, countryCode: string | null): string {
   return getBusinessDateString(resolveCountryTimeZone(countryCode), new Date(w.nowIso));
 }
 
+function hasProjectAccess(w: World, userId: string, projectId: string): boolean {
+  return !!w.projectAccess[userId] && !!w.projectGrants[userId]?.includes(projectId);
+}
+
 function addDays(date: string, n: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 }
@@ -53,6 +57,8 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
       if (!step) return no(c, "missing_entity");
       if (step.approverId === null) return no(c, "queue_step_no_single_recipient");
       if (step.decision !== "pending") return no(c, "step_not_pending");
+      // Active step only: a step with a lower-ordered pending sibling is not yet theirs (the app creates step N+1 only after N is approved).
+      if (Object.values(w.approvals).some((o) => o.requestId === step.requestId && o.id !== step.id && o.decision === "pending" && o.stepOrder < step.stepOrder)) return no(c, "step_not_active");
       const req = w.leaveRequests[step.requestId];
       if (!req || (req.status !== "submitted" && req.status !== "pending_approval")) return no(c, "request_not_awaiting_decision");
       if (req.requesterId === step.approverId) return no(c, "not_current_approver"); // own request is never theirs to decide (pending.ts isQueueDecisionEligible)
@@ -75,11 +81,12 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
       const c: CategoryId = "task_assigned";
       const t = w.tasks[event.taskId];
       if (!t) return no(c, "missing_entity");
-      if (t.assigneeId !== event.assigneeId) return no(c, "not_current_assignee"); // reassigned since
+      if (t.assigneeId !== event.assigneeId || t.assignmentEventId !== event.eventId) return no(c, "not_current_assignee"); // reassigned since, or a stale earlier assignment event
       if (CLOSED.includes(t.status)) return no(c, "task_closed");
       if (!w.users[t.assigneeId]?.active) return no(c, "recipient_inactive");
-      if (!w.projectAccess[t.assigneeId]) return no(c, "no_project_access");
-      return { send: true, category: c, recipientId: t.assigneeId, dedupeKey: `${c}:${t.id}:${t.assigneeId}` };
+      if (!hasProjectAccess(w, t.assigneeId, t.projectId)) return no(c, "no_project_access");
+      // Key is the assignment event identity: A -> B -> A is three events (three notices); the same event delivered twice is one.
+      return { send: true, category: c, recipientId: t.assigneeId, dedupeKey: `${c}:${t.id}:${t.assigneeId}:${event.eventId}` };
     }
 
     case "task_deadline_check": {
@@ -91,7 +98,7 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
       if (!t.dueDate) return no(c, "no_due_date");
       if (rules.deadlineLeadDays === null) return no(c, "lead_time_unresolved");
       if (!w.users[t.assigneeId]?.active) return no(c, "recipient_inactive");
-      if (!w.projectAccess[t.assigneeId]) return no(c, "no_project_access");
+      if (!hasProjectAccess(w, t.assigneeId, t.projectId)) return no(c, "no_project_access");
       const today = businessToday(w, t.countryCode);
       if (today > t.dueDate) return no(c, "not_due"); // already overdue: the overdue category owns that
       if (today < addDays(t.dueDate, -rules.deadlineLeadDays)) return no(c, "not_due");
@@ -108,7 +115,7 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
       if (!ACTIONABLE.includes(t.status) || t.blocked) return no(c, "task_not_actionable");
       if (!t.dueDate) return no(c, "no_due_date");
       if (!w.users[t.assigneeId]?.active) return no(c, "recipient_inactive");
-      if (!w.projectAccess[t.assigneeId]) return no(c, "no_project_access");
+      if (!hasProjectAccess(w, t.assigneeId, t.projectId)) return no(c, "no_project_access");
       if (!(businessToday(w, t.countryCode) > t.dueDate)) return no(c, "not_overdue");
       return { send: true, category: c, recipientId: t.assigneeId, dedupeKey: `${c}:${t.id}:${t.assigneeId}:${t.dueDate}` };
     }
@@ -121,7 +128,7 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
       if (h.status !== "pm_assigned") return no(c, "handover_not_pm_assigned"); // withdrawn, accepted, clarification_requested, ...
       if (!h.pmUserId) return no(c, "not_intended_recipient");
       if (!w.users[h.pmUserId]?.active) return no(c, "recipient_inactive");
-      if (!w.projectAccess[h.pmUserId]) return no(c, "no_project_access");
+      if (!hasProjectAccess(w, h.pmUserId, h.projectId)) return no(c, "no_project_access");
       return { send: true, category: c, recipientId: h.pmUserId, dedupeKey: `${c}:${h.id}:${h.pmUserId}:${h.pmAssignedAt ?? ""}` };
     }
   }
@@ -129,5 +136,5 @@ export function evaluate(w: World, event: SimEvent, rules: SimRules): Decision {
 
 /** Reasons that mean "you may no longer see this" (denied) rather than "this is no longer pending" (gone), for the on-open check. */
 export const ACCESS_REASONS: readonly SuppressReason[] = [
-  "not_current_approver", "not_current_assignee", "not_intended_recipient", "no_project_access", "recipient_inactive", "not_requester",
+  "not_current_approver", "step_not_active", "not_current_assignee", "not_intended_recipient", "no_project_access", "recipient_inactive", "not_requester",
 ];

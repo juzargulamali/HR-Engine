@@ -44,6 +44,8 @@ export class NotificationSim {
   constructor(world: World, rules: SimRules) { this.world = world; this.rules = rules; }
 
   register(reg: Registration, signedInUserId: string | null = reg.userId): void {
+    // Idempotent per device: the latest registration (owner, opt-outs, subscription) replaces any earlier one for the same device id.
+    this.registrations = this.registrations.filter((r) => r.deviceId !== reg.deviceId);
     this.registrations.push(reg);
     this.deviceSessions[reg.deviceId] = signedInUserId;
   }

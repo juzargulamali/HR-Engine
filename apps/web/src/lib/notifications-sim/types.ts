@@ -52,19 +52,36 @@ export interface ApprovalStep {
   approverId: string | null;
   decision: "pending" | "approved" | "rejected" | "skipped";
   requestId: string;
+  /**
+   * Position in the workflow (approvals.step_order, 20260926000000_phase3_leave_and_approvals.sql line ~162). The app inserts step N+1 only after step N is
+   * approved (decide_leave_approval, lines ~309-322), so the ACTIVE step is the pending one with no lower-ordered pending sibling.
+   */
+  stepOrder: number;
 }
 export type RequestStatus = "draft" | "submitted" | "pending_approval" | "approved" | "rejected" | "cancelled";
 export interface LeaveRequest { id: string; requesterId: string; status: RequestStatus }
 export type TaskStatus = "todo" | "in_progress" | "ready_for_review" | "done" | "cancelled" | "deferred";
-export interface Task { id: string; assigneeId: string; status: TaskStatus; blocked: boolean; dueDate: string | null; countryCode: string | null }
+export interface Task {
+  id: string;
+  /** Project the task belongs to (proj_tasks.project_id); access is checked per project. */
+  projectId: string;
+  /** Identity of the CURRENT assignment (changes every time the assignee is set, including A -> B -> A). Distinguishes a new assignment from a replay. */
+  assignmentEventId: string;
+  assigneeId: string; status: TaskStatus;
+  blocked: boolean;
+  dueDate: string | null;
+  countryCode: string | null;
+}
 export type HandoverStatus = "draft" | "submitted" | "pm_assigned" | "clarification_requested" | "accepted" | "withdrawn";
-export interface Handover { id: string; status: HandoverStatus; pmUserId: string | null; pmAssignedAt: string | null }
+export interface Handover { id: string; projectId: string; status: HandoverStatus; pmUserId: string | null; pmAssignedAt: string | null }
 
 export interface World {
   nowIso: string;
   users: Record<string, SimUser>;
   /** Current project-module access per user. */
   projectAccess: Record<string, boolean>;
+  /** Per-project grants: userId -> project ids they may currently open. Both this and projectAccess must allow. Proposed model; the real per-project check is Unverified. */
+  projectGrants: Record<string, string[]>;
   attendance: Record<string, AttendanceRecord>;
   approvals: Record<string, ApprovalStep>;
   leaveRequests: Record<string, LeaveRequest>;
@@ -87,7 +104,7 @@ export type SimEvent =
   | { kind: "clock_out_check"; recordId: string }
   | { kind: "approval_step_created"; approvalId: string }
   | { kind: "leave_final_decision"; requestId: string }
-  | { kind: "task_assigned"; taskId: string; assigneeId: string }
+  | { kind: "task_assigned"; taskId: string; assigneeId: string; eventId: string }
   | { kind: "task_edited"; taskId: string }
   | { kind: "task_deadline_check"; taskId: string }
   | { kind: "task_overdue_check"; taskId: string }
@@ -95,7 +112,7 @@ export type SimEvent =
 
 export type SuppressReason =
   | "rule_unresolved" | "no_open_record" | "not_due" | "unrelated_event"
-  | "queue_step_no_single_recipient" | "step_not_pending" | "request_not_awaiting_decision" | "not_current_approver"
+  | "queue_step_no_single_recipient" | "step_not_pending" | "step_not_active" | "request_not_awaiting_decision" | "not_current_approver"
   | "not_final" | "not_requester"
   | "not_current_assignee" | "task_closed" | "task_not_actionable" | "no_due_date" | "lead_time_unresolved" | "not_overdue"
   | "handover_not_pm_assigned" | "not_intended_recipient" | "no_project_access"

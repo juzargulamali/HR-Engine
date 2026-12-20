@@ -235,3 +235,6 @@ input:-webkit-autofill:focus {
   border-top-left-radius: 4px;
   pointer-events: none;
 }
+
+/* The resume check (components/pwa/session-guard.tsx) hides everything except its own cover while a restored or long-suspended page is being confirmed; hidden content is also out of reach of keyboard and screen readers. */
+html[data-session-cover] body > *:not([data-session-cover-ui]) { visibility: hidden !important; }

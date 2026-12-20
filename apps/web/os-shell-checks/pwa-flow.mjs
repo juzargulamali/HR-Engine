@@ -44,18 +44,11 @@ async function openMenu(page) {
   ok("sheet has no 'installed' claim", !/you have installed|already installed|is installed/i.test(await sheet.innerText()));
   await page.getByTestId("install-others-toggle").click(); await page.waitForTimeout(500); await page.screenshot({ path: `${SHOTS}/desktop-dark-install-sheet.png` });
   ok("no browser console errors on My Day", page.errors.length === 0, page.errors.join(" | "));
-  // shortcuts open the screens and never act by themselves
-  for (const p of SHORTCUTS) {
+  // The four shortcuts are checked against the real workflows in pwa-workflow-flow.mjs (content per person, attendance rows before/after, no camera, no writes). Here: only that they end on a signed-in screen.
+  for (const [p, re] of [["/attendance-clock", /My Attendance Clock/], ["/projects/work", /You do not have Projects access/], ["/approvals", /Nothing waiting on you/], ["/inventory/scan", /Scan a label/]]) {
     const r = await page.goto(`${BASE}${p}`); await page.waitForLoadState("networkidle");
-    ok(`shortcut ${p} opens a screen for an employee`, r.status() === 200 && !/\/login/.test(page.url()), `${r.status()} ${page.url()}`);
+    ok(`shortcut ${p} shows its screen for an employee (not just a 200)`, r.status() === 200 && new URL(page.url()).pathname === p && re.test(await page.evaluate(() => document.body.innerText)), `${r.status()} ${new URL(page.url()).pathname}`);
   }
-  // the scan screen did not start the camera by itself
-  await page.goto(`${BASE}/inventory/scan`); await page.waitForLoadState("networkidle");
-  ok("Scan QR shortcut does not start the camera", (await page.locator("video").count()) === 0 || !(await page.locator("video").first().evaluate((v) => !!v.srcObject)));
-  // clock screen did not change attendance
-  const before = psql("select count(*) from attendance_records").toString?.() ?? "";
-  await page.goto(`${BASE}/attendance-clock`); await page.waitForLoadState("networkidle");
-  ok("Clock shortcut writes nothing by itself", psql("select count(*) from attendance_records") === before);
   await page.context().close();
   // installed app: entry hidden (standalone emulation)
   const p2 = await newPage(browser, { width: 1280, height: 900 }, "dark");
@@ -68,6 +61,7 @@ async function openMenu(page) {
 // 3. offline notice and reconnect; nothing queued
 {
   const page = await newPage(browser, { width: 390, height: 844 }, "light", { isMobile: true, hasTouch: true }); await login(page, "emp@e2e.local");
+  await page.waitForLoadState("networkidle"); await page.waitForTimeout(1500);
   await page.context().setOffline(true); await page.getByTestId("offline-notice").waitFor({ timeout: 5000 });
   ok("offline: clear connection message", /offline/i.test(await page.getByTestId("offline-notice").innerText()));
   await page.screenshot({ path: `${SHOTS}/phone-light-offline.png` });
@@ -97,12 +91,12 @@ for (const [label, vp, mobile] of [["phone", { width: 390, height: 844 }, true],
   q(`insert into local_auth.credentials (user_id, app_metadata) select u.id, jsonb_build_object('ops_tv', true) from auth.users u where u.email = '${email}' on conflict (user_id) do update set app_metadata = local_auth.credentials.app_metadata || jsonb_build_object('ops_tv', true)`);
   try {
     const page = await newPage(browser); await login(page, email);
-    for (const p of SHORTCUTS) { await page.goto(`${BASE}${p}`); await page.waitForLoadState("networkidle"); ok(`display session: ${p} is kept on the office board`, new URL(page.url()).pathname.startsWith("/tv") || new URL(page.url()).pathname.startsWith("/login"), page.url()); }
+    for (const p of SHORTCUTS) { await page.goto(`${BASE}${p}`); await page.waitForLoadState("networkidle"); ok(`display session: ${p} is kept on the office board`, new URL(page.url()).pathname === "/tv", page.url()); }
     await page.context().close();
   } finally { q(`update local_auth.credentials c set app_metadata = c.app_metadata - 'ops_tv' from auth.users u where u.id = c.user_id and u.email = '${email}'`); }
 }
 
-// 6. QR decoding proof: the component draws a code for the approved address only (rendered in the page by the real component bundle is covered by unit tests; here the generator is decoded)
+// 6. QR decoding: this decodes the generator output only; the code drawn by the rendered sheet is decoded in components/pwa/pwa.test.tsx (the staff URL stays unset in this build, so no code is drawn in the browser here)
 {
   const qr = await import("qrcode"); const url = "https://qr-test.invalid/";
   const png = PNG.sync.read(Buffer.from((await qr.toDataURL(url, { margin: 2, width: 220, errorCorrectionLevel: "M" })).split(",")[1], "base64"));

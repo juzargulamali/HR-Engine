@@ -4,9 +4,13 @@ import { useState, useTransition } from "react";
 import { decideApproval } from "@/lib/actions/approvals";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { interruptedSaveMessage, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 export function DecisionButtons({ approvalId }: { approvalId: string }) {
-  const [pending, startTransition] = useTransition();
+  const [pendingT, startTransition] = useTransition();
+  // Off while a save of unknown outcome has not been compared with the server: a decision is never sent twice by accident.
+  const held = useWritesHeld();
+  const pending = pendingT || held;
   const [error, setError] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -14,16 +18,24 @@ export function DecisionButtons({ approvalId }: { approvalId: string }) {
   function approve() {
     if (!window.confirm("Approve this request?")) return;
     startTransition(async () => {
-      const result = await decideApproval({ approvalId, decision: "approved" });
-      setError(result.error);
+      try {
+        const result = await decideApproval({ approvalId, decision: "approved" });
+        setError(result.error);
+      } catch {
+        setError(interruptedSaveMessage("your decision"));
+      }
     });
   }
 
   function confirmReject() {
     startTransition(async () => {
-      const result = await decideApproval({ approvalId, decision: "rejected", comments: reason.trim() || undefined });
-      setError(result.error);
-      if (!result.error) setRejecting(false);
+      try {
+        const result = await decideApproval({ approvalId, decision: "rejected", comments: reason.trim() || undefined });
+        setError(result.error);
+        if (!result.error) setRejecting(false);
+      } catch {
+        setError(interruptedSaveMessage("your decision"));
+      }
     });
   }
 

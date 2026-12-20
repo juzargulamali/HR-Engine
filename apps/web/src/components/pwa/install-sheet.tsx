@@ -1,17 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Download, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { clearInstallPrompt, listenForInstallPrompt, useInstallPrompt, type BeforeInstallPromptEvent } from "@/lib/pwa/install-prompt";
+export type { BeforeInstallPromptEvent };
 import { GUIDE_ORDER, INSTALL_GUIDES, detectPlatform, isStandaloneDisplay, type PlatformKey } from "@/lib/pwa/platform";
-
-/** The browser's own install prompt (Chrome, Edge, Android). Not in the standard typings. */
-export interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
-}
 
 /**
  * "Install Enginious OS": a lightweight help sheet, opened only when the person asks. It never installs by itself and never nags: closing it leaves nothing behind.
@@ -106,8 +102,10 @@ export function PhoneQr({ url }: { url: string }) {
  */
 export function InstallEntry({ qrUrl, userAgent, maxTouchPoints, standalone, onActivate }: { qrUrl: string | null; userAgent?: string; maxTouchPoints?: number; standalone?: boolean; onActivate?: () => void }) {
   const [open, setOpen] = useState(false);
+  const entry = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
   const [reported, setReported] = useState(false); // the browser said the app was just installed
-  const [nativePrompt, setNativePrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const nativePrompt = useInstallPrompt(); // shared by both mounted account menus, cleared for both once used
   // Read from the browser, not from the server render: false on the server so the menu always hydrates the same way.
   const inApp = useSyncExternalStore(
     () => () => undefined,
@@ -116,22 +114,32 @@ export function InstallEntry({ qrUrl, userAgent, maxTouchPoints, standalone, onA
   );
 
   useEffect(() => {
-    const onPrompt = (e: Event) => { e.preventDefault(); setNativePrompt(e as BeforeInstallPromptEvent); };
-    const onInstalled = () => { setReported(true); setNativePrompt(null); };
-    window.addEventListener("beforeinstallprompt", onPrompt);
+    listenForInstallPrompt();
+    const onInstalled = () => setReported(true);
     window.addEventListener("appinstalled", onInstalled);
-    return () => { window.removeEventListener("beforeinstallprompt", onPrompt); window.removeEventListener("appinstalled", onInstalled); };
+    return () => window.removeEventListener("appinstalled", onInstalled);
   }, []);
 
   if (inApp || reported) return null;
   // The sheet only exists after a tap, so the platform is read from the browser then (never during the server render).
   const platform: PlatformKey = open ? detectPlatform(userAgent ?? navigator.userAgent, maxTouchPoints ?? navigator.maxTouchPoints ?? 0) : "other";
+  const closeSheet = () => {
+    setOpen(false);
+    // The menu item that opened the sheet is inside a closed (inert) menu: return the keyboard to the visible account button of the same menu instead.
+    const t = trigger.current; trigger.current = null;
+    requestAnimationFrame(() => { if (t && t.isConnected) t.focus(); });
+  };
   return (
     <>
       <button
+        ref={entry}
         type="button"
         role="menuitem"
-        onClick={() => { setOpen(true); onActivate?.(); }}
+        onClick={() => {
+          trigger.current = entry.current?.closest<HTMLElement>('[role="menu"]')?.parentElement?.querySelector<HTMLElement>("button[aria-expanded]") ?? null;
+          setOpen(true);
+          onActivate?.();
+        }}
         data-testid="install-entry"
         className="flex min-h-11 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9"
       >
@@ -139,7 +147,7 @@ export function InstallEntry({ qrUrl, userAgent, maxTouchPoints, standalone, onA
         Install Enginious OS
       </button>
       {/* Outside the menu: a closed menu is inert, and an inert parent would make the sheet unusable. */}
-      {open ? createPortal(<InstallSheet open onClose={() => setOpen(false)} platform={platform} nativePrompt={nativePrompt} onNativeDone={() => setNativePrompt(null)} qrUrl={qrUrl} />, document.body) : null}
+      {open ? createPortal(<InstallSheet open onClose={closeSheet} platform={platform} nativePrompt={nativePrompt} onNativeDone={clearInstallPrompt} qrUrl={qrUrl} />, document.body) : null}
     </>
   );
 }

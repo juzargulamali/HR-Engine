@@ -3,7 +3,7 @@
 //   - the symbol is the original raster, its two original tones remapped to two brighter cyan tones (as in build-os-lockups.mjs);
 //   - "OS" is made from the original lettering's own O and S glyphs, flat cyan;
 //   - drawn shapes are only: the navy base, four plain corner-bracket rectangles (Champagne #EBC58D, brackets only),
-//     a soft curved reflection (upper left) and a fine polished edge (rounded variants).
+//     a soft curved reflection (upper left; subtle on full-bleed variants) and, on the rounded variants only, a fine bevelled rim with two specular glints.
 // Outputs:
 //   apps/web/public/pwa/icon-192.png, icon-512.png     rounded-square artwork on transparent corners ("any" purpose)
 //   apps/web/public/pwa/icon-maskable-512.png          full-bleed navy square, artwork inside the central 80% safe zone
@@ -62,11 +62,19 @@ async function render(S, kind, k, file) {
   const rounded = kind === "rounded";
   const r = Math.round(S * 0.22);
 
+  // Glass reflection: a broad soft curved band from the upper-left, fading toward the centre (kept off the symbol's
+  // dark core). Rounded icons get a stronger band with a faint crisp lower edge; full-bleed icons keep it subtle.
+  const a1 = rounded ? 0.21 : 0.08, a2 = rounded ? 0.06 : 0.025;
+  const band = `M0 ${S * 0.04} C${S * 0.12} 0 ${S * 0.3} 0 ${S * 0.8} 0 C${S * 0.66} ${S * 0.07} ${S * 0.36} ${S * 0.2} ${S * 0.2} ${S * 0.38} C${S * 0.1} ${S * 0.5} ${S * 0.03} ${S * 0.62} 0 ${S * 0.74} Z`;
   const base = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><defs>
     <radialGradient id="g" cx="50%" cy="48%" r="75%"><stop offset="0" stop-color="#030812"/><stop offset="0.55" stop-color="#071326"/><stop offset="1" stop-color="#0d2745"/></radialGradient>
-    <linearGradient id="v" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.11"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="v" x1="0" y1="0" x2="0.75" y2="0.9"><stop offset="0" stop-color="#bfe4ff" stop-opacity="${a1}"/><stop offset="0.55" stop-color="#8cc4f0" stop-opacity="${a2}"/><stop offset="1" stop-color="#8cc4f0" stop-opacity="0.01"/></linearGradient>
+    <linearGradient id="vl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfeaff" stop-opacity="${rounded ? 0.2 : 0}"/><stop offset="1" stop-color="#cfeaff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="lr" cx="88%" cy="92%" r="55%"><stop offset="0" stop-color="#5fc8e8" stop-opacity="${rounded ? 0.16 : 0.05}"/><stop offset="1" stop-color="#5fc8e8" stop-opacity="0"/></radialGradient>
   </defs><rect width="${S}" height="${S}" fill="url(#g)"/>
-  <path d="M0 0 H${S * 0.78} C${S * 0.52} ${S * 0.10} ${S * 0.20} ${S * 0.32} 0 ${S * 0.62} Z" fill="url(#v)"/></svg>`);
+  <rect width="${S}" height="${S}" fill="url(#lr)"/>
+  <path d="${band}" fill="url(#v)"/>
+  <path d="M${S * 0.8} 0 C${S * 0.66} ${S * 0.07} ${S * 0.36} ${S * 0.2} ${S * 0.2} ${S * 0.38} C${S * 0.1} ${S * 0.5} ${S * 0.03} ${S * 0.62} 0 ${S * 0.74}" fill="none" stroke="url(#vl)" stroke-width="${Math.max(1, S / 340)}"/></svg>`);
 
   const symW = L(0.66), symH = Math.round((symW * ICON.h) / ICON.w);
   const sym = await png(remapSymbol(crop(ICON.x, ICON.y, ICON.w, ICON.h)), ICON.w, ICON.h).resize(symW, symH, { kernel: "lanczos3" }).png().toBuffer();
@@ -96,11 +104,19 @@ async function render(S, kind, k, file) {
     { input: brackets, left: 0, top: 0 },
   ];
   if (rounded) {
-    const sw = Math.max(1, Math.round(S / 256));
+    // Fine bevelled rim: thin light cyan/blue border, brightest at top-left and bottom-right, plus a dim inner line.
+    const sw = Math.max(1, Math.max(2, Math.round(S / 170)));
     const h = sw / 2;
+    const gl = S * 0.034; // glint half-length
     layers.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><defs>
-      <linearGradient id="e" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9fd8ff" stop-opacity="0.9"/><stop offset="0.45" stop-color="#2a5f8f" stop-opacity="0.45"/><stop offset="1" stop-color="#5fc8e8" stop-opacity="0.8"/></linearGradient></defs>
-      <rect x="${h}" y="${h}" width="${S - sw}" height="${S - sw}" rx="${r - h}" fill="none" stroke="url(#e)" stroke-width="${sw}"/></svg>`), left: 0, top: 0 });
+      <linearGradient id="e" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4efff" stop-opacity="0.95"/><stop offset="0.25" stop-color="#6fb4e6" stop-opacity="0.7"/><stop offset="0.5" stop-color="#1f4f7c" stop-opacity="0.5"/><stop offset="0.75" stop-color="#3f9fcf" stop-opacity="0.75"/><stop offset="1" stop-color="#bfeeff" stop-opacity="0.95"/></linearGradient>
+      <linearGradient id="e2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fc4ff" stop-opacity="0.35"/><stop offset="0.5" stop-color="#0a2a4a" stop-opacity="0.15"/><stop offset="1" stop-color="#7fe0ff" stop-opacity="0.35"/></linearGradient>
+      <radialGradient id="gt" r="50%"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.3" stop-color="#cdeaff" stop-opacity="0.5"/><stop offset="1" stop-color="#cdeaff" stop-opacity="0"/></radialGradient>
+      <radialGradient id="gb" r="50%"><stop offset="0" stop-color="#fff" stop-opacity="0.7"/><stop offset="0.35" stop-color="#bff0ff" stop-opacity="0.3"/><stop offset="1" stop-color="#bff0ff" stop-opacity="0"/></radialGradient></defs>
+      <rect x="${h}" y="${h}" width="${S - sw}" height="${S - sw}" rx="${r - h}" fill="none" stroke="url(#e)" stroke-width="${sw}"/>
+      <rect x="${sw * 2.5}" y="${sw * 2.5}" width="${S - sw * 5}" height="${S - sw * 5}" rx="${r - sw * 2.5}" fill="none" stroke="url(#e2)" stroke-width="${Math.max(1, sw * 0.7)}"/>
+      <ellipse cx="${S * 0.098}" cy="${S * 0.098}" rx="${gl * 2.2}" ry="${gl * 0.8}" transform="rotate(-45 ${S * 0.098} ${S * 0.098})" fill="url(#gt)"/>
+      <ellipse cx="${S * 0.902}" cy="${S * 0.902}" rx="${gl * 1.8}" ry="${gl * 0.7}" transform="rotate(-45 ${S * 0.902} ${S * 0.902})" fill="url(#gb)"/></svg>`), left: 0, top: 0 });
   }
   let img = sharp(base).composite(layers).removeAlpha();
   let buf = await img.png().toBuffer();
