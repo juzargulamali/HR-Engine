@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateMicrosoftFileName } from "./fileTypes";
 import { assessProtectedPermissions } from "./protected";
+import { sameContent } from "./contentRule";
 import { CloudError, type CloudFilePort, type CloudItem, type CloudSubmitView } from "./types";
 
 // Metadata-evidence Protected submission for Microsoft-managed task files. NOT a server action file: nothing here is callable from a browser.
@@ -313,7 +314,7 @@ export async function freshMetadataCheck(ctx: Pick<MetaCtx, "port" | "driveId" |
   try {
     const it = await ctx.port.getItem(rec.itemId);
     if (!it || it.id !== rec.itemId || it.isFolder || it.isShortcut || it.driveId !== ctx.driveId) return { ok: false, retry: false, message: "The protected copy is no longer there, so this cannot be approved." };
-    if (it.versionId !== rec.revision || it.etag !== rec.etag || (rec.ctag !== null && it.contentTag !== rec.ctag) || it.size !== rec.size) return { ok: false, retry: false, message: "The protected copy changed after it was recorded, so this cannot be approved. Ask the submitter to submit again." };
+    if (!sameContent({ revision: it.versionId, etag: it.etag, ctag: it.contentTag, size: it.size }, { revision: rec.revision, etag: rec.etag, ctag: rec.ctag, size: rec.size })) return { ok: false, retry: false, message: "The protected copy changed after it was recorded, so this cannot be approved. Ask the submitter to submit again." };
     // still under the project's Protected area (never moved out)
     let cur: CloudItem | null = it; let hops = 0; let underRoot = false;
     while (cur && hops++ < 8) { if (cur.parentId === ctx.protectedRootId) { underRoot = true; break; } cur = cur.parentId ? await ctx.port.getItem(cur.parentId) : null; }

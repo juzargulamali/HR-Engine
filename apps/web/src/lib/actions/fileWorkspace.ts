@@ -7,7 +7,7 @@ import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFil
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
+import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyRoots, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { openRecordedRevision } from "@/lib/m365/boundOpen";
 import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
@@ -805,7 +805,11 @@ export async function getCloudFileAddress(projectId: string, fileId: string): Pr
   const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
   if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, state: "refused", message: "This file belongs to a different Microsoft library than the one configured, so it is not opened." };
   const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision, etag: null, ctag: null, size: f.size ?? null },
-    async (it) => ((await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened."));
+    async (it) => {
+      const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws);                                // the workspace is still where it was prepared, inside Working and apart from Protected
+      if (moved) return moved;
+      return (await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened.";
+    });
   if (!o2.ok) return { ok: false, state: o2.state === "refused" ? "refused" : o2.state, message: o2.message };
   return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }
@@ -828,6 +832,7 @@ export async function getSubmittedCopyAddress(projectId: string, outputVersionId
   const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: c.protected_item_id, revision: c.protected_version_id, etag: c.protected_etag ?? null, ctag: c.protected_ctag ?? null, size: Number(c.size_bytes) },
     async (it) => {
       if (!root) return null;
+      try { const bad = await verifyRoots(g.rt.deps); if (bad) return bad; } catch { return "The Microsoft folders could not be checked just now, so the copy was not opened. Try again."; }
       let cur: CloudItem | null = it; let hops = 0;
       try { while (cur && hops++ < 8) { if (cur.parentId === root) return null; cur = cur.parentId ? await g.rt.deps.port.getItem(cur.parentId) : null; } } catch { return "The protected copy's place could not be checked just now, so it was not opened. Try again."; }
       return "The protected copy is no longer inside the Protected folder, so it was not opened.";

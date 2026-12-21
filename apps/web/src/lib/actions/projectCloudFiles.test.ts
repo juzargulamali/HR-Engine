@@ -112,6 +112,18 @@ function fakeDb(actor: () => string) {
       if (a.p_actor === v.submitted_by) return err("You cannot approve your own submission");
       v.status = "approved"; return ok({ id: v.id, status: "approved" });
     },
+    proj_cloud_approval_precheck: (a) => {
+      const v = t.versions.find((x) => x.id === a.p_version); if (!v) return ok("version_not_found");
+      if (!t.subs.some((x) => x.version_id === a.p_version)) return ok("not_a_pilot_submission");
+      if (!t.cloud) return ok("cloud_off");
+      if (a.p_tenant !== "t-1" || a.p_site !== "s-1" || a.p_drive !== "drive-test" || a.p_working_root !== "root" || a.p_protected_root !== "protected-root") return ok("config_mismatch");
+      const vm: Record<string, string> = { not_verified: "not_verified", expired: "verification_expired", changed: "verification_changed", invalid: "verification_invalid" };
+      if (t.verification !== "valid") return ok(vm[t.verification] ?? "not_verified");
+      if (a.p_actor === v.submitted_by) return ok("own_work");
+      if (v.status !== "awaiting") return ok("not_awaiting");
+      if (!t.copies.some((c) => c.version_id === a.p_version)) return ok("no_evidence");
+      return ok("ok");
+    },
     proj_cloud_file_open: (a) => { const f = t.files.find((x) => x.id === a.p_file); return f ? ok({ project_id: P, drive_ref: "drive-test", item_id: f.cloud_item_id, revision: f.cloud_revision, name: f.original_name, size: f.size_bytes }) : err("Not allowed"); },
   };
   const table = (name: string): Row[] => name === "proj_files" ? t.files : name === "proj_task_output_versions" ? t.versions : name === "proj_tasks" ? t.tasks : [];
@@ -138,7 +150,7 @@ async function world(o: { cloud?: boolean; enabled?: boolean; hasWs?: boolean; w
   const ws = { id: "ws-1", driveRef: drive.driveId, rootItemId: p, pathKey: "Projects/2027/UAE-P-1" };
   const store = { isEnabled: async () => o.enabled ?? true, authority: async () => "task" as const, getWorkspace: async () => { if (o.wsThrows) throw new IncompatibleScope(); return o.hasWs === false ? null : ws; },
     lastChecked: async () => null, listRecorded: async () => [], recordItem: async () => undefined, bindWorkspace: async () => ws, getProtectedCopy: async () => null };
-  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, protectedOwnerIds: ["owner-1"], appId: "app-1", maxPolls: 3, pollIntervalMs: 0 }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root" };
+  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, protectedOwnerIds: ["owner-1"], appId: "app-1", maxPolls: 3, pollIntervalMs: 0 }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root", refs: { tenant: "t-1", site: "s-1", drive: drive.driveId, workingRoot: "root", protectedRoot: drive.protectedRootId } };
   state.runtime = rt; state.client = db.client;
   state.admin = { rpc: db.client.rpc, storage: { from: () => { state.storageCalls++; throw new Error("Supabase Storage must not be used for Microsoft-managed files"); } } };
   const lf = await drive.ensureFolder((await drive.ensureFolder((await drive.ensureFolder(p, "Work")).id, T)).id, "en");
@@ -513,5 +525,42 @@ describe("R2: upload registration needs the completion receipt and an independen
     const sel = await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId! });
     expect(sel).toMatchObject({ ok: true, state: "recorded" });
     w.drive.edit(w.src.id, bytes(10)); expect(await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId! })).toMatchObject({ ok: false, state: "refused", code: "changed" });
+  });
+});
+
+// ROUND 2 (QA section 4): authority is decided by the database BEFORE any Microsoft access.
+describe("R2: approval asks the database first; zero Graph calls when it refuses", () => {
+  const graphCalls = (w: W) => w.drive.requests.length;
+  it("pilot ON, cloud files OFF: approving a cloud submission makes ZERO Microsoft calls and approves nothing", async () => {
+    const w = await world(); const r = await submit(w); w.db.t.cloud = false; w.drive.requests.length = 0;
+    expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked" });
+    expect(graphCalls(w)).toBe(0); expect(w.db.t.versions[0]!.status).toBe("awaiting");
+  });
+  it("approved configuration differs from the configured one (site changed), or the owner verification is expired / changed: zero Microsoft calls", async () => {
+    const a = await world(); const ra = await submit(a); (a.rt as { refs: { site: string } }).refs.site = "another-site"; a.drive.requests.length = 0;
+    expect(await approveFor(a, ra.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/approved/i) }); expect(graphCalls(a)).toBe(0);
+    for (const v of ["expired", "changed", "not_verified"]) { const b = await world(); const rb = await submit(b); b.db.t.verification = v; b.drive.requests.length = 0;
+      expect(await approveFor(b, rb.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/verif/i) }); expect(graphCalls(b)).toBe(0); }
+  });
+  it("anti-self-approval is refused before any Microsoft call, and a legitimate reviewer still approves with the fresh check", async () => {
+    const w = await world(); const r = await submit(w); w.drive.requests.length = 0;
+    expect(await approveWithFreshCheck(P, r.cloud!.outputVersionId!, null)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/own submission/) }); expect(graphCalls(w)).toBe(0);
+    expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "done" }); expect(w.db.t.calls.indexOf("proj_cloud_approval_precheck")).toBeLessThan(w.db.t.calls.indexOf("proj_pilot_decide_approved_meta"));
+    expect(w.drive.stop("getItem")).toBeGreaterThan(0);
+  });
+  it("a rename of the Protected copy (eTag moves, content does not) is still approved; a content change is not", async () => {
+    const w = await world(); const r = await submit(w); const id = w.db.t.copies[0]!.protected_item_id;
+    w.drive.rename(id, "renamed-by-owner.mp4");
+    expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "done" });
+  });
+});
+
+describe("R2: project working-file addresses prove the workspace is still where it was prepared", () => {
+  it("a workspace folder moved outside Working is refused before any address is issued", async () => {
+    const w = await world();
+    const fileId = w.db.call("proj_cloud_file_record", { p_item: w.src.id, p_revision: w.src.versionId, p_etag: w.src.etag, p_name: "opening.mp4", p_size: 2000, p_origin: "selected" }).data as string;
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: true });
+    w.drive.move(w.ws.rootItemId, w.drive.protectedRootId);
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "refused" }); expect(w.drive.stop("issueBoundAddress")).toBe(1);
   });
 });

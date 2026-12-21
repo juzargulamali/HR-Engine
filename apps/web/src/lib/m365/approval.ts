@@ -6,6 +6,15 @@ import { freshMetadataCheck, safeFolderName } from "./metaSubmission";
 /** The exact folder name of a project in the Protected area. */
 export { safeFolderName };
 
+const PRECHECK_TEXT: Record<string, string> = {
+  version_not_found: "This version could not be found, so it cannot be approved.", not_a_pilot_submission: "This version was not submitted from Microsoft, so this check does not apply.",
+  pilot_off: "The Microsoft file integration is not switched on for you on this record, so this cannot be approved here.", cloud_off: "Microsoft file management is switched off for this company, so this cannot be approved while it is off.",
+  config_mismatch: "The configured Microsoft site, library or folders are not the ones the owner approved, so this cannot be approved. Ask the owner.",
+  not_verified: "The owner's verification of the Protected folder is missing, so this cannot be approved. Ask the owner.", verification_expired: "The owner's verification of the Protected folder has expired, so this cannot be approved. Ask the owner to verify it again.",
+  verification_changed: "The Microsoft site, library or Protected folder changed since the owner's verification, so this cannot be approved. Ask the owner to verify it again.", verification_invalid: "The owner's verification of the Protected folder is not valid, so this cannot be approved. Ask the owner.",
+  not_allowed: "You cannot view the details of this project, so you cannot approve this version.", own_work: "You cannot approve your own submission or work you are assigned to.", not_reviewer: "You are not the reviewer for this version.",
+  not_awaiting: "This version is no longer waiting for approval.", not_current: "A newer version was submitted, so this one can no longer be approved.", no_evidence: "The protected copy is not verified yet, so this cannot be approved.",
+};
 export type ApprovalOutcome = { kind: "ordinary" } | { kind: "blocked"; message: string } | { kind: "done"; data: Record<string, unknown> };
 
 /**
@@ -44,6 +53,14 @@ export async function approveWithFreshCheck(projectId: string, versionId: string
  */
 async function approveMetadata(client: Awaited<ReturnType<typeof db>>, rt: Exclude<Awaited<ReturnType<typeof runtimeFor>>, { off: true }>, companyId: string, versionId: string,
   c: { protected_item_id?: string; protected_version_id?: string; protected_etag?: string; protected_ctag?: string | null; size_bytes?: number; state?: string }, note: string | null): Promise<ApprovalOutcome> {
+  // AUTHORITY FIRST, by the database, before ANY Microsoft read: pilot, company cloud switch, the approved tenant / site / library / roots against the configured ones, the owner's verification,
+  // anti-self-approval, reviewer eligibility, the current version and recorded evidence. Any answer but 'ok' stops here with no Graph call.
+  const adm0 = adminClient(); const { data: who } = await client.auth.getUser();
+  if (!adm0 || !who.user) return { kind: "blocked", message: "The trusted server connection is not configured, so this cannot be approved." };
+  const refs = rt.refs ?? { tenant: "", site: "", drive: rt.deps.driveId, workingRoot: rt.rootFolderId, protectedRoot: rt.deps.protectedRootId ?? "" };
+  const pre = await adm0.rpc("proj_cloud_approval_precheck", { p_actor: who.user.id, p_version: versionId, p_tenant: refs.tenant, p_site: refs.site, p_drive: refs.drive, p_working_root: refs.workingRoot, p_protected_root: refs.protectedRoot });
+  if (pre.error) return { kind: "blocked", message: "The approval could not be checked just now. Nothing was changed. Try again." };
+  if (pre.data !== "ok") return { kind: "blocked", message: PRECHECK_TEXT[String(pre.data)] ?? "This cannot be approved here." };
   if (c.state !== "verified" || !c.protected_item_id || !c.protected_version_id || !c.protected_etag || c.size_bytes == null) return { kind: "blocked", message: "The protected copy is not verified yet, so this cannot be approved." };
   const v = await client.rpc("file_protected_verification_state", { p_company: companyId });
   if (v.error) return { kind: "blocked", message: "The owner's verification of the Protected folder could not be checked, so this cannot be approved yet. Try again." };

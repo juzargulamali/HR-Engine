@@ -16,7 +16,7 @@ import { getEnquiryCloudMode, listEnquiryMicrosoftFiles, openEnquiryMicrosoftFil
 
 const OPP = "00000000-0000-4000-8000-000000000011", REQ = "00000000-0000-4000-8000-000000000012", FILE = "00000000-0000-4000-8000-000000000013", INP = "00000000-0000-4000-8000-000000000014";
 type W = Awaited<ReturnType<typeof world>>;
-async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number; reqFileId?: string | null } = {}) {
+async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number; reqFileId?: string | null; configOk?: boolean } = {}) {
   const drive = new FakeDrive();
   let p = "root"; for (const seg of ["Sales", "2027", "UAE-1"]) p = (await drive.ensureFolder(p, seg)).id;
   drive.requests.length = 0;
@@ -37,6 +37,7 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
     rpc: async (fn: string, args: Record<string, unknown>) => {
       rpcs.push({ fn, args });
       if (fn === "file_cloud_enabled") return o.cloudOn === "error" ? { data: null, error: { message: "x" } } : { data: o.cloudOn ?? true, error: null };
+      if (fn === "file_integration_config_ok") return { data: o.configOk ?? true, error: null };
       if (fn === "crm_file_request_save") { saves.push(args); return { data: REQ, error: null }; }
       if (fn === "crm_cloud_file_open") { const it = pinned.item; return { data: { opportunity_id: OPP, name: it?.name, drive_ref: drive.driveId, item_id: it?.id, revision: it?.versionId }, error: null }; }
       return { data: null, error: null };
@@ -50,7 +51,7 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
     },
     storage: { from: () => { storageCalls.push("storage.from"); return { upload: async () => { storageCalls.push("upload"); return { error: null }; } }; } },
   };
-  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId }, label: "Test", test: true, maxBytes: 1000, rootFolderId: "root" };
+  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId }, label: "Test", test: true, maxBytes: 1000, rootFolderId: "root", refs: { tenant: "t-1", site: "s-1", drive: drive.driveId, workingRoot: "root", protectedRoot: drive.protectedRootId } };
   state.runtime = rt; state.client = client; state.admin = adm;
   return { drive, ws, store, pinned, rpcs, records, recordedBy, saves, storageCalls, client, adm };
 }
@@ -188,7 +189,9 @@ describe("handover: a cleared Microsoft input opens only as the exact cleared re
     const it = w.drive.put(w.ws.rootItemId, "brief.pdf", BYTES);
     const c = w.client as unknown as { rpc: (fn: string, a: Record<string, unknown>) => Promise<unknown> }; const rpc = c.rpc;
     c.rpc = async (fn: string, a: Record<string, unknown>) => fn === "proj_handover_input_access" ? ("error" in access ? { data: null, error: { message: access.error } } : { data: { kind: "cloud", name: "brief.pdf", drive_ref: w.drive.driveId, item_id: it.id, revision: it.versionId, ...access }, error: null }) : rpc(fn, a);
-    (w.adm as unknown as { from: unknown }).from = () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { opportunity_id: OPP, company_id: "co" }, error: null }) }) }) });
+    const rows: Record<string, unknown> = { crm_handover_inputs: { opportunity_id: OPP, company_id: "co", file_id: "f-1" }, crm_files: { cloud_workspace_id: "ws-1" },
+      file_workspaces: { id: "ws-1", root_item_id: w.ws.rootItemId, drive_ref: w.drive.driveId, tenant_ref: "t-1", site_ref: "s-1", path_key: "Sales/2027/UAE-1", scope_kind: "enquiry", scope_id: OPP } };
+    (w.adm as unknown as { from: unknown }).from = (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[t] ?? null, error: null }) }) }) });
     return { w, it };
   }
   it("opens through the app: an address for that revision, no relay", async () => {
@@ -205,11 +208,10 @@ describe("handover: a cleared Microsoft input opens only as the exact cleared re
   });
   it("a file moved out of the Sales working area, or in another library, is not opened", async () => {
     const { w, it } = await handover({});
-    const sales = (await w.drive.getItem((await w.drive.getItem(w.ws.rootItemId))!.parentId!))!.parentId!; (state.runtime as { deps: { rootFolderId: string } }).deps.rootFolderId = sales;   // the working area = the Sales folder
     expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: expect.stringMatching(/^https/) });
     w.drive.move(it.id, w.drive.protectedRootId);
     expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null });
-    const h2 = await handover({ drive_ref: "other-drive" }); expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null, error: expect.stringContaining("configured Microsoft library") }); expect(h2.w.drive.stop("downloadAddress")).toBe(0);
+    const h2 = await handover({ drive_ref: "other-drive" }); expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null, error: expect.stringMatching(/configured Microsoft library|not recorded against/) }); expect(h2.w.drive.stop("downloadAddress")).toBe(0);
   });
 });
 
@@ -254,5 +256,37 @@ describe("R2: Sales upload registration needs the receipt; one file per checklis
     const w = await world({ reqFileId: "11111111-1111-4111-8111-111111111111" }); const it = w.drive.put(w.ws.rootItemId, "b.pdf", BYTES);
     const r = await selectEnquiryMicrosoftFile({ opportunityId: OPP, requestId: REQ, expectedRevision: 1, itemId: it.id, versionId: it.versionId! });
     expect(r).toMatchObject({ ok: false, code: "slot_full" }); expect(w.saves).toEqual([]); expect(w.records.size).toBe(0);
+  });
+});
+
+describe("R2: handover open proves the record binding and the approved configuration before any Microsoft read", () => {
+  async function ho(access: Record<string, unknown> = {}, o: Parameters<typeof world>[0] = {}) {
+    const w = await world(o); const it = w.drive.put(w.ws.rootItemId, "brief.pdf", BYTES);
+    const c = w.client as unknown as { rpc: (fn: string, a: Record<string, unknown>) => Promise<unknown> }; const rpc = c.rpc;
+    c.rpc = async (fn: string, a: Record<string, unknown>) => fn === "proj_handover_input_access" ? { data: { kind: "cloud", name: "brief.pdf", tenant_ref: "t-1", site_ref: "s-1", drive_ref: w.drive.driveId, item_id: it.id, revision: it.versionId, ...access }, error: null } : rpc(fn, a);
+    const rows: Record<string, unknown> = { crm_handover_inputs: { opportunity_id: OPP, company_id: "co", file_id: "f-1" }, crm_files: { cloud_workspace_id: "ws-1" },
+      file_workspaces: { id: "ws-1", root_item_id: w.ws.rootItemId, drive_ref: w.drive.driveId, tenant_ref: "t-1", site_ref: "s-1", path_key: "Sales/2027/UAE-1", scope_kind: "enquiry", scope_id: OPP } };
+    (w.adm as unknown as { from: unknown }).from = (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: rows[t] ?? null, error: null }) }) }) });
+    return { w, it, rows };
+  }
+  it("a handover file moved into ANOTHER enquiry's folder under Working is refused (the original record binding)", async () => {
+    const { w, it } = await ho(); const other = await w.drive.ensureFolder((await w.drive.getItem(w.ws.rootItemId))!.parentId!, "UAE-2");
+    w.drive.move(it.id, other.id);
+    expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null, error: expect.stringMatching(/no longer in the Sales working folder|enquiry/) });
+  });
+  it("a workspace moved outside Working is refused even with the file still inside it", async () => {
+    const { w } = await ho(); w.drive.move(w.ws.rootItemId, w.drive.protectedRootId);
+    expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null });
+    expect(w.drive.stop("issueBoundAddress")).toBe(0);
+  });
+  it("an approved configuration that differs from the configured one, or a record in another site, makes ZERO Microsoft calls", async () => {
+    const a = await ho({}, { configOk: false }); a.w.drive.requests.length = 0;
+    expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null, error: expect.stringMatching(/approved/i) }); expect(a.w.drive.requests).toEqual([]);
+    const b = await ho({ site_ref: "another-site" }); b.w.drive.requests.length = 0;
+    expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null }); expect(b.w.drive.requests).toEqual([]);
+  });
+  it("a project reviewer who is not on the enquiry's pilot list still opens the cleared file (the narrow handover access is kept)", async () => {
+    const { w } = await ho({}, { enabled: false });
+    const r = await openHandoverMicrosoftInput(INP, true); expect(r.error).toBeNull(); expect(r.url).toMatch(/^https:/); expect(w.drive.bytesRelayedThroughServer).toBe(0);
   });
 });
