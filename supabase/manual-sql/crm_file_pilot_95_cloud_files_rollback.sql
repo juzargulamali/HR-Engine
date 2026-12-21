@@ -8,6 +8,9 @@
 -- To get to a state where it can run: turn cloud files OFF (pack 47) or use the emergency switch-off (pack 48); then it still refuses while evidence rows exist. THAT IS DELIBERATE: with Microsoft files in use, the way back is
 -- FORWARD RECOVERY (keep the migration, switch Microsoft file management off, fix forward with a new migration), not removal. After this pack has run on a clean install, the way to bring the feature back is to apply
 -- 20270126000100 again (it is idempotent), after which the verify pack (41) must be all ok.
+-- WHY IT REFUSES AFTER PACK 43: recording a Protected verification (pack 43) writes a permanent, append-only file_cloud_audit row, and so does every cloud switch and every clearing (pack 44, 47). This pack refuses while ANY such
+-- row exists, so it cannot run after pack 43 even once the verification is cleared (pack 44) and cloud files are OFF. Never delete audit rows to get past this: that destroys evidence. The recovery is FORWARD: pack 48
+-- (emergency switch-off) or 47 stops all use, every record stays, and a fix is a new migration. This pack is for a CLEAN install only (nothing switched, verified or recorded yet).
 -- ORDER OF USE: nothing is changed unless the guard passes; the guard and every change below run in ONE transaction. Run the whole file in one go.
 begin;
 do $$
@@ -361,12 +364,12 @@ alter table public.proj_files add constraint proj_files_kind_check check (kind i
 alter table public.crm_files add constraint crm_files_kind_check check (kind in ('file', 'link'));
 alter table public.file_integration_settings drop column if exists cloud_files_enabled, drop column if exists protected_verified_at, drop column if exists protected_verified_by, drop column if exists protected_verified_note,
   drop column if exists protected_verified_tenant, drop column if exists protected_verified_site, drop column if exists protected_verified_library, drop column if exists protected_verified_root;
-alter table public.proj_files drop column if exists cloud_workspace_id, drop column if exists cloud_item_id, drop column if exists cloud_revision, drop column if exists cloud_etag, drop column if exists cloud_origin;
+alter table public.proj_files drop column if exists cloud_ctag, drop column if exists cloud_workspace_id, drop column if exists cloud_item_id, drop column if exists cloud_revision, drop column if exists cloud_etag, drop column if exists cloud_origin;
 alter table public.crm_files drop column if exists cloud_workspace_id, drop column if exists cloud_item_id, drop column if exists cloud_revision, drop column if exists cloud_etag, drop column if exists cloud_origin;
 alter table public.crm_file_clearances drop column if exists cloud_workspace_id, drop column if exists cloud_item_id, drop column if exists cloud_revision;
-alter table public.proj_output_pilot_submissions drop column if exists evidence_kind, drop column if exists source_etag, drop column if exists source_ctag, drop column if exists source_size;
-alter table public.proj_output_protected_copies drop column if exists evidence_kind, drop column if exists protected_etag, drop column if exists protected_ctag, drop column if exists source_etag, drop column if exists source_ctag, drop column if exists attempt_no;
-alter table public.proj_output_approval_checks drop column if exists evidence_kind, drop column if exists protected_item_id, drop column if exists protected_etag, drop column if exists protected_ctag, drop column if exists protected_size;
+alter table public.proj_output_pilot_submissions drop column if exists evidence_kind, drop column if exists source_etag, drop column if exists source_ctag, drop column if exists source_size, drop column if exists visibility_incomplete, drop column if exists visibility_basis_at, drop column if exists visibility_basis_by;
+alter table public.proj_output_protected_copies drop column if exists evidence_kind, drop column if exists protected_etag, drop column if exists protected_ctag, drop column if exists source_etag, drop column if exists source_ctag, drop column if exists attempt_no, drop column if exists visibility_incomplete, drop column if exists visibility_basis_at, drop column if exists visibility_basis_by;
+alter table public.proj_output_approval_checks drop column if exists evidence_kind, drop column if exists protected_item_id, drop column if exists protected_etag, drop column if exists protected_ctag, drop column if exists protected_size, drop column if exists visibility_incomplete, drop column if exists visibility_basis_at, drop column if exists visibility_basis_by;
 alter table public.proj_pilot_submission_claims drop column if exists evidence_kind, drop column if exists source_etag, drop column if exists source_ctag, drop column if exists source_size;
 alter table public.crm_file_clearances alter column storage_path set not null, alter column size_bytes set not null, alter column mime_type set not null;
 alter table public.proj_output_protected_copies alter column sha256 set not null;
@@ -393,19 +396,25 @@ drop function if exists public.file_protected_verification_state(p_company uuid)
 drop function if exists public.file_protected_verification_valid(p_company uuid);
 drop function if exists public.file_settings_cloud_audit();
 drop function if exists public.file_settings_verification_guard();
+drop function if exists public.cloud_same_content(p_rev_a text, p_etag_a text, p_ctag_a text, p_size_a bigint, p_rev_b text, p_etag_b text, p_ctag_b text, p_size_b bigint);
+drop function if exists public.proj_cloud_approval_precheck(p_actor uuid, p_version uuid, p_tenant text, p_site text, p_drive text, p_working_root text, p_protected_root text);
+drop function if exists public.proj_copy_attempt_note_destination(p_actor uuid, p_version uuid, p_attempt integer, p_dest_item text);
+drop function if exists public.proj_copy_attempt_resume(p_actor uuid, p_version uuid);
+drop function if exists public.proj_output_versions_summary(p_versions uuid[]);
+drop function if exists public.proj_task_latest_output(p_task uuid);
 drop function if exists public.proj_cloud_actor_submission(p_actor uuid, p_version uuid);
-drop function if exists public.proj_cloud_copy_register(p_actor uuid, p_version uuid, p_attempt integer, p_source_item text, p_source_revision text, p_source_etag text, p_source_ctag text, p_source_size bigint, p_dest_item text, p_dest_revision text, p_dest_etag text, p_dest_ctag text, p_dest_size bigint);
+drop function if exists public.proj_cloud_copy_register(p_actor uuid, p_version uuid, p_attempt integer, p_source_item text, p_source_revision text, p_source_etag text, p_source_ctag text, p_source_size bigint, p_dest_item text, p_dest_revision text, p_dest_etag text, p_dest_ctag text, p_dest_size bigint, p_dest_parent text, p_dest_created timestamptz, p_visibility_incomplete boolean);
 drop function if exists public.proj_cloud_file_open(p_file uuid);
-drop function if exists public.proj_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_origin text, p_label text);
+drop function if exists public.proj_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_origin text, p_label text, p_ctag text);
 drop function if exists public.proj_cloud_submit_check(p_task uuid, p_workspace uuid);
 drop function if exists public.proj_copy_attempt_mark(p_actor uuid, p_version uuid, p_attempt integer, p_state text);
-drop function if exists public.proj_copy_attempt_note_folder(p_actor uuid, p_version uuid, p_attempt integer, p_folder_item text);
+drop function if exists public.proj_copy_attempt_note_folder(p_actor uuid, p_version uuid, p_attempt integer, p_folder_item text, p_parent_item text);
 drop function if exists public.proj_copy_attempt_start(p_actor uuid, p_version uuid, p_dest_name text);
 drop function if exists public.proj_copy_attempt_state(p_version uuid);
 drop function if exists public.proj_output_cloud_guard();
-drop function if exists public.proj_pilot_decide_approved_meta(p_actor uuid, p_version uuid, p_protected_item text, p_protected_revision text, p_etag text, p_ctag text, p_size bigint, p_note text);
+drop function if exists public.proj_pilot_decide_approved_meta(p_actor uuid, p_version uuid, p_protected_item text, p_protected_revision text, p_etag text, p_ctag text, p_size bigint, p_note text, p_visibility_incomplete boolean);
 drop function if exists public.proj_pilot_submission_claim_meta(p_task uuid, p_client_key text, p_workspace uuid, p_item text, p_revision text, p_etag text, p_ctag text, p_size bigint, p_language text);
-drop function if exists public.proj_pilot_submit_task_output_meta(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid);
+drop function if exists public.proj_pilot_submit_task_output_meta(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid, p_visibility_incomplete boolean);
 
 select (to_regclass('public.file_cloud_audit') is null) as "cloud files removed", (select count(*) from public.file_pilot_participants) as "people kept", (select count(*) from public.file_pilot_scopes) as "records kept";
 commit;

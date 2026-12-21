@@ -2,6 +2,8 @@
 -- file-management migration is not installed (it then only turns the old company switch off). From the next request nothing in Enginious OS uses Microsoft: no folder, upload, copy, open or approval; there is NO
 -- fallback to Supabase for a Microsoft-managed file (it simply cannot be opened until you turn Microsoft on again). Files already in SharePoint, every record, enrolment, audit row, evidence row and the Protected
 -- verification are KEPT exactly as they are (a verification still expires after 90 days). Repeat-safe.
+-- SWITCH-OFF IS NOT ROLLBACK: once any cloud audit row, verification, cloud file or evidence exists, pack 95 refuses for good (it never deletes audit data). Recovery is FORWARD: this pack (or 47) stops all use, nothing is lost,
+-- and a defect is fixed with a NEW migration while Microsoft stays off. Rolling the schema back is possible only on a clean install (pack 95).
 -- TO RESUME later: run pack 49 (history check), then switch the company on again (your own action), then pack 47 for cloud files, and pack 43 if the verification is older than 90 days or was cleared.
 begin;
 do $$

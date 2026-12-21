@@ -126,6 +126,26 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     await expect(c.db.seed(pack(P.clr))).rejects.toThrow(/REFUSED/);
   });
 
+  it("pack 43 warns that its audit entry makes pack 95 refuse for good: warning in the header and as a NOTICE; after pack 44 and cloud OFF pack 95 STILL refuses (audit rows only), and the audit cannot be deleted to get past it", async () => {
+    expect(pack(P.ver)).toMatch(/READ FIRST: THIS PACK MAKES PACK 95 \(THE ROLLBACK\) REFUSE FOR GOOD/);
+    expect(pack(P.ver)).toMatch(/raise notice 'WARNING: recording this verification writes a permanent audit row\. From now on pack 95/);
+    expect(pack(P.ver)).toMatch(/NEVER delete audit rows/);
+    for (const f of [P.clr, P.off, P.rb]) expect(pack(f), f).toMatch(/forward/i);
+    expect(pack(P.rb)).toMatch(/WHY IT REFUSES AFTER PACK 43/);
+    const v = { COMPANY_ID: c.CO, TENANT_ID: T, SHAREPOINT_SITE_ID: S, LIBRARY_DRIVE_ID: D, PROTECTED_FOLDER_ITEM_ID: PR, YOUR_NAME: "Owner A", NOTE_OR_LEAVE_EMPTY: "checked" };
+    await c.db.seed(fill(P.ver, v));
+    await c.db.seed(fill(P.clr, { COMPANY_ID: c.CO }));
+    await c.admin(`update file_integration_settings set cloud_files_enabled = false`);
+    const audit = (await c.q<{ s: string }>(`select string_agg(change, ',' order by id) s from file_cloud_audit`))[0]!.s;
+    expect(audit).toMatch(/verification_recorded.*verification_cleared/);
+    const err = await c.db.seed(pack(P.rb)).then(() => "", (e: Error) => e.message);
+    expect(err).toMatch(/REFUSED: rolling back would destroy or strand data/);
+    expect(err).toMatch(/Cloud audit rows exist/);
+    expect(err).not.toMatch(/Protected verification is recorded|switched ON/);                      // verification cleared and cloud OFF: only the audit remains
+    await expect(c.admin(`delete from file_cloud_audit`)).rejects.toThrow(/append-only/);            // the audit is never deleted to allow a rollback
+    expect((await c.q<{ s: string }>(`select string_agg(change, ',' order by id) s from file_cloud_audit`))[0]!.s).toBe(audit);
+  });
+
   it("pack 45: adds one person to the ACTIVE pilot, refuses the unsafe cases, repeat-safe, re-enrols a removed person", async () => {
     const v = (email: string) => fill(P.person, { COMPANY_ID: c.CO, PERSON_SIGN_IN_EMAIL: email, NOTE_OR_LEAVE_EMPTY: "second" });
     await expect(c.db.seed(pack(P.person))).rejects.toThrow(/REFUSED: replace every <PLACEHOLDER>/);

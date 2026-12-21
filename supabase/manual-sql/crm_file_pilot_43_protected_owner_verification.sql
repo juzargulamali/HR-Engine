@@ -1,3 +1,7 @@
+-- *** READ FIRST: THIS PACK MAKES PACK 95 (THE ROLLBACK) REFUSE FOR GOOD. *** Recording a verification writes a permanent row to file_cloud_audit (the cloud audit is append-only; nothing, including pack 44, ever deletes it).
+-- Pack 95 refuses while ANY cloud audit row exists, so after this pack runs the migration can no longer be rolled back, even after pack 44 (clear) and pack 47 (cloud OFF). That is deliberate: the audit is evidence.
+-- If you may still want to roll the migration back (nothing Microsoft-managed exists yet), do NOT run this pack. After it has run, the way back is FORWARD RECOVERY only: pack 48 (emergency switch-off) or pack 47 (cloud
+-- OFF) stops all use at once, every record and audit row is kept, and any correction is made with a NEW migration. NEVER delete audit rows to get a rollback through.
 -- OWNER-RUN. CHANGES DATA (one settings row). Records the owner's verification of the Protected folder: "I checked in SharePoint that the Protected folder has its OWN permissions and that only the Owners
 -- (and the Enginious OS application) can see it, and that no sharing link exists." Run it ONLY after you have checked that yourself. Microsoft Protected submission and approval stay refused until this is recorded,
 -- and a verification is void after 90 days or as soon as the approved tenant, site, library or Protected root changes (it is then cleared automatically; run this pack again after re-checking).
@@ -17,6 +21,7 @@ declare
   v_by      text := '<YOUR_NAME>';
   v_note    text := '<NOTE_OR_LEAVE_EMPTY>';
 begin
+  raise notice 'WARNING: recording this verification writes a permanent audit row. From now on pack 95 (rollback) refuses, even after pack 44. The way back is forward recovery (pack 47 or 48 to switch off; a new migration to fix). Never delete audit rows.';
   if to_regprocedure('public.file_protected_verification_set(uuid,text,text,text,text,text,text)') is null then
     raise exception 'REFUSED: migration 20270126000100 is not installed. Nothing changed.';
   end if;

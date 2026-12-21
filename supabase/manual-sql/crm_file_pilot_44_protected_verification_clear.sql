@@ -1,3 +1,4 @@
+-- NOTE: clearing writes one more permanent audit row (verification_cleared) and does NOT make pack 95 (rollback) possible again: the audit rows of pack 43 and of this pack stay for good. Forward recovery only (see pack 48).
 -- OWNER-RUN. CHANGES DATA (one settings row). WITHDRAWS the Protected verification: from the next request Protected submission and approval of Microsoft files are refused again until pack 43 is run again.
 -- Use it when anything about the Protected folder's permissions is in doubt. It changes nothing else (the Microsoft switch, the pilot lists and every record stay as they are). Repeat-safe: with nothing recorded it says so.
 -- Type the company id ONCE (replace the <PLACEHOLDER>, keep the quotes). It refuses with a <PLACEHOLDER> still in place, for a malformed id, for a company without a settings row, and when the migration is not installed.
