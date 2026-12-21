@@ -79,6 +79,22 @@ Files from Sales (Project Files, Tracker and Work) lists the drawings and brief 
 4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
 5. Approving an output approves only the submitted file named on the screen, never a finished video. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
 
+## Upload, open and submit task files kept in Microsoft
+- id: projects-microsoft-files
+- area: projects
+- status: published
+- keywords: upload file; open file; download file; check again; copying; submit again; submit for approval; supported file types; large file phone onedrive; file stays in microsoft; file changed; name already exists; file from sales opens
+- links: My Work -> /projects/work; Handovers -> /projects/handovers
+- screens: /projects/[id]/work/tasks/[taskId]
+
+When your company keeps files in Microsoft, the task shows Upload file instead of the older steps. Files go straight to Microsoft and nothing is copied into the app. Video, audio, images, design, 3D, CAD, documents and archives are accepted; programs and macro files are not, and archives are not checked for harmful content. If a type is refused, ask the owner to add it. A file from Sales opens through Enginious OS, never a SharePoint link.
+
+1. Press Upload file under the language and choose one or more files. They upload one after another with progress and a Cancel button. A name already in the folder is never overwritten: upload it as "name (2)" or open the one there. On a phone, for a very large file, use the OneDrive app to save it into the task's folder, then press Refresh.
+2. Press Open to look at a file or Download to save it. The address is made at that moment and is not kept.
+3. Press Submit for approval next to the file. The reviewer sees a protected copy, never your working file. While it is being made the row says Copying: wait, then press Check again (it only looks). After about ten minutes the button becomes Submit again, which starts a fresh copy.
+4. If the file changes while it copies, or before approval, the screen says it changed: submit the latest version. If it says protected submission is not available yet, the owner has not confirmed the Protected folder or the check has expired: tell your Project Manager.
+5. Anyone with access to the SharePoint site can also add or see files in the working folder directly in Microsoft; the app controls only what it shows and what can be submitted. A Sales file you open from Files from Sales shows as changed if Sales edits it: ask Sales to clear the current version.
+
 ## Accept a Sales handover
 - id: projects-handover
 - area: projects

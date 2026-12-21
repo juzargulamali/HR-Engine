@@ -336,6 +336,22 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 3. Press Add version as a draft. If the file went up but the version did not, press Retry: the file is not uploaded again.
 4. After you send it to the client, press Record as sent on that version; record it as accepted when the client accepts it.
 
+## Upload and open files kept in Microsoft on an enquiry
+- id: sales-microsoft-files
+- area: sales
+- status: published
+- keywords: upload file; open file; download file; supported file types; large file phone onedrive; file stays in microsoft; name already exists; brief; drawing; purchase order upload
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.
+
+1. On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in for you. Or choose a file already in the enquiry's Microsoft folder.
+2. A name already in the folder is never overwritten: upload it as "name (2)" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.
+3. Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft.
+4. For the purchase order, use the Upload that the purchase order row keeps; it stays on the usual path.
+5. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft.
+
 ## Who can see an enquiry's value, files and quotations
 - id: sales-commercial-access
 - area: sales

@@ -119,6 +119,7 @@ Items below are from the owner's release notes and the spec register; the code w
 
 | Item | State | Evidence |
 |---|---|---|
+| Microsoft-managed file management (Sales and Projects; branch `claude/sweet-albattani-pojujf`, migration row 89) | Built on the branch, **not merged, not installed hosted, every Microsoft behaviour `Unverified`**; off until the owner switches `cloud_files_enabled` on after the capability diagnostic. SharePoint holds the bytes, Enginious OS holds references, approvals and audit; no Supabase Storage object for such files; historical Supabase files unchanged. The restricted pilot of rows 82 to 88 is separate and ACTIVE (owner-reported) | `modules/commercial-access-and-file-pilot.md` section 9; `modules/m365-owner-deployment-and-rollback.md` |
 | Global notification bell | Deferred; the header has alerts and search only (no bell found in `shell-chrome.tsx`; `notifications` table has no screen, spec D-26) | grep of `shell-chrome.tsx` |
 | Kit-contents checking | Deferred | owner notes; `Unverified` in code |
 | Scheduled-job activation | Deferred (owner decision) except `/api/cron/employment-changes`, registered in `apps/web/vercel.json`; the other six definitions are held; the proxy blocks all but two | `proxy.ts`; install-order |

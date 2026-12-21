@@ -265,3 +265,18 @@ Written against the implementation on the branch (code read; unit, database and 
 ### 11.3 Recount (2026-11-15, confirmed against `main` `5063812`)
 
 Sections 1 to 4: 70 rows. Section 7: 11 rows (71 to 81). Section 8: 2 rows (82, 83). Section 9: 16 rows (84 to 99). Section 10: 3 rows (100 to 102). Section 11: 6 rows (103 to 108). **Total 108**, numbers unique. The six rows of this section are `Documented`.
+
+## 12. Microsoft-managed enquiry files (branch `claude/sweet-albattani-pojujf`; migration `20270126000100`, row 89, **not installed**; local proof only; every Microsoft behaviour `Unverified`; no browser walkthrough)
+
+Shown only when Microsoft file management is ON for the company and the enquiry is in the pilot; otherwise the earlier Add file, Files panel and checklist rows are unchanged. Source: `sales/opportunities/[id]/file-checklist-list.tsx`, `microsoft-file-buttons.tsx`, `files-panel.tsx`, `components/files/microsoft-upload.tsx`, `lib/actions/crmCloudFiles.ts`.
+
+| # | Screen / trigger | URL or trigger | Who can reach it | Reference | Catalogue | Status |
+|---|---|---|---|---|---|---|
+| 109 | Checklist row Add file: Upload file (progress, Cancel, "Upload as name (2)", supported types, large-phone hint) and choose a file already in the enquiry's Microsoft folder; a purchase-order row keeps the Supabase upload | Documents to collect on `/sales/opportunities/[id]` | Owner or founder (list changes); Sales grant reads | `commercial-access-and-file-pilot.md` section 9.8 | `sales.cloud_file.start_upload`, `register_upload`, `select_for_checklist` | Unverified: upload session, resume, duplicate-name refusal, completion identity |
+| 110 | Open and Download on a Microsoft file (checklist row and Files panel) | same page | Sales grant with access to the file | section 9.8 | `sales.cloud_file.open_address` | Unverified: temporary download address |
+| 111 | Open folder (and the folder list) for the enquiry's Microsoft folder | same page | Same | section 9.8 | `sales.cloud_file.open_address` (folder) | Unverified |
+| 112 | Mode notices: cloud mode could not be checked (message only) and off (today's Supabase Add file) | same page | Sales grant | section 9.2 | read-only | Documented |
+
+### 12.1 Recount (confirmed against the branch)
+
+Sections 1 to 4: 70 rows; rows 71 to 108 as in the earlier recounts; this section adds 109 to 112. **Total 112**, numbers unique. Rows 109 to 111 are `Unverified` (real Microsoft behaviour); row 112 is `Documented`. The earlier recount (108) is history.
