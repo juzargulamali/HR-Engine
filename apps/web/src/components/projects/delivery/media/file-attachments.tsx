@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import Link from "next/link";
+import { useEffect, useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Paperclip } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
@@ -8,12 +9,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { linkPlanFile, unlinkPlanFile } from "@/lib/actions/projectsMedia";
+import { getProjectUploadRoute } from "@/lib/actions/projectsFiles";
+import { taskHref } from "@/lib/projects/delivery-plan/inputs";
 import { FILE_ROLE_LABELS, type FileRole, type OsFileLink } from "@/lib/projects/delivery-plan/os";
 import { checkUpload, MEDIA_ACCEPT, MEDIA_ALLOWED_SUMMARY, offeredRoles, sizeText, typeText } from "@/lib/projects/media";
 import { FilePreviewDialog, type PreviewTarget } from "./file-preview-dialog";
 import { usePrivateUpload } from "./use-private-upload";
 
+type UploadRoute = "cloud" | "legacy" | "unknown";
+// One answer per project per page, shared by every row (no query per row). A failed read is not cached.
+const routeCache = new Map<string, Promise<UploadRoute>>();
+function projectRoute(projectId: string): Promise<UploadRoute> {
+  let p = routeCache.get(projectId);
+  if (!p) {
+    p = getProjectUploadRoute(projectId).then((r) => r.route).catch(() => "unknown" as const);
+    routeCache.set(projectId, p);
+    void p.then((r) => { if (r === "unknown" && routeCache.get(projectId) === p) routeCache.delete(projectId); });
+  }
+  return p;
+}
+export function resetUploadRouteCache() { routeCache.clear(); }
+
 export interface FileAttachmentsProps {
+  /** The task behind this row, when there is one: a Microsoft-managed project is uploaded to from that task's page (Your files for this task). */
+  taskId?: string | null;
   projectId: string;
   targetType: "item" | "line" | "input";
   targetId: string;
@@ -33,7 +52,7 @@ export interface FileAttachmentsProps {
  * The files of one activation, requirement or input: attached files (open one to preview it, nothing is fetched before that), "Choose an existing file" and "Upload here".
  * One stored file may be attached in many places; removing one attachment never deletes the file. Only ids are kept: no URL is stored or shown until a click mints one.
  */
-export function FileAttachments({ projectId, targetType, targetId, links, roles, canEdit, readOnly, files }: FileAttachmentsProps) {
+export function FileAttachments({ taskId, projectId, targetType, targetId, links, roles, canEdit, readOnly, files }: FileAttachmentsProps) {
   const uid = useId();
   const router = useRouter();
   const offered = offeredRoles(roles);
@@ -49,6 +68,10 @@ export function FileAttachments({ projectId, targetType, targetId, links, roles,
   const [pending, start] = useTransition();
   const up = usePrivateUpload(projectId);
   const busy = pending || up.busy;
+  // Known before anyone presses anything: a Microsoft-managed project takes new files through the task's Microsoft folder, not here.
+  const [route, setRoute] = useState<UploadRoute | null>(null);
+  useEffect(() => { let live = true; projectRoute(projectId).then((r) => { if (live) setRoute(r); }); return () => { live = false; }; }, [projectId]);
+  const noPrivateUpload = route === "cloud" || route === "unknown";
   const nameOf = (id: string) => files?.find((f) => f.id === id)?.name ?? "File";
 
   async function link(id: string) {
@@ -110,8 +133,15 @@ export function FileAttachments({ projectId, targetType, targetId, links, roles,
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" className="min-h-11" aria-pressed={mode === "existing"} disabled={busy} onClick={() => { setMode(mode === "existing" ? "none" : "existing"); setMsg(null); }}>Choose an existing file</Button>
-            <Button type="button" size="sm" variant="outline" className="min-h-11" aria-pressed={mode === "upload"} disabled={busy} onClick={() => { setMode(mode === "upload" ? "none" : "upload"); setMsg(null); }}>Upload here</Button>
+            {!noPrivateUpload ? (
+              <Button type="button" size="sm" variant="outline" className="min-h-11" aria-pressed={mode === "upload"} disabled={busy} onClick={() => { setMode(mode === "upload" ? "none" : "upload"); setMsg(null); }}>Upload here</Button>
+            ) : null}
           </div>
+          {route === "cloud" ? (
+            <Alert role="status" data-testid="attach-cloud-route">This project&apos;s files are kept in Microsoft, so a new file is not uploaded here.{" "}
+              {taskId ? <>Upload it in <Link href={`${taskHref(projectId, taskId)}#task-working-files`} className="font-medium underline underline-offset-2">Your files for this task</Link> (it goes straight to the project&apos;s Microsoft folder), then attach it here with Choose an existing file.</>
+                : <>There is no task behind this row to upload from. Upload it in a task&apos;s Microsoft folder (Your files for this task), then attach it here with Choose an existing file.</>}</Alert>
+          ) : route === "unknown" ? <Alert variant="warning" role="status" data-testid="attach-route-unknown">Where files for this project are kept could not be checked, so no upload is offered here. Reload to try again. You can still choose an existing file.</Alert> : null}
           {mode !== "none" ? (
             <div className="space-y-2 rounded-md border border-border p-2.5">
               {offered.length > 1 ? (

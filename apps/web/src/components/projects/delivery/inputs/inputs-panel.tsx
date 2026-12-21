@@ -184,7 +184,7 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
         <p data-testid="input-next-action">{next.action}</p>
         {missing.length > 0 ? <p data-testid="input-missing"><span className="font-medium">Missing: </span>{missing.join("; ")}.</p> : null}
       </div>
-      {p.canAttach !== undefined ? <div><FileAttachments projectId={p.projectId} targetType="input" targetId={input.id} links={filesOf(p.extras, "input", input.id)} roles={["reference"]} canEdit={p.canAttach} readOnly={p.readOnly} files={p.files ?? null} /></div> : null}
+      {p.canAttach !== undefined ? <div><FileAttachments taskId={input.assigned_task_id} projectId={p.projectId} targetType="input" targetId={input.id} links={filesOf(p.extras, "input", input.id)} roles={["reference"]} canEdit={p.canAttach} readOnly={p.readOnly} files={p.files ?? null} /></div> : null}
       <div>
         <h5 className="mb-1 text-os-ui font-medium text-muted-foreground">Timeline</h5>
         {events.length === 0 ? <p className="text-os-ui text-muted-foreground">No events yet.</p> : (

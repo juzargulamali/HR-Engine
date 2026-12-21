@@ -9,12 +9,13 @@ const linkPlanFile = vi.fn();
 const unlinkPlanFile = vi.fn();
 const getPlanFilePreview = vi.fn();
 vi.mock("@/lib/actions/projectsMedia", () => ({ linkPlanFile: (...a: unknown[]) => linkPlanFile(...a), unlinkPlanFile: (...a: unknown[]) => unlinkPlanFile(...a), getPlanFilePreview: (...a: unknown[]) => getPlanFilePreview(...a) }));
+const route = vi.fn();
 const prepare = vi.fn();
 const finalize = vi.fn();
-vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: (...a: unknown[]) => prepare(...a), finalizeProjectUpload: (...a: unknown[]) => finalize(...a), getProjectFileUrl: vi.fn() }));
+vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: (...a: unknown[]) => prepare(...a), finalizeProjectUpload: (...a: unknown[]) => finalize(...a), getProjectFileUrl: vi.fn(), getProjectUploadRoute: (...a: unknown[]) => route(...a) }));
 const uploadToSignedUrl = vi.fn();
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl }) } }) }));
-import { FileAttachments, type FileAttachmentsProps } from "./file-attachments";
+import { FileAttachments, resetUploadRouteCache, type FileAttachmentsProps } from "./file-attachments";
 
 HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -22,7 +23,7 @@ HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { th
 const link = (o: Partial<OsFileLink> = {}): OsFileLink => ({ id: "k1", target_type: "item", target_id: "i1", role: "reference", file_id: "f1", label: "Moodboard.png", mime_type: "image/png", kind: "file", size_bytes: 2048, linked_at: "2027-01-01T00:00:00Z", linked_by_name: "Fictional Ada", ...o });
 const base: FileAttachmentsProps = { projectId: "p1", targetType: "item", targetId: "i1", links: [link()], roles: ["reference", "workshop_photo"], canEdit: true, readOnly: false, files: [{ id: "f2", name: "Layout.pdf", kind: "file" }, { id: "f3", name: "Miro board", kind: "link" }] };
 
-beforeEach(() => { refresh.mockReset(); linkPlanFile.mockReset(); unlinkPlanFile.mockReset(); getPlanFilePreview.mockReset(); prepare.mockReset(); finalize.mockReset(); uploadToSignedUrl.mockReset(); });
+beforeEach(() => { resetUploadRouteCache(); route.mockReset(); route.mockResolvedValue({ route: "legacy" }); refresh.mockReset(); linkPlanFile.mockReset(); unlinkPlanFile.mockReset(); getPlanFilePreview.mockReset(); prepare.mockReset(); finalize.mockReset(); uploadToSignedUrl.mockReset(); });
 afterEach(cleanup);
 
 describe("FileAttachments", () => {
@@ -176,5 +177,34 @@ describe("FileAttachments", () => {
   it("never renders a URL for a link before a click", () => {
     render(<FileAttachments {...base} links={[link({ kind: "link", mime_type: null, label: "Miro board", size_bytes: null })]} />);
     expect(document.body.innerHTML).not.toMatch(/(href|src)="https?:/);
+  });
+
+  it("Microsoft-managed: shows the working route before any attempt, no private upload", async () => {
+    route.mockResolvedValue({ route: "cloud" });
+    render(<FileAttachments {...base} taskId="t9" />);
+    const a = await screen.findByRole("link", { name: "Your files for this task" });
+    expect(a.getAttribute("href")).toBe("/projects/p1/work?task=t9#task-working-files");
+    expect(screen.queryByRole("button", { name: "Upload here" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose an existing file" })).toBeTruthy();
+    expect(prepare).not.toHaveBeenCalled();
+  });
+  it("Microsoft-managed with no task: clear text, route flagged missing, still no upload", async () => {
+    route.mockResolvedValue({ route: "cloud" });
+    render(<FileAttachments {...base} />);
+    expect(await screen.findByText(/no task behind this row/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Your files for this task" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Upload here" })).toBeNull();
+  });
+  it("route could not be checked: says so, offers no upload, keeps the picker", async () => {
+    route.mockResolvedValue({ route: "unknown" });
+    render(<FileAttachments {...base} />);
+    expect(await screen.findByTestId("attach-route-unknown")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload here" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose an existing file" })).toBeTruthy();
+  });
+  it("legacy: Upload here stays", async () => {
+    render(<FileAttachments {...base} />);
+    await waitFor(() => expect(route).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Upload here" })).toBeTruthy();
   });
 });

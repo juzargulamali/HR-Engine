@@ -153,7 +153,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </div>
         {extras && (filesOf(extras, "line", l.id).length > 0 || editable(l.section)) ? (
           <div className="min-w-0 md:col-span-5" data-testid={`dp-files-${l.key}`}>
-            <FileAttachments projectId={id} targetType="line" targetId={l.id} links={filesOf(extras, "line", l.id)} roles={l.section === "site" ? ["install_evidence", "workshop_photo", "reference"] : ["reference", "workshop_photo"]} canEdit={editable(l.section)} readOnly={readOnly} files={fileChoices} />
+            <FileAttachments taskId={l.task?.id ?? null} projectId={id} targetType="line" targetId={l.id} links={filesOf(extras, "line", l.id)} roles={l.section === "site" ? ["install_evidence", "workshop_photo", "reference"] : ["reference", "workshop_photo"]} canEdit={editable(l.section)} readOnly={readOnly} files={fileChoices} />
           </div>
         ) : null}
         {att.length > 0 || l.task_pending ? (
