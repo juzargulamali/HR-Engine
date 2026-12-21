@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { addLink } from "@/lib/actions/crm";
+import { getEnquiryUploadRoute } from "@/lib/actions/crmFiles";
+import { registerEnquiryUpload, startEnquiryUpload } from "@/lib/actions/crmCloudFiles";
+import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,15 +53,34 @@ export function AddFileForms({ opportunityId }: { opportunityId: string }) {
   );
 }
 
+const CLOUD_PURPOSES = ["brief", "other"] as const;
+
 function UploadFileForm({ opportunityId }: { opportunityId: string }) {
   const router = useRouter();
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState<string>("other");
+  const [label, setLabel] = useState("");
+  // Where a new file goes is the database's answer (never guessed from the screen): a Microsoft-managed enquiry takes briefs and other files through the Microsoft upload (browser straight to Microsoft); commercial
+  // purposes (proposal, purchase order, authorised e-mail) always keep the private path. The server refuses the private upload of an eligible file for a managed enquiry, so a stale form cannot write one.
+  const [route, setRoute] = useState<"cloud" | "legacy" | "unknown" | null>(null);
+  useEffect(() => { let live = true; getEnquiryUploadRoute(opportunityId).then((r) => { if (live) setRoute(r.route); }).catch(() => { if (live) setRoute("unknown"); }); return () => { live = false; }; }, [opportunityId]);
+  const eligible = (CLOUD_PURPOSES as readonly string[]).includes(purpose);
+  const viaMicrosoft = route === "cloud" && eligible;
+  const blocked = route === "unknown" && eligible;
+  const adapter: DirectUploadAdapter = useMemo(() => ({
+    start: async (name) => { const r = await startEnquiryUpload({ opportunityId, name, purpose: purpose as "brief" | "other" }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, startedAt: r.startedAt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
+    register: async (name, sizeBytes, rc) => {
+      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose: purpose as "brief" | "other", label: label.trim() || undefined, itemId: rc.itemId, startedAt: rc.startedAt });
+      if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
+      return "candidates" in r ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
+    },
+  }), [opportunityId, purpose, label]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || viaMicrosoft || blocked) return;
     const form = e.currentTarget;
     const data = new FormData(form);
     const file = data.get("file");
@@ -73,21 +95,33 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <Field label="File" htmlFor="up-file" help={FILE_RULES_HELP}>
-        <Input id="up-file" name="file" type="file" required accept={CRM_FILE_ACCEPT} disabled={busy} />
-      </Field>
+      {viaMicrosoft ? (
+        <div className="space-y-2" data-testid="add-file-cloud">
+          <Alert role="status" data-testid="add-file-cloud-note">This enquiry&apos;s briefs and other files are kept in Microsoft. The file goes straight to the enquiry&apos;s Microsoft folder from your device; nothing is stored in the normal Sales store.</Alert>
+          <MicrosoftUpload adapter={adapter} onRecorded={() => { setDone("The file was saved in the Microsoft folder."); router.refresh(); }} onRefresh={() => router.refresh()} />
+        </div>
+      ) : blocked ? (
+        <Alert variant="warning" role="alert" data-testid="add-file-unknown">Where this file should be kept could not be checked, so no upload is offered. Reload to try again. Nothing was changed.</Alert>
+      ) : (
+        <Field label="File" htmlFor="up-file" help={FILE_RULES_HELP}>
+          <Input id="up-file" name="file" type="file" required accept={CRM_FILE_ACCEPT} disabled={busy} />
+        </Field>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="What is it" htmlFor="up-purpose" help="Choose what it is so the history can tell a proposal from a purchase order.">
-          <Select id="up-purpose" name="purpose" defaultValue="other" disabled={busy}>{FILE_PURPOSES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</Select>
+          <Select id="up-purpose" name="purpose" value={purpose} onChange={(e) => setPurpose(e.target.value)} disabled={busy}>{FILE_PURPOSES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</Select>
         </Field>
-        <Field label="Label (optional)" htmlFor="up-label"><Input id="up-label" name="label" placeholder="e.g. Proposal v2, signed PO" disabled={busy} /></Field>
+        <Field label="Label (optional)" htmlFor="up-label"><Input id="up-label" name="label" placeholder="e.g. Proposal v2, signed PO" value={label} onChange={(e) => setLabel(e.target.value)} disabled={busy} /></Field>
       </div>
+      {route === "cloud" && !eligible ? <p className="text-xs text-muted-foreground" data-testid="commercial-stays-here">Proposals, purchase orders and authorising e-mails are kept in the normal Sales store, not in Microsoft. Upload it here.</p> : null}
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       {done ? <Alert role="status">{done}</Alert> : null}
-      <div className="flex items-center justify-end gap-3">
-        {busy ? <span role="status" className="text-sm text-muted-foreground">{phaseText}</span> : null}
-        <Button type="submit" disabled={busy}>{busy ? "Working…" : "Upload file"}</Button>
-      </div>
+      {viaMicrosoft || blocked ? null : (
+        <div className="flex items-center justify-end gap-3">
+          {busy ? <span role="status" className="text-sm text-muted-foreground">{phaseText}</span> : null}
+          <Button type="submit" disabled={busy}>{busy ? "Working…" : "Upload file"}</Button>
+        </div>
+      )}
     </form>
   );
 }

@@ -63,7 +63,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
   });
   const single = ctx.languages.length === 1;
   return (
-    <section aria-label="Working files" className="space-y-3 rounded-md border p-3 text-sm" data-testid="task-working-files">
+    <section id="task-working-files" aria-label="Working files" className="space-y-3 rounded-md border p-3 text-sm" data-testid="task-working-files">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Your files for this task{view.mode === "none" || view.mode === "ready" ? <span className="ml-2 text-xs font-normal text-muted-foreground">({view.label})</span> : null}{(view.mode === "none" || view.mode === "ready") && view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
         <span className="text-xs text-muted-foreground" data-testid="task-needs">Needed: {ctx.outputLabel}{single ? <> · <span data-testid="task-language">{LANG_NAME[ctx.languages[0]!]} only</span></> : null}</span>

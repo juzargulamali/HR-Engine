@@ -93,6 +93,36 @@ describe("prepareCrmUpload (nothing is uploaded or recorded unless the declared 
   });
 });
 
+describe("prepareCrmUpload routing guard (a Microsoft-managed enquiry never gets Supabase upload authority for an eligible file)", () => {
+  const base = { opportunityId: OPP, name: "brief.pdf", size: 1000, type: "application/pdf", label: "Brief" };
+  const route = (cloud: unknown) => userRpc.mockImplementation(async (fn: unknown) => (fn === "file_cloud_enabled" ? cloud : { data: [{ intent_id: INTENT, quarantine_path: QPATH }], error: null }));
+  const signed = () => bucket("crm-quarantine").createSignedUploadUrl!.mockResolvedValue({ data: { token: "tok", signedUrl: "https://x", path: QPATH }, error: null });
+  it.each(["brief", "other"])("a stale form for %s on a cloud-ON enquiry is refused BEFORE an intent exists or an upload URL is signed", async (purpose) => {
+    route({ data: true, error: null }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose });
+    expect(r.error).toMatch(/kept in Microsoft/);
+    expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it("cloud OFF or out of the pilot keeps the existing private path unchanged", async () => {
+    route({ data: false, error: null }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose: "brief" })).error).toBeNull();
+    expect(userRpc).toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+  });
+  it("an unreadable routing answer is a retry message, never a silent Supabase write and never 'off'", async () => {
+    route({ data: null, error: { message: "timeout" } }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose: "other" });
+    expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it.each(["proposal", "purchase_order", "authorised_email"])("commercial %s keeps the private path even on a cloud-ON enquiry (and the route is not even asked)", async (purpose) => {
+    route({ data: true, error: null }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose })).error).toBeNull();
+    expect(userRpc).not.toHaveBeenCalledWith("file_cloud_enabled", expect.anything());
+    expect(userRpc).toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+  });
+});
+
 describe("finalizeCrmUpload (a file becomes available only after the server has checked it)", () => {
   function arrives(b: Uint8Array, over: Record<string, unknown> = {}) {
     userRpc.mockImplementation(async (fn: unknown) => (fn === "crm_get_upload_intent" ? { data: [intent(over)], error: null } : { data: "file-id", error: null }));

@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 vi.mock("@/lib/actions/projectsPhase2", () => ({
   saveTaskOutput: vi.fn(), submitTaskOutput: vi.fn(), decideTaskOutput: vi.fn(), linkFeedbackToOutput: vi.fn(), saveSiteActivity: vi.fn(), addSiteActivities: vi.fn(), recordSiteStart: vi.fn(), clearSiteStart: vi.fn(), previewSiteAssignment: vi.fn(), setSiteCrew: vi.fn(), saveShipment: vi.fn(), removeShipment: vi.fn(), setActivityReadiness: vi.fn(), setupProjectTeams: vi.fn(), assignOutputReviewer: vi.fn(),
 }));
-vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: vi.fn(), finalizeProjectUpload: vi.fn(), getProjectFileUrl: vi.fn() }));
+vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: vi.fn(), finalizeProjectUpload: vi.fn(), getProjectFileUrl: vi.fn(), getProjectUploadRoute: vi.fn(async () => ({ route: "legacy" })) }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({}) }));
 vi.mock("@/lib/actions/projectsDeliveryPlan", () => ({
   saveDeliverable: vi.fn(), removeDeliverable: vi.fn(), savePlanLine: vi.fn(), removePlanLine: vi.fn(), delegatePlanSection: vi.fn(), releaseDeliveryPlan: vi.fn(), raisePlanCorrection: vi.fn(), decidePlanCorrection: vi.fn(),

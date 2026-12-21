@@ -143,7 +143,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
                     <ul className="mt-1 space-y-1" aria-label="Files that might be this one" data-testid="upload-candidates">
                       {e.candidates.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-2">
                         <span>{c.name} <span className="text-muted-foreground">{mb(c.sizeBytes)}</span></span>
-                        {adapter.select && c.versionId ? <Button type="button" size="sm" variant="outline" onClick={() => choose(e, c)}>This is my file</Button> : <span className="text-muted-foreground">(cannot be chosen yet)</span>}
+                        {adapter.select && c.versionId ? <Button type="button" size="sm" variant="outline" onClick={() => choose(e, c)}>This is my file</Button> : <span className="text-muted-foreground">{c.versionId ? "(open the Microsoft folder to check it; nothing was recorded)" : "(not ready to choose yet; check again shortly)"}</span>}
                       </li>)}
                     </ul>
                   ) : null}
