@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adminClient } from "./context";
 import { getRuntime } from "./runtime";
-import { CloudError, type CloudItem } from "./types";
+import { openRecordedRevision } from "./boundOpen";
 import { isUnderRoot } from "./service";
 
 // App-mediated open of ONE cleared Microsoft input of a Sales to Projects handover. The database has ALREADY decided (proj_handover_input_access: viewer role, not withdrawn, exact item +
@@ -21,11 +21,7 @@ export async function openClearedCloudInput(client: SupabaseClient, inputId: str
   const rt = await getRuntime({ db: client, admin: adm, companyId: row.company_id, scope: { kind: "enquiry", id: row.opportunity_id }, actorId: au.user?.id ?? "" });
   if ("off" in rt) return { url: null, error: rt.reason };
   if (a.drive_ref !== rt.deps.driveId) return { url: null, error: "This file is not in the configured Microsoft library, so it was not opened." };
-  try {
-    const item: CloudItem | null = await rt.deps.port.getItem(a.item_id);
-    if (!item || item.isFolder || item.isShortcut || item.driveId !== rt.deps.driveId || !(await isUnderRoot(rt.deps, item, rt.deps.rootFolderId))) return { url: null, error: "This file is no longer in the Sales working folder, so it cannot be opened." };
-    if (!item.versionId || item.versionId !== a.revision) return { url: null, error: CHANGED_AFTER_CLEARANCE };
-    const d = await rt.deps.port.downloadAddress(item.id, a.revision);
-    return { url: d.address, error: null };
-  } catch (e) { return { url: null, error: `The file could not be opened (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+  const o2 = await openRecordedRevision(rt.deps.port, rt.deps.driveId, { itemId: a.item_id, revision: a.revision }, async (it) => ((await isUnderRoot(rt.deps, it, rt.deps.rootFolderId)) ? null : "This file is no longer in the Sales working folder, so it cannot be opened."));
+  if (!o2.ok) return { url: null, error: o2.state === "changed" ? CHANGED_AFTER_CLEARANCE : o2.message };
+  return { url: o2.address, error: null };
 }

@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { db, adminClient as admin, scopeOf, runtimeFor } from "@/lib/m365/context";
 import { crmCloudGate } from "@/lib/m365/crm-gate";
 import { isUnderRoot } from "@/lib/m365/service";
-import { CloudError, type CloudItem } from "@/lib/m365/types";
+import { CloudError, TEMP_ADDRESS_NOTICE, type CloudItem } from "@/lib/m365/types";
+import { openRecordedRevision } from "@/lib/m365/boundOpen";
 import { suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
 import { openClearedCloudInput } from "@/lib/m365/crm-cloud-open";
 import { openWorkspaceFolder } from "./fileWorkspace";
@@ -159,7 +160,7 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
 }
 
 /** Open or download a recorded Microsoft file: eligibility is decided by crm_cloud_file_open (company, listed person, can read the enquiry); the item must still be exactly the recorded revision. Returns a short-lived address ONCE. */
-export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{ address: string; expiresAt: string | null; name: string }>> {
+export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{ address: string; expiresAt: string | null; name: string; notice: string }>> {
   if (!uuid.safeParse(fileId).success) return { ok: false, message: "Missing file." };
   const client = await db();
   const o = await client.rpc("crm_cloud_file_open", { p_file: fileId });
@@ -168,13 +169,9 @@ export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{
   const g = await crmCloudGate(client, f.opportunity_id, "read");
   if ("stop" in g) return g.stop;
   if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, message: "This file is not in the configured Microsoft library, so it was not opened." };
-  try {
-    const item = await g.rt.deps.port.getItem(f.item_id);
-    if (!item || item.isFolder || item.isShortcut || item.driveId !== g.rt.deps.driveId || !(await isUnderRoot(g.rt.deps, item, g.ws.rootItemId))) return { ok: false, message: "This file is no longer in the enquiry's folder, so it cannot be opened." };
-    if (item.versionId !== f.revision) return { ok: false, message: "This file was changed in Microsoft after it was recorded. Select the current version on the checklist first." };
-    const d = await g.rt.deps.port.downloadAddress(item.id, f.revision);
-    return { ok: true, message: "", address: d.address, expiresAt: d.expiresAt, name: f.name };
-  } catch (e) { return { ok: false, message: `The file could not be opened (${kindOf(e)}). Nothing was changed. Try again.` }; }
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision }, async (it) => ((await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "This file is no longer in the enquiry's folder, so it cannot be opened."));
+  if (!o2.ok) return { ok: false, message: o2.state === "changed" ? "This file was changed in Microsoft after it was recorded. Select the current version on the checklist first." : o2.message };
+  return { ok: true, message: "", address: o2.address, expiresAt: o2.expiresAt, name: f.name, notice: TEMP_ADDRESS_NOTICE };
 }
 
 /** The enquiry's real Microsoft folder, for the person to open under their OWN Microsoft sign-in (read-only lookup on click). */

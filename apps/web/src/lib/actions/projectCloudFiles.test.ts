@@ -442,3 +442,34 @@ describe("the whole flow moves no bytes through the server and touches no Supaba
     expect(w.drive.requests.filter((r) => r === "readVersion")).toEqual([]);
   });
 });
+
+// ROUND 2 (QA section 3): an address opens EXACTLY the recorded revision, bound to the metadata that was compared.
+describe("R2: temporary addresses are bound to the recorded revision", () => {
+  const record = (w: W) => w.db.call("proj_cloud_file_record", { p_item: w.src.id, p_revision: w.src.versionId, p_etag: w.src.etag, p_name: "opening.mp4", p_size: 2000, p_origin: "selected" }).data as string;
+  it("a file edited between listing and opening is refused (it is not the recorded revision), and no address is issued", async () => {
+    const w = await world(); const fileId = record(w);
+    w.drive.edit(w.src.id, bytes(2100, 9));
+    const a = await getCloudFileAddress(P, fileId);
+    expect(a).toMatchObject({ ok: false, state: "changed" }); expect(w.drive.stop("issueBoundAddress")).toBe(0);
+  });
+  it("a file edited DURING the issuance is refused: the metadata that came with the address is compared", async () => {
+    const w = await world(); const fileId = record(w);
+    w.drive.duringIssue = (id) => { w.drive.duringIssue = null; w.drive.edit(id, bytes(2000, 77)); };
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "changed" });
+  });
+  it("a service that gives no address together with the metadata cannot be bound: refused, never an unbound address", async () => {
+    const w = await world(); const fileId = record(w); w.drive.omitAddressWithMetadata = true;
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "retry" });
+  });
+  it("a rename (eTag changes, cTag and bytes do not) still opens the same revision, with the temporary-address notice", async () => {
+    const w = await world(); const fileId = record(w); w.drive.rename(w.src.id, "opening-v2.mp4");
+    const a = await getCloudFileAddress(P, fileId);
+    expect(a).toMatchObject({ ok: true, name: "opening-v2.mp4", notice: expect.stringMatching(/may keep working until it expires/) });
+  });
+  it("the Protected copy of a submission is opened with the same binding: edited during issuance is refused", async () => {
+    const w = await world(); const r = await submit(w); const vid = r.cloud!.outputVersionId!; const dest = w.db.t.copies[0]!.protected_item_id;
+    w.drive.duringIssue = (id) => { w.drive.duringIssue = null; w.drive.edit(id, bytes(2000, 5)); };
+    expect(await getSubmittedCopyAddress(P, vid)).toMatchObject({ ok: false, state: "changed" });
+    expect(dest).toBeTruthy();
+  });
+});

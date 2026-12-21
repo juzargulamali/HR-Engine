@@ -34,6 +34,8 @@ export type CopyHandle = { monitor: string };
 export type UploadSession = { address: string; expiresAt: string | null };
 /** A temporary pre-authenticated download address. Same rules as an upload address. */
 export type DownloadAddress = { address: string; expiresAt: string | null };
+/** A temporary address issued TOGETHER with the item metadata it belongs to (one service answer), so the caller can compare the metadata to the recorded revision and know the address opens exactly that. Never stored or logged. */
+export type BoundAddress = DownloadAddress & { item: CloudItem };
 export type PermissionEntryKind = "link" | "user" | "group" | "siteGroup" | "application" | "unknown";
 export type PermissionEntry = { kind: PermissionEntryKind; id?: string; roles: string[]; inheritedFromId?: string };
 /** What the service showed about one item's permissions. `readable:false` = the request failed or the body could not be read (retryable, says nothing). `complete` is true only when the listing is known to show every grant; the live adapter always reports false because it sees only what the app is shown. */
@@ -55,6 +57,8 @@ export interface CloudFilePort {
   createUploadSession(parentId: string, name: string): Promise<UploadSession>;
   /** A temporary pre-authenticated address for one item (or one version) so the browser can fetch the bytes directly. Obtained without reading any bytes here. */
   downloadAddress(itemId: string, versionId?: string): Promise<DownloadAddress>;
+  /** The address AND the item's metadata from ONE service answer (Graph: the item response's pre-authenticated download address). For a "current:" revision the address is only ever the one in that answer; if the service does not give one with the metadata, or the metadata is not the requested revision, this throws (`conflict` = drift, `unavailable` = cannot bind) and no address is issued. An earlier real version id gets its version-specific content address. */
+  issueBoundAddress(itemId: string, versionId: string): Promise<BoundAddress>;
   /** Read-only view of an item's permissions as the app is shown them. See PermissionsView. */
   permissionsView(itemId: string): Promise<PermissionsView>;
   /** Can the service PROVE this folder is restricted: read-only for reviewers, no ordinary staff edit or delete, nothing inherited from outside the protected area? "unknown" is never "restricted". */
@@ -91,3 +95,6 @@ export type CloudSubmitView = {
   /** True when the permission listing succeeded but cannot show everything: the submission relies on the owner's verification and is never described as proof. */
   visibilityIncomplete?: boolean;
 };
+
+/** Shown with every temporary address: it cannot be recalled. */
+export const TEMP_ADDRESS_NOTICE = "This is a temporary address for this one file. It may keep working until it expires (about an hour at most), even if the file is changed or your access ends. Do not share it.";

@@ -210,3 +210,15 @@ describe("handover: a cleared Microsoft input opens only as the exact cleared re
     const h2 = await handover({ drive_ref: "other-drive" }); expect(await openHandoverMicrosoftInput(INP, true)).toMatchObject({ url: null, error: expect.stringContaining("configured Microsoft library") }); expect(h2.w.drive.stop("downloadAddress")).toBe(0);
   });
 });
+
+describe("R2: Sales and handover addresses are bound to the recorded revision", () => {
+  it("edit during issuance is refused for a Sales open", async () => {
+    const w = await world(); const it = w.drive.put(w.ws.rootItemId, "a.pdf", BYTES); w.pinned.item = { ...it };
+    w.drive.duringIssue = (id) => { w.drive.duringIssue = null; w.drive.edit(id, new Uint8Array([9, 9])); };
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false });
+  });
+  it("a Sales open carries the temporary-address notice", async () => {
+    const w = await world(); const it = w.drive.put(w.ws.rootItemId, "a.pdf", BYTES); w.pinned.item = { ...it };
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, notice: expect.stringMatching(/temporary address/) });
+  });
+});

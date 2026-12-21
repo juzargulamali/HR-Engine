@@ -1,4 +1,4 @@
-import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
+import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type BoundAddress, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
 
 // Microsoft Graph adapter. EVERY ENDPOINT AND BEHAVIOUR BELOW IS UNVERIFIED against the live service: the Microsoft documentation host was not reachable from the build
 // environment and no tenant was used. The shapes follow the documented v1.0 driveItem / driveItemVersion resources and must be confirmed in the owner's later empty-test-site
@@ -126,6 +126,26 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const to = res.headers.get("Location");
       if (res.status < 300 || res.status >= 400 || !to) { await res.body?.cancel().catch(() => undefined); throw new CloudError("unavailable", `could not get a download address (${res.status})`); }
       return { address: guardUrl(to), expiresAt: null };
+    },
+    async issueBoundAddress(itemId, versionId): Promise<BoundAddress> {
+      // ONE call returns the item metadata and its short-lived pre-authenticated address (@microsoft.graph.downloadUrl), so the address belongs to exactly the metadata that is compared. UNVERIFIED against the live service.
+      if (versionId.startsWith(CUR)) {
+        const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT},@microsoft.graph.downloadUrl`);
+        if (res.status === 404) throw new CloudError("not_found", "item");
+        if (!res.ok) throw new CloudError("unavailable", `could not read the item (${res.status})`);
+        const j = (await res.json().catch(() => null)) as Record<string, any> | null;
+        if (!j || typeof j.id !== "string") throw new CloudError("unavailable", "the item could not be read");
+        const item = toItem(j);
+        if (item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");
+        if (item.versionId !== versionId) throw new CloudError("conflict", "the file is no longer the recorded revision");
+        const to = j["@microsoft.graph.downloadUrl"];
+        if (typeof to !== "string") throw new CloudError("unavailable", "the service gave no address together with the metadata, so the address cannot be tied to this revision");
+        return { address: guardUrl(to), expiresAt: null, item };
+      }
+      const item = await this.getItem(itemId);
+      if (!item || item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");
+      const a = await this.downloadAddress(itemId, versionId);                               // a real earlier version has its own content address
+      return { ...a, item };
     },
     async permissionsView(itemId): Promise<PermissionsView> {
       // A failed request, a timeout, a refusal or an unreadable body is NOT the same as an empty list: it is `readable:false`. A listing that worked is still never `complete` here: the app

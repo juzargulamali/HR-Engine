@@ -9,7 +9,8 @@ import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { CloudError, MICROSOFT_MAX_UPLOAD_BYTES, SUBMIT_UNAVAILABLE, type CloudItem, type CloudSubmitView } from "@/lib/m365/types";
+import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { CloudError, MICROSOFT_MAX_UPLOAD_BYTES, SUBMIT_UNAVAILABLE, TEMP_ADDRESS_NOTICE, type CloudItem, type CloudSubmitView } from "@/lib/m365/types";
 import { validateMicrosoftFileName, suggestAlternativeName } from "@/lib/m365/fileTypes";
 import { checkMetadataSubmission, submitMetadataExport, type MetaCtx } from "@/lib/m365/metaSubmission";
 import { safeFolderName } from "@/lib/m365/approval";
@@ -728,7 +729,7 @@ export async function listTaskSubmissions(projectId: string, taskId: string): Pr
 }
 
 // ---------------------------------------------------------------------------------------------------------------- on-demand open / download addresses
-export type FileAddress = { ok: true; address: string; expiresAt: string | null; name: string; sizeBytes: number | null } | { ok: false; state: "refused" | "off" | "retry" | "changed"; message: string };
+export type FileAddress = { ok: true; address: string; expiresAt: string | null; name: string; sizeBytes: number | null; /** Shown with the address: it is temporary but cannot be recalled. */ notice: string } | { ok: false; state: "refused" | "off" | "retry" | "changed"; message: string };
 
 async function projectRuntime(client: SupabaseClient, projectId: string): Promise<{ rt: Live; scope: Scope; ws: Workspace } | { stop: Extract<FileAddress, { ok: false }> }> {
   const scope = await scopeOf(client, "project", projectId);
@@ -759,12 +760,10 @@ export async function getCloudFileAddress(projectId: string, fileId: string): Pr
   if (f.project_id !== projectId || !f.item_id || !f.revision) return { ok: false, state: "refused", message: "This file does not belong to this project." };
   const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
   if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, state: "refused", message: "This file belongs to a different Microsoft library than the one configured, so it is not opened." };
-  try {
-    const it = await g.rt.deps.port.getItem(f.item_id);
-    if (!it || it.isFolder || !(await isUnderRoot(g.rt.deps, it, g.ws.rootItemId))) return { ok: false, state: "refused", message: "The file is no longer in the project's working folder, so it was not opened." };
-    const a = await g.rt.deps.port.downloadAddress(it.id, f.revision);
-    return { ok: true, address: a.address, expiresAt: a.expiresAt, name: it.name, sizeBytes: it.size };
-  } catch (e) { return { ok: false, state: e instanceof CloudError && e.kind === "not_found" ? "changed" : "retry", message: e instanceof CloudError && e.kind === "not_found" ? "That revision of the file no longer exists." : `Microsoft could not issue an address just now (${e instanceof CloudError ? e.kind : "unavailable"}). Try again.` }; }
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision, etag: null, ctag: null, size: f.size ?? null },
+    async (it) => ((await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened."));
+  if (!o2.ok) return { ok: false, state: o2.state === "refused" ? "refused" : o2.state, message: o2.message };
+  return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }
 
 /**
@@ -781,12 +780,14 @@ export async function getSubmittedCopyAddress(projectId: string, outputVersionId
   if (c.project_id !== projectId) return { ok: false, state: "refused", message: "This version does not belong to this project." };
   if (c.evidence_kind !== "metadata" || c.state !== "verified" || !c.protected_item_id || !c.protected_version_id) return { ok: false, state: "refused", message: "This copy is not available to open here." };
   const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
-  try {
-    const it = await g.rt.deps.port.getItem(c.protected_item_id);
-    if (!it || it.isFolder || it.isShortcut || it.driveId !== g.rt.deps.driveId || it.versionId !== c.protected_version_id || it.etag !== c.protected_etag || it.size !== Number(c.size_bytes) || (c.protected_ctag != null && it.contentTag !== c.protected_ctag))
-      return { ok: false, state: "changed", message: "The protected copy is no longer exactly what was recorded, so it was not opened." };
-    if (g.rt.deps.protectedRootId) { let cur: CloudItem | null = it; let hops = 0; let under = false; while (cur && hops++ < 8) { if (cur.parentId === g.rt.deps.protectedRootId) { under = true; break; } cur = cur.parentId ? await g.rt.deps.port.getItem(cur.parentId) : null; } if (!under) return { ok: false, state: "changed", message: "The protected copy is no longer inside the Protected folder, so it was not opened." }; }
-    const a = await g.rt.deps.port.downloadAddress(it.id, c.protected_version_id);
-    return { ok: true, address: a.address, expiresAt: a.expiresAt, name: it.name, sizeBytes: it.size };
-  } catch (e) { return { ok: false, state: "retry", message: `Microsoft could not issue an address just now (${e instanceof CloudError ? e.kind : "unavailable"}). Try again.` }; }
+  const root = g.rt.deps.protectedRootId;
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: c.protected_item_id, revision: c.protected_version_id, etag: c.protected_etag ?? null, ctag: c.protected_ctag ?? null, size: Number(c.size_bytes) },
+    async (it) => {
+      if (!root) return null;
+      let cur: CloudItem | null = it; let hops = 0;
+      try { while (cur && hops++ < 8) { if (cur.parentId === root) return null; cur = cur.parentId ? await g.rt.deps.port.getItem(cur.parentId) : null; } } catch { return "The protected copy's place could not be checked just now, so it was not opened. Try again."; }
+      return "The protected copy is no longer inside the Protected folder, so it was not opened.";
+    });
+  if (!o2.ok) return { ok: false, state: o2.state === "changed" ? "changed" : o2.state, message: o2.state === "changed" ? "The protected copy is no longer exactly what was recorded, so it was not opened." : o2.message };
+  return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }

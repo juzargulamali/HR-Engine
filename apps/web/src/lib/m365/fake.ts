@@ -1,4 +1,4 @@
-import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type DownloadAddress, type Page, type PermissionsView, type UploadSession } from "./types";
+import { CloudError, type CloudFilePort, type BoundAddress, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type DownloadAddress, type Page, type PermissionsView, type UploadSession } from "./types";
 
 // An in-memory drive for tests: the same contract as the real adapter, with failure injection and request counting. It is never used outside tests.
 type Stored = { item: CloudItem; versions: { v: CloudVersion; bytes: Uint8Array }[] };
@@ -234,6 +234,19 @@ export class FakeDrive implements CloudFilePort {
     if (!v) return { status: 404 };
     this.directDownloadBytes += v.bytes.length;
     return { status: 200, bytes: v.bytes };
+  }
+  /** Test hooks: run a function in the middle of an issuance (after the request arrived, before the answer is built) = an edit DURING issuance; or answer without an address (the service gave none with the metadata). */
+  duringIssue: ((itemId: string) => void) | null = null;
+  omitAddressWithMetadata = false;
+  async issueBoundAddress(itemId: string, versionId: string): Promise<BoundAddress> {
+    this.count("issueBoundAddress"); this.maybeFail("issueBoundAddress", () => undefined);
+    this.duringIssue?.(itemId);
+    const s = this.items.get(itemId); if (!s || s.item.isFolder || s.item.isShortcut) throw new CloudError("not_found", "item");
+    if (this.omitAddressWithMetadata) throw new CloudError("unavailable", "no address with the metadata");
+    if (!s.versions.some((x) => x.v.id === versionId)) throw new CloudError("not_found", "version");
+    const token = this.id("dl"); const expiresAt = this.nowMs() + 5 * 60 * 1000;
+    this.downloads.set(token, { itemId, versionId, expiresAt });
+    return { address: `https://fake-download.sharepoint.com/dl/${token}`, expiresAt: new Date(expiresAt).toISOString(), item: { ...s.item } };
   }
   // ---- permissions as the app is shown them ----
   setPermissions(itemId: string, view: Partial<PermissionsView>) { this.permissions.set(itemId, { readable: true, complete: true, entries: [], ...view }); }

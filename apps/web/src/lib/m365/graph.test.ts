@@ -151,3 +151,23 @@ describe("graph adapter", () => {
     await expect(bad.adapter.readVersion("i", "2.0", 10)).rejects.toThrow(/does not point at Microsoft/);
   });
 });
+
+describe("graph adapter: address bound to metadata (Round 2)", () => {
+  const item = (cTag: string, extra: Record<string, unknown> = {}) => ({ id: "i1", name: "a.mp4", file: {}, cTag, eTag: "E1", parentReference: { id: "p", driveId: "drive-1" }, size: 3, ...extra });
+  it("takes the address from the SAME item response as the metadata (one call, no /content request)", async () => {
+    const { calls, adapter } = mk(() => json(item("C1", { "@microsoft.graph.downloadUrl": "https://contoso.sharepoint.com/dl?tempauth=x" })));
+    const b = await adapter.issueBoundAddress("i1", "current:C1");
+    expect(calls).toHaveLength(1); expect(calls[0]!.url).toContain("downloadUrl"); expect(calls[0]!.url).not.toContain("/content");
+    expect(b.item.versionId).toBe("current:C1"); expect(b.address).toContain("contoso.sharepoint.com");
+  });
+  it("refuses drift (conflict) when the metadata is no longer the requested revision, and issues nothing when no address comes with the metadata", async () => {
+    const drift = mk(() => json(item("C2", { "@microsoft.graph.downloadUrl": "https://contoso.sharepoint.com/dl" })));
+    expect(((await drift.adapter.issueBoundAddress("i1", "current:C1").catch((e) => e)) as CloudError).kind).toBe("conflict");
+    const none = mk(() => json(item("C1")));
+    expect(((await none.adapter.issueBoundAddress("i1", "current:C1").catch((e) => e)) as CloudError).kind).toBe("unavailable");
+  });
+  it("refuses an address that does not point at Microsoft", async () => {
+    const { adapter } = mk(() => json(item("C1", { "@microsoft.graph.downloadUrl": "https://evil.example/dl" })));
+    await expect(adapter.issueBoundAddress("i1", "current:C1")).rejects.toThrow(/does not point at Microsoft/);
+  });
+});
