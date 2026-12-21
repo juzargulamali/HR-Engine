@@ -14,7 +14,7 @@ Your own leave balances and requests are on the My Leave page, and a new request
 
 1. Open My Leave.
 2. Press the button for a new request and fill it in.
-3. Under a request's status, "Awaiting approval." means it is with an approver now. "Submitted." alone means the page could not confirm that yet: refresh, and ask HR if it stays that way.
+3. Under a request's status, "Awaiting approval." means it is with an approver now. "Not confirmed with an approver yet." means the page could not confirm that: refresh, and ask HR if it stays that way.
 
 ## Clock in and out
 - id: people-clock
@@ -28,7 +28,7 @@ Your own clock in and clock out are on My Attendance Clock; your own attendance 
 
 1. Open My Attendance Clock to clock in or out.
 2. Open My Attendance to see your record.
-3. If either page says "Could not load", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out.
+3. If either page says "Could not load", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session.
 
 ## Expense claims
 - id: people-claims
@@ -309,7 +309,7 @@ A payroll run is held when it has a leave-encashment line, which is a number of 
 
 Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.
 
-1. Open Payroll and open the run. If it was never sent to an approver, the page says "Ready to send for approval." and shows Send for approval.
+1. Open Payroll and open the run. If it was never sent to an approver, the page says "Ready to send for approval." and shows Send for approval (the line goes away while the send is in progress).
 2. Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.
 3. If the page says "We couldn't confirm the change. Refresh to check the status.", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.
 4. The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason.

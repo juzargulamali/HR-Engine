@@ -119,13 +119,15 @@ export default async function AttendanceClockPage() {
   }
 
   // A failed read is not "not clocked in": no Clock in button is offered on an unknown state (the database also blocks a second open session).
-  if (openSessionError || openSegmentError) {
+  // An open session with no current segment is the same unknown state (it would read "Not clocked in" above Clock Out): nothing is offered on it.
+  const noCurrentSegment = !!openSession && !openSegment && !openSegmentError;
+  if (openSessionError || openSegmentError || noCurrentSegment) {
     return (
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-semibold">My Attendance Clock</h1>
         </div>
-        <LoadError what="your clock status" retryHref="/attendance-clock" note="Reload before clocking in; this is a problem loading the information, not a status of Not started." />
+        <LoadError what="your clock status" retryHref="/attendance-clock" note={noCurrentSegment ? "You have an open session, but its current work mode could not be read. You are not shown as clocked out. Try again; if it stays like this, ask HR to check today's session." : "Reload before clocking in; this is a problem loading the information, not a status of Not started."} />
       </div>
     );
   }
@@ -162,7 +164,7 @@ export default async function AttendanceClockPage() {
       <Card>
         <CardHeader>
           <CardTitle>
-            {openSession && openSegment ? (
+            {openSession ? (
               <span className="flex items-center gap-2">
                 <Badge variant="success">Clocked in</Badge>
                 since {formatBusinessTime(timeZone, new Date(openSession.clock_in_at))} (

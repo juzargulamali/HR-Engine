@@ -104,8 +104,8 @@ export function RunActions({
             </Button>
           ) : null}
         </div>
-        {/* One reason at a time: "Ready" only while the button can be pressed; a held run says only why it is held. */}
-        {status === "submitted" && needsRouting && !onHold ? (
+        {/* One reason at a time: "Ready" only while the button can be pressed (not while a send is in progress); a held run says only why it is held. */}
+        {status === "submitted" && needsRouting && !onHold && !pending ? (
           <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Ready to send for approval.</span> This run was submitted but never reached an approver. Sending it changes nothing else about the run.</p>
         ) : null}
         {onHold && status === "submitted" && needsRouting ? (

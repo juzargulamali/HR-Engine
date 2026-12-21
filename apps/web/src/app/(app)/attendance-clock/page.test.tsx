@@ -69,6 +69,16 @@ describe("My Attendance Clock: failed reads", () => {
     expect(html).not.toContain("data-controls");
   });
 
+  it("an open session whose current segment reads as none: never 'Not clocked in' above Clock Out; the load error and retry, no clock action", async () => {
+    tables = { ...tables, attendance_segments: inTurn(row(null), rows([SEGMENT])) };   // the read succeeds and finds no open segment
+    const html = await page();
+    expect(html).toContain("Could not load your clock status");
+    expect(html).toContain("open session");
+    expect(html).toContain('href="/attendance-clock"');
+    expect(html).not.toContain("Not clocked in");
+    expect(html).not.toContain("data-controls");
+  });
+
   it("the clock state itself cannot be read: no clock action (unchanged)", async () => {
     tables = { ...tables, attendance_sessions: failing() };
     const html = await page();

@@ -8,8 +8,13 @@ describe("statusNextAction", () => {
     expect(statusNextAction("pending_approval", { queued: true })).toBe("Awaiting approval.");
   });
   it("without that evidence the status alone is not proof an approver received it", () => {
-    expect(statusNextAction("submitted")).toBe("Submitted.");
-    expect(statusNextAction("submitted", { queued: false })).toBe("Submitted.");
+    for (const s of ["submitted", "pending_approval"]) {
+      expect(statusNextAction(s)).toBe("Not confirmed with an approver yet.");
+      expect(statusNextAction(s, { queued: false })).toBe("Not confirmed with an approver yet.");
+      expect(statusNextAction(s)).not.toMatch(/approver's decision|Awaiting approval/);
+      // The badge above the line already reads "submitted" / "pending approval": the line never repeats it.
+      expect(statusNextAction(s).toLowerCase()).not.toContain(s.replace(/_/g, " "));
+    }
     expect(statusNextAction("submitted")).not.toMatch(/enter the approval queue/);
   });
   it("a decided or draft request is never said to be awaiting approval", () => {

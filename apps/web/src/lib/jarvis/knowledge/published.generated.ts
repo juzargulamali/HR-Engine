@@ -706,7 +706,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open My Leave.",
       "Press the button for a new request and fill it in.",
-      "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Submitted.\" alone means the page could not confirm that yet: refresh, and ask HR if it stays that way."
+      "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Not confirmed with an approver yet.\" means the page could not confirm that: refresh, and ask HR if it stays that way."
     ],
     "links": [
       {
@@ -741,7 +741,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open My Attendance Clock to clock in or out.",
       "Open My Attendance to see your record.",
-      "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out."
+      "If either page says \"Could not load\", it is a loading problem, not an empty record or a status of Not clocked in: press Try again before clocking in or out. The clock page says the same when you have an open session whose current work mode it cannot find; if Try again does not clear it, ask HR to check today's session."
     ],
     "links": [
       {
@@ -1388,7 +1388,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.",
     "steps": [
-      "Open Payroll and open the run. If it was never sent to an approver, the page says \"Ready to send for approval.\" and shows Send for approval.",
+      "Open Payroll and open the run. If it was never sent to an approver, the page says \"Ready to send for approval.\" and shows Send for approval (the line goes away while the send is in progress).",
       "Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.",
       "If the page says \"We couldn't confirm the change. Refresh to check the status.\", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.",
       "The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason."
