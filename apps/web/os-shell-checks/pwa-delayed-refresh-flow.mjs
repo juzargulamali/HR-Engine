@@ -1,6 +1,8 @@
-// Stage 6A third correction (QA-3): a DELAYED page read must never lift the cover or release a save hold that belongs to a newer check.
-// Next.js runs router.refresh() calls ONE AT A TIME (an action queue): the second read is not even sent until the first has been applied. This script records that trace (when each
-// read was asked for, sent, delivered) and then checks the two orderings QA found, plus Check again during a pending read and a read whose DATA fails after identity and layout succeed.
+// Stage 6A third correction (QA-3), kept after the ordinary-return correction: a DELAYED page read must never release a save hold that belongs to a newer check.
+// The return-cover cases (1a and 1b: the resume cover) were removed with the cover itself (owner decision of 2026-12-20, see pwa-return-flow.mjs); the cases below concern the save lock of
+// connection-status.tsx and are unchanged: older reads do not release newer holds (2), Check again during a pending read (3), a failed screen-data read keeps an uncertain save locked and the
+// 390 / 430 px recovery layout with a normal touch tap (4, 4b), an offline save refused locally (5), and duplicate clock-in prevention (one request, one record) throughout.
+// Next.js runs router.refresh() calls ONE AT A TIME (an action queue). This script records that trace (when each read was asked for, sent, delivered).
 // A "prepared" read is one the server has already rendered (route.fetch) whose answer the script delivers later, so a stale screen is what arrives late.
 // LOCAL STACK ONLY. Fictional accounts. Local grant rows / one local table privilege are changed and restored. Simulated devices (Chromium emulation).
 import { chromium, newPage, login, BASE, psql } from "./lib.mjs";
@@ -25,7 +27,6 @@ const back = (page) => page.evaluate(() => { Object.defineProperty(document, "vi
 const body = (page) => page.evaluate(() => document.body.innerText);
 const mark = (page) => page.locator("[data-testid=build-marker]").getAttribute("data-read-mark").catch(() => null);
 const info = (n, d) => { results.push({ name: n, pass: null, detail: d }); console.log(`INFO ${n} :: ${d}`); note(`INFO ${n} :: ${d}`); };
-const cover = (page) => page.evaluate(() => document.documentElement.dataset.sessionCover ?? null);
 
 /** Requests of one kind. mode "hold": not sent until release. mode "prepare": sent to the server AT ONCE (the server renders now), the answer is kept and delivered on release. */
 function gate(page, label, test, mode = "hold") {
@@ -42,57 +43,9 @@ function gate(page, label, test, mode = "hold") {
     off: async () => { on = false; while (q.length) { const h = q.shift(); if (h.response) await h.route.fulfill({ response: h.response }).catch(() => {}); else await h.route.continue().catch(() => {}); } },
   };
 }
-/** Private content hidden AND unusable: not visible, and a typing attempt fails. */
-const locked = async (page, sel) => { const visible = await page.locator(sel).first().isVisible().catch(() => false); const typed = await page.locator(sel).first().fill("x", { timeout: 300 }).then(() => true, () => false); return !visible && !typed; };
 const open = async (path, vp = { width: 1280, height: 900 }, opts = {}) => { const page = await newPage(browser, vp, "light", opts); await login(page, EMP); await page.goto(`${BASE}${path}`); await page.waitForLoadState("networkidle"); await settle(800); return page; };
 const lose = (page, path = "**/__lost-save") => page.route(path, (r) => r.abort("connectionreset"));
 const inducedLoss = (page) => page.evaluate(() => fetch("/__lost-save", { method: "POST", body: "x" }).catch(() => "lost"));
-
-// ── 1a. a second suspension during the page read: the read asked for BEFORE the second absence arrives while hidden
-{
-  note("--- 1a"); const page = await open("/profile"); await page.locator("#phone").fill("draft kept");
-  const read = gate(page, "page read", isRead, "prepare");
-  await away(page); await back(page);
-  ok("[1a] return 1: identity confirmed, page read 1 asked for and held; page hidden and unusable", await until(async () => read.asked() >= 1) && await locked(page, "#phone"), `cover=${await cover(page)}`);
-  await away(page); await read.releaseNext(); await settle(1200); // read 1 is delivered while the page is hidden again
-  ok("[1a] read 1 delivered while hidden: the cover stays on (it must not be treated as the answer to the next return)", (await cover(page)) === "1" && await locked(page, "#phone"), `cover=${await cover(page)}`);
-  const id2 = gate(page, "identity 2", isSession, "hold");
-  await back(page); await until(async () => id2.asked() >= 1);
-  ok("[1a] return 2: hidden and unusable while identity 2 is held", await locked(page, "#phone"));
-  await id2.releaseNext(); await until(async () => read.asked() >= 2 || read.waiting() > 0, 6000);
-  ok("[1a] identity 2 confirmed but its own page read not applied: still hidden and unusable", (await cover(page)) === "1" && await locked(page, "#phone"), `reads asked ${read.asked()}`);
-  await page.screenshot({ path: `${SHOTS}/delayed-1a-cover-held.png` });
-  await read.releaseNext();
-  ok("[1a] after the read for return 2 is applied the page is back with the typed text kept", await until(async () => (await page.locator("#phone").isVisible()) && (await page.locator("#phone").inputValue()) === "draft kept"), `cover=${await cover(page)}`);
-  await id2.off(); await read.off(); await page.context().close();
-}
-
-// ── 1b. same person loses Sales access between two returns; the OLD (prepared before the revocation) screen arrives after identity 2
-{
-  note("--- 1b"); const page = await open("/sales/follow-ups"); const sales = page.locator("h1", { hasText: /^Follow-ups$/ });
-  ok("[1b] before: the Sales screen is shown", await sales.isVisible());
-  const read = gate(page, "page read", isRead, "prepare");
-  try {
-    await away(page); await back(page);
-    ok("[1b] return 1: read 1 asked for; the server has prepared the OLD (Sales) screen", await until(async () => read.asked() >= 1 && read.waiting() >= 1));
-    psql(`update crm_company_grants set revoked_at = now() where user_id = '${uid(EMP)}' and revoked_at is null`);
-    note("grant revoked in the database");
-    await away(page); const id2 = gate(page, "identity 2", isSession, "hold"); await back(page); await until(async () => id2.asked() >= 1);
-    await id2.releaseNext(); await settle(1200);
-    info("[1b] TRACE before delivering read 1", `reads asked of the server=${read.asked()}, delivered=${read.delivered()}, layout read mark=${await mark(page)}`);
-    await read.releaseNext(); await settle(600); // the OLD Sales screen arrives
-    info("[1b] TRACE after delivering the OLD read 1", `layout read mark=${await mark(page)} (unchanged = Next did not apply it as a newer result)`);
-    const saleVisible = await sales.isVisible();
-    ok("[1b] the OLD Sales screen delivered after identity 2: it is NOT shown and the page stays unusable", !saleVisible && (await cover(page)) === "1", `sales visible=${saleVisible} cover=${await cover(page)}`);
-    await page.screenshot({ path: `${SHOTS}/delayed-1b-old-result-held.png` });
-    await until(async () => read.asked() >= 2 && read.waiting() >= 1, 6000);
-    ok("[1b] the read for return 2 is then sent and, while held, the old content is still hidden", read.asked() >= 2 && !(await sales.isVisible()) && (await cover(page)) === "1", `reads asked=${read.asked()}`);
-    await read.releaseNext(); await settle(800);
-    info("[1b] TRACE after delivering read 2", `layout read mark=${await mark(page)} (the mark of the read that was applied)`);
-    ok("[1b] the result of read 2 shows the screen's own refusal and never the Sales content", await until(async () => /do not have Sales access|not available|permission/i.test(await body(page))) && !(await sales.isVisible()));
-    await id2.off();
-  } finally { psql(`update crm_company_grants set revoked_at = null where user_id = '${uid(EMP)}'`); await read.off(); await page.context().close(); }
-}
 
 // ── 2. a delayed result during a NEWER save check
 reset();
