@@ -244,11 +244,12 @@ describe("TaskWorkingFiles with Microsoft cloud files", () => {
   });
   it("Open uses an address at once and never renders it; a refusal shows the message", async () => {
     mk("on");
-    a.address.mockResolvedValueOnce({ ok: true, address: "https://dl.example/secret", expiresAt: null, name: "cut.mp4", sizeBytes: 1 });
+    a.address.mockResolvedValueOnce({ ok: true, address: "https://dl.example/secret", expiresAt: null, name: "cut.mp4", sizeBytes: 1, notice: "This is a temporary address. It may keep working until it expires." });
     render_();
     fireEvent.click(await screen.findByRole("button", { name: "Open" }));
     await waitFor(() => expect(a.address).toHaveBeenCalledWith(P, "f1"));
     expect(document.body.textContent).not.toMatch(/dl\.example/);
+    expect((await screen.findByTestId("address-notice")).textContent).toMatch(/may keep working until it expires/);
     a.address.mockResolvedValueOnce({ ok: false, state: "changed", message: "That revision of the file no longer exists." });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(await screen.findByText(/no longer exists/)).toBeTruthy();

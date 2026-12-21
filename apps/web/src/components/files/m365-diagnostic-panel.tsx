@@ -12,7 +12,8 @@ import {
 // TEMPORARY founder-only Microsoft capability diagnostic panel. Renders NOTHING unless the server says the diagnostic is available (Production, M365_DIAGNOSTIC=1, pilot, active
 // founder, the approved fictional enquiry). Results live in this component's state only: never stored, never logged. Upload addresses and download addresses are used once and dropped.
 // NOT RUN against anything real (Unverified). Removal plan: docs/enginious-os/modules/m365-capability-diagnostic-removal.md
-type Line = DiagReport | { step: string; pass: boolean; reason: string; sizes?: DiagReport["sizes"] };
+type Line = DiagReport | { step: string; pass: boolean; reason: string; sizes?: DiagReport["sizes"]; inconclusive?: boolean };
+const verdict = (l: Line) => (l.inconclusive ? "INCONCLUSIVE" : l.pass ? "PASS" : "FAIL");
 
 export function M365DiagnosticPanel({ opportunityId }: { opportunityId: string }) {
   const [available, setAvailable] = useState(false);
@@ -51,10 +52,12 @@ export function M365DiagnosticPanel({ opportunityId }: { opportunityId: string }
   // (3) duplicate name: second session; the browser's FINAL PUT must be refused; then the server checks nothing changed.
   const duplicate = () => go(async () => {
     const r = await diagnosticStartDuplicate(opportunityId); await server(r);
+    // The server's baseline of the ORIGINAL item (id, parent, revision, eTag, cTag, size, created time) is handed back for the check afterwards; without it the check is inconclusive, never a pass.
     if (!r.ok || !r.session || !r.report.pass) return;
+    const baseline = r.baseline;
     let refused = false;
     try { await uploadFileToSession(file(), r.session, { sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict"; if (!refused) await cancelUploadSession(r.session).catch(() => undefined); }
-    await server(await diagnosticVerifyDuplicate(opportunityId, refused));
+    await server(await diagnosticVerifyDuplicate(opportunityId, refused, baseline));
   });
   // (6) download address, then every byte compared in the browser (and a SHA-256 of both, computed here). Only pass/fail and sizes are reported.
   const download = () => go(async () => {
@@ -75,7 +78,7 @@ export function M365DiagnosticPanel({ opportunityId }: { opportunityId: string }
   return (
     <section aria-label="Microsoft capability diagnostic" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
       <h3 className="font-semibold">Microsoft capability diagnostic (temporary, founder only)</h3>
-      <p className="text-xs text-slate-700">Works only in the fixed test folders of this fictional enquiry. Nothing here is saved; the report disappears when you leave. Not run against Microsoft yet.</p>
+      <p className="text-xs text-slate-700">Works only in the fixed test folders of this fictional enquiry. Nothing here is saved; the report disappears when you leave. Not run against Microsoft yet. &ldquo;Inconclusive&rdquo; means the evidence needed to judge was not visible to the app; it is neither a pass nor a failure of the test. Nothing here deletes anything; cleanup guidance names only the two disposable test files.</p>
       <ol className="mt-3 flex flex-wrap gap-2">
         <li><button type="button" disabled={busy} onClick={upload} className="rounded border px-2 py-1">1-2. Upload and resume check</button></li>
         <li><button type="button" disabled={busy} onClick={() => go(async () => { await server(await diagnosticVerifyUpload(opportunityId)); })} className="rounded border px-2 py-1">3. Check uploaded file</button></li>
@@ -88,7 +91,7 @@ export function M365DiagnosticPanel({ opportunityId }: { opportunityId: string }
         <li><button type="button" disabled={busy} onClick={() => go(async () => { const r = await diagnosticCleanupGuidance(opportunityId); if (r.ok) setCleanup(r.lines); else add({ step: "refused", pass: false, reason: r.message }); })} className="rounded border px-2 py-1">9. Cleanup guidance</button></li>
       </ol>
       <ul className="mt-3 space-y-1" aria-live="polite">
-        {lines.map((l, i) => (<li key={i}><strong>{l.pass ? "PASS" : "FAIL"}</strong> {l.step}: {l.reason}{l.sizes ? ` (expected ${l.sizes.expected ?? "-"} bytes, got ${l.sizes.actual ?? "-"})` : ""}</li>))}
+        {lines.map((l, i) => (<li key={i}><strong data-testid="diag-verdict">{verdict(l)}</strong> {l.step}: {l.reason}{l.sizes ? ` (expected ${l.sizes.expected ?? "-"} bytes, got ${l.sizes.actual ?? "-"})` : ""}</li>))}
       </ul>
       {cleanup ? <div className="mt-3 text-xs">{cleanup.map((t, i) => <p key={i}>{t}</p>)}</div> : null}
     </section>

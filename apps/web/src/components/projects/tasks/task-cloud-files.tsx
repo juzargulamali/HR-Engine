@@ -13,10 +13,10 @@ const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} G
 const STATUS_WORD: Record<string, string> = { awaiting: "Waiting for review", approved: "Approved", changes_requested: "Changes requested" };
 
 /** Open an address the moment it is issued. The tab is opened inside the click (so it is not blocked) and pointed at the address afterwards; the address is never rendered or kept. */
-export function openAddressNow(get: () => Promise<{ ok: true; address: string } | { ok: false; message: string }>, onError: (m: string) => void) {
+export function openAddressNow(get: () => Promise<{ ok: true; address: string; notice?: string } | { ok: false; message: string }>, onError: (m: string) => void, onNotice?: (m: string) => void) {
   const w = typeof window === "undefined" ? null : window.open("", "_blank");
   get().then((r) => {
-    if (r.ok) { if (w) { w.opener = null; w.location.href = r.address; } else window.location.href = r.address; }
+    if (r.ok) { if (r.notice) onNotice?.(r.notice); if (w) { w.opener = null; w.location.href = r.address; } else window.location.href = r.address; }
     else { w?.close(); onError(r.message); }
   }).catch(() => { w?.close(); onError("The file could not be opened just now. Try again."); });
 }
@@ -30,6 +30,7 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
   const [subs, setSubs] = useState<{ ok: boolean; message: string; versions?: TaskSubmissionRow[] } | null>(null);
   const [result, setResult] = useState<Record<string, SubmitView>>({});
   const [rowError, setRowError] = useState<Record<string, string>>({});
+  const [rowNotice, setRowNotice] = useState<Record<string, string>>({});
   const [pending, start] = useTransition();
   const [busyRow, setBusyRow] = useState<string | null>(null);
   const alive = useRef(true);
@@ -73,7 +74,7 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
     const r = await checkCloudSubmission({ projectId, taskId, language, itemId, versionId, outputVersionId });
     setResult((p) => ({ ...p, [itemId]: r }));
   });
-  const openFile = (key: string, fileId: string) => { setRowError((p) => ({ ...p, [key]: "" })); openAddressNow(async () => { const r = await getCloudFileAddress(projectId, fileId); return r.ok ? r : { ok: false, message: r.message }; }, (m) => setRowError((p) => ({ ...p, [key]: m }))); };
+  const openFile = (key: string, fileId: string) => { setRowError((p) => ({ ...p, [key]: "" })); setRowNotice((p) => ({ ...p, [key]: "" })); openAddressNow(async () => { const r = await getCloudFileAddress(projectId, fileId); return r.ok ? r : { ok: false, message: r.message }; }, (m) => setRowError((p) => ({ ...p, [key]: m })), (n) => setRowNotice((p) => ({ ...p, [key]: n }))); };
 
   return (
     <div className="space-y-2" data-testid={`cloud-files-${language}`}>
@@ -125,6 +126,7 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
                     {unknown ? <p className="text-xs text-muted-foreground" data-testid="submission-unknown">Whether the submission of this file finished could not be loaded. Press Check again or Refresh. Nothing is shown as submitted until it is known.</p> : null}
                     {!f.submitted && f.earlierSubmissions > 0 ? <p className="text-xs text-muted-foreground" data-testid="revised-hint">An earlier version of this file was submitted. Submitting this one sends it as a revised version.</p> : null}
                     {rowError[f.id] ? <Alert variant="destructive" role="alert">{rowError[f.id]}</Alert> : null}
+                    {rowNotice[f.id] ? <p className="text-xs text-muted-foreground" role="status" data-testid="address-notice">{rowNotice[f.id]}</p> : null}
                     {r ? <Alert variant={r.state === "verified" || r.state === "pending" ? "default" : "destructive"} role="status" data-testid="submit-result">{r.message}</Alert> : null}
                   </li>
                 );

@@ -505,7 +505,7 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   if (c.error) return { state, canAct: false, detailsUnavailable: true };                      // the status is kept; the details could not be read
   const j = (c.data ?? null) as Record<string, any> | null;
   if (!j) return { state, canAct: false };                                                    // not listed for this record: status only, no cloud details, no actions
-  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at, kind: j.evidence_kind === "metadata" ? "metadata" : "digest" };
+  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at, kind: j.evidence_kind === "metadata" ? "metadata" : j.evidence_kind === "sha256" || j.evidence_kind === "digest" ? "digest" : undefined };   // an unknown kind is NOT shown as a byte comparison
 }
 
 /** Re-read the protected copy and compare it with what was recorded. A mismatch or a missing copy blocks approval (the database is told by the trusted server only). */
