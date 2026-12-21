@@ -1,0 +1,1055 @@
+-- Microsoft file management (ADDITIVE and idempotent; touches no existing row; ALL NEW BEHAVIOUR IS OFF until the owner switches it on, so applying this file changes nothing for the live restricted pilot).
+--
+-- Needs rows 82 to 86 (migrations ...0300 to ...0700). It is installed BEFORE the new web build: every function the currently deployed web build calls keeps its signature and its behaviour
+-- (the restated ones add a condition that can only refuse something that did not exist before this file: a metadata-kind row, a cloud-kind file).
+--
+-- WHAT THIS ADDS
+--  1. Owner switch + Protected verification. file_integration_settings gets cloud_files_enabled (default FALSE) and the owner's Protected verification (who, when, note and the exact tenant, site, library and
+--     Protected root verified). file_cloud_enabled(kind, scope) = the existing pilot answer AND cloud_files_enabled. A verification is valid only while set, not older than 90 days and equal to the CURRENT approved
+--     tenant, site, library and Protected root; changing any of those clears it (trigger) and a comparison refuses it anyway. Owner-only (no app grant); every change is audited in the append-only
+--     file_cloud_audit (file_pilot_audit and its frozen check constraint are untouched).
+--  2. A third file kind, 'cloud', on proj_files and crm_files: a REFERENCE to one exact revision of an item in the record's own Microsoft workspace (workspace, item id, revision, eTag, name, size, type).
+--     No storage path, no URL: a cloud file never has a Supabase Storage object. Identity is immutable, duplicates (same workspace, item, revision) are one row, the extension allow-list is enforced here
+--     too, a Sales cloud file can never be a commercial original (purchase order, proposal, authorising e-mail, quotation image).
+--  3. Evidence without a digest, honestly named: proj_output_protected_copies, proj_output_approval_checks, proj_pilot_submission_claims and proj_output_pilot_submissions get evidence_kind ('sha256' keeps
+--     every rule it had; 'metadata' = destination item id, revision, eTag, size and the source identity, digest NULL). A missing digest alone never validates: CHECK constraints force one complete shape or the other.
+--  4. proj_output_copy_attempts: claim-specific copy attempts (numbered per version). Only the CURRENT, started attempt can register evidence, in one transaction; a superseded, late or abandoned attempt cannot.
+--  5. Server-only recorders (proj_cloud_file_record, crm_cloud_file_record) and app-mediated open checks (proj_cloud_file_open, crm_cloud_file_open); metadata claim / submit / copy-evidence / approval functions.
+--  6. Sales to Projects: a cloud file is cleared against the EXACT item and revision, rechecked at list, choose and open; a changed revision is another file row and needs its own clearance.
+--
+-- ROLLBACK (guarded, supabase/manual-sql/crm_file_pilot_95_cloud_files_rollback.sql): refuses while any cloud row, metadata evidence, attempt, verification or cloud audit exists; afterwards the way back is FORWARD recovery.
+
+-- ================================================================================================================================ 1. file name and type rules
+-- Last extension, case-insensitive. Unknown refused. Archives are not inspected (the rule makes no claim of scanning).
+create or replace function cloud_file_extension(p_name text)
+returns text language sql immutable as $$ select lower(substring(p_name from '\.([A-Za-z0-9]+)$')) $$;
+
+create or replace function cloud_file_extension_allowed(p_name text)
+returns boolean language sql immutable as $$
+  select coalesce(cloud_file_extension(p_name) = any (array[
+    'mp4','mov','m4v','avi','mkv','webm','mxf','wmv','r3d','braw',
+    'wav','mp3','aif','aiff','flac','m4a','aac',
+    'jpg','jpeg','png','webp','gif','tif','tiff','bmp','heic','exr','hdr','dng','svg',
+    'psd','psb','ai','indd','eps','xd','aep','aepx','prproj','fig','sketch','otf','ttf','mogrt','aet','prfpset','zpr','ztl',
+    'c4d','blend','max','ma','mb','abc','toe','tox','dfx','lottie','vdb','vrscene',
+    'unitypackage','unity','prefab','uproject','uasset','umap',
+    'obj','fbx','glb','gltf','usd','usda','usdc','usdz','stl','3ds','dae','ply',
+    'dwg','dxf','dwf','rvt','ifc','skp','step','stp','iges','igs','sldprt','sldasm','slddrw','3dm',
+    'pdf','doc','docx','xls','xlsx','ppt','pptx','pps','ppsx','key','pages','numbers','odp','rtf','txt','csv','md','vsdx',
+    'zip','7z','rar','tar','gz']), false)
+  and not coalesce(cloud_file_extension(p_name) = any (array[
+    'exe','msi','dll','com','scr','apk','app','dmg','pkg','iso','bat','cmd','ps1','sh','vbs','js','jar','py','docm','xlsm','pptm','dotm','xltm','html','htm','hta','lnk','reg']), true);
+$$;
+
+-- A safe name: 1 to 255 characters, no control character, no path separator, no leading or trailing space, no trailing dot, something before the last extension, an allowed last extension.
+create or replace function cloud_file_name_valid(p_name text)
+returns boolean language sql immutable as $$
+  select p_name is not null and length(p_name) between 3 and 255 and p_name = btrim(p_name)
+     and p_name !~ '[[:cntrl:]/\\]' and p_name !~ '\.$' and p_name ~ '^[^.].*\.[A-Za-z0-9]+$' and cloud_file_extension_allowed(p_name);
+$$;
+revoke all on function cloud_file_extension(text), cloud_file_extension_allowed(text), cloud_file_name_valid(text) from public, anon;
+grant execute on function cloud_file_extension(text), cloud_file_extension_allowed(text), cloud_file_name_valid(text) to authenticated;
+
+-- ================================================================================================================================ 2. owner switch and Protected verification
+alter table file_integration_settings add column if not exists cloud_files_enabled boolean not null default false;
+alter table file_integration_settings add column if not exists protected_verified_at      timestamptz;
+alter table file_integration_settings add column if not exists protected_verified_by      text;
+alter table file_integration_settings add column if not exists protected_verified_note    text;
+alter table file_integration_settings add column if not exists protected_verified_tenant  text;
+alter table file_integration_settings add column if not exists protected_verified_site    text;
+alter table file_integration_settings add column if not exists protected_verified_library text;
+alter table file_integration_settings add column if not exists protected_verified_root    text;
+alter table file_integration_settings drop constraint if exists file_integration_protected_verification_shape;
+alter table file_integration_settings add constraint file_integration_protected_verification_shape check (coalesce(
+  (protected_verified_at is null and protected_verified_by is null and protected_verified_note is null and protected_verified_tenant is null
+     and protected_verified_site is null and protected_verified_library is null and protected_verified_root is null)
+  or (protected_verified_at is not null and protected_verified_by is not null and length(btrim(protected_verified_by)) between 1 and 120
+     and (protected_verified_note is null or length(protected_verified_note) <= 300)
+     and protected_verified_tenant is not null and protected_verified_site is not null and protected_verified_library is not null and protected_verified_root is not null), false));
+
+create table if not exists file_cloud_audit (
+  id         bigint generated always as identity primary key,
+  at         timestamptz not null default now(),
+  db_user    text not null default current_user,
+  company_id uuid not null,
+  change     text not null check (change in ('cloud_enabled', 'cloud_disabled', 'verification_recorded', 'verification_cleared', 'verification_invalidated'))
+);
+alter table file_cloud_audit enable row level security;
+revoke all on table file_cloud_audit from public, anon, authenticated;     -- owner only; no policy
+
+create or replace function file_cloud_audit_frozen() returns trigger language plpgsql as $$ begin raise exception 'The cloud audit is append-only' using errcode = '23514'; end; $$;
+drop trigger if exists file_cloud_audit_frozen on file_cloud_audit;
+create trigger file_cloud_audit_frozen before update or delete on file_cloud_audit for each row execute function file_cloud_audit_frozen();
+
+-- Changing the approved tenant, site, library or Protected root makes an earlier verification void: it is cleared in the same statement.
+create or replace function file_settings_verification_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+begin
+  if (old.tenant_ref, old.site_ref, old.library_ref, old.protected_root_ref) is distinct from (new.tenant_ref, new.site_ref, new.library_ref, new.protected_root_ref) then
+    new.protected_verified_at := null; new.protected_verified_by := null; new.protected_verified_note := null;
+    new.protected_verified_tenant := null; new.protected_verified_site := null; new.protected_verified_library := null; new.protected_verified_root := null;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists file_settings_verification_guard on file_integration_settings;
+create trigger file_settings_verification_guard before update on file_integration_settings for each row execute function file_settings_verification_guard();
+
+create or replace function file_settings_cloud_audit() returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare v_old_on boolean := tg_op = 'UPDATE' and old.cloud_files_enabled; v_old_at timestamptz := case when tg_op = 'UPDATE' then old.protected_verified_at end;
+begin
+  if new.cloud_files_enabled and not v_old_on then insert into file_cloud_audit (company_id, change) values (new.company_id, 'cloud_enabled'); end if;
+  if tg_op = 'UPDATE' and old.cloud_files_enabled and not new.cloud_files_enabled then insert into file_cloud_audit (company_id, change) values (new.company_id, 'cloud_disabled'); end if;
+  if new.protected_verified_at is not null and new.protected_verified_at is distinct from v_old_at then insert into file_cloud_audit (company_id, change) values (new.company_id, 'verification_recorded'); end if;
+  if tg_op = 'UPDATE' and old.protected_verified_at is not null and new.protected_verified_at is null then
+    insert into file_cloud_audit (company_id, change)
+    values (new.company_id, case when (old.tenant_ref, old.site_ref, old.library_ref, old.protected_root_ref) is distinct from (new.tenant_ref, new.site_ref, new.library_ref, new.protected_root_ref) then 'verification_invalidated' else 'verification_cleared' end);
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists file_settings_cloud_audit on file_integration_settings;
+create trigger file_settings_cloud_audit after insert or update on file_integration_settings for each row execute function file_settings_cloud_audit();
+revoke all on function file_cloud_audit_frozen(), file_settings_verification_guard(), file_settings_cloud_audit() from public, anon, authenticated;
+
+-- 'valid' | 'not_verified' | 'expired' | 'changed' | 'invalid'. The word only (no identifier), so any signed-in person may ask; it grants nothing.
+create or replace function file_protected_verification_state(p_company uuid)
+returns text language sql stable security definer set search_path = public
+as $$
+  select case
+    when s.company_id is null or s.protected_verified_at is null then 'not_verified'
+    when s.protected_verified_at > now() then 'invalid'
+    when s.protected_verified_at <= now() - interval '90 days' then 'expired'
+    when s.protected_root_ref is null or s.tenant_ref is null or s.site_ref is null or s.library_ref is null
+      or s.protected_verified_tenant is distinct from s.tenant_ref or s.protected_verified_site is distinct from s.site_ref
+      or s.protected_verified_library is distinct from s.library_ref or s.protected_verified_root is distinct from s.protected_root_ref then 'changed'
+    else 'valid' end
+  from (select 1) x left join file_integration_settings s on s.company_id = p_company;
+$$;
+create or replace function file_protected_verification_valid(p_company uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$ select file_protected_verification_state(p_company) = 'valid'; $$;
+-- The raw company-level answer (no caller check): switch ON and cloud_files_enabled.
+create or replace function file_cloud_company_on(p_company uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$ select file_integration_switch(p_company) and coalesce((select s.cloud_files_enabled from file_integration_settings s where s.company_id = p_company), false); $$;
+-- The app's question: the existing pilot answer (switch, listed person, listed record, the caller's own company access) AND the owner's cloud switch.
+create or replace function file_cloud_enabled(p_kind text, p_scope uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$ select file_pilot_enabled(p_kind, p_scope) and file_cloud_company_on(file_scope_company(p_kind, p_scope)); $$;
+-- Protected submission and approval additionally need a valid owner verification of the Protected folder.
+create or replace function file_cloud_protected_ok(p_kind text, p_scope uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$ select file_cloud_enabled(p_kind, p_scope) and file_protected_verification_valid(file_scope_company(p_kind, p_scope)); $$;
+-- Raises the plain refusal that matches what is missing. Needs auth.uid() set (a signed-in caller, or file_act_as).
+create or replace function file_cloud_require(p_kind text, p_scope uuid, p_protected boolean default false)
+returns void language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+begin
+  if not file_pilot_enabled(p_kind, p_scope) then raise exception 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
+  if not file_cloud_company_on(file_scope_company(p_kind, p_scope)) then raise exception 'Microsoft file management is not switched on for this company yet' using errcode = '23514'; end if;
+  if p_protected and not file_protected_verification_valid(file_scope_company(p_kind, p_scope)) then
+    raise exception 'The Protected folder has not been verified by the owner, or the verification has expired or no longer matches. Ask the owner' using errcode = '23514';
+  end if;
+end;
+$$;
+revoke all on function file_protected_verification_state(uuid), file_protected_verification_valid(uuid), file_cloud_company_on(uuid), file_cloud_enabled(text, uuid), file_cloud_protected_ok(text, uuid), file_cloud_require(text, uuid, boolean) from public, anon, authenticated;
+grant execute on function file_protected_verification_state(uuid), file_cloud_enabled(text, uuid), file_cloud_protected_ok(text, uuid) to authenticated;
+
+-- OWNER-ONLY recorders (no grant to any app role, the service role included): they exist so the owner pack and the tests record a verification through ONE checked path.
+create or replace function file_protected_verification_set(p_company uuid, p_tenant text, p_site text, p_library text, p_root text, p_by text, p_note text)
+returns void language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s file_integration_settings;
+begin
+  select * into s from file_integration_settings where company_id = p_company for update;
+  if not found then raise exception 'REFUSED: no settings row for that company' using errcode = '23514'; end if;
+  if not s.microsoft_enabled then raise exception 'REFUSED: the Microsoft company switch is OFF' using errcode = '23514'; end if;
+  if s.protected_root_ref is null or s.working_root_ref is null then raise exception 'REFUSED: the approved Working and Protected roots are not recorded' using errcode = '23514'; end if;
+  if s.tenant_ref is distinct from p_tenant or s.site_ref is distinct from p_site or s.library_ref is distinct from p_library or s.protected_root_ref is distinct from p_root then
+    raise exception 'REFUSED: the values entered are not the approved tenant, site, library and Protected root' using errcode = '23514';
+  end if;
+  if p_by is null or length(btrim(p_by)) not between 1 and 120 then raise exception 'REFUSED: say who verified it (1 to 120 characters)' using errcode = '22023'; end if;
+  if p_note is not null and length(p_note) > 300 then raise exception 'REFUSED: the note is longer than 300 characters' using errcode = '22023'; end if;
+  update file_integration_settings set protected_verified_at = now(), protected_verified_by = btrim(p_by), protected_verified_note = nullif(btrim(coalesce(p_note, '')), ''),
+         protected_verified_tenant = p_tenant, protected_verified_site = p_site, protected_verified_library = p_library, protected_verified_root = p_root
+   where company_id = p_company;
+end;
+$$;
+create or replace function file_protected_verification_clear(p_company uuid)
+returns void language sql security definer set search_path = public, pg_temp
+as $$
+  update file_integration_settings set protected_verified_at = null, protected_verified_by = null, protected_verified_note = null, protected_verified_tenant = null,
+         protected_verified_site = null, protected_verified_library = null, protected_verified_root = null where company_id = p_company and protected_verified_at is not null;
+$$;
+revoke all on function file_protected_verification_set(uuid, text, text, text, text, text, text), file_protected_verification_clear(uuid) from public, anon, authenticated;
+
+-- ================================================================================================================================ 3. the 'cloud' file kind
+alter table proj_files add column if not exists cloud_workspace_id uuid references file_workspaces(id);
+alter table proj_files add column if not exists cloud_item_id      text;
+alter table proj_files add column if not exists cloud_revision     text;
+alter table proj_files add column if not exists cloud_etag         text;
+alter table proj_files add column if not exists cloud_origin       text;
+alter table crm_files  add column if not exists cloud_workspace_id uuid references file_workspaces(id);
+alter table crm_files  add column if not exists cloud_item_id      text;
+alter table crm_files  add column if not exists cloud_revision     text;
+alter table crm_files  add column if not exists cloud_etag         text;
+alter table crm_files  add column if not exists cloud_origin       text;
+
+alter table proj_files drop constraint if exists proj_files_kind_check;
+alter table proj_files add constraint proj_files_kind_check check (kind in ('file', 'link', 'cloud'));
+alter table crm_files drop constraint if exists crm_files_kind_check;
+alter table crm_files add constraint crm_files_kind_check check (kind in ('file', 'link', 'cloud'));
+
+-- Exact shapes. A non-cloud row has NO cloud column; a cloud row has no storage path and no URL.
+alter table proj_files drop constraint if exists proj_files_cloud_shape;
+alter table proj_files add constraint proj_files_cloud_shape check (coalesce(
+  (kind <> 'cloud' and cloud_workspace_id is null and cloud_item_id is null and cloud_revision is null and cloud_etag is null and cloud_origin is null)
+  or (kind = 'cloud' and storage_path is null and url is null and cloud_workspace_id is not null
+      and cloud_item_id is not null and length(cloud_item_id) between 1 and 200 and cloud_revision is not null and length(cloud_revision) between 1 and 200
+      and cloud_etag is not null and length(cloud_etag) between 1 and 200 and cloud_origin is not null and cloud_origin in ('uploaded', 'selected')
+      and original_name is not null and cloud_file_name_valid(original_name) and (size_bytes is null or size_bytes >= 0) and (mime_type is null or length(mime_type) <= 200)
+      and purpose in ('document', 'other') and not restricted), false));
+alter table crm_files drop constraint if exists crm_files_cloud_shape;
+alter table crm_files add constraint crm_files_cloud_shape check (coalesce(
+  (kind <> 'cloud' and cloud_workspace_id is null and cloud_item_id is null and cloud_revision is null and cloud_etag is null and cloud_origin is null)
+  or (kind = 'cloud' and storage_path is null and url is null and cloud_workspace_id is not null
+      and cloud_item_id is not null and length(cloud_item_id) between 1 and 200 and cloud_revision is not null and length(cloud_revision) between 1 and 200
+      and cloud_etag is not null and length(cloud_etag) between 1 and 200 and cloud_origin is not null and cloud_origin in ('uploaded', 'selected')
+      and original_name is not null and cloud_file_name_valid(original_name) and (size_bytes is null or size_bytes >= 0) and (mime_type is null or length(mime_type) <= 200)
+      and purpose in ('brief', 'other')), false));       -- never purchase_order, proposal or authorised_email
+
+-- One live row per workspace, item and revision: a duplicate click or a retry returns the same row.
+create unique index if not exists uq_proj_files_cloud_live on proj_files (cloud_workspace_id, cloud_item_id, cloud_revision) where kind = 'cloud' and deleted_at is null;
+create unique index if not exists uq_crm_files_cloud_live on crm_files (cloud_workspace_id, cloud_item_id, cloud_revision) where kind = 'cloud' and deleted_at is null;
+
+-- The workspace must be THIS record's own workspace (and, for Sales, the company's). Identity cannot change afterwards.
+create or replace function cloud_file_row_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; j jsonb := to_jsonb(new);
+begin
+  if tg_op = 'INSERT' then
+    if new.kind = 'cloud' then
+      select * into w from file_workspaces where id = new.cloud_workspace_id;
+      if not found then raise exception 'That Microsoft folder is not known' using errcode = '23514'; end if;
+      if tg_table_name = 'proj_files' and not (w.scope_kind = 'project' and w.scope_id = (j->>'project_id')::uuid) then raise exception 'That file is not in this project''s own Microsoft folder' using errcode = '23514'; end if;
+      if tg_table_name = 'crm_files' and not (w.scope_kind = 'enquiry' and w.scope_id = (j->>'opportunity_id')::uuid and w.company_id = (j->>'company_id')::uuid) then raise exception 'That file is not in this enquiry''s own Microsoft folder' using errcode = '23514'; end if;
+    end if;
+  else
+    if old.kind = 'cloud' or new.kind = 'cloud' then
+      if (to_jsonb(old) - 'label' - 'deleted_at' - 'purpose') is distinct from (to_jsonb(new) - 'label' - 'deleted_at' - 'purpose') then
+        raise exception 'A Microsoft file reference cannot be changed; record the new revision as a new reference' using errcode = '23514';
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists cloud_file_row_guard on proj_files;
+create trigger cloud_file_row_guard before insert or update on proj_files for each row execute function cloud_file_row_guard();
+drop trigger if exists cloud_file_row_guard on crm_files;
+create trigger cloud_file_row_guard before insert or update on crm_files for each row execute function cloud_file_row_guard();
+revoke all on function cloud_file_row_guard() from public, anon, authenticated;
+
+-- A commercial original is never Microsoft-managed: a cloud file can never be linked to a proposal or a quotation line.
+create or replace function crm_cloud_not_commercial_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare fid uuid := nullif(to_jsonb(new) ->> tg_argv[0], '')::uuid;
+begin
+  if fid is not null and exists (select 1 from crm_files f where f.id = fid and f.kind = 'cloud') then
+    raise exception 'A Microsoft file is never a commercial original. Proposals and quotations keep their files in the normal Sales store' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists crm_cloud_not_commercial_guard on crm_proposals;
+create trigger crm_cloud_not_commercial_guard before insert or update of file_id on crm_proposals for each row execute function crm_cloud_not_commercial_guard('file_id');
+drop trigger if exists crm_cloud_not_commercial_guard on crm_quotation_lines;
+create trigger crm_cloud_not_commercial_guard before insert or update of image_file_id on crm_quotation_lines for each row execute function crm_cloud_not_commercial_guard('image_file_id');
+revoke all on function crm_cloud_not_commercial_guard() from public, anon, authenticated;
+
+-- A cloud file can be a task output ONLY through proj_pilot_submit_task_output_meta (which sets the transaction-local flag and writes the pending evidence marker in the same transaction); the generic
+-- submit, a Tracker link, a plan picture or any other path refuses it, so a cloud reference can never become an approvable version with no evidence.
+create or replace function proj_file_usable(p_file_id uuid, p_project_id uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from proj_files f where f.id = p_file_id and f.project_id = p_project_id and f.deleted_at is null
+                   and (f.kind <> 'cloud' or current_setting('enginious.cloud_output', true) = 'on')
+                   and ((not f.restricted and proj_can_view_details(f.project_id)) or (f.restricted and proj_can_manage(f.project_id))));
+$$;
+create or replace function proj_output_cloud_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+begin
+  if exists (select 1 from proj_files f where f.id in (new.file_id, new.snapshot_file_id) and f.kind = 'cloud') and current_setting('enginious.cloud_output', true) is distinct from 'on' then
+    raise exception 'A Microsoft file can only be submitted through the Microsoft submission, which keeps its evidence' using errcode = '23514';
+  end if;
+  if new.snapshot_file_id is not null and exists (select 1 from proj_files f where f.id = new.snapshot_file_id and f.kind = 'cloud') then
+    raise exception 'A Microsoft file has no stored snapshot' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists proj_output_cloud_guard on proj_task_output_versions;
+create trigger proj_output_cloud_guard before insert or update of file_id, snapshot_file_id on proj_task_output_versions for each row execute function proj_output_cloud_guard();
+revoke all on function proj_output_cloud_guard() from public, anon, authenticated;
+
+-- The reader's file description names the kind (it already does) and says nothing more for a cloud file: no path, no URL.
+
+-- ================================================================================================================================ 4. recording cloud file references (SERVER-ONLY, for a named actor) and opening them
+-- The trusted server has itself read the item under the record's workspace root (identity, revision, eTag, name, size) and passes what it saw. No bytes, no address. Duplicate-safe.
+create or replace function proj_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_origin text default 'selected', p_label text default null)
+returns uuid
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; v_id uuid;
+begin
+  perform file_act_as(p_actor);
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'project';
+  if not found then raise exception 'That folder does not belong to a project' using errcode = '23514'; end if;
+  perform file_cloud_require('project', w.scope_id, false);
+  if not file_scope_can('project', w.scope_id, false) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_origin not in ('uploaded', 'selected') then raise exception 'Unknown origin' using errcode = '22023'; end if;
+  if not cloud_file_name_valid(p_name) then raise exception 'That file name or type is not allowed. Ask the owner to add this type if it is needed' using errcode = '22023'; end if;
+  if p_item is null or length(p_item) not between 1 and 200 or p_revision is null or length(p_revision) not between 1 and 200 or p_etag is null or length(p_etag) not between 1 and 200 then
+    raise exception 'The file could not be recorded' using errcode = '22023';
+  end if;
+  if p_size is not null and p_size < 0 then raise exception 'The file size is not valid' using errcode = '22023'; end if;
+  select id into v_id from proj_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null;
+  if v_id is not null then return v_id; end if;
+  insert into proj_files (project_id, kind, purpose, label, original_name, mime_type, size_bytes, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin)
+  values (w.scope_id, 'cloud', 'document', nullif(left(btrim(coalesce(p_label, '')), 200), ''), p_name, nullif(btrim(coalesce(p_mime, '')), ''), p_size, p_actor, w.id, p_item, p_revision, p_etag, p_origin)
+  on conflict (cloud_workspace_id, cloud_item_id, cloud_revision) where kind = 'cloud' and deleted_at is null do nothing returning id into v_id;
+  if v_id is null then select id into v_id from proj_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null; end if;
+  return v_id;
+end;
+$$;
+
+create or replace function crm_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_purpose text default 'other', p_origin text default 'selected', p_label text default null)
+returns uuid
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; o crm_opportunities; v_id uuid;
+begin
+  perform file_act_as(p_actor);
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'enquiry';
+  if not found then raise exception 'That folder does not belong to an enquiry' using errcode = '23514'; end if;
+  perform file_cloud_require('enquiry', w.scope_id, false);
+  select * into o from crm_opportunities where id = w.scope_id;
+  if not found or not crm_handover_can_read(o.id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if o.stage = 'lost' then raise exception 'A lost opportunity can no longer be updated' using errcode = '23514'; end if;
+  if p_purpose not in ('brief', 'other') then raise exception 'Purchase orders, proposals, quotations and authorising e-mails stay in the normal Sales store, never in Microsoft' using errcode = '23514'; end if;
+  if p_origin not in ('uploaded', 'selected') then raise exception 'Unknown origin' using errcode = '22023'; end if;
+  if not cloud_file_name_valid(p_name) then raise exception 'That file name or type is not allowed. Ask the owner to add this type if it is needed' using errcode = '22023'; end if;
+  if p_item is null or length(p_item) not between 1 and 200 or p_revision is null or length(p_revision) not between 1 and 200 or p_etag is null or length(p_etag) not between 1 and 200 then
+    raise exception 'The file could not be recorded' using errcode = '22023';
+  end if;
+  if p_size is not null and p_size < 0 then raise exception 'The file size is not valid' using errcode = '22023'; end if;
+  select id into v_id from crm_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null;
+  if v_id is not null then return v_id; end if;
+  insert into crm_files (opportunity_id, company_id, kind, label, original_name, mime_type, size_bytes, purpose, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin)
+  values (o.id, o.company_id, 'cloud', nullif(left(btrim(coalesce(p_label, '')), 200), ''), p_name, nullif(btrim(coalesce(p_mime, '')), ''), p_size, p_purpose, p_actor, w.id, p_item, p_revision, p_etag, p_origin)
+  on conflict (cloud_workspace_id, cloud_item_id, cloud_revision) where kind = 'cloud' and deleted_at is null do nothing returning id into v_id;
+  if v_id is null then select id into v_id from crm_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null; else
+    perform crm_log_event(o.id, o.company_id, 'file', null, 'file: ' || coalesce(nullif(left(btrim(coalesce(p_label, '')), 200), ''), p_name));
+  end if;
+  return v_id;
+end;
+$$;
+
+-- The one door to a cloud file's identity, for the signed-in reader: the app server then asks Microsoft for a temporary address (never stored or logged). Rechecked at EVERY open.
+create or replace function proj_cloud_file_open(p_file uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare f proj_files; w file_workspaces;
+begin
+  select * into f from proj_files where id = p_file and kind = 'cloud' and deleted_at is null;
+  if not found or auth.uid() is null or not proj_can_view_details(f.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform file_cloud_require('project', f.project_id, false);
+  select * into w from file_workspaces where id = f.cloud_workspace_id;
+  return jsonb_build_object('file_id', f.id, 'project_id', f.project_id, 'name', f.original_name, 'size', f.size_bytes, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref,
+                            'item_id', f.cloud_item_id, 'revision', f.cloud_revision, 'etag', f.cloud_etag);
+end;
+$$;
+create or replace function crm_cloud_file_open(p_file uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare f crm_files; w file_workspaces;
+begin
+  select * into f from crm_files where id = p_file and kind = 'cloud' and deleted_at is null;
+  if not found or auth.uid() is null or not crm_handover_can_read(f.opportunity_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  perform file_cloud_require('enquiry', f.opportunity_id, false);
+  select * into w from file_workspaces where id = f.cloud_workspace_id;
+  return jsonb_build_object('file_id', f.id, 'opportunity_id', f.opportunity_id, 'name', f.original_name, 'size', f.size_bytes, 'purpose', f.purpose, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref,
+                            'drive_ref', w.drive_ref, 'item_id', f.cloud_item_id, 'revision', f.cloud_revision, 'etag', f.cloud_etag);
+end;
+$$;
+revoke all on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text) from public, anon, authenticated;
+revoke all on function proj_cloud_file_open(uuid), crm_cloud_file_open(uuid) from public, anon;
+grant execute on function proj_cloud_file_open(uuid), crm_cloud_file_open(uuid) to authenticated;
+
+-- A purchase order is a commercial original: a Microsoft file can never be held as one (restated from ...0600 with ONE added rule, marked).
+create or replace function crm_file_request_save(p_request_id uuid, p_expected_revision bigint, p_state text, p_next_action text default null, p_file_id uuid default null)
+returns uuid
+language plpgsql security definer
+set search_path = public
+as $$
+declare r crm_file_requests;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into r from crm_file_requests where id = p_request_id for update;
+  if not found then raise exception 'This document was removed from the list by someone else. The latest list is shown.' using errcode = '23514'; end if;
+  if not crm_handover_can_act(r.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can change the document checklist' using errcode = '42501'; end if;
+  if r.revision is distinct from p_expected_revision then
+    if p_state = 'received' and r.state = 'received' and p_file_id is not null and r.file_id = p_file_id then return r.id; end if;
+    raise exception 'This document was changed by someone else. The latest version is shown; check it and try again.' using errcode = '23514';
+  end if;
+  if p_state not in ('awaiting_client', 'received', 'needs_revision', 'not_needed') then raise exception 'Choose where this document stands' using errcode = '23514'; end if;
+  if p_file_id is not null and not exists (select 1 from crm_files f where f.id = p_file_id and f.opportunity_id = r.opportunity_id and f.deleted_at is null) then
+    raise exception 'That file is not on this enquiry' using errcode = '23514';
+  end if;
+  if r.kind = 'purchase_order' and p_file_id is not null and exists (select 1 from crm_files f where f.id = p_file_id and f.purpose = 'brief') then
+    raise exception 'This file was added as a client brief or technical document, so it cannot also be the purchase order. Add the purchase order as its own file' using errcode = '23514';
+  end if;
+  if r.kind = 'purchase_order' and p_file_id is not null and exists (select 1 from crm_files f where f.id = p_file_id and f.kind = 'cloud') then          -- ADDED in ...0100 of 2027-01-26
+    raise exception 'A purchase order is a commercial original and stays in the normal Sales store. Microsoft files hold briefs, drawings and photos only' using errcode = '23514';
+  end if;
+  update crm_file_requests set state = p_state, next_action = nullif(btrim(p_next_action), ''), file_id = p_file_id, updated_by = auth.uid(), updated_at = now(), revision = revision + 1 where id = r.id;
+  return r.id;
+end;
+$$;
+
+-- ================================================================================================================================ 5. Sales to Projects: clearance of an exact cloud item and revision
+alter table crm_file_clearances alter column storage_path drop not null;
+alter table crm_file_clearances alter column size_bytes drop not null;
+alter table crm_file_clearances alter column mime_type drop not null;
+alter table crm_file_clearances add column if not exists cloud_workspace_id uuid references file_workspaces(id);
+alter table crm_file_clearances add column if not exists cloud_item_id      text;
+alter table crm_file_clearances add column if not exists cloud_revision     text;
+alter table crm_file_clearances drop constraint if exists crm_file_clearances_shape;
+alter table crm_file_clearances add constraint crm_file_clearances_shape check (coalesce(
+  (cloud_workspace_id is null and cloud_item_id is null and cloud_revision is null and storage_path is not null and size_bytes is not null and mime_type is not null)
+  or (cloud_workspace_id is not null and cloud_item_id is not null and cloud_revision is not null and storage_path is null), false));
+
+create or replace function crm_file_is_handover_eligible(p_file_id uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (select 1 from crm_files f where f.id = p_file_id and f.deleted_at is null and f.purpose = 'brief'
+                   and ((f.kind = 'file' and f.mime_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp')) or f.kind = 'cloud'))
+     and not crm_file_is_commercial_original(p_file_id);
+$$;
+
+-- Still good right now? The clearance names the exact stored file (path, size, type) OR the exact cloud item and revision; a cloud file is also unavailable while Microsoft is off for the company.
+create or replace function crm_input_still_cleared(p_file_id uuid, p_clearance_id uuid)
+returns boolean language sql stable security definer set search_path = public
+as $$
+  select exists (
+    select 1 from crm_file_clearances c join crm_files f on f.id = c.file_id
+    where c.id = p_clearance_id and c.file_id = p_file_id and c.revoked_at is null and f.deleted_at is null
+      and crm_file_is_handover_eligible(f.id)
+      and ((f.kind = 'file' and c.cloud_item_id is null and f.storage_path = c.storage_path and f.size_bytes = c.size_bytes and f.mime_type = c.mime_type)
+        or (f.kind = 'cloud' and c.cloud_item_id is not null and f.cloud_workspace_id = c.cloud_workspace_id and f.cloud_item_id = c.cloud_item_id and f.cloud_revision = c.cloud_revision
+            and file_cloud_company_on(c.company_id))));
+$$;
+
+create or replace function crm_file_clear_for_project(p_file_id uuid, p_audience_confirmed boolean)
+returns uuid
+language plpgsql security definer set search_path = public
+as $$
+declare f crm_files; v_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into f from crm_files where id = p_file_id and deleted_at is null for share;
+  if not found then raise exception 'File not found' using errcode = 'P0002'; end if;
+  if not crm_handover_can_act(f.opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can clear a file for the project' using errcode = '42501'; end if;
+  if not coalesce(p_audience_confirmed, false) then raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514'; end if;
+  if f.kind not in ('file', 'cloud') then raise exception 'Only an uploaded or Microsoft file can be handed over, not a link' using errcode = '23514'; end if;
+  if f.kind = 'cloud' then perform file_cloud_require('enquiry', f.opportunity_id, false); end if;
+  if not crm_file_is_handover_eligible(f.id) then
+    raise exception 'Only a file classified as the client brief or a technical document, never a priced, proposal-linked or authorising original and never an unclassified file, can be handed over. Upload a separately prepared technical copy and classify it as a brief' using errcode = '23514';
+  end if;
+  select id into v_id from crm_file_clearances where file_id = f.id and revoked_at is null;
+  if v_id is not null then return v_id; end if;
+  if f.kind = 'cloud' then
+    insert into crm_file_clearances (file_id, opportunity_id, company_id, storage_path, size_bytes, mime_type, cloud_workspace_id, cloud_item_id, cloud_revision, cleared_by, audience_confirmed)
+    values (f.id, f.opportunity_id, f.company_id, null, f.size_bytes, f.mime_type, f.cloud_workspace_id, f.cloud_item_id, f.cloud_revision, auth.uid(), true) returning id into v_id;
+  else
+    insert into crm_file_clearances (file_id, opportunity_id, company_id, storage_path, size_bytes, mime_type, cleared_by, audience_confirmed)
+    values (f.id, f.opportunity_id, f.company_id, f.storage_path, f.size_bytes, f.mime_type, auth.uid(), true) returning id into v_id;
+  end if;
+  return v_id;
+end;
+$$;
+
+-- restated from ...0400 with ONE changed line (marked): a Microsoft file may be chosen once it is cleared.
+create or replace function crm_handover_select_input(p_handover_id uuid, p_file_id uuid, p_audience_confirmed boolean, p_language text default 'both', p_replaces uuid default null)
+returns uuid
+language plpgsql security definer set search_path = public
+as $$
+declare h proj_handovers; f crm_files; v_id uuid; v_clear uuid; v_after boolean;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into h from proj_handovers where id = p_handover_id for update;
+  if not found then raise exception 'Handover not found' using errcode = 'P0002'; end if;
+  if not crm_handover_can_act(h.crm_opportunity_id) then raise exception 'Only the owner of the enquiry or a founder can choose inputs' using errcode = '42501'; end if;
+  if h.status not in ('draft', 'clarification_requested', 'accepted') then raise exception 'Inputs can be chosen while the handover is a draft, waiting for clarification, or accepted (a later file is a change the project manager reviews)' using errcode = '23514'; end if;
+  if p_language not in ('en', 'ar', 'both') then raise exception 'Language must be English, Arabic or both' using errcode = '23514'; end if;
+  if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id) then raise exception 'The file to replace is not on this handover' using errcode = '23514'; end if;
+  if p_replaces is not null and exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.withdrawn_at is not null) then
+    raise exception 'The file you chose to replace was withdrawn. Refresh the list and choose the file that is current now' using errcode = '23514';
+  end if;
+  if p_replaces is not null and not exists (select 1 from crm_handover_inputs r where r.id = p_replaces and r.handover_id = h.id and r.language = p_language) then
+    raise exception 'A replacement must be in the same language as the file it replaces, so an English file never takes the place of an Arabic one' using errcode = '23514';
+  end if;
+  if not coalesce(p_audience_confirmed, false) then
+    raise exception 'Confirm that everyone assigned to the project may see this file' using errcode = '23514';
+  end if;
+  select * into f from crm_files where id = p_file_id and opportunity_id = h.crm_opportunity_id and deleted_at is null for share;
+  if not found then raise exception 'File not found on this enquiry' using errcode = 'P0002'; end if;
+  if f.kind not in ('file', 'cloud') then raise exception 'Only an uploaded or Microsoft file can be handed over, not a link' using errcode = '23514'; end if;      -- CHANGED: cloud allowed
+  select id into v_clear from crm_file_clearances where file_id = f.id and revoked_at is null;
+  if v_clear is null or not crm_input_still_cleared(f.id, v_clear) then
+    raise exception 'This file has not been cleared for the project. Clear a separately prepared technical copy first' using errcode = '23514';
+  end if;
+  select id into v_id from crm_handover_inputs where handover_id = h.id and file_id = f.id and withdrawn_at is null;
+  if v_id is not null then return v_id; end if;
+  v_after := h.status = 'accepted';
+  if p_replaces is not null then p_replaces := crm_handover_chain_tip(p_replaces); end if;
+  insert into crm_handover_inputs (handover_id, opportunity_id, company_id, file_id, clearance_id, selected_by, audience_confirmed, language, supersedes_input_id, after_acceptance)
+  values (h.id, h.crm_opportunity_id, h.company_id, f.id, v_clear, auth.uid(), true, p_language, p_replaces, v_after) returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- restated from ...0400 with added keys only ('kind'); a cloud file's name, type and size appear on the same terms as any other.
+create or replace function proj_handover_inputs(p_handover_id uuid, p_as_project boolean default false)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare role_ text := crm_handover_input_viewer(p_handover_id, p_as_project);
+begin
+  if role_ is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', i.id, 'file_id', i.file_id,
+      'label', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then coalesce(f.label, f.original_name) else null end,
+      'name', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then f.original_name else null end,
+      'mime_type', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then f.mime_type else null end,
+      'size_bytes', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then f.size_bytes else null end,
+      'kind', case when role_ = 'sales' or (i.withdrawn_at is null and crm_input_still_cleared(i.file_id, i.clearance_id)) then f.kind else null end,
+      'language', i.language, 'selected_at', i.selected_at, 'received_at', i.received_at, 'replaces', i.supersedes_input_id,
+      'replaced_by', crm_handover_input_successor(i.id),
+      'review_state', case when i.after_acceptance and i.reviewed_at is null then 'awaiting_review' when i.after_acceptance then 'reviewed' else 'with_handover' end,
+      'reviewed_at', i.reviewed_at,
+      'state', case when i.withdrawn_at is not null then 'withdrawn' when not crm_input_still_cleared(i.file_id, i.clearance_id) then 'unavailable' else 'available' end)
+      order by i.selected_at, i.id)
+    from crm_handover_inputs i join crm_files f on f.id = i.file_id
+    where i.handover_id = p_handover_id and (i.withdrawn_at is null or role_ = 'sales')
+      and (role_ <> 'member' or not i.after_acceptance or i.reviewed_at is not null)
+  ), '[]'::jsonb);
+end;
+$$;
+
+-- The one door to the bytes. A stored file returns its path as before. A cloud file returns its identity (never a link): the app server asks Microsoft for a temporary address after this answer, and the
+-- caller must be a listed person of the pilot. Rechecked on every call: the exact item and revision must still be cleared, and Microsoft must still be on.
+create or replace function proj_handover_input_access(p_input_id uuid, p_as_project boolean default false)
+returns jsonb
+language plpgsql stable security definer set search_path = public
+as $$
+declare i crm_handover_inputs; f crm_files; role_ text; w file_workspaces;
+begin
+  select * into i from crm_handover_inputs where id = p_input_id;
+  if not found then raise exception 'Not found' using errcode = 'P0002'; end if;
+  role_ := crm_handover_input_viewer(i.handover_id, p_as_project);
+  if role_ is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if i.withdrawn_at is not null then raise exception 'This input was withdrawn' using errcode = '23514'; end if;
+  if role_ = 'member' and i.after_acceptance and i.reviewed_at is null then raise exception 'This change is waiting for the project manager to review it' using errcode = '42501'; end if;
+  select * into f from crm_files where id = i.file_id;
+  if f.kind = 'cloud' then
+    if not crm_input_still_cleared(i.file_id, i.clearance_id) then raise exception 'This file is no longer available to the project' using errcode = '23514'; end if;
+    if not file_pilot_allows(f.company_id, auth.uid(), 'enquiry', f.opportunity_id) then raise exception 'The Microsoft file integration is switched off for this person or this record' using errcode = '23514'; end if;
+    select * into w from file_workspaces where id = f.cloud_workspace_id;
+    return jsonb_build_object('kind', 'cloud', 'storage_path', null, 'name', f.original_name, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref,
+                              'item_id', f.cloud_item_id, 'revision', f.cloud_revision, 'etag', f.cloud_etag, 'size', f.size_bytes);
+  end if;
+  if f.storage_path is null or not crm_input_still_cleared(i.file_id, i.clearance_id) then raise exception 'This file is no longer available to the project' using errcode = '23514'; end if;
+  return jsonb_build_object('storage_path', f.storage_path, 'name', f.original_name);
+end;
+$$;
+
+-- ================================================================================================================================ 6. evidence: sha256 or metadata
+-- Every old row is 'sha256' (the default). The old digest checks stay; the new CHECK forces one COMPLETE shape per kind, so a missing digest alone never validates.
+alter table proj_output_pilot_submissions add column if not exists evidence_kind text not null default 'sha256' check (evidence_kind in ('sha256', 'metadata'));
+alter table proj_output_pilot_submissions add column if not exists source_etag text;
+alter table proj_output_pilot_submissions add column if not exists source_ctag text;
+alter table proj_output_pilot_submissions add column if not exists source_size bigint check (source_size is null or source_size >= 0);
+alter table proj_output_pilot_submissions drop constraint if exists proj_output_pilot_submissions_evidence_shape;
+alter table proj_output_pilot_submissions add constraint proj_output_pilot_submissions_evidence_shape check (coalesce(
+  (evidence_kind = 'sha256' and source_etag is null and source_ctag is null and source_size is null)
+  or (evidence_kind = 'metadata' and source_sha256 is null and source_item_id is not null and source_version_id is not null and source_etag is not null and source_size is not null and language is not null), false));
+
+alter table proj_output_protected_copies alter column sha256 drop not null;
+alter table proj_output_protected_copies add column if not exists evidence_kind text not null default 'sha256' check (evidence_kind in ('sha256', 'metadata'));
+alter table proj_output_protected_copies add column if not exists protected_etag text;
+alter table proj_output_protected_copies add column if not exists protected_ctag text;
+alter table proj_output_protected_copies add column if not exists source_etag text;
+alter table proj_output_protected_copies add column if not exists source_ctag text;
+alter table proj_output_protected_copies add column if not exists attempt_no integer;
+alter table proj_output_protected_copies drop constraint if exists proj_output_protected_copies_evidence_shape;
+alter table proj_output_protected_copies add constraint proj_output_protected_copies_evidence_shape check (coalesce(
+  (evidence_kind = 'sha256' and sha256 ~ '^[0-9a-f]{64}$' and protected_etag is null and protected_ctag is null and source_etag is null and source_ctag is null and attempt_no is null)
+  or (evidence_kind = 'metadata' and sha256 is null and length(protected_item_id) > 0 and length(protected_version_id) > 0 and protected_etag is not null and length(protected_etag) > 0
+      and length(source_item_id) > 0 and length(source_version_id) > 0 and source_etag is not null and length(source_etag) > 0 and attempt_no is not null and attempt_no >= 1), false));
+create unique index if not exists uq_proj_protected_copy_meta_dest on proj_output_protected_copies (workspace_id, protected_item_id) where evidence_kind = 'metadata';
+
+alter table proj_output_approval_checks alter column sha256 drop not null;
+alter table proj_output_approval_checks add column if not exists evidence_kind text not null default 'sha256' check (evidence_kind in ('sha256', 'metadata'));
+alter table proj_output_approval_checks add column if not exists protected_item_id text;
+alter table proj_output_approval_checks add column if not exists protected_etag text;
+alter table proj_output_approval_checks add column if not exists protected_ctag text;
+alter table proj_output_approval_checks add column if not exists protected_size bigint;
+alter table proj_output_approval_checks drop constraint if exists proj_output_approval_checks_evidence_shape;
+alter table proj_output_approval_checks add constraint proj_output_approval_checks_evidence_shape check (coalesce(
+  (evidence_kind = 'sha256' and sha256 ~ '^[0-9a-f]{64}$' and protected_item_id is null and protected_etag is null and protected_ctag is null and protected_size is null)
+  or (evidence_kind = 'metadata' and sha256 is null and protected_item_id is not null and length(protected_item_id) > 0 and protected_version_id is not null and length(protected_version_id) > 0
+      and protected_etag is not null and length(protected_etag) > 0 and protected_size is not null), false));
+
+alter table proj_pilot_submission_claims alter column source_sha256 drop not null;
+alter table proj_pilot_submission_claims add column if not exists evidence_kind text not null default 'sha256' check (evidence_kind in ('sha256', 'metadata'));
+alter table proj_pilot_submission_claims add column if not exists source_etag text;
+alter table proj_pilot_submission_claims add column if not exists source_ctag text;
+alter table proj_pilot_submission_claims add column if not exists source_size bigint check (source_size is null or source_size >= 0);
+alter table proj_pilot_submission_claims drop constraint if exists proj_pilot_submission_claims_evidence_shape;
+alter table proj_pilot_submission_claims add constraint proj_pilot_submission_claims_evidence_shape check (coalesce(
+  (evidence_kind = 'sha256' and source_sha256 ~ '^[0-9a-f]{64}$' and source_etag is null and source_ctag is null and source_size is null)
+  or (evidence_kind = 'metadata' and source_sha256 is null and length(source_item_id) > 0 and length(source_version_id) > 0 and source_etag is not null and length(source_etag) > 0 and source_size is not null and source_size >= 1), false));
+
+-- ---- the functions that touch the digest columns, restated so BOTH kinds work. Old argument lists are unchanged. ----
+
+-- Old digest claim: refuses a claim that is not a digest claim (a metadata claim of the same key is a mismatch, never silently shared). Otherwise identical to ...0500.
+create or replace function proj_pilot_submission_claim(p_task uuid, p_client_key text, p_workspace uuid, p_sha256 text, p_item text, p_version text, p_language text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; c proj_pilot_submission_claims; n integer;
+begin
+  w := proj_pilot_submit_check(p_task, p_workspace);
+  if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
+  if p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then raise exception 'The source digest is required' using errcode = '22023'; end if;
+  if p_item is null or p_version is null or p_language not in ('en', 'ar') then raise exception 'The source file and language are required' using errcode = '22023'; end if;
+  insert into proj_pilot_submission_claims (task_id, client_key, workspace_id, source_sha256, source_item_id, source_version_id, language, claimed_by) values (p_task, p_client_key, w.id, p_sha256, p_item, p_version, p_language, auth.uid()) on conflict do nothing;
+  get diagnostics n = row_count;
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if c.workspace_id <> w.id then raise exception 'That submission belongs to another workspace' using errcode = '23514'; end if;
+  if c.evidence_kind <> 'sha256' or c.source_sha256 <> p_sha256 or c.source_item_id <> p_item or c.source_version_id <> p_version or c.language <> p_language then return jsonb_build_object('state', 'mismatch'); end if;
+  if c.state = 'done' then return jsonb_build_object('state', 'done', 'version_id', c.version_id); end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
+  if c.claimed_at < now() - interval '5 minutes' then
+    update proj_pilot_submission_claims set claimed_by = auth.uid(), claimed_at = now() where task_id = p_task and client_key = p_client_key;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  return jsonb_build_object('state', 'busy');
+end;
+$$;
+
+create or replace function proj_pilot_submit_task_output(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid, p_sha256 text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; r jsonb; v_id uuid; c proj_pilot_submission_claims;
+begin
+  w := proj_pilot_submit_check(p_task, p_workspace);
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if not found or c.evidence_kind <> 'sha256' or c.source_sha256 is distinct from p_sha256 then raise exception 'This submission was not started here' using errcode = '23514'; end if;
+  if c.state = 'done' then
+    return jsonb_build_object('id', c.version_id, 'existing', true, 'version_no', (select version_no from proj_task_output_versions where id = c.version_id));
+  end if;
+  if c.claimed_by <> auth.uid() then raise exception 'This submission is being made by someone else' using errcode = '23514'; end if;
+  r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
+  v_id := (r->>'id')::uuid;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, source_sha256, source_item_id, source_version_id, language) values (v_id, w.id, auth.uid(), p_sha256, c.source_item_id, c.source_version_id, c.language) on conflict (version_id) do nothing;
+  update proj_pilot_submission_claims set state = 'done', version_id = v_id where task_id = p_task and client_key = p_client_key;
+  return r;
+end;
+$$;
+
+-- The old digest approval path (the form the deployed web build calls). A metadata copy is refused here: it has its own function below. Otherwise identical to ...0500.
+create or replace function proj_pilot_decide_approved(p_actor uuid, p_version uuid, p_protected_version text, p_sha256 text, p_note text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare c proj_output_protected_copies; r jsonb; v proj_task_output_versions;
+begin
+  perform file_act_as(p_actor);
+  select * into v from proj_task_output_versions where id = p_version for update;
+  if not found then raise exception 'Version not found' using errcode = 'P0002'; end if;
+  select * into c from proj_output_protected_copies where version_id = p_version for share;
+  if not found or c.state <> 'verified' then raise exception 'The protected copy is not verified' using errcode = '23514'; end if;
+  if c.evidence_kind <> 'sha256' then raise exception 'This copy was verified by its Microsoft record, not by a digest. Use the metadata check' using errcode = '23514'; end if;
+  if c.protected_version_id <> p_protected_version or c.sha256 <> lower(p_sha256) then raise exception 'The fresh check does not match the recorded copy' using errcode = '23514'; end if;
+  insert into proj_output_approval_checks (version_id, checked_by, protected_version_id, sha256) values (p_version, p_actor, p_protected_version, lower(p_sha256));
+  r := proj_decide_task_output(p_version, 'approved', p_note);
+  delete from proj_output_approval_checks where version_id = p_version and consumed_at is null;
+  return r;
+end;
+$$;
+
+-- The approval guard for BOTH kinds. 'sha256': exactly the rule installed by ...0700. 'metadata': additionally Microsoft file management ON for the company, the owner's Protected verification VALID, and the one-time
+-- check matching the recorded copy by item, revision, eTag, cTag and size. Anti-self-approval and reviewer eligibility live in proj_decide_task_output and are not touched.
+create or replace function proj_pilot_approval_guard()
+returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare c proj_output_protected_copies; k proj_output_approval_checks; w file_workspaces;
+begin
+  if new.status = 'approved' and old.status is distinct from 'approved' and exists (select 1 from proj_output_pilot_submissions s where s.version_id = new.id) then
+    select * into c from proj_output_protected_copies where version_id = new.id for update;
+    select * into w from file_workspaces fw where fw.id = (select ps.workspace_id from proj_output_pilot_submissions ps where ps.version_id = new.id);
+    if not file_integration_switch(w.company_id) or not file_pilot_allows(w.company_id, auth.uid(), w.scope_kind, w.scope_id) then
+      raise exception 'The Microsoft file integration is switched off for this person or this record, so this submission cannot be approved now' using errcode = '23514';
+    end if;
+    if c.id is null or c.state is distinct from 'verified' then
+      raise exception 'The exact submitted file is not verified (%). Approval is blocked until it is', coalesce(c.state, 'pending') using errcode = '23514';
+    end if;
+    if c.evidence_kind = 'metadata' then
+      if not file_cloud_company_on(w.company_id) then raise exception 'Microsoft file management is not switched on for this company, so this submission cannot be approved now' using errcode = '23514'; end if;
+      if not file_protected_verification_valid(w.company_id) then raise exception 'The Protected folder has not been verified by the owner, or the verification has expired or no longer matches. Ask the owner' using errcode = '23514'; end if;
+      select * into k from proj_output_approval_checks
+        where version_id = new.id and checked_by = auth.uid() and consumed_at is null and checked_at > now() - interval '30 seconds' and evidence_kind = 'metadata'
+          and protected_item_id = c.protected_item_id and protected_version_id = c.protected_version_id and protected_etag = c.protected_etag and protected_ctag is not distinct from c.protected_ctag and protected_size = c.size_bytes
+        order by checked_at desc limit 1 for update;
+    else
+      select * into k from proj_output_approval_checks
+        where version_id = new.id and checked_by = auth.uid() and consumed_at is null and checked_at > now() - interval '30 seconds' and evidence_kind = 'sha256' and sha256 = c.sha256 and protected_version_id = c.protected_version_id
+        order by checked_at desc limit 1 for update;
+    end if;
+    if not found then
+      raise exception 'The exact submitted file was not freshly checked. Check it again, then approve' using errcode = '23514';
+    end if;
+    update proj_output_approval_checks set consumed_at = now() where id = k.id;
+    delete from proj_output_approval_checks where version_id = new.id and consumed_at is null;
+  end if;
+  return new;
+end;
+$$;
+
+-- What a reviewer sees (restated from ...0700 with added keys only; the digest is null for a metadata copy).
+create or replace function proj_protected_copy_get(p_version uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; c proj_output_protected_copies; w file_workspaces;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_pilot_enabled('project', v.project_id) then return null; end if;
+  select * into c from proj_output_protected_copies where version_id = v.id;
+  if not found then return null; end if;
+  select * into w from file_workspaces where id = c.workspace_id;
+  return jsonb_build_object('version_id', v.id, 'project_id', v.project_id, 'state', c.state, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
+                            'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at,
+                            'evidence_kind', c.evidence_kind, 'protected_etag', c.protected_etag, 'protected_ctag', c.protected_ctag);
+end;
+$$;
+
+-- ================================================================================================================================ 7. metadata submission: claim, submit, copy attempts, evidence, approval
+-- The checks every metadata function needs: signed-in caller, the project's own workspace, Microsoft file management ON, the owner's Protected verification VALID, and the task's assignee or the project manager.
+create or replace function proj_cloud_submit_check(p_task uuid, p_workspace uuid)
+returns file_workspaces
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare t proj_tasks; w file_workspaces;
+begin
+  if auth.uid() is null then raise exception 'Sign in first' using errcode = '28000'; end if;
+  select * into t from proj_tasks where id = p_task;
+  if not found then raise exception 'Task not found' using errcode = 'P0002'; end if;
+  select * into w from file_workspaces where id = p_workspace and scope_kind = 'project' and scope_id = t.project_id;
+  if not found then raise exception 'That workspace does not belong to this project' using errcode = '23514'; end if;
+  perform file_cloud_require('project', w.scope_id, true);
+  if not (t.assignee_id = auth.uid() or exists (select 1 from proj_projects p where p.id = t.project_id and p.pm_user_id = auth.uid())) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  return w;
+end;
+$$;
+revoke all on function proj_cloud_submit_check(uuid, uuid) from public, anon, authenticated;
+
+create or replace function proj_pilot_submission_claim_meta(p_task uuid, p_client_key text, p_workspace uuid, p_item text, p_revision text, p_etag text, p_ctag text, p_size bigint, p_language text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; c proj_pilot_submission_claims; n integer;
+begin
+  w := proj_cloud_submit_check(p_task, p_workspace);
+  if p_client_key is null or length(btrim(p_client_key)) < 8 then raise exception 'A stable submission key is required' using errcode = '22023'; end if;
+  if p_item is null or length(btrim(p_item)) = 0 or p_revision is null or length(btrim(p_revision)) = 0 or p_etag is null or length(btrim(p_etag)) = 0 or p_size is null or p_size < 1 or p_language not in ('en', 'ar') then
+    raise exception 'The source file, its revision, eTag, size and the language are required' using errcode = '22023';
+  end if;
+  insert into proj_pilot_submission_claims (task_id, client_key, workspace_id, evidence_kind, source_sha256, source_item_id, source_version_id, source_etag, source_ctag, source_size, language, claimed_by)
+  values (p_task, p_client_key, w.id, 'metadata', null, p_item, p_revision, p_etag, nullif(p_ctag, ''), p_size, p_language, auth.uid()) on conflict do nothing;
+  get diagnostics n = row_count;
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if c.workspace_id <> w.id then raise exception 'That submission belongs to another workspace' using errcode = '23514'; end if;
+  if c.evidence_kind <> 'metadata' or c.source_item_id <> p_item or c.source_version_id <> p_revision or c.source_etag <> p_etag or c.source_ctag is distinct from nullif(p_ctag, '') or c.source_size <> p_size or c.language <> p_language then
+    return jsonb_build_object('state', 'mismatch');
+  end if;
+  if c.state = 'done' then return jsonb_build_object('state', 'done', 'version_id', c.version_id); end if;
+  if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
+  if c.claimed_at < now() - interval '5 minutes' then
+    update proj_pilot_submission_claims set claimed_by = auth.uid(), claimed_at = now() where task_id = p_task and client_key = p_client_key;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+  return jsonb_build_object('state', 'busy');
+end;
+$$;
+
+-- ONE transaction: the output version (its file is the CLOUD reference to the exact source revision, never a stored copy) and the pending metadata evidence marker. Same client key, same version.
+create or replace function proj_pilot_submit_task_output_meta(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare w file_workspaces; r jsonb; v_id uuid; c proj_pilot_submission_claims; f proj_files;
+begin
+  w := proj_cloud_submit_check(p_task, p_workspace);
+  select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
+  if not found or c.evidence_kind <> 'metadata' then raise exception 'This submission was not started here' using errcode = '23514'; end if;
+  if c.state = 'done' then
+    return jsonb_build_object('id', c.version_id, 'existing', true, 'version_no', (select version_no from proj_task_output_versions where id = c.version_id));
+  end if;
+  if c.claimed_by <> auth.uid() then raise exception 'This submission is being made by someone else' using errcode = '23514'; end if;
+  select * into f from proj_files where id = p_file and project_id = w.scope_id and kind = 'cloud' and deleted_at is null;
+  if not found or f.cloud_workspace_id <> w.id or f.cloud_item_id <> c.source_item_id or f.cloud_revision <> c.source_version_id or f.cloud_etag <> c.source_etag or (f.size_bytes is not null and f.size_bytes <> c.source_size) then
+    raise exception 'That file is not the exact revision this submission was started with' using errcode = '23514';
+  end if;
+  perform set_config('enginious.cloud_output', 'on', true);
+  r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
+  perform set_config('enginious.cloud_output', 'off', true);
+  v_id := (r->>'id')::uuid;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, evidence_kind, source_sha256, source_item_id, source_version_id, source_etag, source_ctag, source_size, language)
+  values (v_id, w.id, auth.uid(), 'metadata', null, c.source_item_id, c.source_version_id, c.source_etag, c.source_ctag, c.source_size, c.language) on conflict (version_id) do nothing;
+  update proj_pilot_submission_claims set state = 'done', version_id = v_id where task_id = p_task and client_key = p_client_key;
+  return r;
+end;
+$$;
+revoke all on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid) from public, anon;
+grant execute on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid) to authenticated;
+
+-- ---- copy attempts ----------------------------------------------------------------------------------------------------------------
+-- One row per attempt to copy the source into the Protected folder, numbered per version. Destination names are decided HERE (claim-unique folder, deterministic file name). The source identity at claim time is copied
+-- from the submission. Only the CURRENT attempt (highest number) in state 'started' can register evidence; starting a newer attempt supersedes the older one for good (its late copy is left for the Owner, nothing is deleted).
+-- state: started | completed | changed (the source moved on: not approvable) | ambiguous (no single exact destination could be established) | superseded | abandoned.
+create table if not exists proj_output_copy_attempts (
+  version_id         uuid not null references proj_output_pilot_submissions(version_id),
+  attempt_no         integer not null check (attempt_no >= 1),
+  workspace_id       uuid not null references file_workspaces(id),
+  dest_folder_name   text not null check (length(dest_folder_name) between 1 and 120),
+  dest_name          text not null,
+  dest_folder_item_id text,
+  source_item_id     text not null,
+  source_revision    text not null,
+  source_etag        text not null,
+  source_ctag        text,
+  source_size        bigint not null check (source_size >= 0),
+  state              text not null default 'started' check (state in ('started', 'completed', 'changed', 'ambiguous', 'superseded', 'abandoned')),
+  started_by         uuid not null references auth.users(id),
+  started_at         timestamptz not null default now(),
+  state_at           timestamptz not null default now(),
+  dest_item_id       text,
+  dest_revision      text,
+  dest_etag          text,
+  dest_ctag          text,
+  dest_size          bigint,
+  primary key (version_id, attempt_no),
+  constraint proj_output_copy_attempts_name check (cloud_file_name_valid(dest_name)),
+  constraint proj_output_copy_attempts_completed check ((state = 'completed') = (dest_item_id is not null and dest_revision is not null and dest_etag is not null and dest_size is not null))
+);
+alter table proj_output_copy_attempts enable row level security;
+revoke all on table proj_output_copy_attempts from public, anon, authenticated;     -- owner and trusted server only; no policy
+
+-- The signed-in person, as the server verified them: switch, listed person and record, Microsoft management ON, the owner's Protected verification VALID, the version's own task assignee or project manager, still awaiting.
+create or replace function proj_cloud_actor_submission(p_actor uuid, p_version uuid)
+returns proj_output_pilot_submissions
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; v proj_task_output_versions;
+begin
+  perform file_act_as(p_actor);
+  select * into s from proj_output_pilot_submissions where version_id = p_version for update;
+  if not found then raise exception 'No pilot submission for this version' using errcode = 'P0002'; end if;
+  select * into v from proj_task_output_versions where id = p_version;
+  perform file_cloud_require('project', v.project_id, true);
+  if not exists (select 1 from proj_tasks tt where tt.id = v.task_id and (tt.assignee_id = p_actor or exists (select 1 from proj_projects pp where pp.id = v.project_id and pp.pm_user_id = p_actor))) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if s.evidence_kind <> 'metadata' then raise exception 'This submission carries a digest, not a Microsoft record' using errcode = '23514'; end if;
+  if v.status <> 'awaiting' then raise exception 'This version has already been decided' using errcode = '23514'; end if;
+  return s;
+end;
+$$;
+
+-- Start (or continue) the copy of the submitted source into the Protected folder. SERVICE ROLE ONLY.
+--   no attempt yet, or the last one ended ambiguous/abandoned/superseded, or a started one is past the 10-minute grace: a NEW attempt (the older one becomes superseded);
+--   a started attempt inside the grace: 'in_progress' (the person presses Check again; nothing new starts);
+--   the source changed after the claim: refused (a new version must be submitted); evidence exists: 'done'.
+create or replace function proj_copy_attempt_start(p_actor uuid, p_version uuid, p_dest_name text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts; v_no integer;
+begin
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  if exists (select 1 from proj_output_protected_copies where version_id = p_version) then return jsonb_build_object('state', 'done'); end if;
+  if not cloud_file_name_valid(p_dest_name) then raise exception 'That file name or type is not allowed. Ask the owner to add this type if it is needed' using errcode = '22023'; end if;
+  select * into a from proj_output_copy_attempts where version_id = p_version order by attempt_no desc limit 1;
+  if found then
+    if a.state = 'changed' then raise exception 'The source file changed after it was submitted. Submit it again as a new version' using errcode = '23514'; end if;
+    if a.state = 'completed' then return jsonb_build_object('state', 'done', 'attempt_no', a.attempt_no); end if;
+    if a.state = 'started' then
+      if a.started_at > now() - interval '10 minutes' then
+        return jsonb_build_object('state', 'in_progress', 'attempt_no', a.attempt_no, 'folder_name', a.dest_folder_name, 'dest_name', a.dest_name, 'folder_item_id', a.dest_folder_item_id,
+                                  'seconds_left', greatest(0, ceil(extract(epoch from (a.started_at + interval '10 minutes' - now()))))::integer);
+      end if;
+      update proj_output_copy_attempts set state = 'superseded', state_at = now() where version_id = p_version and attempt_no = a.attempt_no;
+    end if;
+    v_no := a.attempt_no + 1;
+  else
+    v_no := 1;
+  end if;
+  insert into proj_output_copy_attempts (version_id, attempt_no, workspace_id, dest_folder_name, dest_name, source_item_id, source_revision, source_etag, source_ctag, source_size, started_by)
+  values (p_version, v_no, s.workspace_id, 'c-' || replace(p_version::text, '-', '') || '-' || v_no, p_dest_name, s.source_item_id, s.source_version_id, s.source_etag, s.source_ctag, s.source_size, p_actor);
+  return jsonb_build_object('state', 'started', 'attempt_no', v_no, 'folder_name', 'c-' || replace(p_version::text, '-', '') || '-' || v_no, 'dest_name', p_dest_name,
+                            'source_item_id', s.source_item_id, 'source_revision', s.source_version_id, 'source_etag', s.source_etag, 'source_ctag', s.source_ctag, 'source_size', s.source_size);
+end;
+$$;
+
+-- The server records the claim-unique folder it created (only the current, started attempt).
+create or replace function proj_copy_attempt_note_folder(p_actor uuid, p_version uuid, p_attempt integer, p_folder_item text)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts;
+begin
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  if p_folder_item is null or length(btrim(p_folder_item)) = 0 or length(p_folder_item) > 200 then raise exception 'A folder identity is required' using errcode = '22023'; end if;
+  select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
+  if not found or a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt' using errcode = '23514'; end if;
+  if a.dest_folder_item_id is not null and a.dest_folder_item_id <> p_folder_item then raise exception 'This attempt already has a different folder' using errcode = '23505'; end if;
+  update proj_output_copy_attempts set dest_folder_item_id = p_folder_item where version_id = p_version and attempt_no = p_attempt;
+end;
+$$;
+
+-- The server's verdict when the copy cannot be accepted: 'changed' (the re-read source no longer equals the claim), 'ambiguous' (zero, several or disagreeing destinations) or 'abandoned' (the person gave up).
+-- Only the current, started attempt; the same verdict twice is fine; a superseded attempt's late verdict is refused.
+create or replace function proj_copy_attempt_mark(p_actor uuid, p_version uuid, p_attempt integer, p_state text)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts;
+begin
+  if p_state not in ('changed', 'ambiguous', 'abandoned') then raise exception 'Unknown state' using errcode = '22023'; end if;
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
+  if not found then raise exception 'No such copy attempt' using errcode = 'P0002'; end if;
+  if a.state = p_state then return; end if;
+  if a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt' using errcode = '23514'; end if;
+  update proj_output_copy_attempts set state = p_state, state_at = now() where version_id = p_version and attempt_no = p_attempt;
+end;
+$$;
+
+-- THE evidence registration: ONE transaction. The server has established the exact destination item and re-read the SOURCE after the copy: what it passes must equal what the claim recorded. Metadata evidence =
+-- destination item id, revision, eTag (cTag when reported), size, and the source identity; the digest stays NULL (never invented). Only the current, started attempt. Repeating the same registration returns the same row.
+create or replace function proj_cloud_copy_register(p_actor uuid, p_version uuid, p_attempt integer, p_source_item text, p_source_revision text, p_source_etag text, p_source_ctag text, p_source_size bigint,
+                                                   p_dest_item text, p_dest_revision text, p_dest_etag text, p_dest_ctag text, p_dest_size bigint)
+returns uuid
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts; c proj_output_protected_copies; v_id uuid;
+begin
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
+  if not found then raise exception 'No such copy attempt' using errcode = 'P0002'; end if;
+  select * into c from proj_output_protected_copies where version_id = p_version;
+  if found then
+    if c.evidence_kind = 'metadata' and c.attempt_no = p_attempt and c.protected_item_id = p_dest_item and c.protected_version_id = p_dest_revision and c.protected_etag = p_dest_etag then return c.id; end if;
+    raise exception 'This version already has a protected copy' using errcode = '23505';
+  end if;
+  if a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt, so it cannot be recorded' using errcode = '23514'; end if;
+  if p_source_item is distinct from s.source_item_id or p_source_revision is distinct from s.source_version_id or p_source_etag is distinct from s.source_etag
+     or (s.source_ctag is not null and p_source_ctag is distinct from s.source_ctag) or p_source_size is distinct from s.source_size then
+    raise exception 'The source file is not the revision that was submitted' using errcode = '23514';
+  end if;
+  if p_dest_item is null or length(btrim(p_dest_item)) = 0 or length(p_dest_item) > 200 or p_dest_revision is null or length(btrim(p_dest_revision)) = 0 or p_dest_etag is null or length(btrim(p_dest_etag)) = 0 or p_dest_size is null then
+    raise exception 'The protected copy could not be identified exactly' using errcode = '22023';
+  end if;
+  if p_dest_item = s.source_item_id then raise exception 'The protected copy must be a different item from the source' using errcode = '23514'; end if;
+  if p_dest_size <> s.source_size then raise exception 'The protected copy is not the same size as the submitted file' using errcode = '23514'; end if;
+  insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, recorded_by,
+                                            evidence_kind, protected_etag, protected_ctag, source_etag, source_ctag, attempt_no)
+  values (p_version, s.workspace_id, s.source_item_id, s.source_version_id, p_dest_item, p_dest_revision, null, p_dest_size, s.requested_by,
+          'metadata', p_dest_etag, nullif(p_dest_ctag, ''), s.source_etag, s.source_ctag, p_attempt) returning id into v_id;
+  update proj_output_copy_attempts set state = 'completed', state_at = now(), dest_item_id = p_dest_item, dest_revision = p_dest_revision, dest_etag = p_dest_etag, dest_ctag = nullif(p_dest_ctag, ''), dest_size = p_dest_size
+   where version_id = p_version and attempt_no = p_attempt;
+  return v_id;
+end;
+$$;
+
+-- What the screen shows about the copy of a version (readable by whoever can see the project's details; names no item). 'can_start_new' is true when pressing "Submit again" would start a new attempt.
+create or replace function proj_copy_attempt_state(p_version uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; a proj_output_copy_attempts; v_done boolean;
+begin
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found or auth.uid() is null or not proj_can_view_details(v.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if not file_pilot_enabled('project', v.project_id) then return null; end if;
+  select exists (select 1 from proj_output_protected_copies where version_id = p_version) into v_done;
+  select * into a from proj_output_copy_attempts where version_id = p_version order by attempt_no desc limit 1;
+  if not found then return jsonb_build_object('state', case when v_done then 'done' else 'none' end, 'can_start_new', not v_done); end if;
+  return jsonb_build_object('state', case when v_done then 'done' else a.state end, 'attempt_no', a.attempt_no, 'started_at', a.started_at,
+    'seconds_left', case when a.state = 'started' then greatest(0, ceil(extract(epoch from (a.started_at + interval '10 minutes' - now()))))::integer end,
+    'can_start_new', not v_done and a.state <> 'changed' and a.state <> 'completed' and (a.state <> 'started' or a.started_at <= now() - interval '10 minutes'));
+end;
+$$;
+
+-- The fresh check and the decision of a METADATA copy, in ONE transaction (the form for evidence_kind 'metadata'). The server has JUST re-read the protected copy by its item id and passes what it saw. The database acts
+-- for the verified reviewer, confirms the evidence is still verified and equal to what was seen, records the one-time check and runs the ordinary decision function (anti-self-approval, reviewer eligibility and the
+-- current-version rule live there); the guard consumes the check. A refusal rolls everything back. SERVICE ROLE ONLY.
+create or replace function proj_pilot_decide_approved_meta(p_actor uuid, p_version uuid, p_protected_item text, p_protected_revision text, p_etag text, p_ctag text, p_size bigint, p_note text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare c proj_output_protected_copies; r jsonb; v proj_task_output_versions;
+begin
+  perform file_act_as(p_actor);
+  select * into v from proj_task_output_versions where id = p_version for update;
+  if not found then raise exception 'Version not found' using errcode = 'P0002'; end if;
+  perform file_cloud_require('project', v.project_id, true);
+  select * into c from proj_output_protected_copies where version_id = p_version for share;
+  if not found or c.state <> 'verified' then raise exception 'The protected copy is not verified' using errcode = '23514'; end if;
+  if c.evidence_kind <> 'metadata' then raise exception 'This copy was verified by a digest. Use the digest check' using errcode = '23514'; end if;
+  if c.protected_item_id is distinct from p_protected_item or c.protected_version_id is distinct from p_protected_revision or c.protected_etag is distinct from p_etag
+     or c.protected_ctag is distinct from nullif(p_ctag, '') or c.size_bytes is distinct from p_size then
+    raise exception 'The fresh check does not match the recorded copy' using errcode = '23514';
+  end if;
+  insert into proj_output_approval_checks (version_id, checked_by, evidence_kind, protected_item_id, protected_version_id, protected_etag, protected_ctag, protected_size, sha256)
+  values (p_version, p_actor, 'metadata', p_protected_item, p_protected_revision, p_etag, nullif(p_ctag, ''), p_size, null);
+  r := proj_decide_task_output(p_version, 'approved', p_note);
+  delete from proj_output_approval_checks where version_id = p_version and consumed_at is null;
+  return r;
+end;
+$$;
+
+revoke all on function proj_cloud_actor_submission(uuid, uuid), proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
+  proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text) from public, anon, authenticated;
+revoke all on function proj_copy_attempt_state(uuid) from public, anon;
+grant execute on function proj_copy_attempt_state(uuid) to authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text),
+      proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
+      proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text) to service_role;
+  end if;
+end $$;
