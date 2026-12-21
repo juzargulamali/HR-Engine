@@ -1,0 +1,118 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { MICROSOFT_FILE_TYPE_GROUPS, suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
+import { UploadError, uploadFileToSession } from "@/lib/m365/upload-client";
+
+/**
+ * Upload to a Microsoft-managed folder. The browser sends the bytes straight to Microsoft in slices; the server is asked only for a short-lived upload address (start) and, afterwards, to find
+ * and record the finished file by name (register). No file content passes through a server action, nothing is stored in Supabase, and the address is never shown, stored or logged.
+ * The caller supplies start/register for its own record (a task or an enquiry); this component only drives the steps and says what happened in plain words.
+ */
+export type UploadStartResult = { ok: true; address: string; expiresAt: string | null } | { ok: false; message: string; suggestedName?: string };
+export type UploadRegisterResult = { ok: true } | { ok: false; message: string; notFound?: boolean };
+export type DirectUploadAdapter = {
+  start: (name: string, size: number) => Promise<UploadStartResult>;
+  register: (name: string, size: number) => Promise<UploadRegisterResult>;
+};
+
+type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "cancelled";
+type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string };
+
+const GROUP_WORDS: Record<keyof typeof MICROSOFT_FILE_TYPE_GROUPS, string> = {
+  video: "video", audio: "audio", images: "images", adobeDesign: "Adobe and design files", animationShow: "animation and show files", unityUnreal: "Unity and Unreal", threeD: "3D", cad: "CAD", documents: "documents", archives: "archives",
+};
+export const SUPPORTED_TYPES_HINT = `Supported: ${(Object.keys(MICROSOFT_FILE_TYPE_GROUPS) as (keyof typeof MICROSOFT_FILE_TYPE_GROUPS)[]).map((g) => GROUP_WORDS[g]).join(", ")}. Programs and macro-enabled files are not accepted.`;
+export const LARGE_MOBILE_HINT = "On a phone, for a very large file, use the OneDrive app to save it into this folder, then choose the file here.";
+
+const mb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`);
+
+export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact }: { adapter: DirectUploadAdapter; onRecorded: (name: string) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean }) {
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [over, setOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const aborts = useRef(new Map<number, AbortController>());
+  const next = useRef(1);
+  const chain = useRef<Promise<void>>(Promise.resolve());
+  const patch = (key: number, p: Partial<Entry>) => setEntries((l) => l.map((e) => (e.key === key ? { ...e, ...p } : e)));
+
+  // One file at a time, in the order chosen (bounded memory, one connection).
+  const run = async (key: number, file: File, name: string) => {
+    patch(key, { name, status: "uploading", sent: 0, message: "", suggested: undefined });
+    const bad = validateMicrosoftFileName(name);
+    if (!bad.ok) { patch(key, { status: "failed", message: bad.error }); return; }
+    if (file.size === 0) { patch(key, { status: "failed", message: "This file is empty, so it cannot be uploaded." }); return; }
+    let s: UploadStartResult;
+    try { s = await adapter.start(name, file.size); } catch { patch(key, { status: "failed", message: "The upload could not be started. Nothing was uploaded. Try again." }); return; }
+    if (!s.ok) { patch(key, s.suggestedName ? { status: "clash", message: s.message, suggested: s.suggestedName } : { status: "failed", message: s.message }); return; }
+    const ac = new AbortController(); aborts.current.set(key, ac);
+    const record = async (afterLoss: boolean) => {
+      patch(key, { status: "recording", message: "" });
+      let r: UploadRegisterResult;
+      try { r = await adapter.register(name, file.size); } catch { r = { ok: false, message: "The file could not be recorded just now." }; }
+      if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name); return; }
+      if (afterLoss) patch(key, { status: "unconfirmed", message: "We could not confirm that this file arrived. Open the folder and check before uploading it again." });
+      else patch(key, { status: "failed", message: r.message });
+    };
+    try {
+      await uploadFileToSession(file, { address: s.address, expiresAt: s.expiresAt }, { signal: ac.signal, onProgress: (sent) => patch(key, { sent }) });
+      await record(false);
+    } catch (e) {
+      const kind = e instanceof UploadError ? e.kind : "network";
+      if (kind === "cancelled") patch(key, { status: "cancelled", message: "Upload cancelled. Nothing was added." });
+      else if (kind === "name_conflict") patch(key, { status: "clash", message: "A file with this name is already in the folder. Nothing was replaced.", suggested: suggestAlternativeName(name, []) });
+      else if (kind === "unconfirmed") await record(true);
+      else {
+        // Interrupted: the folder may still have received everything, so look before offering a retry.
+        let r: UploadRegisterResult; try { r = await adapter.register(name, file.size); } catch { r = { ok: false, message: "" }; }
+        if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name); }
+        else patch(key, { status: "failed", message: e instanceof UploadError ? e.message : "The upload was interrupted. Check the connection and try again." });
+      }
+    } finally { aborts.current.delete(key); }
+  };
+  const enqueue = (key: number, file: File, name: string) => { chain.current = chain.current.then(() => run(key, file, name)); };
+  const add = (files: FileList | File[] | null) => {
+    const list = Array.from(files ?? []); if (list.length === 0) return;
+    const rows = list.map((file): Entry => ({ key: next.current++, file, name: file.name, status: "uploading", sent: 0, message: "Waiting…" }));
+    setEntries((l) => [...l, ...rows]);
+    for (const r of rows) enqueue(r.key, r.file, r.name);
+  };
+  return (
+    <div className="space-y-2" data-testid="microsoft-upload">
+      <div
+        className={`rounded-md border border-dashed p-3 text-sm ${over ? "border-primary bg-muted/50" : ""}`} data-testid="upload-dropzone"
+        onDragOver={(e) => { if (disabled) return; e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); if (!disabled) add(e.dataTransfer?.files ?? null); }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" disabled={disabled} onClick={() => input.current?.click()}>Upload file</Button>
+          <span className="text-xs text-muted-foreground">{compact ? "Choose files" : "Choose files, or drop them here."}</span>
+          <input ref={input} type="file" multiple className="sr-only" tabIndex={-1} aria-label="Choose files to upload" data-testid="upload-input" disabled={disabled} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground" data-testid="upload-types-hint">{SUPPORTED_TYPES_HINT}</p>
+        <p className="text-xs text-muted-foreground" data-testid="upload-mobile-hint">{LARGE_MOBILE_HINT}</p>
+      </div>
+      {entries.length ? (
+        <ul className="space-y-1" aria-label="Uploads">
+          {entries.map((e) => (
+            <li key={e.key} className="rounded-md border p-2 text-xs" data-testid={`upload-${e.name}`}>
+              <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{e.name} <span className="font-normal text-muted-foreground">{mb(e.file.size)}</span></span>
+                {e.status === "uploading" && e.message !== "Waiting…" ? <Button type="button" size="sm" variant="ghost" onClick={() => aborts.current.get(e.key)?.abort()}>Cancel</Button> : null}
+              </p>
+              {e.status === "uploading" ? <p role="status">{e.message === "Waiting…" ? "Waiting…" : <progress className="w-full" value={e.sent} max={e.file.size} aria-label={`Uploading ${e.name}`} />}</p> : null}
+              {e.status === "recording" ? <p role="status">Finishing…</p> : null}
+              {e.status === "done" ? <p role="status" data-testid="upload-done">Uploaded.</p> : null}
+              {e.status === "cancelled" ? <p role="status">{e.message}</p> : null}
+              {e.status === "failed" ? <Alert variant="destructive" role="alert">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => enqueueRetry(e)}>Try again</Button></Alert> : null}
+              {e.status === "clash" ? <Alert role="alert" data-testid="upload-clash">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => { const n = e.suggested!; patch(e.key, { name: n, status: "uploading", message: "Waiting…" }); enqueue(e.key, e.file, n); }}>Upload as {e.suggested}</Button></Alert> : null}
+              {e.status === "unconfirmed" ? <Alert role="alert" data-testid="upload-unconfirmed">{e.message} {onRefresh ? <Button type="button" size="sm" variant="outline" className="ml-2" onClick={onRefresh}>Refresh the list</Button> : null}</Alert> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+  function enqueueRetry(e: Entry) { patch(e.key, { status: "uploading", message: "Waiting…" }); enqueue(e.key, e.file, e.name); }
+}

@@ -50,12 +50,12 @@ function VersionBody({ v, row, tz, linkFeedback, projectId, canRecheck }: { v: O
 }
 
 /** A compact version history: the newest first, each with its own review, times and feedback. Older versions stay readable. */
-export function VersionHistory({ row, tz }: { row: RegisterRow; tz: string | null }) {
+export function VersionHistory({ row, tz, projectId }: { row: RegisterRow; tz: string | null; projectId?: string }) {
   if (row.versions.length === 0) return null;
   return (
     <details className="rounded-md border border-border px-3 py-2" data-testid={`output-history-${row.task_id}`}>
       <summary className="cursor-pointer text-os-ui font-medium">Version history ({row.versions.length})</summary>
-      <ol className="mt-2 space-y-3">{row.versions.map((v) => <li key={v.id} className="border-l-2 border-border pl-3" data-testid={`output-version-${v.version_no}`}><VersionBody v={v} row={row} tz={tz} /></li>)}</ol>
+      <ol className="mt-2 space-y-3">{row.versions.map((v) => <li key={v.id} className="border-l-2 border-border pl-3" data-testid={`output-version-${v.version_no}`}><VersionBody v={v} row={row} tz={tz} projectId={projectId} canRecheck={false} /></li>)}</ol>
     </details>
   );
 }
@@ -99,7 +99,7 @@ export function TaskOutputSection({ projectId, task, row, tz, files, flags, focu
           {flags.canDefine && open ? <ExpectedOutputDialog projectId={projectId} taskId={task.id} taskVersion={task.version} current={{ label: row.output_label, qty: row.output_qty, required: row.output_required }} /> : null}
         </div>
       ) : null}
-      {row.versions.length > 1 ? <VersionHistory row={row} tz={tz} /> : null}
+      {row.versions.length > 1 ? <VersionHistory row={row} tz={tz} projectId={projectId} /> : null}
     </section>
   );
 }
@@ -142,7 +142,7 @@ export function RegisterView({ projectId, register, filter, rows, isReviewer, fe
                 <p className="break-words text-os-ui text-muted-foreground">Task: <Link href={`/projects/${projectId}/work?task=${r.task_id}${r.current ? `&version=${r.current.id}` : ""}`} className="underline-offset-4 hover:underline" data-testid={`deliverable-task-link-${r.task_id}`}>{r.task_title}</Link> · Owner {r.assignee_name ?? "not named"}{r.milestone ? ` · Milestone ${r.milestone.title}` : ""}</p>
                 {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} projectId={projectId} canRecheck={r.current?.can_decide ?? isReviewer(r)} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
                 <p className="text-os-ui font-medium">{nextOutputAction(r, { isAssignee: false, isReviewer: isReviewer(r) })}</p>
-                {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} /> : null}
+                {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} projectId={projectId} /> : null}
               </li>
             ))}
           </ul>

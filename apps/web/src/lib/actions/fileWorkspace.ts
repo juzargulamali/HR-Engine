@@ -253,6 +253,8 @@ export type TaskFileContext = {
 
 /** What the screen needs to show for ONE task: whether it has an expected output at all, which language(s), and the accepted inputs from Sales. A failed read says so; it never shows "none". */
 export async function getTaskFileContext(projectId: string, taskId: string): Promise<TaskFileContext> {
+  /** Whether Microsoft-managed files (direct upload, Protected copy) apply to this project: the company's cloud switch from the database. "unreadable" = the switch could not be read (never shown as off). Absent on older answers = off. */
+  cloud?: "on" | "off" | "unreadable";
   const empty = { languages: [] as Lang[], hasOutput: false, outputLabel: null, inputs: [] };
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(taskId).success) return { ok: false, message: "Missing task.", ...empty };
   try {
@@ -281,7 +283,7 @@ export async function getTaskFileContext(projectId: string, taskId: string): Pro
     const set = new Set<Lang>();
     for (const i of inputs) { if (i.language === "both") { set.add("en"); set.add("ar"); } else set.add(i.language); }
     const languages: Lang[] = !hasOutput ? [] : planned ? [planned] : set.size === 1 ? [[...set][0]!] : ["en", "ar"];
-    return { ok: true, languages, hasOutput, outputLabel: t.output_label, inputs };
+    return { ok: true, languages, hasOutput, outputLabel: t.output_label, inputs, cloud: await cloudFlag(client, projectId) };
   } catch { return { ok: false, message: "The task could not be loaded.", ...empty }; }
 }
 
@@ -479,7 +481,8 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
 }
 
 export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string;
-  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean };
+  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean;
+  /** "metadata" = the Protected copy was made inside Microsoft and recorded by its exact revision, eTag and size (no digest, no Supabase file); "digest" = the older byte-for-byte check. */ kind?: "digest" | "metadata" };
 
 /**
  * What a reviewer sees about the evidence of one version. The STATUS (pending, verified, changed, withdrawn) is always read from the ordinary status function, so a protected submission
@@ -496,7 +499,7 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   if (c.error) return { state, canAct: false, detailsUnavailable: true };                      // the status is kept; the details could not be read
   const j = (c.data ?? null) as Record<string, any> | null;
   if (!j) return { state, canAct: false };                                                    // not listed for this record: status only, no cloud details, no actions
-  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at };
+  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at, kind: j.evidence_kind === "metadata" ? "metadata" : "digest" };
 }
 
 /** Re-read the protected copy and compare it with what was recorded. A mismatch or a missing copy blocks approval (the database is told by the trusted server only). */

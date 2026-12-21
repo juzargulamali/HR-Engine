@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 afterEach(cleanup);
 
 const view = vi.fn();
-vi.mock("@/lib/actions/fileWorkspace", () => ({ getEvidenceView: (...a: unknown[]) => view(...a), recheckEvidence: vi.fn(async () => ({ ok: true, message: "Checked." })) }));
+const addr = vi.fn();
+vi.mock("@/lib/actions/fileWorkspace", () => ({ getSubmittedCopyAddress: (...a: unknown[]) => addr(...a), getEvidenceView: (...a: unknown[]) => view(...a), recheckEvidence: vi.fn(async () => ({ ok: true, message: "Checked." })) }));
 import { EvidencePanel } from "./evidence-panel";
 
 describe("EvidencePanel", () => {
@@ -46,5 +48,25 @@ describe("EvidencePanel", () => {
     view.mockRejectedValue(new Error("down"));
     render(<EvidencePanel projectId="p" versionId="v" canRecheck />);
     expect((await screen.findByTestId("evidence-unknown")).textContent).toMatch(/could not be loaded/);
+  });
+  it("a Microsoft metadata copy offers Open submitted file and Download to the reviewer, opens the address at once without showing it, and has no digest re-check", async () => {
+    view.mockResolvedValue({ state: "verified", canAct: true, kind: "metadata", sizeBytes: 91 });
+    addr.mockResolvedValue({ ok: true, address: "https://dl.example/secret", expiresAt: null, name: "cut.mp4", sizeBytes: 91 });
+    const open = vi.fn(() => ({ location: { href: "" }, close: vi.fn(), opener: null })); vi.stubGlobal("open", open);
+    render(<EvidencePanel projectId="p" versionId="v" canRecheck />);
+    expect((await screen.findByTestId("evidence-verified")).textContent).toMatch(/same revision and size/);
+    expect(screen.queryByRole("button", { name: /Check the protected copy again/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open submitted file" }));
+    await waitFor(() => expect(addr).toHaveBeenCalledWith("p", "v"));
+    expect(document.body.textContent).not.toMatch(/dl\.example/);
+    addr.mockResolvedValue({ ok: false, state: "changed", message: "The protected copy is no longer exactly what was recorded, so it was not opened." });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByText(/not opened/)).toBeTruthy();
+  });
+  it("shows no Open for a copy of the old digest kind", async () => {
+    view.mockResolvedValue({ state: "verified", canAct: true, kind: "digest", sha256: "ab".repeat(32), sizeBytes: 91 });
+    render(<EvidencePanel projectId="p" versionId="v" canRecheck />);
+    await screen.findByTestId("evidence-verified");
+    expect(screen.queryByRole("button", { name: "Open submitted file" })).toBeNull();
   });
 });
