@@ -31,6 +31,7 @@ function fakeDb(actor: () => string) {
   const ok = (data: unknown) => ({ data, error: null });
   const maxNo = (v: string) => Math.max(0, ...t.attempts.filter((a) => a.version_id === v).map((a) => a.attempt_no));
   const current = (v: string, n: number) => n === maxNo(v);
+  const same = (ra: string, ea: string | null, ca: string | null, rb: string, eb: string | null, cb: string | null) => ra === rb && ((ea != null && ea === eb && (!ca || !cb || ca === cb)) || (!!ca && ca === cb));
   const handlers: Record<string, (a: Row) => { data: unknown; error: { message: string } | null }> = {
     file_cloud_enabled: () => ok(t.cloud),
     file_protected_verification_state: () => ok(t.verification),
@@ -47,7 +48,7 @@ function fakeDb(actor: () => string) {
     proj_pilot_submission_release: (a) => { t.claims = t.claims.filter((c) => !(c.key === a.p_client_key && c.state === "open")); return ok(null); },
     proj_cloud_file_record: (a) => {
       const ex = t.files.find((f) => f.cloud_item_id === a.p_item && f.cloud_revision === a.p_revision); if (ex) return ok(ex.id);
-      const f = { id: id("file"), project_id: P, kind: "cloud", uploaded_by: actor(), cloud_workspace_id: a.p_workspace, cloud_item_id: a.p_item, cloud_revision: a.p_revision, cloud_etag: a.p_etag, original_name: a.p_name, size_bytes: a.p_size, deleted_at: null, origin: a.p_origin };
+      const f = { id: id("file"), project_id: P, kind: "cloud", uploaded_by: actor(), cloud_workspace_id: a.p_workspace, cloud_item_id: a.p_item, cloud_revision: a.p_revision, cloud_etag: a.p_etag, cloud_ctag: a.p_ctag ?? null, original_name: a.p_name, size_bytes: a.p_size, deleted_at: null, origin: a.p_origin };
       t.files.push(f); return ok(f.id);
     },
     proj_pilot_submit_task_output_meta: (a) => {
@@ -55,7 +56,7 @@ function fakeDb(actor: () => string) {
       if (c.state === "done") return ok({ id: c.version_id, existing: true });
       const f = t.files.find((x) => x.id === a.p_file); if (!f || f.cloud_item_id !== c.item || f.cloud_revision !== c.rev || f.cloud_etag !== c.etag) return err("That file is not the exact revision this submission was started with");
       const v = { id: id("ver"), project_id: P, task_id: a.p_task, version_no: t.versions.length + 1, status: "awaiting", file_id: f.id, attached_at: "2027-03-01T00:00:00Z", note: a.p_note, submitted_by: actor() };
-      t.versions.push(v); t.subs.push({ version_id: v.id, claim: c }); c.state = "done"; c.version_id = v.id; return ok({ id: v.id, version_no: v.version_no });
+      t.versions.push(v); t.subs.push({ version_id: v.id, claim: c, visibility_incomplete: a.p_visibility_incomplete === true }); c.state = "done"; c.version_id = v.id; return ok({ id: v.id, version_no: v.version_no });
     },
     proj_copy_attempt_start: (a) => {
       const sub = t.subs.find((s) => s.version_id === a.p_version); if (!sub) return err("No pilot submission for this version");
@@ -70,13 +71,29 @@ function fakeDb(actor: () => string) {
         }
       }
       const n = (last?.attempt_no ?? 0) + 1; const folder = `c-${a.p_version.replace(/-/g, "")}-${n}`;
-      t.attempts.push({ version_id: a.p_version, attempt_no: n, state: "started", started_at: t.now, folder, dest_name: a.p_dest_name, folder_item: null, claim: sub.claim });
+      t.attempts.push({ version_id: a.p_version, attempt_no: n, state: "started", started_at: t.now, folder, dest_name: a.p_dest_name, folder_item: null, parent: null, expected: null, claim: sub.claim });
       return ok({ state: "started", attempt_no: n, folder_name: folder, dest_name: a.p_dest_name });
     },
     proj_copy_attempt_note_folder: (a) => {
       const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt);
       if (!x || x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt");
-      x.folder_item = a.p_folder_item; return ok(null);
+      x.folder_item = a.p_folder_item; x.parent = a.p_parent_item ?? null; return ok(null);
+    },
+    proj_copy_attempt_note_destination: (a) => {
+      const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt);
+      if (!x || x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt");
+      if (a.p_dest_item === x.claim.item) return err("The protected copy must be a different item from the source");
+      if (x.expected && x.expected !== a.p_dest_item) { x.state = "ambiguous"; return ok(null); }
+      x.expected = a.p_dest_item; return ok(null);
+    },
+    proj_copy_attempt_resume: (a) => {
+      const done = t.copies.some((c) => c.version_id === a.p_version);
+      const x = t.attempts.filter((y) => y.version_id === a.p_version).sort((p, q) => q.attempt_no - p.attempt_no)[0];
+      if (!x) return ok({ state: "none", done });
+      const left = x.state === "started" ? Math.max(0, Math.ceil((x.started_at + 10 * MIN - t.now) / 1000)) : null;
+      return ok({ state: done ? "done" : x.state, attempt_no: x.attempt_no, started_at: new Date(x.started_at).toISOString(), folder_name: x.folder, dest_name: x.dest_name, folder_item_id: x.folder_item, folder_parent_id: x.parent, expected_dest_item_id: x.expected,
+        source_item_id: x.claim.item, source_revision: x.claim.rev, source_etag: x.claim.etag, source_ctag: x.claim.ctag, source_size: x.claim.size, seconds_left: left,
+        can_start_new: !done && x.state !== "changed" && x.state !== "completed" && (x.state !== "started" || x.started_at <= t.now - 10 * MIN) });
     },
     proj_copy_attempt_mark: (a) => {
       const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt); if (!x) return err("No such copy attempt");
@@ -90,7 +107,11 @@ function fakeDb(actor: () => string) {
       if (ex) { if (ex.attempt_no === a.p_attempt && ex.protected_item_id === a.p_dest_item) return ok(ex.id); return err("This version already has a protected copy"); }
       if (x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt, so it cannot be recorded");
       const c = x.claim;
-      if (a.p_source_item !== c.item || a.p_source_revision !== c.rev || a.p_source_etag !== c.etag || (c.ctag && a.p_source_ctag !== c.ctag) || a.p_source_size !== c.size) return err("The source file is not the revision that was submitted");
+      if (a.p_source_item !== c.item || a.p_source_size !== c.size || !same(c.rev, c.etag, c.ctag, a.p_source_revision, a.p_source_etag, a.p_source_ctag || null)) return err("The source file is not the revision that was submitted");
+      if (!x.folder_item) return err("The folder of this copy was not recorded, so the copy cannot be accepted. Submit again");
+      if (a.p_dest_parent !== x.folder_item) return err("The protected copy is not in the folder recorded for this attempt");
+      if (x.expected && x.expected !== a.p_dest_item) return err("The protected copy is not the item the copy reported");
+      if (a.p_dest_created) { const m = Date.parse(a.p_dest_created); if (m < x.started_at - 2 * MIN || m > t.now + 60 * MIN) return err("The protected copy was not created during this attempt"); }
       if (a.p_dest_item === c.item) return err("must be a different item"); if (a.p_dest_size !== c.size) return err("not the same size");
       const row = { id: id("copy"), version_id: a.p_version, attempt_no: a.p_attempt, state: "verified", evidence_kind: "metadata", sha256: null, protected_item_id: a.p_dest_item, protected_version_id: a.p_dest_revision, protected_etag: a.p_dest_etag, protected_ctag: a.p_dest_ctag || null, size_bytes: a.p_dest_size };
       t.copies.push(row); x.state = "completed"; return ok(row.id);
@@ -108,7 +129,7 @@ function fakeDb(actor: () => string) {
       const v = t.versions.find((x) => x.id === a.p_version); const c = t.copies.find((x) => x.version_id === a.p_version);
       if (t.verification !== "valid") return err("The Protected folder has not been verified by the owner");
       if (!v || !c) return err("The protected copy is not verified");
-      if (c.protected_item_id !== a.p_protected_item || c.protected_version_id !== a.p_protected_revision || c.protected_etag !== a.p_etag || c.size_bytes !== a.p_size) return err("The fresh check does not match the recorded copy");
+      if (c.protected_item_id !== a.p_protected_item || !same(c.protected_version_id, c.protected_etag, c.protected_ctag, a.p_protected_revision, a.p_etag, a.p_ctag || null) || c.size_bytes !== a.p_size) return err("The fresh check does not match the recorded copy");
       if (a.p_actor === v.submitted_by) return err("You cannot approve your own submission");
       v.status = "approved"; return ok({ id: v.id, status: "approved" });
     },
@@ -124,6 +145,14 @@ function fakeDb(actor: () => string) {
       if (!t.copies.some((c) => c.version_id === a.p_version)) return ok("no_evidence");
       return ok("ok");
     },
+    proj_task_latest_output: (a) => {
+      const vs = t.versions.filter((x) => x.task_id === a.p_task); if (!vs.length) return ok({ version_count: 0, latest_version_no: null, latest_version_id: null, latest_status: null, latest_language: null });
+      const m = vs.reduce((p, q) => (q.version_no > p.version_no ? q : p)); return ok({ version_count: vs.length, latest_version_no: m.version_no, latest_version_id: m.id, latest_status: m.status, latest_language: m.language ?? "en" });
+    },
+    proj_output_versions_summary: (a) => ok((a.p_versions as string[]).map((id) => {
+      const ev = handlers.proj_pilot_evidence_state!({ p_version: id }).data; const at = handlers.proj_copy_attempt_state!({ p_version: id }).data;
+      return { version_id: id, evidence_state: ev, copy: null, attempt: at, evidence_kind: "metadata", language: t.versions.find((x) => x.id === id)?.language ?? "en", visibility_incomplete: false };
+    })),
     proj_cloud_file_open: (a) => { const f = t.files.find((x) => x.id === a.p_file); return f ? ok({ project_id: P, drive_ref: "drive-test", item_id: f.cloud_item_id, revision: f.cloud_revision, name: f.original_name, size: f.size_bytes }) : err("Not allowed"); },
   };
   const table = (name: string): Row[] => name === "proj_files" ? t.files : name === "proj_task_output_versions" ? t.versions : name === "proj_tasks" ? t.tasks : [];
@@ -145,12 +174,13 @@ async function world(o: { cloud?: boolean; enabled?: boolean; hasWs?: boolean; w
   const drive = new FakeDrive("drive-test");
   drive.copyPollsUntilDone = 1;
   const db = fakeDb(() => actor);
+  drive.clock = () => db.t.now;
   db.t.cloud = o.cloud ?? true;
   let p = "root"; for (const seg of ["Projects", "2027", "UAE-P-1"]) p = (await drive.ensureFolder(p, seg)).id;
   const ws = { id: "ws-1", driveRef: drive.driveId, rootItemId: p, pathKey: "Projects/2027/UAE-P-1" };
   const store = { isEnabled: async () => o.enabled ?? true, authority: async () => "task" as const, getWorkspace: async () => { if (o.wsThrows) throw new IncompatibleScope(); return o.hasWs === false ? null : ws; },
     lastChecked: async () => null, listRecorded: async () => [], recordItem: async () => undefined, bindWorkspace: async () => ws, getProtectedCopy: async () => null };
-  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, protectedOwnerIds: ["owner-1"], appId: "app-1", maxPolls: 3, pollIntervalMs: 0 }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root", refs: { tenant: "t-1", site: "s-1", drive: drive.driveId, workingRoot: "root", protectedRoot: drive.protectedRootId } };
+  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, protectedOwnerIds: ["owner-1"], appId: "app-1", maxPolls: 3, pollIntervalMs: 0, now: () => new Date(db.t.now + 5 * MIN) }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root", refs: { tenant: "t-1", site: "s-1", drive: drive.driveId, workingRoot: "root", protectedRoot: drive.protectedRootId } };
   state.runtime = rt; state.client = db.client;
   state.admin = { rpc: db.client.rpc, storage: { from: () => { state.storageCalls++; throw new Error("Supabase Storage must not be used for Microsoft-managed files"); } } };
   const lf = await drive.ensureFolder((await drive.ensureFolder((await drive.ensureFolder(p, "Work")).id, T)).id, "en");
@@ -562,5 +592,83 @@ describe("R2: project working-file addresses prove the workspace is still where 
     expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: true });
     w.drive.move(w.ws.rootItemId, w.drive.protectedRootId);
     expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "refused" }); expect(w.drive.stop("issueBoundAddress")).toBe(1);
+  });
+});
+
+// ROUND 2 (QA section 5): the same copy is recovered from the database's record, never from the browser or a name.
+describe("R2: delayed copy recovery uses the server-recorded attempt", () => {
+  async function delayed() { const w = await world(); w.drive.copyMaterialisesAtCompletion = true; w.drive.copyPollsUntilDone = 99; const r = await submit(w); return { w, vid: r.cloud!.outputVersionId!, r }; }
+  const checkWith = (w: W, vid: string, over: Record<string, unknown> = {}) => checkCloudSubmission({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId!, outputVersionId: vid, ...over } as never);
+  it("reload, delayed completion and Check again with stale browser values: one copy, one version, one evidence", async () => {
+    const { w, vid, r } = await delayed(); expect(r.cloud).toMatchObject({ state: "copying" });
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ state: "copying" }); expect(w.db.t.copies).toHaveLength(0);
+    w.drive.settleCopies();
+    expect(await checkWith(w, vid)).toMatchObject({ ok: true, state: "verified" });
+    expect(await checkWith(w, vid)).toMatchObject({ ok: true, state: "verified" });             // pressing it again changes nothing
+    expect(w.db.t.copies).toHaveLength(1); expect(w.db.t.versions).toHaveLength(1); expect(w.drive.stop("startCopy")).toBe(1);
+    expect(w.db.t.calls).toContain("proj_copy_attempt_resume");
+  });
+  it("a replaced same-name claim folder (new id) is refused even with an equal-size file in it; nothing registers, nothing is deleted", async () => {
+    const { w, vid } = await delayed(); const att = w.db.t.attempts[0]!;
+    const old = (await w.drive.getItem(att.folder_item))!; const parent = old.parentId!;
+    w.drive.remove(old.id); const fake = await w.drive.ensureFolder(parent, att.folder); w.drive.put(fake.id, "opening.mp4", bytes(2000, 1));
+    const c = await checkWith(w, vid);
+    expect(c.cloud).toMatchObject({ ok: false, state: "stale", code: "copy_ambiguous" }); expect(w.db.t.copies).toHaveLength(0);
+  });
+  it("a conflicting monitor result (the database recorded another destination) is refused", async () => {
+    const { w, vid } = await delayed(); w.drive.settleCopies();
+    w.db.t.attempts[0]!.expected = "some-other-item";
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ ok: false, code: "copy_ambiguous" }); expect(w.db.t.copies).toHaveLength(0);
+  });
+  it("a file in the folder that is older than the attempt (not credibly this copy) is refused", async () => {
+    const { w, vid } = await delayed(); const att = w.db.t.attempts[0]!;
+    const was = w.drive.clock; w.drive.clock = () => w.db.t.now - 60 * MIN; w.drive.put(att.folder_item, "opening.mp4", bytes(2000, 1)); w.drive.clock = was;
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ ok: false, code: "copy_ambiguous" }); expect(w.db.t.copies).toHaveLength(0);
+  });
+  it("a copy without a reported revision is not indefinitely 'copying': within the grace it waits, after it Submit again is offered", async () => {
+    const { w, vid } = await delayed(); w.drive.settleCopies();
+    const real = w.drive.getItem.bind(w.drive); const att = w.db.t.attempts[0]!;
+    w.drive.getItem = async (id: string) => { const it = await real(id); return it && it.parentId === att.folder_item ? { ...it, versionId: null } : it; };
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ state: "copying" });
+    w.db.t.now += 11 * MIN;
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ ok: false, state: "stale", canSubmitAgain: true });
+  });
+  it("a transient read failure is a retry, never Submitted and never lost; the next Check again completes", async () => {
+    const { w, vid } = await delayed(); w.drive.settleCopies();
+    w.drive.failNext({ op: "listChildren", kind: "unavailable", times: 1 });
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ ok: false, state: "retry" }); expect(w.db.t.copies).toHaveLength(0);
+    expect(await checkWith(w, vid)).toMatchObject({ ok: true, state: "verified" }); expect(w.db.t.copies).toHaveLength(1);
+  });
+  it("a late result of a superseded attempt can never register: Submit again after the grace starts a new attempt and only that one counts", async () => {
+    const { w, vid } = await delayed();
+    w.db.t.now += 11 * MIN;
+    const again = await submit(w); expect(again.cloud).toMatchObject({ state: "copying" }); expect(w.db.t.attempts).toHaveLength(2);
+    w.drive.settleCopies();                                                                     // BOTH copies land
+    expect(await checkWith(w, vid)).toMatchObject({ ok: true, state: "verified" });
+    expect(w.db.t.copies).toHaveLength(1); expect(w.db.t.copies[0]!.attempt_no).toBe(2); expect(w.db.t.versions).toHaveLength(1);
+  });
+  it("the source edited after the claim ends the attempt as changed even when the copy is complete", async () => {
+    const { w, vid } = await delayed(); w.drive.settleCopies(); w.drive.edit(w.src.id, bytes(2100, 6));
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ ok: false, state: "changed", code: "source_changed" }); expect(w.db.t.copies).toHaveLength(0);
+    expect((await checkWith(w, vid)).cloud).toMatchObject({ state: "changed" });
+  });
+});
+
+describe("R2: cost and truth of the version listing", () => {
+  it("50 versions on a bilingual task cost two table reads and ONE batch rpc, not two calls per version; the latest number is task-wide", async () => {
+    const w = await world();
+    for (let n = 1; n <= 50; n++) w.db.t.versions.push({ id: `00000000-0000-4000-8000-${String(900 + n).padStart(12, "0")}`, project_id: P, task_id: T, version_no: n, status: "awaiting", file_id: "f", attached_at: "2027-03-01T00:00:00Z", note: null, language: n % 2 ? "en" : "ar" });
+    w.db.t.calls.length = 0;
+    const r = await listTaskSubmissions(P, T);
+    expect(r.ok && r.versions!.length).toBe(50);
+    expect(w.db.t.calls.filter((c) => c === "proj_output_versions_summary")).toHaveLength(1);
+    expect(w.db.t.calls.length).toBe(1);                                                        // the app made exactly ONE rpc request for 50 versions (before: 100, two per version)
+    const l = await listTaskWorkingFiles(P, T, "en"); expect(l.latestVersionNo).toBe(50);     // the other language's versions count: the real latest, even for an empty folder
+  });
+  it("a failed latest-version read is 'unknown', never zero; an empty task is a real zero (null)", async () => {
+    const w = await world(); let l = await listTaskWorkingFiles(P, T, "en"); expect(l).toMatchObject({ ok: true, latestVersionNo: null }); expect(l.latestUnknown).toBeFalsy();
+    w.db.t.rpcFail.add("proj_task_latest_output"); l = await listTaskWorkingFiles(P, T, "en"); expect(l.latestUnknown).toBe(true); expect(l.latestVersionNo).toBeUndefined();
+    const s = await world(); s.db.t.rpcFail.add("proj_output_versions_summary"); await submit(s); s.db.t.rpcFail.add("proj_output_versions_summary");
+    expect((await listTaskSubmissions(P, T)).versions![0]).toMatchObject({ evidence: "unknown", copy: null });
   });
 });

@@ -546,7 +546,7 @@ async function cloudFlag(client: SupabaseClient, projectId: string): Promise<"on
 async function metaCtx(client: SupabaseClient, rt: Live, scope: Scope): Promise<MetaCtx> {
   const { data: auth } = await client.auth.getUser();
   return { port: rt.deps.port, driveId: rt.deps.driveId, protectedRootId: rt.deps.protectedRootId ?? null, protectedOwnerIds: rt.deps.protectedOwnerIds ?? [], appId: rt.deps.appId ?? "",
-    client, admin: admin(), actorId: auth.user?.id ?? "", projectId: scope.id, projectRef: scope.ref, companyId: scope.companyId, maxPolls: rt.deps.maxPolls, pollIntervalMs: rt.deps.pollIntervalMs };
+    client, admin: admin(), actorId: auth.user?.id ?? "", projectId: scope.id, projectRef: scope.ref, companyId: scope.companyId, maxPolls: rt.deps.maxPolls, pollIntervalMs: rt.deps.pollIntervalMs, nowMs: rt.deps.now ? () => rt.deps.now!().getTime() : undefined };
 }
 
 /** The task's language folder, READ ONLY (never created here). Undefined when it does not exist. */
@@ -714,7 +714,7 @@ export type TaskWorkingFile = { id: string; name: string; sizeBytes: number; ver
   /** A submission of THIS exact revision, if any. Submit is not offered again for it (use Check again if its copy is running). */ submitted: { outputVersionId: string; versionNo: number; status: string } | null;
   /** How many earlier revisions of this file were submitted (a revised submission is a new version). */ earlierSubmissions: number };
 export type TaskWorkingFiles = { ok: boolean; message: string; incomplete?: boolean; path?: string; webUrl?: string | null; files?: TaskWorkingFile[];
-  /** True when the submission flags could not be read: the files are listed but "already submitted" is NOT known (never shown as "not submitted"). */ flagsUnavailable?: boolean; latestVersionNo?: number | null };
+  /** True when the submission flags could not be read: the files are listed but "already submitted" is NOT known (never shown as "not submitted"). */ flagsUnavailable?: boolean; /** The task-wide latest version number (any language); null = the task has NO version (a real zero). */ latestVersionNo?: number | null; /** True when the latest version could not be read: it is NOT zero and NOT unknown-as-none; do not offer a revised submission. */ latestUnknown?: boolean };
 
 /** The files in a task's working folder (the existing listing) with whether each revision was already submitted. A failed flag read says so; it never claims "not submitted". */
 export async function listTaskWorkingFiles(projectId: string, taskId: string, language: "en" | "ar"): Promise<TaskWorkingFiles> {
@@ -742,15 +742,19 @@ export async function listTaskWorkingFiles(projectId: string, taskId: string, la
         submitted: sub ? { outputVersionId: sub.id, versionNo: Number(sub.version_no), status: sub.status } : null,
         earlierSubmissions: mine.filter((r) => r !== cur && byFile.has(r.id)).length };
     });
-    const nos = [...byFile.values()].map((v) => Number(v.version_no));
-    return { ok: true, message: "", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files, latestVersionNo: nos.length ? Math.max(...nos) : null };
+    // The task's ACTUAL latest version across every language and file (database), not the latest among the files listed here: an empty folder or the other language still has the real number.
+    const lat = await client.rpc("proj_task_latest_output", { p_task: taskId });
+    const l = (lat.data ?? null) as { version_count?: number; latest_version_no?: number | null } | null;
+    if (lat.error || !l || typeof l.version_count !== "number") return { ok: true, message: "The task's latest version could not be loaded, so a revised submission is not offered until it can.", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files, latestUnknown: true };
+    return { ok: true, message: "", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files, latestVersionNo: l.version_count === 0 ? null : Number(l.latest_version_no) };
   } catch { return { ok: true, message: "The submission state of these files could not be loaded.", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files: bare(), flagsUnavailable: true }; }
 }
 
-export type TaskSubmissionRow = { outputVersionId: string; versionNo: number; status: string; submittedAt: string; fileName: string | null; note: string | null;
+export type TaskSubmissionRow = { outputVersionId: string; versionNo: number; status: string; submittedAt: string; fileName: string | null; note: string | null; language: string | null; evidenceKind: "digest" | "metadata" | null;
+  /** The permission listing could not show every grant when this was submitted; it relied on the owner's verification (durable, recorded with the submission). */ visibilityIncomplete: boolean;
   evidence: EvidenceView["state"]; copy: { state: string; canSubmitAgain: boolean; secondsLeft: number | null } | null };
 
-/** Earlier submissions (versions) of one task with their evidence and copy state. Database reads only, as the signed-in person; a failed read says so, never "none". */
+/** Earlier submissions (versions) of one task with their evidence and copy state: THREE database reads in all (versions, file names, ONE batch summary), however many versions (up to 50). A failed read says so, never "none". */
 export async function listTaskSubmissions(projectId: string, taskId: string): Promise<{ ok: boolean; message: string; versions?: TaskSubmissionRow[] }> {
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(taskId).success) return { ok: false, message: "Missing task." };
   try {
@@ -760,14 +764,19 @@ export async function listTaskSubmissions(projectId: string, taskId: string): Pr
     const rows = (v.data ?? []) as { id: string; version_no: number; status: string; attached_at: string; file_id: string; note: string | null }[];
     const names = rows.length ? await client.from("proj_files").select("id, original_name").in("id", rows.map((r) => r.file_id)) : { data: [], error: null };
     const nameOf = new Map(((names.data ?? []) as { id: string; original_name: string }[]).map((n) => [n.id, n.original_name]));
-    const out: TaskSubmissionRow[] = [];
-    for (const r of rows) {
-      const ev = await client.rpc("proj_pilot_evidence_state", { p_version: r.id });
-      const cp = await client.rpc("proj_copy_attempt_state", { p_version: r.id });
-      const c = (cp.data ?? null) as { state?: string; can_start_new?: boolean; seconds_left?: number | null } | null;
-      out.push({ outputVersionId: r.id, versionNo: Number(r.version_no), status: r.status, submittedAt: r.attached_at, fileName: nameOf.get(r.file_id) ?? null, note: r.note, evidence: ev.error ? "unknown" : (ev.data as EvidenceView["state"]),
-        copy: cp.error ? null : c ? { state: String(c.state), canSubmitAgain: c.can_start_new === true, secondsLeft: c.seconds_left ?? null } : null });
+    type Sum = { version_id: string; error?: string; evidence_state?: string; attempt?: { state?: string; can_start_new?: boolean; seconds_left?: number | null } | null; evidence_kind?: string | null; language?: string | null; visibility_incomplete?: boolean };
+    let sums: Map<string, Sum> | null = null;
+    if (rows.length) {
+      const b = await client.rpc("proj_output_versions_summary", { p_versions: rows.map((r) => r.id) });
+      if (!b.error && Array.isArray(b.data)) sums = new Map((b.data as Sum[]).map((x) => [x.version_id, x]));
     }
+    const out: TaskSubmissionRow[] = rows.map((r) => {
+      const x = sums?.get(r.id); const bad = !x || !!x.error;
+      const c = bad ? null : x!.attempt ?? null;
+      return { outputVersionId: r.id, versionNo: Number(r.version_no), status: r.status, submittedAt: r.attached_at, fileName: nameOf.get(r.file_id) ?? null, note: r.note, language: bad ? null : x!.language ?? null,
+        evidenceKind: bad ? null : x!.evidence_kind === "metadata" ? "metadata" : x!.evidence_kind === "sha256" || x!.evidence_kind === "digest" ? "digest" : null, visibilityIncomplete: !bad && x!.visibility_incomplete === true,
+        evidence: bad ? "unknown" : (x!.evidence_state as EvidenceView["state"]), copy: c && c.state ? { state: String(c.state), canSubmitAgain: c.can_start_new === true, secondsLeft: c.seconds_left ?? null } : null };
+    });
     return { ok: true, message: "", versions: out };
   } catch { return { ok: false, message: "The earlier submissions could not be loaded." }; }
 }

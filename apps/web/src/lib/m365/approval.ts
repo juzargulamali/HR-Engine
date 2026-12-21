@@ -70,7 +70,7 @@ async function approveMetadata(client: Awaited<ReturnType<typeof db>>, rt: Exclu
   if (!f.ok) return { kind: "blocked", message: f.message };
   const adm = adminClient(); const { data: auth } = await client.auth.getUser();
   if (!adm || !auth.user) return { kind: "blocked", message: "The trusted server connection is not configured, so this cannot be approved." };
-  const r = await adm.rpc("proj_pilot_decide_approved_meta", { p_actor: auth.user.id, p_version: versionId, p_protected_item: c.protected_item_id, p_protected_revision: c.protected_version_id, p_etag: c.protected_etag, p_ctag: c.protected_ctag ?? "", p_size: Number(c.size_bytes), p_note: note });
+  const r = await adm.rpc("proj_pilot_decide_approved_meta", { p_actor: auth.user.id, p_version: versionId, p_protected_item: c.protected_item_id, p_protected_revision: c.protected_version_id, p_etag: c.protected_etag, p_ctag: c.protected_ctag ?? "", p_size: Number(c.size_bytes), p_note: note, p_visibility_incomplete: f.incomplete });
   if (r.error) return { kind: "blocked", message: (r.error.message || "The approval was refused.").replace(/^.*?:\s*/, "") };
   return { kind: "done", data: (r.data ?? {}) as Record<string, unknown> };
 }

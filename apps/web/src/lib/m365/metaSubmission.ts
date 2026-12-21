@@ -110,62 +110,89 @@ const sleepFor = (ctx: MetaCtx, ms: number) => (ctx.sleep ?? ((n: number) => new
 
 type Attempt = { outputVersionId: string; attemptNo: number; startedAt: string | null; withinGrace: boolean; secondsLeft?: number };
 type Source = { item: CloudItem; revision: string; etag: string; ctag: string | null; size: number };
+/** What the DATABASE recorded for the current attempt (proj_copy_attempt_resume). Resume, Check again and a reload read this, never anything the browser supplied. */
+type Recorded = { state: string; attempt_no?: number; started_at?: string; folder_name?: string; dest_name?: string; folder_item_id?: string | null; folder_parent_id?: string | null; expected_dest_item_id?: string | null;
+  source_item_id?: string; source_revision?: string; source_etag?: string; source_ctag?: string | null; source_size?: number | string; seconds_left?: number | null; can_start_new?: boolean };
 const copying = (a: Attempt, versionNo: number | undefined, incomplete: boolean): CloudSubmitView => view({ ok: true, state: "copying", code: "copying", versionNo, outputVersionId: a.outputVersionId, canCheckAgain: true, secondsLeft: a.secondsLeft,
   message: `${label(versionNo)} was submitted. Microsoft is still copying the file into the Protected folder, so it cannot be approved yet. Press Check again in a minute.`, visibilityIncomplete: incomplete || undefined });
+const CREATED_SKEW_MS = 2 * 60 * 1000;
 
-/** Establish the destination EXACTLY, re-read the source, and register the evidence for the CURRENT attempt. Never creates anything in Microsoft. */
-async function finalize(ctx: MetaCtx, i: MetaInput, src: Source, a: Attempt, hint: { folderId?: string | null; resultItemId?: string | null }, incomplete: boolean): Promise<CloudSubmitView> {
-  const versionNo = await versionNoOf(ctx, a.outputVersionId);
-  const mark = async (state: "changed" | "ambiguous" | "abandoned") => { try { await call(ctx.admin!, "proj_copy_attempt_mark", { p_actor: ctx.actorId, p_version: a.outputVersionId, p_attempt: a.attemptNo, p_state: state }); } catch { /* the next look finds the same facts */ } };
+async function resumeOf(ctx: MetaCtx, outputVersionId: string): Promise<Recorded | null> {
+  const r = await call(ctx.admin!, "proj_copy_attempt_resume", { p_actor: ctx.actorId, p_version: outputVersionId });
+  return r.error || !r.data ? null : (r.data as Recorded);
+}
+const attemptOf = (outputVersionId: string, rec: Recorded): Attempt => ({ outputVersionId, attemptNo: Number(rec.attempt_no), startedAt: rec.started_at ?? null, withinGrace: (rec.seconds_left ?? 0) > 0, secondsLeft: rec.seconds_left ?? undefined });
+
+/**
+ * Establish the destination EXACTLY and register the evidence for the CURRENT attempt. Never creates anything in Microsoft. Everything it trusts comes from the database's record of THIS attempt: the claim-unique
+ * folder's id and parent, the destination the copy monitor reported, the attempt's start time and the source revision. The folder is read BY ID (a replaced same-name folder has another id), the destination
+ * must sit directly in it, be the reported item, have a credible creation time, and the destination folder's permissions must still be closed. A superseded attempt, a conflicting result or an ambiguous candidate
+ * is refused and marked; the database refuses the registration of anything else.
+ */
+async function finalize(ctx: MetaCtx, i: MetaInput, outputVersionId: string, hint: { resultItemId?: string | null }, incomplete: boolean): Promise<CloudSubmitView> {
+  const versionNo = await versionNoOf(ctx, outputVersionId);
+  const rec = await resumeOf(ctx, outputVersionId);
+  if (!rec) return retryV("retry", "The copy state could not be read. Nothing was changed. Try again.");
+  if (rec.state === "done" || rec.state === "completed") return view({ ok: true, state: "ready", code: "ready", versionNo, outputVersionId, message: "The protected copy is recorded and can be reviewed." });
+  if (rec.state === "changed") return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId, message: "The working file changed after it was submitted, so this submission cannot be approved. Submit the file again as a new version. Your working file was not changed." });
+  if (rec.state !== "started") return view({ ok: false, state: "stale", code: rec.state === "ambiguous" ? "copy_ambiguous" : "copy_stale", canSubmitAgain: rec.can_start_new === true, versionNo, outputVersionId, message: "This copy attempt can no longer finish. Nothing recorded for it is used. Press Submit again to start a new one; nothing was deleted." });
+  const a = attemptOf(outputVersionId, rec);
+  const mark = async (state: "changed" | "ambiguous" | "abandoned") => { try { await call(ctx.admin!, "proj_copy_attempt_mark", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: a.attemptNo, p_state: state }); } catch { /* the next look finds the same facts */ } };
+  const ambiguous = async (message: string): Promise<CloudSubmitView> => { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId, message }); };
   const stillWaiting = async (): Promise<CloudSubmitView> => {
     if (a.withinGrace) return copying(a, versionNo, incomplete);
     await mark("ambiguous");
-    return view({ ok: false, state: "stale", code: "copy_stale", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "The copy did not appear in the Protected folder within 10 minutes. It was not used. Press Submit again to start a new copy; nothing was deleted." });
+    return view({ ok: false, state: "stale", code: "copy_stale", canSubmitAgain: true, versionNo, outputVersionId, message: "The copy did not appear in the Protected folder within 10 minutes. It was not used. Press Submit again to start a new copy; nothing was deleted." });
   };
   try {
-    // 1. the claim-unique folder (by id when known, else by its deterministic name under the project's Protected folder; never created here)
-    let folderId = hint.folderId ?? null;
-    const folderName = `c-${a.outputVersionId.replace(/-/g, "")}-${a.attemptNo}`;
-    if (!folderId) {
-      const pf = (await listAll(ctx.port, ctx.protectedRootId!)).items.find((x) => x.isFolder && !x.isShortcut && x.name === safeFolderName(ctx.projectRef) && x.driveId === ctx.driveId);
-      const cf = pf ? (await listAll(ctx.port, pf.id)).items.find((x) => x.isFolder && !x.isShortcut && x.name === folderName && x.driveId === ctx.driveId) : undefined;
-      folderId = cf?.id ?? null;
+    if (!rec.source_item_id || !rec.source_revision || !rec.source_etag || rec.source_size == null) return retryV("retry", "The submitted file's identity could not be read. Nothing was changed. Try again.");
+    const recSrc = { revision: rec.source_revision, etag: rec.source_etag, ctag: rec.source_ctag ?? null, size: Number(rec.source_size) };
+    // 1. the SOURCE as it is now: an edit (or removal) after the claim ends this attempt
+    const srcNow = await ctx.port.getItem(rec.source_item_id);
+    if (!srcNow || srcNow.isFolder || srcNow.isShortcut || srcNow.driveId !== ctx.driveId || !sameContent({ revision: srcNow.versionId, etag: srcNow.etag, ctag: srcNow.contentTag, size: srcNow.size }, recSrc)) {
+      await mark("changed");
+      return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId, message: "The working file was edited after it was submitted, so this copy cannot be vouched for and this submission cannot be approved. Submit the file again as a new version. Your working file was not changed." });
     }
-    if (!folderId) return await stillWaiting();
-    // 2. exactly one file in it, and it is the one named
-    const { items, complete } = await listAll(ctx.port, folderId);
+    // 2. the claim-unique folder, by the id the database recorded; it must be a real folder with the recorded name directly under the recorded parent
+    if (!rec.folder_item_id) return await stillWaiting();                                     // nothing was ever copied without a recorded folder
+    const folder = await ctx.port.getItem(rec.folder_item_id);
+    if (!folder) return await ambiguous("The folder recorded for this copy is no longer there (it was removed or replaced), so no copy can be identified. Nothing was used or deleted. Press Submit again.");
+    if (folder.id !== rec.folder_item_id || !folder.isFolder || folder.isShortcut || folder.driveId !== ctx.driveId || (rec.folder_name && folder.name !== rec.folder_name) || (rec.folder_parent_id && folder.parentId !== rec.folder_parent_id))
+      return await ambiguous("The folder for this copy is not the one that was recorded. Nothing was used or deleted. Press Submit again.");
+    // 3. exactly one file in it, and it is the one the copy reported when it reported one
+    const { items, complete } = await listAll(ctx.port, folder.id);
     const files = items.filter((x) => !x.isFolder);
-    let dest: CloudItem | null = null;
-    if (files.length >= 2 || !complete) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "The Protected folder for this copy holds more than one file, so no single copy can be identified. Nothing was used or deleted. Ask the owner to look, then press Submit again." }); }
-    if (files.length === 1) dest = files[0]!;
-    else if (hint.resultItemId) { const byId = await ctx.port.getItem(hint.resultItemId); if (byId && byId.parentId === folderId) dest = byId; }
+    if (files.length >= 2 || !complete) return await ambiguous("The Protected folder for this copy holds more than one file, so no single copy can be identified. Nothing was used or deleted. Ask the owner to look, then press Submit again.");
+    let dest: CloudItem | null = files[0] ?? null;
+    const expected = rec.expected_dest_item_id ?? hint.resultItemId ?? null;
+    if (!dest && expected) { const byId = await ctx.port.getItem(expected); if (byId && byId.parentId === folder.id) dest = byId; }
     if (!dest) return await stillWaiting();
-    if (hint.resultItemId && hint.resultItemId !== dest.id) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "Microsoft's answer and the folder's content disagree about which file is the copy. Nothing was used. Press Submit again." }); }
-    // 3. the exact destination, read again by id: parent, drive, file (not a shortcut), name, size, created after the attempt began
+    if (expected && expected !== dest.id) return await ambiguous("Microsoft's answer and the folder's content disagree about which file is the copy. Nothing was used. Press Submit again.");
+    // 4. the exact destination, read again by id: parent, drive, file (not a shortcut), name, size, a credible creation time, a reported revision
     const fresh = await ctx.port.getItem(dest.id);
     if (!fresh || fresh.id !== dest.id) return await stillWaiting();
-    if (fresh.isFolder || fresh.isShortcut || fresh.driveId !== ctx.driveId || fresh.parentId !== folderId || fresh.name !== src.item.name) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "What is in the Protected folder is not the expected copy of this file. Nothing was used. Press Submit again." }); }
-    if (!fresh.versionId || !fresh.etag) return copying(a, versionNo, incomplete);                  // Microsoft has not reported its revision yet: still not evidence
-    if (fresh.size !== src.size) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "The copy is not the same size as the submitted file. Nothing was used. Press Submit again." }); }
-    if (a.startedAt && fresh.createdAt && Date.parse(fresh.createdAt) < Date.parse(a.startedAt) - 5 * 60 * 1000) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "The file in the Protected folder is older than this submission, so it is not used. Press Submit again." }); }
-    if (src.item.quickXorHash && fresh.quickXorHash && src.item.quickXorHash !== fresh.quickXorHash) { await mark("ambiguous"); return view({ ok: false, state: "stale", code: "copy_ambiguous", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "Microsoft reports different content fingerprints for the file and its copy. Nothing was used. Press Submit again." }); }
-    // 4. the SOURCE again: an edit while it was copying means this copy cannot be vouched for
-    const after = await ctx.port.getItem(src.item.id);
-    const moved = !after || after.versionId !== src.revision || after.etag !== src.etag || (src.ctag !== null && after.contentTag !== src.ctag) || after.size !== src.size || after.parentId !== i.taskFolderId;
-    if (moved) {
-      await mark("changed");
-      return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId: a.outputVersionId, message: "The working file was edited while it was being copied, so this copy cannot be vouched for and this submission cannot be approved. Submit the file again as a new version. Your working file was not changed." });
-    }
-    // 5. register for the CURRENT attempt only (the database refuses a replaced attempt and a source that is not the claimed revision)
-    const reg = await call(ctx.admin!, "proj_cloud_copy_register", { p_actor: ctx.actorId, p_version: a.outputVersionId, p_attempt: a.attemptNo, p_source_item: src.item.id, p_source_revision: after!.versionId, p_source_etag: after!.etag, p_source_ctag: after!.contentTag ?? "", p_source_size: after!.size,
-      p_dest_item: fresh.id, p_dest_revision: fresh.versionId, p_dest_etag: fresh.etag, p_dest_ctag: fresh.contentTag ?? "", p_dest_size: fresh.size });
+    if (fresh.isFolder || fresh.isShortcut || fresh.driveId !== ctx.driveId || fresh.parentId !== folder.id || fresh.name !== (rec.dest_name ?? srcNow.name)) return await ambiguous("What is in the Protected folder is not the expected copy of this file. Nothing was used. Press Submit again.");
+    if (!fresh.versionId || !fresh.etag) return await stillWaiting();                         // Microsoft has not reported its revision yet: still not evidence (never indefinitely "copying")
+    if (fresh.size !== recSrc.size) return await ambiguous("The copy is not the same size as the submitted file. Nothing was used. Press Submit again.");
+    const made = fresh.createdAt ? Date.parse(fresh.createdAt) : NaN; const started = a.startedAt ? Date.parse(a.startedAt) : NaN; const nowMs = (ctx.nowMs ?? Date.now)();
+    if (Number.isNaN(made)) return await stillWaiting();                                      // no creation time = cannot tie it to this attempt
+    if (!Number.isNaN(started) && made < started - CREATED_SKEW_MS) return await ambiguous("The file in the Protected folder is older than this attempt, so it is not used. Press Submit again.");
+    if (made > nowMs + CREATED_SKEW_MS) return await ambiguous("The file in the Protected folder claims to be created in the future, so it is not used. Press Submit again.");
+    if (srcNow.quickXorHash && fresh.quickXorHash && srcNow.quickXorHash !== fresh.quickXorHash) return await ambiguous("Microsoft reports different content fingerprints for the file and its copy. Nothing was used. Press Submit again.");
+    // 5. the destination folder is still closed to everyone but the owners
+    const leaf = await permissionGate(ctx, folder.id); if (!leaf.ok) return leaf.view;
+    const inc = incomplete || leaf.incomplete;
+    // 6. register for the CURRENT attempt only (the database re-checks folder, parent, reported item, creation time, source revision and the attempt)
+    const reg = await call(ctx.admin!, "proj_cloud_copy_register", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: a.attemptNo, p_source_item: rec.source_item_id, p_source_revision: srcNow.versionId, p_source_etag: srcNow.etag, p_source_ctag: srcNow.contentTag ?? "", p_source_size: srcNow.size,
+      p_dest_item: fresh.id, p_dest_revision: fresh.versionId, p_dest_etag: fresh.etag, p_dest_ctag: fresh.contentTag ?? "", p_dest_size: fresh.size, p_dest_parent: folder.id, p_dest_created: fresh.createdAt, p_visibility_incomplete: inc });
     if (reg.error) {
-      if (/replaced by a newer attempt/i.test(reg.error.message)) return view({ ok: false, state: "stale", code: "copy_stale", canSubmitAgain: true, versionNo, outputVersionId: a.outputVersionId, message: "This copy was replaced by a newer attempt, so it was not recorded. Use the newest attempt." });
-      if (/not the revision that was submitted/i.test(reg.error.message)) { await mark("changed"); return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId: a.outputVersionId, message: "The working file is not the revision that was submitted. Submit the file again as a new version." }); }
+      if (/replaced by a newer attempt/i.test(reg.error.message)) return view({ ok: false, state: "stale", code: "copy_stale", canSubmitAgain: true, versionNo, outputVersionId, message: "This copy was replaced by a newer attempt, so it was not recorded. Use the newest attempt." });
+      if (/not the revision that was submitted/i.test(reg.error.message)) { await mark("changed"); return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId, message: "The working file is not the revision that was submitted. Submit the file again as a new version." }); }
+      if (/not in the folder recorded|not the item the copy reported|not created during this attempt|folder of this copy was not recorded/i.test(reg.error.message)) return await ambiguous("The database did not accept this file as the copy for this attempt. Nothing was used. Press Submit again.");
       return refused("refused", dbText(reg.error.message, "The copy could not be recorded."));
     }
-    return view({ ok: true, state: "ready", code: "ready", versionNo, outputVersionId: a.outputVersionId, visibilityIncomplete: incomplete || undefined,
-      message: `${label(versionNo)} submitted. Its protected copy is identified by Microsoft's own record (file, revision and size) and can now be reviewed.` + (incomplete ? INCOMPLETE : "") });
+    return view({ ok: true, state: "ready", code: "ready", versionNo, outputVersionId, visibilityIncomplete: inc || undefined,
+      message: `${label(versionNo)} submitted. Its protected copy is identified by Microsoft's own record (file, revision and size) and can now be reviewed.` + (inc ? INCOMPLETE : "") });
   } catch (e) { return cloudRetry(e, "The Protected folder could not be read"); }
 }
 
@@ -216,9 +243,9 @@ export async function submitMetadataExport(ctx: MetaCtx, i: MetaInput): Promise<
   // 3. the cloud file row and the version (ONE transaction in the database); skipped when the claim is already done
   let outputVersionId = cs.state === "done" ? cs.version_id ?? null : null;
   if (cs.state === "claimed") {
-    const rec = await call(ctx.admin, "proj_cloud_file_record", { p_actor: ctx.actorId, p_workspace: i.workspaceId, p_item: s.item.id, p_revision: s.revision, p_etag: s.etag, p_name: s.item.name, p_size: s.size, p_mime: null, p_origin: "selected", p_label: null });
+    const rec = await call(ctx.admin, "proj_cloud_file_record", { p_actor: ctx.actorId, p_workspace: i.workspaceId, p_item: s.item.id, p_revision: s.revision, p_etag: s.etag, p_name: s.item.name, p_size: s.size, p_mime: null, p_origin: "selected", p_label: null, p_ctag: s.ctag });
     if (rec.error || !rec.data) { await release(); return refused("refused", dbText(rec.error?.message, "The file could not be recorded.")); }
-    const sub = await call(ctx.client, "proj_pilot_submit_task_output_meta", { p_task: i.taskId, p_file: rec.data, p_item_count: i.itemCount ?? 1, p_note: i.note ?? null, p_client_key: key, p_expected_current: i.expectedCurrent ?? null, p_workspace: i.workspaceId });
+    const sub = await call(ctx.client, "proj_pilot_submit_task_output_meta", { p_task: i.taskId, p_file: rec.data, p_item_count: i.itemCount ?? 1, p_note: i.note ?? null, p_client_key: key, p_expected_current: i.expectedCurrent ?? null, p_workspace: i.workspaceId, p_visibility_incomplete: incomplete });
     let made = (sub.data ?? {}) as { id?: string };
     if (sub.error || !made.id) {
       // a lost reply may follow a COMMITTED submission: the claim holds the durable outcome
@@ -243,7 +270,7 @@ export async function submitMetadataExport(ctx: MetaCtx, i: MetaInput): Promise<
   const versionNo = await versionNoOf(ctx, outputVersionId);
   if (at.state === "done") return view({ ok: true, state: "ready", code: "ready", versionNo, outputVersionId, message: `${label(versionNo)} is already submitted with its protected copy recorded.` });
   const attempt: Attempt = { outputVersionId, attemptNo: Number(at.attempt_no), startedAt: null, withinGrace: true, secondsLeft: at.seconds_left };
-  if (at.state === "in_progress") return await finalize(ctx, i, s, attempt, { folderId: at.folder_item_id ?? null }, incomplete);   // a copy is already running: look, never start a second one
+  if (at.state === "in_progress") return await finalize(ctx, i, outputVersionId, {}, incomplete);   // a copy is already running: look, never start a second one
   if (at.state !== "started" || !at.folder_name) return retryV("retry", "The copy could not be started. Try again.");
   attempt.startedAt = new Date((ctx.nowMs ?? Date.now)()).toISOString();
 
@@ -256,7 +283,7 @@ export async function submitMetadataExport(ctx: MetaCtx, i: MetaInput): Promise<
     if (!pf.isFolder || pf.isShortcut || pf.driveId !== ctx.driveId || pf.parentId !== ctx.protectedRootId || pf.name !== pname) { await markAttempt("abandoned"); return refused("refused", "The project's Protected folder is not where it should be. Nothing was copied."); }
     folder = await ctx.port.ensureFolder(pf.id, at.folder_name);
     if (!folder.isFolder || folder.isShortcut || folder.driveId !== ctx.driveId || folder.parentId !== pf.id || folder.name !== at.folder_name) { await markAttempt("abandoned"); return refused("refused", "Microsoft returned a folder that is not where it was asked to be. Nothing was copied."); }
-    const n = await call(ctx.admin, "proj_copy_attempt_note_folder", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: attempt.attemptNo, p_folder_item: folder.id });
+    const n = await call(ctx.admin, "proj_copy_attempt_note_folder", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: attempt.attemptNo, p_folder_item: folder.id, p_parent_item: pf.id });
     if (n.error) return refused("copy_stale", dbText(n.error.message, "This copy was replaced by a newer attempt."));
     const leaf = await permissionGate(ctx, folder.id);                                      // the destination as Microsoft shows it: nothing shared, nothing foreign, nothing inherited from outside
     if (!leaf.ok) { await markAttempt("abandoned"); return leaf.view; }
@@ -272,41 +299,27 @@ export async function submitMetadataExport(ctx: MetaCtx, i: MetaInput): Promise<
   // 6. bounded polling, then look at what is there
   const p = await pollCopy(ctx, handle);
   if (p.state === "failed") { await markAttempt("abandoned"); return view({ ok: false, state: "stale", code: "copy_failed", canSubmitAgain: true, versionNo, outputVersionId, message: "Microsoft reported that the copy failed. Nothing was used. Press Submit again." }); }
-  if (p.state === "pending") return await finalize(ctx, i, s, attempt, { folderId: folder.id }, incomplete);
-  return await finalize(ctx, i, s, attempt, { folderId: folder.id, resultItemId: p.resultItemId }, incomplete);
+  if (p.state === "pending") return await finalize(ctx, i, outputVersionId, {}, incomplete);
+  if (p.resultItemId) {                                                                      // the destination the copy monitor reported is recorded for THIS attempt; a different one later marks it ambiguous
+    const n = await call(ctx.admin, "proj_copy_attempt_note_destination", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: attempt.attemptNo, p_dest_item: p.resultItemId });
+    if (n.error) return retryV("retry", "The copy's result could not be recorded just now. Press Check again.");
+  }
+  return await finalize(ctx, i, outputVersionId, { resultItemId: p.resultItemId }, incomplete);
 }
 
-/** CHECK AGAIN: never starts a copy, never creates a version. It looks at the attempt, and when the copy has landed it verifies it exactly and registers the evidence. */
+/**
+ * CHECK AGAIN: never starts a copy, never creates a version. It reads the CURRENT attempt from the database (the recorded folder, destination, start time and source revision), looks at Microsoft, and
+ * when the copy has landed verifies it exactly and registers the evidence. The browser's own item and revision are not used: a reload, another tab or a stale screen reads the same record.
+ */
 export async function checkMetadataSubmission(ctx: MetaCtx, i: MetaInput & { outputVersionId: string }): Promise<CloudSubmitView> {
   if (!ctx.admin) return retryV("retry", "The trusted server connection is not configured. Nothing was changed.");
   const vg = await verificationGate(ctx); if (vg) return vg;
-  const st = await call(ctx.client, "proj_copy_attempt_state", { p_version: i.outputVersionId });
-  if (st.error) return retryV("retry", "The copy state could not be read. Nothing was changed. Try again.");
-  const state = st.data as { state?: string; attempt_no?: number; started_at?: string; seconds_left?: number; can_start_new?: boolean } | null;
-  if (!state) return refused("cloud_off", "Microsoft file management is not available to you on this record.");
-  const versionNo = await versionNoOf(ctx, i.outputVersionId);
-  if (state.state === "done" || state.state === "completed") return view({ ok: true, state: "ready", code: "ready", versionNo, outputVersionId: i.outputVersionId, message: "The protected copy is recorded and can be reviewed." });
-  if (state.state === "changed") return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId: i.outputVersionId, message: "The working file changed after it was submitted, so this submission cannot be approved. Submit the file again as a new version." });
-  if (state.state !== "started") return view({ ok: false, state: "stale", code: "copy_stale", canSubmitAgain: state.can_start_new === true, versionNo, outputVersionId: i.outputVersionId, message: "This copy attempt can no longer finish. Press Submit again to start a new one; nothing was deleted." });
-  // a started attempt: look at the source first (an edit means the attempt is over), then the destination
-  let src: CloudItem | null;
-  try { src = await ctx.port.getItem(i.itemId); } catch (e) { return cloudRetry(e, "The file could not be checked"); }
-  const attemptNo = Number(state.attempt_no);
-  if (!src || src.isFolder || src.isShortcut || src.versionId !== i.versionId) {
-    try { await call(ctx.admin, "proj_copy_attempt_mark", { p_actor: ctx.actorId, p_version: i.outputVersionId, p_attempt: attemptNo, p_state: "changed" }); } catch { /* repeated look finds the same */ }
-    return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId: i.outputVersionId, message: "The working file was edited after it was submitted, so this submission cannot be approved. Submit the file again as a new version. Your working file was not changed." });
-  }
-  const bad = sourceProblem(ctx, i, src); if (bad) return bad;
-  const s = sourceOf(src);
-  const claim = await call(ctx.client, "proj_pilot_submission_claim_meta", { p_task: i.taskId, p_client_key: claimKey(i.workspaceId, i.taskId, i.language, s.item.id, s.revision), p_workspace: i.workspaceId, p_item: s.item.id, p_revision: s.revision, p_etag: s.etag, p_ctag: s.ctag ?? "", p_size: s.size, p_language: i.language });
-  if (claim.error) return refused("refused", dbText(claim.error.message, "The submission was refused."));
-  if ((claim.data as { state?: string } | null)?.state === "mismatch") {
-    try { await call(ctx.admin, "proj_copy_attempt_mark", { p_actor: ctx.actorId, p_version: i.outputVersionId, p_attempt: attemptNo, p_state: "changed" }); } catch { /* same */ }
-    return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId: i.outputVersionId, message: "The working file was edited after it was submitted, so this submission cannot be approved. Submit the file again as a new version." });
-  }
+  const rec = await resumeOf(ctx, i.outputVersionId);
+  if (!rec) return retryV("retry", "The copy state could not be read. Nothing was changed. Try again.");
+  if (rec.state === "none") return refused("cloud_off", "Microsoft file management is not available to you on this record, or nothing was submitted.");
+  if (rec.source_item_id && rec.source_item_id !== i.itemId) return refused("refused", "This is not the file that was submitted. Nothing was changed.");
   const gate = await permissionGate(ctx, ctx.protectedRootId ?? ""); if (!gate.ok) return gate.view;
-  const attempt: Attempt = { outputVersionId: i.outputVersionId, attemptNo, startedAt: state.started_at ?? null, withinGrace: (state.seconds_left ?? 0) > 0, secondsLeft: state.seconds_left };
-  return await finalize(ctx, i, s, attempt, {}, gate.incomplete);
+  return await finalize(ctx, i, i.outputVersionId, {}, gate.incomplete);
 }
 
 /** The fresh verification before an approval: the destination, read again by its recorded item id, must still be exactly what was registered, and the Protected area must still look closed. Null = fine. */

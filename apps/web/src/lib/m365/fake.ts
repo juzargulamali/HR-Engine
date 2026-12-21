@@ -64,7 +64,9 @@ export class FakeDrive implements CloudFilePort {
   }
   private hashOf(bytes: Uint8Array): string | null { if (!this.reportHashes) return null; let h = 0; for (const b of bytes) h = (h * 31 + b) >>> 0; return `fakeqx-${bytes.length}-${h}`; }
   private id(p: string) { return `${p}-${++this.seq}`; }
-  private now() { return `2027-03-01T00:${String(this.seq % 60).padStart(2, "0")}:00Z`; }
+  /** Optional external clock (epoch ms) so a test can keep the drive and its model of the database on ONE timeline. Default: a fixed 2027 date. Every item gets a distinct second. */
+  clock: (() => number) | null = null;
+  private now() { return new Date((this.clock ? this.clock() : Date.parse("2027-03-01T00:00:00Z")) + this.seq * 1000).toISOString(); }
   private count(op: string) { this.requests.push(op); }
   failNext(f: Failure) { this.failures.push({ ...f }); }
   private maybeFail(op: string, done: () => void) {
