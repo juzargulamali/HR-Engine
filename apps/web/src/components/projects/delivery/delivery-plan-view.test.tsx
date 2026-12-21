@@ -137,10 +137,34 @@ describe("Project Plan screen", () => {
   it("an empty plan says what to do; a failed image read says so", () => {
     render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [], corrections: [], changes: [] }), { imagesFailed: true })} />);
     expect(text()).toContain("No technologies or activations yet");
-    expect(text()).toMatch(/download the template from the Excel menu, fill it in and import it/);
+    expect(text()).toMatch(/Add the first activation here\. For a longer list, fill in the Excel template and import it\./);
+    expect(text()).not.toMatch(/accepted technologies/);                                             // none to bring in, so they are not mentioned
+    const empty = within(screen.getByTestId("dp-empty-actions"));                                    // the empty plan offers the same Add control and Excel menu as the list toolbar
+    expect(empty.getByRole("button", { name: "Add technology / activation" })).toBeTruthy();
+    expect(empty.getByRole("link", { name: /Download template/ })).toBeTruthy();
+    expect(empty.getByRole("link", { name: /Import Excel/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Export Excel/ })).toBeNull();                          // nothing to export yet
+    expect(screen.queryByTestId("dp-release")).toBeNull();                                            // nothing to release yet
     expect(screen.getByTestId("summary-next").textContent).toMatch(/The Project Manager is still building the plan|Add the first activation/);
     expect(screen.getByTestId("summary-attention").textContent).toMatch(/No activations yet/);      // never "nothing is holding the plan up"
     expect(text()).toContain("Could not load this project's image files");
+  });
+
+  it("an empty plan names the accepted technologies only when there are some, and offers no control to a reader or on a closed project", () => {
+    const pending = { brief: null, technologies: [{ name: "Photobooth", qty: 1 }], pending: [{ name: "Photobooth", qty: 1 }] };
+    const { unmount } = render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [], corrections: [], changes: [], scope: pending }))} />);
+    expect(text()).toMatch(/Bring in the accepted technologies above, or add the first activation here\./);
+    expect(screen.getByTestId("dp-empty-actions")).toBeTruthy();
+    unmount();
+    const reader = render(<DeliveryPlanView {...props(plan({ can_manage: false, my_sections: [], items: [], corrections: [], changes: [], scope: pending }))} />);
+    expect(text()).toContain("The Project Manager builds the plan.");
+    expect(screen.queryByTestId("dp-empty-actions")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add technology / activation" })).toBeNull();
+    reader.unmount();
+    render(<DeliveryPlanView {...props(plan({ can_manage: true, items: [], corrections: [], changes: [] }), { readOnly: true })} />);
+    expect(text()).toContain("This project is closed. Nothing was added to its plan.");
+    expect(screen.queryByTestId("dp-empty-actions")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add technology / activation" })).toBeNull();
   });
 
   describe("Release 1: the working Project Plan", () => {

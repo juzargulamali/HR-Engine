@@ -16,6 +16,9 @@ describe("handover owner and next step", () => {
     expect(handoverNext(h({ status: "clarification_requested", pm_user_id: "u-pm" }), names)).toMatchObject({ who: "Sam Sales", next: "Answer Pat Manager's question and resubmit" });
   });
   it("after acceptance the next step is the live project's plan", () => {
-    expect(handoverNext(h({ status: "accepted", pm_user_id: "u-pm", project_id: "p1" }), names).next).toContain("Bring in accepted technologies");
+    expect(handoverNext(h({ status: "accepted", pm_user_id: "u-pm", project_id: "p1", technologies: [{ name: "Photobooth", qty: 1 }] }), names).next).toContain("Bring in accepted technologies");
+    // a brief-only handover has nothing to bring in: the first step is the first activation
+    expect(handoverNext(h({ status: "accepted", pm_user_id: "u-pm", project_id: "p1", technologies: [] }), names).next).toBe("Open the project plan and add the first activation");
+    expect(handoverNext(h({ status: "accepted", pm_user_id: "u-pm", project_id: "p1" }), names).next).not.toContain("technologies");
   });
 });

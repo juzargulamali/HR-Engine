@@ -40,7 +40,7 @@ await step("Sales asks the warehouse to check the enquiry (nothing is reserved b
   await card().waitFor();
   await card().getByRole("button", { name: /Ask the warehouse to check/ }).click();
   await R.dialog().waitFor();
-  await R.dialog().getByLabel("Location to check against").selectOption({ label: "Dubai" });
+  await R.dialog().getByRole("combobox", { name: "Location to check against" }).selectOption({ label: "Dubai" });
   await R.dialog().getByRole("button", { name: "Ask the warehouse" }).click();
   await R.dialog().getByText(/The warehouse has been asked to check/).waitFor();
   await R.dialog().getByRole("button", { name: "Close", exact: true }).first().click();
@@ -245,7 +245,7 @@ await step("Pick: bins and the four quantities; a wrong code and a repeated scan
   check(/Short: 1 of 4 not reserved/.test(await text(led)), "the short line is not said on the pick list");
   check(/Bin A-01/.test(await text(led)), "the bin of a reserved unit: " + (await text(led)).slice(0, 300));
   check(/Bin B-02/.test(await text(R.page.locator("section[data-item='HDMI cable']"))), "the bin of counted stock");
-  const box = R.page.getByLabel(/scan or type a code/i);
+  const box = R.page.getByRole("textbox", { name: /scan or type a code/i });
   const add = async (code) => { await box.fill(code); await R.page.getByRole("button", { name: "Add", exact: true }).click(); };
   await add("ENG-E-99999");
   check(/Wrong item: ENG-E-99999 is not reserved for this request/.test(await text(R.page.locator("[data-scan='bad']"))), "the wrong scan is not said");

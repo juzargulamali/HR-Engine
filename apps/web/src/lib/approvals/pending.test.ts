@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { failing, fakeSupabase, rows } from "@/test/fake-supabase";
 import { isQueueDecisionEligible, loadMyPendingApprovalCount, loadMyPendingApprovals } from "./pending";
 
@@ -68,5 +68,31 @@ describe("loadMyPendingApprovals: how long the longest-waiting decision has wait
   it("is null when nothing waits", async () => {
     const db = fakeSupabase({ approvals: () => ({ data: [], error: null, count: 0 }) }, { recovery_decider_inbox: rows([]) });
     expect(await loadMyPendingApprovals(asClient(db), viewer)).toEqual({ count: 0, oldest: null });
+  });
+});
+
+describe("loadQueuedRequestIds (wording only)", () => {
+  const client = (result: { data: unknown; error: unknown }) => {
+    const calls: unknown[][] = [];
+    const q: Record<string, unknown> = {};
+    for (const m of ["select", "eq", "in"]) q[m] = (...a: unknown[]) => { calls.push([m, ...a]); return q; };
+    q.then = (ok: (v: unknown) => unknown) => Promise.resolve(result).then(ok);
+    return { supabase: { from: (t: string) => { calls.push(["from", t]); return q; } } as never, calls };
+  };
+  it("returns the requests that have a pending step, asking only for pending steps of that kind", async () => {
+    const { loadQueuedRequestIds } = await import("./pending");
+    const c = client({ data: [{ entity_id: "l1" }], error: null });
+    const got = await loadQueuedRequestIds(c.supabase, "leave_request", ["l1", "l2"]);
+    expect(got && [...got]).toEqual(["l1"]);
+    expect(c.calls).toEqual([["from", "approvals"], ["select", "entity_id"], ["eq", "entity_type", "leave_request"], ["eq", "decision", "pending"], ["in", "entity_id", ["l1", "l2"]]]);
+  });
+  it("a failed read is null (unknown), never an empty set; no ids means no read at all", async () => {
+    const { loadQueuedRequestIds } = await import("./pending");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await loadQueuedRequestIds(client({ data: null, error: { message: "down" } }).supabase, "reimbursement_claim", ["c1"])).toBeNull();
+    err.mockRestore();
+    const none = client({ data: [], error: null });
+    expect((await loadQueuedRequestIds(none.supabase, "leave_request", []))?.size).toBe(0);
+    expect(none.calls).toEqual([]);
   });
 });

@@ -108,7 +108,7 @@ export default async function HandoversPage({ searchParams }: { searchParams?: P
         <Panel title={h.title} description={`${ctx.companyName(h.company_id)} · Sales ${h.crm_reference} · prepared by ${nameOf(h.prepared_by)}${h.submitted_at ? ` · submitted ${formatDateTime(h.submitted_at)}` : ""}`} actions={<HandoverStatusBadge status={h.status} />}>
           <div className="space-y-5">
             <p className="text-sm" data-testid="handover-owner-next"><span className="font-medium">{ownerNext(h).line}</span></p>
-            {isMine(h) && h.status === "pm_assigned" ? <HandoverDecision handoverId={h.id} /> : null}
+            {isMine(h) && h.status === "pm_assigned" ? <HandoverDecision handoverId={h.id} hasTechnologies={(h.technologies ?? []).length > 0} /> : null}
             {isMine(h) && h.status === "clarification_requested" ? <Alert variant="warning" role="status">You asked Sales a question (below). Sales has not resubmitted yet; you will be told when they do, and can then accept.</Alert> : null}
             {h.status === "accepted" && h.project_id ? <><Link href={`/projects/${h.project_id}/delivery?from=handover`} className={buttonVariants({ size: "sm" })} data-testid="handover-start-plan">Start the project plan</Link><Link href={`/projects/${h.project_id}/work`} className={buttonVariants({ variant: "outline", size: "sm" })}>Open the project</Link></> : null}
             <HandoverProcess status={h.status} />

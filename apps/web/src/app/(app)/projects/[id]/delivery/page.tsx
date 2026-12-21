@@ -16,6 +16,7 @@ import { RegisterView } from "@/components/projects/deliverables/output-views";
 import { loadProjectFileChoices, loadRegister } from "@/lib/projects/phase2/data";
 import { loadOsExtras } from "@/lib/projects/delivery-plan/os-data";
 import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
+import { handoverWelcome } from "@/lib/projects/handover-welcome";
 import { trackerNeedsRegister } from "@/lib/projects/delivery-plan/register-need";
 import { filterRegister, parseRegisterFilter, type RegisterFilter } from "@/lib/projects/phase2/model";
 
@@ -65,6 +66,8 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
     : plan;
   // The register (Submitted and Approved of the English / Arabic tracks, tagged or not) and the choosable files are read only when something on the page can use them.
   const trackerView = sp.view === "timeline" || sp.view === "work-schedule" ? "timeline" : sp.view === "deliverables" ? "deliverables" : sp.view === "sheet" && extras ? "sheet" : sp.view === "inputs" && extras ? "inputs" : "breakdown";
+  // Guidance after accepting a handover: only for the person who can act, and only while the step it names is still to do. Already loaded.
+  const welcome = handoverWelcome({ fromHandover: sp.from === "handover", canManage: plan.can_manage, readOnly, activations: plan.items.length, pendingTechnologies: (shownPlan.scope?.pending ?? []).length });
   const needsFiles = !!extras && !readOnly || (!!extras && extras.file_links.length + extras.inputs.length > 0);
   const [trackRegister, fileChoices] = await Promise.all([
     trackerNeedsRegister(trackerView, plan, extras) ? loadRegister(id) : Promise.resolve(null),
@@ -91,7 +94,7 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
 
   return (
     <div className="space-y-4">
-      {sp.from === "handover" ? <Alert role="status" data-testid="dp-welcome">This project was created from the accepted handover. Start here: <strong>press Bring in accepted technologies</strong> (the accepted technologies are not added automatically), then assign and schedule what each needs and release it. The <Link href={`/projects/${id}/work`} className="font-medium underline">Work overview</Link> is one click away.</Alert> : null}
+      {welcome ? <Alert role="status" data-testid="dp-welcome">This project was created from the accepted handover. Start here: {welcome === "bring_in" ? <><strong>press Bring in accepted technologies</strong> (the accepted technologies are not added automatically)</> : <strong>add the first activation</strong>}, then assign and schedule what each needs and release it. The <Link href={`/projects/${id}/work`} className="font-medium underline">Work overview</Link> is one click away.</Alert> : null}
     <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/delivery`} />
     <DeliveryPlanView projectId={id} plan={shownPlan} userId={ctx.userId} readOnly={readOnly} statusWord={view.project.status} members={members} stock={stock} stockFailed={!!stockRes.error}
       images={images} imagesFailed={!!fileRes.error} nameOfUser={view.nameOf}

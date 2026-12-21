@@ -156,7 +156,7 @@ await step("ONE edit by the Project Manager: move the Dismantle date and give th
   const row = people.getByTestId(`site-activity-${DIS}`);
   await row.getByRole("button", { name: "Edit", exact: true }).click(); await dialog().waitFor();
   await dialog().locator("#sa-start").fill(newDay); await dialog().locator("#sa-end").fill(newDay);
-  await dialog().getByLabel(/Why is a date or time changing/).fill("Hall handover moved by two days");
+  await dialog().getByRole("textbox", { name: /Why is a date or time changing/ }).fill("Hall handover moved by two days");
   await dialog().getByRole("button", { name: "Save", exact: true }).click();
   await until(() => one(`select (starts_at at time zone 'Asia/Dubai')::date::text from proj_plan_items where id = '${DIS}'`) === newDay);
   await people.reload({ waitUntil: "networkidle" });
