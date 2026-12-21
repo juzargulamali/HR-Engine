@@ -6,6 +6,7 @@ import { AddFileForms } from "./file-forms";
 import { fileDisplayName, filePurposeLabel, filePurposeNote, isHttpsUrl } from "./helpers";
 import { Muted, Panel } from "./parts";
 import { OpenFileButton, RemoveFileButton } from "./quick-actions";
+import { OpenMicrosoftFileButtons } from "./microsoft-file-buttons";
 import { LoadError } from "@/components/workspace/states";
 import { anyFailed, type OppView } from "./view";
 
@@ -30,7 +31,7 @@ export function FilesPanel({ view }: { view: OppView }) {
             return (
               <li key={f.id} className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <div className="flex min-w-0 flex-1 gap-2.5">
-                  {f.kind === "file" ? <FileText className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden /> : <Link2 className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden />}
+                  {f.kind !== "link" ? <FileText className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden /> : <Link2 className="mt-0.5 h-4 w-4 flex-none text-muted-foreground" aria-hidden />}
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">{name}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -47,7 +48,7 @@ export function FilesPanel({ view }: { view: OppView }) {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-start gap-1.5">
-                  {f.kind === "file" ? <OpenFileButton fileId={f.id} name={name} /> : isHttpsUrl(f.url) ? (
+                  {f.kind === "cloud" ? <OpenMicrosoftFileButtons fileId={f.id} name={name} /> : f.kind === "file" ? <OpenFileButton fileId={f.id} name={name} /> : isHttpsUrl(f.url) ? (
                     <a href={f.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name} (opens in a new tab)`} className="inline-flex min-h-10 in-[.os-signature]:pointer-coarse:min-h-[40px] items-center rounded-md border border-input px-3 text-sm font-medium hover:border-accent/60 hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Open link</a>
                   ) : null}
                   {canRemoveFile(ctx.grants, { uploadedBy: f.uploaded_by }, ref, ctx.userId) && !isLost ? <RemoveFileButton fileId={f.id} name={name} isLink={f.kind === "link"} /> : null}

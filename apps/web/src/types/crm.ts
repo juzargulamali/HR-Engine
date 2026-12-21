@@ -303,7 +303,8 @@ export type CrmFileRow = {
   id: string;
   opportunity_id: string;
   company_id: string;
-  kind: "file" | "link";
+  /** "cloud" = a Microsoft-managed file: a recorded reference (item and revision), no Supabase Storage object. */
+  kind: "file" | "link" | "cloud";
   label: string | null;
   original_name: string | null;
   storage_path: string | null;

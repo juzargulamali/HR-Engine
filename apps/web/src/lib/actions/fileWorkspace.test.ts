@@ -174,13 +174,14 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     // the checklist row as the database holds it; a test changes it to play "someone else changed or removed it meanwhile"
     const req: { current: ReqRow } = { current: { id: REQ, opportunity_id: OPP, label: "Client brief", kind: "client_brief", state: "awaiting_client", file_id: null, revision: 1 } };
     const saves: Record<string, unknown>[] = [];
-    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false, intentOpen: true };   // intentOpen: the upload intent could still register the bytes (the database's ownership check refuses removal while it is)
+    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false, intentOpen: true, cloudOn: false, cloudReadFails: false };   // intentOpen: the upload intent could still register the bytes (the database's ownership check refuses removal while it is)
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
       from: (_t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: req.current, error: null }) }) }) }),
       rpc: async (fn: string, a: Record<string, unknown>) => {
         log.push(fn);
+        if (fn === "file_cloud_enabled") return hooks.cloudReadFails ? { data: null, error: { message: "db" } } : { data: hooks.cloudOn, error: null };
         if (fn === "crm_create_upload_intent") return { data: [{ intent_id: "i1" }], error: null };
         if (fn === "crm_get_upload_intent") return { data: [{ id: "i1", final_path: "co/opp/brief.pdf" }], error: null };
         if (fn === "crm_register_uploaded_file") {
@@ -226,6 +227,15 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const t = await setup("ok");
     expect(await run(t.item)).toMatchObject({ ok: true });
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
+  });
+  it("with Microsoft file management ON the old copy-into-Supabase attach refuses with a clear message and stores nothing; a failed switch read refuses too", async () => {
+    const t = await setup("ok");
+    t.hooks.cloudOn = true;
+    expect(await run(t.item)).toMatchObject({ ok: false, message: expect.stringMatching(/files stay in Microsoft and are not copied/) });
+    t.hooks.cloudOn = false; t.hooks.cloudReadFails = true;
+    expect(await run(t.item)).toMatchObject({ ok: false, message: expect.stringMatching(/could not be checked/) });
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+    expect(t.log).not.toContain("crm_file_cloud_claim");
   });
   it("two simultaneous attaches: one succeeds, the other is told it is busy and stores nothing", async () => {
     const t = await setup("ok");

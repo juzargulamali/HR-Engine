@@ -153,6 +153,10 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
   const client = await db();
   const g = await gate(client, "enquiry", p.data.opportunityId, { need: "provision", requireWorkspace: true });     // the owner or a founder, as for the checklist itself
   if ("stop" in g) return g.stop;
+  // With Microsoft file management ON this old path (it COPIES the bytes into Supabase Storage) must never run: the screen uses selectEnquiryMicrosoftFile (by reference) instead. A failed read refuses too.
+  const cloudOn = await client.rpc("file_cloud_enabled", { p_kind: "enquiry", p_scope: p.data.opportunityId });
+  if (cloudOn.error) return { ok: false, message: "Microsoft file management could not be checked. Nothing was changed. Try again." };
+  if (cloudOn.data === true) return { ok: false, message: "Microsoft file management is on for this company, so files stay in Microsoft and are not copied. Choose the file from the Microsoft folder list instead. Nothing was changed." };
   const ws = g.ws!; const adm = admin();
   if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
   // The row is named by its id, and its name and kind are read from the database, never taken from the screen. A row that was removed is refused here, before anything is read or stored.
@@ -249,12 +253,12 @@ export type TaskFileContext = {
   /** The languages this task works in. One language is used and shown as such; two are kept apart. Empty when the task has no file output (hardware-only work). */
   languages: Lang[]; hasOutput: boolean; outputLabel: string | null;
   inputs: { label: string; language: "en" | "ar" | "both" }[];
+  /** Whether Microsoft-managed files (direct upload, Protected copy) apply to this project: the company's cloud switch from the database. "unreadable" = the switch could not be read (never shown as off). Absent on older answers = off. */
+  cloud?: "on" | "off" | "unreadable";
 };
 
 /** What the screen needs to show for ONE task: whether it has an expected output at all, which language(s), and the accepted inputs from Sales. A failed read says so; it never shows "none". */
 export async function getTaskFileContext(projectId: string, taskId: string): Promise<TaskFileContext> {
-  /** Whether Microsoft-managed files (direct upload, Protected copy) apply to this project: the company's cloud switch from the database. "unreadable" = the switch could not be read (never shown as off). Absent on older answers = off. */
-  cloud?: "on" | "off" | "unreadable";
   const empty = { languages: [] as Lang[], hasOutput: false, outputLabel: null, inputs: [] };
   if (!uuid.safeParse(projectId).success || !uuid.safeParse(taskId).success) return { ok: false, message: "Missing task.", ...empty };
   try {
