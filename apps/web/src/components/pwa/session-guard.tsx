@@ -45,37 +45,58 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
   const statusRef = useRef<Status>("ok");
   const run = useRef(0); // identifies the current attempt; older attempts are ignored
   const quiet = useRef({ at: 0, busy: false }); // the last silent check, and whether one is under way
+  const signals = useRef(0); // "a signed-in page was loaded in another tab" signals heard so far; a check that finishes after a newer signal arrived is followed by ONE more check
+  const leave = useRef(onLeave); // the latest onLeave, so the callbacks below (and the listeners) keep their identity across renders
+  useEffect(() => { leave.current = onLeave; }, [onLeave]);
   const update = useCallback((s: Status) => { statusRef.current = s; setStatus(s); }, []);
   const cover = useCallback(() => { document.documentElement.dataset.sessionCover = "1"; }, []);
   const leaveFor = useCallback((answer: SessionAnswer) => {
-    if (answer.kind === "ended") onLeave(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
-    else if (answer.kind === "other") onLeave("/");
-  }, [onLeave]);
+    if (answer.kind === "ended") leave.current(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    else if (answer.kind === "other") leave.current("/");
+  }, []);
+
+  // One silent check, one at a time. A "shell-loaded" signal that arrives while it is running is not lost: when the answer comes in (whatever it was) exactly one fresh check follows.
+  const silentCheck = useCallback(async () => {
+    const q = quiet.current;
+    q.busy = true; q.at = Date.now();
+    try {
+      for (;;) {
+        const seen = signals.current;
+        const answer = await askSession(userId);
+        leaveFor(answer);
+        if (answer.kind !== "same" || signals.current === seen) break; // nothing newer was signalled while this one was out
+      }
+    } finally { q.busy = false; }
+  }, [userId, leaveFor]);
 
   // Ordinary return: silent, throttled, never visible.
   const quietCheck = useCallback(async () => {
     const q = quiet.current;
     if (q.busy || statusRef.current !== "ok" || Date.now() - q.at < QUIET_CHECK_GAP_MS) return;
-    q.busy = true; q.at = Date.now();
-    try { leaveFor(await askSession(userId)); } finally { q.busy = false; }
-  }, [userId, leaveFor]);
+    await silentCheck();
+  }, [silentCheck]);
 
-  // Another tab loaded a signed-in page: one silent check now (not throttled; one at a time). Acts only on "ended" or "another account".
+  // Another tab loaded a signed-in page (not throttled): the signal is always counted; if a check is already running or a covered confirmation is pending, THAT check follows up once (see
+  // silentCheck and confirmRestored); otherwise one silent check starts now. Acts only on "ended" or "another account".
   const signalCheck = useCallback(async () => {
-    const q = quiet.current;
-    if (q.busy || statusRef.current !== "ok") return;
-    q.busy = true; q.at = Date.now();
-    try { leaveFor(await askSession(userId)); } finally { q.busy = false; }
-  }, [userId, leaveFor]);
+    signals.current += 1;
+    if (quiet.current.busy || statusRef.current !== "ok") return;
+    await silentCheck();
+  }, [silentCheck]);
 
-  // Page restored from the back/forward cache, or another tab opened the sign-in page: covered until confirmed.
+  // Page restored from the back/forward cache, or another tab opened the sign-in page: covered until confirmed. The cover stays until a confirmation that was ASKED AFTER the newest signal says "same".
   const confirmRestored = useCallback(async () => {
     const mine = ++run.current;
     cover();
     update("checking");
     if (typeof navigator !== "undefined" && navigator.onLine === false) { update("offline"); return; }
-    const answer = await askSession(userId);
-    if (mine !== run.current) return;
+    let answer: SessionAnswer;
+    for (;;) {
+      const seen = signals.current;
+      answer = await askSession(userId);
+      if (mine !== run.current) return;
+      if (answer.kind !== "same" || signals.current === seen) break; // a newer account-change signal arrived while this one was out: ask once more before lifting the cover
+    }
     quiet.current.at = Date.now();
     if (answer.kind === "same") { update("ok"); return; }
     if (answer.kind === "ended") { update("ended"); leaveFor(answer); return; }
@@ -83,11 +104,13 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
     update("unavailable");
   }, [userId, cover, update, leaveFor]);
 
+  // Told to the other tabs ONCE per mount of the shell (never on a re-render or a status change).
+  useEffect(() => { announceSession("shell-loaded"); }, []);
+
   useEffect(() => {
     const onShow = (e: Event) => { if ((e as PageTransitionEvent).persisted) void confirmRestored(); };
     const onHide = (e: Event) => { if ((e as PageTransitionEvent).persisted) { run.current += 1; cover(); update("checking"); } }; // going into the back/forward cache; a page that unloads needs no cover
     const onVisibility = () => { if (document.visibilityState === "visible") void quietCheck(); };
-    announceSession("shell-loaded"); // a full load of a signed-in page: tell the other tabs once (no request is made by this)
     const stopListening = listenForSession((signal) => { if (signal === "login-page") void confirmRestored(); else void signalCheck(); });
     const onOnline = () => { if (statusRef.current === "offline" || statusRef.current === "unavailable") void confirmRestored(); };
     window.addEventListener("pageshow", onShow);

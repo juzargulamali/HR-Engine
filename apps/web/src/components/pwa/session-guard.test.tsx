@@ -20,6 +20,7 @@ const vis = (state: "hidden" | "visible") => act(() => { Object.defineProperty(d
 const hide = () => vis("hidden");
 const show = () => vis("visible");
 const restore = () => act(() => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); });
+const put = () => act(() => { window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true })); });
 const covered = () => document.documentElement.dataset.sessionCover === "1";
 /** A request the test answers by hand, later. */
 const deferred = () => { let resolve: (r: Response) => void = () => undefined; const promise = new Promise<Response>((r) => { resolve = r; }); return { promise, resolve }; };
@@ -234,6 +235,85 @@ describe("SessionGuard: an explicit sign-out or account change in another tab (i
     const heard = vi.fn(); const other = new FakeChannel("enginious-os-session"); other.onmessage = (e) => heard(e.data);
     render(G());
     expect(heard).toHaveBeenCalledWith("shell-loaded");
+  });
+});
+
+describe("SessionGuard: a newer account-change signal is never lost or cleared by an older response", () => {
+  const G = (leave: (u: string) => void = () => undefined) => <SessionGuard userId="u1" onLeave={leave} />;
+  it("a silent check for the old account is pending, a shell-loaded signal arrives, the old answer finishes: exactly one fresh check follows and acts on it", async () => {
+    const first = deferred(); const second = deferred();
+    const f = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    hide(); show(); // the first return: a silent check starts (pending)
+    expect(f).toHaveBeenCalledTimes(1);
+    act(() => announceSession("shell-loaded")); // another tab loaded the shell as account B while the old check is out
+    act(() => announceSession("shell-loaded")); // overlapping signals coalesce into the one follow-up
+    expect(f).toHaveBeenCalledTimes(1);
+    await act(async () => { first.resolve(answer(200, { userId: "u1" })); }); // the old (account A) answer: same
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2)); // one follow-up, not two
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => { second.resolve(answer(200, { userId: "other" })); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(covered()).toBe(false); // the silent path stays silent
+  });
+  it("a covered confirmation is pending, a shell-loaded signal arrives, the older 'same' answer does NOT lift the cover; the follow-up decides", async () => {
+    const first = deferred(); const second = deferred();
+    const f = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    put(); restore(); // covered, confirmation pending
+    expect(covered()).toBe(true);
+    act(() => announceSession("shell-loaded"));
+    await act(async () => { first.resolve(answer(200, { userId: "u1" })); }); // older "same"
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+    expect(covered()).toBe(true); // still covered until the confirmation asked after the signal completes
+    expect(screen.queryByTestId("session-cover")).not.toBeNull();
+    await act(async () => { second.resolve(answer(200, { userId: "other" })); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+    expect(covered()).toBe(true);
+  });
+  it("and when the follow-up confirms the same person, the cover lifts", async () => {
+    const first = deferred(); const second = deferred();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise));
+    render(G());
+    put(); restore(); act(() => announceSession("shell-loaded"));
+    await act(async () => { first.resolve(answer(200, { userId: "u1" })); });
+    expect(covered()).toBe(true);
+    await act(async () => { second.resolve(answer(200, { userId: "u1" })); });
+    await waitFor(() => expect(covered()).toBe(false));
+  });
+  it("a signal during a covered check that is replaced by a newer one is still honoured by the newer one", async () => {
+    const a = deferred(); const b = deferred(); const c = deferred();
+    const f = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise).mockReturnValueOnce(c.promise); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    put(); restore(); put(); restore(); // two restores: the second replaces the first
+    act(() => announceSession("shell-loaded"));
+    await act(async () => { a.resolve(answer(200, { userId: "u1" })); }); // belongs to the older attempt: ignored
+    expect(covered()).toBe(true);
+    await act(async () => { b.resolve(answer(200, { userId: "u1" })); });
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(3)); // the newer attempt asks once more because a signal arrived during it
+    expect(covered()).toBe(true);
+    await act(async () => { c.resolve(answer(200, { userId: "other" })); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+  });
+  it("shell-loaded is announced once per mount: not on a re-render, a new onLeave, or a cover and uncover", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer(200, { userId: "u1" })));
+    const heard = vi.fn(); const other = new FakeChannel("enginious-os-session"); other.onmessage = (e) => heard(e.data);
+    const { rerender } = render(G());
+    rerender(G(() => undefined)); rerender(G(() => undefined)); // a new onLeave each render
+    put(); restore(); await waitFor(() => expect(covered()).toBe(false)); // cover and uncover (status changes)
+    rerender(G());
+    expect(heard.mock.calls.filter(([d]) => d === "shell-loaded")).toHaveLength(1);
+  });
+  it("a signal when nothing is running starts exactly one silent check", async () => {
+    const f = vi.fn(async () => answer(200, { userId: "u1" })); vi.stubGlobal("fetch", f);
+    render(G());
+    act(() => announceSession("shell-loaded"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });
 
