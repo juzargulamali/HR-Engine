@@ -104,12 +104,77 @@ const FIELD = "#phone";
   ok("[sign-out and account change] the first tab made only the one confirming request, no page read", c.reads === 0 && c.session <= 2, `reads ${c.reads}, session ${c.session}`);
   await ctx.close();
 }
-{ // a second account signed in over the first without a sign-out page in between: another tab loading the signed-in shell makes one silent check
-  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("first account draft"); await away(page); await back(page); await settle(1200);
-  await ctx.clearCookies(); const other = await ctx.newPage(); await login(other, "mgr@e2e.local"); await settle(2000);
-  const state = await page.evaluate((e) => ({ path: location.pathname, shows: document.body.innerText.includes(e), field: document.querySelector("#phone")?.value ?? null }), EMP);
-  ok("[account replaced with no sign-out page, inside the quiet interval] the first tab leaves the earlier account's screen", !state.shows && state.field !== "first account draft", JSON.stringify(state));
+// Account replacement WITHOUT the sign-in page: the replacement account's session cookies are made in a separate browser context (its own /login visit stays there, where no tab of ours can hear it) and
+// installed in the first tab's browser; a new tab then loads the signed-in shell. The only signal the first tab can receive is therefore "shell-loaded".
+const MGR2 = "mgr@e2e.local"; const MGR_ID = () => uid(MGR2);
+async function replaceAccount(ctx, email) {
+  const tmp = await browser.newContext(); const p = await tmp.newPage(); await login(p, email); const cookies = await tmp.cookies(); await tmp.close();
+  await ctx.clearCookies(); await ctx.addCookies(cookies);
+}
+/** Who is signed in as far as the server is concerned, asked from inside a page. */
+const whoIs = (page) => page.evaluate(async () => { try { const r = await fetch("/api/session", { cache: "no-store" }); return r.ok ? (await r.json()).userId : `status ${r.status}`; } catch { return "error"; } });
+const leftEarlier = async (page, draft) => page.evaluate((d) => ({ path: location.pathname, field: document.querySelector("#phone")?.value ?? null, draftThere: (document.querySelector("#phone")?.value ?? "") === d, hasEmp: document.body.textContent.includes("emp@e2e.local") }), draft);
+{ // shell-loaded ONLY (no /login visit anywhere in the first tab's browser): the replacement account opens, verified by the server and by the page
+  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("first account draft"); await away(page); await back(page); await settle(1200); // quiet interval running
+  const c = watch(page); await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(2500);
+  const st = await leftEarlier(page, "first account draft"); const who = await whoIs(page); const text = await page.evaluate(() => document.body.textContent);
+  ok("[shell-loaded only, inside the quiet interval] the first tab leaves the earlier account's screen and opens the REPLACEMENT account", st.path === "/" && !st.draftThere && !st.hasEmp && who === MGR_ID() && text.includes(MGR2), JSON.stringify({ ...st, who, expected: MGR_ID(), showsMgr: text.includes(MGR2) }));
+  ok("[shell-loaded only] one confirming request, no page read, nothing covered", c.reads === 0 && c.session >= 1 && c.session <= 2, `reads ${c.reads}, session ${c.session}`);
   await ctx.close();
+}
+{ // the sign-in page path, with the resulting account verified (not only 'left /profile')
+  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("draft for login path"); await away(page); await back(page); await settle(1200);
+  await ctx.clearCookies(); const other = await ctx.newPage(); await login(other, MGR2); await settle(2500);
+  const st = await leftEarlier(page, "draft for login path"); const who = await whoIs(page);
+  ok("[sign-in page path, inside the quiet interval] the first tab opens the REPLACEMENT account, with no earlier text", !st.draftThere && !st.hasEmp && who === MGR_ID() && !st.path.startsWith("/profile"), JSON.stringify({ ...st, who }));
+  await ctx.close();
+}
+// Controlled, delayed responses: the old account's answer for /api/session is held and answered by the script ("still the first account"); the replacement account's shell then loads in another tab.
+const EMP_ID = () => uid(EMP);
+function sessionGate(page) { // request 1 and 2 are held; the script answers them. Later requests go to the server.
+  const held = []; let n = 0;
+  page.route("**/api/session**", (route) => { n++; if (n <= 2) held.push({ route, n }); else route.continue(); });
+  return { count: () => n, answer: async (k, body) => { const h = held.find((x) => x.n === k); if (!h) return false; if (body) await h.route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }); else await h.route.continue(); return true; } };
+}
+{ // ordering 1: a SILENT check (old account) is pending, the replacement account's shell loads, the old answer finishes: a fresh check must follow and the first tab must leave
+  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering one draft");
+  const gate = sessionGate(page); await away(page); await back(page); await settle(800); // first return: the silent check is out (held)
+  await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
+  const during = await cover(page); const before = gate.count();
+  await gate.answer(1, { userId: await EMP_ID() }); // the old answer: "still the first account"
+  await settle(300);
+  ok("[ordering 1: silent check pending, newer signal, old answer] a fresh check follows (not lost)", before === 1 && await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 4000 && gate.count() < 2) await settle(100); return gate.count() >= 2; })(), `requests asked: ${gate.count()}`);
+  await gate.answer(2); await settle(2000); // the real server answers the follow-up: the replacement account
+  const st = await leftEarlier(page, "ordering one draft"); const who = await whoIs(page);
+  ok("[ordering 1] the first tab leaves the earlier account and opens the replacement account; the silent path stayed uncovered", during.attr === null && st.path === "/" && !st.draftThere && who === MGR_ID(), JSON.stringify({ ...st, who, coverWhilePending: during.attr }));
+  await ctx.close();
+}
+{ // ordering 2: a COVERED confirmation (page restored) is pending for the old account, the replacement account's shell loads, the old "same" answer must NOT release the cover
+  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering two draft");
+  const gate = sessionGate(page);
+  await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))); await restored(page); await settle(600);
+  const covered1 = (await cover(page)).attr === "1";
+  await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
+  await gate.answer(1, { userId: await EMP_ID() }); // the older answer: "same"
+  await settle(1200);
+  const afterOld = await page.evaluate(() => ({ cover: document.documentElement.dataset.sessionCover ?? null, typable: false }));
+  const typed = await page.locator(FIELD).fill("typed while covered", { timeout: 500 }).then(() => true, () => false);
+  ok("[ordering 2: covered confirmation pending, newer signal, old 'same' answer] the cover is NOT released and the form cannot be used", covered1 && afterOld.cover === "1" && !typed && gate.count() >= 2, JSON.stringify({ covered1, afterOld, typed, requests: gate.count() }));
+  await gate.answer(2); await settle(2500);
+  const st = await leftEarlier(page, "ordering two draft"); const who = await whoIs(page);
+  ok("[ordering 2] after the follow-up the first tab leaves and opens the REPLACEMENT account", st.path === "/" && !st.draftThere && !st.hasEmp && who === MGR_ID(), JSON.stringify({ ...st, who }));
+  await ctx.close();
+}
+{ // shell-loaded is announced once per actual shell mount: ordinary returns, a cover and a re-render make no announcement
+  const page = await open("/profile"); const ctx = page.context(); const heard = [];
+  const watcher = await ctx.newPage(); await watcher.goto(`${BASE}/login`); await watcher.waitForLoadState("networkidle");
+  await watcher.evaluate(() => { window.__heard = []; const ch = new BroadcastChannel("enginious-os-session"); ch.onmessage = (e) => window.__heard.push(e.data); window.__ch = ch; });
+  for (let i = 0; i < 5; i++) { await away(page); await back(page); }
+  await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))); await restored(page); await settle(1500);
+  const quietHeard = await watcher.evaluate(() => window.__heard.length);
+  await page.reload(); await page.waitForLoadState("networkidle"); await settle(800); const afterReload = await watcher.evaluate(() => window.__heard.slice());
+  ok("[announcement] nothing is announced on returns or a cover; exactly one shell-loaded on a full load", quietHeard === 0 && afterReload.length === 1 && afterReload[0] === "shell-loaded", JSON.stringify({ quietHeard, afterReload }));
+  void heard; await ctx.close();
 }
 
 // 6. lost permission: the screen on display is left alone; the next protected read and the next action are refused
