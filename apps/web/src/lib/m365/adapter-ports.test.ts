@@ -213,3 +213,17 @@ describe("config: owner ids and diagnostic", () => {
     expect(readM365Config({ ...full, VERCEL_ENV: "development", M365_FILES_ENABLED_NONPROD: "1", M365_DIAGNOSTIC: "1" })).toMatchObject({ diagnostic: false });
   });
 });
+
+describe("stand-in drive on the wall clock (local browser proof)", () => {
+  it("useWallClock reports creation times at the real now (the default fixed 2027 date would be refused as 'created in the future')", async () => {
+    const d = new FakeDrive("drive-x");
+    const dflt = d.put("root", "a.pdf", new Uint8Array([1]));
+    expect(Date.parse(dflt.createdAt!)).toBeGreaterThan(Date.now() + 24 * 3600 * 1000 * 30);   // default: a fixed date well after now
+    d.useWallClock();
+    const before = Date.now();
+    for (let i = 0; i < 200; i++) d.put("root", `f${i}.pdf`, new Uint8Array([i]));            // many items: the per-item second offset must not drift the times into the future
+    const last = d.put("root", "last.pdf", new Uint8Array([9]));
+    const t = Date.parse(last.createdAt!);
+    expect(t).toBeGreaterThanOrEqual(before - 1000); expect(t).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+});

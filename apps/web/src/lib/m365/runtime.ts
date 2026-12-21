@@ -18,7 +18,7 @@ declare global { var __localFakeDrive: FakeDrive | undefined }
 export type Runtime = { deps: Deps; label: string; test: boolean; maxBytes: number; rootFolderId: string; /** The configured tenant, site, library and roots exactly as the database compares them with the owner-approved ones (file_integration_config_ok). */ refs?: { tenant: string; site: string; drive: string; workingRoot: string; protectedRoot: string }; /** M365_DIAGNOSTIC=1 in Production only (config.ts). Absent or false means off. */ diagnostic?: boolean } | { off: true; reason: string };
 
 export function localTestCloud(driveId = "drive-local"): FakeDrive {
-  if (!globalThis.__localFakeDrive) globalThis.__localFakeDrive = new FakeDrive(driveId);
+  if (!globalThis.__localFakeDrive) { globalThis.__localFakeDrive = new FakeDrive(driveId); globalThis.__localFakeDrive.useWallClock(); }   // the application checks creation times against its own clock: the stand-in must not report a fixed future date
   return globalThis.__localFakeDrive;
 }
 

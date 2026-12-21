@@ -66,6 +66,8 @@ export class FakeDrive implements CloudFilePort {
   private id(p: string) { return `${p}-${++this.seq}`; }
   /** Optional external clock (epoch ms) so a test can keep the drive and its model of the database on ONE timeline. Default: a fixed 2027 date. Every item gets a distinct second. */
   clock: (() => number) | null = null;
+  /** Report item times on the real wall clock (the browser proof, where the application compares creation times with its own clock). The default fixed 2027 date is a LATER time than "now", which the copy check correctly refuses as "created in the future". */
+  useWallClock() { this.clock = () => Date.now() - this.seq * 1000; }
   private now() { return new Date((this.clock ? this.clock() : Date.parse("2027-03-01T00:00:00Z")) + this.seq * 1000).toISOString(); }
   private count(op: string) { this.requests.push(op); }
   failNext(f: Failure) { this.failures.push({ ...f }); }
