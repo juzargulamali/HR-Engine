@@ -16,7 +16,9 @@ describe("a submitted payroll run that never reached an approver", () => {
     pending = false;
     const html = render();
     expect(html).toContain("Ready to send for approval.");
-    expect(html).toMatch(/<button(?![^>]*\\sdisabled="")[^>]*>Send for approval/);
+    // Enabled: the button is there, and it does not carry the disabled attribute (the same positive pattern the disabled cases match).
+    expect(html).toMatch(/<button[^>]*>Send for approval/);
+    expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Send for approval/);
   });
   it("does not say 'Ready' while the send is in progress; the button is disabled and reads Sending", () => {
     pending = true;
