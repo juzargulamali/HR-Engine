@@ -12,13 +12,15 @@ import { DIAG_COPY, DIAG_FILE, DIAG_FOLDER, DIAG_SIZE } from "./diagnostic-paylo
 //   <Protected root>/_diagnostic/diagnostic-seed-copy.bin         (server-side copy)
 
 export type DiagStep = "start" | "upload" | "verify_upload" | "duplicate" | "copy" | "revision" | "download" | "permissions";
-export type DiagReport = { step: DiagStep; pass: boolean; reason: string; sizes?: { expected?: number; actual?: number } };
+export type DiagReport = { step: DiagStep; pass: boolean; reason: string; sizes?: { expected?: number; actual?: number };
+  /** True when the evidence needed to judge is simply not visible (not a failure of the thing tested, not a pass). */ inconclusive?: boolean };
 
 /** True only in Production with M365_DIAGNOSTIC=1. Checked before anything else, in addition to config.ts. */
 export function diagnosticEnvOn(env: Record<string, string | undefined>): boolean { return env.VERCEL_ENV === "production" && env.M365_DIAGNOSTIC === "1"; }
 
 const ok = (step: DiagStep, reason: string, sizes?: DiagReport["sizes"]): DiagReport => ({ step, pass: true, reason, ...(sizes ? { sizes } : {}) });
 const bad = (step: DiagStep, reason: string, sizes?: DiagReport["sizes"]): DiagReport => ({ step, pass: false, reason, ...(sizes ? { sizes } : {}) });
+const unclear = (step: DiagStep, reason: string): DiagReport => ({ step, pass: false, inconclusive: true, reason });
 const failure = (step: DiagStep, e: unknown): DiagReport => bad(step, e instanceof CloudError ? `Microsoft answered "${e.kind}". Nothing was changed beyond the diagnostic folders. Try again.` : "Microsoft could not be reached. Try again.");
 
 async function children(d: Deps, folderId: string): Promise<CloudItem[]> {
@@ -45,12 +47,17 @@ async function onlyFile(d: Deps, folder: CloudItem, name: string): Promise<{ ite
   return { item: fresh };
 }
 
+const UNRELATED = "A diagnostic folder holds files that are not diagnostic test files, so nothing was created or copied. A SharePoint owner removes the unrelated items (see the cleanup guidance); the app never touches them.";
+/** True when a diagnostic folder holds anything but the one expected test file name (a folder, a shortcut or any other name is unrelated content). */
+async function hasUnrelated(d: Deps, folder: CloudItem, allowed: string): Promise<boolean> { return (await children(d, folder.id)).some((i) => i.name.toLowerCase() !== allowed.toLowerCase() || i.isFolder || i.isShortcut); }
+
 // (1) Refuse when diagnostic names already exist; otherwise create the upload session. The address goes to the browser once.
 export async function diagStart(d: Deps, ws: Workspace): Promise<{ report: DiagReport; session?: UploadSession }> {
   try {
     const bad0 = await verifyRoots(d); if (bad0) return { report: bad("start", "The configured folders could not be proven. Nothing was created.") };
     const src = await sourceFolder(d, ws); const prot = await protectedFolder(d);
     if (!src || !prot) return { report: bad("start", "A diagnostic folder is not where it was asked to be. Nothing more was created.") };
+    if (await hasUnrelated(d, src, DIAG_FILE) || await hasUnrelated(d, prot, DIAG_COPY)) return { report: bad("start", UNRELATED) };
     if (named(await children(d, src.id), DIAG_FILE).length || named(await children(d, prot.id), DIAG_COPY).length)
       return { report: bad("start", "Diagnostic files already exist. A SharePoint owner removes them first (see the cleanup guidance). Nothing was changed.") };
     const session = await d.port.createUploadSession(src.id, DIAG_FILE);
@@ -62,6 +69,7 @@ export async function diagStart(d: Deps, ws: Workspace): Promise<{ report: DiagR
 export async function diagVerifyUpload(d: Deps, ws: Workspace): Promise<DiagReport> {
   try {
     const src = await sourceFolder(d, ws); if (!src) return bad("verify_upload", "The diagnostic folder is not where it was asked to be.");
+    if (await hasUnrelated(d, src, DIAG_FILE)) return bad("verify_upload", UNRELATED);
     const f = await onlyFile(d, src, DIAG_FILE);
     if ("problem" in f) return bad("verify_upload", f.problem === "missing" ? "The test file is not in the folder." : f.problem === "duplicate" ? "More than one test file with that name exists." : "The test file is not a plain file of this library.");
     const it = f.item; const sizes = { expected: DIAG_SIZE, actual: it.size };
@@ -72,28 +80,37 @@ export async function diagVerifyUpload(d: Deps, ws: Workspace): Promise<DiagRepo
   } catch (e) { return failure("verify_upload", e); }
 }
 
-// (4a) The same name again: only creates a second session (the server never sees bytes). The browser's final PUT must be refused.
-export async function diagDuplicateStart(d: Deps, ws: Workspace): Promise<{ report: DiagReport; session?: UploadSession }> {
+// (4a) The same name again: only creates a second session (the server never sees bytes). The browser's final PUT must be refused. Returns a BASELINE of the original item (id, revision, eTag, cTag, size, created time, parent)
+// taken before the attempt; the verification compares the actual item and revision with it, never a version count (the current revision is a synthetic entry, so a count of one proves nothing).
+export type DiagBaseline = { id: string; parentId: string | null; versionId: string | null; etag: string | null; contentTag: string | null; size: number; createdAt: string | null };
+const baselineOf = (i: CloudItem): DiagBaseline => ({ id: i.id, parentId: i.parentId, versionId: i.versionId, etag: i.etag, contentTag: i.contentTag, size: i.size, createdAt: i.createdAt ?? null });
+export async function diagDuplicateStart(d: Deps, ws: Workspace): Promise<{ report: DiagReport; session?: UploadSession; baseline?: string }> {
   try {
     const src = await sourceFolder(d, ws); if (!src) return { report: bad("duplicate", "The diagnostic folder is not where it was asked to be.") };
+    if (await hasUnrelated(d, src, DIAG_FILE)) return { report: bad("duplicate", UNRELATED) };
     const f = await onlyFile(d, src, DIAG_FILE);
     if ("problem" in f) return { report: bad("duplicate", "The original test file must be uploaded and verified first.") };
+    if (!f.item.versionId || !f.item.etag || !f.item.contentTag) return { report: unclear("duplicate", "Microsoft did not report the original's revision, so the duplicate test would be inconclusive. Nothing was created.") };
+    const baseline = JSON.stringify(baselineOf(f.item));
     const session = await d.port.createUploadSession(src.id, DIAG_FILE);
-    return { report: ok("duplicate", "A second upload address was created for the same name."), session };
+    return { report: ok("duplicate", "A second upload address was created for the same name."), session, baseline };
   } catch (e) { return { report: failure("duplicate", e) }; }
 }
-// (4b) After the browser's refused final PUT: the original is unchanged (one item, one version, same size) and there is no duplicate or leftover.
-export async function diagDuplicateVerify(d: Deps, ws: Workspace, browserRefused: boolean): Promise<DiagReport> {
+// (4b) After the browser's refused final PUT: the SAME item (id, parent, revision, eTag, cTag, size, created time) is still there, alone, and there is no duplicate or leftover.
+export async function diagDuplicateVerify(d: Deps, ws: Workspace, browserRefused: boolean, baselineText?: string): Promise<DiagReport> {
   try {
+    let base: DiagBaseline | null = null;
+    try { base = baselineText ? (JSON.parse(baselineText) as DiagBaseline) : null; } catch { base = null; }
+    if (!base || typeof base.id !== "string") return unclear("duplicate", "The original's state from before the duplicate attempt is missing, so nothing can be compared. Start the duplicate step again.");
     const src = await sourceFolder(d, ws); if (!src) return bad("duplicate", "The diagnostic folder is not where it was asked to be.");
     const all = await children(d, src.id);
     const f = await onlyFile(d, src, DIAG_FILE);
     if ("problem" in f) return bad("duplicate", "The original test file is not intact.");
-    const versions = await d.port.listVersions(f.item.id);
-    const intact = all.length === 1 && f.item.size === DIAG_SIZE && versions.length === 1 && versions[0]!.id === f.item.versionId;
-    if (!intact) return bad("duplicate", "The folder changed: a duplicate, a leftover or a new version exists.", { expected: DIAG_SIZE, actual: f.item.size });
+    if (f.item.id !== base.id) return bad("duplicate", "The file in the folder is not the same file as before the duplicate attempt (it was replaced).", { expected: DIAG_SIZE, actual: f.item.size });
+    const same = f.item.parentId === base.parentId && f.item.versionId === base.versionId && f.item.etag === base.etag && f.item.contentTag === base.contentTag && f.item.size === base.size && (f.item.createdAt ?? null) === base.createdAt;
+    if (!same || all.length !== 1 || f.item.size !== DIAG_SIZE) return bad("duplicate", "The folder changed: the original's revision, a duplicate, a leftover or a new version differs from before the attempt.", { expected: DIAG_SIZE, actual: f.item.size });
     if (!browserRefused) return bad("duplicate", "The final upload of the duplicate name was not refused by Microsoft (the original is still unchanged).");
-    return ok("duplicate", "The duplicate name was refused at the final step; the original is unchanged and no duplicate exists.", { expected: DIAG_SIZE, actual: f.item.size });
+    return ok("duplicate", "The duplicate name was refused at the final step; the original item and revision are exactly as before and no duplicate exists.", { expected: DIAG_SIZE, actual: f.item.size });
   } catch (e) { return failure("duplicate", e); }
 }
 
@@ -118,6 +135,7 @@ export async function diagCopy(d: Deps, ws: Workspace): Promise<DiagReport> {
     const bad0 = await verifyRoots(d); if (bad0) return bad("copy", "The configured folders could not be proven. Nothing was copied.");
     const src = await sourceFolder(d, ws); const prot = await protectedFolder(d);
     if (!src || !prot) return bad("copy", "A diagnostic folder is not where it was asked to be.");
+    if (await hasUnrelated(d, src, DIAG_FILE) || await hasUnrelated(d, prot, DIAG_COPY)) return bad("copy", UNRELATED);
     const s = await onlyFile(d, src, DIAG_FILE); if ("problem" in s || !s.item.versionId) return bad("copy", "Upload and verify the test file first.");
     if (named(await children(d, prot.id), DIAG_COPY).length) return bad("copy", "A diagnostic copy already exists. Use Check again, or clean up first.");
     const handle = await d.port.startCopy(s.item.id, s.item.versionId, prot.id, DIAG_COPY);        // conflict: fail
@@ -170,7 +188,7 @@ export async function diagPermissions(d: Deps, ws: Workspace): Promise<DiagRepor
     const c = await onlyFile(d, prot, DIAG_COPY); if ("problem" in c) return bad("permissions", "The copy is not there.");
     const owners = (d.protectedOwnerIds ?? []).map((x) => x.trim()).filter(Boolean);
     if (!owners.length || !d.appId) return bad("permissions", "The expected Owners or the application id are not configured, so the permissions cannot be judged.");
-    const parts: string[] = []; let pass = true;
+    const parts: string[] = []; let pass = true; let unseen = false;
     for (const [label, id] of [["folder", prot.id], ["copy", c.item.id]] as const) {
       const view: PermissionsView = await d.port.permissionsView(id);
       const a = assessProtectedPermissions(view, { ownerIds: owners, appId: d.appId, protectedRootId: d.protectedRootId });
@@ -179,7 +197,10 @@ export async function diagPermissions(d: Deps, ws: Workspace): Promise<DiagRepor
       const kindText = Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
       parts.push(`${label}: ${view.readable ? "readable" : "unreadable"}, ${view.complete ? "complete" : "incomplete"}, entries ${kindText}, owner principals ${ownerSeen ? "appear" : "do not appear"}, judgement ${a.state}${a.reasons.length && a.state === "conflict" ? ` (${a.reasons.length} concern(s))` : ""}`);
       if (a.state === "conflict" || a.state === "unreadable") pass = false;
+      else if (!ownerSeen) unseen = true;
     }
-    return { step: "permissions", pass, reason: parts.join(" | ") + ". Visible permissions never prove protection." };
+    if (!pass) return { step: "permissions", pass: false, reason: parts.join(" | ") + ". Visible permissions never prove protection." };
+    if (unseen) return { step: "permissions", pass: false, inconclusive: true, reason: parts.join(" | ") + ". Inconclusive: the expected owner principals are not visible to the app, so it cannot tell whether the folder is closed to everyone else. The owner checks this in SharePoint." };
+    return { step: "permissions", pass: true, reason: parts.join(" | ") + ". Visible permissions never prove protection." };
   } catch (e) { return failure("permissions", e); }
 }

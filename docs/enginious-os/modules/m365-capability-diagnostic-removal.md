@@ -13,7 +13,7 @@ Steps (separate server actions, triggered in order by the founder): start (refus
 
 ## Removal plan
 1. Production: delete the `M365_DIAGNOSTIC` environment variable and redeploy. With it absent the diagnostic is already off; this is the first step whenever the founder is done.
-2. SharePoint owner (by hand; the app never deletes): remove the `_diagnostic` folder in the fictional enquiry's working folder and the `_diagnostic` folder in the Protected area; empty the recycle bins if wanted.
+2. SharePoint owner (by hand; the app never deletes): delete only the two disposable test files, `diagnostic-seed.bin` inside `_diagnostic` in the fictional enquiry's working folder and `diagnostic-seed-copy.bin` inside `_diagnostic` in the Protected area. Delete a `_diagnostic` folder only once it is empty; if it holds anything else leave it and tell the founder (the test refuses to run while a diagnostic folder holds anything but the test files). Do not delete anything else and do not permanently delete or purge anything: SharePoint's ordinary retention handles the deleted test files.
 3. Delete the code, in one PR with a change-log entry in `06-change-log.md`:
    - `apps/web/src/lib/m365/diagnostic.ts` and `diagnostic.test.ts`
    - `apps/web/src/lib/m365/diagnostic-payload.ts`
@@ -26,3 +26,9 @@ Steps (separate server actions, triggered in order by the founder): start (refus
 5. Remove the `FICTIONAL - M365 PILOT` enquiry from `file_pilot_scopes` through the owner pack if it was enrolled only for this test (owner action; Claude never runs hosted SQL).
 
 The diagnostic adds no migration, table, column, Storage object or permission, so there is nothing to roll back in the database.
+
+## Round 2 corrections (what the steps now refuse or report)
+- Unrelated content: start, duplicate, copy and verify refuse when a `_diagnostic` folder holds anything except its one expected test file (any other name, a folder or a shortcut). The app never touches those items.
+- Duplicate check: the server returns a baseline of the original item (id, parent, revision, eTag, cTag, size, created time) before the duplicate attempt and compares the actual item and revision with it afterwards. A version count is not used (the current revision is a synthetic entry). A missing baseline is inconclusive, never a pass.
+- Permissions: when the listing works but the expected Owner principals are not visible, the result is Inconclusive (not a pass, not a failure of the folder); a visible conflict (sharing link, unexpected principal, outside inheritance) still fails.
+- Cleanup text names only the two test files and never instructs emptying a recycle bin.

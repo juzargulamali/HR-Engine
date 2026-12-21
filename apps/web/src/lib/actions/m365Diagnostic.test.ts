@@ -59,6 +59,10 @@ describe("diagnostic gate", () => {
     });
   }
   it("refuses a malformed id without any lookup", async () => { await world(); expect(await getDiagnosticAvailable("not-a-uuid")).toBe(false); });
+  it("cleanup guidance names only the two disposable test files, never tells anyone to empty a recycle bin, and deletes nothing", async () => {
+    await world(); const r = await diagnosticCleanupGuidance(OPP); const t = r.ok ? r.lines.join(" ") : "";
+    expect(t).toContain("diagnostic-seed.bin"); expect(t).toContain("diagnostic-seed-copy.bin"); expect(t).not.toMatch(/recycle/i); expect(t).toMatch(/Do not delete anything else/);
+  });
   it("cleanup guidance names the folders and deletes nothing", async () => {
     const d = await world(); const r = await diagnosticCleanupGuidance(OPP);
     expect(r.ok && r.lines.join(" ")).toMatch(/_diagnostic/); expect(d.requests.filter((x) => /delete/i.test(x))).toEqual([]);

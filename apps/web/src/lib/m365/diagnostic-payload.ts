@@ -25,10 +25,10 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 export const DIAG_CLEANUP_GUIDANCE = [
-  `Nothing is deleted automatically. When the founder has read the report, a SharePoint owner removes the test folders by hand:`,
-  `1. In the working folder of the fictional enquiry, delete the folder "${DIAG_FOLDER}" (it holds "${DIAG_FILE}").`,
-  `2. In the Protected area, delete the folder "${DIAG_FOLDER}" (it holds "${DIAG_COPY}").`,
-  `3. Empty both SharePoint recycle bins if the owner wants the test files gone completely.`,
+  `Nothing is deleted automatically. When the founder has read the report, a SharePoint owner removes exactly two disposable test files by hand:`,
+  `1. In the working folder of the fictional enquiry, inside the folder "${DIAG_FOLDER}", delete only the file "${DIAG_FILE}".`,
+  `2. In the Protected area, inside the folder "${DIAG_FOLDER}", delete only the file "${DIAG_COPY}".`,
+  `3. Delete a "${DIAG_FOLDER}" folder itself only when it is now empty. If it holds anything else, leave it and tell the founder: the test will refuse to run again until the folders hold nothing but the test files.`,
+  `Do not delete anything else, and do not permanently delete or purge anything: SharePoint's ordinary retention handles the deleted test files.`,
   `4. Remove M365_DIAGNOSTIC from the Production environment and redeploy, then follow the removal plan in docs/enginious-os/modules/m365-capability-diagnostic-removal.md.`,
-  `The test needs both folders to be clean before it can be run again.`,
 ];

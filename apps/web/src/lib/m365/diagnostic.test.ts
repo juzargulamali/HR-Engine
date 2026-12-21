@@ -60,8 +60,8 @@ describe("diagnostic steps (FakeDrive)", () => {
     let refused = false;
     try { await uploadFileToSession(file(), dup.session!, { fetchImpl: wire(w.d), sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict"; }
     expect(refused).toBe(true);
-    expect((await diagDuplicateVerify(w.deps, w.ws, refused)).pass).toBe(true);
-    expect((await diagDuplicateVerify(w.deps, w.ws, false)).pass).toBe(false);
+    expect((await diagDuplicateVerify(w.deps, w.ws, refused, dup.baseline)).pass).toBe(true);
+    expect((await diagDuplicateVerify(w.deps, w.ws, false, dup.baseline)).pass).toBe(false);
     // copy: pending first (materialises at completion), then Check again
     w.d.copyPollsUntilDone = 99;
     const c1 = await diagCopy(w.deps, w.ws); expect(c1.pass).toBe(false); expect(c1.reason).toMatch(/Check again/);
@@ -75,6 +75,7 @@ describe("diagnostic steps (FakeDrive)", () => {
       expect(JSON.stringify(a.report)).not.toContain(a.address!);
     }
     expect(w.d.bytesRelayedThroughServer).toBe(0);
+    w.d.setPermissions(w.d.protectedRootId, { readable: true, complete: false, entries: [{ kind: "user", id: OWNER, roles: ["owner"] }] });
     const p = await diagPermissions(w.deps, w.ws); expect(p.pass).toBe(true); expect(p.reason).toMatch(/incomplete|complete/);
   });
   it("start refuses when a diagnostic name already exists and creates no session", async () => {
@@ -105,5 +106,41 @@ describe("diagnostic steps (FakeDrive)", () => {
   it("a Microsoft failure becomes a generic report, never an exception or detail", async () => {
     const w = await world(); w.d.failNext({ op: "createUploadSession", kind: "unavailable", times: 1 });
     const s = await diagStart(w.deps, w.ws); expect(s.report.pass).toBe(false); expect(s.report.reason).toMatch(/unavailable/);
+  });
+});
+
+describe("R2: diagnostic safety corrections", () => {
+  it("refuses unrelated content in a diagnostic location (source and Protected), creating no session and no copy", async () => {
+    const w = await world();
+    const f = await w.d.ensureFolder(w.ws.rootItemId, DIAG_FOLDER); w.d.put(f.id, "customer-brief.pdf", new Uint8Array(5));
+    const s = await diagStart(w.deps, w.ws); expect(s.report.pass).toBe(false); expect(s.session).toBeUndefined(); expect(s.report.reason).toMatch(/not diagnostic test files/);
+    const w2 = await world(); await uploaded(w2);
+    const pf = await w2.d.ensureFolder(w2.d.protectedRootId, DIAG_FOLDER); w2.d.put(pf.id, "payroll.xlsx", new Uint8Array(5));
+    const before = w2.d.stop("startCopy");
+    const c = await diagCopy(w2.deps, w2.ws); expect(c.pass).toBe(false); expect(c.reason).toMatch(/not diagnostic test files/); expect(w2.d.stop("startCopy")).toBe(before);
+    const d = await diagDuplicateStart(w2.deps, w2.ws); expect(d.report.pass).toBe(true);        // the source folder itself is clean
+  });
+  it("the duplicate check compares the ACTUAL item and revision before and after: a replaced file with one version fails", async () => {
+    const w = await world(); await uploaded(w);
+    const dup = await diagDuplicateStart(w.deps, w.ws); expect(dup.baseline).toBeTruthy();
+    expect((await diagDuplicateVerify(w.deps, w.ws, true, dup.baseline)).pass).toBe(true);
+    const src = await w.d.ensureFolder(w.ws.rootItemId, DIAG_FOLDER); const orig = (await w.d.listChildren(src.id, null)).items[0]!;
+    w.d.remove(orig.id); w.d.put(src.id, DIAG_FILE, diagnosticBytes());                        // same name, same size, ONE version: the version count cannot tell
+    const after = await diagDuplicateVerify(w.deps, w.ws, true, dup.baseline); expect(after.pass).toBe(false); expect(after.reason).toMatch(/not the same file|changed/);
+  });
+  it("a new revision of the same item (overwrite) also fails, and a missing baseline is inconclusive, never a pass", async () => {
+    const w = await world(); await uploaded(w);
+    const dup = await diagDuplicateStart(w.deps, w.ws);
+    const src = await w.d.ensureFolder(w.ws.rootItemId, DIAG_FOLDER); const orig = (await w.d.listChildren(src.id, null)).items[0]!;
+    w.d.edit(orig.id, diagnosticBytes());
+    expect((await diagDuplicateVerify(w.deps, w.ws, true, dup.baseline)).pass).toBe(false);
+    const none = await diagDuplicateVerify(w.deps, w.ws, true, undefined); expect(none.pass).toBe(false); expect(none.inconclusive).toBe(true);
+  });
+  it("owner evidence that is not visible is INCONCLUSIVE (not a pass); a visible conflict stays a blocking failure", async () => {
+    const w = await world(); await uploaded(w); await diagCopy(w.deps, w.ws);
+    w.d.setPermissions(w.d.protectedRootId, { readable: true, complete: false, entries: [{ kind: "application", id: APP, roles: ["write"] }] });
+    const r = await diagPermissions(w.deps, w.ws); expect(r.pass).toBe(false); expect(r.inconclusive).toBe(true); expect(r.reason).toMatch(/inconclusive/i);
+    w.d.setPermissions(w.d.protectedRootId, { readable: true, complete: false, entries: [{ kind: "link", roles: ["read"] }] });
+    const c = await diagPermissions(w.deps, w.ws); expect(c.pass).toBe(false); expect(c.inconclusive).toBeFalsy();
   });
 });

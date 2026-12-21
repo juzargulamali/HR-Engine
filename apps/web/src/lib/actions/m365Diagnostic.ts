@@ -61,9 +61,12 @@ export async function diagnosticStartUpload(opportunityId: string): Promise<Diag
 /** (3) After the browser upload and resume check. */
 export async function diagnosticVerifyUpload(opportunityId: string): Promise<DiagResult> { return run(opportunityId, diagVerifyUpload); }
 /** (4) Duplicate name: create a second session. */
-export async function diagnosticStartDuplicate(opportunityId: string): Promise<DiagSessionResult> { return runSession(opportunityId, diagDuplicateStart); }
+export async function diagnosticStartDuplicate(opportunityId: string): Promise<DiagSessionResult & { baseline?: string }> {
+  const g = await gate(opportunityId, { touchCloud: true }); if ("stop" in g) return g.stop; const r = await diagDuplicateStart(g.d, g.ws);
+  return { ok: true, report: r.report, ...(r.session ? { session: r.session } : {}), ...(r.baseline ? { baseline: r.baseline } : {}) };
+}
 /** (4) Duplicate name: confirm the original is unchanged. The only browser input is whether ITS final upload was refused (a pass needs both). */
-export async function diagnosticVerifyDuplicate(opportunityId: string, browserRefused: boolean): Promise<DiagResult> { return run(opportunityId, (d, ws) => diagDuplicateVerify(d, ws, browserRefused === true)); }
+export async function diagnosticVerifyDuplicate(opportunityId: string, browserRefused: boolean, baseline?: string): Promise<DiagResult> { return run(opportunityId, (d, ws) => diagDuplicateVerify(d, ws, browserRefused === true, typeof baseline === "string" && baseline.length < 2000 ? baseline : undefined)); }
 /** (4) Server-side copy into the diagnostic Protected folder with bounded monitoring. */
 export async function diagnosticCopy(opportunityId: string): Promise<DiagResult> { return run(opportunityId, diagCopy); }
 /** "Check again" for the copy. Never starts a copy. */
