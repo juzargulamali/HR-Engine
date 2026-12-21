@@ -16,7 +16,7 @@ Verified at `551f615` (2026-11-04). Route list from `apps/web/src/app/(app)/**/p
 | `/login`, `/set-password`, `/forgot-password`, `/reset-password` | Sign-in flow | Public (`apps/web/src/proxy.ts` PUBLIC_PATHS) |
 | `/api/cron/*`, `/api/ai/*` | Scheduled jobs | Bearer `CRON_SECRET`; sign-in proxy redirects all but `/api/cron/crm-reminders` (`proxy.ts`) |
 | `/api/reports/headcount` | CSV of what RLS lets the caller list | Session; RLS (spec 4.3.1) |
-| `/os-preview/*` | Design previews | 404 in Production (`os-preview/layout.tsx`) |
+| `/os-preview/*` | Design previews | Refused in Production (`os-preview/layout.tsx`): the layout calls `notFound()`, and since Stage 6A the root loading boundary (`app/loading.tsx`) has already sent the head, so the HTTP status is 200 with the framework 404 marker and the not-found page; no preview content, navigation or control is in the response, and the head carries no preview title or description (`generateMetadata`, 2026-12-21). A path that does not exist is a real 404 |
 
 ### Me (own pages)
 
@@ -172,7 +172,7 @@ Notes
 | Someone else's employee, project, reimbursement, request | 404 or "does not exist, or you do not have access" | spec 4.3.1; `Unverified` for each page after launch |
 | Inventory when its database changes are missing | "Inventory is not installed in this environment yet" | `inventory/layout.tsx` |
 | Inventory load error | `LoadError` "could not load", not empty | `inventory/layout.tsx` |
-| `/os-preview/*` in Production | 404 | `os-preview/layout.tsx` |
+| `/os-preview/*` in Production | Refused: not-found page inside an HTTP 200 stream (see above) | `os-preview/layout.tsx`, `os-preview/_lib/gate.ts` |
 | Secondary or legacy URL (`/inventory/employees`) | Works as a bookmark or redirects | `inventory/employees/page.tsx` |
 | An office-board display identity (`app_metadata.ops_tv`) types any page except `/tv`, `/api/tv/*`, `/login` | Sent back to `/tv`; the existing reads and APIs refuse it by themselves (no employee record, no grant) | `proxy.ts`, `lib/operations-tv/gate.ts`; database |
 | `/approvals` with nothing waiting | An empty-state page (menu entry may be hidden) | spec 4.3.1 |
