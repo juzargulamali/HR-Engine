@@ -26,10 +26,10 @@ const BIG = 5_000_000_000;       // a 5 GB file is recorded as numbers only; not
 const NEW_COLUMNS: Record<string, string[]> = {
   file_integration_settings: ["cloud_files_enabled", "protected_verified_at", "protected_verified_by", "protected_verified_note", "protected_verified_tenant", "protected_verified_site", "protected_verified_library", "protected_verified_root"],
   crm_files: ["cloud_workspace_id", "cloud_item_id", "cloud_revision", "cloud_etag", "cloud_origin"],
-  proj_files: ["cloud_workspace_id", "cloud_item_id", "cloud_revision", "cloud_etag", "cloud_origin"],
-  proj_output_pilot_submissions: ["evidence_kind", "source_etag", "source_ctag", "source_size"],
-  proj_output_protected_copies: ["evidence_kind", "protected_etag", "protected_ctag", "source_etag", "source_ctag", "attempt_no"],
-  proj_output_approval_checks: ["evidence_kind", "protected_item_id", "protected_etag", "protected_ctag", "protected_size"],
+  proj_files: ["cloud_workspace_id", "cloud_item_id", "cloud_revision", "cloud_etag", "cloud_origin", "cloud_ctag"],
+  proj_output_pilot_submissions: ["evidence_kind", "source_etag", "source_ctag", "source_size", "visibility_incomplete", "visibility_basis_at", "visibility_basis_by"],
+  proj_output_protected_copies: ["evidence_kind", "protected_etag", "protected_ctag", "source_etag", "source_ctag", "attempt_no", "visibility_incomplete", "visibility_basis_at", "visibility_basis_by"],
+  proj_output_approval_checks: ["evidence_kind", "protected_item_id", "protected_etag", "protected_ctag", "protected_size", "visibility_incomplete", "visibility_basis_at", "visibility_basis_by"],
   proj_pilot_submission_claims: ["evidence_kind", "source_etag", "source_ctag", "source_size"],
   crm_file_clearances: ["cloud_workspace_id", "cloud_item_id", "cloud_revision"],
   file_pilot_participants: [], file_pilot_scopes: [], file_pilot_audit: [], file_workspaces: [], file_item_refs: [], proj_task_output_versions: [], crm_file_cloud_items: [], crm_file_cloud_claims: [],
@@ -428,8 +428,8 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
       call<{ state: string; version_id?: string }>(u, `proj_pilot_submission_claim_meta('${T1}', '${key}', '${WSP}', '${item}', '${rev}', '${etag}', '${ctag}', ${size}, 'en')`);
     const submit = (u: string, file: string, key = KEY) => call<{ id: string; version_no: number; existing?: boolean }>(u, `proj_pilot_submit_task_output_meta('${T1}', '${file}', 1, null, '${key}', null, '${WSP}')`);
     const start = (u: string, v: string, name = "Final cut.mp4") => srv<{ state: string; attempt_no?: number; folder_name?: string; seconds_left?: number }>(`proj_copy_attempt_start('${u}', '${v}', '${name}')`);
-    const reg = (u: string, v: string, n: number, o: { item?: string; rev?: string; etag?: string; ctag?: string; size?: number; di?: string; dr?: string; de?: string; dc?: string; ds?: number } = {}) =>
-      srv<string>(`proj_cloud_copy_register('${u}', '${v}', ${n}, '${o.item ?? "work-1"}', '${o.rev ?? "rev-1"}', '${o.etag ?? "etag-rev-1"}', '${o.ctag ?? "ctag-1"}', ${o.size ?? BIG}, '${o.di ?? "prot-1"}', '${o.dr ?? "prot-rev-1"}', '${o.de ?? "prot-etag-1"}', '${o.dc ?? "prot-ctag-1"}', ${o.ds ?? BIG})`);
+    const reg = (u: string, v: string, n: number, o: { item?: string; rev?: string; etag?: string; ctag?: string; size?: number; di?: string; dr?: string; de?: string; dc?: string; ds?: number; dp?: string } = {}) =>
+      srv<string>(`proj_cloud_copy_register('${u}', '${v}', ${n}, '${o.item ?? "work-1"}', '${o.rev ?? "rev-1"}', '${o.etag ?? "etag-rev-1"}', '${o.ctag ?? "ctag-1"}', ${o.size ?? BIG}, '${o.di ?? "prot-1"}', '${o.dr ?? "prot-rev-1"}', '${o.de ?? "prot-etag-1"}', '${o.dc ?? "prot-ctag-1"}', ${o.ds ?? BIG}, '${o.dp ?? "folder-1"}')`);
     const age = (v: string) => admin(`update proj_output_copy_attempts set started_at = now() - interval '11 minutes' where version_id = '${v}' and state = 'started'`);
     const decide = (u: string, v: string, o: { item?: string; rev?: string; etag?: string; ctag?: string; size?: number } = {}) =>
       srv<{ decision: string }>(`proj_pilot_decide_approved_meta('${u}', '${v}', '${o.item ?? "prot-1"}', '${o.rev ?? "prot-rev-1"}', '${o.etag ?? "prot-etag-1"}', '${o.ctag ?? "prot-ctag-1"}', ${o.size ?? BIG}, 'ok')`);
@@ -502,7 +502,7 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
     });
     it("E5. evidence is accepted only for the CURRENT started attempt and only if the re-read source equals the claim; the destination must be a different item of the same size", async () => {
       await expect(reg(U.eng, V1, 1, { rev: "rev-2" })).rejects.toThrow(/not the revision that was submitted/);
-      await expect(reg(U.eng, V1, 1, { etag: "other" })).rejects.toThrow(/not the revision that was submitted/);
+      await expect(reg(U.eng, V1, 1, { etag: "other", ctag: "ctag-other" })).rejects.toThrow(/not the revision that was submitted/);
       await expect(reg(U.eng, V1, 1, { size: BIG - 1, ds: BIG - 1 })).rejects.toThrow(/not the revision that was submitted/);
       await expect(reg(U.eng, V1, 1, { item: "work-2" })).rejects.toThrow(/not the revision that was submitted/);
       await expect(reg(U.eng, V1, 1, { di: "work-1" })).rejects.toThrow(/different item from the source/);
@@ -550,7 +550,9 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
       expect(await objects()).toBe(OBJ0);
     });
     it("E9. registering: one transaction, idempotent for the same destination, refused for another; the digest stays NULL; the destination cannot be evidence twice", async () => {
-      const o2 = { item: "work-1", rev: "rev-2", etag: "etag-rev-2", ctag: "ctag-2", size: BIG + 10, di: "prot-2", dr: "prot-rev-2", de: "prot-etag-2", dc: "prot-ctag-2", ds: BIG + 10 };
+      const o2 = { item: "work-1", rev: "rev-2", etag: "etag-rev-2", ctag: "ctag-2", size: BIG + 10, di: "prot-2", dr: "prot-rev-2", de: "prot-etag-2", dc: "prot-ctag-2", ds: BIG + 10, dp: "folder-v2" };
+      await expect(reg(U.eng, V2, 1, o2)).rejects.toThrow(/folder of this copy was not recorded/);        // no recorded folder, no evidence
+      await srv(`proj_copy_attempt_note_folder('${U.eng}', '${V2}', 1, 'folder-v2')`);
       const e = await reg(U.eng, V2, 1, o2);
       expect(await reg(U.eng, V2, 1, o2)).toBe(e);
       await expect(reg(U.eng, V2, 1, { ...o2, di: "prot-3" })).rejects.toThrow(/already has a protected copy/);
@@ -561,7 +563,7 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
       expect(await stateOf(V2)).toBe("verified");
       expect(await call<Record<string, unknown>>(U.pm, `proj_protected_copy_get('${V2}')`)).toMatchObject({ evidence_kind: "metadata", sha256: null, protected_item_id: "prot-2", protected_etag: "prot-etag-2" });
       await expect(admin(`insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, size_bytes, recorded_by, evidence_kind, protected_etag, source_etag, attempt_no)
-        values ('${V1}', '${WSP}', 's', 'sv', 'prot-2', 'pv', 10, '${U.eng}', 'metadata', 'e', 'se', 1)`)).rejects.toThrow(/uq_proj_protected_copy_meta_dest|foreign key/);
+        values ('${V1}', '${WSP}', 's', 'sv', 'prot-2', 'pv', 10, '${U.eng}', 'metadata', 'e', 'se', 1)`)).rejects.toThrow(/uq_proj_protected_copy_meta_dest|foreign key|duplicate key/);
     });
     it("E10. approval: the guard blocks every shortcut; a check is single-use; anti-self-approval and reviewer eligibility still decide; stale or different facts, an expired verification, cloud OFF, the person or the record leaving the pilot each refuse", async () => {
       const dec = (u: string, o: { item?: string; rev?: string; etag?: string; ctag?: string; size?: number } = {}) => decide(u, V2, { item: "prot-2", rev: "prot-rev-2", etag: "prot-etag-2", ctag: "prot-ctag-2", size: BIG + 10, ...o });
@@ -570,7 +572,7 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
       await expect(dec(U.rev)).rejects.toThrow(OFF);                                                                           // a reviewer who is not in the pilot
       await expect(admin(`select proj_pilot_decide_approved('${U.pm}', '${V2}', 'prot-rev-2', '${SHA}', 'x')`)).rejects.toThrow(/verified by its Microsoft record/);   // the digest form refuses a metadata copy
       expect(await admin(`select 1 from proj_output_approval_checks`)).toHaveLength(0);                                       // no check survives a refusal
-      await expect(dec(U.pm, { etag: "prot-etag-OTHER" })).rejects.toThrow(/does not match the recorded copy/);
+      await expect(dec(U.pm, { etag: "prot-etag-OTHER", ctag: "prot-ctag-OTHER" })).rejects.toThrow(/does not match the recorded copy/);
       await expect(dec(U.pm, { rev: "other" })).rejects.toThrow(/does not match the recorded copy/);
       await expect(dec(U.pm, { item: "prot-1" })).rejects.toThrow(/does not match the recorded copy/);
       await expect(dec(U.pm, { size: 5 })).rejects.toThrow(/does not match the recorded copy/);
@@ -739,10 +741,10 @@ describe("Microsoft file management: upgrade from the ACTIVE restricted pilot, t
     });
     it("G2. the app roles cannot read or write any of the new tables, and the new server functions are not callable by them", async () => {
       for (const t of ["proj_output_copy_attempts", "file_cloud_audit"]) await expect(db.asUserCommit(U.jz, async (q) => q(`select * from ${t}`)), t).rejects.toThrow(/permission denied/);
-      for (const fn of ["proj_copy_attempt_start('" + U.eng + "', '" + id() + "', 'a.mp4')", "proj_cloud_copy_register('" + U.eng + "', '" + id() + "', 1, 'a', 'b', 'c', 'd', 1, 'e', 'f', 'g', 'h', 1)", "proj_pilot_decide_approved_meta('" + U.pm + "', '" + id() + "', 'a', 'b', 'c', 'd', 1, 'n')"]) {
+      for (const fn of ["proj_copy_attempt_start('" + U.eng + "', '" + id() + "', 'a.mp4')", "proj_cloud_copy_register('" + U.eng + "', '" + id() + "', 1, 'a', 'b', 'c', 'd', 1, 'e', 'f', 'g', 'h', 1, 'p')", "proj_pilot_decide_approved_meta('" + U.pm + "', '" + id() + "', 'a', 'b', 'c', 'd', 1, 'n')"]) {
         await expect(call(U.eng, fn), fn).rejects.toThrow(/permission denied/);
       }
-      expect((await admin<{ r: string | null }>(`select (select string_agg(r.rolname, ',') from pg_roles r where r.rolname = 'anon' and (has_function_privilege(r.oid, 'proj_cloud_copy_register(uuid,uuid,integer,text,text,text,text,bigint,text,text,text,text,bigint)', 'execute') or has_function_privilege(r.oid, 'file_cloud_enabled(text,uuid)', 'execute'))) r`))[0]!.r).toBeNull();
+      expect((await admin<{ r: string | null }>(`select (select string_agg(r.rolname, ',') from pg_roles r where r.rolname = 'anon' and (has_function_privilege(r.oid, 'proj_cloud_copy_register(uuid,uuid,integer,text,text,text,text,bigint,text,text,text,text,bigint,text,timestamptz,boolean)', 'execute') or has_function_privilege(r.oid, 'file_cloud_enabled(text,uuid)', 'execute'))) r`))[0]!.r).toBeNull();
     });
     it("G3. the migration is idempotent on a populated database: a third application changes no row", async () => {
       const f = await fp();

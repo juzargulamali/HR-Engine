@@ -17,6 +17,10 @@
 --  5. Server-only recorders (proj_cloud_file_record, crm_cloud_file_record) and app-mediated open checks (proj_cloud_file_open, crm_cloud_file_open); metadata claim / submit / copy-evidence / approval functions.
 --  6. Sales to Projects: a cloud file is cleared against the EXACT item and revision, rechecked at list, choose and open; a changed revision is another file row and needs its own clearance.
 --
+--  7. ROUND-2 CORRECTIONS: cloud_same_content (the one content-revision rule: a rename moves the eTag, not the cTag), destination identity enforced at registration from what the database recorded for the current
+--     attempt (proj_copy_attempt_note_folder / _note_destination / _resume, proj_cloud_copy_register), proj_cloud_approval_precheck (refuse before any Microsoft read), durable incomplete-visibility columns with their
+--     verification basis, proj_task_latest_output and proj_output_versions_summary.
+--
 -- ROLLBACK (guarded, supabase/manual-sql/crm_file_pilot_95_cloud_files_rollback.sql): refuses while any cloud row, metadata evidence, attempt, verification or cloud audit exists; afterwards the way back is FORWARD recovery.
 
 -- ================================================================================================================================ 1. file name and type rules
@@ -193,6 +197,7 @@ alter table proj_files add column if not exists cloud_item_id      text;
 alter table proj_files add column if not exists cloud_revision     text;
 alter table proj_files add column if not exists cloud_etag         text;
 alter table proj_files add column if not exists cloud_origin       text;
+alter table proj_files add column if not exists cloud_ctag         text;      -- the content tag seen when the reference was recorded (eTag may change on a rename; cTag identifies content)
 alter table crm_files  add column if not exists cloud_workspace_id uuid references file_workspaces(id);
 alter table crm_files  add column if not exists cloud_item_id      text;
 alter table crm_files  add column if not exists cloud_revision     text;
@@ -207,8 +212,8 @@ alter table crm_files add constraint crm_files_kind_check check (kind in ('file'
 -- Exact shapes. A non-cloud row has NO cloud column; a cloud row has no storage path and no URL.
 alter table proj_files drop constraint if exists proj_files_cloud_shape;
 alter table proj_files add constraint proj_files_cloud_shape check (coalesce(
-  (kind <> 'cloud' and cloud_workspace_id is null and cloud_item_id is null and cloud_revision is null and cloud_etag is null and cloud_origin is null)
-  or (kind = 'cloud' and storage_path is null and url is null and cloud_workspace_id is not null
+  (kind <> 'cloud' and cloud_workspace_id is null and cloud_item_id is null and cloud_revision is null and cloud_etag is null and cloud_origin is null and cloud_ctag is null)
+  or (kind = 'cloud' and storage_path is null and url is null and cloud_workspace_id is not null and (cloud_ctag is null or length(cloud_ctag) between 1 and 200)
       and cloud_item_id is not null and length(cloud_item_id) between 1 and 200 and cloud_revision is not null and length(cloud_revision) between 1 and 200
       and cloud_etag is not null and length(cloud_etag) between 1 and 200 and cloud_origin is not null and cloud_origin in ('uploaded', 'selected')
       and original_name is not null and cloud_file_name_valid(original_name) and (size_bytes is null or size_bytes >= 0) and (mime_type is null or length(mime_type) <= 200)
@@ -300,13 +305,29 @@ revoke all on function proj_output_cloud_guard() from public, anon, authenticate
 
 -- The reader's file description names the kind (it already does) and says nothing more for a cloud file: no path, no URL.
 
+-- WHAT IDENTIFIES THE SAME CONTENT REVISION (one rule, used by the claim, the submission, the copy evidence and the approval check; the app applies the same rule to what it re-reads from Microsoft).
+-- Same item revision id AND same size (when both are known) AND either (a) the same eTag and no cTag disagreement, or (b) the same cTag reported on BOTH sides with the eTag allowed to differ. A rename or another
+-- metadata-only change moves the eTag and leaves the cTag, so it is the same content and is not refused again and again; a content change moves the cTag (and the revision id) and is ALWAYS refused. A revision id of the form current:<cTag> carries its cTag. With no cTag
+-- on one side the eTag must match exactly (nothing else can tell a rename from an edit). Pure; answers true/false only.
+create or replace function cloud_same_content(p_rev_a text, p_etag_a text, p_ctag_a text, p_size_a bigint, p_rev_b text, p_etag_b text, p_ctag_b text, p_size_b bigint)
+returns boolean language sql immutable as $$
+  select p_rev_a is not null and p_rev_a = p_rev_b
+     and (p_size_a is null or p_size_b is null or p_size_a = p_size_b)
+     and ((p_etag_a is not null and p_etag_a = p_etag_b and (x.ca is null or x.cb is null or x.ca = x.cb))
+          or (x.ca is not null and x.ca = x.cb))
+  from (select coalesce(nullif(p_ctag_a, ''), case when p_rev_a like 'current:%' then substr(p_rev_a, 9) end) as ca,
+               coalesce(nullif(p_ctag_b, ''), case when p_rev_b like 'current:%' then substr(p_rev_b, 9) end) as cb) x;
+$$;
+revoke all on function cloud_same_content(text, text, text, bigint, text, text, text, bigint) from public, anon;
+grant execute on function cloud_same_content(text, text, text, bigint, text, text, text, bigint) to authenticated;
+
 -- ================================================================================================================================ 4. recording cloud file references (SERVER-ONLY, for a named actor) and opening them
 -- The trusted server has itself read the item under the record's workspace root (identity, revision, eTag, name, size) and passes what it saw. No bytes, no address. Duplicate-safe.
-create or replace function proj_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_origin text default 'selected', p_label text default null)
+create or replace function proj_cloud_file_record(p_actor uuid, p_workspace uuid, p_item text, p_revision text, p_etag text, p_name text, p_size bigint, p_mime text, p_origin text default 'selected', p_label text default null, p_ctag text default null)
 returns uuid
 language plpgsql security definer set search_path = public, pg_temp
 as $$
-declare w file_workspaces; v_id uuid;
+declare w file_workspaces; v_id uuid; x proj_files;
 begin
   perform file_act_as(p_actor);
   select * into w from file_workspaces where id = p_workspace and scope_kind = 'project';
@@ -319,10 +340,16 @@ begin
     raise exception 'The file could not be recorded' using errcode = '22023';
   end if;
   if p_size is not null and p_size < 0 then raise exception 'The file size is not valid' using errcode = '22023'; end if;
-  select id into v_id from proj_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null;
-  if v_id is not null then return v_id; end if;
-  insert into proj_files (project_id, kind, purpose, label, original_name, mime_type, size_bytes, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin)
-  values (w.scope_id, 'cloud', 'document', nullif(left(btrim(coalesce(p_label, '')), 200), ''), p_name, nullif(btrim(coalesce(p_mime, '')), ''), p_size, p_actor, w.id, p_item, p_revision, p_etag, p_origin)
+  if p_ctag is not null and length(p_ctag) not between 1 and 200 then raise exception 'The file could not be recorded' using errcode = '22023'; end if;
+  -- The same revision recorded before: the SAME reference is returned when it is the same content (a rename moved only the eTag); another reference is never created for it, and a different content under
+  -- the same revision id is refused (a fresh selection of a CHANGED file has another revision id and becomes its own reference, the earlier one and its evidence stay as they are).
+  select * into x from proj_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null;
+  if found then
+    if not cloud_same_content(x.cloud_revision, x.cloud_etag, x.cloud_ctag, x.size_bytes, p_revision, p_etag, p_ctag, p_size) then raise exception 'That revision was recorded with different content. Select the file again' using errcode = '23514'; end if;
+    return x.id;
+  end if;
+  insert into proj_files (project_id, kind, purpose, label, original_name, mime_type, size_bytes, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_ctag, cloud_origin)
+  values (w.scope_id, 'cloud', 'document', nullif(left(btrim(coalesce(p_label, '')), 200), ''), p_name, nullif(btrim(coalesce(p_mime, '')), ''), p_size, p_actor, w.id, p_item, p_revision, p_etag, nullif(p_ctag, ''), p_origin)
   on conflict (cloud_workspace_id, cloud_item_id, cloud_revision) where kind = 'cloud' and deleted_at is null do nothing returning id into v_id;
   if v_id is null then select id into v_id from proj_files where kind = 'cloud' and cloud_workspace_id = w.id and cloud_item_id = p_item and cloud_revision = p_revision and deleted_at is null; end if;
   return v_id;
@@ -390,7 +417,7 @@ begin
                             'drive_ref', w.drive_ref, 'item_id', f.cloud_item_id, 'revision', f.cloud_revision, 'etag', f.cloud_etag);
 end;
 $$;
-revoke all on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text) from public, anon, authenticated;
+revoke all on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text) from public, anon, authenticated;
 revoke all on function proj_cloud_file_open(uuid), crm_cloud_file_open(uuid) from public, anon;
 grant execute on function proj_cloud_file_open(uuid), crm_cloud_file_open(uuid) to authenticated;
 
@@ -630,6 +657,25 @@ alter table proj_pilot_submission_claims add constraint proj_pilot_submission_cl
   (evidence_kind = 'sha256' and source_sha256 ~ '^[0-9a-f]{64}$' and source_etag is null and source_ctag is null and source_size is null)
   or (evidence_kind = 'metadata' and source_sha256 is null and length(source_item_id) > 0 and length(source_version_id) > 0 and source_etag is not null and length(source_etag) > 0 and source_size is not null and source_size >= 1), false));
 
+-- Incomplete visibility, recorded DURABLY with its basis. A successful but inherently incomplete permission listing with no visible conflict may proceed under a valid owner verification; it is never proof.
+-- The submission, the registered copy and the approval check each record whether the permission view they relied on was incomplete, and WHICH verification (its date and the person who recorded it) they relied on.
+-- The basis is read from the owner's verification by the database itself (never passed by the app). Old rows and every complete view: false and no basis.
+alter table proj_output_pilot_submissions  add column if not exists visibility_incomplete boolean not null default false;
+alter table proj_output_pilot_submissions  add column if not exists visibility_basis_at   timestamptz;
+alter table proj_output_pilot_submissions  add column if not exists visibility_basis_by   text;
+alter table proj_output_protected_copies   add column if not exists visibility_incomplete boolean not null default false;
+alter table proj_output_protected_copies   add column if not exists visibility_basis_at   timestamptz;
+alter table proj_output_protected_copies   add column if not exists visibility_basis_by   text;
+alter table proj_output_approval_checks    add column if not exists visibility_incomplete boolean not null default false;
+alter table proj_output_approval_checks    add column if not exists visibility_basis_at   timestamptz;
+alter table proj_output_approval_checks    add column if not exists visibility_basis_by   text;
+alter table proj_output_pilot_submissions drop constraint if exists proj_output_pilot_submissions_visibility_basis;
+alter table proj_output_pilot_submissions add constraint proj_output_pilot_submissions_visibility_basis check (visibility_incomplete = (visibility_basis_at is not null and visibility_basis_by is not null) and (visibility_incomplete or (visibility_basis_at is null and visibility_basis_by is null)));
+alter table proj_output_protected_copies drop constraint if exists proj_output_protected_copies_visibility_basis;
+alter table proj_output_protected_copies add constraint proj_output_protected_copies_visibility_basis check (visibility_incomplete = (visibility_basis_at is not null and visibility_basis_by is not null) and (visibility_incomplete or (visibility_basis_at is null and visibility_basis_by is null)));
+alter table proj_output_approval_checks drop constraint if exists proj_output_approval_checks_visibility_basis;
+alter table proj_output_approval_checks add constraint proj_output_approval_checks_visibility_basis check (visibility_incomplete = (visibility_basis_at is not null and visibility_basis_by is not null) and (visibility_incomplete or (visibility_basis_at is null and visibility_basis_by is null)));
+
 -- ---- the functions that touch the digest columns, restated so BOTH kinds work. Old argument lists are unchanged. ----
 
 -- Old digest claim: refuses a claim that is not a digest claim (a metadata claim of the same key is a mismatch, never silently shared). Otherwise identical to ...0500.
@@ -754,7 +800,8 @@ begin
   select * into w from file_workspaces where id = c.workspace_id;
   return jsonb_build_object('version_id', v.id, 'project_id', v.project_id, 'state', c.state, 'tenant_ref', w.tenant_ref, 'site_ref', w.site_ref, 'drive_ref', w.drive_ref, 'protected_item_id', c.protected_item_id,
                             'protected_version_id', c.protected_version_id, 'sha256', c.sha256, 'size_bytes', c.size_bytes, 'verified_at', c.verified_at,
-                            'evidence_kind', c.evidence_kind, 'protected_etag', c.protected_etag, 'protected_ctag', c.protected_ctag);
+                            'evidence_kind', c.evidence_kind, 'protected_etag', c.protected_etag, 'protected_ctag', c.protected_ctag,
+                            'visibility_incomplete', c.visibility_incomplete, 'visibility_basis_at', c.visibility_basis_at);
 end;
 $$;
 
@@ -794,10 +841,16 @@ begin
   get diagnostics n = row_count;
   select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
   if c.workspace_id <> w.id then raise exception 'That submission belongs to another workspace' using errcode = '23514'; end if;
-  if c.evidence_kind <> 'metadata' or c.source_item_id <> p_item or c.source_version_id <> p_revision or c.source_etag <> p_etag or c.source_ctag is distinct from nullif(p_ctag, '') or c.source_size <> p_size or c.language <> p_language then
+  -- The same content revision (a rename moves only the eTag, see cloud_same_content) is the same claim; any content change is a mismatch. A claim that is not finished takes the freshly seen eTag, so a stale eTag
+  -- never forces the same refusal again (a claim is not evidence; a finished claim and every evidence row stay exactly as they were).
+  if c.evidence_kind <> 'metadata' or c.source_item_id <> p_item or c.language <> p_language
+     or not cloud_same_content(c.source_version_id, c.source_etag, c.source_ctag, c.source_size, p_revision, p_etag, nullif(p_ctag, ''), p_size) then
     return jsonb_build_object('state', 'mismatch');
   end if;
   if c.state = 'done' then return jsonb_build_object('state', 'done', 'version_id', c.version_id); end if;
+  if c.source_etag is distinct from p_etag or c.source_ctag is distinct from coalesce(nullif(p_ctag, ''), c.source_ctag) then
+    update proj_pilot_submission_claims set source_etag = p_etag, source_ctag = coalesce(nullif(p_ctag, ''), source_ctag) where task_id = p_task and client_key = p_client_key;
+  end if;
   if n = 1 then return jsonb_build_object('state', 'claimed'); end if;
   if c.claimed_at < now() - interval '5 minutes' then
     update proj_pilot_submission_claims set claimed_by = auth.uid(), claimed_at = now() where task_id = p_task and client_key = p_client_key;
@@ -808,11 +861,11 @@ end;
 $$;
 
 -- ONE transaction: the output version (its file is the CLOUD reference to the exact source revision, never a stored copy) and the pending metadata evidence marker. Same client key, same version.
-create or replace function proj_pilot_submit_task_output_meta(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid)
+create or replace function proj_pilot_submit_task_output_meta(p_task uuid, p_file uuid, p_item_count integer, p_note text, p_client_key text, p_expected_current integer, p_workspace uuid, p_visibility_incomplete boolean default false)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp
 as $$
-declare w file_workspaces; r jsonb; v_id uuid; c proj_pilot_submission_claims; f proj_files;
+declare w file_workspaces; r jsonb; v_id uuid; c proj_pilot_submission_claims; f proj_files; st file_integration_settings;
 begin
   w := proj_cloud_submit_check(p_task, p_workspace);
   select * into c from proj_pilot_submission_claims where task_id = p_task and client_key = p_client_key for update;
@@ -822,21 +875,25 @@ begin
   end if;
   if c.claimed_by <> auth.uid() then raise exception 'This submission is being made by someone else' using errcode = '23514'; end if;
   select * into f from proj_files where id = p_file and project_id = w.scope_id and kind = 'cloud' and deleted_at is null;
-  if not found or f.cloud_workspace_id <> w.id or f.cloud_item_id <> c.source_item_id or f.cloud_revision <> c.source_version_id or f.cloud_etag <> c.source_etag or (f.size_bytes is not null and f.size_bytes <> c.source_size) then
+  if not found or f.cloud_workspace_id <> w.id or f.cloud_item_id <> c.source_item_id
+     or not cloud_same_content(f.cloud_revision, f.cloud_etag, f.cloud_ctag, f.size_bytes, c.source_version_id, c.source_etag, c.source_ctag, c.source_size) then
     raise exception 'That file is not the exact revision this submission was started with' using errcode = '23514';
   end if;
+  select * into st from file_integration_settings where company_id = w.company_id;
   perform set_config('enginious.cloud_output', 'on', true);
   r := proj_submit_task_output(p_task, p_file, null, p_item_count, p_note, false, p_client_key, p_expected_current);
   perform set_config('enginious.cloud_output', 'off', true);
   v_id := (r->>'id')::uuid;
-  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, evidence_kind, source_sha256, source_item_id, source_version_id, source_etag, source_ctag, source_size, language)
-  values (v_id, w.id, auth.uid(), 'metadata', null, c.source_item_id, c.source_version_id, c.source_etag, c.source_ctag, c.source_size, c.language) on conflict (version_id) do nothing;
+  insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, evidence_kind, source_sha256, source_item_id, source_version_id, source_etag, source_ctag, source_size, language,
+                                             visibility_incomplete, visibility_basis_at, visibility_basis_by)
+  values (v_id, w.id, auth.uid(), 'metadata', null, c.source_item_id, c.source_version_id, c.source_etag, c.source_ctag, c.source_size, c.language,
+          coalesce(p_visibility_incomplete, false), case when p_visibility_incomplete then st.protected_verified_at end, case when p_visibility_incomplete then st.protected_verified_by end) on conflict (version_id) do nothing;
   update proj_pilot_submission_claims set state = 'done', version_id = v_id where task_id = p_task and client_key = p_client_key;
   return r;
 end;
 $$;
-revoke all on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid) from public, anon;
-grant execute on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid) to authenticated;
+revoke all on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid, boolean) from public, anon;
+grant execute on function proj_pilot_submission_claim_meta(uuid, text, uuid, text, text, text, text, bigint, text), proj_pilot_submit_task_output_meta(uuid, uuid, integer, text, text, integer, uuid, boolean) to authenticated;
 
 -- ---- copy attempts ----------------------------------------------------------------------------------------------------------------
 -- One row per attempt to copy the source into the Protected folder, numbered per version. Destination names are decided HERE (claim-unique folder, deterministic file name). The source identity at claim time is copied
@@ -849,6 +906,8 @@ create table if not exists proj_output_copy_attempts (
   dest_folder_name   text not null check (length(dest_folder_name) between 1 and 120),
   dest_name          text not null,
   dest_folder_item_id text,
+  dest_folder_parent_id text,                 -- the project's Protected folder the claim-unique folder was created in (recorded with the folder)
+  dest_expected_item_id text,                 -- the destination item the copy's monitor reported (when it did); a later disagreeing result is refused
   source_item_id     text not null,
   source_revision    text not null,
   source_etag        text not null,
@@ -863,6 +922,8 @@ create table if not exists proj_output_copy_attempts (
   dest_etag          text,
   dest_ctag          text,
   dest_size          bigint,
+  dest_created_at    timestamptz,
+  visibility_incomplete boolean not null default false,
   primary key (version_id, attempt_no),
   constraint proj_output_copy_attempts_name check (cloud_file_name_valid(dest_name)),
   constraint proj_output_copy_attempts_completed check ((state = 'completed') = (dest_item_id is not null and dest_revision is not null and dest_etag is not null and dest_size is not null))
@@ -925,7 +986,7 @@ end;
 $$;
 
 -- The server records the claim-unique folder it created (only the current, started attempt).
-create or replace function proj_copy_attempt_note_folder(p_actor uuid, p_version uuid, p_attempt integer, p_folder_item text)
+create or replace function proj_copy_attempt_note_folder(p_actor uuid, p_version uuid, p_attempt integer, p_folder_item text, p_parent_item text default null)
 returns void
 language plpgsql security definer set search_path = public, pg_temp
 as $$
@@ -936,7 +997,51 @@ begin
   select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
   if not found or a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt' using errcode = '23514'; end if;
   if a.dest_folder_item_id is not null and a.dest_folder_item_id <> p_folder_item then raise exception 'This attempt already has a different folder' using errcode = '23505'; end if;
-  update proj_output_copy_attempts set dest_folder_item_id = p_folder_item where version_id = p_version and attempt_no = p_attempt;
+  if p_parent_item is not null and (length(btrim(p_parent_item)) = 0 or length(p_parent_item) > 200) then raise exception 'A folder identity is required' using errcode = '22023'; end if;
+  if a.dest_folder_parent_id is not null and p_parent_item is not null and a.dest_folder_parent_id <> p_parent_item then raise exception 'This attempt already has a different parent folder' using errcode = '23505'; end if;
+  update proj_output_copy_attempts set dest_folder_item_id = p_folder_item, dest_folder_parent_id = coalesce(dest_folder_parent_id, p_parent_item) where version_id = p_version and attempt_no = p_attempt;
+end;
+$$;
+
+-- The server records the destination item the copy's monitor reported (only the current, started attempt; once: the same id again is fine, a different one is a conflicting result and ends the attempt as ambiguous).
+-- Registration later requires the registered destination to be exactly this item.
+create or replace function proj_copy_attempt_note_destination(p_actor uuid, p_version uuid, p_attempt integer, p_dest_item text)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts;
+begin
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  if p_dest_item is null or length(btrim(p_dest_item)) = 0 or length(p_dest_item) > 200 then raise exception 'A destination identity is required' using errcode = '22023'; end if;
+  select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
+  if not found then raise exception 'No such copy attempt' using errcode = 'P0002'; end if;
+  if a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt' using errcode = '23514'; end if;
+  if p_dest_item = s.source_item_id then raise exception 'The destination must be a different item from the source' using errcode = '23514'; end if;
+  if a.dest_expected_item_id is not null and a.dest_expected_item_id <> p_dest_item then
+    update proj_output_copy_attempts set state = 'ambiguous', state_at = now() where version_id = p_version and attempt_no = p_attempt;
+    return;      -- the conflicting result is kept (the attempt is ambiguous); the caller reads the attempt back and reports it
+  end if;
+  update proj_output_copy_attempts set dest_expected_item_id = p_dest_item where version_id = p_version and attempt_no = p_attempt;
+end;
+$$;
+
+-- What the server recorded for the CURRENT attempt of a version, for resuming after a reload or a delay (Check again): never taken from the browser. SERVICE ROLE ONLY (acts for the verified person, who must pass the
+-- same checks as every metadata step). 'none' before any attempt.
+create or replace function proj_copy_attempt_resume(p_actor uuid, p_version uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts; v_done boolean;
+begin
+  s := proj_cloud_actor_submission(p_actor, p_version);
+  select exists (select 1 from proj_output_protected_copies where version_id = p_version) into v_done;
+  select * into a from proj_output_copy_attempts where version_id = p_version order by attempt_no desc limit 1;
+  if not found then return jsonb_build_object('state', 'none', 'done', v_done); end if;
+  return jsonb_build_object('state', case when v_done then 'done' else a.state end, 'attempt_no', a.attempt_no, 'started_at', a.started_at, 'folder_name', a.dest_folder_name, 'dest_name', a.dest_name,
+    'folder_item_id', a.dest_folder_item_id, 'folder_parent_id', a.dest_folder_parent_id, 'expected_dest_item_id', a.dest_expected_item_id,
+    'source_item_id', a.source_item_id, 'source_revision', a.source_revision, 'source_etag', a.source_etag, 'source_ctag', a.source_ctag, 'source_size', a.source_size,
+    'seconds_left', case when a.state = 'started' then greatest(0, ceil(extract(epoch from (a.started_at + interval '10 minutes' - now()))))::integer end,
+    'can_start_new', not v_done and a.state <> 'changed' and a.state <> 'completed' and (a.state <> 'started' or a.started_at <= now() - interval '10 minutes'));
 end;
 $$;
 
@@ -961,11 +1066,12 @@ $$;
 -- THE evidence registration: ONE transaction. The server has established the exact destination item and re-read the SOURCE after the copy: what it passes must equal what the claim recorded. Metadata evidence =
 -- destination item id, revision, eTag (cTag when reported), size, and the source identity; the digest stays NULL (never invented). Only the current, started attempt. Repeating the same registration returns the same row.
 create or replace function proj_cloud_copy_register(p_actor uuid, p_version uuid, p_attempt integer, p_source_item text, p_source_revision text, p_source_etag text, p_source_ctag text, p_source_size bigint,
-                                                   p_dest_item text, p_dest_revision text, p_dest_etag text, p_dest_ctag text, p_dest_size bigint)
+                                                   p_dest_item text, p_dest_revision text, p_dest_etag text, p_dest_ctag text, p_dest_size bigint,
+                                                   p_dest_parent text, p_dest_created timestamptz default null, p_visibility_incomplete boolean default false)
 returns uuid
 language plpgsql security definer set search_path = public, pg_temp
 as $$
-declare s proj_output_pilot_submissions; a proj_output_copy_attempts; c proj_output_protected_copies; v_id uuid;
+declare s proj_output_pilot_submissions; a proj_output_copy_attempts; c proj_output_protected_copies; v_id uuid; st file_integration_settings;
 begin
   s := proj_cloud_actor_submission(p_actor, p_version);
   select * into a from proj_output_copy_attempts where version_id = p_version and attempt_no = p_attempt for update;
@@ -976,20 +1082,31 @@ begin
     raise exception 'This version already has a protected copy' using errcode = '23505';
   end if;
   if a.state <> 'started' or a.attempt_no <> (select max(x.attempt_no) from proj_output_copy_attempts x where x.version_id = p_version) then raise exception 'This copy was replaced by a newer attempt, so it cannot be recorded' using errcode = '23514'; end if;
-  if p_source_item is distinct from s.source_item_id or p_source_revision is distinct from s.source_version_id or p_source_etag is distinct from s.source_etag
-     or (s.source_ctag is not null and p_source_ctag is distinct from s.source_ctag) or p_source_size is distinct from s.source_size then
+  if p_source_item is distinct from s.source_item_id or p_source_size is distinct from s.source_size
+     or not cloud_same_content(s.source_version_id, s.source_etag, s.source_ctag, s.source_size, p_source_revision, p_source_etag, nullif(p_source_ctag, ''), p_source_size) then
     raise exception 'The source file is not the revision that was submitted' using errcode = '23514';
   end if;
   if p_dest_item is null or length(btrim(p_dest_item)) = 0 or length(p_dest_item) > 200 or p_dest_revision is null or length(btrim(p_dest_revision)) = 0 or p_dest_etag is null or length(btrim(p_dest_etag)) = 0 or p_dest_size is null then
     raise exception 'The protected copy could not be identified exactly' using errcode = '22023';
   end if;
   if p_dest_item = s.source_item_id then raise exception 'The protected copy must be a different item from the source' using errcode = '23514'; end if;
+  -- DESTINATION IDENTITY, from what the database recorded for THIS attempt (never from the browser): the claim-unique folder must have been recorded, the item must sit directly in it (a replaced same-name folder has
+  -- another id), must be the item the copy's monitor reported when it reported one, and must have been created after the attempt started (a file already there before cannot be this copy) and not in the future.
+  if a.dest_folder_item_id is null then raise exception 'The folder of this copy was not recorded, so the copy cannot be accepted. Submit again' using errcode = '23514'; end if;
+  if p_dest_parent is distinct from a.dest_folder_item_id then raise exception 'The protected copy is not in the folder recorded for this attempt' using errcode = '23514'; end if;
+  if a.dest_expected_item_id is not null and a.dest_expected_item_id <> p_dest_item then raise exception 'The protected copy is not the item the copy reported' using errcode = '23514'; end if;
+  if p_dest_created is not null and (p_dest_created < a.started_at - interval '2 minutes' or p_dest_created > now() + interval '2 minutes') then
+    raise exception 'The protected copy was not created during this attempt' using errcode = '23514';
+  end if;
   if p_dest_size <> s.source_size then raise exception 'The protected copy is not the same size as the submitted file' using errcode = '23514'; end if;
+  select * into st from file_integration_settings where company_id = (select w.company_id from file_workspaces w where w.id = s.workspace_id);
   insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, recorded_by,
-                                            evidence_kind, protected_etag, protected_ctag, source_etag, source_ctag, attempt_no)
+                                            evidence_kind, protected_etag, protected_ctag, source_etag, source_ctag, attempt_no, visibility_incomplete, visibility_basis_at, visibility_basis_by)
   values (p_version, s.workspace_id, s.source_item_id, s.source_version_id, p_dest_item, p_dest_revision, null, p_dest_size, s.requested_by,
-          'metadata', p_dest_etag, nullif(p_dest_ctag, ''), s.source_etag, s.source_ctag, p_attempt) returning id into v_id;
-  update proj_output_copy_attempts set state = 'completed', state_at = now(), dest_item_id = p_dest_item, dest_revision = p_dest_revision, dest_etag = p_dest_etag, dest_ctag = nullif(p_dest_ctag, ''), dest_size = p_dest_size
+          'metadata', p_dest_etag, nullif(p_dest_ctag, ''), s.source_etag, s.source_ctag, p_attempt, coalesce(p_visibility_incomplete, false),
+          case when p_visibility_incomplete then st.protected_verified_at end, case when p_visibility_incomplete then st.protected_verified_by end) returning id into v_id;
+  update proj_output_copy_attempts set state = 'completed', state_at = now(), dest_item_id = p_dest_item, dest_revision = p_dest_revision, dest_etag = p_dest_etag, dest_ctag = nullif(p_dest_ctag, ''), dest_size = p_dest_size,
+         dest_created_at = p_dest_created, visibility_incomplete = coalesce(p_visibility_incomplete, false)
    where version_id = p_version and attempt_no = p_attempt;
   return v_id;
 end;
@@ -1017,11 +1134,11 @@ $$;
 -- The fresh check and the decision of a METADATA copy, in ONE transaction (the form for evidence_kind 'metadata'). The server has JUST re-read the protected copy by its item id and passes what it saw. The database acts
 -- for the verified reviewer, confirms the evidence is still verified and equal to what was seen, records the one-time check and runs the ordinary decision function (anti-self-approval, reviewer eligibility and the
 -- current-version rule live there); the guard consumes the check. A refusal rolls everything back. SERVICE ROLE ONLY.
-create or replace function proj_pilot_decide_approved_meta(p_actor uuid, p_version uuid, p_protected_item text, p_protected_revision text, p_etag text, p_ctag text, p_size bigint, p_note text)
+create or replace function proj_pilot_decide_approved_meta(p_actor uuid, p_version uuid, p_protected_item text, p_protected_revision text, p_etag text, p_ctag text, p_size bigint, p_note text, p_visibility_incomplete boolean default false)
 returns jsonb
 language plpgsql security definer set search_path = public, pg_temp
 as $$
-declare c proj_output_protected_copies; r jsonb; v proj_task_output_versions;
+declare c proj_output_protected_copies; r jsonb; v proj_task_output_versions; st file_integration_settings;
 begin
   perform file_act_as(p_actor);
   select * into v from proj_task_output_versions where id = p_version for update;
@@ -1030,26 +1147,118 @@ begin
   select * into c from proj_output_protected_copies where version_id = p_version for share;
   if not found or c.state <> 'verified' then raise exception 'The protected copy is not verified' using errcode = '23514'; end if;
   if c.evidence_kind <> 'metadata' then raise exception 'This copy was verified by a digest. Use the digest check' using errcode = '23514'; end if;
-  if c.protected_item_id is distinct from p_protected_item or c.protected_version_id is distinct from p_protected_revision or c.protected_etag is distinct from p_etag
-     or c.protected_ctag is distinct from nullif(p_ctag, '') or c.size_bytes is distinct from p_size then
+  -- The same ITEM and the same CONTENT revision (cloud_same_content: a rename of the copy moves only the eTag and is accepted; any content change is refused). The one-time check is recorded with the
+  -- RECORDED identity, which is what the approval guard compares.
+  if c.protected_item_id is distinct from p_protected_item or c.size_bytes is distinct from p_size
+     or not cloud_same_content(c.protected_version_id, c.protected_etag, c.protected_ctag, c.size_bytes, p_protected_revision, p_etag, nullif(p_ctag, ''), p_size) then
     raise exception 'The fresh check does not match the recorded copy' using errcode = '23514';
   end if;
-  insert into proj_output_approval_checks (version_id, checked_by, evidence_kind, protected_item_id, protected_version_id, protected_etag, protected_ctag, protected_size, sha256)
-  values (p_version, p_actor, 'metadata', p_protected_item, p_protected_revision, p_etag, nullif(p_ctag, ''), p_size, null);
+  select * into st from file_integration_settings where company_id = file_scope_company('project', v.project_id);
+  insert into proj_output_approval_checks (version_id, checked_by, evidence_kind, protected_item_id, protected_version_id, protected_etag, protected_ctag, protected_size, sha256,
+                                           visibility_incomplete, visibility_basis_at, visibility_basis_by)
+  values (p_version, p_actor, 'metadata', c.protected_item_id, c.protected_version_id, c.protected_etag, c.protected_ctag, c.size_bytes, null,
+          coalesce(p_visibility_incomplete, false), case when p_visibility_incomplete then st.protected_verified_at end, case when p_visibility_incomplete then st.protected_verified_by end);
   r := proj_decide_task_output(p_version, 'approved', p_note);
   delete from proj_output_approval_checks where version_id = p_version and consumed_at is null;
   return r;
 end;
 $$;
 
-revoke all on function proj_cloud_actor_submission(uuid, uuid), proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
-  proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text) from public, anon, authenticated;
+-- ---- ORDER OF AUTHORITY BEFORE ANY MICROSOFT ACCESS (SERVICE ROLE ONLY) --------------------------------------------------------------------------------------
+-- A cheap read the app calls BEFORE it reads anything from Microsoft for an approval: the same facts the final decision guard checks, so a refused approval never reaches Graph. Returns 'ok' or ONE refusal code:
+-- version_not_found, not_a_pilot_submission, pilot_off (switch, listed person or listed record), cloud_off (cloud files OFF for the company), config_mismatch (the app is configured with another tenant, site, library or
+-- roots than the owner approved), not_verified, verification_expired, verification_changed, verification_invalid, not_allowed (cannot see the project), own_work (anti-self-approval), not_reviewer, not_awaiting,
+-- not_current (a newer version exists), no_evidence (no verified protected copy yet). A digest (sha256) submission is only checked for the pilot gate and the reviewer facts (its old rule needs no cloud switch).
+-- It decides nothing and grants nothing: proj_pilot_decide_approved_meta and the approval guard still decide.
+create or replace function proj_cloud_approval_precheck(p_actor uuid, p_version uuid, p_tenant text, p_site text, p_drive text, p_working_root text, p_protected_root text)
+returns text
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare v proj_task_output_versions; t proj_tasks; ps proj_output_pilot_submissions; w file_workspaces; c proj_output_protected_copies; v_state text; v_role text; v_cur integer;
+begin
+  perform file_act_as(p_actor);
+  select * into v from proj_task_output_versions where id = p_version;
+  if not found then return 'version_not_found'; end if;
+  select * into ps from proj_output_pilot_submissions where version_id = p_version;
+  if not found then return 'not_a_pilot_submission'; end if;
+  select * into w from file_workspaces where id = ps.workspace_id;
+  if not file_integration_switch(w.company_id) or not file_pilot_allows(w.company_id, p_actor, w.scope_kind, w.scope_id) then return 'pilot_off'; end if;
+  if ps.evidence_kind = 'metadata' then
+    if not file_cloud_company_on(w.company_id) then return 'cloud_off'; end if;
+    if not file_integration_config_ok('project', w.scope_id, p_tenant, p_site, p_drive, p_working_root, p_protected_root) then return 'config_mismatch'; end if;
+    v_state := file_protected_verification_state(w.company_id);
+    if v_state <> 'valid' then return case v_state when 'not_verified' then 'not_verified' when 'expired' then 'verification_expired' when 'changed' then 'verification_changed' else 'verification_invalid' end; end if;
+  end if;
+  if not proj_can_view_details(v.project_id) then return 'not_allowed'; end if;
+  select * into t from proj_tasks where id = v.task_id;
+  if v.submitted_by = p_actor or t.assignee_id = p_actor then return 'own_work'; end if;
+  if v.review_route = 'operations' then
+    if not proj_is_ops_manager(w.company_id, p_actor) or (v.reviewer_id is not null and v.reviewer_id <> p_actor) then return 'not_reviewer'; end if;
+  else
+    v_role := proj_task_actor_role(t);
+    if v_role is null or v_role not in ('manager', 'head') then return 'not_reviewer'; end if;
+  end if;
+  if v.status <> 'awaiting' then return 'not_awaiting'; end if;
+  select max(x.version_no) into v_cur from proj_task_output_versions x where x.task_id = v.task_id;
+  if v.version_no <> v_cur then return 'not_current'; end if;
+  select * into c from proj_output_protected_copies where version_id = p_version;
+  if not found or c.state <> 'verified' then return 'no_evidence'; end if;
+  return 'ok';
+end;
+$$;
+
+-- ---- TASK-WIDE LATEST VERSION and BATCH SUMMARY (signed-in readers of the project's details) ------------------------------------------------------------------
+-- The task's actual latest output version across ALL languages and file kinds. An empty task answers version_count 0 and latest_version_no null (zero); a failure is an error, never zero.
+create or replace function proj_task_latest_output(p_task uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare t proj_tasks; v proj_task_output_versions; n integer; v_lang text;
+begin
+  select * into t from proj_tasks where id = p_task;
+  if not found or auth.uid() is null or not proj_can_view_details(t.project_id) then raise exception 'Not allowed' using errcode = '42501'; end if;
+  select count(*) into n from proj_task_output_versions where task_id = p_task;
+  select * into v from proj_task_output_versions where task_id = p_task order by version_no desc limit 1;
+  if not found then return jsonb_build_object('version_count', 0, 'latest_version_no', null, 'latest_version_id', null, 'latest_status', null, 'latest_language', null); end if;
+  select language into v_lang from proj_output_pilot_submissions where version_id = v.id;
+  return jsonb_build_object('version_count', n, 'latest_version_no', v.version_no, 'latest_version_id', v.id, 'latest_status', v.status, 'latest_language', v_lang);
+end;
+$$;
+
+-- Evidence and copy state for MANY versions in ONE call (at most 100), instead of one call per version and per kind. Every entry names its version; an entry the caller may not read, or that failed, is
+-- {"version_id": ..., "error": "unreadable"} so the app shows "could not load", never empty or zero. 'copy' is proj_protected_copy_get, 'attempt' is proj_copy_attempt_state, 'evidence_state' is proj_pilot_evidence_state.
+create or replace function proj_output_versions_summary(p_versions uuid[])
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare v_id uuid; r jsonb := '[]'::jsonb; sub proj_output_pilot_submissions;
+begin
+  if auth.uid() is null then raise exception 'Not allowed' using errcode = '42501'; end if;
+  if p_versions is null then return r; end if;
+  if cardinality(p_versions) > 100 then raise exception 'Ask for at most 100 versions at a time' using errcode = '22023'; end if;
+  foreach v_id in array p_versions loop
+    begin
+      select * into sub from proj_output_pilot_submissions where version_id = v_id;
+      r := r || jsonb_build_array(jsonb_build_object('version_id', v_id, 'evidence_state', proj_pilot_evidence_state(v_id), 'copy', proj_protected_copy_get(v_id), 'attempt', proj_copy_attempt_state(v_id),
+             'evidence_kind', sub.evidence_kind, 'language', sub.language, 'visibility_incomplete', coalesce(sub.visibility_incomplete, false)));
+    exception when others then
+      r := r || jsonb_build_array(jsonb_build_object('version_id', v_id, 'error', 'unreadable'));
+    end;
+  end loop;
+  return r;
+end;
+$$;
+revoke all on function proj_task_latest_output(uuid), proj_output_versions_summary(uuid[]) from public, anon;
+grant execute on function proj_task_latest_output(uuid), proj_output_versions_summary(uuid[]) to authenticated;
+
+revoke all on function proj_cloud_actor_submission(uuid, uuid), proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text, text), proj_copy_attempt_note_destination(uuid, uuid, integer, text), proj_copy_attempt_resume(uuid, uuid), proj_cloud_approval_precheck(uuid, uuid, text, text, text, text, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
+  proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint, text, timestamptz, boolean), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text, boolean) from public, anon, authenticated;
 revoke all on function proj_copy_attempt_state(uuid) from public, anon;
 grant execute on function proj_copy_attempt_state(uuid) to authenticated;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
-    grant execute on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text),
-      proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
-      proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text) to service_role;
+    grant execute on function proj_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text), crm_cloud_file_record(uuid, uuid, text, text, text, text, bigint, text, text, text, text),
+      proj_copy_attempt_start(uuid, uuid, text), proj_copy_attempt_note_folder(uuid, uuid, integer, text, text), proj_copy_attempt_note_destination(uuid, uuid, integer, text), proj_copy_attempt_resume(uuid, uuid), proj_cloud_approval_precheck(uuid, uuid, text, text, text, text, text), proj_copy_attempt_mark(uuid, uuid, integer, text),
+      proj_cloud_copy_register(uuid, uuid, integer, text, text, text, text, bigint, text, text, text, text, bigint, text, timestamptz, boolean), proj_pilot_decide_approved_meta(uuid, uuid, text, text, text, text, bigint, text, boolean) to service_role;
   end if;
 end $$;
