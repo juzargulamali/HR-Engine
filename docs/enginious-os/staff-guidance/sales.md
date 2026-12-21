@@ -346,10 +346,10 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 
 When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.
 
-1. On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in for you. Or choose a file already in the enquiry's Microsoft folder.
+1. On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add a file or link form on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. A row holds one file.
 2. A name already in the folder is never overwritten: upload it as "name (2)" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.
 3. Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft.
-4. For the purchase order, use the Upload that the purchase order row keeps; it stays on the usual path.
+4. For the purchase order, proposal or authorising e-mail, use the normal Upload; it stays on the usual path, and the normal upload of a brief is refused for a Microsoft enquiry.
 5. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft.
 
 ## Who can see an enquiry's value, files and quotations
