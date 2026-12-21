@@ -16,7 +16,7 @@ import { getEnquiryCloudMode, listEnquiryMicrosoftFiles, openEnquiryMicrosoftFil
 
 const OPP = "00000000-0000-4000-8000-000000000011", REQ = "00000000-0000-4000-8000-000000000012", FILE = "00000000-0000-4000-8000-000000000013", INP = "00000000-0000-4000-8000-000000000014";
 type W = Awaited<ReturnType<typeof world>>;
-async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number } = {}) {
+async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number; reqFileId?: string | null } = {}) {
   const drive = new FakeDrive();
   let p = "root"; for (const seg of ["Sales", "2027", "UAE-1"]) p = (await drive.ensureFolder(p, seg)).id;
   drive.requests.length = 0;
@@ -26,12 +26,12 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
     getWorkspace: async () => { if (o.wsThrows) throw new IncompatibleScope(); return ws; }, recordItem: async () => undefined,
   };
   const rpcs: { fn: string; args: Record<string, unknown> }[] = []; const records = new Map<string, string>(); const saves: Record<string, unknown>[] = [];
-  const storageCalls: string[] = []; const pinned: { item: { id: string; name: string; versionId: string | null } | null } = { item: null };
+  const recordedBy = new Map<string, string>(); const storageCalls: string[] = []; const pinned: { item: { id: string; name: string; versionId: string | null } | null } = { item: null };
   const client = {
     auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
     from: (t: string) => ({ select: () => ({ eq: (c: string, v: string) => {
-      const base = { maybeSingle: async () => ({ data: t === "crm_file_requests" ? { id: REQ, opportunity_id: OPP, label: "Client brief", kind: o.reqKind ?? "client_brief", state: "awaiting_client", file_id: null, revision: o.reqRevision ?? 1 } : null, error: null }),
-        eq: () => ({ is: async () => ({ data: [...records].map(([k, name]) => ({ id: `f-${k}`, original_name: name, size_bytes: 5, purpose: "brief", label: null })), error: null }) }) };
+      const base = { maybeSingle: async () => ({ data: t === "crm_file_requests" ? { id: REQ, opportunity_id: OPP, label: "Client brief", kind: o.reqKind ?? "client_brief", state: "awaiting_client", file_id: o.reqFileId ?? null, revision: o.reqRevision ?? 1 } : null, error: null }),
+        eq: () => ({ is: async () => ({ data: [...records].map(([k, name]) => ({ id: `f-${k}`, original_name: name, size_bytes: 5, purpose: "brief", label: null, uploaded_by: recordedBy.get(k) ?? "u-1" })), error: null }) }) };
       void c; void v; return base;
     } }) }),
     rpc: async (fn: string, args: Record<string, unknown>) => {
@@ -52,7 +52,7 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
   };
   const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId }, label: "Test", test: true, maxBytes: 1000, rootFolderId: "root" };
   state.runtime = rt; state.client = client; state.admin = adm;
-  return { drive, ws, store, pinned, rpcs, records, saves, storageCalls, client, adm };
+  return { drive, ws, store, pinned, rpcs, records, recordedBy, saves, storageCalls, client, adm };
 }
 beforeEach(() => { state.runtime = null; state.client = null; state.admin = null; state.rtCalls = 0; });
 const BYTES = new Uint8Array([1, 2, 3, 4, 5]);
@@ -104,7 +104,7 @@ describe("direct upload then register: no bytes through the server, no Supabase 
     expect(s).toMatchObject({ ok: true }); const sess = (s as { session: { address: string } }).session;
     const put = await w.drive.handleUploadRequest("PUT", sess.address, { "Content-Range": "bytes 0-4/5" }, BYTES);
     expect(put.status).toBe(201);
-    const r = await registerEnquiryUpload({ opportunityId: OPP, name: "site plan.pdf", purpose: "brief", label: "Client brief" });
+    const r = await registerEnquiryUpload({ opportunityId: OPP, name: "site plan.pdf", sizeBytes: 5, itemId: String(put.json!.id), startedAt: (s as { startedAt: string }).startedAt, purpose: "brief", label: "Client brief" });
     expect(r).toMatchObject({ ok: true, name: "site plan.pdf", sizeBytes: 5 });
     const rec = w.rpcs.find((x) => x.fn === "crm_cloud_file_record")!.args;
     expect(rec).toMatchObject({ p_purpose: "brief", p_origin: "uploaded", p_workspace: "ws-1", p_actor: "u-1" });
@@ -120,9 +120,11 @@ describe("direct upload then register: no bytes through the server, no Supabase 
   });
   it("register refuses a missing file, an ambiguous name, and never trusts a client item id", async () => {
     const w = await world();
-    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "none.pdf", purpose: "brief" })).toMatchObject({ ok: false, code: "not_found" });
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "none.pdf", sizeBytes: 5, purpose: "brief" })).toMatchObject({ ok: false, code: "unconfirmed" });
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "none.pdf", sizeBytes: 5, itemId: "ghost", purpose: "brief" })).toMatchObject({ ok: false, code: "not_found" });
     w.drive.put(w.ws.rootItemId, "dup.pdf", BYTES); w.drive.put(w.ws.rootItemId, "dup.pdf", BYTES, { id: "second" });
-    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "dup.pdf", purpose: "brief" })).toMatchObject({ ok: false, code: "ambiguous" });
+    const dups = await registerEnquiryUpload({ opportunityId: OPP, name: "dup.pdf", sizeBytes: 5, purpose: "brief" }) as { ok: boolean; code?: string; candidates?: unknown[] };
+    expect(dups).toMatchObject({ ok: false, code: "unconfirmed" }); expect(dups.candidates).toHaveLength(2);
     expect(w.records.size).toBe(0);
   });
 });
@@ -220,5 +222,37 @@ describe("R2: Sales and handover addresses are bound to the recorded revision", 
   it("a Sales open carries the temporary-address notice", async () => {
     const w = await world(); const it = w.drive.put(w.ws.rootItemId, "a.pdf", BYTES); w.pinned.item = { ...it };
     expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, notice: expect.stringMatching(/temporary address/) });
+  });
+});
+
+describe("R2: Sales upload registration needs the receipt; one file per checklist slot", () => {
+  it("B finishes first with the same name and size, A is interrupted: A never registers B's file", async () => {
+    const w = await world();
+    const a = await startEnquiryUpload({ opportunityId: OPP, name: "plan.pdf", purpose: "brief" }) as { ok: true; session: { address: string } };
+    const b = await startEnquiryUpload({ opportunityId: OPP, name: "plan.pdf", purpose: "brief" }) as { ok: true; session: { address: string } };
+    expect((await w.drive.handleUploadRequest("PUT", b.session.address, { "Content-Range": "bytes 0-4/5" }, BYTES)).status).toBe(201);
+    expect((await w.drive.handleUploadRequest("PUT", a.session.address, { "Content-Range": "bytes 0-4/5" }, new Uint8Array([9, 9, 9, 9, 9]))).status).toBe(409);
+    const r = await registerEnquiryUpload({ opportunityId: OPP, name: "plan.pdf", sizeBytes: 5, purpose: "brief" });
+    expect(r).toMatchObject({ ok: false, code: "unconfirmed" }); expect(w.records.size).toBe(0); expect(w.rpcs.some((x) => x.fn === "crm_cloud_file_record")).toBe(false);
+    expect(w.saves).toEqual([]);                                                                // no checklist row was completed
+    expect(w.drive.stop("createUploadSession")).toBe(2);                                        // nothing was re-sent
+  });
+  it("an item another person already recorded is refused even with its id", async () => {
+    const w = await world(); const it = w.drive.put(w.ws.rootItemId, "p.pdf", BYTES);
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "p.pdf", sizeBytes: 5, itemId: it.id, purpose: "brief" })).toMatchObject({ ok: true });
+    w.recordedBy.set(`${it.id}/${it.versionId}`, "u-2");
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "p.pdf", sizeBytes: 5, itemId: it.id, purpose: "brief" })).toMatchObject({ ok: false, code: "recorded_by_other" });
+  });
+  it("receipt checks: wrong size, wrong folder and an older file are refused", async () => {
+    const w = await world(); const it = w.drive.put(w.ws.rootItemId, "p.pdf", BYTES); const other = w.drive.put(w.drive.protectedRootId, "p.pdf", BYTES);
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "p.pdf", sizeBytes: 6, itemId: it.id, purpose: "brief" })).toMatchObject({ ok: false, code: "size_differs" });
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "p.pdf", sizeBytes: 5, itemId: other.id, purpose: "brief" })).toMatchObject({ ok: false, code: "refused" });
+    expect(await registerEnquiryUpload({ opportunityId: OPP, name: "p.pdf", sizeBytes: 5, itemId: it.id, startedAt: "2027-06-01T00:00:00Z", purpose: "brief" })).toMatchObject({ ok: false, code: "stale" });
+    expect(w.records.size).toBe(0);
+  });
+  it("a checklist row that already holds a file cannot take a second one", async () => {
+    const w = await world({ reqFileId: "11111111-1111-4111-8111-111111111111" }); const it = w.drive.put(w.ws.rootItemId, "b.pdf", BYTES);
+    const r = await selectEnquiryMicrosoftFile({ opportunityId: OPP, requestId: REQ, expectedRevision: 1, itemId: it.id, versionId: it.versionId! });
+    expect(r).toMatchObject({ ok: false, code: "slot_full" }); expect(w.saves).toEqual([]); expect(w.records.size).toBe(0);
   });
 });

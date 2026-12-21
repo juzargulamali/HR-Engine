@@ -10,6 +10,7 @@ import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
 import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
 import { CloudError, MICROSOFT_MAX_UPLOAD_BYTES, SUBMIT_UNAVAILABLE, TEMP_ADDRESS_NOTICE, type CloudItem, type CloudSubmitView } from "@/lib/m365/types";
 import { validateMicrosoftFileName, suggestAlternativeName } from "@/lib/m365/fileTypes";
 import { checkMetadataSubmission, submitMetadataExport, type MetaCtx } from "@/lib/m365/metaSubmission";
@@ -596,7 +597,7 @@ async function listFolder(rt: Live, folderId: string): Promise<{ items: CloudIte
 
 // ---------------------------------------------------------------------------------------------------------------- direct upload of a working file
 export type UploadStart =
-  | { ok: true; state: "ready"; message: string; /** The temporary upload address. Give it to the browser upload client only; never store, log or display it. */ address: string; expiresAt: string | null; fileName: string }
+  | { ok: true; state: "ready"; message: string; /** The temporary upload address. Give it to the browser upload client only; never store, log or display it. */ address: string; expiresAt: string | null; fileName: string; /** Server time the session was created; pass it back to registerTaskFileUpload. */ startedAt: string }
   | { ok: false; state: "refused" | "exists" | "off" | "retry"; code: string; message: string; /** For state "exists": a free name ("a (2).pdf") and the existing file's id to open instead. */ suggestedName?: string; existingItemId?: string };
 
 /**
@@ -620,7 +621,7 @@ export async function startTaskFileUpload(input: { projectId: string; taskId: st
     const clash = items.find((i) => i.name.toLowerCase() === p.data.fileName.toLowerCase());
     if (clash) return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Upload it as a new name, or open the existing one. Nothing was replaced.", suggestedName: suggestAlternativeName(p.data.fileName, items.map((i) => i.name)), existingItemId: clash.id };
     const s = await rt.deps.port.createUploadSession(lf.id, p.data.fileName);
-    return { ok: true, state: "ready", message: "", address: s.address, expiresAt: s.expiresAt, fileName: p.data.fileName };
+    return { ok: true, state: "ready", message: "", address: s.address, expiresAt: s.expiresAt, fileName: p.data.fileName, startedAt: new Date().toISOString() };
   } catch (e) {
     if (e instanceof CloudError && e.kind === "conflict") return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Nothing was replaced." };
     return { ok: false, state: "retry", code: "retry", message: `The upload could not be started (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was uploaded. Try again.` };
@@ -628,16 +629,27 @@ export async function startTaskFileUpload(input: { projectId: string; taskId: st
 }
 const BAD_FOLDER = { ok: false as const, state: "retry" as const, code: "retry", message: "Microsoft returned a folder that is not where it was asked to be. Nothing was created. Try again; the owner checks the setup if it repeats." };
 
+export type UploadCandidate = { id: string; name: string; sizeBytes: number; versionId: string | null };
 export type UploadRegistered =
   | { ok: true; state: "recorded"; message: string; fileId: string; item: { id: string; name: string; sizeBytes: number; versionId: string } }
+  /** "unconfirmed": there is no completion receipt (an interrupted or lost final reply). Nothing is recorded and nothing is re-sent; `candidates` are the same-name files now in the folder, for an EXPLICIT choice (recordTaskFileSelection). */
+  | { ok: false; state: "unconfirmed"; code: "unconfirmed"; message: string; candidates: UploadCandidate[] }
   | { ok: false; state: "not_found" | "refused" | "off" | "retry"; code: string; message: string };
 
+/** Is this recorded (kind cloud) project file already recorded by somebody else? A read as the signed-in person; a failed read is a retryable stop, never "no". */
+async function recordedByOther(client: SupabaseClient, wsId: string, itemId: string, me: string): Promise<"yes" | "no" | "unknown"> {
+  const r = await client.from("proj_files").select("id, uploaded_by").eq("kind", "cloud").eq("cloud_workspace_id", wsId).eq("cloud_item_id", itemId).is("deleted_at", null);
+  if (r.error) return "unknown";
+  return ((r.data ?? []) as { uploaded_by: string | null }[]).some((x) => x.uploaded_by && x.uploaded_by !== me) ? "yes" : "no";
+}
+
 /**
- * Step 2, after the browser finished the last slice: the SERVER finds the file by name in the task's language folder (the browser's own claim of an item id is never used), checks it is a real file of
- * this drive directly in that folder with the size that was uploaded, and records its exact revision (database). "not_found" after a lost final reply means: check the folder, do not re-send.
+ * Step 2, after the browser finished the last slice. The browser passes the item id from Microsoft's COMPLETION RECEIPT; the server uses it only as a hint and proves the item itself (verifyUploadedItem: library,
+ * the task's language folder, the exact name and size, a reported revision, created no earlier than the upload start), and refuses an item somebody else already recorded. WITHOUT a receipt nothing is
+ * recorded: state "unconfirmed" with the same-name files as candidates for an explicit choice, and nothing is sent again.
  */
-export async function registerTaskFileUpload(input: { projectId: string; taskId: string; language: "en" | "ar"; fileName: string; sizeBytes: number }): Promise<UploadRegistered> {
-  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), fileName: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).max(MICROSOFT_MAX_UPLOAD_BYTES) }).safeParse(input);
+export async function registerTaskFileUpload(input: { projectId: string; taskId: string; language: "en" | "ar"; fileName: string; sizeBytes: number; /** The `id` of the completion receipt (uploadFileToSession's result). */ itemId?: string; /** `startedAt` returned by startTaskFileUpload. */ startedAt?: string }): Promise<UploadRegistered> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), fileName: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).max(MICROSOFT_MAX_UPLOAD_BYTES), itemId: z.string().min(1).max(200).optional(), startedAt: z.string().max(40).optional() }).safeParse(input);
   if (!p.success) return { ok: false, state: "refused", code: "refused", message: "Missing file." };
   const nm = validateMicrosoftFileName(p.data.fileName);
   if (!nm.ok) return { ok: false, state: "refused", code: "file_type", message: nm.error };
@@ -648,20 +660,52 @@ export async function registerTaskFileUpload(input: { projectId: string; taskId:
   try {
     const lf = await findTaskFolder(rt, ws, p.data.taskId, p.data.language);
     if (!lf) return { ok: false, state: "not_found", code: "not_found", message: "The task's folder is not there. Nothing was recorded." };
-    const { items, complete } = await listFolder(rt, lf.id);
-    const hits = items.filter((i) => !i.isFolder && i.name.toLowerCase() === p.data.fileName.toLowerCase());
-    if (hits.length === 0) return { ok: false, state: "not_found", code: "not_found", message: complete ? "The file is not in the folder yet. If the upload just finished, wait a moment and check again; if it was interrupted, upload it again." : "The folder could not be read completely. Try again." };
-    if (hits.length > 1) return { ok: false, state: "refused", code: "ambiguous", message: "More than one file in the folder has this name, so none was recorded. Ask the owner to tidy the folder." };
-    const it = await rt.deps.port.getItem(hits[0]!.id);                                      // the authoritative read by id
-    if (!it || it.isFolder || it.isShortcut || it.driveId !== rt.deps.driveId || it.parentId !== lf.id) return { ok: false, state: "refused", code: "refused", message: "That item is not a file in this task's folder, so it was not recorded." };
-    if (!it.versionId || !it.etag) return { ok: false, state: "retry", code: "retry", message: "Microsoft has not reported the file's revision yet. Wait a moment and check again." };
-    if (it.size !== p.data.sizeBytes) return { ok: false, state: "retry", code: "size_differs", message: "The file in the folder is not the size that was uploaded yet. If the upload just finished, check again in a moment." };
-    const { data: auth } = await client.auth.getUser();
-    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: auth.user?.id ?? "", p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "uploaded", p_label: null });
+    if (!p.data.itemId) {
+      const { items, complete } = await listFolder(rt, lf.id);
+      if (!complete) return { ok: false, state: "retry", code: "retry", message: "The folder could not be read completely. Nothing was recorded. Try again." };
+      const candidates = items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId && i.name === p.data.fileName).map((i): UploadCandidate => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId }));
+      return { ok: false, state: "unconfirmed", code: "unconfirmed", message: UNCONFIRMED_MESSAGE, candidates };
+    }
+    const v = await verifyUploadedItem(rt.deps.port, { driveId: rt.deps.driveId, folderId: lf.id, name: p.data.fileName, sizeBytes: p.data.sizeBytes, itemId: p.data.itemId, startedAt: p.data.startedAt ?? null });
+    if (!v.ok) return { ok: false, state: v.code === "not_found" ? "not_found" : v.code === "retry" ? "retry" : "refused", code: v.code, message: v.message };
+    const it = v.item;
+    const { data: auth } = await client.auth.getUser(); const me = auth.user?.id ?? "";
+    const other = await recordedByOther(client, ws.id, it.id, me);
+    if (other === "unknown") return { ok: false, state: "retry", code: "retry", message: "Whether this file was already recorded could not be checked. Nothing was recorded. Try again." };
+    if (other === "yes") return { ok: false, state: "refused", code: "recorded_by_other", message: "This file was already recorded by someone else, so it was not recorded for you." };
+    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: me, p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "uploaded", p_label: null, p_ctag: it.contentTag });
     if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
     revalidatePath(`/projects/${p.data.projectId}`);
-    return { ok: true, state: "recorded", message: "The file is in the task's working folder.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId } };
+    return { ok: true, state: "recorded", message: "The file is in the task's working folder.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId! } };
   } catch (e) { return { ok: false, state: "retry", code: "retry", message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was recorded. Try again.` }; }
+}
+
+/**
+ * EXPLICIT selection of a file that is already in the task's language folder (for example after an "unconfirmed" upload): a fresh read by id proves it is a plain supported file directly in the folder with the
+ * revision the person saw, and records exactly that revision. A changed file is refused ("changed"): choose it again from a fresh list. Previous records and evidence are untouched.
+ */
+export async function recordTaskFileSelection(input: { projectId: string; taskId: string; language: "en" | "ar"; itemId: string; versionId: string }): Promise<UploadRegistered> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+  if (!p.success) return { ok: false, state: "refused", code: "refused", message: "Choose the file." };
+  const tg = await cloudTaskGate(p.data.projectId, p.data.taskId, p.data.language);
+  if ("stop" in tg) return { ok: false, state: tg.stop.off ? "off" : "retry", code: tg.stop.off ? "cloud_off" : "retry", message: tg.stop.message };
+  const { client, rt, ws } = tg.ok; const adm = admin();
+  if (!adm) return { ok: false, state: "retry", code: "retry", message: "The trusted server connection is not configured. Nothing was recorded." };
+  try {
+    const lf = await findTaskFolder(rt, ws, p.data.taskId, p.data.language);
+    if (!lf) return { ok: false, state: "not_found", code: "not_found", message: "The task's folder is not there. Nothing was recorded." };
+    const it = await rt.deps.port.getItem(p.data.itemId);
+    if (!it || it.isFolder || it.isShortcut || it.driveId !== rt.deps.driveId || it.parentId !== lf.id) return { ok: false, state: "refused", code: "refused", message: "That item is not a file in this task's folder, so it was not recorded." };
+    if (!validateMicrosoftFileName(it.name).ok) return { ok: false, state: "refused", code: "file_type", message: "That kind of file cannot be used here. Ask the owner to add this type if it is needed." };
+    if (!it.versionId || !it.etag) return { ok: false, state: "retry", code: "retry", message: "Microsoft has not reported the file's revision yet. Wait a moment and try again." };
+    if (it.versionId !== p.data.versionId) return { ok: false, state: "refused", code: "changed", message: "This file changed since the list was shown. Choose it again from the current list." };
+    if (it.size < 1) return { ok: false, state: "refused", code: "refused", message: "This file is empty, so it was not recorded." };
+    const { data: auth } = await client.auth.getUser();
+    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: auth.user?.id ?? "", p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "selected", p_label: null, p_ctag: it.contentTag });
+    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
+    revalidatePath(`/projects/${p.data.projectId}`);
+    return { ok: true, state: "recorded", message: "The file is selected.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId } };
+  } catch (e) { return { ok: false, state: "retry", code: "retry", message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was recorded. Try again.` }; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the working files with their submission state

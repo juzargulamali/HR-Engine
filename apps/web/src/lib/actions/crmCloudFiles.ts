@@ -7,6 +7,7 @@ import { crmCloudGate } from "@/lib/m365/crm-gate";
 import { isUnderRoot } from "@/lib/m365/service";
 import { CloudError, TEMP_ADDRESS_NOTICE, type CloudItem } from "@/lib/m365/types";
 import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
 import { suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
 import { openClearedCloudInput } from "@/lib/m365/crm-cloud-open";
 import { openWorkspaceFolder } from "./fileWorkspace";
@@ -60,7 +61,7 @@ async function folderFiles(rt: { deps: { port: { listChildren: (id: string, c: s
 }
 
 /** Start a DIRECT upload to the enquiry's Microsoft folder. Returns a temporary upload address for the BROWSER (shown once; never stored or logged). No bytes are accepted here. */
-export async function startEnquiryUpload(input: { opportunityId: string; name: string; purpose: "brief" | "other" }): Promise<Result<{ session: { address: string; expiresAt: string | null }; name: string }>> {
+export async function startEnquiryUpload(input: { opportunityId: string; name: string; purpose: "brief" | "other" }): Promise<Result<{ session: { address: string; expiresAt: string | null }; name: string; startedAt: string }>> {
   const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), purpose: z.string() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Choose the file to upload." };
   if (COMMERCIAL.has(p.data.purpose)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
@@ -73,35 +74,46 @@ export async function startEnquiryUpload(input: { opportunityId: string; name: s
     const existing = (await folderFiles(g.rt, g.ws.rootItemId, false)).found.map((i) => i.name);
     if (existing.some((n) => n.toLowerCase() === p.data.name.toLowerCase())) return { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict", suggestedName: suggestAlternativeName(p.data.name, existing) } as Result<never>;
     const s = await g.rt.deps.port.createUploadSession(g.ws.rootItemId, p.data.name);
-    return { ok: true, message: "", session: { address: s.address, expiresAt: s.expiresAt }, name: p.data.name };
+    return { ok: true, message: "", session: { address: s.address, expiresAt: s.expiresAt }, name: p.data.name, startedAt: new Date().toISOString() };
   } catch (e) { return e instanceof CloudError && e.kind === "conflict" ? { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict" } : { ok: false, message: `The upload could not be started (${kindOf(e)}). Nothing was changed. Try again.` }; }
 }
 
-/** After the browser finished (or reports an unconfirmed final slice): re-read the folder, find EXACTLY that name, and record that revision. The client never names an item id. */
-export async function registerEnquiryUpload(input: { opportunityId: string; name: string; purpose: "brief" | "other"; label?: string }): Promise<Result<{ fileId: string; itemId: string; versionId: string; name: string; sizeBytes: number }>> {
-  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), purpose: z.string(), label: z.string().max(200).optional() }).safeParse(input);
+/**
+ * After the browser finished. `itemId` is the id from Microsoft's COMPLETION RECEIPT and is only a hint: the server proves the item itself (verifyUploadedItem: library, directly in the enquiry's working folder,
+ * exact name and size, a reported revision, created no earlier than `startedAt`) and refuses an item somebody else already recorded. WITHOUT a receipt (an interrupted or lost final reply) nothing is recorded and
+ * nothing is sent again: code "unconfirmed" with `candidates` (same-name files now in the folder) for an EXPLICIT choice through selectEnquiryMicrosoftFile. The client never makes a name alone enough.
+ */
+export async function registerEnquiryUpload(input: { opportunityId: string; name: string; /** Required together with itemId. */ sizeBytes?: number; purpose: "brief" | "other"; label?: string; itemId?: string; startedAt?: string }): Promise<Result<{ fileId: string; itemId: string; versionId: string; name: string; sizeBytes: number }> | { ok: false; message: string; code: "unconfirmed"; candidates: { id: string; name: string; sizeBytes: number; versionId: string | null }[] }> {
+  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).optional(), purpose: z.string(), label: z.string().max(200).optional(), itemId: z.string().min(1).max(200).optional(), startedAt: z.string().max(40).optional() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Missing file." };
   if (COMMERCIAL.has(p.data.purpose)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
   if (!(PURPOSES as readonly string[]).includes(p.data.purpose)) return { ok: false, message: "Choose whether this is a client brief or another technical file." };
   if (!validateMicrosoftFileName(p.data.name).ok) return { ok: false, message: "That file name or type is not allowed. Ask the owner to add this type if it is needed.", code: "name" };
+  if (p.data.itemId && !p.data.sizeBytes) return { ok: false, message: "The size of the uploaded file is needed to confirm it. Nothing was recorded.", code: "refused" };
   const client = await db();
   const g = await crmCloudGate(client, p.data.opportunityId, "provision");
   if ("stop" in g) return g.stop;
   const adm = admin(); if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
   let item: CloudItem;
   try {
-    const hits = (await folderFiles(g.rt, g.ws.rootItemId, false)).found.filter((i) => i.name === p.data.name);
-    if (hits.length === 0) return { ok: false, message: "The file is not in the folder yet. If the upload was interrupted, check the folder before trying again.", code: "not_found" };
-    if (hits.length > 1) return { ok: false, message: "More than one file has that name, so it was not recorded. Ask the owner to check the folder.", code: "ambiguous" };
-    item = hits[0]!;
+    if (!p.data.itemId) {
+      const { found, incomplete } = await folderFiles(g.rt, g.ws.rootItemId, false);
+      if (incomplete) return { ok: false, message: "The folder could not be read completely. Nothing was recorded. Try again." };
+      return { ok: false, code: "unconfirmed", message: UNCONFIRMED_MESSAGE, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) };
+    }
+    const v = await verifyUploadedItem(g.rt.deps.port, { driveId: g.rt.deps.driveId, folderId: g.ws.rootItemId, name: p.data.name, sizeBytes: p.data.sizeBytes!, itemId: p.data.itemId, startedAt: p.data.startedAt ?? null });
+    if (!v.ok) return { ok: false, message: v.message, code: v.code };
+    item = v.item;
   } catch (e) { return { ok: false, message: `The folder could not be read (${kindOf(e)}). Nothing was recorded. Try again.` }; }
-  if (!item.versionId || !item.etag) return { ok: false, message: "The file's version could not be confirmed, so it was not recorded. Try again." };
-  const { data: au } = await client.auth.getUser();
-  const rec = await adm.rpc("crm_cloud_file_record", { p_actor: au.user?.id ?? null, p_workspace: g.ws.id, p_item: item.id, p_revision: item.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: p.data.purpose, p_origin: "uploaded", p_label: p.data.label ?? null });
+  const { data: au } = await client.auth.getUser(); const me = au.user?.id ?? "";
+  const other = await client.from("crm_files").select("id, uploaded_by").eq("cloud_item_id", item.id).eq("cloud_workspace_id", g.ws.id).is("deleted_at", null);
+  if (other.error) return { ok: false, message: "Whether this file was already recorded could not be checked. Nothing was recorded. Try again." };
+  if (((other.data ?? []) as { uploaded_by: string | null }[]).some((x) => x.uploaded_by && x.uploaded_by !== me)) return { ok: false, message: "This file was already recorded by someone else, so it was not recorded for you.", code: "recorded_by_other" };
+  const rec = await adm.rpc("crm_cloud_file_record", { p_actor: me || null, p_workspace: g.ws.id, p_item: item.id, p_revision: item.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: p.data.purpose, p_origin: "uploaded", p_label: p.data.label ?? null });
   if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be recorded.") };
-  try { await g.rt.deps.store.recordItem(g.ws.id, { driveItemId: item.id, name: item.name, etag: item.etag, versionId: item.versionId, size: item.size, purpose: "enquiry_file", taskId: null, language: null, state: "matched" }); } catch { /* an observation only: Check now records it again */ }
+  try { await g.rt.deps.store.recordItem(g.ws.id, { driveItemId: item.id, name: item.name, etag: item.etag!, versionId: item.versionId!, size: item.size, purpose: "enquiry_file", taskId: null, language: null, state: "matched" }); } catch { /* an observation only: Check now records it again */ }
   page(p.data.opportunityId);
-  return { ok: true, message: `${item.name} is saved in the Microsoft folder.`, fileId: String(rec.data), itemId: item.id, versionId: item.versionId, name: item.name, sizeBytes: item.size };
+  return { ok: true, message: `${item.name} is saved in the Microsoft folder.`, fileId: String(rec.data), itemId: item.id, versionId: item.versionId!, name: item.name, sizeBytes: item.size };
 }
 
 export type EnquiryMicrosoftFiles = {
@@ -142,6 +154,7 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   if (!req || req.opportunity_id !== p.data.opportunityId) { page(p.data.opportunityId); return { ok: false, message: STALE_REMOVED }; }
   if (req.kind === "purchase_order" || COMMERCIAL.has(req.kind)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
   if (Number(req.revision) !== p.data.expectedRevision) { page(p.data.opportunityId); return { ok: false, message: STALE_CHANGED }; }
+  if (req.file_id) return { ok: false, message: "This row already holds a file. Remove it first if it should be replaced; one row holds one file.", code: "slot_full" };   // one selected file per slot, enforced here
   let item: CloudItem | null;
   try {
     item = await g.rt.deps.port.getItem(p.data.itemId);
