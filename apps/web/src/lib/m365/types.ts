@@ -69,3 +69,25 @@ export class CloudError extends Error {
 
 /** The one sentence shown (and returned by the server action) while real protected submission is unavailable on the live adapter. */
 export const SUBMIT_UNAVAILABLE = "Submitting for review is not available yet for Microsoft folders. Your working files are not affected.";
+
+// ---- Microsoft-managed Projects files: results the server actions return (types and constants only; "use server" files may export nothing else) ----
+/** Largest single file the upload session path accepts (OneDrive and SharePoint allow 250 GB). The bytes never pass through the app, so this is not a memory limit. */
+export const MICROSOFT_MAX_UPLOAD_BYTES = 250 * 1024 * 1024 * 1024;
+/** How long an unfinished protected copy is waited for before "Submit again" starts a new attempt (the database decides; this is the wording only). */
+export const COPY_GRACE_MINUTES = 10;
+/**
+ * ready = the destination copy is verified and the evidence is registered (approvable); copying = the copy is not finished, press Check again; refused = a rule said no, nothing was copied or changed;
+ * changed = the working file was edited after it was submitted, so this submission cannot be approved (submit the new revision as a new version); retry = a temporary failure, nothing is wrong, try again;
+ * off = Microsoft file management is not switched on here; stale = this copy attempt can no longer finish (grace passed or replaced): Submit again; unavailable = cannot be done here.
+ */
+export type CloudSubmitState = "ready" | "copying" | "refused" | "changed" | "retry" | "off" | "stale" | "unavailable";
+export type CloudSubmitView = {
+  ok: boolean; state: CloudSubmitState; message: string;
+  /** Stable machine code for the UI/tests: ready, copying, cloud_off, not_verified, verification_expired, verification_changed, permissions_conflict, permissions_unreadable, owners_not_configured, protected_not_set_up,
+   *  source_missing, source_changed, source_unsupported, source_empty, busy, copy_failed, copy_ambiguous, copy_stale, copy_not_ready, refused, retry. */
+  code: string;
+  versionNo?: number; outputVersionId?: string;
+  canCheckAgain?: boolean; canSubmitAgain?: boolean; secondsLeft?: number;
+  /** True when the permission listing succeeded but cannot show everything: the submission relies on the owner's verification and is never described as proof. */
+  visibilityIncomplete?: boolean;
+};

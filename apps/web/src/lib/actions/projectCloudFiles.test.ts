@@ -1,0 +1,444 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeDrive } from "@/lib/m365/fake";
+import { IncompatibleScope } from "@/lib/m365/store";
+import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
+import type { Runtime } from "@/lib/m365/runtime";
+
+// Microsoft-managed Projects files: the metadata-evidence Protected submission, direct uploads and on-demand addresses, against the in-memory drive and an in-memory model of the database functions of
+// migration 20270126000100. SIMULATED: no Microsoft service and no database is contacted. The Supabase Storage mock counts every call: it must stay at zero.
+const state = vi.hoisted(() => ({ runtime: null as unknown, client: null as unknown, admin: null as unknown, storageCalls: 0 }));
+vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+vi.mock("@/lib/m365/context", () => ({
+  db: async () => state.client, adminClient: () => state.admin,
+  scopeOf: async (_c: unknown, kind: string, id: string) => ({ kind, id, companyId: "co-1", ref: "UAE-P-1", segments: ["Projects", "2027", "UAE-P-1"] }),
+  runtimeFor: async () => state.runtime,
+}));
+import { approveWithFreshCheck } from "@/lib/m365/approval";
+import { checkCloudSubmission, getCloudFileAddress, getSubmittedCopyAddress, listTaskSubmissions, listTaskWorkingFiles, registerTaskFileUpload, startTaskFileUpload, submitCloudExport } from "./fileWorkspace";
+
+const P = "00000000-0000-4000-8000-000000000001", T = "00000000-0000-4000-8000-000000000002";
+const SUBMITTER = "user-submitter", REVIEWER = "user-reviewer";
+const MIN = 60_000;
+const bytes = (n: number, seed = 1) => new Uint8Array(n).map((_, i) => (i * 7 + seed) & 255);
+
+type Row = Record<string, any>;
+/** An in-memory model of the metadata functions (claim, version, attempts, evidence, decision) with the same rules as the migration. */
+function fakeDb(actor: () => string) {
+  const t = { cloud: true, verification: "valid", now: Date.parse("2027-03-01T00:00:00Z"), seq: 0, calls: [] as string[], ws: "ws-1",
+    files: [] as Row[], claims: [] as Row[], versions: [] as Row[], subs: [] as Row[], attempts: [] as Row[], copies: [] as Row[], rpcFail: new Set<string>(), tasks: [{ id: T, project_id: P, output_label: "Opening video" }] as Row[] };
+  const id = (_p: string) => `00000000-0000-4000-8000-${String(100 + ++t.seq).padStart(12, "0")}`;
+  const err = (message: string) => ({ data: null, error: { message } });
+  const ok = (data: unknown) => ({ data, error: null });
+  const maxNo = (v: string) => Math.max(0, ...t.attempts.filter((a) => a.version_id === v).map((a) => a.attempt_no));
+  const current = (v: string, n: number) => n === maxNo(v);
+  const handlers: Record<string, (a: Row) => { data: unknown; error: { message: string } | null }> = {
+    file_cloud_enabled: () => ok(t.cloud),
+    file_protected_verification_state: () => ok(t.verification),
+    proj_project_handover_id: () => ok(null),
+    proj_pilot_submission_claim_meta: (a) => {
+      if (t.verification !== "valid") return err("The Protected folder has not been verified by the owner");
+      let c = t.claims.find((x) => x.key === a.p_client_key);
+      if (!c) { c = { key: a.p_client_key, task: a.p_task, item: a.p_item, rev: a.p_revision, etag: a.p_etag, ctag: a.p_ctag || null, size: a.p_size, language: a.p_language, state: "open", version_id: null, at: t.now, by: actor() }; t.claims.push(c); return ok({ state: "claimed" }); }
+      if (c.item !== a.p_item || c.rev !== a.p_revision || c.etag !== a.p_etag || c.ctag !== (a.p_ctag || null) || c.size !== a.p_size) return ok({ state: "mismatch" });
+      if (c.state === "done") return ok({ state: "done", version_id: c.version_id });
+      if (c.at < t.now - 5 * MIN) { c.at = t.now; return ok({ state: "claimed" }); }
+      return ok({ state: "busy" });
+    },
+    proj_pilot_submission_release: (a) => { t.claims = t.claims.filter((c) => !(c.key === a.p_client_key && c.state === "open")); return ok(null); },
+    proj_cloud_file_record: (a) => {
+      const ex = t.files.find((f) => f.cloud_item_id === a.p_item && f.cloud_revision === a.p_revision); if (ex) return ok(ex.id);
+      const f = { id: id("file"), project_id: P, kind: "cloud", cloud_item_id: a.p_item, cloud_revision: a.p_revision, cloud_etag: a.p_etag, original_name: a.p_name, size_bytes: a.p_size, deleted_at: null, origin: a.p_origin };
+      t.files.push(f); return ok(f.id);
+    },
+    proj_pilot_submit_task_output_meta: (a) => {
+      const c = t.claims.find((x) => x.key === a.p_client_key); if (!c) return err("This submission was not started here");
+      if (c.state === "done") return ok({ id: c.version_id, existing: true });
+      const f = t.files.find((x) => x.id === a.p_file); if (!f || f.cloud_item_id !== c.item || f.cloud_revision !== c.rev || f.cloud_etag !== c.etag) return err("That file is not the exact revision this submission was started with");
+      const v = { id: id("ver"), project_id: P, task_id: a.p_task, version_no: t.versions.length + 1, status: "awaiting", file_id: f.id, attached_at: "2027-03-01T00:00:00Z", note: a.p_note, submitted_by: actor() };
+      t.versions.push(v); t.subs.push({ version_id: v.id, claim: c }); c.state = "done"; c.version_id = v.id; return ok({ id: v.id, version_no: v.version_no });
+    },
+    proj_copy_attempt_start: (a) => {
+      const sub = t.subs.find((s) => s.version_id === a.p_version); if (!sub) return err("No pilot submission for this version");
+      if (t.copies.some((c) => c.version_id === a.p_version)) return ok({ state: "done" });
+      const last = t.attempts.filter((x) => x.version_id === a.p_version).sort((x, y) => y.attempt_no - x.attempt_no)[0];
+      if (last) {
+        if (last.state === "changed") return err("The source file changed after it was submitted. Submit it again as a new version");
+        if (last.state === "completed") return ok({ state: "done" });
+        if (last.state === "started") {
+          if (last.started_at > t.now - 10 * MIN) return ok({ state: "in_progress", attempt_no: last.attempt_no, folder_name: last.folder, dest_name: last.dest_name, folder_item_id: last.folder_item, seconds_left: Math.ceil((last.started_at + 10 * MIN - t.now) / 1000) });
+          last.state = "superseded";
+        }
+      }
+      const n = (last?.attempt_no ?? 0) + 1; const folder = `c-${a.p_version.replace(/-/g, "")}-${n}`;
+      t.attempts.push({ version_id: a.p_version, attempt_no: n, state: "started", started_at: t.now, folder, dest_name: a.p_dest_name, folder_item: null, claim: sub.claim });
+      return ok({ state: "started", attempt_no: n, folder_name: folder, dest_name: a.p_dest_name });
+    },
+    proj_copy_attempt_note_folder: (a) => {
+      const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt);
+      if (!x || x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt");
+      x.folder_item = a.p_folder_item; return ok(null);
+    },
+    proj_copy_attempt_mark: (a) => {
+      const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt); if (!x) return err("No such copy attempt");
+      if (x.state === a.p_state) return ok(null);
+      if (x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt");
+      x.state = a.p_state; return ok(null);
+    },
+    proj_cloud_copy_register: (a) => {
+      const x = t.attempts.find((y) => y.version_id === a.p_version && y.attempt_no === a.p_attempt); if (!x) return err("No such copy attempt");
+      const ex = t.copies.find((c) => c.version_id === a.p_version);
+      if (ex) { if (ex.attempt_no === a.p_attempt && ex.protected_item_id === a.p_dest_item) return ok(ex.id); return err("This version already has a protected copy"); }
+      if (x.state !== "started" || !current(a.p_version, a.p_attempt)) return err("This copy was replaced by a newer attempt, so it cannot be recorded");
+      const c = x.claim;
+      if (a.p_source_item !== c.item || a.p_source_revision !== c.rev || a.p_source_etag !== c.etag || (c.ctag && a.p_source_ctag !== c.ctag) || a.p_source_size !== c.size) return err("The source file is not the revision that was submitted");
+      if (a.p_dest_item === c.item) return err("must be a different item"); if (a.p_dest_size !== c.size) return err("not the same size");
+      const row = { id: id("copy"), version_id: a.p_version, attempt_no: a.p_attempt, state: "verified", evidence_kind: "metadata", sha256: null, protected_item_id: a.p_dest_item, protected_version_id: a.p_dest_revision, protected_etag: a.p_dest_etag, protected_ctag: a.p_dest_ctag || null, size_bytes: a.p_dest_size };
+      t.copies.push(row); x.state = "completed"; return ok(row.id);
+    },
+    proj_copy_attempt_state: (a) => {
+      if (t.copies.some((c) => c.version_id === a.p_version)) return ok({ state: "done", can_start_new: false });
+      const x = t.attempts.filter((y) => y.version_id === a.p_version).sort((p, q) => q.attempt_no - p.attempt_no)[0];
+      if (!x) return ok({ state: "none", can_start_new: true });
+      return ok({ state: x.state, attempt_no: x.attempt_no, started_at: new Date(x.started_at).toISOString(), seconds_left: x.state === "started" ? Math.max(0, Math.ceil((x.started_at + 10 * MIN - t.now) / 1000)) : null,
+        can_start_new: x.state !== "changed" && x.state !== "completed" && (x.state !== "started" || x.started_at <= t.now - 10 * MIN) });
+    },
+    proj_pilot_evidence_state: (a) => ok(!t.subs.some((s) => s.version_id === a.p_version) ? "none" : (t.copies.find((c) => c.version_id === a.p_version)?.state ?? "pending")),
+    proj_protected_copy_get: (a) => { const c = t.copies.find((x) => x.version_id === a.p_version); return ok(c ? { ...c, project_id: P } : null); },
+    proj_pilot_decide_approved_meta: (a) => {
+      const v = t.versions.find((x) => x.id === a.p_version); const c = t.copies.find((x) => x.version_id === a.p_version);
+      if (t.verification !== "valid") return err("The Protected folder has not been verified by the owner");
+      if (!v || !c) return err("The protected copy is not verified");
+      if (c.protected_item_id !== a.p_protected_item || c.protected_version_id !== a.p_protected_revision || c.protected_etag !== a.p_etag || c.size_bytes !== a.p_size) return err("The fresh check does not match the recorded copy");
+      if (a.p_actor === v.submitted_by) return err("You cannot approve your own submission");
+      v.status = "approved"; return ok({ id: v.id, status: "approved" });
+    },
+    proj_cloud_file_open: (a) => { const f = t.files.find((x) => x.id === a.p_file); return f ? ok({ project_id: P, drive_ref: "drive-test", item_id: f.cloud_item_id, revision: f.cloud_revision, name: f.original_name, size: f.size_bytes }) : err("Not allowed"); },
+  };
+  const table = (name: string): Row[] => name === "proj_files" ? t.files : name === "proj_task_output_versions" ? t.versions : name === "proj_tasks" ? t.tasks : [];
+  const from = (name: string) => {
+    let rows = table(name); const b: any = {
+      select: () => b, eq: (c: string, v: unknown) => { rows = rows.filter((r) => r[c] === v); return b; }, in: (c: string, vs: unknown[]) => { rows = rows.filter((r) => vs.includes(r[c])); return b; },
+      is: (c: string, v: unknown) => { rows = rows.filter((r) => (r[c] ?? null) === v); return b; }, order: (c: string, o: { ascending: boolean }) => { rows = [...rows].sort((x, y) => (o.ascending ? 1 : -1) * (x[c] - y[c])); return b; }, limit: () => b,
+      maybeSingle: async () => ({ data: rows[0] ?? null, error: null }), then: (res: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(res),
+    };
+    return b;
+  };
+  const rpc = async (fn: string, a: Row = {}) => { t.calls.push(fn); if (t.rpcFail.has(fn)) return err("unavailable"); const h = handlers[fn]; return h ? h(a) : err(`unexpected ${fn}`); };
+  return { t, call: (fn: string, a: Row) => handlers[fn]!(a), client: { rpc, from, auth: { getUser: async () => ({ data: { user: { id: actor() } } }) } } };
+}
+
+type Actor = typeof SUBMITTER | typeof REVIEWER;
+async function world(o: { cloud?: boolean; enabled?: boolean; hasWs?: boolean; wsThrows?: boolean } = {}) {
+  let actor: Actor = SUBMITTER;
+  const drive = new FakeDrive("drive-test");
+  drive.copyPollsUntilDone = 1;
+  const db = fakeDb(() => actor);
+  db.t.cloud = o.cloud ?? true;
+  let p = "root"; for (const seg of ["Projects", "2027", "UAE-P-1"]) p = (await drive.ensureFolder(p, seg)).id;
+  const ws = { id: "ws-1", driveRef: drive.driveId, rootItemId: p, pathKey: "Projects/2027/UAE-P-1" };
+  const store = { isEnabled: async () => o.enabled ?? true, authority: async () => "task" as const, getWorkspace: async () => { if (o.wsThrows) throw new IncompatibleScope(); return o.hasWs === false ? null : ws; },
+    lastChecked: async () => null, listRecorded: async () => [], recordItem: async () => undefined, bindWorkspace: async () => ws, getProtectedCopy: async () => null };
+  const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId, protectedOwnerIds: ["owner-1"], appId: "app-1", maxPolls: 3, pollIntervalMs: 0 }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root" };
+  state.runtime = rt; state.client = db.client;
+  state.admin = { rpc: db.client.rpc, storage: { from: () => { state.storageCalls++; throw new Error("Supabase Storage must not be used for Microsoft-managed files"); } } };
+  const lf = await drive.ensureFolder((await drive.ensureFolder((await drive.ensureFolder(p, "Work")).id, T)).id, "en");
+  const src = drive.put(lf.id, "opening.mp4", bytes(2000));
+  drive.requests.length = 0;
+  return { drive, db, ws, lf, src, as: (a: Actor) => { actor = a; }, rt };
+}
+type W = Awaited<ReturnType<typeof world>>;
+const submit = (w: W, over: Record<string, unknown> = {}) => submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId!, ...over });
+const check = (w: W, outputVersionId: string) => checkCloudSubmission({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId!, outputVersionId });
+beforeEach(() => { state.runtime = null; state.client = null; state.admin = null; state.storageCalls = 0; });
+const noBytesRelayed = (w: W) => { expect(w.drive.bytesRelayedThroughServer).toBe(0); expect(w.drive.stop("readVersion")).toBe(0); expect(state.storageCalls).toBe(0); };
+
+describe("gates: nothing is contacted unless Microsoft management is on for this person, record and company", () => {
+  it("environment switch OFF: no database claim and no cloud call", async () => {
+    const w = await world(); state.runtime = { off: true, reason: "The Microsoft file integration is switched off." };
+    expect(await submit(w)).toMatchObject({ ok: false, state: "off" }); expect(w.drive.requests).toEqual([]); expect(w.db.t.calls).toEqual([]);
+  });
+  it("not enrolled (listed person or record): refused, zero cloud, no claim", async () => {
+    const w = await world({ enabled: false });
+    expect(await submit(w)).toMatchObject({ ok: false, state: "off" }); expect(w.drive.requests).toEqual([]); expect(w.db.t.calls).not.toContain("proj_pilot_submission_claim_meta");
+    for (const r of [await startTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "a.mp4", sizeBytes: 10 }), await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "a.mp4", sizeBytes: 10 })]) expect(r.ok).toBe(false);
+    expect(w.drive.requests).toEqual([]);
+  });
+  it("wrong company / site: a workspace of another library and a company whose cloud switch is OFF never reach Microsoft", async () => {
+    const other = await world({ wsThrows: true });
+    expect(await submit(other)).toMatchObject({ ok: false }); expect(other.drive.requests).toEqual([]);
+    const off = await world({ cloud: false });
+    expect(await startTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "a.mp4", sizeBytes: 10 })).toMatchObject({ ok: false, state: "off", code: "cloud_off" });
+    expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "a.mp4", sizeBytes: 10 })).toMatchObject({ ok: false, state: "off" });
+    expect(off.drive.requests).toEqual([]);
+  });
+  it("cloud OFF keeps the old path exactly: the live adapter still refuses with the old sentence and no Microsoft claim is made", async () => {
+    const w = await world({ cloud: false }); w.drive.provesProtection = false;
+    expect(await submit(w)).toMatchObject({ ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE });
+    expect(w.db.t.calls).not.toContain("proj_pilot_submission_claim_meta");
+  });
+  it("a FAILED read of the cloud switch says it could not be checked, never off and never on", async () => {
+    const w = await world(); w.db.t.rpcFail.add("file_cloud_enabled");
+    expect(await submit(w)).toMatchObject({ ok: false, state: "retry", message: expect.stringMatching(/could not be checked/) }); expect(w.drive.stop("startCopy")).toBe(0);
+  });
+});
+
+describe("direct upload of a working file (no byte through the server)", () => {
+  const start = (name: string, sizeBytes: number) => startTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: name, sizeBytes });
+  it("creates a session, the browser PUTs straight to it, and the server records the exact revision it finds in the folder", async () => {
+    const w = await world();
+    const s = await start("brief.pdf", 1000);
+    expect(s).toMatchObject({ ok: true, state: "ready" }); if (!s.ok) throw new Error("x");
+    expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "brief.pdf", sizeBytes: 1000 })).toMatchObject({ ok: false, state: "not_found" });   // nothing uploaded yet
+    const put = await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, 5));
+    expect(put.status).toBe(201);
+    const r = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "brief.pdf", sizeBytes: 1000 });
+    expect(r).toMatchObject({ ok: true, state: "recorded", item: { name: "brief.pdf", sizeBytes: 1000 } });
+    expect(w.db.t.files.at(-1)).toMatchObject({ original_name: "brief.pdf", origin: "uploaded", size_bytes: 1000 });
+    expect(w.drive.directUploadBytes).toBe(1000); noBytesRelayed(w);
+    expect(JSON.stringify(w.db.t)).not.toContain("fake-upload");                              // the upload address is never persisted
+  });
+  it("a different size than the one uploaded is not recorded (a half-finished or replaced file)", async () => {
+    const w = await world(); w.drive.put(w.lf.id, "x.pdf", bytes(900));
+    expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "x.pdf", sizeBytes: 1000 })).toMatchObject({ ok: false, code: "size_differs" });
+    expect(w.db.t.files).toHaveLength(0);
+  });
+  it("a name already in the folder is refused with a free alternative and the existing file; nothing is replaced", async () => {
+    const w = await world();
+    const r = await start("OPENING.mp4", 100);
+    expect(r).toMatchObject({ ok: false, state: "exists", suggestedName: "OPENING (2).mp4", existingItemId: w.src.id }); expect(w.drive.stop("createUploadSession")).toBe(0);
+  });
+  it("a refused or unknown type, an empty file and a path in the name never get a session", async () => {
+    const w = await world();
+    for (const [n, s] of [["run.exe", 10], ["a.pdf.exe", 10], ["../x.pdf", 10], ["noextension", 10], ["a.pdf", 0], ["a.weird", 10]] as const) expect((await start(n, s)).ok).toBe(false);
+    expect(w.drive.stop("createUploadSession")).toBe(0);
+  });
+  it("a session that conflicts at creation, or a Microsoft failure, is a plain refusal, never an address", async () => {
+    const w = await world(); w.drive.failNext({ op: "createUploadSession", kind: "unavailable", times: 1 });
+    expect(await start("a.mp4", 10)).toMatchObject({ ok: false, state: "retry" });
+  });
+});
+
+describe("protected submission with metadata evidence", () => {
+  it("happy path: claim, permission gate, version, attempt, claim-unique folder, server-side copy, exact destination, evidence; zero bytes through the server and zero Storage calls", async () => {
+    const w = await world();
+    const r = await submit(w);
+    expect(r).toMatchObject({ ok: true, state: "verified", cloud: { state: "ready", code: "ready", versionNo: 1 } });
+    expect(w.db.t.calls.filter((c) => c === "proj_pilot_submission_claim_meta")).toHaveLength(1);
+    expect(w.db.t.calls.indexOf("proj_pilot_submission_claim_meta")).toBeLessThan(w.db.t.calls.indexOf("proj_copy_attempt_start"));
+    expect(w.drive.stop("permissionsView")).toBeGreaterThanOrEqual(1);
+    expect(w.drive.requests.indexOf("permissionsView")).toBeLessThan(w.drive.requests.indexOf("startCopy"));
+    expect(w.db.t.copies).toHaveLength(1);
+    expect(w.db.t.copies[0]!).toMatchObject({ evidence_kind: "metadata", sha256: null, size_bytes: 2000, attempt_no: 1 });
+    const dest = await w.drive.getItem(w.db.t.copies[0]!.protected_item_id);
+    expect(dest).toMatchObject({ name: "opening.mp4", size: 2000 }); expect((await w.drive.getItem(dest!.parentId!))!.name).toMatch(/^c-[0-9a-f]{32}-1$/);
+    expect(await w.drive.listChildren(w.src.parentId!, null)).toBeTruthy();                   // the working file is untouched
+    expect((await w.drive.getItem(w.src.id))!.etag).toBe(w.src.etag); noBytesRelayed(w);
+  });
+  it("a second click after success finds the same version and starts no second copy", async () => {
+    const w = await world(); await submit(w); const copies = w.drive.stop("startCopy");
+    expect(await submit(w)).toMatchObject({ ok: true, cloud: { state: "ready" } }); expect(w.drive.stop("startCopy")).toBe(copies); expect(w.db.t.versions).toHaveLength(1);
+  });
+  it("two simultaneous clicks: one version, one attempt, one copy", async () => {
+    const w = await world();
+    const [a, b] = await Promise.all([submit(w), submit(w)]);
+    expect(w.db.t.versions).toHaveLength(1); expect(w.db.t.attempts).toHaveLength(1); expect(w.drive.stop("startCopy")).toBe(1);
+    expect([a.cloud?.state, b.cloud?.state].some((s) => s === "ready")).toBe(true);
+  });
+  it("an UNREADABLE permission view refuses with a retryable message before anything is written, releases the claim, and the retry works", async () => {
+    const w = await world(); w.drive.setPermissions(w.drive.protectedRootId, { readable: false });
+    const r = await submit(w);
+    expect(r.cloud).toMatchObject({ ok: false, state: "retry", code: "permissions_unreadable" }); expect(w.drive.stop("ensureFolder")).toBe(0); expect(w.drive.stop("startCopy")).toBe(0); expect(w.db.t.versions).toHaveLength(0);
+    w.drive.setPermissions(w.drive.protectedRootId, { readable: true, complete: true, entries: [] });
+    expect(await submit(w)).toMatchObject({ ok: true, cloud: { state: "ready" } });           // not stuck "busy"
+  });
+  it("a visible conflict (sharing link, foreign person, foreign inheritance) refuses and names the reason", async () => {
+    for (const entries of [[{ kind: "link", roles: ["read"] }], [{ kind: "user", id: "stranger", roles: ["read"] }], [{ kind: "user", id: "owner-1", roles: ["owner"], inheritedFromId: "library" }]] as const) {
+      const w = await world(); w.drive.setPermissions(w.drive.protectedRootId, { readable: true, complete: true, entries: entries as never });
+      const r = await submit(w);
+      expect(r.cloud).toMatchObject({ ok: false, state: "refused", code: "permissions_conflict" }); expect(w.drive.stop("startCopy")).toBe(0); expect(w.db.t.copies).toHaveLength(0);
+    }
+  });
+  it("a successful but incomplete listing proceeds under a valid owner verification and is reported as incomplete, never as proof", async () => {
+    const w = await world(); w.drive.setPermissions(w.drive.protectedRootId, { readable: true, complete: false, entries: [{ kind: "user", id: "owner-1", roles: ["owner"] }] });
+    const r = await submit(w);
+    expect(r.cloud).toMatchObject({ ok: true, state: "ready", visibilityIncomplete: true }); expect(r.message).toMatch(/not proof/);
+  });
+  it("a destination folder that Microsoft shows as shared stops the copy before it starts, and 'Submit again' is allowed at once", async () => {
+    const w = await world(); const pf = await w.drive.ensureFolder(w.drive.protectedRootId, "UAE-P-1"); w.drive.setPermissions(pf.id, { readable: true, complete: true, entries: [{ kind: "link", roles: ["read"] }] });
+    const r = await submit(w);
+    expect(r.cloud).toMatchObject({ ok: false, code: "permissions_conflict" }); expect(w.drive.stop("startCopy")).toBe(0);
+    expect(w.db.t.attempts[0]!).toMatchObject({ state: "abandoned" });
+  });
+  it("an EXPIRED, changed or missing owner verification refuses before any claim, write or copy", async () => {
+    for (const [v, code] of [["expired", "verification_expired"], ["changed", "verification_changed"], ["not_verified", "not_verified"]] as const) {
+      const w = await world(); w.db.t.verification = v;
+      expect((await submit(w)).cloud).toMatchObject({ ok: false, state: "refused", code }); expect(w.drive.stop("ensureFolder") + w.drive.stop("permissionsView") + w.drive.stop("startCopy") + w.drive.stop("createUploadSession")).toBe(0); expect(w.db.t.calls).not.toContain("proj_pilot_submission_claim_meta");
+    }
+  });
+  it("owners not configured on the server: refused (nothing can be judged), nothing copied", async () => {
+    const w = await world(); (w.rt as { deps: { protectedOwnerIds: string[] } }).deps.protectedOwnerIds = [];
+    expect((await submit(w)).cloud).toMatchObject({ ok: false, code: "owners_not_configured" }); expect(w.drive.stop("startCopy")).toBe(0);
+  });
+  it("a file that changed since it was listed, a folder, an unsupported name and an empty file are refused before a claim", async () => {
+    const w = await world();
+    expect(await submit(w, { versionId: "old-version" })).toMatchObject({ ok: false, cloud: { code: "source_changed" } });
+    const exe = w.drive.put(w.lf.id, "tool.exe", bytes(10)); expect((await submit(w, { itemId: exe.id, versionId: exe.versionId })).cloud).toMatchObject({ ok: false, code: "source_unsupported" });
+    const outside = w.drive.put(w.ws.rootItemId, "elsewhere.mp4", bytes(10)); expect((await submit(w, { itemId: outside.id, versionId: outside.versionId })).cloud).toMatchObject({ ok: false, code: "source_missing" });
+    expect(w.db.t.calls).not.toContain("proj_pilot_submission_claim_meta");
+  });
+
+  describe("an unfinished copy", () => {
+    async function slow() { const w = await world(); w.drive.copyMaterialisesAtCompletion = true; w.drive.copyPollsUntilDone = 1000; return w; }
+    it("returns 'copying' within the bounded polling and does not hold the request for the whole copy; Check again after the copy lands registers the evidence", async () => {
+      const w = await slow();
+      const r = await submit(w);
+      expect(r).toMatchObject({ ok: true, state: "pending", cloud: { state: "copying", code: "copying", canCheckAgain: true } }); expect(w.drive.stop("getCopyStatus")).toBeLessThanOrEqual(3);
+      expect(w.db.t.copies).toHaveLength(0);
+      expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked" });   // pending evidence is never approvable
+      expect(await check(w, r.cloud!.outputVersionId!)).toMatchObject({ ok: true, cloud: { state: "copying" } }); expect(w.drive.stop("startCopy")).toBe(1);   // still running: no second copy
+      w.drive.settleCopies();                                                                   // the copy lands late
+      expect(await check(w, r.cloud!.outputVersionId!)).toMatchObject({ ok: true, state: "verified", cloud: { state: "ready" } });
+      expect(w.db.t.copies).toHaveLength(1); expect(w.drive.stop("startCopy")).toBe(1); noBytesRelayed(w);
+    });
+    it("a lost reply to the copy request (it started, the answer was lost) is found by Check again, with no second copy", async () => {
+      const w = await world(); w.drive.failNext({ op: "startCopy", kind: "timeout", times: 1, lostSuccess: true });
+      const r = await submit(w);
+      expect(r.cloud).toMatchObject({ ok: true, state: "copying", canCheckAgain: true });
+      expect(await check(w, r.cloud!.outputVersionId!)).toMatchObject({ ok: true, cloud: { state: "ready" } }); expect(w.drive.stop("startCopy")).toBe(1);
+    });
+    it("the source edited DURING the copy: nothing is registered, the attempt is 'changed', and the version can never be approved", async () => {
+      const w = await slow();
+      const r = await submit(w); const vid = r.cloud!.outputVersionId!;
+      w.drive.edit(w.src.id, bytes(2000, 99)); w.drive.settleCopies();                          // someone saves the working file, then the (old) copy lands
+      const c = await check(w, vid);
+      expect(c).toMatchObject({ ok: false, cloud: { state: "changed", code: "source_changed" } });
+      expect(w.db.t.copies).toHaveLength(0); expect(w.db.t.attempts[0]!).toMatchObject({ state: "changed" });
+      expect(await check(w, vid)).toMatchObject({ cloud: { state: "changed" } });                // stays changed
+      expect(await approveFor(w, vid)).toMatchObject({ kind: "blocked" });
+    });
+    it("the source edited while polling and the copy completed in the same request: not registered either", async () => {
+      const w = await world(); const orig = w.drive.getCopyStatus.bind(w.drive);
+      w.drive.getCopyStatus = async (h) => { const s = await orig(h); w.drive.edit(w.src.id, bytes(2000, 7)); return s; };
+      const r = await submit(w);
+      expect(r.cloud).toMatchObject({ ok: false, state: "changed" }); expect(w.db.t.copies).toHaveLength(0);
+    });
+    it("an abandoned copy (10-minute grace passed) is never used: Submit again makes a NEW attempt and the old attempt can no longer register", async () => {
+      const w = await slow();
+      const r1 = await submit(w); const vid = r1.cloud!.outputVersionId!;
+      w.db.t.now += 11 * MIN;
+      expect(await check(w, vid)).toMatchObject({ ok: false, cloud: { state: "stale", code: "copy_stale", canSubmitAgain: true } });   // nothing in the folder after the grace
+      w.db.t.now += 0;
+      const r2 = await submit(w);
+      expect(r2.cloud).toMatchObject({ state: "copying" }); expect(w.db.t.attempts.map((a) => [a.attempt_no, a.state])).toEqual([[1, "ambiguous"], [2, "started"]]);
+      w.drive.settleCopies();                                                                   // BOTH copies land, in their own folders
+      expect(await check(w, vid)).toMatchObject({ ok: true, cloud: { state: "ready" } });
+      expect(w.db.t.copies).toHaveLength(1); expect(w.db.t.copies[0]!.attempt_no).toBe(2);
+      const dest = await w.drive.getItem(w.db.t.copies[0]!.protected_item_id); expect((await w.drive.getItem(dest!.parentId!))!.name).toMatch(/-2$/);
+      expect(w.db.call("proj_cloud_copy_register", { p_version: vid, p_attempt: 1, p_dest_item: "late-copy" }).error).toBeTruthy();   // the old attempt cannot register a second candidate
+      expect(w.db.t.versions).toHaveLength(1);
+    });
+    it("Submit again after the grace even while the first copy is still unknown supersedes it (one version, one evidence)", async () => {
+      const w = await slow(); const r1 = await submit(w); w.db.t.now += 11 * MIN;
+      const r2 = await submit(w); expect(r2.cloud!.outputVersionId).toBe(r1.cloud!.outputVersionId); expect(w.db.t.versions).toHaveLength(1); expect(w.db.t.attempts[0]!).toMatchObject({ state: "superseded" });
+    });
+    it("two files in the claim-unique folder, or a mismatching size, are ambiguous: refused, nothing registered, nothing deleted", async () => {
+      const w = await world(); w.drive.copyMaterialisesAtCompletion = true; w.drive.copyPollsUntilDone = 1000;
+      const r = await submit(w); const folder = [...(await w.drive.listChildren((await w.drive.listChildren(w.drive.protectedRootId, null)).items[0]!.id, null)).items][0]!;
+      w.drive.settleCopies(); w.drive.put(folder.id, "intruder.mp4", bytes(5));
+      expect(await check(w, r.cloud!.outputVersionId!)).toMatchObject({ ok: false, cloud: { state: "stale", code: "copy_ambiguous", canSubmitAgain: true } });
+      expect(w.db.t.copies).toHaveLength(0); expect(w.drive.stop("listChildren")).toBeGreaterThan(0);
+    });
+    it("a refused copy request (conflict) frees the attempt so Submit again works at once", async () => {
+      const w = await world(); const orig = w.drive.startCopy.bind(w.drive); let n = 0;
+      w.drive.startCopy = async (...a) => { if (n++ === 0) { const { CloudError } = await import("@/lib/m365/types"); throw new CloudError("throttled", "slow down"); } return orig(...a); };
+      expect((await submit(w)).cloud).toMatchObject({ ok: false, state: "retry", canSubmitAgain: true });
+      expect(await submit(w)).toMatchObject({ ok: true, cloud: { state: "ready" } });
+      expect(w.db.t.attempts.map((a) => a.state)).toEqual(["abandoned", "completed"]);
+    });
+  });
+});
+
+async function approveFor(w: W, versionId: string) { w.as(REVIEWER); try { return await approveWithFreshCheck(P, versionId, null); } finally { w.as(SUBMITTER); } }
+
+describe("approval: a fresh verification of the exact destination revision before the decision", () => {
+  it("exact revision approves (reviewer), once; no bytes are read", async () => {
+    const w = await world(); const r = await submit(w);
+    expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "done", data: { status: "approved" } });
+    expect(w.drive.stop("getItem")).toBeGreaterThan(0); noBytesRelayed(w);
+  });
+  it("anti-self-approval is preserved: the submitter cannot approve their own submission", async () => {
+    const w = await world(); const r = await submit(w);
+    const x = await approveWithFreshCheck(P, r.cloud!.outputVersionId!, null);                // acting as the submitter
+    expect(x).toMatchObject({ kind: "blocked", message: expect.stringMatching(/own submission/) }); expect(w.db.t.versions[0]!.status).toBe("awaiting");
+  });
+  it("a destination edited, replaced or moved after it was recorded is refused: nothing is approved", async () => {
+    for (const mutate of ["edit", "remove", "move"] as const) {
+      const w = await world(); const r = await submit(w); const id = w.db.t.copies[0]!.protected_item_id;
+      if (mutate === "edit") w.drive.edit(id, bytes(2000, 3)); else if (mutate === "remove") w.drive.remove(id); else w.drive.move(id, w.lf.id);
+      expect(await approveFor(w, r.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked" }); expect(w.db.t.versions[0]!.status).toBe("awaiting");
+    }
+  });
+  it("an unreadable or conflicting permission view at the decision, or an expired verification, refuses (retryable where it is only unreadable)", async () => {
+    const a = await world(); const ra = await submit(a); a.drive.setPermissions(a.db.t.copies[0]!.protected_item_id, { readable: false });
+    expect(await approveFor(a, ra.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/try again/i) });
+    const b = await world(); const rb = await submit(b); b.drive.setPermissions(b.db.t.copies[0]!.protected_item_id, { readable: true, complete: true, entries: [{ kind: "link", roles: ["read"] }] });
+    expect(await approveFor(b, rb.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/sharing link/) });
+    const c = await world(); const rc = await submit(c); c.db.t.verification = "expired";
+    expect(await approveFor(c, rc.cloud!.outputVersionId!)).toMatchObject({ kind: "blocked", message: expect.stringMatching(/verification/) });
+    for (const x of [a, b, c]) expect(x.db.t.versions[0]!.status).toBe("awaiting");
+  });
+});
+
+describe("reviewer addresses, listings and previous submissions", () => {
+  it("a recorded working file gets a temporary address on demand: nothing is stored, no byte relayed, and a missing/other-project file is refused", async () => {
+    const w = await world();
+    const fileId = w.db.call("proj_cloud_file_record", { p_item: w.src.id, p_revision: w.src.versionId, p_etag: w.src.etag, p_name: "opening.mp4", p_size: 2000, p_origin: "selected" }).data as string;
+    const a = await getCloudFileAddress(P, fileId);
+    expect(a).toMatchObject({ ok: true, name: "opening.mp4" }); if (!a.ok) throw new Error("x");
+    expect(w.drive.handleDownloadRequest(a.address).status).toBe(200); expect(JSON.stringify(w.db.t)).not.toContain("fake-download"); noBytesRelayed(w);
+    expect(await getCloudFileAddress(P, "00000000-0000-4000-8000-0000000000ff")).toMatchObject({ ok: false });
+    w.drive.move(w.src.id, w.drive.protectedRootId);
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "refused" });   // moved out of the working folder
+  });
+  it("the Protected copy opens only while it is still exactly the recorded revision", async () => {
+    const w = await world(); const r = await submit(w); const vid = r.cloud!.outputVersionId!;
+    expect(await getSubmittedCopyAddress(P, vid)).toMatchObject({ ok: true, name: "opening.mp4" });
+    w.drive.edit(w.db.t.copies[0]!.protected_item_id, bytes(2000, 3));
+    expect(await getSubmittedCopyAddress(P, vid)).toMatchObject({ ok: false, state: "changed" });
+    expect(await getSubmittedCopyAddress(P, "00000000-0000-4000-8000-0000000000fe")).toMatchObject({ ok: false });
+  });
+  it("the working files list says which revision is already submitted, earlier submissions of the same file, and says so when the flags cannot be read", async () => {
+    const w = await world(); await submit(w);
+    let l = await listTaskWorkingFiles(P, T, "en");
+    expect(l.files![0]).toMatchObject({ name: "opening.mp4", submitted: { versionNo: 1, status: "awaiting" }, earlierSubmissions: 0 }); expect(l.latestVersionNo).toBe(1);
+    w.drive.edit(w.src.id, bytes(2100, 4));                                                   // a new revision: not yet submitted, one earlier submission
+    l = await listTaskWorkingFiles(P, T, "en");
+    expect(l.files![0]).toMatchObject({ submitted: null, earlierSubmissions: 1 });            // the new revision is not submitted; one earlier revision was
+    const w2 = await world(); w2.db.t.rpcFail.add("file_cloud_enabled");
+    expect((await listTaskWorkingFiles(P, T, "en")).flagsUnavailable).toBe(true);
+  });
+  it("a revised submission is a NEW version: the new revision is claimed and copied under its own key, and the first stays as it was", async () => {
+    const w = await world(); const r1 = await submit(w);
+    const rev = w.drive.edit(w.src.id, bytes(2100, 4));
+    const r2 = await submit(w, { versionId: rev.versionId, expectedCurrent: 1 });
+    expect(r2).toMatchObject({ ok: true, cloud: { state: "ready", versionNo: 2 } }); expect(r2.cloud!.outputVersionId).not.toBe(r1.cloud!.outputVersionId);
+    expect(w.db.t.copies.map((c) => c.size_bytes)).toEqual([2000, 2100]); noBytesRelayed(w);
+    const list = await listTaskSubmissions(P, T);
+    expect(list.versions!.map((v) => [v.versionNo, v.evidence, v.fileName])).toEqual([[2, "verified", "opening.mp4"], [1, "verified", "opening.mp4"]]);
+  });
+});
+
+describe("the whole flow moves no bytes through the server and touches no Supabase Storage", () => {
+  it("upload + submit + approve + open: bytesRelayedThroughServer 0, zero readVersion, zero storage calls", async () => {
+    const w = await world();
+    const s = await startTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "grade.mov", sizeBytes: 3000 }); if (!s.ok) throw new Error("x");
+    await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-2999/3000" }, bytes(3000, 8));
+    const reg = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "grade.mov", sizeBytes: 3000 }); if (!reg.ok) throw new Error("x");
+    const sub = await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: reg.item.id, versionId: reg.item.versionId });
+    expect(sub.cloud).toMatchObject({ state: "ready" });
+    expect(await approveFor(w, sub.cloud!.outputVersionId!)).toMatchObject({ kind: "done" });
+    const open = await getSubmittedCopyAddress(P, sub.cloud!.outputVersionId!); expect(open.ok).toBe(true);
+    expect(w.drive.directUploadBytes).toBe(3000); noBytesRelayed(w);
+    expect(w.drive.requests.filter((r) => r === "readVersion")).toEqual([]);
+  });
+});
