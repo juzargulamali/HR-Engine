@@ -134,35 +134,46 @@ const EMP_ID = () => uid(EMP);
 function sessionGate(page) { // request 1 and 2 are held; the script answers them. Later requests go to the server.
   const held = []; let n = 0;
   page.route("**/api/session**", (route) => { n++; if (n <= 2) held.push({ route, n }); else route.continue(); });
-  return { count: () => n, answer: async (k, body) => { const h = held.find((x) => x.n === k); if (!h) return false; if (body) await h.route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }); else await h.route.continue(); return true; } };
+  return { count: () => n, answer: async (k, body, status = 200) => { const h = held.find((x) => x.n === k); if (!h) return false; if (body) await h.route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }); else await h.route.continue(); return true; } };
 }
-{ // ordering 1: a SILENT check (old account) is pending, the replacement account's shell loads, the old answer finishes: a fresh check must follow and the first tab must leave
-  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering one draft");
-  const gate = sessionGate(page); await away(page); await back(page); await settle(800); // first return: the silent check is out (held)
-  await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
-  const during = await cover(page); const before = gate.count();
-  await gate.answer(1, { userId: await EMP_ID() }); // the old answer: "still the first account"
-  await settle(300);
-  ok("[ordering 1: silent check pending, newer signal, old answer] a fresh check follows (not lost)", before === 1 && await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 4000 && gate.count() < 2) await settle(100); return gate.count() >= 2; })(), `requests asked: ${gate.count()}`);
-  await gate.answer(2); await settle(2000); // the real server answers the follow-up: the replacement account
-  const st = await leftEarlier(page, "ordering one draft"); const who = await whoIs(page);
-  ok("[ordering 1] the first tab leaves the earlier account and opens the replacement account; the silent path stayed uncovered", during.attr === null && st.path === "/" && !st.draftThere && who === MGR_ID(), JSON.stringify({ ...st, who, coverWhilePending: during.attr }));
-  await ctx.close();
+/** The identity the page actually RENDERS (the account menu text), apart from what the server session says. */
+const rendered = (page) => page.evaluate(() => ({ mgr: document.body.textContent.includes("mgr@e2e.local"), emp: document.body.textContent.includes("emp@e2e.local") }));
+// The OLDER answer, held and then answered by the script: "still the first account" or "temporarily unavailable". A newer account-change signal arrives meanwhile; it must not be lost either way.
+const OLDER = [["same", async () => [{ userId: await EMP_ID() }, 200]], ["unavailable", async () => [{ state: "unavailable" }, 503]]];
+for (const [oname, olderAnswer] of OLDER) {
+  { // ordering 1: a SILENT check (old account) is pending, the replacement account's shell loads, the old answer finishes: a fresh check must follow and the first tab must leave
+    const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering one draft");
+    const gate = sessionGate(page); await away(page); await back(page); await settle(800); // first return: the silent check is out (held)
+    await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
+    const during = await cover(page); const before = gate.count();
+    const [body, status] = await olderAnswer(); await gate.answer(1, body, status); // the old answer
+    ok(`[ordering 1, older '${oname}': silent check pending, newer signal] a fresh check follows (not lost)`, before === 1 && await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 4000 && gate.count() < 2) await settle(100); return gate.count() >= 2; })(), `requests asked: ${gate.count()}`);
+    await gate.answer(2); await settle(2000); // the real server answers the follow-up: the replacement account
+    const st = await leftEarlier(page, "ordering one draft"); const who = await whoIs(page); const shown = await rendered(page);
+    ok(`[ordering 1, older '${oname}'] the first tab leaves and opens the replacement: server session, RENDERED identity and no earlier text; the silent path stayed uncovered`, during.attr === null && st.path === "/" && !st.draftThere && who === MGR_ID() && shown.mgr && !shown.emp, JSON.stringify({ ...st, who, rendered: shown, coverWhilePending: during.attr }));
+    await ctx.close();
+  }
+  { // ordering 2: a COVERED confirmation (page restored) is pending for the old account, the replacement account's shell loads, the old answer must NOT release or settle the cover
+    const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering two draft");
+    const gate = sessionGate(page);
+    await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))); await restored(page); await settle(600);
+    const covered1 = (await cover(page)).attr === "1";
+    await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
+    const [body, status] = await olderAnswer(); await gate.answer(1, body, status); // the older answer
+    await settle(1200);
+    const afterOld = await page.evaluate(() => ({ cover: document.documentElement.dataset.sessionCover ?? null, state: document.querySelector("[data-testid=session-cover]")?.getAttribute("data-state") ?? null }));
+    const typed = await page.locator(FIELD).fill("typed while covered", { timeout: 500 }).then(() => true, () => false);
+    ok(`[ordering 2, older '${oname}': covered confirmation pending, newer signal] still covered (checking, not 'unavailable'), the form unusable, one follow-up asked`, covered1 && afterOld.cover === "1" && afterOld.state === "checking" && !typed && gate.count() >= 2, JSON.stringify({ covered1, afterOld, typed, requests: gate.count() }));
+    await gate.answer(2); await settle(2500);
+    const st = await leftEarlier(page, "ordering two draft"); const who = await whoIs(page); const shown = await rendered(page);
+    ok(`[ordering 2, older '${oname}'] after the follow-up the first tab opens the replacement: server session, RENDERED identity and no earlier text`, st.path === "/" && !st.draftThere && !st.hasEmp && who === MGR_ID() && shown.mgr && !shown.emp, JSON.stringify({ ...st, who, rendered: shown }));
+    await ctx.close();
+  }
 }
-{ // ordering 2: a COVERED confirmation (page restored) is pending for the old account, the replacement account's shell loads, the old "same" answer must NOT release the cover
-  const page = await open("/profile"); const ctx = page.context(); await page.locator(FIELD).fill("ordering two draft");
-  const gate = sessionGate(page);
-  await page.evaluate(() => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }))); await restored(page); await settle(600);
-  const covered1 = (await cover(page)).attr === "1";
-  await replaceAccount(ctx, MGR2); const other = await ctx.newPage(); await other.goto(`${BASE}/`); await other.waitForLoadState("networkidle"); await settle(1000);
-  await gate.answer(1, { userId: await EMP_ID() }); // the older answer: "same"
-  await settle(1200);
-  const afterOld = await page.evaluate(() => ({ cover: document.documentElement.dataset.sessionCover ?? null, typable: false }));
-  const typed = await page.locator(FIELD).fill("typed while covered", { timeout: 500 }).then(() => true, () => false);
-  ok("[ordering 2: covered confirmation pending, newer signal, old 'same' answer] the cover is NOT released and the form cannot be used", covered1 && afterOld.cover === "1" && !typed && gate.count() >= 2, JSON.stringify({ covered1, afterOld, typed, requests: gate.count() }));
-  await gate.answer(2); await settle(2500);
-  const st = await leftEarlier(page, "ordering two draft"); const who = await whoIs(page);
-  ok("[ordering 2] after the follow-up the first tab leaves and opens the REPLACEMENT account", st.path === "/" && !st.draftThere && !st.hasEmp && who === MGR_ID(), JSON.stringify({ ...st, who }));
+{ // control: an unavailable answer with NO newer signal is not retried (one request), and the silent path shows nothing
+  const page = await open("/profile"); const ctx = page.context(); const gate = sessionGate(page); await away(page); await back(page); await settle(600);
+  await gate.answer(1, { state: "unavailable" }, 503); await settle(2500);
+  ok("[control] an unavailable answer without a newer signal: one request, no automatic retry, nothing shown", gate.count() === 1 && (await cover(page)).attr === null, `requests ${gate.count()}`);
   await ctx.close();
 }
 { // shell-loaded is announced once per actual shell mount: ordinary returns, a cover and a re-render make no announcement

@@ -317,6 +317,86 @@ describe("SessionGuard: a newer account-change signal is never lost or cleared b
   });
 });
 
+describe("SessionGuard: a newer signal is honoured whatever the older answer was", () => {
+  const G = (leave: (u: string) => void = () => undefined) => <SessionGuard userId="u1" onLeave={leave} />;
+  const stale = [["unavailable", () => answer(503)], ["ended", () => answer(0, {}, "opaqueredirect")], ["same", () => answer(200, { userId: "u1" })]] as const;
+  for (const [name, older] of stale) {
+    it(`silent path: an older '${name}' answer, then a newer signal: the answer is dropped, one fresh check decides, the replacement account opens and nothing redirects on the stale answer`, async () => {
+      const first = deferred(); const second = deferred();
+      const f = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise); vi.stubGlobal("fetch", f);
+      const leave = vi.fn();
+      render(G(leave));
+      hide(); show();
+      act(() => announceSession("shell-loaded")); act(() => announceSession("shell-loaded")); // overlapping signals: one follow-up
+      await act(async () => { first.resolve(older()); });
+      await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+      expect(leave).not.toHaveBeenCalled(); // a stale ended/other answer never redirects
+      expect(covered()).toBe(false); // the silent path stays silent
+      await act(async () => { second.resolve(answer(200, { userId: "replacement" })); });
+      await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+      expect(leave).toHaveBeenCalledTimes(1); expect(f).toHaveBeenCalledTimes(2);
+    });
+    it(`covered path: an older '${name}' answer, then a newer signal: stays covered, one fresh check decides`, async () => {
+      const first = deferred(); const second = deferred();
+      const f = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise); vi.stubGlobal("fetch", f);
+      const leave = vi.fn();
+      render(G(leave));
+      put(); restore(); act(() => announceSession("shell-loaded"));
+      await act(async () => { first.resolve(older()); });
+      await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+      expect(leave).not.toHaveBeenCalled(); expect(covered()).toBe(true);
+      expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("checking"); // not "unavailable", not "ended"
+      await act(async () => { second.resolve(answer(200, { userId: "replacement" })); });
+      await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+      expect(f).toHaveBeenCalledTimes(2);
+    });
+  }
+  it("a stale 'ended' answer and a current 'ended' answer are told apart: only the fresh one sends the person to sign-in", async () => {
+    const first = deferred(); const second = deferred();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise));
+    const leave = vi.fn();
+    render(G(leave));
+    hide(); show(); act(() => announceSession("shell-loaded"));
+    await act(async () => { first.resolve(answer(0, {}, "opaqueredirect")); });
+    expect(leave).not.toHaveBeenCalled();
+    await act(async () => { second.resolve(answer(0, {}, "opaqueredirect")); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith(expect.stringMatching(/^\/login\?next=/)));
+  });
+  it("control (silent): an unavailable answer with NO newer signal makes one request and is not retried", async () => {
+    const f = vi.fn(async () => answer(503)); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    hide(); show();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(f).toHaveBeenCalledTimes(1); expect(leave).not.toHaveBeenCalled(); expect(covered()).toBe(false);
+    await act(async () => { await Promise.resolve(); });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  it("control (covered): an unavailable answer with NO newer signal makes one request, stays covered as unavailable, and is not retried", async () => {
+    const f = vi.fn(async () => answer(503)); vi.stubGlobal("fetch", f);
+    render(G());
+    put(); restore();
+    await waitFor(() => expect(screen.getByTestId("session-cover").getAttribute("data-state")).toBe("unavailable"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(f).toHaveBeenCalledTimes(1); expect(covered()).toBe(true);
+  });
+  it("a signal that arrives during the FOLLOW-UP check is honoured too (one more fresh check, still one at a time)", async () => {
+    const a = deferred(); const b = deferred(); const c = deferred();
+    const f = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise).mockReturnValueOnce(c.promise); vi.stubGlobal("fetch", f);
+    const leave = vi.fn();
+    render(G(leave));
+    hide(); show(); act(() => announceSession("shell-loaded"));
+    await act(async () => { a.resolve(answer(503)); });
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+    act(() => announceSession("shell-loaded"));
+    await act(async () => { b.resolve(answer(503)); });
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(3));
+    await act(async () => { c.resolve(answer(200, { userId: "replacement" })); });
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/"));
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("SessionGuard: source rules", () => {
   it("the cover rule is instant: no easing can leave an element visible or clickable for a moment after the cover is set", () => {
     const css = readFileSync(path.join(__dirname, "../../app/globals.css"), "utf8");

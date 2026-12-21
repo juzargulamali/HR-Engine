@@ -55,7 +55,7 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
     else if (answer.kind === "other") leave.current("/");
   }, []);
 
-  // One silent check, one at a time. A "shell-loaded" signal that arrives while it is running is not lost: when the answer comes in (whatever it was) exactly one fresh check follows.
+  // One silent check, one at a time. A "shell-loaded" signal that arrives while it is running is not lost: when the answer comes in (whatever it was) it is dropped and exactly one fresh check decides.
   const silentCheck = useCallback(async () => {
     const q = quiet.current;
     q.busy = true; q.at = Date.now();
@@ -63,8 +63,9 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
       for (;;) {
         const seen = signals.current;
         const answer = await askSession(userId);
+        if (signals.current !== seen) continue; // a newer signal arrived while this one was out: whatever it said (same, ended, another account, unavailable) it describes an earlier moment, so it is dropped and ONE fresh check decides
         leaveFor(answer);
-        if (answer.kind !== "same" || signals.current === seen) break; // nothing newer was signalled while this one was out
+        break; // an answer that is current is acted on once; an unavailable one is not retried (no loop on a network failure)
       }
     } finally { q.busy = false; }
   }, [userId, leaveFor]);
@@ -95,7 +96,8 @@ export function SessionGuard({ userId, onLeave = (url: string) => window.locatio
       const seen = signals.current;
       answer = await askSession(userId);
       if (mine !== run.current) return;
-      if (answer.kind !== "same" || signals.current === seen) break; // a newer account-change signal arrived while this one was out: ask once more before lifting the cover
+      if (signals.current === seen) break; // current: act on it, whatever it is
+      // a newer account-change signal arrived while this one was out: this answer (same, ended, another account or unavailable) describes an earlier moment and is dropped; the cover stays and ONE fresh check decides
     }
     quiet.current.at = Date.now();
     if (answer.kind === "same") { update("ok"); return; }
