@@ -16,6 +16,7 @@ import { validateMicrosoftFileName, suggestAlternativeName } from "@/lib/m365/fi
 import { checkMetadataSubmission, submitMetadataExport, type MetaCtx } from "@/lib/m365/metaSubmission";
 import { safeFolderName } from "@/lib/m365/approval";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
+import { readRecordedFolder, verifyProtectedPlacement } from "@/lib/m365/placement";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
 // switch on (a failed read of it means off), (3) may THIS person do THIS here (decided in the database), (4) is the recorded workspace the configured site and library. Only
@@ -840,12 +841,13 @@ export async function getSubmittedCopyAddress(projectId: string, outputVersionId
   const root = g.rt.deps.protectedRootId;
   const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: c.protected_item_id, revision: c.protected_version_id, etag: c.protected_etag ?? null, ctag: c.protected_ctag ?? null, size: Number(c.size_bytes) },
     async (it) => {
-      if (!root) return null;
+      // Open and download use the SAME placement rule as registration and approval: copy -> the attempt folder the database recorded -> THIS project's Protected folder -> the configured Protected root (+ drive, identity, permissions).
       try { const bad = await verifyRoots(g.rt.deps); if (bad) return bad; } catch { return "The Microsoft folders could not be checked just now, so the copy was not opened. Try again."; }
-      let cur: CloudItem | null = it; let hops = 0;
-      try { while (cur && hops++ < 8) { if (cur.parentId === root) return null; cur = cur.parentId ? await g.rt.deps.port.getItem(cur.parentId) : null; } } catch { return "The protected copy's place could not be checked just now, so it was not opened. Try again."; }
-      return "The protected copy is no longer inside the Protected folder, so it was not opened.";
+      const place = await verifyProtectedPlacement({ port: g.rt.deps.port, driveId: g.rt.deps.driveId, protectedRootId: root ?? null, projectFolderName: safeFolderName(g.scope.ref), recorded: await readRecordedFolder(adm, outputVersionId),
+        permissions: { ownerIds: g.rt.deps.protectedOwnerIds ?? [], appId: g.rt.deps.appId ?? "" } }, it);
+      return place.ok ? null : place.message.replace(/so it was not used\./, "so it was not opened.").replace(/so the copy was not used\./, "so it was not opened.");
     });
   if (!o2.ok) return { ok: false, state: o2.state === "changed" ? "changed" : o2.state, message: o2.state === "changed" ? "The protected copy is no longer exactly what was recorded, so it was not opened." : o2.message };
   return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }
+  const adm = admin();

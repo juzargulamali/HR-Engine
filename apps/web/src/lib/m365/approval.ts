@@ -2,6 +2,7 @@ import { CRM_MAX_FILE_BYTES } from "@enginious-hr/domain";
 import { db, adminClient, scopeOf, runtimeFor } from "./context";
 import { verifyEvidence } from "./service";
 import { freshMetadataCheck, safeFolderName } from "./metaSubmission";
+import { readRecordedFolder } from "./placement";
 
 /** The exact folder name of a project in the Protected area. */
 export { safeFolderName };
@@ -38,7 +39,7 @@ export async function approveWithFreshCheck(projectId: string, versionId: string
   if (!scope) return { kind: "blocked", message: "The project could not be loaded, so this cannot be approved yet." };
   const rt = await runtimeFor(client, scope);
   if ("off" in rt) return { kind: "blocked", message: "This file was submitted from Microsoft. It cannot be approved while the Microsoft check is switched off, because its copy cannot be checked." };
-  if (owned.evidence_kind === "metadata") return approveMetadata(client, rt, scope.companyId, versionId, owned, note);
+  if (owned.evidence_kind === "metadata") return approveMetadata(client, rt, scope.companyId, safeFolderName(scope.ref), versionId, owned, note);
   const r = await verifyEvidence(rt.deps, versionId, Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES), safeFolderName(scope.ref));
   if (r.status === "off") return { kind: "blocked", message: "The Microsoft file integration is switched off, so this cannot be approved yet." };
   if (r.status !== "ok") return { kind: "blocked", message: `The submitted file could not be verified just now: ${r.message} It cannot be approved until it is.` };
@@ -51,7 +52,7 @@ export async function approveWithFreshCheck(projectId: string, versionId: string
  * Protected folder, permissions still closed) and only a match is passed to ONE database transaction (`proj_pilot_decide_approved_meta`) that re-checks everything, records the one-time check and runs the
  * ordinary decision (anti-self-approval, reviewer eligibility and the current-version rule live there). Any mismatch: nothing is approved.
  */
-async function approveMetadata(client: Awaited<ReturnType<typeof db>>, rt: Exclude<Awaited<ReturnType<typeof runtimeFor>>, { off: true }>, companyId: string, versionId: string,
+async function approveMetadata(client: Awaited<ReturnType<typeof db>>, rt: Exclude<Awaited<ReturnType<typeof runtimeFor>>, { off: true }>, companyId: string, projectFolderName: string, versionId: string,
   c: { protected_item_id?: string; protected_version_id?: string; protected_etag?: string; protected_ctag?: string | null; size_bytes?: number; state?: string }, note: string | null): Promise<ApprovalOutcome> {
   // AUTHORITY FIRST, by the database, before ANY Microsoft read: pilot, company cloud switch, the approved tenant / site / library / roots against the configured ones, the owner's verification,
   // anti-self-approval, reviewer eligibility, the current version and recorded evidence. Any answer but 'ok' stops here with no Graph call.
@@ -65,7 +66,8 @@ async function approveMetadata(client: Awaited<ReturnType<typeof db>>, rt: Exclu
   const v = await client.rpc("file_protected_verification_state", { p_company: companyId });
   if (v.error) return { kind: "blocked", message: "The owner's verification of the Protected folder could not be checked, so this cannot be approved yet. Try again." };
   if (v.data !== "valid") return { kind: "blocked", message: "The owner's verification of the Protected folder is missing, expired or no longer matches, so this cannot be approved. Ask the owner." };
-  const f = await freshMetadataCheck({ port: rt.deps.port, driveId: rt.deps.driveId, protectedRootId: rt.deps.protectedRootId ?? null, protectedOwnerIds: rt.deps.protectedOwnerIds ?? [], appId: rt.deps.appId ?? "" },
+  const recorded = await readRecordedFolder(adm0 as never, versionId);                         // the attempt folder the DATABASE recorded for this copy (service read, no Graph)
+  const f = await freshMetadataCheck({ port: rt.deps.port, driveId: rt.deps.driveId, protectedRootId: rt.deps.protectedRootId ?? null, protectedOwnerIds: rt.deps.protectedOwnerIds ?? [], appId: rt.deps.appId ?? "", projectFolderName, recorded },
     { itemId: c.protected_item_id, revision: c.protected_version_id, etag: c.protected_etag, ctag: c.protected_ctag ?? null, size: Number(c.size_bytes) });
   if (!f.ok) return { kind: "blocked", message: f.message };
   const adm = adminClient(); const { data: auth } = await client.auth.getUser();

@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { validateMicrosoftFileName } from "./fileTypes";
 import { assessProtectedPermissions } from "./protected";
 import { sameContent } from "./contentRule";
+import { SOURCE_MOVED, sourceInTask, verifyProtectedPlacement } from "./placement";
 import { CloudError, type CloudFilePort, type CloudItem, type CloudSubmitView } from "./types";
 
 // Metadata-evidence Protected submission for Microsoft-managed task files. NOT a server action file: nothing here is callable from a browser.
@@ -153,6 +154,8 @@ async function finalize(ctx: MetaCtx, i: MetaInput, outputVersionId: string, hin
       await mark("changed");
       return view({ ok: false, state: "changed", code: "source_changed", versionNo, outputVersionId, message: "The working file was edited after it was submitted, so this copy cannot be vouched for and this submission cannot be approved. Submit the file again as a new version. Your working file was not changed." });
     }
+    // 1b. the source still sits in the authorised task folder (moving it elsewhere, e.g. into another task, does not change its content but ends this look: reversible, so nothing is marked)
+    if (!sourceInTask(srcNow, i.taskFolderId, ctx.driveId)) return view({ ok: false, state: "refused", code: "source_moved", versionNo, outputVersionId, canCheckAgain: true, message: SOURCE_MOVED });
     // 2. the claim-unique folder, by the id the database recorded; it must be a real folder with the recorded name directly under the recorded parent
     if (!rec.folder_item_id) return await stillWaiting();                                     // nothing was ever copied without a recorded folder
     const folder = await ctx.port.getItem(rec.folder_item_id);
@@ -182,6 +185,11 @@ async function finalize(ctx: MetaCtx, i: MetaInput, outputVersionId: string, hin
     // 5. the destination folder is still closed to everyone but the owners
     const leaf = await permissionGate(ctx, folder.id); if (!leaf.ok) return leaf.view;
     const inc = incomplete || leaf.incomplete;
+    // 5b. nothing moved while the reads above were in flight: the source is still in the task folder, and the destination is still destination -> recorded attempt folder -> THIS project's Protected folder -> the Protected root
+    const srcLast = await ctx.port.getItem(rec.source_item_id);
+    if (!sourceInTask(srcLast, i.taskFolderId, ctx.driveId) || !srcLast || !sameContent({ revision: srcLast.versionId, etag: srcLast.etag, ctag: srcLast.contentTag, size: srcLast.size }, recSrc)) return view({ ok: false, state: "refused", code: "source_moved", versionNo, outputVersionId, canCheckAgain: true, message: SOURCE_MOVED });
+    const place = await verifyProtectedPlacement({ port: ctx.port, driveId: ctx.driveId, protectedRootId: ctx.protectedRootId, projectFolderName: safeFolderName(ctx.projectRef), recorded: { folderId: rec.folder_item_id ?? null, parentId: rec.folder_parent_id ?? null, folderName: rec.folder_name ?? null } }, fresh);
+    if (!place.ok) return place.retry ? retryV("retry", place.message) : view({ ok: false, state: "refused", code: "copy_misplaced", versionNo, outputVersionId, canCheckAgain: true, message: place.message });
     // 6. register for the CURRENT attempt only (the database re-checks folder, parent, reported item, creation time, source revision and the attempt)
     const reg = await call(ctx.admin!, "proj_cloud_copy_register", { p_actor: ctx.actorId, p_version: outputVersionId, p_attempt: a.attemptNo, p_source_item: rec.source_item_id, p_source_revision: srcNow.versionId, p_source_etag: srcNow.etag, p_source_ctag: srcNow.contentTag ?? "", p_source_size: srcNow.size,
       p_dest_item: fresh.id, p_dest_revision: fresh.versionId, p_dest_etag: fresh.etag, p_dest_ctag: fresh.contentTag ?? "", p_dest_size: fresh.size, p_dest_parent: folder.id, p_dest_created: fresh.createdAt, p_visibility_incomplete: inc });
@@ -322,20 +330,22 @@ export async function checkMetadataSubmission(ctx: MetaCtx, i: MetaInput & { out
   return await finalize(ctx, i, i.outputVersionId, {}, gate.incomplete);
 }
 
-/** The fresh verification before an approval: the destination, read again by its recorded item id, must still be exactly what was registered, and the Protected area must still look closed. Null = fine. */
-export async function freshMetadataCheck(ctx: Pick<MetaCtx, "port" | "driveId" | "protectedRootId" | "protectedOwnerIds" | "appId">, rec: { itemId: string; revision: string; etag: string; ctag: string | null; size: number }): Promise<{ ok: true; incomplete: boolean } | { ok: false; retry: boolean; message: string }> {
+/**
+ * The fresh verification before an approval (and the same placement rule used at open and download): the destination, read again by its recorded item id, must still be exactly what was registered, must still sit
+ * in the attempt folder the database recorded, under THIS project's Protected folder, under the configured Protected root, and the Protected area must still look closed. Null recorded folder = cannot be proven = refused (retry).
+ */
+export async function freshMetadataCheck(ctx: Pick<MetaCtx, "port" | "driveId" | "protectedRootId" | "protectedOwnerIds" | "appId"> & { projectFolderName: string; recorded: { folderId: string | null; parentId?: string | null; folderName?: string | null } | null },
+  rec: { itemId: string; revision: string; etag: string; ctag: string | null; size: number }): Promise<{ ok: true; incomplete: boolean } | { ok: false; retry: boolean; message: string }> {
   try {
     const it = await ctx.port.getItem(rec.itemId);
     if (!it || it.id !== rec.itemId || it.isFolder || it.isShortcut || it.driveId !== ctx.driveId) return { ok: false, retry: false, message: "The protected copy is no longer there, so this cannot be approved." };
     if (!sameContent({ revision: it.versionId, etag: it.etag, ctag: it.contentTag, size: it.size }, { revision: rec.revision, etag: rec.etag, ctag: rec.ctag, size: rec.size })) return { ok: false, retry: false, message: "The protected copy changed after it was recorded, so this cannot be approved. Ask the submitter to submit again." };
-    // still under the project's Protected area (never moved out)
-    let cur: CloudItem | null = it; let hops = 0; let underRoot = false;
-    while (cur && hops++ < 8) { if (cur.parentId === ctx.protectedRootId) { underRoot = true; break; } cur = cur.parentId ? await ctx.port.getItem(cur.parentId) : null; }
-    if (!underRoot) return { ok: false, retry: false, message: "The protected copy is no longer inside the Protected folder, so this cannot be approved." };
-    if (!ctx.protectedOwnerIds.length || !ctx.appId || !ctx.protectedRootId) return { ok: false, retry: false, message: "The expected owners of the Protected area are not configured, so this cannot be approved. Ask the owner." };
-    const a = assessProtectedPermissions(await ctx.port.permissionsView(it.id), { ownerIds: ctx.protectedOwnerIds, appId: ctx.appId, protectedRootId: ctx.protectedRootId });
+    const place = await verifyProtectedPlacement({ port: ctx.port, driveId: ctx.driveId, protectedRootId: ctx.protectedRootId, projectFolderName: ctx.projectFolderName, recorded: ctx.recorded, permissions: { ownerIds: ctx.protectedOwnerIds, appId: ctx.appId } }, it);
+    if (!place.ok) return { ok: false, retry: place.retry, message: place.message.replace(/so it was not used\./, "so this cannot be approved.").replace(/so the copy was not used\./, "so this cannot be approved.") };
+    // the copy's own permissions as well (an item can carry its own sharing)
+    const a = assessProtectedPermissions(await ctx.port.permissionsView(it.id), { ownerIds: ctx.protectedOwnerIds, appId: ctx.appId, protectedRootId: ctx.protectedRootId! });
     if (a.state === "unreadable") return { ok: false, retry: true, message: "The Protected folder's permissions could not be read just now. Try again in a moment." };
     if (a.state === "conflict") return { ok: false, retry: false, message: `The Protected folder is not closed to everyone but the owners (${a.reasons.join(" ")}). Ask the owner to fix it.` };
-    return { ok: true, incomplete: a.state === "visible_ok_incomplete" };
+    return { ok: true, incomplete: place.incomplete || a.state === "visible_ok_incomplete" };
   } catch (e) { return { ok: false, retry: true, message: `The protected copy could not be checked just now (${kindOf(e)}). Try again.` }; }
 }

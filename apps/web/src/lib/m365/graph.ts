@@ -15,7 +15,16 @@ const CUR = "current:";
 const MAX_PAGES = 50;                                                                       // bounded paging: a runaway or looping history is an error, not an endless read
 const MAX_HOPS = 3;
 const MAX_PERMISSION_PAGES = 5;
+/**
+ * The hosts the adapter will ever send a request to or hand out as an upload / download / monitor / paging address. Exactly: graph.microsoft.com, a tenant SharePoint host (one label: `contoso.sharepoint.com`, which also
+ * covers the multi-geo `contoso-eur.sharepoint.com`) and a tenant OneDrive-for-work host (`contoso-my.sharepoint.com`, used by personal upload sessions under /personal/...). Deliberately NOT allowed: consumer onedrive.live.com /
+ * api.onedrive.com, sovereign clouds, a host with more labels, a look-alike (`sharepoint.com.evil.example`), a trailing dot, a non-default port, an http address, or an address carrying credentials.
+ * Live tenant compatibility of these formats is UNVERIFIED (no real tenant was used). The check never logs or returns the address.
+ */
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
+export function isAllowedMicrosoftAddress(u: unknown): boolean {
+  try { const url = new URL(String(u)); return url.protocol === "https:" && url.port === "" && !url.username && !url.password && SAFE_HOST.test(url.hostname); } catch { return false; }
+}
 
 export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string; /** Our own application (client) id: the only application allowed to write in the Protected area. */ clientId?: string; /** Object ids of the people or groups EXPECTED to read the Protected area (the reviewers). A reader not listed here is unexpected, so protection is not proven. Empty: no person or group may be listed at all. */ readerIds?: string[] };
 
@@ -23,9 +32,8 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const f = deps.fetchImpl ?? fetch;
   const drive = `${GRAPH}/drives/${encodeURIComponent(deps.driveId)}`;
   const guardUrl = (u: string) => {
-    const url = new URL(u);                                                                // a continuation or monitor URL from the service is followed only if it is https on a Microsoft host
-    if (url.protocol !== "https:" || !SAFE_HOST.test(url.hostname)) throw new CloudError("unavailable", "refused a link that does not point at Microsoft");
-    return url.toString();
+    if (!isAllowedMicrosoftAddress(u)) throw new CloudError("unavailable", "refused a link that does not point at Microsoft");   // a continuation, monitor, upload or download address is used only if it is https on an approved Microsoft host
+    return new URL(u).toString();
   };
   async function call(method: string, url: string, init: { body?: unknown; auth?: boolean; raw?: boolean } = {}): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -175,8 +183,9 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
         if (j.status === "completed" || res.status === 303) return { state: "completed", resultItemId: resultId };
         return { state: "pending" };
       }
-      if (res.status === 202) return { state: "pending" };
-      return { state: "failed" };
+      // Only Microsoft's explicit terminal answer (status "failed" in the monitor body) is a failure. Any other answer (500/502/504, 404, 400, an unreadable reply) says nothing about whether the accepted copy
+      // will finish, so it is "pending" (unknown): the attempt, its grace period and "Check again" stay. Throttling and network errors already throw from call() and are treated as unknown by the caller.
+      return { state: "pending" };
     },
     async readVersion(itemId, versionId, maxBytes) {
       const pinned = versionId.startsWith(CUR);

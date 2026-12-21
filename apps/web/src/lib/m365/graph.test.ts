@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGraphAdapter } from "./graph";
+import { createGraphAdapter, isAllowedMicrosoftAddress } from "./graph";
 import { CloudError } from "./types";
 
 // Contract test of the REAL adapter against a stubbed fetch. SIMULATED: no Microsoft service is contacted, so endpoint behaviour stays UNVERIFIED until the owner's pilot.
@@ -100,6 +100,25 @@ describe("graph adapter", () => {
     expect(await mk(() => json({ status: "failed" })).adapter.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).toEqual({ state: "failed" });
     const down = createGraphAdapter({ driveId: "d", getToken: async () => "t", fetchImpl: (async () => { throw new TypeError("network"); }) as unknown as typeof fetch });
     await expect(down.getCopyStatus({ monitor: "https://contoso.sharepoint.com/m" })).rejects.toMatchObject({ kind: "unavailable" });
+  });
+  it("a transient monitor read (500, 502, 504, 404, 400, 429, 503, unreadable body, network error) is never 'failed'; only Microsoft's explicit failed status is", async () => {
+    const m = { monitor: "https://contoso.sharepoint.com/m" };
+    for (const status of [500, 502, 504, 404, 400]) expect(await mk(() => new Response("oops", { status })).adapter.getCopyStatus(m)).toEqual({ state: "pending" });
+    expect(await mk(() => new Response("not json", { status: 200 })).adapter.getCopyStatus(m)).toEqual({ state: "pending" });
+    for (const status of [429, 503]) await expect(mk(() => new Response("", { status })).adapter.getCopyStatus(m)).rejects.toMatchObject({ kind: "throttled" });
+    expect(await mk(() => json({ status: "failed", errorCode: "x" })).adapter.getCopyStatus(m)).toEqual({ state: "failed" });
+  });
+  it("upload, download, monitor and paging addresses: approved Microsoft host formats are accepted, everything else is refused (live tenant compatibility UNVERIFIED)", async () => {
+    const ok = ["https://contoso.sharepoint.com/sites/x/_api/v2.0/drives/b!abc/items/01ABC/uploadSession?guid='g'&overwrite=False&rtag=r&dc=0&tempauth=T",
+      "https://contoso-my.sharepoint.com/personal/jo_contoso_com/_api/v2.0/drives/b!abc/items/01ABC/uploadSession?guid='g'", "https://contoso-eur.sharepoint.com/sites/x/_api/v2.0/uploadSession", "https://graph.microsoft.com/v1.0/drives/d/items/i/children?$skiptoken=x", "https://CONTOSO.SharePoint.com/a"];
+    const bad = ["http://contoso.sharepoint.com/a", "https://sharepoint.com/a", "https://sharepoint.com.evil.example/a", "https://contoso.sharepoint.com.evil.example/a", "https://evil.example/contoso.sharepoint.com", "https://contoso.sharepoint.com@evil.example/a",
+      "https://user:pw@contoso.sharepoint.com/a", "https://contoso.sharepoint.com:8443/a", "https://contoso.sharepoint.com./a", "https://a.b.sharepoint.com/a", "https://onedrive.live.com/a", "https://api.onedrive.com/v1.0/a", "https://contoso.sharepoint.us/a", "https://contoso.sharepoint.com.cn/a", "https://evil-sharepoint.com/a", "ftp://contoso.sharepoint.com/a", "not a url", ""];
+    for (const u of ok) expect(isAllowedMicrosoftAddress(u), u).toBe(true);
+    for (const u of bad) expect(isAllowedMicrosoftAddress(u), u).toBe(false);
+    const up = (uploadUrl: string) => mk(() => json({ uploadUrl, expirationDateTime: "2027-01-01T00:00:00Z" })).adapter.createUploadSession("p", "a.mp4");
+    expect((await up(ok[1]!)).address).toContain("contoso-my.sharepoint.com");
+    const e = await up("https://sharepoint.com.evil.example/up?tempauth=SECRET-UPLOAD").catch((x) => x as Error);
+    expect((e as CloudError).kind).toBe("unavailable"); expect((e as Error).message).not.toMatch(/SECRET|evil/);
   });
   it("the live adapter REFUTES protection when it sees a way in, but never PROVES it: app-only, all expected readers visible, a clean complete list, extra pages and no reader list are all unverified", async () => {
     const mkp = (pages: unknown[][], status = 200, readerIds: string[] | undefined = ["rev"]) => { let i = 0; return createGraphAdapter({ driveId: "drive-1", getToken: async () => "t", protectedRootId: "PROOT", clientId: "app", readerIds,
