@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
+import { announceSession } from "@/lib/pwa/session-channel";
 import { signIn, type SignInState } from "@/lib/actions/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +13,8 @@ import { Alert } from "@/components/ui/alert";
 const initialState: SignInState = { error: null };
 
 export function LoginForm({ next }: { next?: string }) {
+  // Other tabs of this browser still showing an earlier account's screen are told, so they cover it and confirm at once (lib/pwa/session-channel.ts: one fixed word, no data).
+  useEffect(() => { announceSession("login-page"); }, []);
   const [state, formAction, pending] = useActionState(signIn, initialState);
 
   return (
