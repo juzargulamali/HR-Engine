@@ -763,6 +763,7 @@ await step("H9b Checklist integrity with the normal Sales controls: a document n
   await a.getByLabel("Document name").fill("H9b Customer PO"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
   const li = a.locator("li", { hasText: "H9b Customer PO" }); await li.waitFor({ timeout: 15000 });
   await li.getByRole("button", { name: "Add file" }).click();
+  await li.getByLabel("File received for H9b Customer PO").waitFor({ timeout: 15000 });   // the row first asks the server where files are kept ("Checking where files are kept"), then shows the picker
   const names = await li.getByLabel("File received for H9b Customer PO").locator("option").allTextContents();
   const briefNames = sql(`select coalesce(label, original_name) from crm_files where opportunity_id = '${S.OPP}' and purpose = 'brief' and deleted_at is null and kind = 'file'`).split("\n").filter(Boolean);
   expect(briefNames.length > 0 && briefNames.every((n) => !names.includes(n)), `a brief is offered as the purchase order: ${names.join(", ")}`);
