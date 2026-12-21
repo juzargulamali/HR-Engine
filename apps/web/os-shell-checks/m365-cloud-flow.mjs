@@ -46,20 +46,29 @@ const trace = [];           // every request the browser made
 const ownResponses = [];    // every response of the app's own origin: content type, disposition, declared length
 const uploadsSeen = [];     // { method, bytes } per upload-host request answered by the bridge
 const addressLog = [];      // download addresses answered: { path shape, status, bytes, sha }
+const handled = { upload: 0, download: 0, sharepoint: 0 };   // requests to a fictional host answered by this harness (Playwright route), by host class
+const failedNet = [];       // SANITISED: requests to a fictional host that failed: host class, method, browser error code (no address, no path)
+const hostClass = (h) => (h === UP_HOST ? "upload" : h === DL_HOST ? "download" : h === "fake-sharepoint.test" ? "sharepoint" : null);
 const dls = [];             // files the BROWSER actually received (Playwright download events): { sha, size, name, host }
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-range, content-type", "access-control-allow-methods": "PUT, GET, DELETE, OPTIONS" };
+// HOLD (harness): keep the Nth PUT after arming unanswered until released, so a person can press Cancel while a slice is in flight (a real slow connection).
+const hold = { armed: 0, seen: 0, hit: null, release: null, held: 0 };
+const armHold = (nth) => { hold.armed = nth; hold.seen = 0; hold.held = 0; hold.hit = new Promise((r) => { hold.hitResolve = r; }); hold.release = new Promise((r) => { hold.releaseResolve = r; }); };
 const answerUpload = async (route) => {
-  const rq = route.request(); const m = rq.method();
+  const rq = route.request(); const m = rq.method(); handled.upload += 1;
   if (m === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
+  if (m === "PUT" && hold.armed) { hold.seen += 1; if (hold.seen === hold.armed) { hold.held += 1; hold.hitResolve(); await hold.release; hold.armed = 0; } }
   const body = rq.postDataBuffer(); uploadsSeen.push({ method: m, bytes: body?.length ?? 0 });
   // the test route accepts at most 10 MB per request: a slice goes in parts of 3 MB, the stand-in sees one request when the last part lands
   const PART = 3 * 1024 * 1024; const parts = body ? Math.max(1, Math.ceil(body.length / PART)) : 1; const partId = crypto.randomUUID(); let r;
   for (let i = 0; i < parts; i++) r = await cloud({ op: "upload", method: m, address: rq.url(), headers: { "content-range": rq.headers()["content-range"] ?? "" }, bodyBase64: body ? body.subarray(i * PART, (i + 1) * PART).toString("base64") : null, partId, part: i, parts });
+  if (r.status === 400 && r.body?.error === "network") return route.abort("connectionreset");   // a dropped connection (the stand-in threw a network fault: the request may still have taken effect)
   if (r.status !== 200) return route.fulfill({ status: 502, headers: CORS });
   const { status, json } = r.body;
   return route.fulfill(json ? { status, headers: CORS, contentType: "application/json", body: JSON.stringify(json) } : { status, headers: CORS });
 };
 const answerDownload = async (route) => {
+  handled.download += 1;
   const url = route.request().url(); const shape = new URL(url).pathname.replace(/[^/]+$/, "<token>");
   const r = await cloud({ op: "download", address: url });
   if (r.status !== 200 || r.body.status !== 200) { addressLog.push({ shape, status: r.body?.status ?? r.status, bytes: 0 }); return route.fulfill({ status: r.body?.status ?? 502 }); }
@@ -76,14 +85,16 @@ const received = async (label, trigger) => {
 };
 const sameBytes = (label, d, fixture) => { expect(d.size === fixture.length && d.sha === sha(fixture), `${label}: received ${d.size} bytes sha ${String(d.sha).slice(0, 12)}, fixture ${fixture.length} bytes sha ${sha(fixture).slice(0, 12)}`); return `${label}: ${d.size} bytes received from ${d.host}, sha256 ${d.sha.slice(0, 12)}… equals the fixture`; };
 
-const browser = await chromium.launch({ args: ["--no-sandbox", `--host-resolver-rules=MAP ${UP_HOST} 127.0.0.1, MAP ${DL_HOST} 127.0.0.1, MAP fake-sharepoint.test 127.0.0.1`, `--proxy-bypass-list=${UP_HOST};${DL_HOST};fake-sharepoint.test;127.0.0.1;localhost`] });
+const browser = await chromium.launch({ args: ["--no-sandbox", ...(process.env.FLOW_ALLOW_PROXY === "1" ? [] : ["--no-proxy-server"]), `--host-resolver-rules=MAP ${UP_HOST} 127.0.0.1, MAP ${DL_HOST} 127.0.0.1, MAP fake-sharepoint.test 127.0.0.1`, `--proxy-bypass-list=${UP_HOST};${DL_HOST};fake-sharepoint.test;127.0.0.1;localhost`] });
 const sess = async (who, viewport) => {
   const page = await newPage(browser, viewport ?? { width: 1280, height: 900 }, "light");
   const ctx = page.context();
-  await ctx.route(`https://${UP_HOST}/**`, answerUpload); await ctx.route(`https://${DL_HOST}/**`, answerDownload);
-  await ctx.route("https://fake-sharepoint.test/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" }));
+  await ctx.route(`https://${UP_HOST}/**`, (r) => answerUpload(r).catch(() => undefined));   // a request the browser abandoned (Cancel) cannot be answered: not an error
+  await ctx.route(`https://${DL_HOST}/**`, answerDownload);
+  await ctx.route("https://fake-sharepoint.test/**", (r) => { handled.sharepoint += 1; return r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" }); });
   const watch = (p) => { p.on("request", (r) => { const u = new URL(r.url()); if (/^(data|blob):/.test(r.url())) return; const h = r.headers(); trace.push({ who, method: r.method(), host: u.host, path: u.pathname.replace(/[0-9a-f-]{36}/g, ":id"), action: !!h["next-action"], postBytes: r.postDataBuffer()?.length ?? 0, range: h["content-range"] ?? null, own: u.origin === BASE, data: u.origin === API }); });
     p.on("response", (r) => { if (new URL(r.url()).origin === BASE) { const h = r.headers(); ownResponses.push({ who, path: new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ":id"), ct: h["content-type"] ?? "", cd: h["content-disposition"] ?? "", cl: Number(h["content-length"] ?? 0) }); } });
+    p.on("requestfailed", (r) => { const c = hostClass(new URL(r.url()).host); if (c) failedNet.push({ hostClass: c, method: r.method(), error: String(r.failure()?.errorText ?? "").replace(/[^A-Za-z0-9_:. ]/g, "").slice(0, 60) }); });
     hookDownloads(p); };
   watch(page); ctx.on("page", watch);
   await login(page, `${who}@pilot.local`); return page;
@@ -280,6 +291,160 @@ await step("B2 Handover: Sales clears the Microsoft file for the project and sha
   return sameBytes("handover input Open (project side)", d, fixtures.sales) + `; input is a cloud file (kind ${sql(`select kind from crm_files where id = '${salesFileId}'`)}), clearance recorded`;
 });
 
+// ---------------------------------------------------------------- D. focused cases: Cancel, rename on conflict, lost reply, retry after the grace, checklist single-file, diagnostic refusal (each step ends PASS / SKIP / FAIL)
+const fileBytes = (tag) => Buffer.from(pdf(`${tag} ${"x".repeat(200)}`));
+const dir = { cancel: bytesOf(17 * 1024 * 1024), a: fileBytes("brief note A"), b: fileBytes("brief note B different bytes"), lost: fileBytes("lost reply file"), grace: fileBytes("grace file"), c1: fileBytes("checklist one"), c1b: fileBytes("checklist replacement") };
+const treeFiles = async (path = [], acc = []) => { const items = await listAll(path); if (!items) throw new Error("cannot list " + path.join("/")); for (const it of items) { if (it.isFolder) await treeFiles([...path, it.name], acc); else acc.push({ name: it.name, id: it.id, path: path.join("/") }); } return acc; };
+const treeFolders = async (path = [], acc = []) => { const items = await listAll(path); if (!items) throw new Error("cannot list " + path.join("/")); for (const it of items) if (it.isFolder) { acc.push([...path, it.name].join("/")); await treeFolders([...path, it.name], acc); } return acc; };
+const allFiles = async () => [...(await treeFiles([])), ...(await treeFiles(["Protected"]))];
+const cloudRows = (name) => Number(sql(`select count(*) from proj_files where project_id = '${P}' and kind = 'cloud' and original_name = '${name.replace(/'/g, "''")}'`));
+let T3, T4, task3Url, task4Url, dv;
+await step("D0 Setup (real-local): two more tasks for the focused upload cases", "real-local", async () => {
+  T3 = await mkTask("Upload cases video", "en", "A3"); T4 = await mkTask("Grace cases video", "en", "A4");
+  task3Url = `${BASE}/projects/${P}/work/tasks/${T3}`; task4Url = `${BASE}/projects/${P}/work/tasks/${T4}`;
+  dv = await sess("vid"); await dv.goto(task3Url, { waitUntil: "networkidle" }); await dv.getByTestId("upload-input").waitFor({ timeout: 20000 });
+  return "tasks created";
+});
+await step("D1 CANCEL: pressing Cancel while a 17 MiB upload is in flight sends DELETE to the upload address, the session is gone, nothing is recorded, nothing is in the folder", "simulated", async () => {
+  const c0 = await counters(); const rows0 = cloudRows("cancel-me.pdf"); const files0 = (await allFiles()).length; armHold(2);          // hold the SECOND slice: slice 1 has landed
+  await dv.getByTestId("upload-input").setInputFiles({ name: "cancel-me.pdf", mimeType: "application/pdf", buffer: dir.cancel }); uploadedFixtureBytes.total += 8192000;   // only slice 1 reaches the drive; counted for the C-step byte totals
+  await Promise.race([hold.hit, sleep(60000).then(() => { throw new Error("the second slice was never sent"); })]);
+  const row = dv.getByTestId("upload-cancel-me.pdf"); const btn = row.getByRole("button", { name: "Cancel" }); await btn.waitFor({ timeout: 10000 }); await btn.click();
+  await row.getByText("Upload cancelled. Nothing was added.").waitFor({ timeout: 20000 }); hold.releaseResolve();
+  await sleep(500);
+  const c1 = await counters(); const dels = trace.filter((t) => t.host === UP_HOST && t.method === "DELETE").length;
+  expect(dels >= 1, "no DELETE reached the upload host"); expect((c1.calls["upload.DELETE"] ?? 0) - (c0.calls["upload.DELETE"] ?? 0) >= 1, "the drive saw no DELETE");
+  expect(c1.activeUploadSessions === c0.activeUploadSessions, `active upload sessions ${c0.activeUploadSessions} -> ${c1.activeUploadSessions}`);
+  expect(c1.directUploadBytes - c0.directUploadBytes === 8192000, "bytes that reached the drive: " + (c1.directUploadBytes - c0.directUploadBytes));
+  expect(cloudRows("cancel-me.pdf") === rows0, "a record was created"); expect((await allFiles()).length === files0, "a file exists in the drive");
+  await shot(dv, "D1-cancelled");
+  return `UI: "Upload cancelled. Nothing was added."; DELETE sent (${dels}); active sessions ${c1.activeUploadSessions}; only slice 1 (8,192,000 B) reached the drive; records ${rows0} -> ${cloudRows("cancel-me.pdf")}; files in the drive unchanged (${files0})`;
+});
+await step("D2 RENAME ON CONFLICT: a second file with the same name is refused (nothing replaced); 'Upload as name (2)' uploads it; both files open with their OWN bytes", "simulated", async () => {
+  await uploadFile(dv, (p) => p, "brief-note.pdf", dir.a);
+  const u0 = trace.length;
+  await dv.getByTestId("upload-input").setInputFiles({ name: "brief-note.pdf", mimeType: "application/pdf", buffer: dir.b }); uploadedFixtureBytes.total += dir.b.length;
+  const clash = dv.getByTestId("upload-clash"); await clash.waitFor({ timeout: 60000 });
+  expect(/already in the folder|already/i.test(await clash.innerText()), "clash text: " + clash.toString());
+  const btn = clash.getByRole("button", { name: "Upload as brief-note (2).pdf" }); expect((await btn.count()) === 1, "no 'Upload as brief-note (2).pdf' button: " + (await clash.innerText()));
+  expect(cloudRows("brief-note.pdf") === 1 && cloudRows("brief-note (2).pdf") === 0, "records before the choice");
+  await shot(dv, "D2-clash"); await btn.click();
+  await dv.getByTestId("upload-brief-note (2).pdf").getByTestId("upload-done").waitFor({ timeout: 60000 });
+  expect(cloudRows("brief-note.pdf") === 1 && cloudRows("brief-note (2).pdf") === 1, "records after");
+  await dv.reload({ waitUntil: "networkidle" });
+  const a = await received("Open brief-note.pdf", () => dv.getByTestId("working-file-brief-note.pdf").getByRole("button", { name: "Open" }).click());
+  const b = await received("Open brief-note (2).pdf", () => dv.getByTestId("working-file-brief-note (2).pdf").getByRole("button", { name: "Open" }).click());
+  return sameBytes("original", a, dir.a) + "; " + sameBytes("renamed copy", b, dir.b) + "; the original was not replaced";
+});
+await step("D3 LOST REPLY: the final slice lands but its answer is lost: 'could not confirm', nothing recorded, nothing sent again; explicit 'This is my file' records it; bytes equal the fixture", "simulated", async () => {
+  expect((await cloud({ op: "failUpload", method: "PUT", kind: "network", times: 1, lostReply: true })).status === 200, "failUpload");
+  const put0 = uploadsSeen.filter((u) => u.method === "PUT").length;
+  await dv.getByTestId("upload-input").setInputFiles({ name: "lost-reply.pdf", mimeType: "application/pdf", buffer: dir.lost }); uploadedFixtureBytes.total += dir.lost.length;
+  const un = dv.getByTestId("upload-lost-reply.pdf").getByTestId("upload-unconfirmed"); await un.waitFor({ timeout: 60000 });
+  const txt = (await un.innerText()).replace(/\s+/g, " ");
+  expect(/could not confirm|nothing was recorded/i.test(txt), "unconfirmed text: " + txt);
+  expect((await un.getByTestId("upload-candidates").innerText()).includes("lost-reply.pdf"), "candidate list: " + txt);
+  expect(cloudRows("lost-reply.pdf") === 0, "recorded before the person chose");
+  const puts = uploadsSeen.filter((u) => u.method === "PUT").length - put0; expect(puts === 1, `${puts} PUTs for the file (sent again?)`);
+  await shot(dv, "D3-unconfirmed");
+  await un.getByRole("button", { name: "This is my file" }).click(); await dv.getByTestId("upload-lost-reply.pdf").getByTestId("upload-done").waitFor({ timeout: 30000 });
+  expect(cloudRows("lost-reply.pdf") === 1, "not recorded after the choice");
+  await dv.reload({ waitUntil: "networkidle" });
+  const o = await received("Open lost-reply.pdf", () => dv.getByTestId("working-file-lost-reply.pdf").getByRole("button", { name: "Open" }).click());
+  return `unconfirmed (candidate offered, 0 records, ${puts} PUT, no resend); after the explicit selection 1 record; ` + sameBytes("lost-reply file", o, dir.lost);
+});
+await step("D4 DELAYED COPY, Check again twice (still ONE attempt/result), then after the 10-minute grace 'Submit again' starts a NEW attempt; a late copy of the old attempt is never a second candidate", "simulated", async () => {
+  const d4 = await sess("vid"); await d4.goto(task4Url, { waitUntil: "networkidle" });
+  await uploadFile(d4, (p) => p, "grace.pdf", dir.grace); await d4.reload({ waitUntil: "networkidle" });
+  const row = d4.getByTestId("working-file-grace.pdf"); const vId = () => sql(`select id from proj_task_output_versions where task_id = '${T4}' order by version_no limit 1`);
+  expect((await cloud({ op: "copyMode", materialise: true, polls: 100000 })).status === 200, "copyMode");
+  const s0 = (await counters()).calls.startCopy ?? 0;
+  await row.getByRole("button", { name: "Submit for approval" }).click(); await row.getByTestId("copying-state").waitFor({ timeout: 90000 });
+  for (let i = 0; i < 2; i++) { await row.getByRole("button", { name: "Check again" }).click(); await d4.waitForTimeout(3500); }
+  const att = () => sql(`select count(*) || ':' || coalesce(string_agg(state, ',' order by attempt_no), '') from proj_output_copy_attempts where version_id = '${vId()}'`);
+  expect(att() === "1:started", "attempts after two Check again: " + att()); expect(((await counters()).calls.startCopy ?? 0) - s0 === 1, "second copy started");
+  expect(sql(`select count(*) from proj_output_protected_copies where version_id = '${vId()}'`) === "0", "a protected copy row exists while pending");
+  // time passes: the attempt began 11 minutes ago (database clock of the LOCAL test database only)
+  sql(`update proj_output_copy_attempts set started_at = now() - interval '11 minutes' where version_id = '${vId()}' and state = 'started'`);
+  await d4.reload({ waitUntil: "networkidle" }); const row2 = d4.getByTestId("working-file-grace.pdf");
+  await row2.getByRole("button", { name: "Check again" }).click(); await row2.getByRole("button", { name: "Submit again" }).waitFor({ timeout: 40000 });
+  await shot(d4, "D4-submit-again-offered");
+  expect(att() === "1:ambiguous", "old attempt after the grace: " + att());
+  // the new attempt copies at once; the OLD pending copy lands later, into its own (stale) folder
+  expect((await cloud({ op: "copyMode", materialise: false, polls: 0 })).status === 200, "copyMode reset");
+  await row2.getByRole("button", { name: "Submit again" }).click(); await row2.getByTestId("submitted-state").waitFor({ timeout: 90000 });
+  expect((await cloud({ op: "settle" })).status === 200, "settle old copy"); await d4.reload({ waitUntil: "networkidle" });
+  await d4.getByTestId("working-file-grace.pdf").getByRole("button", { name: "Check again" }).count();
+  const nv = sql(`select count(*) from proj_task_output_versions where task_id = '${T4}'`);
+  const pc = sql(`select count(*) || ':' || coalesce(max(state), '') || '/' || coalesce(max(evidence_kind), '') from proj_output_protected_copies where version_id = '${vId()}'`);
+  expect(att() === "2:ambiguous,completed", "attempts: " + att()); expect(/^1:verified\/metadata$/.test(pc), "protected copy rows " + pc);
+  expect(((await counters()).calls.startCopy ?? 0) - s0 === 2, "startCopy calls " + (((await counters()).calls.startCopy ?? 0) - s0));
+  const grace = (await allFiles()).filter((f) => /^grace/.test(f.name) && f.path.startsWith("Protected")).length;
+  await shot(d4, "D4-resubmitted"); await d4.context().close();
+  return `versions ${nv}; attempts ${att()}; protected copy rows ${pc}; startCopy calls 2 (one per attempt); files named grace* under Protected ${grace} (the late copy of the superseded attempt sits in its own folder, never registered: stale folder left for the Owner)`;
+});
+let rowFile = null;
+await step("D5 CHECKLIST single-file: a multi-file pick is rejected BEFORE any network call; the row has no 'multiple' input; an occupied row offers no upload; a replacement goes through 'Add latest file'", "simulated", async () => {
+  const omar = await sess("omar"); await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  await omar.getByLabel("Document name").fill("Technical drawing (single file)"); await omar.getByLabel("Document type").selectOption({ label: "Technical drawing" }); await omar.getByRole("button", { name: "Add to the list" }).click();
+  await omar.locator("li", { hasText: "Technical drawing (single file)" }).first().waitFor(); await omar.waitForLoadState("networkidle");
+  const row = omar.getByTestId("file-checklist").locator("li", { hasText: "Technical drawing (single file)" }).first();
+  await row.getByRole("button", { name: "Add file" }).click(); await row.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
+  expect((await row.getByTestId("upload-input").getAttribute("multiple")) === null, "the checklist file input accepts several files");
+  const c0 = await counters(); const t0 = trace.length; const ms0 = uploadsSeen.length;
+  const dt = await omar.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File(["one"], "one.pdf", { type: "application/pdf" })); d.items.add(new File(["two"], "two.pdf", { type: "application/pdf" })); return d; });
+  await row.getByTestId("upload-dropzone").dispatchEvent("drop", { dataTransfer: dt }); await omar.waitForTimeout(1500);
+  const note = row.getByTestId("upload-single-notice"); expect((await note.count()) === 1, "no single-file notice"); const nt = (await note.innerText()).replace(/\s+/g, " ");
+  expect(/one file/i.test(nt) && /nothing was uploaded/i.test(nt), "notice: " + nt);
+  const c1 = await counters(); expect((c1.calls.createUploadSession ?? 0) === (c0.calls.createUploadSession ?? 0), "an upload session was created"); expect(uploadsSeen.length === ms0 && trace.slice(t0).filter((t) => t.host === UP_HOST).length === 0, "a request reached the upload host");
+  expect((await row.getByLabel(/Uploads/).count()) === 0, "an upload entry was created"); await shot(omar, "D5-multi-rejected");
+  // busy: a second file dropped while the first is still going up is refused, the first completes
+  armHold(1);
+  await row.getByTestId("upload-input").setInputFiles({ name: "checklist-one.pdf", mimeType: "application/pdf", buffer: dir.c1 }); uploadedFixtureBytes.total += dir.c1.length;
+  await Promise.race([hold.hit, sleep(60000).then(() => { throw new Error("slice never sent"); })]);
+  const dt2 = await omar.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "another.pdf", { type: "application/pdf" })); return d; });
+  await row.getByTestId("upload-dropzone").dispatchEvent("drop", { dataTransfer: dt2 }); await omar.waitForTimeout(800);
+  expect(/wait for the current file/i.test(await row.getByTestId("upload-single-notice").innerText()), "busy notice missing"); expect(cloudRows("another.pdf") === 0 && (await row.getByTestId("upload-another.pdf").count()) === 0, "a second entry was started");
+  hold.releaseResolve(); await row.getByText("Received").first().waitFor({ timeout: 60000 });
+  const st = sql(`select state || ':' || (file_id is not null) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Technical drawing (single file)'`); expect(st === "received:true", "request " + st);
+  // an occupied row offers no way to add or upload another file
+  expect((await row.getByRole("button", { name: /^Add (latest )?file$/ }).count()) === 0 && (await row.getByTestId("upload-input").count()) === 0, "an occupied row still offers an upload");
+  const o1 = await received("Sales Open (first file)", () => row.getByRole("button", { name: /^Open / }).click());
+  rowFile = sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Technical drawing (single file)'`);
+  // somebody edits the file in Microsoft: the row says Changed in Microsoft and offers 'Add latest file' (the deliberate replacement)
+  const item = (await allFiles()).find((f) => f.name === "checklist-one.pdf"); expect(!!item, "file not in the drive");
+  expect((await cloud({ op: "edit", id: item.id, text: "edited in SharePoint" })).status === 200, "edit");
+  await omar.reload({ waitUntil: "networkidle" }); await omar.getByRole("button", { name: "Check now" }).first().click(); await omar.waitForTimeout(3500);   // "Check now" records what Microsoft shows now (the row reads the last observation)
+  await omar.reload({ waitUntil: "networkidle" }); const row2 = omar.getByTestId("file-checklist").locator("li", { hasText: "Technical drawing (single file)" }).first();
+  await row2.getByText(/Changed in Microsoft/).waitFor({ timeout: 20000 });
+  await row2.getByRole("button", { name: "Add latest file" }).click(); await row2.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
+  await row2.getByTestId("upload-input").setInputFiles({ name: "checklist-replacement.pdf", mimeType: "application/pdf", buffer: dir.c1b }); uploadedFixtureBytes.total += dir.c1b.length;
+  const t1 = Date.now(); let fid = rowFile; while (fid === rowFile && Date.now() - t1 < 60000) { await sleep(500); fid = sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Technical drawing (single file)'`); }
+  expect(fid !== rowFile, "the row still points at the first file"); await omar.reload({ waitUntil: "networkidle" });
+  const row3 = omar.getByTestId("file-checklist").locator("li", { hasText: "Technical drawing (single file)" }).first();
+  const o2 = await received("Sales Open (replacement)", () => row3.getByRole("button", { name: /^Open / }).click());
+  expect(sql(`select state from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Technical drawing (single file)'`) === "received", "row not received");
+  await shot(omar, "D5-replaced"); await omar.context().close();
+  return `multi-file drop: notice shown, 0 sessions created, 0 upload-host requests, no entry; busy drop refused while the first uploaded; occupied row: no upload control; ` + sameBytes("first file", o1, dir.c1) + "; replacement via 'Add latest file': " + sameBytes("replacement", o2, dir.c1b);
+});
+await step("D6 DIAGNOSTIC REFUSAL: the founder on the titled enquiry (diagnostic switch ON in this run's environment) sees NO diagnostic panel outside Production, and no diagnostic folder is created", "real-local", async () => {
+  const OPP_D = S.OPP_HW; const prevTitle = sql(`select title from crm_opportunities where id = '${OPP_D}'`), prevOwner = sql(`select owner_id from crm_opportunities where id = '${OPP_D}'`);
+  try {
+    sql(`update crm_opportunities set title = 'FICTIONAL - M365 PILOT diagnostic enquiry', owner_id = '${uid("jz")}' where id = '${OPP_D}'; insert into file_pilot_scopes (scope_kind, scope_id, company_id) values ('enquiry', '${OPP_D}', '${S.CO}') on conflict do nothing;`);
+    const jz = await sess("jz"); await jz.goto(`${BASE}/sales/opportunities/${OPP_D}?tab=proposals`, { waitUntil: "networkidle" }); await jz.waitForTimeout(3000);
+    expect((await jz.getByTestId("file-checklist").count()) === 1, "the enquiry page (proposals and files) did not load");
+    expect((await jz.getByLabel("Microsoft capability diagnostic").count()) === 0, "the diagnostic panel is shown"); expect((await jz.getByText("Microsoft capability diagnostic").count()) === 0, "diagnostic text shown");
+    const folders = await treeFolders([]); expect(!folders.some((f) => /_diagnostic/.test(f)), "a diagnostic folder exists");
+    expect(/^M365_DIAGNOSTIC=1$/m.test(fs.readFileSync(process.env.LOCAL_ENV, "utf8")), "this run's app environment does not have M365_DIAGNOSTIC=1 (the refusal would prove less)");
+    await shot(jz, "D6-diagnostic-absent"); await jz.context().close();
+    return "with M365_DIAGNOSTIC=1 in the app environment but no Production environment (and the local test adapter), the panel is not rendered for the founder on the titled, founder-owned, pilot-listed enquiry; 0 _diagnostic folders. (Server actions refuse before any Microsoft contact: m365Diagnostic.test.ts)";
+  } finally { sql(`update crm_opportunities set title = '${prevTitle.replace(/'/g, "''")}', owner_id = '${prevOwner}' where id = '${OPP_D}'; delete from file_pilot_scopes where scope_kind = 'enquiry' and scope_id = '${OPP_D}';`); }
+});
+await step("D7 DIAGNOSTIC SUCCESS path in a browser", "live-unknown", async () => {
+  skip("Not exercised. The diagnostic needs Production (VERCEL_ENV=production) AND the real Microsoft adapter: runtime.ts returns diagnostic=false under the local test adapter, and the test adapter itself is refused on a hosted environment, so no local setting satisfies both. No test-only bypass exists and none was added (it would weaken a Production safety gate). The steps are covered against the in-memory drive by diagnostic.test.ts and m365Diagnostic.test.ts, and never run against Microsoft.");
+});
+await dv.context().close();
+
 // ---------------------------------------------------------------- C. zero Supabase Storage objects, request trace, nothing proxied
 await step("C1 storage.objects count in EVERY bucket (crm-files, proj-files, quarantine and any other) is identical before and after", "real-local", async () => {
   const after = storage(); const total = storageTotal();
@@ -309,6 +474,14 @@ await step("C4 Server-side Supabase Storage requests during the run: none (local
   const calls = gatewayStorageCalls(GATEWAY_MARK); if (calls === null) skip("gateway log not available (LOCAL_STACK_LOG_DIR unset): server-side Storage requests were not counted; storage.objects counts (C1) still apply");
   expect(calls.length === 0, `${calls.length} Storage requests since the run started: ${[...new Set(calls)].join("; ")}`);
   return "0 /storage/v1 requests reached the local gateway after the run started (both the app's server and the browser go through it)";
+});
+await step("C5 Fictional hosts: every browser request to them was answered by the harness (a popup's first navigation is answered but not seen by the page listener, so answered >= seen); failures are only the deliberate ones (Cancel, dropped reply) and the navigation that becomes a download (ERR_ABORTED); nothing reached the network (sanitised outcomes)", "real-local", async () => {
+  const req = { upload: 0, download: 0, sharepoint: 0 }; for (const t of trace) { const c = hostClass(t.host); if (c) req[c] += 1; }
+  const byOutcome = {}; for (const f of failedNet) { const k = `${f.hostClass} ${f.method} ${f.error}`; byOutcome[k] = (byOutcome[k] ?? 0) + 1; }
+  fs.writeFileSync(`${OUT}/fake-host-outcomes.json`, JSON.stringify({ requestsSeenByBrowser: req, answeredByHarness: handled, failedRequests: byOutcome, note: "host class, method and browser error code only; no addresses" }, null, 1));
+  expect(handled.download >= req.download && handled.sharepoint >= req.sharepoint, `requests vs answered: ${JSON.stringify(req)} vs ${JSON.stringify(handled)}`);
+  const unexpected = Object.entries(byOutcome).filter(([k]) => !/^(upload (PUT|DELETE) net::ERR_(ABORTED|CONNECTION_RESET|FAILED)|download GET net::ERR_ABORTED)/.test(k)); expect(unexpected.length === 0, "unexpected failed requests: " + JSON.stringify(unexpected));
+  return `browser requests ${JSON.stringify(req)}; answered by the harness ${JSON.stringify(handled)}; failed requests (deliberate Cancel / dropped reply only): ${JSON.stringify(byOutcome)}`;
 });
 await vid.context().close(); await browser.close();
 const count = (s) => results.filter((r) => r.status === s).length; const pass = count("PASS"), skipped = count("SKIP"), fail = count("FAIL");

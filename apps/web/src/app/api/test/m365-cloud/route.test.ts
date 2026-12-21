@@ -6,7 +6,7 @@ const call = (op: string, headers: Record<string, string> = {}) => POST(new Requ
 afterEach(() => vi.unstubAllEnvs());
 
 describe("m365-cloud test route guard", () => {
-  const ops = ["upload", "download", "counters", "copyMode", "settle", "put", "requests"];
+  const ops = ["upload", "download", "counters", "copyMode", "settle", "put", "requests", "failUpload"];
   it("answers 404 for every operation when the adapter is off", async () => {
     vi.stubEnv("M365_LOCAL_TEST_ADAPTER", ""); vi.stubEnv("CRON_SECRET", "s"); vi.stubEnv("VERCEL", "");
     for (const op of ops) expect((await call(op, { "x-local-test": "s" })).status, op).toBe(404);

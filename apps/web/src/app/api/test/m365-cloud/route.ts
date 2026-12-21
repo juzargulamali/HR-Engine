@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   const allowed = process.env.M365_LOCAL_TEST_ADAPTER === "1" && !process.env.VERCEL && !!process.env.CRON_SECRET && req.headers.get("x-local-test") === process.env.CRON_SECRET;
   if (!allowed) return new NextResponse("Not found", { status: 404 });
   const cloud = localTestCloud(process.env.M365_DRIVE_ID);
-  const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number; method?: string; address?: string; headers?: Record<string, string>; bodyBase64?: string | null; partId?: string; part?: number; parts?: number; materialise?: boolean; polls?: number };
+  const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number; method?: string; address?: string; headers?: Record<string, string>; bodyBase64?: string | null; partId?: string; part?: number; parts?: number; materialise?: boolean; polls?: number; kind?: "network" | "status"; status?: number; times?: number; lostReply?: boolean };
   const walk = async (segs: string[]) => {
     let cur = cloud.rootId;
     if (segs[0] === "Protected") { cur = cloud.protectedRootId; segs = segs.slice(1); }   // the Protected root is a sibling of the working root inside the library
@@ -50,10 +50,12 @@ export async function POST(req: Request) {
       // the fictional download address answered as Microsoft's pre-authenticated address would (bytes go back to the browser harness for comparison)
       case "download": { const r = cloud.handleDownloadRequest(b.address ?? ""); return NextResponse.json({ status: r.status, bytesBase64: r.bytes ? Buffer.from(r.bytes).toString("base64") : null }); }
       // read-out of the stand-in counters: bytes the SERVER read from Microsoft (relayed), bytes the browser PUT or fetched directly, calls by kind
-      case "counters": { const calls: Record<string, number> = {}; for (const r of cloud.requests) calls[r] = (calls[r] ?? 0) + 1; return NextResponse.json({ bytesRelayedThroughServer: cloud.bytesRelayedThroughServer, directUploadBytes: cloud.directUploadBytes, directDownloadBytes: cloud.directDownloadBytes, calls }); }
+      case "counters": { const calls: Record<string, number> = {}; for (const r of cloud.requests) calls[r] = (calls[r] ?? 0) + 1; return NextResponse.json({ bytesRelayedThroughServer: cloud.bytesRelayedThroughServer, directUploadBytes: cloud.directUploadBytes, directDownloadBytes: cloud.directDownloadBytes, calls, activeUploadSessions: cloud.activeUploadSessions }); }
       // make the next server-side copies asynchronous (the copy appears only when it completes) and keep them pending for N status polls; "settle" lets pending copies land
       case "copyMode": cloud.copyMaterialisesAtCompletion = !!b.materialise; cloud.copyPollsUntilDone = b.polls ?? 1; return NextResponse.json({ ok: true });
       case "settle": cloud.settleCopies(); return NextResponse.json({ ok: true });
+      // inject a fault into the next upload-address requests of one method (a refused or dropped request, or a LOST REPLY: the request took effect, only the answer was lost)
+      case "failUpload": cloud.failNextUpload({ method: (b.method ?? "PUT") as "PUT" | "GET" | "DELETE", kind: b.kind ?? "network", status: b.status, times: b.times ?? 1, lostReply: !!b.lostReply }); return NextResponse.json({ ok: true });
       case "requests": return NextResponse.json({ requests: cloud.requests.length });
       default: return NextResponse.json({ error: "unknown op" }, { status: 400 });
     }
