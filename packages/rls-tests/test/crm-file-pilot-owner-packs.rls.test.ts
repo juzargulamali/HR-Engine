@@ -84,4 +84,81 @@ describe("File pilot owner packs rehearsal", () => {
     const v = (await db.seed(pack("crm_file_pilot_20_verify_readonly.sql")) as unknown as { rows: { check_name?: string; result?: string }[] }[]);
     for (const r of (Array.isArray(v) ? v : [v]).flatMap((x) => x.rows ?? []).filter((x) => x.check_name)) expect(r.result, r.check_name).toMatch(/^ok/);
   });
+
+  // ------------------------------------------------------------------------------------------------ migration 20270124000700 (limited pilot): its own preflight, verify, preservation and rollback
+  const LP = "20270124000700_microsoft_limited_pilot.sql";
+  const rowsOf = async (file: string) => { const v = (await db.seed(pack(file)) as unknown as { rows: Record<string, string>[] }[]); return (Array.isArray(v) ? v : [v]).flatMap((r) => r.rows ?? []); };
+  // A populated baseline BEFORE migration 0700: a project workspace, a protected submission and a verified protected copy (direct inserts; fictional).
+  let BASE = "";
+  const fp32 = async () => JSON.stringify(await rowsOf("crm_file_pilot_32_limited_pilot_preservation_readonly.sql"));
+  const ver31 = async () => (await rowsOf("crm_file_pilot_31_limited_pilot_verify_readonly.sql")).filter((r) => r.check_name);
+  const fns = async () => JSON.stringify(await admin(`select proname, pg_get_function_identity_arguments(oid) a, md5(prosrc) from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'file_pilot%' or proname like 'file_workspace%' or proname like 'crm_file_orphan%' or proname like 'proj_protected_copy%' or proname like 'file_integration%' or proname like 'file_item_refs%') order by 1, 2`));
+  const evidenceRows = async () => JSON.stringify(await admin(`select (select count(*) from file_workspaces) w, (select count(*) from proj_output_pilot_submissions) s, (select count(*) from proj_output_protected_copies where state = 'verified') c`));
+  const SRC = "c".repeat(64);
+  const seedBaseline = async () => {
+    await admin(`insert into file_integration_settings (company_id, microsoft_enabled, tenant_ref, site_ref, library_ref) values ('${CO}', false, 't', 's', 'l') on conflict do nothing`);
+    await admin(`insert into proj_company_settings (company_id, reference_code) values ('${CO}', 'UAE') on conflict do nothing`);
+    const P = (await admin<{ id: string }>(`insert into proj_projects (company_id, reference, name, kind, status, pm_user_id, created_by) values ('${CO}', 'UAE-P-2027-0099', 'Fictional Packs Project', 'internal', 'in_progress', '${U.sara}', '${U.sara}') returning id`))[0]!.id;
+    const T = (await admin<{ id: string }>(`insert into proj_tasks (project_id, title, assignee_id, created_by) values ('${P}', 'Fictional video', '${U.omar}', '${U.sara}') returning id`))[0]!.id;
+    const F = (await admin<{ id: string }>(`insert into proj_files (project_id, kind, label, original_name, storage_path, mime_type, size_bytes, uploaded_by) values ('${P}', 'file', 'v', 'v.pdf', '${P}/${id()}/${id()}-v.pdf', 'application/pdf', 10, '${U.omar}') returning id`))[0]!.id;
+    const V = (await admin<{ id: string }>(`insert into proj_task_output_versions (project_id, task_id, version_no, file_id, submitted_by) values ('${P}', '${T}', 1, '${F}', '${U.omar}') returning id`))[0]!.id;
+    BASE = (await admin<{ id: string }>(`insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by) values ('${CO}', 'project', '${P}', 't', 's', 'l', 'baseline-root', 'k-base', '${U.sara}') returning id`))[0]!.id;
+    await admin(`insert into proj_output_pilot_submissions (version_id, workspace_id, requested_by, source_sha256, source_item_id, source_version_id, language) values ('${V}', '${BASE}', '${U.omar}', '${SRC}', 'work-1', 'w-v1', 'en')`);
+    await admin(`insert into proj_output_protected_copies (version_id, workspace_id, source_item_id, source_version_id, protected_item_id, protected_version_id, sha256, size_bytes, state, recorded_by) values ('${V}', '${BASE}', 'work-1', 'w-v1', 'prot-1', 'p-v1', '${SRC}', 10, 'verified', '${U.omar}')`);
+  };
+  it("limited pilot: on a populated database (workspace, protected submission, verified copy) the preflight and preservation packs are read-only, the migration changes no row and enrols nobody, and verify says ok everywhere", async () => {
+    await seedBaseline();
+    const baseCounts = JSON.stringify(await counts());
+    const pre = await rowsOf("crm_file_pilot_30_limited_pilot_preflight_readonly.sql");
+    expect(pre.find((r) => /earlier pilot migrations/.test(r.check_name!))!.result).toBe("ok");
+    expect(pre.find((r) => /not installed yet/.test(r.check_name!))!.result).toMatch(/^ok/);
+    const fp = await fp32(); expect(await fp32()).toBe(fp);                                                                   // the baseline pack is repeatable and read-only
+    expect(fp).toMatch(/proj_output_protected_copies/);
+    const ev = await evidenceRows(); expect(JSON.parse(ev)[0]).toEqual({ w: "1", s: "1", c: "1" });                           // not an empty fixture
+    await db.applyMigration(LP);
+    expect(await fp32()).toBe(fp);                                                                                           // not one row or evidence column changed
+    expect(await evidenceRows()).toBe(ev);
+    expect(JSON.stringify(await counts())).toBe(baseCounts);
+    const ver = await ver31();
+    expect(ver.length).toBeGreaterThanOrEqual(25);
+    for (const r of ver) expect(r.result, r.check_name).toMatch(/^ok/);
+    expect(await admin(`select (select count(*) from file_pilot_participants) a, (select count(*) from file_pilot_scopes) b`)).toEqual([{ a: "0", b: "0" }]);
+    expect(JSON.stringify(await rowsOf("crm_file_pilot_30_limited_pilot_preflight_readonly.sql"))).toMatch(/already installed/);
+  });
+  it("limited pilot: verify DETECTS a missing function, a wrong body and an over-broad privilege", async () => {
+    const bad = async (sql: string, restore: string, name: RegExp) => {
+      await admin(sql);
+      try { const r = (await ver31()).filter((x) => !/^ok/.test(x.result!)); expect(r.map((x) => x.check_name).join("|"), sql).toMatch(name); } finally { await admin(restore); }
+    };
+    await bad(`revoke execute on function proj_protected_copy_get(uuid) from authenticated`, `grant execute on function proj_protected_copy_get(uuid) to authenticated`, /proj_protected_copy_get/);
+    await bad(`grant execute on function file_workspace_bind(uuid, text, uuid, text, text, text, text, text) to authenticated`, `revoke execute on function file_workspace_bind(uuid, text, uuid, text, text, text, text, text) from authenticated`, /file_workspace_bind/);
+    await bad(`alter table file_integration_settings drop column working_root_ref`, `alter table file_integration_settings add column working_root_ref text`, /settings|working_root/i);
+    await bad(`drop function crm_file_orphan_removed(uuid, uuid, text)`, `select 1`, /crm_file_orphan_removed/);
+    await db.applyMigration(LP);                                                                                             // put everything back
+    for (const r of await ver31()) expect(r.result, r.check_name).toMatch(/^ok/);
+  });
+  it("limited pilot: applying twice changes nothing; the guarded rollback refuses (switch on, enrolments, audit or recovery history, recorded roots) and preserves the audit; once cleared it restores the earlier bodies and every evidence row is unchanged; re-apply gives the same functions", async () => {
+    const f1 = await fns(); await db.applyMigration(LP); expect(await fns()).toBe(f1);
+    const fp = await fp32(); const ev = await evidenceRows();
+    const refuse = async (setup: string, undo: string, re: RegExp) => { await admin(setup); await expect(db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"))).rejects.toThrow(re); expect(await admin(`select to_regclass('public.file_pilot_scopes') is not null as t`)).toEqual([{ t: true }]); await admin(undo); };
+    await refuse(`update file_integration_settings set working_root_ref = 'W', protected_root_ref = 'P', microsoft_enabled = false`, `update file_integration_settings set working_root_ref = null, protected_root_ref = null`, /roots are recorded/);
+    await refuse(`update file_integration_settings set tenant_ref='t', site_ref='s', library_ref='l', working_root_ref='W', protected_root_ref='P'; update file_integration_settings set microsoft_enabled = true`, `update file_integration_settings set microsoft_enabled = false, working_root_ref = null, protected_root_ref = null`, /switch is ON/);
+    await admin(`insert into file_pilot_participants (company_id, user_id) values ('${CO}', '${U.sara}')`);
+    await expect(db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"))).rejects.toThrow(/enrolment, audit or recovery records exist/);
+    expect(Number((await admin<{ n: string }>(`select count(*) n from file_pilot_audit`))[0]!.n)).toBeGreaterThan(0);          // the enrolment was audited and the refused rollback kept it
+    await admin(`delete from file_pilot_participants`);
+    await expect(db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"))).rejects.toThrow(/enrolment, audit or recovery records exist/);   // the history alone also blocks it
+    expect(Number((await admin<{ n: string }>(`select count(*) n from file_pilot_audit`))[0]!.n)).toBeGreaterThan(0);
+    await admin(`alter table file_pilot_audit disable trigger file_pilot_audit_frozen; delete from file_pilot_audit; alter table file_pilot_audit enable trigger file_pilot_audit_frozen`);   // test-only: the owner clears history after exporting it
+    await db.seed(pack("crm_file_pilot_91_limited_pilot_rollback.sql"));
+    expect(await admin(`select to_regclass('public.file_pilot_scopes') as t, to_regprocedure('public.file_pilot_enabled(text,uuid)') as f, (select count(*) from information_schema.columns where table_name = 'file_integration_settings' and column_name = 'working_root_ref') as c`)).toEqual([{ t: null, f: null, c: "0" }]);
+    expect(await fp32()).toBe(fp);                                                                                           // evidence rows identical after the rollback
+    expect(await evidenceRows()).toBe(ev);
+    const authSrc = (await admin<{ s: string }>(`select prosrc as s from pg_proc where proname = 'file_folder_authority'`))[0]!.s;
+    expect(authSrc).toMatch(/file_integration_enabled\(v_company\)/); expect(authSrc).not.toMatch(/file_pilot/);
+    await db.applyMigration(LP);
+    expect(await fns()).toBe(f1);
+    expect(await fp32()).toBe(fp);
+    for (const r of await ver31()) expect(r.result, r.check_name).toMatch(/^ok/);
+  });
 });

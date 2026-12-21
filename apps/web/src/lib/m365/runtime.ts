@@ -29,18 +29,24 @@ function tokenProvider(tenantId: string, clientId: string) {                    
   return providers.get(k)!;
 }
 
-export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; actorId: string; env?: Record<string, string | undefined> }): Promise<Runtime> {
+export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient | null; companyId: string; actorId: string; scope: { kind: "enquiry" | "project"; id: string }; env?: Record<string, string | undefined> }): Promise<Runtime> {
   const env = o.env ?? process.env;
-  const cfg = readM365Config(env);
-  const localTest = env.M365_LOCAL_TEST_ADAPTER === "1" && !env.VERCEL && cfg.enabled;
+  const hosted = !!env.VERCEL || !!env.VERCEL_ENV;
+  const wantsTest = env.M365_LOCAL_TEST_ADAPTER === "1";
+  // The test adapter is local only: asking for it on a hosted environment turns the integration OFF (it never falls through to the real adapter).
+  if (wantsTest && hosted) return { off: true, reason: "The Microsoft file integration is off: the local test adapter is not allowed on a hosted environment." };
+  // Local simulation needs only the master switch and complete settings; it never reads VERCEL_ENV. Without it, the real adapter needs a named hosted environment (config.ts).
+  const cfg = wantsTest ? readM365Config({ ...env, VERCEL_ENV: "development", M365_FILES_ENABLED_NONPROD: "1" }) : readM365Config(env);
+  const localTest = wantsTest && cfg.enabled;
   if (!cfg.enabled) return { off: true, reason: cfg.reason };
   let port: CloudFilePort; let rootFolderId: string; let label: string; let protectedRootId: string | null;
   if (localTest) { const c = localTestCloud(cfg.driveId); port = c; rootFolderId = c.rootId; label = "Test adapter (not Microsoft)"; protectedRootId = c.protectedRootId; }
   else {
     port = createGraphAdapter({ driveId: cfg.driveId, getToken: tokenProvider(cfg.tenantId, cfg.clientId), protectedRootId: env.M365_PROTECTED_ROOT_ITEM_ID, clientId: cfg.clientId, readerIds: (env.M365_PROTECTED_READER_IDS ?? "").split(",").map((x) => x.trim()).filter(Boolean) });
-    rootFolderId = env.M365_ROOT_ITEM_ID ?? "root";
+    if (!env.M365_ROOT_ITEM_ID) return { off: true, reason: "The Microsoft file integration is not fully configured (missing M365_ROOT_ITEM_ID: the pilot folder must be named, never the whole library)." };
+    rootFolderId = env.M365_ROOT_ITEM_ID;
     label = "Microsoft 365"; protectedRootId = env.M365_PROTECTED_ROOT_ITEM_ID || null;
   }
-  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId });
+  const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, scope: o.scope, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId, workingRoot: rootFolderId, protectedRoot: protectedRootId });
   return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId, protectedRootId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId };
 }

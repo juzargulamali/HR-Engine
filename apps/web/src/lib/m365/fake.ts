@@ -16,11 +16,16 @@ export class FakeDrive implements CloudFilePort {
   readonly rootId: string;
   /** The owner-provisioned restricted area (SIMULATED): folders under it are restricted unless a test says otherwise. */
   readonly protectedRootId = "protected-root";
+  /** The library (drive root) of the simulated site: the approved working root and the Protected root are folders INSIDE it, never the library itself. */
+  readonly libraryId = "library";
+  /** The simulation CAN prove protection (this is the local positive path); the live adapter cannot. */
+  provesProtection = true;
   private protection = new Map<string, "restricted" | "inherited" | "unknown">();
   constructor(driveId = "drive-test", rootId = "root") {
     this.driveId = driveId; this.rootId = rootId;
-    this.items.set(rootId, { item: { id: rootId, name: "root", parentId: null, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e0", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
-    this.items.set(this.protectedRootId, { item: { id: this.protectedRootId, name: "Protected", parentId: rootId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "ep", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
+    this.items.set(this.libraryId, { item: { id: this.libraryId, name: "library", parentId: null, isRoot: true, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e-lib", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });   // the library itself: no parent
+    this.items.set(rootId, { item: { id: rootId, name: "root", parentId: this.libraryId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "e0", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
+    this.items.set(this.protectedRootId, { item: { id: this.protectedRootId, name: "Protected", parentId: this.libraryId, isFolder: true, isShortcut: false, driveId, size: 0, etag: "ep", contentTag: null, versionId: null, modifiedAt: null }, versions: [] });
   }
   /** Test helper: what the service can prove about one folder's permissions. */
   setProtection(folderId: string, state: "restricted" | "inherited" | "unknown") { this.protection.set(folderId, state); }

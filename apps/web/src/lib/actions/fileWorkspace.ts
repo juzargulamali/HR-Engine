@@ -6,11 +6,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFileMeta, CRM_MAX_FILE_BYTES } from "@enginious-hr/domain";
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
-import { IncompatibleScope } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, isUnderRoot, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
+import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
+import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { CloudError, type CloudItem } from "@/lib/m365/types";
+import { CloudError, SUBMIT_UNAVAILABLE, type CloudItem } from "@/lib/m365/types";
 import { safeFolderName } from "@/lib/m365/approval";
+import { sweepOrphanObjects } from "@/lib/m365/orphans";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
 // switch on (a failed read of it means off), (3) may THIS person do THIS here (decided in the database), (4) is the recorded workspace the configured site and library. Only
@@ -24,7 +25,7 @@ export type WorkspaceView =
   | { mode: "off"; reason: string }
   | { mode: "failed"; message: string }
   | { mode: "none"; label: string; test: boolean; canOpen: boolean }
-  | { mode: "ready"; label: string; test: boolean; path: string; observed: null; lastChecked: string | null; canOpen: boolean };
+  | { mode: "ready"; label: string; test: boolean; path: string; observed: null; lastChecked: string | null; canOpen: boolean; /** False when this adapter cannot prove the Protected folder is restricted (the live one): the Submit control is then not offered. */ canSubmit: boolean };
 
 type Gate = { stop: { ok: false; message: string; off?: boolean } } | { rt: Live; ws: Workspace | null; authority: "provision" | "task" | "read"; scope: Scope };
 
@@ -33,8 +34,12 @@ async function gate(client: SupabaseClient, kind: "enquiry" | "project", scopeId
   if (!scope) return { stop: { ok: false, message: "The record could not be loaded." } };
   const rt = await runtimeFor(client, scope);                                                  // environment switches only: reading configuration touches no network
   if ("off" in rt) return { stop: { ok: false, message: rt.reason, off: true } };
-  if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is switched off for this company.", off: true } };
-  const authority = (await rt.deps.store.authority?.(kind, scopeId, o.taskId ?? null)) ?? null;
+  // Pilot answer from the database (company switch, THIS person listed, THIS record listed). A failed read is "could not load" and stops, never "off" and never "allowed".
+  let authority: "provision" | "task" | "read" | null;
+  try {
+    if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is not switched on for you on this record.", off: true } };
+    authority = (await rt.deps.store.authority?.(kind, scopeId, o.taskId ?? null)) ?? null;
+  } catch (e) { return { stop: { ok: false, message: e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
   const rank = { read: 1, task: 2, provision: 3 } as const;
   if (!authority || rank[authority] < rank[o.need]) return { stop: { ok: false, message: o.need === "provision" ? "Only the person who manages this can prepare its working folder." : "You do not have access to this working folder." } };
   let ws: Workspace | null = null;
@@ -52,15 +57,15 @@ export async function getWorkspaceView(kind: "enquiry" | "project", scopeId: str
     if (!scope) return { mode: "failed", message: "The record could not be loaded." };
     const rt = await runtimeFor(client, scope);
     if ("off" in rt) return { mode: "off", reason: rt.reason };
-    if (!(await rt.deps.store.isEnabled())) return { mode: "off", reason: "The Microsoft file integration is switched off for this company." };
+    if (!(await rt.deps.store.isEnabled())) return { mode: "off", reason: "The Microsoft file integration is not switched on for you on this record." };
     const authority = (await rt.deps.store.authority?.(kind, scopeId, null)) ?? null;
     if (!authority) return { mode: "failed", message: "You do not have access to this working folder." };
     const ws = await rt.deps.store.getWorkspace(kind, scopeId);
     const canOpen = authority === "provision";
-    return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen } : { mode: "none", label: rt.label, test: rt.test, canOpen };
+    return ws ? { mode: "ready", label: rt.label, test: rt.test, path: ws.pathKey, observed: null, lastChecked: (await rt.deps.store.lastChecked?.(ws.id)) ?? null, canOpen, canSubmit: rt.deps.port.provesProtection === true } : { mode: "none", label: rt.label, test: rt.test, canOpen };
   } catch (e) {
     console.error("[files] workspace view failed", (e as Error).message);
-    return { mode: "failed", message: e instanceof IncompatibleScope ? e.message : "The working folder could not be loaded. Nothing was changed." };
+    return { mode: "failed", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "The working folder could not be loaded. Nothing was changed." };
   }
 }
 
@@ -72,6 +77,7 @@ export async function openWorkspace(kind: "enquiry" | "project", scopeId: string
   const r = await ensureWorkspace(g.rt.deps, kind, scopeId, g.scope.segments);
   if (r.status === "off") return { ok: false, message: "The Microsoft file integration is switched off." };
   if (r.status === "retry") return { ok: false, message: `The working folder could not be prepared (${r.message}). Try again in a moment.` };
+  if (r.status === "unavailable") return { ok: false, message: `${r.message}` };
   revalidatePath(kind === "enquiry" ? `/sales/opportunities/${scopeId}` : `/projects/${scopeId}`);
   return { ok: true, message: r.created ? "The working folder is ready." : "The working folder was already there.", path: r.workspace.pathKey };
 }
@@ -171,11 +177,12 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
   let fileId: string | null = cs.state === "done" ? cs.file_id ?? null : null;
   const token = cs.token ?? null;
   if (!token) return { ok: false, message: "The file could not be attached. Nothing was changed. Try again." };       // every claim-controlled step needs the claim's token
+  // Abandoned bytes of a dead or superseded earlier attempt are settled FIRST, before any early exit below (a stale screen used to release and leave without ever reaching the cleanup).
+  // The database holds a durable record of each path; an object is removed only after it confirms no file row refers to it; a failed lookup or removal leaves the record pending.
+  await sweepOrphanObjects(adm, me, p.data.opportunityId);
   const release = () => adm.rpc("crm_file_cloud_release", { p_actor: me, p_workspace: ws.id, p_item: item!.id, p_version: p.data.versionId, p_token: token });
   // A stale screen on a Received row may only REPEAT the attach that already completed (same stored file). Anything else is a different change: refuse before reading or storing bytes.
   if (rowStale && !(fileId && req.file_id === fileId)) { await release(); revalidatePath(`/sales/opportunities/${p.data.opportunityId}`); return { ok: false, message: STALE_ROW_CHANGED }; }
-  // A dead earlier attempt that never registered a file: remove its unreferenced bytes, but only after confirming no file row refers to them.
-  if (cs.stale_path) { const refd = await adm.from("crm_files").select("id").eq("storage_path", cs.stale_path).maybeSingle(); if (!refd.error && !refd.data) await adm.storage.from("crm-files").remove([cs.stale_path]); }
   if (!fileId) {
     // Read the EXACT revision once and keep it as the person's own private upload (same size, type and content checks as any upload): no second upload by the person, no link to a folder others cannot open.
     let bytes: Uint8Array;
@@ -196,13 +203,15 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
     const put = await adm.storage.from("crm-files").upload(row.final_path, bytes, { contentType: mime, upsert: false });
     if (put.error) { await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "rejected", p_reason: "storage failed" }); await release(); return { ok: false, message: "The file could not be stored. Nothing was changed." }; }
     const mark = await adm.rpc("crm_mark_upload_intent", { p_intent_id: row.id, p_status: "validated" });
-    if (mark.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: "The upload expired. Try again." }; }
+    // The answer may have been lost AFTER the database committed, so this proves nothing about the bytes: the claim is released (which records the path durably) and the SAME ownership check
+    // used everywhere decides later whether they may be removed. Never a direct removal here.
+    if (mark.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: "The upload expired. Try again." }; }
     const reg = await client.rpc("crm_register_uploaded_file", { p_intent_id: row.id });
     if (reg.error || !reg.data) {
       // The reply may have been lost AFTER the database committed: look at the durable result before touching the bytes. Only a path with no registered file is removed.
       const committed = await adm.from("crm_files").select("id").eq("storage_path", row.final_path).is("deleted_at", null).maybeSingle();
       if (committed.data?.id) fileId = String(committed.data.id);
-      else if (!committed.error) { await adm.storage.from("crm-files").remove([row.final_path]); await release(); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }
+      else if (!committed.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }   // a negative live lookup is not proof (a delayed transaction may still commit): the durable check decides
       else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
     } else fileId = String(reg.data);
   }
@@ -297,9 +306,10 @@ export async function openTaskFolder(projectId: string, taskId: string, language
   if ("stop" in tg) return tg.stop;
   const { rt, ws } = tg.ok;
   try {
-    const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work");
-    const tf = await rt.deps.port.ensureFolder(work.id, taskId);
-    const lf = await rt.deps.port.ensureFolder(tf.id, language);
+    const BAD_CHILD = { ok: false as const, message: "Microsoft returned a folder that is not where it was asked to be. Nothing more was created. Try again; the owner checks the setup if it repeats." };
+    const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work"); if (!isValidChild(rt.deps, work, ws.rootItemId, "Work")) return BAD_CHILD;
+    const tf = await rt.deps.port.ensureFolder(work.id, taskId); if (!isValidChild(rt.deps, tf, work.id, taskId)) return BAD_CHILD;
+    const lf = await rt.deps.port.ensureFolder(tf.id, language); if (!isValidChild(rt.deps, lf, tf.id, language)) return BAD_CHILD;
     // Read every page the cloud returns, up to a bound; if the folder is bigger than that, say so instead of silently showing part of it.
     const listed: CloudItem[] = []; let cursor: string | null = null; let pages = 0; let incomplete = false;
     do {
@@ -330,6 +340,8 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
   const tg = await taskGate(p.data.projectId, p.data.taskId, p.data.language);
   if ("stop" in tg) return { ok: false, message: tg.stop.message, state: tg.stop.off ? "off" : undefined };
   const { client, rt, ws, scope } = tg.ok;
+  // The live adapter cannot prove the Protected folder is restricted, so a protected submission is refused HERE, before any folder, byte, claim, file or version exists.
+  if (rt.deps.port.provesProtection !== true) return { ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE };
   const clientKey = stable(ws.id, p.data.taskId, p.data.language, p.data.itemId, p.data.versionId);
   const cap = Math.min(rt.maxBytes, CRM_MAX_FILE_BYTES);
   let bytes: Uint8Array | null = null; let name = "export"; let item: CloudItem | null = null;
@@ -450,9 +462,13 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
   return { fileId: String(reg.data) };
 }
 
-export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; protectedItemId?: string; protectedVersionId?: string; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string };
+export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string;
+  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean };
 
-/** What a reviewer sees about the evidence of one version. A failed read says "unknown", never "none". */
+/**
+ * What a reviewer sees about the evidence of one version. The STATUS (pending, verified, changed, withdrawn) is always read from the ordinary status function, so a protected submission
+ * stays visibly protected even when the details cannot be read. No Microsoft identifier is ever returned. A failed read says "unknown", never "none".
+ */
 export async function getEvidenceView(versionId: string): Promise<EvidenceView> {
   if (!uuid.safeParse(versionId).success) return { state: "unknown", message: "Missing version." };
   const client = await db();
@@ -461,14 +477,22 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   const state = st.data as EvidenceView["state"];
   if (state === "none" || state === "pending") return { state };
   const c = await client.rpc("proj_protected_copy_get", { p_version: versionId });
+  if (c.error) return { state, canAct: false, detailsUnavailable: true };                      // the status is kept; the details could not be read
   const j = (c.data ?? null) as Record<string, any> | null;
-  return { state, protectedItemId: j?.protected_item_id, protectedVersionId: j?.protected_version_id, sha256: j?.sha256, sizeBytes: j?.size_bytes, verifiedAt: j?.verified_at };
+  if (!j) return { state, canAct: false };                                                    // not listed for this record: status only, no cloud details, no actions
+  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at };
 }
 
 /** Re-read the protected copy and compare it with what was recorded. A mismatch or a missing copy blocks approval (the database is told by the trusted server only). */
 export async function recheckEvidence(projectId: string, versionId: string): Promise<{ ok: boolean; message: string }> {
   if (!uuid.safeParse(versionId).success || !uuid.safeParse(projectId).success) return { ok: false, message: "Missing version." };
   const client = await db();
+  // The version decides the project, never the screen: the database names the project this evidence belongs to (and answers only inside the pilot) BEFORE any cloud contact.
+  const own = await client.rpc("proj_protected_copy_get", { p_version: versionId });
+  if (own.error) return { ok: false, message: "The evidence could not be loaded, so it was not re-checked. Nothing was changed. Try again." };
+  const j = (own.data ?? null) as { project_id?: string } | null;
+  if (!j) return { ok: false, message: "Microsoft is not available to you on this record, so the copy cannot be re-checked here. Nothing was changed." };
+  if (j.project_id !== projectId) return { ok: false, message: "This version does not belong to this project. Nothing was read or changed." };
   const scope = await scopeOf(client, "project", projectId);
   if (!scope) return { ok: false, message: "The project could not be loaded." };
   const rt = await runtimeFor(client, scope);

@@ -42,11 +42,13 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const toItem = (j: Record<string, any>): CloudItem => ({
     id: String(j.id), name: String(j.name ?? ""), parentId: j.parentReference?.id ?? null, isFolder: !!j.folder, isShortcut: !!j.remoteItem,
     driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: !j.folder && !j.remoteItem && j.cTag ? `${CUR}${j.cTag}` : null, modifiedAt: j.lastModifiedDateTime ?? null,
+    isRoot: !!j.root,
     webUrl: j.remoteItem ? null : webUrlOf(j.webUrl),
   });
-  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,remoteItem,parentReference,lastModifiedDateTime,webUrl";
+  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,root,remoteItem,parentReference,lastModifiedDateTime,webUrl";
 
   return {
+    provesProtection: false,                                                                  // see protectionOf: a non-owner caller can refute protection, never prove it
     async ensureFolder(parentId, name) {
       const res = await call("POST", `${drive}/items/${encodeURIComponent(parentId)}/children`, { body: { name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" } });
       if (res.status === 201 || res.status === 200) return toItem(await res.json());
@@ -128,7 +130,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     /**
      * Can the OS PROVE that this exact item (a folder or the copy itself) is closed to everyone except the app and plain readers? Graph cannot say who inherits what in a SharePoint
      * library (inheritedFrom is omitted there) and lists only the permissions visible to the app, so a name, a position under the protected root, or an empty list proves nothing.
-     * "restricted" only when ALL of this holds on the item's OWN permission list: it was read completely (bounded paging, no unread page), every entry names who it is for, there is
+     * (Historical wording, kept for the refusal rules below; the live adapter no longer returns "restricted": see the end of the function.) A refusal ("inherited") needs one of these on the item's OWN permission list: it was read completely (bounded paging, no unread page), every entry names who it is for, there is
      * no sharing link, no application other than ours, no person or group with more than read, the app itself holds a write role (so the list really is the item's), and nothing is
      * reported as inherited from outside the protected root. Anything else is "inherited" (a way in exists) or "unknown" (cannot prove): both keep submission and approval unavailable.
      */
@@ -160,7 +162,12 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
           if (roles.some((r) => r !== "read")) return "inherited";                          // a person or group may only read: no view-plus-edit, no delete
           if (!people.every((x: any) => typeof x.id === "string" && (deps.readerIds ?? []).includes(x.id))) return "unknown";   // a reader nobody named as the expected audience (reviewers) is unexpected: not proof
         }
-        return appWrites ? "restricted" : "unknown";
+        // NOTHING THE LIVE ADAPTER CAN READ PROVES RESTRICTED ACCESS. The list is only what THIS caller is shown (a non-owner sees the applicable sharing permissions only, and a SharePoint
+        // library omits inheritedFrom), so "the app plus every expected reader, read-only, no link" is still compatible with a hidden grant, an extra editor or inherited access. Paging,
+        // seeing all expected readers or an empty reader list cannot show completeness. The live adapter therefore REFUTES ("inherited") but never PROVES: it answers "unknown" and real
+        // protected submission and approval stay unavailable until the owner records an independent, reviewed way to show completeness. The positive path exists only in the local
+        // simulation (fake.ts). Unverified on a real tenant; no permission is widened and there is no manual override.
+        return "unknown";
       } catch { return "unknown"; }
     },
   };
