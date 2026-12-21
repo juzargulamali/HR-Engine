@@ -75,7 +75,7 @@ export default async function AttendanceClockPage() {
   const { data: employee } = await supabase.from("employees").select("company_id, country_code").eq("id", employeeId).maybeSingle();
   const timeZone = resolveCountryTimeZone(employee?.country_code);
 
-  const [{ data: openSession, error: openSessionError }, { leads: colleagues, failed: leadsFailed }, { data: recentSessions }, { data: awaitingLeadRequests }] = await Promise.all([
+  const [{ data: openSession, error: openSessionError }, { leads: colleagues, failed: leadsFailed }, { data: recentSessions, error: recentError }, { data: awaitingLeadRequests, error: awaitingError }] = await Promise.all([
     supabase
       .from("attendance_sessions")
       .select("id, clock_in_at, status")
@@ -98,18 +98,7 @@ export default async function AttendanceClockPage() {
       .eq("awaiting_project_lead", true),
   ]);
 
-  // A failed read is not "not clocked in": no Clock in button is offered on an unknown state (the database also blocks a second open session).
-  if (openSessionError) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold">My Attendance Clock</h1>
-        </div>
-        <LoadError what="your clock status" retryHref="/attendance-clock" note="Reload before clocking in; this is a problem loading the information, not a status of Not started." />
-      </div>
-    );
-  }
-
+  // The open session's current segment (work mode) is part of the clock state: read before anything is drawn.
   let openSegment: {
     id: string;
     work_mode: string;
@@ -117,25 +106,41 @@ export default async function AttendanceClockPage() {
     project_lead_employee_id: string | null;
     segment_start: string;
   } | null = null;
+  let openSegmentError = false;
   if (openSession) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("attendance_segments")
       .select("id, work_mode, project_name, project_lead_employee_id, segment_start")
       .eq("session_id", openSession.id)
       .is("segment_end", null)
       .maybeSingle();
     openSegment = data ?? null;
+    openSegmentError = !!error;
+  }
+
+  // A failed read is not "not clocked in": no Clock in button is offered on an unknown state (the database also blocks a second open session).
+  // An open session with no current segment is the same unknown state (it would read "Not clocked in" above Clock Out): nothing is offered on it.
+  const noCurrentSegment = !!openSession && !openSegment && !openSegmentError;
+  if (openSessionError || openSegmentError || noCurrentSegment) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-semibold">My Attendance Clock</h1>
+        </div>
+        <LoadError what="your clock status" retryHref="/attendance-clock" note={noCurrentSegment ? "You have an open session, but its current work mode could not be read. You are not shown as clocked out. Try again; if it stays like this, ask HR to check today's session." : "Reload before clocking in; this is a problem loading the information, not a status of Not started."} />
+      </div>
+    );
   }
 
   const sessionIds = (recentSessions ?? []).map((s) => s.id);
-  const { data: recentSegments } =
+  const { data: recentSegments, error: recentSegmentsError } =
     sessionIds.length > 0
       ? await supabase
           .from("attendance_segments")
           .select("id, session_id, work_mode, project_name, segment_start, segment_end")
           .in("session_id", sessionIds)
           .order("segment_start", { ascending: true })
-      : { data: [] as { id: string; session_id: string; work_mode: string; project_name: string | null; segment_start: string; segment_end: string | null }[] };
+      : { data: [] as { id: string; session_id: string; work_mode: string; project_name: string | null; segment_start: string; segment_end: string | null }[], error: null };
   const segmentsBySession = new Map<string, typeof recentSegments>();
   for (const seg of recentSegments ?? []) {
     const list = segmentsBySession.get(seg.session_id) ?? [];
@@ -159,7 +164,7 @@ export default async function AttendanceClockPage() {
       <Card>
         <CardHeader>
           <CardTitle>
-            {openSession && openSegment ? (
+            {openSession ? (
               <span className="flex items-center gap-2">
                 <Badge variant="success">Clocked in</Badge>
                 since {formatBusinessTime(timeZone, new Date(openSession.clock_in_at))} (
@@ -195,6 +200,9 @@ export default async function AttendanceClockPage() {
         </CardContent>
       </Card>
 
+      {awaitingError ? (
+        <LoadError what="recovery credit waiting for a project lead" retryHref="/attendance-clock" note="This is a problem loading the information, not a sign that nothing is waiting. Clocking in and out still works." />
+      ) : null}
       {(awaitingLeadRequests ?? []).length > 0 ? (
         <Card>
           <CardHeader>
@@ -223,9 +231,13 @@ export default async function AttendanceClockPage() {
           <CardTitle>Recent sessions</CardTitle>
         </CardHeader>
         <CardContent>
-          {(recentSessions ?? []).length === 0 ? (
+          {recentError ? (
+            <LoadError what="your recent sessions" retryHref="/attendance-clock" note="This is a problem loading the information, not an empty record. Your clock status above is correct." />
+          ) : (recentSessions ?? []).length === 0 ? (
             <EmptyState dense icon={CalendarClock} title="No attendance sessions yet." description="Clock in above to start your first one." />
           ) : (
+            <>
+            {recentSegmentsError ? <div className="mb-3"><LoadError what="the work modes of these sessions" retryHref="/attendance-clock" note="The sessions and times below are correct; only the Segments column could not be read." /></div> : null}
             <Table stack>
               <TableHeader>
                 <TableRow>
@@ -263,6 +275,7 @@ export default async function AttendanceClockPage() {
                 ))}
               </TableBody>
             </Table>
+            </>
           )}
           <p className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground">
             <MapPin className="h-3.5 w-3.5" aria-hidden />

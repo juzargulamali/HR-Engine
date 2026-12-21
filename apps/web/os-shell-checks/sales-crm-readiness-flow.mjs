@@ -52,11 +52,11 @@ let OPP = ""; let oppUrl = ""; let estimateId = "";
 await as("emp@e2e.local");
 await step("emp@ (Sales owner) creates the enquiry on the screen and the reference is OPP-<code>-<year>-<number>", async () => {
   await go("/sales/new");
-  await page.getByLabel("What is the enquiry?").fill("Fictional interactive floor for the harbour launch");
+  await page.getByRole("textbox", { name: "What is the enquiry?" }).fill("Fictional interactive floor for the harbour launch");
   await page.getByLabel("Where did it come from?").selectOption("agency_call");
   // End client is a search-as-you-type field: type part of the name, then choose the match.
   const endClient = page.getByRole("combobox", { name: /^End client/ }); await endClient.click(); await endClient.fill("harbour"); await page.getByRole("option", { name: /Fictional Harbour Client/ }).click();
-  await page.getByLabel("Next action").fill("Call the client to qualify the brief"); await page.getByLabel("Budget or value").fill("90000");
+  await page.getByRole("textbox", { name: "Next action" }).fill("Call the client to qualify the brief"); await page.getByLabel("Budget or value").fill("90000");
   await page.getByLabel("Time (Dubai)").fill("23:59"); // late today, so the follow-up is "due today" (not overdue) whatever time of day the check runs
   await page.getByRole("button", { name: /record enquiry/i }).click(); await page.waitForURL(/\/sales\/opportunities\/[0-9a-f-]{36}$/, { timeout: 20000 });
   oppUrl = page.url(); OPP = oppUrl.split("/").pop();
@@ -250,7 +250,7 @@ await step("Won: the date field's limit is the Dubai day and the DATABASE refuse
 let HANDOVER = "";
 await step("Sales (emp@) saves the delivery brief as a draft, then saves and submits it; submitting accepts nothing and creates no project", async () => {
   await go(`/sales/opportunities/${OPP}/handover`);
-  await page.getByLabel("Scope of work").fill("Interactive LED floor, 6 x 4 m, with fictional shader content.");
+  await page.getByRole("textbox", { name: "Scope of work" }).fill("Interactive LED floor, 6 x 4 m, with fictional shader content.");
   await page.getByRole("button", { name: /^save draft$/i }).click();
   await page.waitForFunction(() => /Not submitted yet/.test(document.body.innerText), null, { timeout: 15000 });
   HANDOVER = sql("select id from proj_handovers limit 1");

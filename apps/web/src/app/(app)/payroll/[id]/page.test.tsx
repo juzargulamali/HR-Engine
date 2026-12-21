@@ -122,7 +122,8 @@ describe("payroll run page", () => {
       noStep();
       const html = await page();
       expect(html).toMatch(SEND);
-      expect(html).toContain("was never sent to an approver");
+      expect(html).toContain("Ready to send for approval.");
+      expect(html).toContain("never reached an approver");
       expect(html).not.toMatch(/Submit for approval|Delete draft|Re-check for new lines|Add manual line|Mark as sent/);
       expect(html).not.toMatch(/>Delete</);
     });
@@ -159,6 +160,19 @@ describe("payroll run page", () => {
       const html = await page();
       expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Send for approval/);
       expect(html).toContain("cannot be sent for approval yet");
+      expect(html).not.toContain("Ready to send for approval");      // one reason only: a held run is not called ready
+      expect(html).not.toContain("never reached an approver");
+    });
+    it("once the run is with its approver there is no empty action card (nothing to press, nothing to say)", async () => {
+      const { renderToStaticMarkup } = await import("react-dom/server");
+      const { RunActions } = await import("./run-actions");
+      const card = (over: Partial<Parameters<typeof RunActions>[0]>) => renderToStaticMarkup(<RunActions runId="r1" companyId="c1" status="submitted" sentAt={null} {...over} />);
+      expect(card({})).toBe("");                                                              // submitted and already routed
+      expect(card({ status: "pending_approval" })).toBe("");
+      expect(card({ status: "approved", sentAt: "2041-06-02T09:00:00Z" })).toBe("");           // sent history
+      expect(card({ needsRouting: true })).toContain("Send for approval");                    // the exceptional action still draws its card
+      expect(card({ status: "draft" })).toContain("Submit for approval");                     // and so do the normal controls
+      expect(card({ status: "approved" })).toContain("Mark as sent");
     });
   });
 });

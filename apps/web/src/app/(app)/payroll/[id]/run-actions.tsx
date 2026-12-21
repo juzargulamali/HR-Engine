@@ -25,6 +25,10 @@ export function RunActions({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
+  // Nothing to press and nothing to say (for example a run already with its approver, or already sent): no empty card is drawn.
+  const hasAction = status === "draft" || (status === "submitted" && needsRouting) || (status === "approved" && !sentAt);
+  if (!hasAction && !error) return null;
+
   return (
     <Card className="max-w-2xl">
       <CardContent className="flex flex-col gap-3 pt-6">
@@ -100,8 +104,9 @@ export function RunActions({
             </Button>
           ) : null}
         </div>
-        {status === "submitted" && needsRouting ? (
-          <p className="text-sm text-muted-foreground">This run is marked submitted but was never sent to an approver. Send for approval sends it to the first approver once; nothing else about the run changes.</p>
+        {/* One reason at a time: "Ready" only while the button can be pressed (not while a send is in progress); a held run says only why it is held. */}
+        {status === "submitted" && needsRouting && !onHold && !pending ? (
+          <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Ready to send for approval.</span> This run was submitted but never reached an approver. Sending it changes nothing else about the run.</p>
         ) : null}
         {onHold && status === "submitted" && needsRouting ? (
           <p className="text-sm text-muted-foreground">On hold: an approved monetary basis for leave encashment is pending, so this run cannot be sent for approval yet.</p>

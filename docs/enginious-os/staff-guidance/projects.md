@@ -427,7 +427,7 @@ A won job passes from Sales to a founder or Operations Manager, to the Project M
 
 1. Sales: confirm the enquiry as won, then prepare and submit the handover.
 2. Founder or Operations Manager: open Handovers and press Assign Project Manager.
-3. Project Manager: press Accept handover (it opens the Tracker, where you press Bring in accepted technologies), add people under Team in the project header, and add tasks on Work. Everyone added is in the project's Chat.
+3. Project Manager: press Accept handover (it opens the Tracker, where you press Bring in accepted technologies, or Add technology / activation when the handover is a brief with no list of technologies), add people under Team in the project header, and add tasks on Work. Everyone added is in the project's Chat.
 4. Project Manager: on Equipment, check the draft, tick its site runs and press Send to Warehouse; acknowledge the dispatch note when it comes.
 5. Project Manager: use Manage project, Complete project when the work is done. Warehouse: record the returns; the Project Manager confirms the return list.
 
@@ -443,7 +443,7 @@ The Tracker (called the Project Plan until December 2026) is where the Project M
 
 1. Open the project and choose the Tracker tab (the project opens there for the people who manage it; also the card on Work, and where Accept handover takes you). Each activation is one row: owner, ready-by date, Hardware, Content, other work and the next action; each status is a short phrase with a thin bar (hover it for the full count, for example "0 of 2 finished · 1 draft"). Open a row to see its requirements; search, or choose Mine or Needs attention, to narrow the list.
 2. Read the Needs attention line at the top. It keeps the critical items (open blockers, late or overdue work, an activation whose ready-by date has passed) and the next action in view; press it to open the next site date and every item, most urgent first. On a phone the line is short; press it to read the whole next step, and press Details under the project name to see the reference, Team, Feedback & changes, Chat and Manage project. Each item opens its row. Equipment that was only partly sent reads "Sent 1 of 5, 4 outstanding", never as delivered, and a requirement that was cancelled or deferred is shown as such, never as finished. A completed or archived project shows its history first and prompts only for equipment still out.
-3. Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date.
+3. Project Manager: accepting a handover does not add anything to the plan. Press Bring in accepted technologies in the highlighted Next step panel at the top to add what the handover accepted (a manual step; pressing it again never duplicates or overwrites your edits), or press Add technology / activation with a quantity, an accountable owner and a ready-by date. On a plan with nothing in it yet (for example a handover that is a brief only), Add technology / activation and the Excel menu are in the middle of the page.
 4. Open a technology and press Add requirement, or Start from a sequence (Moodboard, Storyboard, First draft and so on, each waiting for the one before; rename, add or remove steps, give each an owner and dates).
 5. Use Who defines each section to hand a section to Engineering, Content, Programming or the Site Lead. Anyone can press Correction if something is wrong.
 
@@ -489,7 +489,7 @@ After release the task is the record: the person doing it updates it once in My 
 
 You can prepare the plan in Excel (the Excel menu on the Tracker). Download template gives a workbook with a Deliverables sheet and an optional Breakdown sheet; a simple job needs only Deliverables. Export Excel gives the current plan with its IDs, so you can edit and import it again without making duplicates. Importing shows a preview first and changes nothing until you confirm; it never releases anything. Planned start dates, supply routes, details, milestones and waits-for are set on screen, not in the workbook.
 
-1. On the Tracker open the Excel menu and press Download template, or Export Excel to edit the current plan.
+1. On the Tracker open the Excel menu and press Download template, or Export Excel to edit the current plan (Export Excel is offered once the plan has at least one row).
 2. Fill one row per technology. Keep the ID columns as they are; leave them empty for new rows.
 3. Press Import Excel and upload the file. Read the preview: Add, Update, Unchanged, Needs attention.
 4. Answer anything under Needs attention, such as a name that matches two people, then press Import.

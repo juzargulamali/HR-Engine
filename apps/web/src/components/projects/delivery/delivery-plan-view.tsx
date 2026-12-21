@@ -264,7 +264,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
     <DetailsMenu label="Excel" icon={<FileSpreadsheet className="h-4 w-4" aria-hidden />} labelOnWide testId="dp-excel-menu" panelLabel="Excel template, import and export">
       <a href={`/api/projects/${id}/delivery-plan/template`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><Download className="h-4 w-4" aria-hidden /> Download template</a>
       {mySections.length > 0 ? <Link href={`${base}/delivery/import`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><Upload className="h-4 w-4" aria-hidden /> Import Excel</Link> : null}
-      <a href={`/api/projects/${id}/delivery-plan/export`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><FileSpreadsheet className="h-4 w-4" aria-hidden /> Export Excel</a>
+      {plan.items.length > 0 ? <a href={`/api/projects/${id}/delivery-plan/export`} className="flex min-h-9 items-center gap-2 rounded px-2.5 text-sm hover:bg-muted"><FileSpreadsheet className="h-4 w-4" aria-hidden /> Export Excel</a> : null}
     </DetailsMenu>
   );
   // One visually dominant action (Add), the release as a quieter button beside it, and the two menus. A closed project has neither button.
@@ -360,8 +360,10 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
           ) : view === "timeline" ? (
             <PlanTimeline projectId={id} model={timelineModel(plan, today)} today={today} />
           ) : plan.items.length === 0 ? (
+            // An empty plan has no list toolbar, so the same Add control and Excel menu are offered here (only to a person who may build the plan; a closed project has neither).
             <EmptyState icon={FileSpreadsheet} title="No technologies or activations yet"
-              description={manage ? "Bring in what the handover accepted, add the first activation, or download the template from the Excel menu, fill it in and import it. A simple job needs only a few rows." : "The Project Manager builds the plan. You will see the whole plan here."} />
+              description={manage ? `${pendingNames.length > 0 ? "Bring in the accepted technologies above, or add the first activation here." : "Add the first activation here."} For a longer list, fill in the Excel template and import it.` : readOnly ? "This project is closed. Nothing was added to its plan." : "The Project Manager builds the plan. You will see the whole plan here."}
+              action={manage ? <div className="flex flex-wrap items-center justify-center gap-2" data-testid="dp-empty-actions"><DeliverableDialog projectId={id} members={members} images={images} />{excelMenu}</div> : undefined} />
           ) : (
             <TrackerList projectId={id} entries={entries} initialFilter={initialFilter} initialQuery={initialQuery} openKey={openKey} actions={actions} menus={menus} help={trackerHelp} />
           )}

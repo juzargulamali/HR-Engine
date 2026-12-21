@@ -3,6 +3,7 @@ import { claimAmount } from "@/lib/format/claim-amount";
 import { notFound } from "next/navigation";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AddLineForm } from "./add-line-form";
@@ -47,6 +48,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   const isOwner = claim.employee_id === session.employeeId;
   const isDraft = claim.status === "draft";
   const isCancellable = claim.status === "submitted" || claim.status === "pending_approval";
+  // "Awaiting approval." is said only when this claim's waiting approval step was actually read (wording only).
+  const queued = isCancellable ? await loadQueuedRequestIds(supabase, "reimbursement_claim", [claim.id]) : null;
 
   return (
     <div className="space-y-6">
@@ -60,7 +63,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
         </div>
         <div className="space-y-0.5 text-right">
           <StatusBadge status={claim.status} />
-          <p className="text-sm text-muted-foreground">{statusNextAction(claim.status)}</p>
+          <p className="text-sm text-muted-foreground">{statusNextAction(claim.status, { queued: queued?.has(claim.id) })}</p>
         </div>
       </div>
 
