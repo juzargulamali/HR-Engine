@@ -25,7 +25,7 @@ One web application for a small group of companies (AE, SA, PL; three entities i
 |---|---|
 | `apps/web/src/app/(app)/` | Signed-in screens, one folder per route (see file 02) |
 | `apps/web/src/app/api/` | `cron/*` (leave-accrual, comp-day-expiry, document-expiry, recovery-windows, crm-reminders), `ai/detect-balance-discrepancies`, `reports/headcount` |
-| `apps/web/src/app/os-preview/` | Design previews; 404 in Production (`os-preview/layout.tsx`, `isOsPreviewEnabled`) |
+| `apps/web/src/app/os-preview/` | Design previews; refused in Production (`os-preview/layout.tsx`, `isOsPreviewEnabled`; the response is a 200-status shell holding the not-found page, see 02) |
 | `apps/web/src/components/nav/` | Shell: `nav-groups.ts` (who sees which menu row), `shell-chrome.tsx` (header, drawer, phone bar), `command-palette.tsx` |
 | `apps/web/src/lib/` | Server logic per module: `my-day`, `crm`, `projects`, `inventory`, `budget`, `recovery`, `people-access`, `approvals`, `leave`, `attendance`... |
 | `packages/domain` | Pure rules shared by app and tests |
