@@ -1,4 +1,4 @@
-import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type Page } from "./types";
+import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
 
 // Microsoft Graph adapter. EVERY ENDPOINT AND BEHAVIOUR BELOW IS UNVERIFIED against the live service: the Microsoft documentation host was not reachable from the build
 // environment and no tenant was used. The shapes follow the documented v1.0 driveItem / driveItemVersion resources and must be confirmed in the owner's later empty-test-site
@@ -44,8 +44,10 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: !j.folder && !j.remoteItem && j.cTag ? `${CUR}${j.cTag}` : null, modifiedAt: j.lastModifiedDateTime ?? null,
     isRoot: !!j.root,
     webUrl: j.remoteItem ? null : webUrlOf(j.webUrl),
+    createdAt: typeof j.createdDateTime === "string" ? j.createdDateTime : null,
+    quickXorHash: typeof j.file?.hashes?.quickXorHash === "string" ? j.file.hashes.quickXorHash : null,    // never sha256Hash: this is the only digest read, and only when the service reports it
   });
-  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,root,remoteItem,parentReference,lastModifiedDateTime,webUrl";
+  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,root,remoteItem,parentReference,lastModifiedDateTime,createdDateTime,webUrl";
 
   return {
     provesProtection: false,                                                                  // see protectionOf: a non-owner caller can refute protection, never prove it
@@ -99,11 +101,49 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const cur = await this.getItem(itemId);
       if (!cur) throw new CloudError("not_found", "item");
       if (cur.versionId !== versionId) throw new CloudError("conflict", "the chosen version is no longer the current one, so it cannot be copied exactly");
-      const res = await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/copy`, { body: { parentReference: { driveId: deps.driveId, id: destFolderId }, name: newName } });
+      const res = await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/copy?@microsoft.graph.conflictBehavior=fail`, { body: { parentReference: { driveId: deps.driveId, id: destFolderId }, name: newName } });
       if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
       const monitor = res.headers.get("Location");
       if (res.status !== 202 || !monitor) throw new CloudError("unavailable", `the copy was not accepted (${res.status})`);
       return { monitor: guardUrl(monitor) };
+    },
+    async createUploadSession(parentId, name): Promise<UploadSession> {
+      // Documented shape: POST /items/{parent}:/{name}:/createUploadSession. The browser sends the bytes to the returned address; this server only makes this small call.
+      const res = await call("POST", `${drive}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/createUploadSession`, { body: { item: { "@microsoft.graph.conflictBehavior": "fail", name } } });
+      if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
+      if (res.status === 404) throw new CloudError("not_found", "folder");
+      if (!res.ok) throw new CloudError("unavailable", `could not start the upload (${res.status})`);
+      const j = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (typeof j.uploadUrl !== "string") throw new CloudError("unavailable", "the service did not return an upload address");
+      return { address: guardUrl(j.uploadUrl), expiresAt: typeof j.expirationDateTime === "string" ? j.expirationDateTime : null };
+    },
+    async downloadAddress(itemId, versionId): Promise<DownloadAddress> {
+      // Ask for the content with redirects NOT followed: the answer is a redirect to a short-lived pre-authenticated address. No byte is read here.
+      const old = versionId && !versionId.startsWith(CUR);
+      const route = old ? `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content` : `${drive}/items/${encodeURIComponent(itemId)}/content`;
+      const res = await call("GET", route);
+      if (res.status === 404) throw new CloudError("not_found", "item");
+      const to = res.headers.get("Location");
+      if (res.status < 300 || res.status >= 400 || !to) { await res.body?.cancel().catch(() => undefined); throw new CloudError("unavailable", `could not get a download address (${res.status})`); }
+      return { address: guardUrl(to), expiresAt: null };
+    },
+    async permissionsView(itemId): Promise<PermissionsView> {
+      // A failed request, a timeout, a refusal or an unreadable body is NOT the same as an empty list: it is `readable:false`. A listing that worked is still never `complete` here: the app
+      // sees only the permissions it is shown (inheritedFrom is omitted in SharePoint libraries and some grants are hidden from a non-owner).
+      try {
+        const entries: PermissionEntry[] = [];
+        let url: string | null = `${drive}/items/${encodeURIComponent(itemId)}/permissions`;
+        for (let page = 0; url; page++) {
+          if (page >= MAX_PERMISSION_PAGES) return { readable: false, complete: false, entries: [] };
+          const res: Response = await call("GET", url);
+          if (!res.ok) return { readable: false, complete: false, entries: [] };
+          const j = (await res.json()) as { value?: unknown; "@odata.nextLink"?: string };
+          if (!Array.isArray(j.value)) return { readable: false, complete: false, entries: [] };
+          for (const g of j.value as Record<string, any>[]) entries.push(...permissionEntries(g));
+          url = j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null;
+        }
+        return { readable: true, complete: false, entries };
+      } catch { return { readable: false, complete: false, entries: [] }; }
     },
     async getCopyStatus(handle): Promise<CopyStatus> {
       const res = await call("GET", guardUrl(handle.monitor), { auth: false });                 // the monitor URL is pre-authorised; the app token is not sent to it
@@ -171,6 +211,22 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       } catch { return "unknown"; }
     },
   };
+  function permissionEntries(g: Record<string, any>): PermissionEntry[] {
+    const roles: string[] = Array.isArray(g.roles) ? g.roles.map(String) : [];
+    const inheritedFromId = typeof g.inheritedFrom?.id === "string" ? g.inheritedFrom.id : undefined;
+    const mk = (kind: PermissionEntry["kind"], id?: unknown): PermissionEntry => ({ kind, ...(typeof id === "string" ? { id } : {}), roles, ...(inheritedFromId ? { inheritedFromId } : {}) });
+    if (g.link) return [mk("link")];
+    const out: PermissionEntry[] = [];
+    const sources = [g.grantedToV2, g.grantedTo, ...(Array.isArray(g.grantedToIdentitiesV2) ? g.grantedToIdentitiesV2 : []), ...(Array.isArray(g.grantedToIdentities) ? g.grantedToIdentities : [])].filter(Boolean);
+    for (const x of sources as Record<string, any>[]) {
+      if (x.application) out.push(mk("application", x.application.id));
+      if (x.user) out.push(mk("user", x.user.id));
+      if (x.siteUser) out.push(mk("user", x.siteUser.id ?? x.siteUser.loginName));
+      if (x.group) out.push(mk("group", x.group.id));
+      if (x.siteGroup) out.push(mk("siteGroup", x.siteGroup.id));
+    }
+    return out.length ? out : [mk("unknown")];
+  }
   async function follow(route: string): Promise<Response> {
     let res = await call("GET", route);
     for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {                       // the content URL is pre-authorised: follow it by hand, only to a Microsoft host, without the app token

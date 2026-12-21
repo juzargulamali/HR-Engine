@@ -15,7 +15,7 @@ import type { CloudFilePort } from "./types";
 // refused when VERCEL is set, it is labelled "Test adapter (not Microsoft)" on screen, and it makes no network call. It is never a production path.
 declare global { var __localFakeDrive: FakeDrive | undefined }
 
-export type Runtime = { deps: Deps; label: string; test: boolean; maxBytes: number; rootFolderId: string } | { off: true; reason: string };
+export type Runtime = { deps: Deps; label: string; test: boolean; maxBytes: number; rootFolderId: string; /** M365_DIAGNOSTIC=1 in Production only (config.ts). Absent or false means off. */ diagnostic?: boolean } | { off: true; reason: string };
 
 export function localTestCloud(driveId = "drive-local"): FakeDrive {
   if (!globalThis.__localFakeDrive) globalThis.__localFakeDrive = new FakeDrive(driveId);
@@ -48,5 +48,5 @@ export async function getRuntime(o: { db: SupabaseClient; admin: SupabaseClient 
     label = "Microsoft 365"; protectedRootId = env.M365_PROTECTED_ROOT_ITEM_ID || null;
   }
   const store = createDbStore({ db: o.db, admin: o.admin, companyId: o.companyId, scope: o.scope, tenantRef: cfg.tenantId, siteRef: cfg.siteId, driveRef: cfg.driveId, actorId: o.actorId, workingRoot: rootFolderId, protectedRoot: protectedRootId });
-  return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId, protectedRootId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId };
+  return { deps: { enabled: true, port, store, rootFolderId, driveId: cfg.driveId, protectedRootId }, label, test: localTest, maxBytes: cfg.maxProtectedCopyBytes, rootFolderId, diagnostic: cfg.diagnostic && !localTest };
 }

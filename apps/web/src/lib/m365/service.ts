@@ -37,7 +37,7 @@ export interface WorkspaceStore {
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
 
-export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
+export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; /** Expected Owner principals of the Protected area (config.ts M365_PROTECTED_OWNER_IDS). */ protectedOwnerIds?: string[]; /** The app's own client id (the one application allowed in the Protected area). */ appId?: string; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
 const off = { status: "off" as const };
 const unreadable = { status: "retry" as const, message: "Microsoft availability could not be checked. Nothing was changed" };
 /** Environment switch, then the database's pilot answer. A failed permission read is "unreadable" (the screen says it could not load), never "off" and never "on". */

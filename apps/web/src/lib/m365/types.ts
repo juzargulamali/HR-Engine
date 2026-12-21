@@ -22,10 +22,22 @@ export type CloudItem = {
   isRoot?: boolean;
   /** The browser address of a FOLDER, for a signed-in person to open under their own Microsoft identity. Never a download or app address. Null when unknown. */
   webUrl?: string | null;
+  /** When the item was created (createdDateTime). Used to tell a copy made after a claim from an older look-alike. */
+  createdAt?: string | null;
+  /** The service's quickXorHash of the content, when it reports one. Extra evidence only, never required; no other hash is ever invented or substituted. */
+  quickXorHash?: string | null;
 };
 export type CloudVersion = { id: string; size: number; modifiedAt: string | null };
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type CopyHandle = { monitor: string };
+/** A direct-upload session. `address` is a temporary pre-authenticated address: it is handed to the browser once and is NEVER stored, logged or put in an error. */
+export type UploadSession = { address: string; expiresAt: string | null };
+/** A temporary pre-authenticated download address. Same rules as an upload address. */
+export type DownloadAddress = { address: string; expiresAt: string | null };
+export type PermissionEntryKind = "link" | "user" | "group" | "siteGroup" | "application" | "unknown";
+export type PermissionEntry = { kind: PermissionEntryKind; id?: string; roles: string[]; inheritedFromId?: string };
+/** What the service showed about one item's permissions. `readable:false` = the request failed or the body could not be read (retryable, says nothing). `complete` is true only when the listing is known to show every grant; the live adapter always reports false because it sees only what the app is shown. */
+export type PermissionsView = { readable: boolean; complete: boolean; entries: PermissionEntry[] };
 export type CopyStatus = { state: "pending" | "completed" | "failed"; resultItemId?: string };
 
 export interface CloudFilePort {
@@ -34,11 +46,17 @@ export interface CloudFilePort {
   getItem(itemId: string): Promise<CloudItem | null>;
   listChildren(folderId: string, cursor: string | null): Promise<Page<CloudItem>>;
   listVersions(itemId: string): Promise<CloudVersion[]>;
-  /** Ask the service to copy ONE version of an item into a folder. Asynchronous: the answer is a handle, not a finished copy. */
+  /** Ask the service to copy ONE version of an item into a folder under a deterministic caller-supplied name. Conflict behaviour is FAIL (an existing name is a `conflict`, never "name 1"). Asynchronous: the answer is a handle, not a finished copy. */
   startCopy(itemId: string, versionId: string, destFolderId: string, newName: string): Promise<CopyHandle>;
   getCopyStatus(handle: CopyHandle): Promise<CopyStatus>;
   /** Bytes of one exact version. The OS refuses anything bigger than maxBytes instead of relaying it. */
   readVersion(itemId: string, versionId: string, maxBytes: number): Promise<Uint8Array>;
+  /** Create a direct-upload session for a NEW file `name` under `parentId` (conflict behaviour fail: an existing name is refused, at the latest when the last slice lands). The browser sends the bytes straight to the returned address; the server never sees them. */
+  createUploadSession(parentId: string, name: string): Promise<UploadSession>;
+  /** A temporary pre-authenticated address for one item (or one version) so the browser can fetch the bytes directly. Obtained without reading any bytes here. */
+  downloadAddress(itemId: string, versionId?: string): Promise<DownloadAddress>;
+  /** Read-only view of an item's permissions as the app is shown them. See PermissionsView. */
+  permissionsView(itemId: string): Promise<PermissionsView>;
   /** Can the service PROVE this folder is restricted: read-only for reviewers, no ordinary staff edit or delete, nothing inherited from outside the protected area? "unknown" is never "restricted". */
   protectionOf(folderId: string): Promise<"restricted" | "inherited" | "unknown">;
   /** True only when this adapter can PROVE a folder is restricted. The live Graph adapter cannot (it can only refute), so it is false there and real protected submission is refused before any write. Anything but `true` means it cannot. */
