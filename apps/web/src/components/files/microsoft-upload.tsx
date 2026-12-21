@@ -8,18 +8,26 @@ import { UploadError, uploadFileToSession } from "@/lib/m365/upload-client";
 
 /**
  * Upload to a Microsoft-managed folder. The browser sends the bytes straight to Microsoft in slices; the server is asked only for a short-lived upload address (start) and, afterwards, to find
- * and record the finished file by name (register). No file content passes through a server action, nothing is stored in Supabase, and the address is never shown, stored or logged.
+ * and record the finished file (register: the completion receipt id is a hint the server proves; without a receipt nothing is recorded and the person chooses explicitly). No file content passes through a server action, nothing is stored in Supabase, and the address is never shown, stored or logged.
  * The caller supplies start/register for its own record (a task or an enquiry); this component only drives the steps and says what happened in plain words.
  */
-export type UploadStartResult = { ok: true; address: string; expiresAt: string | null } | { ok: false; message: string; suggestedName?: string };
-export type UploadRegisterResult = { ok: true } | { ok: false; message: string; notFound?: boolean };
+export type UploadStartResult = { ok: true; address: string; expiresAt: string | null; /** Server time the upload was started; sent back to register so only a file created after it can be recorded. */ startedAt?: string } | { ok: false; message: string; suggestedName?: string };
+/** A file now in the folder that could be the one that was being uploaded. It is only ever recorded when the person chooses it. */
+export type UploadCandidate = { id: string; name: string; sizeBytes: number; versionId: string | null };
+export type UploadRegisterResult =
+  | { ok: true; /** The recorded item, for a caller that links it further (a checklist row). */ item?: { id: string; versionId: string } }
+  /** `unconfirmed`: there was no completion receipt, so nothing was recorded. `candidates` are the files now in the folder, for an explicit choice. */
+  | { ok: false; message: string; unconfirmed?: { candidates: UploadCandidate[] } };
 export type DirectUploadAdapter = {
   start: (name: string, size: number) => Promise<UploadStartResult>;
-  register: (name: string, size: number) => Promise<UploadRegisterResult>;
+  /** `receipt.itemId` is the id from Microsoft's completion receipt (only a hint: the server proves the item). Without it the server records NOTHING and answers with candidates. */
+  register: (name: string, size: number, receipt: { itemId?: string; startedAt?: string }) => Promise<UploadRegisterResult>;
+  /** Explicitly record a file the person picked from the candidates (a fresh server check by id). */
+  select?: (candidate: UploadCandidate, name: string, size: number) => Promise<UploadRegisterResult>;
 };
 
-type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "cancelled";
-type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string };
+type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "unrecorded" | "cancelled";
+type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: { itemId: string; startedAt?: string } };
 
 const GROUP_WORDS: Record<keyof typeof MICROSOFT_FILE_TYPE_GROUPS, string> = {
   video: "video", audio: "audio", images: "images", adobeDesign: "Adobe and design files", animationShow: "animation and show files", unityUnreal: "Unity and Unreal", threeD: "3D", cad: "CAD", documents: "documents", archives: "archives",
@@ -29,7 +37,7 @@ export const LARGE_MOBILE_HINT = "On a phone, for a very large file, use the One
 
 const mb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`);
 
-export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact }: { adapter: DirectUploadAdapter; onRecorded: (name: string) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean }) {
+export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -48,29 +56,48 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     try { s = await adapter.start(name, file.size); } catch { patch(key, { status: "failed", message: "The upload could not be started. Nothing was uploaded. Try again." }); return; }
     if (!s.ok) { patch(key, s.suggestedName ? { status: "clash", message: s.message, suggested: s.suggestedName } : { status: "failed", message: s.message }); return; }
     const ac = new AbortController(); aborts.current.set(key, ac);
-    const record = async (afterLoss: boolean) => {
+    const startedAt = s.startedAt;
+    // Register against the completion receipt. A refusal keeps the receipt so "Check again" re-asks the server WITHOUT sending a byte again.
+    const recordReceipt = async (receipt: { itemId: string; startedAt?: string }) => {
+      patch(key, { status: "recording", message: "", receipt });
+      let r: UploadRegisterResult;
+      try { r = await adapter.register(name, file.size, receipt); } catch { r = { ok: false, message: "The file could not be recorded just now. It is in the Microsoft folder; nothing was sent again." }; }
+      if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name, r.item); return; }
+      patch(key, { status: "unrecorded", message: r.message, receipt });
+    };
+    // No receipt (lost reply, interruption): look at the folder, record NOTHING, never send again. The person chooses from what is there.
+    const lookAfterLoss = async (why: string) => {
       patch(key, { status: "recording", message: "" });
       let r: UploadRegisterResult;
-      try { r = await adapter.register(name, file.size); } catch { r = { ok: false, message: "The file could not be recorded just now." }; }
-      if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name); return; }
-      if (afterLoss) patch(key, { status: "unconfirmed", message: "We could not confirm that this file arrived. Open the folder and check before uploading it again." });
-      else patch(key, { status: "failed", message: r.message });
+      try { r = await adapter.register(name, file.size, startedAt ? { startedAt } : {}); } catch { r = { ok: false, message: "" }; }
+      if (!r.ok && r.unconfirmed) { patch(key, { status: "unconfirmed", message: r.message || why, candidates: r.unconfirmed.candidates, checked: true }); return; }
+      patch(key, { status: "unconfirmed", message: why, candidates: [], checked: false });
     };
     try {
-      await uploadFileToSession(file, { address: s.address, expiresAt: s.expiresAt }, { signal: ac.signal, onProgress: (sent) => patch(key, { sent }) });
-      await record(false);
+      const item = await uploadFileToSession(file, { address: s.address, expiresAt: s.expiresAt }, { signal: ac.signal, onProgress: (sent) => patch(key, { sent }) });
+      await recordReceipt({ itemId: item.id, startedAt });
     } catch (e) {
       const kind = e instanceof UploadError ? e.kind : "network";
       if (kind === "cancelled") patch(key, { status: "cancelled", message: "Upload cancelled. Nothing was added." });
       else if (kind === "name_conflict") patch(key, { status: "clash", message: "A file with this name is already in the folder. Nothing was replaced.", suggested: suggestAlternativeName(name, []) });
-      else if (kind === "unconfirmed") await record(true);
-      else {
-        // Interrupted: the folder may still have received everything, so look before offering a retry.
-        let r: UploadRegisterResult; try { r = await adapter.register(name, file.size); } catch { r = { ok: false, message: "" }; }
-        if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name); }
-        else patch(key, { status: "failed", message: e instanceof UploadError ? e.message : "The upload was interrupted. Check the connection and try again." });
-      }
+      else if (kind === "refused" || kind === "expired") patch(key, { status: "failed", message: e instanceof UploadError ? e.message : "The upload did not complete." });
+      else await lookAfterLoss("We could not confirm that this file arrived, so nothing was recorded and nothing was sent again. Check the files below.");
     } finally { aborts.current.delete(key); }
+  };
+  // "Check again" after an unconfirmed outcome or an unrecorded receipt: a fresh server check, never a new upload.
+  const recheck = async (e: Entry) => {
+    if (e.receipt) { patch(e.key, { status: "recording", message: "" }); let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, e.receipt); } catch { r = { ok: false, message: "The file could not be recorded just now." }; }
+      if (r.ok) { patch(e.key, { status: "done", sent: e.file.size }); onRecorded(e.name, r.item); } else patch(e.key, { status: "unrecorded", message: r.message }); return; }
+    patch(e.key, { status: "recording", message: "" });
+    let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, {}); } catch { r = { ok: false, message: "The folder could not be checked just now. Nothing was recorded." }; }
+    if (!r.ok && r.unconfirmed) patch(e.key, { status: "unconfirmed", message: r.message, candidates: r.unconfirmed.candidates, checked: true });
+    else patch(e.key, { status: "unconfirmed", message: r.ok ? "" : r.message, candidates: e.candidates ?? [], checked: false });
+  };
+  const choose = async (e: Entry, c: UploadCandidate) => {
+    if (!adapter.select) return;
+    patch(e.key, { status: "recording", message: "" });
+    let r: UploadRegisterResult; try { r = await adapter.select(c, e.name, e.file.size); } catch { r = { ok: false, message: "The file could not be recorded just now. Nothing was recorded." }; }
+    if (r.ok) { patch(e.key, { status: "done", sent: e.file.size }); onRecorded(c.name, r.item); } else patch(e.key, { status: "unconfirmed", message: r.message, candidates: e.candidates, checked: true });
   };
   const enqueue = (key: number, file: File, name: string) => { chain.current = chain.current.then(() => run(key, file, name)); };
   const add = (files: FileList | File[] | null) => {
@@ -102,12 +129,31 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
                 {e.status === "uploading" && e.message !== "Waiting…" ? <Button type="button" size="sm" variant="ghost" onClick={() => aborts.current.get(e.key)?.abort()}>Cancel</Button> : null}
               </p>
               {e.status === "uploading" ? <p role="status">{e.message === "Waiting…" ? "Waiting…" : <progress className="w-full" value={e.sent} max={e.file.size} aria-label={`Uploading ${e.name}`} />}</p> : null}
-              {e.status === "recording" ? <p role="status">Finishing…</p> : null}
+              {e.status === "recording" ? <p role="status">Checking…</p> : null}
               {e.status === "done" ? <p role="status" data-testid="upload-done">Uploaded.</p> : null}
               {e.status === "cancelled" ? <p role="status">{e.message}</p> : null}
               {e.status === "failed" ? <Alert variant="destructive" role="alert">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => enqueueRetry(e)}>Try again</Button></Alert> : null}
               {e.status === "clash" ? <Alert role="alert" data-testid="upload-clash">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => { const n = e.suggested!; patch(e.key, { name: n, status: "uploading", message: "Waiting…" }); enqueue(e.key, e.file, n); }}>Upload as {e.suggested}</Button></Alert> : null}
-              {e.status === "unconfirmed" ? <Alert role="alert" data-testid="upload-unconfirmed">{e.message} {onRefresh ? <Button type="button" size="sm" variant="outline" className="ml-2" onClick={onRefresh}>Refresh the list</Button> : null}</Alert> : null}
+              {e.status === "unrecorded" ? <Alert variant="destructive" role="alert" data-testid="upload-unrecorded">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => recheck(e)}>Check again</Button></Alert> : null}
+              {e.status === "unconfirmed" ? (
+                <Alert role="alert" data-testid="upload-unconfirmed">
+                  <p>{e.message}</p>
+                  {e.checked && e.candidates?.length === 0 ? <p className="mt-1" data-testid="upload-nothing-arrived">No file with this name is in the folder, so it probably did not arrive. You can upload it again.</p> : null}
+                  {e.candidates?.length ? (
+                    <ul className="mt-1 space-y-1" aria-label="Files that might be this one" data-testid="upload-candidates">
+                      {e.candidates.map((c) => <li key={c.id} className="flex flex-wrap items-center gap-2">
+                        <span>{c.name} <span className="text-muted-foreground">{mb(c.sizeBytes)}</span></span>
+                        {adapter.select && c.versionId ? <Button type="button" size="sm" variant="outline" onClick={() => choose(e, c)}>This is my file</Button> : <span className="text-muted-foreground">(cannot be chosen yet)</span>}
+                      </li>)}
+                    </ul>
+                  ) : null}
+                  <span className="mt-1 flex flex-wrap items-center gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => recheck(e)}>Check again</Button>
+                    {onRefresh ? <Button type="button" size="sm" variant="outline" onClick={onRefresh}>Refresh the list</Button> : null}
+                    {e.checked && e.candidates?.length === 0 ? <Button type="button" size="sm" variant="outline" onClick={() => enqueueRetry(e)}>Upload again</Button> : null}
+                  </span>
+                </Alert>
+              ) : null}
             </li>
           ))}
         </ul>

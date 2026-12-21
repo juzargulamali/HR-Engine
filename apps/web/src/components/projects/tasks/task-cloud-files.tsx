@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
+import { MicrosoftUpload, type DirectUploadAdapter, type UploadRegisterResult } from "@/components/files/microsoft-upload";
 import {
-  checkCloudSubmission, getCloudFileAddress, listTaskSubmissions, listTaskWorkingFiles, registerTaskFileUpload, startTaskFileUpload, submitCloudExport,
+  checkCloudSubmission, getCloudFileAddress, listTaskSubmissions, listTaskWorkingFiles, recordTaskFileSelection, registerTaskFileUpload, startTaskFileUpload, submitCloudExport,
   type SubmitView, type TaskSubmissionRow, type TaskWorkingFiles,
 } from "@/lib/actions/fileWorkspace";
 
@@ -31,6 +31,7 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
   const [result, setResult] = useState<Record<string, SubmitView>>({});
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [pending, start] = useTransition();
+  const [busyRow, setBusyRow] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const load = useCallback(async () => {
@@ -39,24 +40,38 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
   }, [projectId, taskId, language]);
   useEffect(() => { load().catch(() => { if (alive.current) setList({ ok: false, message: "The files could not be loaded. Nothing was changed. Try again." }); }); }, [load]);
 
+  // One action per row at a time; the buttons of OTHER rows and "Check again" of this row stay usable once it ends (never stuck on a shared flag).
+  const act = async (rowId: string, fn: () => Promise<void>) => {
+    if (busyRow === rowId) return;
+    setBusyRow(rowId);
+    try { await fn(); } catch { if (alive.current) setRowError((p) => ({ ...p, [rowId]: "That did not complete. Nothing was lost; try again." })); }
+    finally { try { await load(); } catch { /* the list shows its own failure on the next refresh */ } if (alive.current) setBusyRow(null); }
+  };
   const adapter: DirectUploadAdapter = {
     start: async (name, sizeBytes) => {
       const r = await startTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes });
-      return r.ok ? { ok: true, address: r.address, expiresAt: r.expiresAt } : { ok: false, message: r.message, suggestedName: r.suggestedName };
+      return r.ok ? { ok: true, address: r.address, expiresAt: r.expiresAt, startedAt: r.startedAt } : { ok: false, message: r.message, suggestedName: r.suggestedName };
     },
-    register: async (name, sizeBytes) => {
-      const r = await registerTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes });
-      return r.ok ? { ok: true } : { ok: false, message: r.message, notFound: r.state === "not_found" };
+    // The completion receipt's item id and the start time go to the server, which proves the item itself. Without a receipt the server records nothing and returns candidates.
+    register: async (name, sizeBytes, rc) => {
+      const r = await registerTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes, itemId: rc.itemId, startedAt: rc.startedAt });
+      if (r.ok) return { ok: true, item: { id: r.item.id, versionId: r.item.versionId } };
+      return r.state === "unconfirmed" ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
+    },
+    select: async (c): Promise<UploadRegisterResult> => {
+      const r = await recordTaskFileSelection({ projectId, taskId, language, itemId: c.id, versionId: c.versionId! });
+      return r.ok ? { ok: true, item: { id: r.item.id, versionId: r.item.versionId } } : { ok: false, message: r.message };
     },
   };
-  const copyOf = (outputVersionId: string | undefined) => subs?.versions?.find((v) => v.outputVersionId === outputVersionId)?.copy ?? null;
-  const submit = (itemId: string, versionId: string) => start(async () => {
-    const r = await submitCloudExport({ projectId, taskId, language, itemId, versionId, expectedCurrent: list?.latestVersionNo ?? null });
-    setResult((p) => ({ ...p, [itemId]: r })); await load();
+  // Everything shown about a submission comes from the server's list (durable across renders and reloads); the last answer only adds its message.
+  const submissionOf = (outputVersionId: string | undefined) => (outputVersionId ? subs?.versions?.find((v) => v.outputVersionId === outputVersionId) ?? null : null);
+  const submit = (itemId: string, versionId: string) => act(itemId, async () => {
+    const r = await submitCloudExport({ projectId, taskId, language, itemId, versionId, expectedCurrent: list?.latestUnknown ? undefined : list?.latestVersionNo ?? null });
+    setResult((p) => ({ ...p, [itemId]: r }));
   });
-  const check = (itemId: string, versionId: string, outputVersionId: string) => start(async () => {
+  const check = (itemId: string, versionId: string, outputVersionId: string) => act(itemId, async () => {
     const r = await checkCloudSubmission({ projectId, taskId, language, itemId, versionId, outputVersionId });
-    setResult((p) => ({ ...p, [itemId]: r })); await load();
+    setResult((p) => ({ ...p, [itemId]: r }));
   });
   const openFile = (key: string, fileId: string) => { setRowError((p) => ({ ...p, [key]: "" })); openAddressNow(async () => { const r = await getCloudFileAddress(projectId, fileId); return r.ok ? r : { ok: false, message: r.message }; }, (m) => setRowError((p) => ({ ...p, [key]: m }))); };
 
@@ -73,26 +88,41 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
           {list.path ? <p className="text-xs text-muted-foreground" data-testid="task-folder-path">Folder: <span className="font-mono">{list.path}</span></p> : null}
           {list.incomplete ? <Alert role="status" data-testid="folder-incomplete">This folder is large, so only the first files are listed. Open the folder to see the rest.</Alert> : null}
           {list.flagsUnavailable ? <Alert role="status" data-testid="flags-unavailable">{list.message}</Alert> : null}
+          {list.latestUnknown ? <Alert role="status" data-testid="latest-unknown">{list.message}</Alert> : null}
           {list.files?.length === 0 ? <p className="text-xs text-muted-foreground">Nothing in this folder yet.</p> : (
             <ul className="divide-y rounded-md border">
               {list.files?.map((f) => {
                 const r = result[f.id];
-                const copy = copyOf(r?.cloud?.outputVersionId ?? f.submitted?.outputVersionId);
-                const outputVersionId = r?.cloud?.outputVersionId ?? f.submitted?.outputVersionId;
-                const again = r?.cloud?.canSubmitAgain === true || copy?.canSubmitAgain === true;
-                const copying = !again && (r?.cloud ? r.cloud.state === "copying" : copy?.state === "started");
-                const done = !!f.submitted && !copying && !again;
+                const outputVersionId = f.submitted?.outputVersionId ?? r?.cloud?.outputVersionId;
+                const sub = submissionOf(f.submitted?.outputVersionId);
+                const copy = sub?.copy ?? null;
+                const rowBusy = busyRow === f.id;
+                const unknown = !!f.submitted && !sub;                                                    // submitted, but its copy state could not be read: never "Submitted", never "Copying"
+                const cs = copy?.state ?? null;
+                const finished = !!sub && (cs === "done" || cs === "completed");
+                const running = !!sub && cs === "started";
+                const overdue = running && (copy?.secondsLeft ?? 0) <= 0;                                  // the 10-minute grace is over: say so, offer Submit again, keep Check again
+                const broken = !!sub && !running && !finished && cs !== null && cs !== "none";             // changed / ambiguous / superseded / abandoned
+                const again = copy?.canSubmitAgain === true || r?.cloud?.canSubmitAgain === true;
+                const canCheck = !!f.submitted && !!f.versionId && !!outputVersionId && !finished;
+                const revisedBlocked = !!list.latestUnknown;
                 return (
                   <li key={f.id} className="space-y-1 p-2" data-testid={`working-file-${f.name}`}>
                     <p className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium">{f.name} <span className="text-xs font-normal text-muted-foreground">{size(f.sizeBytes)}</span></span>
                       <span className="flex flex-wrap items-center gap-2">
                         {f.fileId ? <Button type="button" size="sm" variant="ghost" onClick={() => openFile(f.id, f.fileId!)}>Open</Button> : null}
-                        {copying && outputVersionId && f.versionId ? <><span role="status" className="text-xs">Copying…</span><Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => check(f.id, f.versionId!, outputVersionId)}>Check again</Button></> : null}
-                        {canSubmit && !copying && !done && f.versionId ? <Button type="button" size="sm" disabled={pending} onClick={() => submit(f.id, f.versionId!)}>{again ? "Submit again" : "Submit for approval"}</Button> : null}
+                        {running && !overdue ? <span role="status" className="text-xs" data-testid="copying-state">Copying…</span> : null}
+                        {overdue ? <span role="status" className="text-xs" data-testid="copying-slow">Taking longer than expected</span> : null}
+                        {canCheck ? <Button type="button" size="sm" variant="outline" disabled={rowBusy} onClick={() => check(f.id, f.versionId!, outputVersionId!)}>{rowBusy ? "Checking…" : "Check again"}</Button> : null}
+                        {canSubmit && f.versionId && !finished && (!f.submitted || overdue || broken || again) && !revisedBlocked ? <Button type="button" size="sm" disabled={rowBusy} onClick={() => submit(f.id, f.versionId!)}>{f.submitted ? "Submit again" : "Submit for approval"}</Button> : null}
                       </span>
                     </p>
-                    {done ? <p className="text-xs text-muted-foreground" data-testid="submitted-state">Submitted as version {f.submitted!.versionNo}: {STATUS_WORD[f.submitted!.status] ?? f.submitted!.status}</p> : null}
+                    {finished ? <p className="text-xs text-muted-foreground" data-testid="submitted-state">Submitted as version {f.submitted!.versionNo}: {STATUS_WORD[f.submitted!.status] ?? f.submitted!.status}</p> : null}
+                    {running && !overdue ? <p className="text-xs text-muted-foreground" data-testid="submitted-copying">Version {f.submitted!.versionNo} was recorded, but the copy is not finished, so it cannot be approved yet. Press Check again in a minute.</p> : null}
+                    {overdue ? <p className="text-xs text-muted-foreground" data-testid="copy-overdue">The copy has not appeared after 10 minutes. Press Check again once more; if it still has not finished, press Submit again to start a new copy. Nothing was deleted.</p> : null}
+                    {broken ? <p className="text-xs text-muted-foreground" data-testid="copy-broken">{cs === "changed" ? "The working file changed after it was submitted, so this submission cannot be approved. Submit the file again as a new version." : "The copy did not finish. Nothing recorded for it is used. Press Check again, or Submit again to start a new copy."}</p> : null}
+                    {unknown ? <p className="text-xs text-muted-foreground" data-testid="submission-unknown">Whether the submission of this file finished could not be loaded. Press Check again or Refresh. Nothing is shown as submitted until it is known.</p> : null}
                     {!f.submitted && f.earlierSubmissions > 0 ? <p className="text-xs text-muted-foreground" data-testid="revised-hint">An earlier version of this file was submitted. Submitting this one sends it as a revised version.</p> : null}
                     {rowError[f.id] ? <Alert variant="destructive" role="alert">{rowError[f.id]}</Alert> : null}
                     {r ? <Alert variant={r.state === "verified" || r.state === "pending" ? "default" : "destructive"} role="status" data-testid="submit-result">{r.message}</Alert> : null}
@@ -106,7 +136,7 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
             <details className="rounded-md border px-3 py-2" data-testid="earlier-submissions">
               <summary className="cursor-pointer text-xs font-medium">Earlier submissions ({subs.versions.length})</summary>
               <ol className="mt-1 space-y-1 text-xs">
-                {subs.versions.map((v) => <li key={v.outputVersionId}>Version {v.versionNo}{v.fileName ? `: ${v.fileName}` : ""} · {STATUS_WORD[v.status] ?? v.status}{v.copy?.state === "started" ? " · Copying…" : ""}</li>)}
+                {subs.versions.map((v) => <li key={v.outputVersionId}>Version {v.versionNo}{v.fileName ? `: ${v.fileName}` : ""} · {STATUS_WORD[v.status] ?? v.status}{v.copy?.state === "started" ? ((v.copy.secondsLeft ?? 0) > 0 ? " · Copying…" : " · Taking longer than expected") : ""}</li>)}
               </ol>
             </details>
           ) : null}
