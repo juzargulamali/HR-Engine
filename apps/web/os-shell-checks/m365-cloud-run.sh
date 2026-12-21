@@ -19,5 +19,5 @@ bash "$ROOT/packages/e2e-tests/local-stack/start.sh" >/dev/null
 sleep 8
 node "$HERE/file-pilot-setup.mjs" >/dev/null
 rc=0; node "$HERE/m365-cloud-flow.mjs" || rc=$?
-stop
+[ -n "${KEEP_STACK:-}" ] || stop      # KEEP_STACK=1 leaves the local stack running for debugging (stop it with the pid files in $SCRATCH)
 exit $rc
