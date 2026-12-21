@@ -8,8 +8,35 @@ async function session(email, vp, theme = "dark") {
   const page = await ctx.newPage(); await page.goto(`${BASE}/login`); await page.getByLabel(/email/i).fill(email); await page.getByLabel(/password/i).first().fill("local-stack-password");
   await page.getByRole("button", { name: /sign in|log in/i }).click(); await page.waitForURL((u) => !u.pathname.startsWith("/login")); return { ctx, page };
 }
+// The design preview must be refused in the production build. Next.js has already sent the response head (status 200) when the layout's notFound()
+// runs, because the root loading boundary streams first, so the status code cannot be the proof. The proof is: (1) the streamed document carries the
+// framework's 404 marker, (2) nothing of the preview (its title, description, shell text, navigation) is anywhere in the document or in the stream,
+// and (3) the rendered page is the not-found page with no navigation, button or link, and the tab title does not name the preview.
+// A path that does not exist at all is still a real HTTP 404 (the control).
+const PREVIEW_LEAKS = /design preview|fictional|sample data|preview as|not a live system|sample identity/i;
+async function previewRefused(page, path) {
+  const res = await page.goto(`${BASE}${path}`); const html = await res.text(); const why = [];
+  if (!html.includes("NEXT_HTTP_ERROR_FALLBACK;404")) why.push("no 404 marker in the document");
+  if (PREVIEW_LEAKS.test(html)) why.push(`preview text in the document (${html.match(PREVIEW_LEAKS)[0]})`);
+  await page.getByText("This page could not be found").waitFor({ timeout: 10000 }).catch(() => why.push("the not-found page never rendered"));
+  const shown = await page.evaluate(() => ({ nav: document.querySelectorAll("aside, nav, button, a, input, select, [role=dialog]").length, text: document.body.innerText, title: document.title }));
+  if (shown.nav !== 0) why.push(`${shown.nav} navigation or interactive elements rendered`);
+  if (PREVIEW_LEAKS.test(shown.text) || PREVIEW_LEAKS.test(shown.title)) why.push("preview text rendered");
+  if (new URL(page.url()).pathname !== path.split("?")[0]) why.push(`redirected to ${page.url()}`);
+  return { path, refused: why.length === 0, why: why.join(", "), status: res.status() };
+}
 const sidebarLinks = (page) => page.locator("aside[aria-label='ENGINIOUS OS modules'] a").evaluateAll((as) => as.map((a) => a.textContent.trim()));
 const sideText = (page) => page.locator("aside[aria-label='ENGINIOUS OS modules']").innerText();
+
+console.log("\n=== design preview is refused when signed out, and an unknown path is a real 404");
+{
+  const ctx = await browser.newContext(); const page = await ctx.newPage();
+  const rs = []; for (const p of ["/os-preview/my-day", "/os-preview/my-day?role=founder&x=1", "/os-preview/sales/pipeline", "/os-preview/projects", "/os-preview"]) rs.push(await previewRefused(page, p));
+  ok(rs.every((r) => r.refused), `/os-preview is refused when signed out (${rs.length} URLs)${rs.filter((r) => !r.refused).map((r) => `; ${r.path}: ${r.why}`).join("")}`);
+  ok(new URL(page.url()).pathname === "/os-preview", "signed out: the preview paths are not sent to the sign-in page (the refusal is the answer, not a redirect)");
+  const missing = await page.goto(`${BASE}/os-preview/no-such-page`); ok(missing.status() === 404, `a path that does not exist under /os-preview is a real HTTP 404 (${missing.status()})`);
+  await ctx.close();
+}
 
 for (const [name, email] of Object.entries(PERSONAS)) {
   console.log(`\n=== ${name} (${email}) desktop`);
@@ -35,7 +62,9 @@ for (const [name, email] of Object.entries(PERSONAS)) {
   await page.goto(`${BASE}/leave`, { waitUntil: "networkidle" }); ok((await page.title()) === "Leave · ENGINIOUS OS", `leave page title "${await page.title()}"`);
   ok(!/HR Engine/i.test(await page.locator("body").innerText()), "no 'HR Engine' label on the page");
   // /os-preview must still be hidden in this (non-opted-in) run
-  const pv = await page.goto(`${BASE}/os-preview/my-day`); ok(pv.status() === 404, `/os-preview is blocked in the production build (HTTP ${pv.status()})`);
+  const pvPath = ["/os-preview/my-day", "/os-preview/my-day?role=founder", "/os-preview/sales/pipeline", "/os-preview"];
+  const pvResults = []; for (const p of pvPath) pvResults.push(await previewRefused(page, p));
+  ok(pvResults.every((r) => r.refused), `/os-preview is refused in the production build, signed in (${pvPath.length} URLs: direct, query, nested, index)${pvResults.filter((r) => !r.refused).map((r) => `; ${r.path}: ${r.why}`).join("")}`);
   await ctx.close();
 }
 
@@ -127,22 +156,53 @@ console.log("\n=== simplified Projects menu: My Work, Projects, Calendar; entry 
 }
 
 console.log("\n=== header user menu: mouse and keyboard");
+// The intended controls, in the intended order, are read from the menu itself: Account & security, Appearance (theme), Install Enginious OS (only when the
+// browser is not the installed app) and Sign out. No fixed Tab count: the keyboard is walked with real Tab / Shift+Tab presses and the names it lands on are compared.
+const MENU = "aside[aria-label='ENGINIOUS OS modules'] [role=menu]";
+const focusName = (page) => page.evaluate((sel) => { const e = document.activeElement; const m = [...document.querySelectorAll(sel)].pop(); if (!e || !m || !m.contains(e)) return null;
+  const cs = getComputedStyle(e); return { name: (e.textContent ?? "").trim().replace(/\s+/g, " ").replace(/^Appearance.*$/, "Appearance"), ring: cs.boxShadow !== "none" || (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) }; }, MENU);
+async function menuKeyboard(label, { standalone }) {
+  const { ctx, page } = await session(PERSONAS.founder, { width: 1440, height: 900 });
+  if (standalone) await ctx.addInitScript(() => Object.defineProperty(navigator, "standalone", { get: () => true }));
+  await page.goto(`${BASE}/sales/follow-ups`, { waitUntil: "networkidle" });
+  const trigger = page.locator("aside[aria-label='ENGINIOUS OS modules'] button[aria-expanded]").last(); const menu = page.locator(MENU).last();
+  const item = page.getByRole("menuitem", { name: /account & security/i }); const shut = () => menu.evaluate((m) => m.hasAttribute("inert"));
+  const expected = ["Account & security", "Appearance", ...(standalone ? [] : ["Install Enginious OS"]), "Sign out"];
+  ok(await trigger.getAttribute("aria-expanded") === "false" && (await shut()), `${label}closed: the menu is inert (its items cannot be reached by keyboard or screen reader)`);
+  // closed: real Tab presses from the account button must never land inside the menu
+  await trigger.focus(); let leaked = false; for (let n = 0; n < 3; n++) { await page.keyboard.press("Tab"); if (await focusName(page)) leaked = true; }
+  ok(!leaked, `${label}closed: Tab from the account button never enters the menu`);
+  await trigger.focus(); await page.keyboard.press("Enter"); await item.waitFor(); ok(await trigger.getAttribute("aria-expanded") === "true", `${label}Enter on the focused button opens it`);
+  const installShown = await menu.getByRole("menuitem", { name: /install enginious os/i }).count();
+  ok(installShown === (standalone ? 0 : 1), `${label}Install Enginious OS is ${standalone ? "absent in the installed app" : "offered in the browser"} (${installShown})`);
+  // walk forward with Tab until focus leaves the menu (bounded by the number of controls in it, plus the way out)
+  const stops = []; const bound = (await menu.locator("a, button, [role=menuitem]").count()) + 2;
+  for (let n = 0; n < bound; n++) { await page.keyboard.press("Tab"); const f = await focusName(page); if (!f) break; stops.push(f); }
+  ok(JSON.stringify(stops.map((s) => s.name)) === JSON.stringify(expected), `${label}Tab visits ${expected.join(" > ")} in that order (saw: ${stops.map((s) => s.name).join(" > ")})`);
+  ok(stops.length > 0 && stops.every((s) => s.ring), `${label}every control in the menu shows a visible focus indicator`);
+  // and back with Shift+Tab: the same controls in reverse
+  await page.keyboard.press("Shift+Tab"); const back = []; for (let n = 0; n < expected.length; n++) { const f = await focusName(page); if (!f) break; back.push(f.name); await page.keyboard.press("Shift+Tab"); }
+  ok(JSON.stringify(back) === JSON.stringify([...expected].reverse()), `${label}Shift+Tab walks the same controls back (${back.join(" > ")})`);
+  // Escape from inside the menu: it closes and the keyboard goes back to the account button
+  await page.getByRole("menuitem", { name: /account & security/i }).focus(); await page.keyboard.press("Escape");
+  await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].pop()?.hasAttribute("inert"), MENU);
+  ok(await trigger.getAttribute("aria-expanded") === "false" && (await trigger.evaluate((b) => b === document.activeElement)), `${label}Escape closes the menu and returns the keyboard to the account button`);
+  await page.keyboard.press("Tab"); ok(!(await focusName(page)), `${label}after Escape, Tab does not enter the closed menu`);
+  await ctx.close();
+}
 {
   const { ctx, page } = await session(PERSONAS.founder, { width: 1440, height: 900 });
   await page.goto(`${BASE}/sales/follow-ups`, { waitUntil: "networkidle" });
   const trigger = page.locator("aside[aria-label='ENGINIOUS OS modules'] button[aria-expanded]").last(); const item = page.getByRole("menuitem", { name: /account & security/i });
-  const shut = () => page.locator("aside[aria-label='ENGINIOUS OS modules'] [role=menu]").last().evaluate((m) => m.hasAttribute("inert"));
-  ok(await trigger.getAttribute("aria-expanded") === "false" && (await shut()), "closed: the menu is inert (its items cannot be reached by keyboard or screen reader)");
+  const shut = () => page.locator(MENU).last().evaluate((m) => m.hasAttribute("inert"));
   await trigger.click(); await item.waitFor(); ok(await trigger.getAttribute("aria-expanded") === "true", "a click opens the user menu");
-  await page.keyboard.press("Escape"); await page.waitForTimeout(250); ok(await trigger.getAttribute("aria-expanded") === "false" && (await shut()), "Escape closes it again");
-  await trigger.click(); await item.waitFor(); await page.mouse.click(700, 400); await page.waitForTimeout(250); ok(await trigger.getAttribute("aria-expanded") === "false", "a click elsewhere closes it");
-  await trigger.focus(); await page.keyboard.press("Enter"); await item.waitFor(); ok(await trigger.getAttribute("aria-expanded") === "true", "Enter on the focused button opens it");
-  await page.keyboard.press("Tab"); ok(await page.evaluate(() => document.activeElement?.textContent?.includes("Account & security") === true), "Tab moves into the menu (Account & security first)");
-  await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); const last = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""); ok(/sign out/i.test(last) || /light|dark|theme/i.test(last), `Tab reaches the rest of the menu (${last})`);
-  await page.keyboard.press("Escape"); await page.waitForTimeout(250); ok(await trigger.getAttribute("aria-expanded") === "false", "Escape closes the keyboard-opened menu");
+  await page.keyboard.press("Escape"); await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].pop()?.hasAttribute("inert"), MENU); ok(await trigger.getAttribute("aria-expanded") === "false" && (await shut()), "Escape closes it again");
+  await trigger.click(); await item.waitFor(); await page.mouse.click(700, 400); await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].pop()?.hasAttribute("inert"), MENU); ok(await trigger.getAttribute("aria-expanded") === "false", "a click elsewhere closes it");
   await trigger.click(); await item.click(); await page.waitForURL(/account\/security/); ok(true, "Account & security opens from the menu");
   await ctx.close();
 }
+await menuKeyboard("browser: ", { standalone: false });
+await menuKeyboard("installed app (standalone): ", { standalone: true });
 
 console.log("\n=== keyboard, focus and theme persistence (founder)");
 {

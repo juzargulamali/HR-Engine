@@ -93,7 +93,11 @@ node os-shell-checks/a11y-states.mjs                         # keyboard and focu
                                                              # axe (WCAG 2.1 A/AA + best practice, serious/critical) on 13 pages x desktop/phone x dark/light, and "an error is not an empty list":
                                                              # with OUTAGE_STOP_CMD / OUTAGE_START_CMD set it stops the data service while pages load (needs the sample scenario)
 node os-shell-checks/shell-checks.mjs                        # navigation per persona, Coming soon, titles, mobile bar/drawer, keyboard, theme persistence,
-                                                             # clock status, /os-preview blocked
+                                                             # clock status, /os-preview refused (signed in and signed out; see below), account menu keyboard order (browser and installed app)
+                                                             # Needs `bash os-shell-checks/seed/scenario.sh` (then restart the gateway; `mgr@` is a Project Manager only once the sample scenario exists) and a production build with
+                                                             # VERCEL_ENV=production. /os-preview: the status is HTTP 200 because the root loading boundary streams the head before the layout's notFound() runs, so the check
+                                                             # reads the document and the rendered page (404 marker, no preview text, no navigation or controls) instead of the status; an unknown path under /os-preview is still a real 404.
+                                                             # Account menu: real Tab / Shift+Tab / Enter / Escape, the controls are compared by name and order (no fixed Tab count); Install Enginious OS is expected only outside the installed app.
 node os-shell-checks/phone-fit.mjs                           # 360 and 390 px, dark + light, 26 pages: no horizontal scroll, no clipped bottom-bar label, nothing under the bar
 node os-shell-checks/contrast-audit.mjs out.json ceo@e2e.local desktop   # rendered WCAG contrast of every text node on ~35 pages x 2 themes
 node os-shell-checks/screenshots.mjs out-dir                 # dashboard, Sales opportunity, attendance, Sales list, mobile menu; dark + light
