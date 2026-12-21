@@ -1620,6 +1620,47 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-microsoft-files",
+    "area": "projects",
+    "title": "Upload, open and submit task files kept in Microsoft",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "check again",
+      "copying",
+      "submit again",
+      "submit for approval",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "file changed",
+      "name already exists",
+      "file from sales opens"
+    ],
+    "summary": "When your company keeps files in Microsoft, the task shows Upload file instead of the older steps. Files go straight to Microsoft and nothing is copied into the app. Video, audio, images, design, 3D, CAD, documents and archives are accepted; programs and macro files are not, and archives are not checked for harmful content. If a type is refused, ask the owner to add it. A file from Sales opens through Enginious OS, never a SharePoint link.",
+    "steps": [
+      "Press Upload file under the language and choose one or more files. They upload one after another with progress and a Cancel button. A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. On a phone, for a very large file, use the OneDrive app to save it into the task's folder, then press Refresh.",
+      "Press Open to look at a file or Download to save it. The address is made at that moment and is not kept.",
+      "Press Submit for approval next to the file. The reviewer sees a protected copy, never your working file. While it is being made the row says Copying: wait, then press Check again (it only looks). After about ten minutes the button becomes Submit again, which starts a fresh copy.",
+      "If the file changes while it copies, or before approval, the screen says it changed: submit the latest version. If it says protected submission is not available yet, the owner has not confirmed the Protected folder or the check has expired: tell your Project Manager.",
+      "Anyone with access to the SharePoint site can also add or see files in the working folder directly in Microsoft; the app controls only what it shows and what can be submitted. A Sales file you open from Files from Sales shows as changed if Sales edits it: ask Sales to clear the current version."
+    ],
+    "links": [
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      },
+      {
+        "label": "Handovers",
+        "href": "/projects/handovers"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]"
+    ]
+  },
+  {
     "id": "projects-handover",
     "area": "projects",
     "title": "Accept a Sales handover",
@@ -4503,6 +4544,40 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/sales/proposals"
+    ]
+  },
+  {
+    "id": "sales-microsoft-files",
+    "area": "sales",
+    "title": "Upload and open files kept in Microsoft on an enquiry",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "name already exists",
+      "brief",
+      "drawing",
+      "purchase order upload"
+    ],
+    "summary": "When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.",
+    "steps": [
+      "On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in for you. Or choose a file already in the enquiry's Microsoft folder.",
+      "A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.",
+      "Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft.",
+      "For the purchase order, use the Upload that the purchase order row keeps; it stays on the usual path.",
+      "Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
     ]
   },
   {
