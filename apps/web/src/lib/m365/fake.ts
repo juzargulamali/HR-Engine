@@ -217,7 +217,7 @@ export class FakeDrive implements CloudFilePort {
     if ([...this.items.values()].some((x) => x.item.parentId === sess.parentId && x.item.name === sess.name)) { sess.done = true; return { status: 409, json: { error: { code: "nameAlreadyExists" } } }; }   // conflict FAIL, decided when the last slice lands
     const all = new Uint8Array(total); let at = 0; for (const c of sess.chunks) { all.set(c, at); at += c.length; }
     const it = this.put(sess.parentId, sess.name, all); sess.done = true; sess.chunks = [];
-    return { status: 201, json: { id: it.id, name: it.name, size: it.size } };
+    return { status: 201, json: { id: it.id, name: it.name, size: it.size, eTag: it.etag, cTag: it.contentTag } };
   }
   // ---- temporary download addresses ----
   async downloadAddress(itemId: string, versionId?: string): Promise<DownloadAddress> {

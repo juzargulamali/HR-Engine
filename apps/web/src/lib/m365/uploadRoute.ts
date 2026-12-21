@@ -10,7 +10,10 @@ export async function cloudUploadRoute(client: SupabaseClient, kind: "enquiry" |
   try {
     const r = await client.rpc("file_cloud_enabled", { p_kind: kind, p_scope: scopeId });
     if (r.error) return "unknown";
-    return r.data === true ? "cloud" : "legacy";
+    // Only an explicit boolean answers the question. null, missing or malformed data is unknown, never legacy.
+    if (r.data === true) return "cloud";
+    if (r.data === false) return "legacy";
+    return "unknown";
   } catch { return "unknown"; }
 }
 

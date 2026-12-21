@@ -1,3 +1,4 @@
+vi.mock("server-only", () => ({}));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDrive } from "@/lib/m365/fake";
 import { IncompatibleScope } from "@/lib/m365/store";
@@ -234,15 +235,17 @@ describe("direct upload of a working file (no byte through the server)", () => {
     expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "brief.pdf", sizeBytes: 1000 })).toMatchObject({ ok: false, state: "unconfirmed", candidates: [] });   // nothing uploaded yet, no receipt
     const put = await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, 5));
     expect(put.status).toBe(201);
-    const r = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "brief.pdf", sizeBytes: 1000, itemId: String(put.json!.id), startedAt: s.startedAt });
+    const r = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "brief.pdf", sizeBytes: 1000, itemId: String(put.json!.id), etag: String(put.json!.eTag), ctag: String(put.json!.cTag), attempt: s.attempt ?? undefined });
     expect(r).toMatchObject({ ok: true, state: "recorded", item: { name: "brief.pdf", sizeBytes: 1000 } });
     expect(w.db.t.files.at(-1)).toMatchObject({ original_name: "brief.pdf", origin: "uploaded", size_bytes: 1000 });
     expect(w.drive.directUploadBytes).toBe(1000); noBytesRelayed(w);
     expect(JSON.stringify(w.db.t)).not.toContain("fake-upload");                              // the upload address is never persisted
   });
   it("a different size than the one uploaded is not recorded (a half-finished or replaced file)", async () => {
-    const w = await world(); const x = w.drive.put(w.lf.id, "x.pdf", bytes(900));
-    expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "x.pdf", sizeBytes: 1000, itemId: x.id })).toMatchObject({ ok: false, code: "size_differs" });
+    const w = await world(); const s = await start("x.pdf", 1000); if (!s.ok) throw new Error("x");
+    const put = await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000));
+    w.drive.edit(String(put.json!.id), bytes(900));                                            // the item in the folder is no longer the size that was uploaded
+    expect(await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "x.pdf", sizeBytes: 1000, itemId: String(put.json!.id), etag: String(put.json!.eTag), ctag: String(put.json!.cTag), attempt: s.attempt ?? undefined })).toMatchObject({ ok: false, code: "size_differs" });
     expect(w.db.t.files).toHaveLength(0);
   });
   it("a name already in the folder is refused with a free alternative and the existing file; nothing is replaced", async () => {
@@ -476,7 +479,7 @@ describe("the whole flow moves no bytes through the server and touches no Supaba
     const w = await world();
     const s = await startTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "grade.mov", sizeBytes: 3000 }); if (!s.ok) throw new Error("x");
     const up = await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-2999/3000" }, bytes(3000, 8));
-    const reg = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "grade.mov", sizeBytes: 3000, itemId: String(up.json!.id), startedAt: s.startedAt }); if (!reg.ok) throw new Error("x");
+    const reg = await registerTaskFileUpload({ projectId: P, taskId: T, language: "en", fileName: "grade.mov", sizeBytes: 3000, itemId: String(up.json!.id), etag: String(up.json!.eTag), ctag: String(up.json!.cTag), attempt: s.attempt ?? undefined }); if (!reg.ok) throw new Error("x");
     const sub = await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: reg.item.id, versionId: reg.item.versionId });
     expect(sub.cloud).toMatchObject({ state: "ready" });
     expect(await approveFor(w, sub.cloud!.outputVersionId!)).toMatchObject({ kind: "done" });
@@ -531,31 +534,65 @@ describe("R2: upload registration needs the completion receipt and an independen
     expect(r.ok === false && r.state === "unconfirmed" && r.candidates?.map((c) => c.sizeBytes)).toEqual([1000]);   // offered for an EXPLICIT choice only
     expect(w.drive.stop("createUploadSession")).toBe(2);                                       // and nothing was ever re-sent automatically
   });
+  /** Start, PUT straight to the session, and return the receipt the browser would hold (id + content tags + the server-issued attempt). */
+  const upload = async (w: W, name = "same.mp4", seed = 2) => {
+    const s = await sess(name); const put = await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, seed));
+    return { s, rc: { fileName: name, itemId: String(put.json!.id), etag: String(put.json!.eTag), ctag: String(put.json!.cTag), attempt: s.attempt ?? undefined } };
+  };
   it("with B's receipt id, an item recorded by someone else is refused", async () => {
-    const w = await world(); const b = await sess();
-    await w.drive.handleUploadRequest("PUT", b.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, 2));
-    const it = (await w.drive.listChildren(w.lf.id, null)).items.find((x) => x.name === "same.mp4")!;
-    expect(await reg({ itemId: it.id })).toMatchObject({ ok: true, state: "recorded" });          // B registers with B's receipt
+    const w = await world(); const u = await upload(w);
+    expect(await reg(u.rc)).toMatchObject({ ok: true, state: "recorded" });          // B registers with B's receipt
     w.db.t.files[0]!.uploaded_by = "someone-else";
-    expect(await reg({ itemId: it.id })).toMatchObject({ ok: false, state: "refused", code: "recorded_by_other" });
+    expect(await reg(u.rc)).toMatchObject({ ok: false, state: "refused", code: "recorded_by_other" });
   });
-  it("the receipt id is only a hint: wrong name, size, folder or a file older than the upload start are each refused", async () => {
-    const w = await world(); const started = "2027-03-01T00:00:00Z";
-    const ok = w.drive.put(w.lf.id, "same.mp4", bytes(1000)); 
-    expect(await reg({ itemId: ok.id, sizeBytes: 999, startedAt: started })).toMatchObject({ ok: false, code: "size_differs" });
-    expect(await reg({ itemId: ok.id, fileName: "other.mp4", startedAt: started })).toMatchObject({ ok: false });
-    const elsewhere = w.drive.put(w.drive.protectedRootId, "same.mp4", bytes(1000)); expect(await reg({ itemId: elsewhere.id, startedAt: started })).toMatchObject({ ok: false, state: "refused" });
-    expect(await reg({ itemId: ok.id, startedAt: "2027-06-01T00:00:00Z" })).toMatchObject({ ok: false });   // created before this upload began
+  it("the receipt id is only a hint: wrong name, size or folder are each refused", async () => {
+    const w = await world(); const u = await upload(w);
+    expect(await reg({ ...u.rc, sizeBytes: 999 })).toMatchObject({ ok: false, state: "unconfirmed" });   // the attempt is scoped to the size that was started
+    expect(await reg({ ...u.rc, fileName: "other.mp4" })).toMatchObject({ ok: false, state: "unconfirmed" });
+    const elsewhere = w.drive.put(w.drive.protectedRootId, "same.mp4", bytes(1000)); expect(await reg({ ...u.rc, itemId: elsewhere.id })).toMatchObject({ ok: false, state: "refused" });
     expect(w.db.t.files).toHaveLength(0);
   });
   it("the receipt id of the real upload registers, once; an explicit selection of an existing file does a fresh check", async () => {
-    const w = await world(); const s = await sess();
-    await w.drive.handleUploadRequest("PUT", s.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, 4));
-    const it = (await w.drive.listChildren(w.lf.id, null)).items.find((x) => x.name === "same.mp4")!;
-    const r = await reg({ itemId: it.id, startedAt: s.startedAt }); expect(r).toMatchObject({ ok: true, state: "recorded", item: { id: it.id } });
+    const w = await world(); const u = await upload(w, "same.mp4", 4);
+    const r = await reg(u.rc); expect(r).toMatchObject({ ok: true, state: "recorded", item: { id: u.rc.itemId } });
     const sel = await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId! });
     expect(sel).toMatchObject({ ok: true, state: "recorded" });
     w.drive.edit(w.src.id, bytes(10)); expect(await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: w.src.id, versionId: w.src.versionId! })).toMatchObject({ ok: false, state: "refused", code: "changed" });
+  });
+  // ---- Round 3, finding 1: the completion revision, and who started the upload
+  it("R3: completion at v1 then a SAME-SIZE edit to v2 is NOT recorded as the upload (and Check again with the same receipt still refuses)", async () => {
+    const w = await world(); const u = await upload(w, "same.mp4", 2);
+    w.drive.edit(u.rc.itemId, bytes(1000, 9));                                                // same size, new content: v2
+    for (let i = 0; i < 2; i++) expect(await reg(u.rc)).toMatchObject({ ok: false, state: "refused", code: "changed" });   // Check again keeps the receipt and still refuses
+    expect(w.db.t.files).toHaveLength(0);
+  });
+  it("R3: unchanged content registers; a repeat confirmation records the same revision (no second version, no second file for the same revision)", async () => {
+    const w = await world(); const u = await upload(w);
+    expect(await reg(u.rc)).toMatchObject({ ok: true, state: "recorded" });
+    expect(await reg(u.rc)).toMatchObject({ ok: true, state: "recorded" });
+    const revs = w.db.t.files.map((f) => `${f.cloud_item_id}/${f.cloud_revision}`);
+    expect(new Set(revs).size).toBe(1);                                                        // every call named the same item revision (the RPC is idempotent on it)
+  });
+  it("R3: a rename after completion moves the eTag but not the cTag: still the same content, still recorded", async () => {
+    const w = await world(); const u = await upload(w); w.drive.rename(u.rc.itemId, "same.mp4");
+    expect(await reg(u.rc)).toMatchObject({ ok: true, state: "recorded" });
+  });
+  it("R3: missing receipt tags, a missing/forged/expired attempt, or another person's attempt never auto-record and offer explicit selection", async () => {
+    const w = await world(); const u = await upload(w);
+    for (const over of [{ ctag: undefined, etag: undefined }, { attempt: undefined }, { attempt: u.rc.attempt!.replace(/.$/, (c) => (c === "0" ? "1" : "0")) }, { attempt: "1.2.abc" }] as Record<string, unknown>[])
+      expect(await reg({ ...u.rc, ...over })).toMatchObject({ ok: false, state: "unconfirmed" });
+    expect(w.db.t.files).toHaveLength(0);
+    w.as(REVIEWER);                                                                            // B uses A's receipt AND A's attempt
+    expect(await reg(u.rc)).toMatchObject({ ok: false, state: "unconfirmed" });
+    expect(w.db.t.files).toHaveLength(0);
+    w.as(SUBMITTER); expect(await reg(u.rc)).toMatchObject({ ok: true, state: "recorded" });     // and A still can
+  });
+  it("R3: a lost reply (no receipt) records nothing; explicit selection of an existing file stays separate from upload attribution", async () => {
+    const w = await world(); const u = await upload(w);
+    expect(await reg({ fileName: "same.mp4" })).toMatchObject({ ok: false, state: "unconfirmed", candidates: [{ id: u.rc.itemId }] });
+    expect(w.db.t.files).toHaveLength(0);
+    expect(await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: u.rc.itemId, versionId: (await w.drive.getItem(u.rc.itemId))!.versionId! })).toMatchObject({ ok: true, state: "recorded" });
+    expect(w.db.t.files[0]).toMatchObject({ origin: "selected" });
   });
 });
 

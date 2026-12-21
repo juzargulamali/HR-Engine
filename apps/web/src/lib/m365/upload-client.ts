@@ -11,7 +11,8 @@ export type UploadErrorKind = "name_conflict" | "expired" | "cancelled" | "netwo
 export class UploadError extends Error {
   constructor(public kind: UploadErrorKind, message: string) { super(message); this.name = "UploadError"; }
 }
-export type UploadedItem = { id: string; name: string; size: number };
+/** The completion receipt. `ctag`/`etag` are the content/entity tags Microsoft reported for the revision that finished; the server compares a fresh read with them (null = not reported, which proves nothing). */
+export type UploadedItem = { id: string; name: string; size: number; etag?: string | null; ctag?: string | null };
 export type UploadOptions = {
   onProgress?: (sentBytes: number, totalBytes: number) => void;
   signal?: AbortSignal;
@@ -101,7 +102,7 @@ export async function uploadFileToSession(file: UploadableFile, session: UploadS
       const res = await f(session.address, { method: "PUT", headers: { "Content-Range": `bytes ${offset}-${end - 1}/${total}` }, body, signal });
       if (res.status === 200 || res.status === 201) {
         const j = (await asJson(res)) as Record<string, unknown> | null;
-        out = final && j && typeof j.id === "string" ? { kind: "done", item: { id: j.id, name: String(j.name ?? file.name), size: Number(j.size ?? total) } } : { kind: "refused" };
+        out = final && j && typeof j.id === "string" ? { kind: "done", item: { id: j.id, name: String(j.name ?? file.name), size: Number(j.size ?? total), etag: typeof j.eTag === "string" ? j.eTag : null, ctag: typeof j.cTag === "string" ? j.cTag : null } } : { kind: "refused" };
       }
       else if (res.status === 202) out = { kind: "next", start: parseExpectedStart(await asJson(res)) };
       else if (res.status === 409) out = { kind: "conflict" };

@@ -70,9 +70,9 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
   const viaMicrosoft = route === "cloud" && eligible;
   const blocked = route === "unknown" && eligible;
   const adapter: DirectUploadAdapter = useMemo(() => ({
-    start: async (name) => { const r = await startEnquiryUpload({ opportunityId, name, purpose: purpose as "brief" | "other" }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, startedAt: r.startedAt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
+    start: async (name, sizeBytes) => { const r = await startEnquiryUpload({ opportunityId, name, sizeBytes, purpose: purpose as "brief" | "other" }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, attempt: r.attempt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
     register: async (name, sizeBytes, rc) => {
-      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose: purpose as "brief" | "other", label: label.trim() || undefined, itemId: rc.itemId, startedAt: rc.startedAt });
+      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose: purpose as "brief" | "other", label: label.trim() || undefined, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
       return "candidates" in r ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
     },

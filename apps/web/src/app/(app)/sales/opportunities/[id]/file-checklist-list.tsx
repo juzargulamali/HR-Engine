@@ -125,29 +125,30 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
 /** Microsoft path for a checklist row: upload straight to Microsoft, or choose a file already in the enquiry's Microsoft folder. The row is linked by reference; no file is copied anywhere. */
 function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError }: { opportunityId: string; request: FileRequest; canAdd: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const purpose = request.kind === "client_brief" ? "brief" : "other";
+  const replacing = request.state === "received" && !!request.fileId;     // only the deliberate "Add latest file" on a received row replaces; the server refuses an occupied row otherwise
   const [pending, start] = useTransition();
   const [folder, setFolder] = useState<{ id: string; name: string; versionId: string }[] | null>(null);
   // The checklist row is linked (and shown Received) ONLY after the server confirmed the recording: either against the completion receipt, or by the person's explicit choice of a candidate.
   const adapter: DirectUploadAdapter = {
-    start: async (name) => { const r = await startEnquiryUpload({ opportunityId, name, purpose }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, startedAt: r.startedAt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
+    start: async (name, sizeBytes) => { const r = await startEnquiryUpload({ opportunityId, name, sizeBytes, purpose }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, attempt: r.attempt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
     register: async (name, sizeBytes, rc) => {
-      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose, label: request.label, itemId: rc.itemId, startedAt: rc.startedAt });
+      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose, label: request.label, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
       return "candidates" in r ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
     },
     select: async (c) => {
-      const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, itemId: c.id, versionId: c.versionId! });
+      const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, replace: replacing, itemId: c.id, versionId: c.versionId! });
       if (!r.ok) return { ok: false, message: r.message };
       onSaved();
       return { ok: true };
     },
   };
-  const select = (itemId: string, versionId: string) => start(async () => { onError(null); const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, itemId, versionId }); if (!r.ok) onError(r.message); else onSaved(); });
+  const select = (itemId: string, versionId: string) => start(async () => { onError(null); const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, replace: replacing, itemId, versionId }); if (!r.ok) onError(r.message); else onSaved(); });
   const loadFolder = () => start(async () => { onError(null); const r = await listEnquiryMicrosoftFiles(opportunityId); if (!r.ok) onError(r.message); else { setFolder(r.available); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, open the folder to check it."); } });
   if (!canAdd) return <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground" data-testid="cannot-add">Only the enquiry owner or a founder can add files here.</p>;
   return (
     <div className="space-y-2 rounded-md bg-muted/40 p-2" data-testid="add-file-microsoft">
-      <MicrosoftUpload adapter={adapter} disabled={pending} onRecorded={(_name, item) => { if (item) select(item.id, item.versionId); }} />
+      <MicrosoftUpload single adapter={adapter} disabled={pending} onRecorded={(_name, item) => { if (item) select(item.id, item.versionId); }} />
       <div className="flex flex-wrap items-end gap-2">
         {folder === null ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={loadFolder}>Choose a file from the Microsoft folder</Button>
           : folder.length === 0 ? <p className="text-xs text-muted-foreground">No files in the Microsoft folder yet. Upload one, or save it there, then choose again.</p> : (

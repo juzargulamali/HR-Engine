@@ -21,6 +21,7 @@ export async function crmCloudGate(client: SupabaseClient, opportunityId: string
     if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, message: "The Microsoft file integration is not switched on for you on this enquiry.", off: true } };
     const on = await client.rpc("file_cloud_enabled", { p_kind: "enquiry", p_scope: opportunityId });
     if (on.error) return { stop: { ok: false, message: "Microsoft file management could not be checked. Nothing was changed. Try again." } };
+    if (on.data !== true && on.data !== false) return { stop: { ok: false, message: "Microsoft file management could not be checked. Nothing was changed. Try again." } };
     if (on.data !== true) return { stop: { ok: false, message: "Microsoft file management is not switched on for this company yet. Files are stored in the normal way.", off: true } };
     authority = (await rt.deps.store.authority?.("enquiry", opportunityId, null)) ?? null;
   } catch (e) { return { stop: { ok: false, message: e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }

@@ -15,7 +15,7 @@ vi.mock("@/lib/actions/fileWorkspace", () => ({
   attachCloudFile: (...a: unknown[]) => attachCloud(...(a as [])),
 }));
 const mode = vi.fn(async (_id?: string): Promise<unknown> => ({ mode: "off", reason: "off" }));
-const startUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", session: { address: "https://upload.example/session", expiresAt: null }, name: "plan.pdf", startedAt: "2027-01-01T10:00:00.000Z" }));
+const startUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", session: { address: "https://upload.example/session", expiresAt: null }, name: "plan.pdf", startedAt: "2027-01-01T10:00:00.000Z", attempt: "ATT.1.2" }));
 const regUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", fileId: "cf1", itemId: "ms-1", versionId: "v9", name: "plan.pdf", sizeBytes: 4 }));
 const selMs = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", fileId: "cf1" }));
 const listMs = vi.fn(async (_id?: string): Promise<unknown> => ({ ok: true, message: "", registered: [], available: [{ id: "ms-2", name: "site.pdf", sizeBytes: 5, versionId: "v2" }], incomplete: false }));
@@ -23,7 +23,7 @@ vi.mock("@/lib/actions/crmCloudFiles", () => ({
   getEnquiryCloudMode: (a: string) => mode(a), startEnquiryUpload: (a: unknown) => startUp(a), registerEnquiryUpload: (a: unknown) => regUp(a), selectEnquiryMicrosoftFile: (a: unknown) => selMs(a), listEnquiryMicrosoftFiles: (a: string) => listMs(a),
   openEnquiryMicrosoftFile: vi.fn(), openEnquiryMicrosoftFolder: vi.fn(),
 }));
-const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "plan.pdf", size: 4 }));
+const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "plan.pdf", size: 4, etag: "E1", ctag: "C1" }));
 vi.mock("@/lib/m365/upload-client", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/upload-client")>()), uploadFileToSession: (f: unknown, s: unknown, o: unknown) => direct(f, s, o) }));
 import { FileChecklistList } from "./file-checklist-list";
 
@@ -113,12 +113,40 @@ describe("FileChecklistList", () => {
       const input = await screen.findByTestId("upload-input");
       fireEvent.change(input, { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
       await waitFor(() => expect(selMs).toHaveBeenCalled());
-      expect(startUp).toHaveBeenCalledWith({ opportunityId: "o", name: "plan.pdf", purpose: "brief" });
+      expect(startUp).toHaveBeenCalledWith({ opportunityId: "o", name: "plan.pdf", sizeBytes: 4, purpose: "brief" });
       expect(direct).toHaveBeenCalledTimes(1);
-      expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, itemId: "ms-1", versionId: "v9" });
-      expect(regUp).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: "o", name: "plan.pdf", sizeBytes: 4, itemId: "ms-1", startedAt: "2027-01-01T10:00:00.000Z" }));   // the completion receipt, size and start time
+      expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, replace: false, itemId: "ms-1", versionId: "v9" });
+      expect(regUp).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: "o", name: "plan.pdf", sizeBytes: 4, itemId: "ms-1", etag: "E1", ctag: "C1", attempt: "ATT.1.2" }));   // the completion receipt (id and content tags), size and the server-issued attempt
       expect(attachCloud).not.toHaveBeenCalled();
       expect(screen.queryByLabelText("Upload file for Client brief")).toBeNull();
+    });
+    it("R3: the checklist picker is single-file and a multi-file pick or drop is refused BEFORE any network call (no session, no link, nothing recorded)", async () => {
+      on(); selMs.mockClear(); direct.mockClear(); startUp.mockClear(); regUp.mockClear(); save.mockClear();
+      render(<FileChecklistList {...props} canEdit cloudReady />);
+      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      const input = await screen.findByTestId("upload-input") as HTMLInputElement;
+      expect(input.multiple).toBe(false);
+      const two = [new File(["a"], "a.pdf", { type: "application/pdf" }), new File(["b"], "b.pdf", { type: "application/pdf" })];
+      fireEvent.change(input, { target: { files: two } });
+      expect((await screen.findByTestId("upload-single-notice")).textContent).toMatch(/one file/);
+      fireEvent.drop(screen.getByTestId("upload-dropzone"), { dataTransfer: { files: two } });
+      expect(startUp).not.toHaveBeenCalled(); expect(direct).not.toHaveBeenCalled(); expect(regUp).not.toHaveBeenCalled(); expect(selMs).not.toHaveBeenCalled();
+      expect(screen.queryByRole("list", { name: "Uploads" })).toBeNull();
+    });
+    it("R3: while one file is in progress a second is refused too (one row, one file); the first still completes once", async () => {
+      on(); selMs.mockClear(); direct.mockClear(); startUp.mockClear();
+      let release!: (v: { id: string; name: string; size: number; etag: string; ctag: string }) => void;
+      direct.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+      render(<FileChecklistList {...props} canEdit cloudReady />);
+      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      const input = await screen.findByTestId("upload-input");
+      fireEvent.change(input, { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
+      await waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
+      fireEvent.change(input, { target: { files: [new File(["more"], "other.pdf", { type: "application/pdf" })] } });
+      expect((await screen.findByTestId("upload-single-notice")).textContent).toMatch(/Wait for the current file/);
+      expect(startUp).toHaveBeenCalledTimes(1);
+      release({ id: "ms-1", name: "plan.pdf", size: 4, etag: "E1", ctag: "C1" });
+      await waitFor(() => expect(selMs).toHaveBeenCalledTimes(1));
     });
     it("two people, same name and size: A is interrupted after B finished. A's row is NOT Received, nothing of B's is recorded or selected, nothing is sent again", async () => {
       on(); selMs.mockClear(); regUp.mockClear(); direct.mockClear(); startUp.mockClear(); save.mockClear();
@@ -134,7 +162,7 @@ describe("FileChecklistList", () => {
       expect(screen.queryByTestId("upload-done")).toBeNull();
       // only an explicit choice selects it, by id, through the checked selection action
       fireEvent.click(screen.getByRole("button", { name: "This is my file" }));
-      await waitFor(() => expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, itemId: "B-item", versionId: "vB" }));
+      await waitFor(() => expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, replace: false, itemId: "B-item", versionId: "vB" }));
     });
     it("a row that already holds a file is refused by the server (slot_full) and the row is not marked Received twice", async () => {
       on(); selMs.mockClear();
@@ -151,7 +179,7 @@ describe("FileChecklistList", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add file" }));
       fireEvent.click(await screen.findByRole("button", { name: /Choose a file from the Microsoft folder/ }));
       fireEvent.change(await screen.findByLabelText("Microsoft folder file for Client brief"), { target: { value: "ms-2" } });
-      await waitFor(() => expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, itemId: "ms-2", versionId: "v2" }));
+      await waitFor(() => expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, replace: false, itemId: "ms-2", versionId: "v2" }));
       expect(attachCloud).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "Choose a file saved in the Microsoft folder" })).toBeNull();
     });

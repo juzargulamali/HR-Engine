@@ -11,23 +11,24 @@ import { UploadError, uploadFileToSession } from "@/lib/m365/upload-client";
  * and record the finished file (register: the completion receipt id is a hint the server proves; without a receipt nothing is recorded and the person chooses explicitly). No file content passes through a server action, nothing is stored in Supabase, and the address is never shown, stored or logged.
  * The caller supplies start/register for its own record (a task or an enquiry); this component only drives the steps and says what happened in plain words.
  */
-export type UploadStartResult = { ok: true; address: string; expiresAt: string | null; /** Server time the upload was started; sent back to register so only a file created after it can be recorded. */ startedAt?: string } | { ok: false; message: string; suggestedName?: string };
+export type UploadStartResult = { ok: true; address: string; expiresAt: string | null; /** The server-issued attempt (signed; scoped to you, the folder, the name and size). Sent back to register: without a valid one nothing is recorded automatically. */ attempt?: string | null } | { ok: false; message: string; suggestedName?: string };
 /** A file now in the folder that could be the one that was being uploaded. It is only ever recorded when the person chooses it. */
 export type UploadCandidate = { id: string; name: string; sizeBytes: number; versionId: string | null };
 export type UploadRegisterResult =
   | { ok: true; /** The recorded item, for a caller that links it further (a checklist row). */ item?: { id: string; versionId: string } }
   /** `unconfirmed`: there was no completion receipt, so nothing was recorded. `candidates` are the files now in the folder, for an explicit choice. */
   | { ok: false; message: string; unconfirmed?: { candidates: UploadCandidate[] } };
+export type UploadReceipt = { itemId?: string; etag?: string | null; ctag?: string | null; attempt?: string | null };
 export type DirectUploadAdapter = {
   start: (name: string, size: number) => Promise<UploadStartResult>;
-  /** `receipt.itemId` is the id from Microsoft's completion receipt (only a hint: the server proves the item). Without it the server records NOTHING and answers with candidates. */
-  register: (name: string, size: number, receipt: { itemId?: string; startedAt?: string }) => Promise<UploadRegisterResult>;
+  /** `receipt` is Microsoft's completion receipt (item id and the content tags of the revision that finished) plus the server-issued attempt. The server proves the item itself; without a complete receipt and a valid attempt it records NOTHING and answers with candidates. */
+  register: (name: string, size: number, receipt: UploadReceipt) => Promise<UploadRegisterResult>;
   /** Explicitly record a file the person picked from the candidates (a fresh server check by id). */
   select?: (candidate: UploadCandidate, name: string, size: number) => Promise<UploadRegisterResult>;
 };
 
 type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "unrecorded" | "cancelled";
-type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: { itemId: string; startedAt?: string } };
+type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: UploadReceipt };
 
 const GROUP_WORDS: Record<keyof typeof MICROSOFT_FILE_TYPE_GROUPS, string> = {
   video: "video", audio: "audio", images: "images", adobeDesign: "Adobe and design files", animationShow: "animation and show files", unityUnreal: "Unity and Unreal", threeD: "3D", cad: "CAD", documents: "documents", archives: "archives",
@@ -37,8 +38,12 @@ export const LARGE_MOBILE_HINT = "On a phone, for a very large file, use the One
 
 const mb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1048576))} MB`);
 
-export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean }) {
+export const SINGLE_FILE_MESSAGE = "This row holds one file. Choose or drop a single file; nothing was uploaded.";
+export const SINGLE_BUSY_MESSAGE = "Wait for the current file to finish (or cancel it) before adding another; this row holds one file. Nothing new was uploaded.";
+
+export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact, single }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean; /** One file only (a checklist row): several files are refused BEFORE any network call, and a second file is refused while one is in progress. Batch upload elsewhere is unchanged. */ single?: boolean }) {
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const aborts = useRef(new Map<number, AbortController>());
@@ -56,9 +61,9 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     try { s = await adapter.start(name, file.size); } catch { patch(key, { status: "failed", message: "The upload could not be started. Nothing was uploaded. Try again." }); return; }
     if (!s.ok) { patch(key, s.suggestedName ? { status: "clash", message: s.message, suggested: s.suggestedName } : { status: "failed", message: s.message }); return; }
     const ac = new AbortController(); aborts.current.set(key, ac);
-    const startedAt = s.startedAt;
+    const attempt = s.attempt ?? null;
     // Register against the completion receipt. A refusal keeps the receipt so "Check again" re-asks the server WITHOUT sending a byte again.
-    const recordReceipt = async (receipt: { itemId: string; startedAt?: string }) => {
+    const recordReceipt = async (receipt: UploadReceipt) => {
       patch(key, { status: "recording", message: "", receipt });
       let r: UploadRegisterResult;
       try { r = await adapter.register(name, file.size, receipt); } catch { r = { ok: false, message: "The file could not be recorded just now. It is in the Microsoft folder; nothing was sent again." }; }
@@ -69,13 +74,13 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     const lookAfterLoss = async (why: string) => {
       patch(key, { status: "recording", message: "" });
       let r: UploadRegisterResult;
-      try { r = await adapter.register(name, file.size, startedAt ? { startedAt } : {}); } catch { r = { ok: false, message: "" }; }
+      try { r = await adapter.register(name, file.size, attempt ? { attempt } : {}); } catch { r = { ok: false, message: "" }; }
       if (!r.ok && r.unconfirmed) { patch(key, { status: "unconfirmed", message: r.message || why, candidates: r.unconfirmed.candidates, checked: true }); return; }
       patch(key, { status: "unconfirmed", message: why, candidates: [], checked: false });
     };
     try {
       const item = await uploadFileToSession(file, { address: s.address, expiresAt: s.expiresAt }, { signal: ac.signal, onProgress: (sent) => patch(key, { sent }) });
-      await recordReceipt({ itemId: item.id, startedAt });
+      await recordReceipt({ itemId: item.id, etag: item.etag ?? null, ctag: item.ctag ?? null, attempt });
     } catch (e) {
       const kind = e instanceof UploadError ? e.kind : "network";
       if (kind === "cancelled") patch(key, { status: "cancelled", message: "Upload cancelled. Nothing was added." });
@@ -102,6 +107,11 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
   const enqueue = (key: number, file: File, name: string) => { chain.current = chain.current.then(() => run(key, file, name)); };
   const add = (files: FileList | File[] | null) => {
     const list = Array.from(files ?? []); if (list.length === 0) return;
+    if (single) {
+      if (list.length > 1) { setNotice(SINGLE_FILE_MESSAGE); return; }                           // before any network call: no session, no link, nothing uploaded
+      if (entries.some((e) => e.status === "uploading" || e.status === "recording")) { setNotice(SINGLE_BUSY_MESSAGE); return; }
+    }
+    setNotice(null);
     const rows = list.map((file): Entry => ({ key: next.current++, file, name: file.name, status: "uploading", sent: 0, message: "Waiting…" }));
     setEntries((l) => [...l, ...rows]);
     for (const r of rows) enqueue(r.key, r.file, r.name);
@@ -115,12 +125,13 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
       >
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" disabled={disabled} onClick={() => input.current?.click()}>Upload file</Button>
-          <span className="text-xs text-muted-foreground">{compact ? "Choose files" : "Choose files, or drop them here."}</span>
-          <input ref={input} type="file" multiple className="sr-only" tabIndex={-1} aria-label="Choose files to upload" data-testid="upload-input" disabled={disabled} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+          <span className="text-xs text-muted-foreground">{single ? "Choose one file, or drop it here." : compact ? "Choose files" : "Choose files, or drop them here."}</span>
+          <input ref={input} type="file" multiple={!single} className="sr-only" tabIndex={-1} aria-label={single ? "Choose a file to upload" : "Choose files to upload"} data-testid="upload-input" disabled={disabled} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </div>
         <p className="mt-1 text-xs text-muted-foreground" data-testid="upload-types-hint">{SUPPORTED_TYPES_HINT}</p>
         <p className="text-xs text-muted-foreground" data-testid="upload-mobile-hint">{LARGE_MOBILE_HINT}</p>
       </div>
+      {notice ? <Alert role="alert" data-testid="upload-single-notice">{notice}</Alert> : null}
       {entries.length ? (
         <ul className="space-y-1" aria-label="Uploads">
           {entries.map((e) => (

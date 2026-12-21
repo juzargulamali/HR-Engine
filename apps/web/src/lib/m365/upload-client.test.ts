@@ -35,6 +35,14 @@ describe("upload-client", () => {
     expect((await d.listChildren(folder.id, null)).items.map((i) => i.name)).toContain("clip.mp4");
     expect(Array.from(await bytesOf(d, out.id))).toEqual(Array.from(bytes));
   });
+  it("R3: the completion receipt carries the content and entity tags of the revision that finished (never invented when Microsoft omits them)", async () => {
+    const { d, folder, session } = await setup(); const { fetchImpl } = wire(d);
+    const out = await uploadFileToSession(fileOf(gen(500)), session, { fetchImpl, sleep: noSleep });
+    const it = (await d.getItem(out.id))!; void folder;
+    expect(out).toMatchObject({ etag: it.etag, ctag: it.contentTag }); expect(out.ctag).toBeTruthy();
+    const bare = (async () => new Response(JSON.stringify({ id: "x", name: "clip.mp4", size: 500 }), { status: 201 })) as unknown as typeof fetch;
+    expect(await uploadFileToSession(fileOf(gen(500)), session, { fetchImpl: bare, sleep: noSleep })).toMatchObject({ etag: null, ctag: null });
+  });
   it("uses 25 x 320 KiB (8,192,000 bytes) slices by default", () => { expect(DEFAULT_SLICE_BYTES).toBe(8_192_000); expect(SLICE_UNIT).toBe(327_680); });
   it("exact multiple of the slice size, and a non-multiple", async () => {
     for (const size of [SLICE_UNIT * 4, SLICE_UNIT * 4 + 17]) {

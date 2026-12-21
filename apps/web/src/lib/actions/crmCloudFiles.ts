@@ -7,6 +7,7 @@ import { crmCloudGate } from "@/lib/m365/crm-gate";
 import { isUnderRoot } from "@/lib/m365/service";
 import { CloudError, TEMP_ADDRESS_NOTICE, type CloudItem } from "@/lib/m365/types";
 import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { ATTEMPT_UNPROVEN_MESSAGE, checkUploadAttempt, issueUploadAttempt, type AttemptBinding } from "@/lib/m365/uploadAttempt";
 import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
 import { suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
 import { openClearedCloudInput } from "@/lib/m365/crm-cloud-open";
@@ -60,21 +61,27 @@ async function folderFiles(rt: { deps: { port: { listChildren: (id: string, c: s
   return { found, incomplete };
 }
 
+/** What an upload attempt is scoped to for an enquiry file: the person, the enquiry, the library, the exact folder, the name (and the size, bound at register: start does not know it, so size is part of the token only through `sizeBytes`). */
+const enquiryAttempt = (actorId: string, driveId: string, opportunityId: string, folderId: string, name: string, sizeBytes: number | null): AttemptBinding => ({ actorId, recordKey: `enquiry:${opportunityId}`, driveId, folderId, name, sizeBytes: sizeBytes ?? 0 });
+
 /** Start a DIRECT upload to the enquiry's Microsoft folder. Returns a temporary upload address for the BROWSER (shown once; never stored or logged). No bytes are accepted here. */
-export async function startEnquiryUpload(input: { opportunityId: string; name: string; purpose: "brief" | "other" }): Promise<Result<{ session: { address: string; expiresAt: string | null }; name: string; startedAt: string }>> {
-  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), purpose: z.string() }).safeParse(input);
+export async function startEnquiryUpload(input: { opportunityId: string; name: string; /** Bound into the attempt: register must be for the same size. */ sizeBytes: number; purpose: "brief" | "other" }): Promise<Result<{ session: { address: string; expiresAt: string | null }; name: string; startedAt: string; /** Server-issued attempt (signed; scoped to you, this enquiry folder, this name). Pass it to registerEnquiryUpload. null = automatic confirmation unavailable. */ attempt: string | null }>> {
+  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), sizeBytes: z.number().int().min(1), purpose: z.string() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Choose the file to upload." };
   if (COMMERCIAL.has(p.data.purpose)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
   if (!(PURPOSES as readonly string[]).includes(p.data.purpose)) return { ok: false, message: "Choose whether this is a client brief or another technical file." };
   const v = validateMicrosoftFileName(p.data.name);
   if (!v.ok) return { ok: false, message: v.error, code: "name" };
-  const g = await crmCloudGate(await db(), p.data.opportunityId, "provision");
+  const startClient = await db();
+  const g = await crmCloudGate(startClient, p.data.opportunityId, "provision");
   if ("stop" in g) return g.stop;
   try {
     const existing = (await folderFiles(g.rt, g.ws.rootItemId, false)).found.map((i) => i.name);
     if (existing.some((n) => n.toLowerCase() === p.data.name.toLowerCase())) return { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict", suggestedName: suggestAlternativeName(p.data.name, existing) } as Result<never>;
     const s = await g.rt.deps.port.createUploadSession(g.ws.rootItemId, p.data.name);
-    return { ok: true, message: "", session: { address: s.address, expiresAt: s.expiresAt }, name: p.data.name, startedAt: new Date().toISOString() };
+    const { data: who } = await startClient.auth.getUser(); const now = Date.now();
+    const attempt = issueUploadAttempt(enquiryAttempt(who.user?.id ?? "", g.rt.deps.driveId, p.data.opportunityId, g.ws.rootItemId, p.data.name, p.data.sizeBytes), now);
+    return { ok: true, message: "", session: { address: s.address, expiresAt: s.expiresAt }, name: p.data.name, startedAt: new Date(now).toISOString(), attempt };
   } catch (e) { return e instanceof CloudError && e.kind === "conflict" ? { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict" } : { ok: false, message: `The upload could not be started (${kindOf(e)}). Nothing was changed. Try again.` }; }
 }
 
@@ -83,8 +90,8 @@ export async function startEnquiryUpload(input: { opportunityId: string; name: s
  * exact name and size, a reported revision, created no earlier than `startedAt`) and refuses an item somebody else already recorded. WITHOUT a receipt (an interrupted or lost final reply) nothing is recorded and
  * nothing is sent again: code "unconfirmed" with `candidates` (same-name files now in the folder) for an EXPLICIT choice through selectEnquiryMicrosoftFile. The client never makes a name alone enough.
  */
-export async function registerEnquiryUpload(input: { opportunityId: string; name: string; /** Required together with itemId. */ sizeBytes?: number; purpose: "brief" | "other"; label?: string; itemId?: string; startedAt?: string }): Promise<Result<{ fileId: string; itemId: string; versionId: string; name: string; sizeBytes: number }> | { ok: false; message: string; code: "unconfirmed"; candidates: { id: string; name: string; sizeBytes: number; versionId: string | null }[] }> {
-  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).optional(), purpose: z.string(), label: z.string().max(200).optional(), itemId: z.string().min(1).max(200).optional(), startedAt: z.string().max(40).optional() }).safeParse(input);
+export async function registerEnquiryUpload(input: { opportunityId: string; name: string; /** Required together with itemId. */ sizeBytes?: number; purpose: "brief" | "other"; label?: string; itemId?: string; etag?: string | null; ctag?: string | null; attempt?: string }): Promise<Result<{ fileId: string; itemId: string; versionId: string; name: string; sizeBytes: number }> | { ok: false; message: string; code: "unconfirmed"; candidates: { id: string; name: string; sizeBytes: number; versionId: string | null }[] }> {
+  const p = z.object({ opportunityId: uuid, name: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).optional(), purpose: z.string(), label: z.string().max(200).optional(), itemId: z.string().min(1).max(200).optional(), etag: z.string().max(300).nullish(), ctag: z.string().max(300).nullish(), attempt: z.string().max(200).optional() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Missing file." };
   if (COMMERCIAL.has(p.data.purpose)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
   if (!(PURPOSES as readonly string[]).includes(p.data.purpose)) return { ok: false, message: "Choose whether this is a client brief or another technical file." };
@@ -96,12 +103,16 @@ export async function registerEnquiryUpload(input: { opportunityId: string; name
   const adm = admin(); if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
   let item: CloudItem;
   try {
-    if (!p.data.itemId) {
+    const { data: who } = await client.auth.getUser();
+    // The attempt proves WHO started this upload, for which enquiry folder, name and size. Without a valid one nothing is recorded automatically: explicit selection (selectEnquiryMicrosoftFile) only.
+    const att = p.data.itemId ? checkUploadAttempt(p.data.attempt, enquiryAttempt(who.user?.id ?? "", g.rt.deps.driveId, p.data.opportunityId, g.ws.rootItemId, p.data.name, p.data.sizeBytes!)) : null;
+    if (!p.data.itemId || !att?.ok) {
       const { found, incomplete } = await folderFiles(g.rt, g.ws.rootItemId, false);
       if (incomplete) return { ok: false, message: "The folder could not be read completely. Nothing was recorded. Try again." };
-      return { ok: false, code: "unconfirmed", message: UNCONFIRMED_MESSAGE, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) };
+      return { ok: false, code: "unconfirmed", message: p.data.itemId ? ATTEMPT_UNPROVEN_MESSAGE : UNCONFIRMED_MESSAGE, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) };
     }
-    const v = await verifyUploadedItem(g.rt.deps.port, { driveId: g.rt.deps.driveId, folderId: g.ws.rootItemId, name: p.data.name, sizeBytes: p.data.sizeBytes!, itemId: p.data.itemId, startedAt: p.data.startedAt ?? null });
+    const v = await verifyUploadedItem(g.rt.deps.port, { driveId: g.rt.deps.driveId, folderId: g.ws.rootItemId, name: p.data.name, sizeBytes: p.data.sizeBytes!, itemId: p.data.itemId, startedAt: new Date(att.startedAtMs).toISOString(), receipt: { etag: p.data.etag, ctag: p.data.ctag } });
+    if (!v.ok && v.code === "unproven") { const { found } = await folderFiles(g.rt, g.ws.rootItemId, false); return { ok: false, code: "unconfirmed", message: v.message, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) }; }
     if (!v.ok) return { ok: false, message: v.message, code: v.code };
     item = v.item;
   } catch (e) { return { ok: false, message: `The folder could not be read (${kindOf(e)}). Nothing was recorded. Try again.` }; }
@@ -141,8 +152,8 @@ const STALE_REMOVED = "This document was removed from the list by someone else. 
 const STALE_CHANGED = "This document was changed by someone else. The latest version is shown; check it and try again.";
 
 /** Attach an EXISTING Microsoft file to a checklist row BY REFERENCE: the exact item and revision are recorded (crm_cloud_file_record) and the row becomes Received (crm_file_request_save). No byte is read and nothing is stored in Supabase Storage. */
-export async function selectEnquiryMicrosoftFile(input: { opportunityId: string; requestId: string; expectedRevision: number; itemId: string; versionId: string }): Promise<Result<{ fileId: string }>> {
-  const p = z.object({ opportunityId: uuid, requestId: uuid, expectedRevision: z.number().int().min(1), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+export async function selectEnquiryMicrosoftFile(input: { opportunityId: string; requestId: string; expectedRevision: number; itemId: string; versionId: string; /** Deliberate replacement of the file a RECEIVED row already holds (only the "Add latest file" action sets it). Without it an occupied row refuses. */ replace?: boolean }): Promise<Result<{ fileId: string }>> {
+  const p = z.object({ opportunityId: uuid, requestId: uuid, expectedRevision: z.number().int().min(1), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200), replace: z.boolean().optional() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Choose the file to attach." };
   const client = await db();
   const g = await crmCloudGate(client, p.data.opportunityId, "provision");
@@ -154,7 +165,9 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   if (!req || req.opportunity_id !== p.data.opportunityId) { page(p.data.opportunityId); return { ok: false, message: STALE_REMOVED }; }
   if (req.kind === "purchase_order" || COMMERCIAL.has(req.kind)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
   if (Number(req.revision) !== p.data.expectedRevision) { page(p.data.opportunityId); return { ok: false, message: STALE_CHANGED }; }
-  if (req.file_id) return { ok: false, message: "This row already holds a file. Remove it first if it should be replaced; one row holds one file.", code: "slot_full" };   // one selected file per slot, enforced here
+  // One file per row. The database does NOT enforce a single slot by itself (crm_file_request_save overwrites file_id when the revision matches), so this is enforced here: an occupied row refuses unless the person
+  // deliberately replaces a RECEIVED row's file. The save below is a compare-and-swap on the row's revision under a row lock, so of two simultaneous saves exactly one wins and the other is told the row changed.
+  if (req.file_id && !(p.data.replace && req.state === "received")) return { ok: false, message: "This row already holds a file. Use Add latest file to replace it, or mark the row Missing first; one row holds one file.", code: "slot_full" };
   let item: CloudItem | null;
   try {
     item = await g.rt.deps.port.getItem(p.data.itemId);
@@ -166,6 +179,13 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   const purpose = req.kind === "client_brief" ? "brief" : "other";
   const rec = await adm.rpc("crm_cloud_file_record", { p_actor: au.user?.id ?? null, p_workspace: g.ws.id, p_item: item.id, p_revision: p.data.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: purpose, p_origin: "selected", p_label: req.label });
   if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be attached.") };
+  // A file already recorded on this enquiry keeps the purpose it was recorded with (the record is idempotent per item and revision; nothing here changes it). A client-brief row must hold a brief: a file recorded as
+  // "other" is not eligible for the handover to the project, so it is NOT shown as Received and its purpose is NOT silently promoted.
+  if (purpose === "brief") {
+    const pr = await client.from("crm_files").select("purpose").eq("id", String(rec.data)).maybeSingle();
+    if (pr.error || !pr.data) return { ok: false, message: "The file's type could not be checked. Nothing was attached. Try again." };
+    if ((pr.data as { purpose: string }).purpose !== "brief") return { ok: false, code: "purpose_mismatch", message: `${item.name} is already recorded on this enquiry as another technical file, not a client brief, so it cannot be the client brief (only a recorded client brief can be handed to the project). Nothing was changed and its type was not changed. Attach it to a Technical drawing, Site photos or Other row, or upload a copy under a new name as the client brief.` };
+  }
   const saved = await client.rpc("crm_file_request_save", { p_request_id: req.id, p_expected_revision: p.data.expectedRevision, p_state: "received", p_next_action: null, p_file_id: String(rec.data) });
   page(p.data.opportunityId);
   if (saved.error) return { ok: false, message: saved.error.message.replace(/^\d{5}:\s*/, "") };

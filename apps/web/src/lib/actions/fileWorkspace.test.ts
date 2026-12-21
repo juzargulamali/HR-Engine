@@ -1,3 +1,4 @@
+vi.mock("server-only", () => ({}));
 import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { beforeEach, describe, expect, it, vi } from "vitest";

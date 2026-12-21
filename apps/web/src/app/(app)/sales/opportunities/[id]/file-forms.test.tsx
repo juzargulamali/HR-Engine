@@ -7,12 +7,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/lib/actions/crm", () => ({ addLink: vi.fn() }));
 const route = vi.fn(async (_id?: string): Promise<{ route: string }> => ({ route: "legacy" }));
 vi.mock("@/lib/actions/crmFiles", () => ({ getEnquiryUploadRoute: (a: string) => route(a) }));
-const startUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", session: { address: "https://up.example/s", expiresAt: null }, name: "b.pdf", startedAt: "t0" }));
+const startUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", session: { address: "https://up.example/s", expiresAt: null }, name: "b.pdf", startedAt: "t0", attempt: "ATT.1.2" }));
 const regUp = vi.fn(async (_a?: unknown): Promise<unknown> => ({ ok: true, message: "", fileId: "cf", itemId: "ms-1", versionId: "v1", name: "b.pdf", sizeBytes: 3 }));
 vi.mock("@/lib/actions/crmCloudFiles", () => ({ startEnquiryUpload: (a: unknown) => startUp(a), registerEnquiryUpload: (a: unknown) => regUp(a) }));
 const privateUpload = vi.fn(async (..._a: unknown[]) => ({ error: null as string | null, fileId: "f" }));
 vi.mock("./use-crm-upload", () => ({ CRM_FILE_ACCEPT: ".pdf", FILE_RULES_HELP: "rules", useCrmUpload: () => ({ upload: privateUpload, busy: false, phaseText: "" }) }));
-const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "b.pdf", size: 3 }));
+const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "b.pdf", size: 3, etag: "E1", ctag: "C1" }));
 vi.mock("@/lib/m365/upload-client", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/upload-client")>()), uploadFileToSession: (f: unknown, s: unknown, o: unknown) => direct(f, s, o) }));
 import { AddFileForms } from "./file-forms";
 
@@ -38,8 +38,8 @@ describe("Add a file or link: the old upload and the Microsoft routing", () => {
     fireEvent.change(screen.getByLabelText("Label (optional)"), { target: { value: "Site brief" } });
     fireEvent.change(screen.getByTestId("upload-input"), { target: { files: [new File(["abc"], "b.pdf", { type: "application/pdf" })] } });
     await waitFor(() => expect(regUp).toHaveBeenCalled());
-    expect(startUp).toHaveBeenCalledWith({ opportunityId: "o", name: "b.pdf", purpose });
-    expect(regUp).toHaveBeenCalledWith(expect.objectContaining({ purpose, label: "Site brief", sizeBytes: 3, itemId: "ms-1", startedAt: "t0" }));
+    expect(startUp).toHaveBeenCalledWith({ opportunityId: "o", name: "b.pdf", sizeBytes: 3, purpose });
+    expect(regUp).toHaveBeenCalledWith(expect.objectContaining({ purpose, label: "Site brief", sizeBytes: 3, itemId: "ms-1", etag: "E1", ctag: "C1", attempt: "ATT.1.2" }));
     expect(direct).toHaveBeenCalledTimes(1); expect(privateUpload).not.toHaveBeenCalled();
   });
   it.each(["proposal", "purchase_order", "authorised_email"])("Microsoft-managed enquiry, commercial purpose %s: the private path stays (file field and Upload file), with the plain message", async (purpose) => {

@@ -51,11 +51,11 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
   const adapter: DirectUploadAdapter = {
     start: async (name, sizeBytes) => {
       const r = await startTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes });
-      return r.ok ? { ok: true, address: r.address, expiresAt: r.expiresAt, startedAt: r.startedAt } : { ok: false, message: r.message, suggestedName: r.suggestedName };
+      return r.ok ? { ok: true, address: r.address, expiresAt: r.expiresAt, attempt: r.attempt } : { ok: false, message: r.message, suggestedName: r.suggestedName };
     },
-    // The completion receipt's item id and the start time go to the server, which proves the item itself. Without a receipt the server records nothing and returns candidates.
+    // The completion receipt (item id and content tags) and the server-issued attempt go to the server, which proves the item itself. Without a receipt the server records nothing and returns candidates.
     register: async (name, sizeBytes, rc) => {
-      const r = await registerTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes, itemId: rc.itemId, startedAt: rc.startedAt });
+      const r = await registerTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.item.id, versionId: r.item.versionId } };
       return r.state === "unconfirmed" ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
     },

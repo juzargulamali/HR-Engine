@@ -78,15 +78,15 @@ describe("TaskWorkingFiles with Microsoft cloud files", () => {
     await waitFor(() => expect(a.start.mock.calls[1]![0].fileName).toBe("a (2).mp4"));
     expect(a.upload).toHaveBeenCalledTimes(1);
   });
-  it("uploads pass the completion receipt id and the start time to register (the server proves the item)", async () => {
+  it("uploads pass the completion receipt (id and content tags) and the server-issued attempt to register; Check again re-sends the same receipt (the server proves the item)", async () => {
     mk("on");
-    a.start.mockResolvedValue({ ok: true, state: "ready", message: "", address: "https://up.example/s", expiresAt: null, fileName: "a.mp4", startedAt: "2027-01-01T10:00:00.000Z" });
-    a.upload.mockResolvedValue({ id: "recv-1", name: "a.mp4", size: 3 });
+    a.start.mockResolvedValue({ ok: true, state: "ready", message: "", address: "https://up.example/s", expiresAt: null, fileName: "a.mp4", startedAt: "2027-01-01T10:00:00.000Z", attempt: "ATT.1.2" });
+    a.upload.mockResolvedValue({ id: "recv-1", name: "a.mp4", size: 3, etag: "E1", ctag: "C1" });
     a.register.mockResolvedValue({ ok: true, state: "recorded", message: "", fileId: "f", item: { id: "recv-1", name: "a.mp4", sizeBytes: 3, versionId: "v" } });
     render_();
     fireEvent.change(await screen.findByTestId("upload-input"), { target: { files: [new File(["abc"], "a.mp4")] } });
     await waitFor(() => expect(a.register).toHaveBeenCalledTimes(1));
-    expect(a.register).toHaveBeenCalledWith(expect.objectContaining({ fileName: "a.mp4", sizeBytes: 3, itemId: "recv-1", startedAt: "2027-01-01T10:00:00.000Z" }));
+    expect(a.register).toHaveBeenCalledWith(expect.objectContaining({ fileName: "a.mp4", sizeBytes: 3, itemId: "recv-1", etag: "E1", ctag: "C1", attempt: "ATT.1.2" }));
   });
   it("two people, same name and size: B finished first, A is interrupted. A sees UNCONFIRMED, B's file is never recorded for A, nothing is sent again", async () => {
     mk("on");
@@ -124,8 +124,8 @@ describe("TaskWorkingFiles with Microsoft cloud files", () => {
   });
   it("a receipt the server refuses (for example recorded by someone else) is NOT shown as done; Check again re-asks with the same receipt and never re-sends", async () => {
     mk("on");
-    a.start.mockResolvedValue({ ok: true, state: "ready", message: "", address: "https://up.example/s", expiresAt: null, fileName: "a.mp4", startedAt: "t0" });
-    a.upload.mockResolvedValue({ id: "recv-1", name: "a.mp4", size: 3 });
+    a.start.mockResolvedValue({ ok: true, state: "ready", message: "", address: "https://up.example/s", expiresAt: null, fileName: "a.mp4", startedAt: "t0", attempt: "ATT.1.2" });
+    a.upload.mockResolvedValue({ id: "recv-1", name: "a.mp4", size: 3, etag: "E1", ctag: "C1" });
     a.register.mockResolvedValueOnce({ ok: false, state: "refused", code: "recorded_by_other", message: "This file was already recorded by someone else." });
     render_();
     fireEvent.change(await screen.findByTestId("upload-input"), { target: { files: [new File(["abc"], "a.mp4")] } });
@@ -134,7 +134,7 @@ describe("TaskWorkingFiles with Microsoft cloud files", () => {
     a.register.mockResolvedValueOnce({ ok: true, state: "recorded", message: "", fileId: "f", item: { id: "recv-1", name: "a.mp4", sizeBytes: 3, versionId: "v" } });
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.getByTestId("upload-done")).toBeTruthy());
-    expect(a.register.mock.calls[1]![0]).toEqual(expect.objectContaining({ itemId: "recv-1", startedAt: "t0" }));
+    expect(a.register.mock.calls[1]![0]).toEqual(expect.objectContaining({ itemId: "recv-1", etag: "E1", ctag: "C1", attempt: "ATT.1.2" }));
     expect(a.upload).toHaveBeenCalledTimes(1);
   });
   it("a refused file type is stopped in the browser before any server call", async () => {

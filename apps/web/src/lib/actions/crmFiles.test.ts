@@ -34,7 +34,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ rpc: (...a: unknown[]) => { calls.push(`user.rpc:${String(a[0])}`); return userRpc(...a); }, from: () => ({}) }),
 }));
 
-import { finalizeCrmUpload, prepareCrmUpload } from "./crmFiles";
+import { finalizeCrmUpload, getEnquiryUploadRoute, prepareCrmUpload } from "./crmFiles";
 
 const bytes = (...parts: (number[] | string)[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "string" ? [...new TextEncoder().encode(p)] : p)));
 const PDF = bytes("%PDF-1.7 test");
@@ -113,6 +113,18 @@ describe("prepareCrmUpload routing guard (a Microsoft-managed enquiry never gets
     route({ data: null, error: { message: "timeout" } }); signed();
     const r = await prepareCrmUpload({ ...base, purpose: "other" });
     expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it.each([[null], [undefined], ["false"], ["true"], [1], [0], [[]], [{}]])("R3 #4: a no-error answer that is not an explicit boolean (%j) is a retry message and neither upload starts", async (data) => {
+    route({ data, error: null }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose: "brief" });
+    expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(await getEnquiryUploadRoute(OPP)).toEqual({ route: "unknown" });
+  });
+  it("R3 #4: a thrown routing read is a retry message", async () => {
+    userRpc.mockImplementation(async () => { throw new Error("boom"); }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose: "brief" })).error).toMatch(/Try again/);
     expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
   });
   it.each(["proposal", "purchase_order", "authorised_email"])("commercial %s keeps the private path even on a cloud-ON enquiry (and the route is not even asked)", async (purpose) => {

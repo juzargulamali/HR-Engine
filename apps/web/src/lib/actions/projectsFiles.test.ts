@@ -34,6 +34,16 @@ describe("prepareProjectUpload routing guard (a Microsoft-managed project never 
     const r = await prepareProjectUpload({ ...base, purpose: "document" });
     expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("proj_create_upload_intent", expect.anything()); expect(sign).not.toHaveBeenCalled();
   });
+  it.each([[null], [undefined], ["false"], ["true"], [1], [0], [[]], [{}]])("R3 #4: a no-error answer that is not an explicit boolean (%j) is a retry message and neither upload starts", async (data) => {
+    route({ data, error: null });
+    const r = await prepareProjectUpload({ ...base, purpose: "document" });
+    expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("proj_create_upload_intent", expect.anything()); expect(sign).not.toHaveBeenCalled();
+    expect(await getProjectUploadRoute(PROJECT)).toEqual({ route: "unknown" });
+  });
+  it("R3 #4: a thrown routing read is a retry message", async () => {
+    userRpc.mockImplementation(async () => { throw new Error("boom"); });
+    expect((await prepareProjectUpload({ ...base, purpose: "document" })).error).toMatch(/Try again/); expect(sign).not.toHaveBeenCalled();
+  });
   it.each([["completion_evidence", false], ["feedback_evidence", false], ["document", true]])("evidence purposes and restricted files keep the private path (%s, restricted=%s) without a routing question", async (purpose, restricted) => {
     route({ data: true, error: null });
     expect((await prepareProjectUpload({ ...base, purpose, restricted })).error).toBeNull();
