@@ -25,7 +25,7 @@ const clip = (t) => String(t).replace(/\s+/g, " ").slice(0, 500);
 const R4_ONLY = process.env.R4_ONLY === "1";
 const step = async (name, kind, fn) => {
   if (R4_ONLY && !/^(S0|R4|C)/.test(name)) return;
-  if (process.env.R3_ONLY === "1" && /^R4/.test(name)) return;   // against a schema without row 90 the round 4 steps are not expected to pass
+  if (process.env.R3_ONLY === "1" && /^R4/.test(name)) return;   // against a schema without row 91 the round 4 steps are not expected to pass
   const id = ++n;
   try { const detail = await fn(); results.push({ id, name, kind, status: "PASS", detail: detail ?? "" }); console.log("PASS", id, `[${kind}]`, name); }
   catch (e) {
@@ -739,13 +739,13 @@ await step("R4-J2b CHECKLIST other states: unchanged, missing, unknown (never ob
   { const row = await addRow(omar, "J2 missing row", "Technical drawing"); await uploadToRow(row, "j2-missing.pdf", fileBytes("j2 missing")); const it = await driveItem("j2-missing.pdf"); expect((await cloud({ op: "remove", id: it.id })).status === 200, "remove");
     await omar.getByRole("button", { name: "Check now" }).first().click(); await omar.waitForTimeout(3500); await omar.reload({ waitUntil: "networkidle" }); const r2 = rowOf(omar, "J2 missing row"); const tx = await r2.innerText(); const f = rowFileId("J2 missing row");
     const okMissing = /Missing in Microsoft/.test(tx) && (await r2.getByRole("button", { name: "Add latest file" }).count()) === 1 && await stateOf(f) === "missing";
-    if (!okMissing) {   // DEFECT (database, row 90): Check now records a gone item with NO version (service.ts observe: versionId null), and crm_file_cloud_states tests "observed_version is null" BEFORE "state = missing", so a recorded-missing file reads 'unknown'.
+    if (!okMissing) {   // DEFECT (database, row 91): Check now records a gone item with NO version (service.ts observe: versionId null), and crm_file_cloud_states tests "observed_version is null" BEFORE "state = missing", so a recorded-missing file reads 'unknown'.
       const seen = `screen: ${clip(tx).slice(0, 200)} | database state ${await stateOf(f)} | observation ${sql(`select state || ' / version ' || coalesce(observed_version, 'NULL') from file_item_refs where drive_item_id = (select cloud_item_id from crm_files where id = '${f}')`)}`;
       let def = sql(`select pg_get_functiondef('public.crm_file_cloud_states(uuid)'::regprocedure)`); const bad = "when not v_cloud or r.id is null or r.observed_version is null then 'unknown'"; expect(def.includes(bad), "patch anchor not found");
       sql(def.replace(bad, "when not v_cloud or r.id is null then 'unknown'\n                when r.state in ('missing', 'moved_out') then 'missing'\n                when r.observed_version is null then 'unknown'"));   // LOCAL DATABASE ONLY, not a repo change: proves the smallest fix
       await omar.reload({ waitUntil: "networkidle" }); const r3 = rowOf(omar, "J2 missing row"); const tx3 = await r3.innerText(); const patched = /Missing in Microsoft/.test(tx3) && (await r3.getByRole("button", { name: "Add latest file" }).count()) === 1 && await stateOf(f) === "missing";
       sql(def);   // restore the shipped function so the rest of the run is against the repository's schema
-      DEFECTS.push(`R4-J2b missing: ${seen}. With the one-line reorder (test state in ('missing','moved_out') before observed_version is null) applied LOCALLY the same screen shows 'Missing in Microsoft' + Add latest file: ${patched}. SQL fix needed in migration 20270126000200 (lead decision; the agent did not edit SQL).`);
+      DEFECTS.push(`R4-J2b missing: ${seen}. With the one-line reorder (test state in ('missing','moved_out') before observed_version is null) applied LOCALLY the same screen shows 'Missing in Microsoft' + Add latest file: ${patched}. SQL fix needed in migration 20270126000300 (lead decision; the agent did not edit SQL).`);
     } else out.push("missing: only after a Check that recorded the item gone -> 'Missing in Microsoft' + Add latest file; file record kept");
     await shot(omar, "J2b-1-missing"); }
   // unknown: never observed (observation removed locally)

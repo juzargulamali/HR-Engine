@@ -1,5 +1,5 @@
 -- READ-ONLY. Run AFTER migration 20270126000100 (install-order row 89) on the hosted database (owner order: pack 40, pack 42 as the baseline, the migration, THIS pack, pack 42 again and compare). Changes nothing.
--- Rows that start with 'row 90' check the follow-up migration 20270126000200 (install-order row 90): MISSING there only means row 90 is not installed yet.
+-- Rows that start with 'row 91' check the follow-up migration 20270126000300 (install-order row 91): MISSING there only means row 91 is not installed yet.
 -- Every row should say ok. A switch that is ON, or a verification that exists, is reported as an owner decision (not a fault). The last rows check each function BY SIGNATURE: it exists, carries the new body
 -- (the marker text), and has the intended privilege (the app role runs only the answer functions; every writer is service-only or owner-only; nothing is open to anon).
 select 'new tables exist and are owner/server only (no select, insert, update or delete for the app roles)' as check_name,
@@ -86,8 +86,8 @@ union all select 'function ' || f.sig,
   ('public.proj_copy_attempt_state(uuid)', 'can_start_new', true, false),
   ('public.proj_pilot_decide_approved_meta(uuid,uuid,text,text,text,text,bigint,text,boolean)', 'metadata', false, true)
   ) as f(sig, marker, app_can_run, server_can_run)
--- ---- install-order row 90: migration 20270126000200 (follow-up). MISSING here means row 90 is not installed yet (install it after row 89, then run this pack again). ----
-union all select 'row 90 function ' || g.sig,
+-- ---- install-order row 91: migration 20270126000300 (follow-up). MISSING here means row 91 is not installed yet (install it after row 89, then run this pack again). ----
+union all select 'row 91 function ' || g.sig,
        case when to_regprocedure(g.sig) is null then 'MISSING'
             when (select p.prosrc !~ g.marker from pg_proc p where p.oid = to_regprocedure(g.sig)) then 'OLD BODY INSTALLED'
             when has_function_privilege('anon', g.sig, 'execute') then 'EXPOSED to anon'
@@ -103,11 +103,11 @@ union all select 'row 90 function ' || g.sig,
   ('public.proj_dp_link_file(uuid,text,uuid,uuid,text)', 'proj_file_plan_usable', true, false),
   ('public.proj_dp_os_extras(uuid)', 'proj_file_plan_usable', true, false)
   ) as g(sig, marker, app_can_run, server_can_run)
-union all select 'row 90: each follow-up function exists exactly once (no second overload makes the state ambiguous)',
+union all select 'row 91: each follow-up function exists exactly once (no second overload makes the state ambiguous)',
        case when (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('crm_file_cloud_states', 'crm_cloud_observe', 'crm_cloud_file_record', 'proj_file_plan_usable', 'proj_plan_file_choices', 'proj_dp_link_file', 'proj_dp_os_extras')) = 7 then 'ok'
-            when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 90 not installed)' else 'AMBIGUOUS (a second overload exists)' end
-union all select 'row 90: proj_file_usable is NOT relaxed (still refuses a Microsoft file outside the Microsoft submission)',
+            when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 91 not installed)' else 'AMBIGUOUS (a second overload exists)' end
+union all select 'row 91: proj_file_usable is NOT relaxed (still refuses a Microsoft file outside the Microsoft submission)',
        case when to_regprocedure('public.proj_file_usable(uuid,uuid)') is not null and (select p.prosrc ~ 'enginious.cloud_output' from pg_proc p where p.oid = to_regprocedure('public.proj_file_usable(uuid,uuid)')) then 'ok' else 'CHANGED' end
-union all select 'row 90: no delivery-plan attachment links a Microsoft file that belongs to a DIFFERENT project than the link (cross-project mismatches only; this does not prove every link is visible to every caller) (count must be 0)',
-       case when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 90 not installed)'
+union all select 'row 91: no delivery-plan attachment links a Microsoft file that belongs to a DIFFERENT project than the link (cross-project mismatches only; this does not prove every link is visible to every caller) (count must be 0)',
+       case when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 91 not installed)'
             when (select count(*) from proj_trk_file_links l join proj_files f on f.id = l.file_id where f.kind = 'cloud' and f.project_id is distinct from l.project_id) = 0 then 'ok (0)' else 'VIOLATION' end;

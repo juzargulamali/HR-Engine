@@ -11,7 +11,7 @@ import { RlsTestDatabase } from "../src/harness";
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const MIG = path.join(DIR, "../../../supabase/migrations");
 const MINE = "20270126000100_microsoft_file_management.sql";
-const FOLLOWUP = "20270126000200_microsoft_file_management_followup.sql";
+const FOLLOWUP = "20270126000300_microsoft_file_management_followup.sql";
 const M3 = "20270124000300_proj_file_reference_guard.sql";
 const pack = (n: string) => readFileSync(path.join(DIR, "../../../supabase/manual-sql", n), "utf8");
 const P = { pre: "crm_file_pilot_40_cloud_files_preflight_readonly.sql", verify: "crm_file_pilot_41_cloud_files_verify_readonly.sql", pres: "crm_file_pilot_42_cloud_files_preservation_readonly.sql",
@@ -73,11 +73,11 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
 
   it("the migration applies, pack 42 is IDENTICAL before and after, pack 41 is all ok, and pack 40 now points to the verify pack", async () => {
     await c.db.applyMigration(MINE);
-    // row 89 alone: pack 41 reports the row 90 objects as MISSING (not an error of row 89), every other row is ok
+    // row 89 alone: pack 41 reports the row 91 objects as MISSING (not an error of row 89), every other row is ok
     const v89 = rowsOf(await c.db.seed(pack(P.verify))).filter((r) => r.check_name);
-    for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 90") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 90 function") ? /^(MISSING|OLD BODY INSTALLED)/ : /^ok/);
-    expect(v89.filter((r) => String(r.check_name).startsWith("row 90")).length).toBeGreaterThanOrEqual(8);
-    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed; row 89 is installed, row 90 may follow\)/);
+    for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 91") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 91 function") ? /^(MISSING|OLD BODY INSTALLED)/ : /^ok/);
+    expect(v89.filter((r) => String(r.check_name).startsWith("row 91")).length).toBeGreaterThanOrEqual(8);
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed; row 89 is installed, row 91 may follow\)/);
     await c.db.applyMigration(FOLLOWUP);
     await c.db.applyMigration(FOLLOWUP);                              // idempotent
     expect(fpRows(await c.db.seed(pack(P.pres)))).toEqual(preFp);   // neither migration changed one existing row
@@ -151,7 +151,7 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     const err = await c.db.seed(pack(P.rb)).then(() => "", (e: Error) => e.message);
     expect(err).toMatch(/REFUSED: rolling back would destroy or strand data/);
     expect(err).toMatch(/Cloud audit rows exist/);
-    expect(err).toMatch(/run pack 96/);                                                              // row 90 is installed: named in the same refusal, the audit refusal is unchanged
+    expect(err).toMatch(/run pack 96/);                                                              // row 91 is installed: named in the same refusal, the audit refusal is unchanged
     expect(err).not.toMatch(/Protected verification is recorded|switched ON/);                      // verification cleared and cloud OFF: only the audit remains
     await expect(c.admin(`delete from file_cloud_audit`)).rejects.toThrow(/append-only/);            // the audit is never deleted to allow a rollback
     expect((await c.q<{ s: string }>(`select string_agg(change, ',' order by id) s from file_cloud_audit`))[0]!.s).toBe(audit);
@@ -196,9 +196,9 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     await c.admin(`update file_integration_settings set microsoft_enabled = true`);            // the owner's own resumption
   });
 
-  it("pack 95 refuses while Microsoft file evidence, audit or a switch exists (forward recovery is the way back); with row 90 installed it first names pack 96", async () => {
-    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/follow-up migration 20270126000200 .* depends on this migration: run pack 96/);
-    await c.db.seed(pack(P.rb96));                                   // row 90 off (clean: no plan attachment of a Microsoft file); pack 95 then gives its own, unchanged refusal
+  it("pack 95 refuses while Microsoft file evidence, audit or a switch exists (forward recovery is the way back); with row 91 installed it first names pack 96", async () => {
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/follow-up migration 20270126000300 .* depends on this migration: run pack 96/);
+    await c.db.seed(pack(P.rb96));                                   // row 91 off (clean: no plan attachment of a Microsoft file); pack 95 then gives its own, unchanged refusal
     await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/REFUSED: rolling back would destroy or strand data/);
     await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/Cloud audit rows exist/);
     expect((await c.q<{ n: string }>(`select count(*) n from file_integration_settings`))[0]!.n).toBe("1");
@@ -223,7 +223,7 @@ describe("Microsoft file management rollback pack on a clean ACTIVE-pilot instal
     expect(at89).not.toBe(before);
     await c.db.applyMigration(FOLLOWUP);
     expect(await shape()).not.toBe(at89);
-    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/run pack 96/);                         // row 89 cannot go while row 90 depends on it
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/run pack 96/);                         // row 89 cannot go while row 91 depends on it
     expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.rb96)))) ).toMatch(/rolled back/);
     expect(await shape()).toBe(at89);                                                             // function bodies and grants identical to the database after row 89 only
     await expect(c.db.seed(pack(P.rb96))).rejects.toThrow(/not installed, so there is nothing to roll back/);
@@ -245,7 +245,7 @@ describe("Microsoft file management rollback pack on a clean ACTIVE-pilot instal
 // ===================================================================================================================================================================================================
 // ROUND 5 (part 2): pack 47 ON must establish the COMPLETE follow-up; pack 96 refuses while cloud files are ON anywhere and while any Microsoft plan attachment exists, atomically and under a lock.
 // ===================================================================================================================================================================================================
-const COUNTS_FILE = path.join(DIR, "../../../.proof-out5/pack-counts.txt");
+const COUNTS_FILE = path.join(DIR, "../../../.proof-out5b/pack-counts.txt");
 const C_REF = "origin/claude/r0a-approval-integrity";
 const C_FILE = "supabase/migrations/20270126000200_approval_decision_identity.sql";
 const cMigration = (): string | null => { try { return execFileSync("git", ["show", `${C_REF}:${C_FILE}`], { cwd: path.join(DIR, "../../.."), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
@@ -286,7 +286,7 @@ describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, 
   afterAll(async () => { await c.db.teardown(); });
 
   it("47-A. row 89 ALONE: ON is refused naming the missing follow-up, with no write; OFF and the emergency pack 48 still work", async () => {
-    await refuses("47 ON, row 89 only", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+    await refuses("47 ON, row 89 only", ON(), /REFUSED: the follow-up migration 20270126000300 .*(not installed|not complete)/);
     await setOn(false);
     await c.db.seed(OFFQ());                                                    // OFF is always allowed
     await c.admin(`update file_integration_settings set cloud_files_enabled = true`);   // simulate ON from before
@@ -299,14 +299,14 @@ describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, 
   it.skipIf(C_SQL === null)("47-B. row 89 plus ONLY the other package at the same version (C: approval_decision_identity, read from git, never committed): ON is still refused, no write", async () => {
     await c.db.seed(C_SQL!);
     expect(Number((await c.q<{ n: string }>(`select count(*) n from pg_proc where proname = 'approval_decide_internal'`))[0]!.n)).toBeGreaterThan(0);   // it really applied
-    await refuses("47 ON, row 89 + C only", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+    await refuses("47 ON, row 89 + C only", ON(), /REFUSED: the follow-up migration 20270126000300 .*(not installed|not complete)/);
   });
 
-  it("47-C. the follow-up applied: the pack 41 row 90 checks and pack 47's checks are the SAME list (signature, marker, grants)", async () => {
+  it("47-C. the follow-up applied: the pack 41 row 91 checks and pack 47's checks are the SAME list (signature, marker, grants)", async () => {
     await c.db.applyMigration(FOLLOWUP);
     const rows = (s: string) => [...s.matchAll(/^\s*\('(public\.[a-z_]+\([a-z0-9_,\[\]]*\))', '((?:[^']|'')*)', (true|false), (true|false)\)/gm)].map((m) => `${m[1]}|${m[2]}|${m[3]}|${m[4]}`);
-    const row90 = (s: string) => rows(s.slice(s.indexOf("install-order row 90: migration")));
-    const a = row90(pack(P.verify)), b = rows(pack(P.sw));
+    const row91 = (s: string) => rows(s.slice(s.indexOf("install-order row 91: migration")));
+    const a = row91(pack(P.verify)), b = rows(pack(P.sw));
     expect(a.length).toBe(7);
     expect(b).toEqual(a);
     for (const r of rowsOf(await c.db.seed(pack(P.verify))).filter((x) => x.check_name)) expect(String(r.result), String(r.check_name)).toMatch(/^ok/);
@@ -330,7 +330,7 @@ describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, 
       it(`47-D. ${name}`, async () => {
         const extra = name.startsWith("an ambiguous");
         await breakIt();
-        await refuses(`47 ON, ${name}`, ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+        await refuses(`47 ON, ${name}`, ON(), /REFUSED: the follow-up migration 20270126000300 .*(not installed|not complete)/);
         if (extra) await c.admin(`drop function proj_plan_file_choices(uuid, int)`);
         await c.db.applyMigration(FOLLOWUP);                                    // repaired
         if (name.startsWith("proj_file_usable")) { await c.admin((await fnDef("proj_file_usable(uuid,uuid)")).replaceAll("enginious.cloud_outpux", "enginious.cloud_output")); }
@@ -401,7 +401,7 @@ describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, 
     await note("96 clean rollback AFTER");
     expect(to_regproc(await c.q(`select to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') r`))).toBeNull();
     expect((await c.q(shapeQ))[0]).toBeTruthy();
-    await refuses("47 ON after the rollback", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+    await refuses("47 ON after the rollback", ON(), /REFUSED: the follow-up migration 20270126000300 .*(not installed|not complete)/);
     await c.db.seed(OFFQ());                                                    // OFF still fine
     await c.db.applyMigration(FOLLOWUP);                                         // controlled reinstall
     await c.db.seed(ON());

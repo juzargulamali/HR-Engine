@@ -1,4 +1,4 @@
--- READ-ONLY. Owner order: pack 40, then this pack (the BASELINE), then migration 20270126000100 (and, for the follow-up, again before and after migration 20270126000200, install-order row 90: it must change no row), then pack 41, then this pack AGAIN: the two outputs must be IDENTICAL. Run it again after any rollback or switch-off.
+-- READ-ONLY. Owner order: pack 40, then this pack (the BASELINE), then migration 20270126000100 (and, for the follow-up, again before and after migration 20270126000300, install-order row 91: it must change no row), then pack 41, then this pack AGAIN: the two outputs must be IDENTICAL. Run it again after any rollback or switch-off.
 -- Each line is a row count and a fingerprint of the whole table (no row content is shown). The columns the migration ADDS are left out of the fingerprint (so before and after compare the same facts), and every
 -- other column of every existing row is included. The permanent pilot audit (file_pilot_audit) is included on purpose: it must not change.
 select 'file_integration_settings' as table_name, count(*)::text as row_count,

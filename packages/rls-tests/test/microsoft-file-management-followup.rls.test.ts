@@ -4,10 +4,10 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 
-// Microsoft file management, round 4 follow-up (migration 20270126000200). Fictional data. A privileged connection builds fixtures and acts as the trusted server; every decision is observed as the signed-in person.
+// Microsoft file management, round 4 follow-up (migration 20270126000300). Fictional data. A privileged connection builds fixtures and acts as the trusted server; every decision is observed as the signed-in person.
 // Part 1: D5b (the Sales checklist's Microsoft state). Part 2: the delivery plan route. Part 3: older-build compatibility, idempotence, a database built through row 89.
 const MIG = path.join(path.dirname(new URL(import.meta.url).pathname), "../../../supabase/migrations");
-const MINE = "20270126000200_microsoft_file_management_followup.sql";
+const MINE = "20270126000300_microsoft_file_management_followup.sql";
 const id = () => randomUUID();
 const CO = id(), CO2 = id();
 const U = { jz: id(), sara: id(), pm: id(), eng: id(), mem: id(), x2: id(), outsider: id() };

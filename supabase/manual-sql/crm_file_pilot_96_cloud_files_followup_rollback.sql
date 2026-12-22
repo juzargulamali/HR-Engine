@@ -1,7 +1,7 @@
--- OWNER-RUN. CHANGES THE DATABASE. GUARDED ROLLBACK of migration 20270126000200 (Microsoft file management follow-up, install-order row 90). Read this whole header first.
+-- OWNER-RUN. CHANGES THE DATABASE. GUARDED ROLLBACK of migration 20270126000300 (Microsoft file management follow-up, install-order row 91). Read this whole header first.
 --
--- WHAT IT DOES: restores the exact function bodies that were installed before row 90 (crm_file_cloud_states from 20270124000600, proj_dp_link_file and proj_dp_os_extras from 20270120000400, crm_cloud_file_record from
--- 20270126000100: signatures, owners and grants are unchanged) and drops what row 90 added (proj_file_plan_usable, proj_plan_file_choices, crm_cloud_observe). It changes no row: observations that row 90 recorded in
+-- WHAT IT DOES: restores the exact function bodies that were installed before row 91 (crm_file_cloud_states from 20270124000600, proj_dp_link_file and proj_dp_os_extras from 20270120000400, crm_cloud_file_record from
+-- 20270126000100: signatures, owners and grants are unchanged) and drops what row 91 added (proj_file_plan_usable, proj_plan_file_choices, crm_cloud_observe). It changes no row: observations that row 91 recorded in
 -- file_item_refs and every file reference, plan link and audit row stay as they are. Row 89 (and the restricted pilot) are untouched.
 -- IT REFUSES (changes nothing) in each of these cases, all checked in ONE transaction that first LOCKS the settings table and the plan-links table:
 --   (a) cloud files (pack 47) are switched ON for ANY company, even when no plan attachment exists: the restored plan functions would be live under an active switch, and the owner must switch OFF first (pack 47 OFF or pack 48);
@@ -9,8 +9,8 @@
 -- Keep the migration and switch Microsoft file management off instead (pack 47 or 48): that is the safe way back (forward recovery). Nothing is ever deleted to get past a refusal: not a link, not evidence, not an audit row.
 -- CONCURRENCY: the lock is taken before the checks and held until the end, so a pack 47 ON (which row-locks the same settings table first) or a new plan attachment that is in flight is waited for and then SEEN by the checks;
 -- nothing can switch cloud files ON, and pack 47 cannot pass its follow-up check, between the checks and the rollback. If another owner session holds the lock longer than 20 seconds this pack stops with a timeout and changes nothing.
--- AFTER IT RAN: pack 47 ON refuses (the follow-up is no longer installed). To bring the plan route back, apply migration 20270126000200 again (it is idempotent), run pack 41 (all ok), then switch on with pack 47.
--- ORDER OF USE: if pack 95 (the row 89 rollback) is ever to run, run THIS pack first. Pack 95 refuses while row 90 is installed, and after pack 43 it refuses for good (permanent audit); that is unchanged. Run the whole file in one go.
+-- AFTER IT RAN: pack 47 ON refuses (the follow-up is no longer installed). To bring the plan route back, apply migration 20270126000300 again (it is idempotent), run pack 41 (all ok), then switch on with pack 47.
+-- ORDER OF USE: if pack 95 (the row 89 rollback) is ever to run, run THIS pack first. Pack 95 refuses while row 91 is installed, and after pack 43 it refuses for good (permanent audit); that is unchanged. Run the whole file in one go.
 begin;
 set local lock_timeout = '20s';
 set local row_security = off;       -- count every row, never only the rows this role may see (it stops with an error instead of silently filtering)
@@ -19,7 +19,7 @@ lock table public.proj_trk_file_links in share mode;
 do $$
 declare v_n bigint;
 begin
-  if to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then raise exception 'REFUSED: migration 20270126000200 is not installed, so there is nothing to roll back. Nothing changed.'; end if;
+  if to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then raise exception 'REFUSED: migration 20270126000300 is not installed, so there is nothing to roll back. Nothing changed.'; end if;
   select count(*) into v_n from public.file_integration_settings where cloud_files_enabled;
   if v_n > 0 then raise exception 'REFUSED: Microsoft cloud files are switched ON for % company(ies). Switch them OFF first (pack 47 OFF, or the emergency pack 48), then run this again. Nothing changed.', v_n; end if;
   select count(*) into v_n from public.proj_trk_file_links l join public.proj_files f on f.id = l.file_id where f.kind = 'cloud';
@@ -158,10 +158,10 @@ begin
 end;
 $$;
 
--- ---- 2. what row 90 added ----
+-- ---- 2. what row 91 added ----
 drop function if exists public.proj_plan_file_choices(uuid);
 drop function if exists public.proj_file_plan_usable(uuid, uuid);
 drop function if exists public.crm_cloud_observe(uuid, text, text, text, text, bigint, uuid, boolean);
 
 commit;
-select 'rolled back: migration 20270126000200 is removed; run pack 41 only after installing it again' as result;
+select 'rolled back: migration 20270126000300 is removed; run pack 41 only after installing it again' as result;
