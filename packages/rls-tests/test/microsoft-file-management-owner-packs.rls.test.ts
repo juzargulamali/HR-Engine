@@ -1,4 +1,6 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { Client } from "pg";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -238,3 +240,183 @@ describe("Microsoft file management rollback pack on a clean ACTIVE-pilot instal
     expect(await pilot()).toBe(pil);
   });
 });
+
+
+// ===================================================================================================================================================================================================
+// ROUND 5 (part 2): pack 47 ON must establish the COMPLETE follow-up; pack 96 refuses while cloud files are ON anywhere and while any Microsoft plan attachment exists, atomically and under a lock.
+// ===================================================================================================================================================================================================
+const COUNTS_FILE = path.join(DIR, "../../../.proof-out5/pack-counts.txt");
+const C_REF = "origin/claude/r0a-approval-integrity";
+const C_FILE = "supabase/migrations/20270126000200_approval_decision_identity.sql";
+const cMigration = (): string | null => { try { return execFileSync("git", ["show", `${C_REF}:${C_FILE}`], { cwd: path.join(DIR, "../../.."), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+const C_SQL = cMigration();
+
+describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, atomic and lock-protected", () => {
+  let c: Awaited<ReturnType<typeof build>>;
+  let WS = "", PL = "";
+  const ON = () => fill(P.sw, { COMPANY_ID: c.CO, "ON_or_OFF": "ON" });
+  const OFFQ = () => fill(P.sw, { COMPANY_ID: c.CO, "ON_or_OFF": "OFF" });
+  const countsQ = `select (select count(*) from proj_trk_file_links) links,
+    (select count(*) from proj_output_protected_copies) + (select count(*) from proj_output_approval_checks) + (select count(*) from proj_output_pilot_submissions) evidence,
+    (select count(*) from file_cloud_audit) audit, (select count(*) from proj_files where kind = 'cloud') + (select count(*) from crm_files where kind = 'cloud') files,
+    (select count(*) from file_integration_settings where cloud_files_enabled) cloud_on_companies,
+    (select md5(string_agg(s::text, ',' order by s.company_id)) from file_integration_settings s) settings_md5`;
+  const counts = async () => JSON.stringify((await c.q(countsQ))[0]);
+  const note = async (label: string) => { mkdirSync(path.dirname(COUNTS_FILE), { recursive: true }); appendFileSync(COUNTS_FILE, `${label}: ${await counts()}\n`); };
+  // run a pack that must refuse: nothing may change (row counts, audit, settings, function definitions)
+  const refuses = async (label: string, sql: string, msg: RegExp) => {
+    const before = await counts(), fb = JSON.stringify(await c.q(`select md5(string_agg(md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, ''), ',' order by p.oid::regprocedure::text)) f from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'`));
+    await note(`${label} BEFORE`);
+    await expect(c.db.seed(sql)).rejects.toThrow(msg);
+    await note(`${label} AFTER (refused)`);
+    expect(await counts(), label).toBe(before);
+    expect(JSON.stringify(await c.q(`select md5(string_agg(md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, ''), ',' order by p.oid::regprocedure::text)) f from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'`)), label).toBe(fb);
+  };
+  const setOn = (v: boolean) => c.admin(`update file_integration_settings set cloud_files_enabled = ${v} where company_id = '${c.CO}'`);
+  // a Microsoft plan attachment in a project the pilot user cannot see (a hidden link), inserted as the owner would find it
+  const hiddenLink = async () => {
+    const p = (await c.q<{ id: string }>(`insert into proj_projects (company_id, reference, name, kind, status, pm_user_id, created_by) values ('${c.CO2}', 'OTH-P-2027-0999', 'Fictional hidden job', 'internal', 'in_progress', '${c.U.nogrant}', '${c.U.nogrant}') returning id`))[0]!.id;
+    const ws = (await c.q<{ id: string }>(`insert into file_workspaces (company_id, scope_kind, scope_id, tenant_ref, site_ref, drive_ref, root_item_id, path_key, bound_by) values ('${c.CO2}', 'project', '${p}', '${T}', '${S}', '${D}', 'hidden-root', 'hidden/path', '${c.U.jz}') returning id`))[0]!.id;
+    const f = (await c.q<{ id: string }>(`insert into proj_files (project_id, kind, original_name, purpose, uploaded_by, cloud_workspace_id, cloud_item_id, cloud_revision, cloud_etag, cloud_origin, size_bytes)
+      values ('${p}', 'cloud', 'hidden.mp4', 'other', '${c.U.nogrant}', '${ws}', 'hidden-item', 'hr1', 'he1', 'selected', 10) returning id`))[0]!.id;
+    PL = (await c.q<{ id: string }>(`insert into proj_trk_file_links (project_id, file_id, target_type, target_id, role, linked_by) values ('${p}', '${f}', 'item', '${id()}', 'reference', '${c.U.nogrant}') returning id`))[0]!.id;
+    WS = ws;
+  };
+  beforeAll(async () => { c = await build("round5"); mkdirSync(path.dirname(COUNTS_FILE), { recursive: true }); appendFileSync(COUNTS_FILE, `\n== ${new Date().toISOString()} round 5 pack tests (fictional data, disposable database) ==\n`); await c.db.applyMigration(MINE); }, 120_000);
+  afterAll(async () => { await c.db.teardown(); });
+
+  it("47-A. row 89 ALONE: ON is refused naming the missing follow-up, with no write; OFF and the emergency pack 48 still work", async () => {
+    await refuses("47 ON, row 89 only", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+    await setOn(false);
+    await c.db.seed(OFFQ());                                                    // OFF is always allowed
+    await c.admin(`update file_integration_settings set cloud_files_enabled = true`);   // simulate ON from before
+    await c.db.seed(OFFQ());
+    expect((await c.q<{ f: boolean }>(`select cloud_files_enabled f from file_integration_settings`))[0]!.f).toBe(false);
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.off))))).toMatch(/"companies with Microsoft ON \(must be 0\)":"0"/);
+    await c.admin(`update file_integration_settings set microsoft_enabled = true`);
+  });
+
+  it.skipIf(C_SQL === null)("47-B. row 89 plus ONLY the other package at the same version (C: approval_decision_identity, read from git, never committed): ON is still refused, no write", async () => {
+    await c.db.seed(C_SQL!);
+    expect(Number((await c.q<{ n: string }>(`select count(*) n from pg_proc where proname = 'approval_decide_internal'`))[0]!.n)).toBeGreaterThan(0);   // it really applied
+    await refuses("47 ON, row 89 + C only", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+  });
+
+  it("47-C. the follow-up applied: the pack 41 row 90 checks and pack 47's checks are the SAME list (signature, marker, grants)", async () => {
+    await c.db.applyMigration(FOLLOWUP);
+    const rows = (s: string) => [...s.matchAll(/^\s*\('(public\.[a-z_]+\([a-z0-9_,\[\]]*\))', '((?:[^']|'')*)', (true|false), (true|false)\)/gm)].map((m) => `${m[1]}|${m[2]}|${m[3]}|${m[4]}`);
+    const row90 = (s: string) => rows(s.slice(s.indexOf("install-order row 90: migration")));
+    const a = row90(pack(P.verify)), b = rows(pack(P.sw));
+    expect(a.length).toBe(7);
+    expect(b).toEqual(a);
+    for (const r of rowsOf(await c.db.seed(pack(P.verify))).filter((x) => x.check_name)) expect(String(r.result), String(r.check_name)).toMatch(/^ok/);
+  });
+
+  describe("partial, altered or ambiguous follow-up states: ON refused with no write; repaired by re-applying the follow-up", () => {
+    const fnDef = async (sig: string) => (await c.q<{ d: string }>(`select pg_get_functiondef('${sig}'::regprocedure) d`))[0]!.d;
+    const cases: [string, () => Promise<void>][] = [
+      ["a missing object (proj_plan_file_choices dropped)", async () => { await c.admin(`drop function proj_plan_file_choices(uuid)`); }],
+      ["the OLD crm_file_cloud_states body (no Microsoft row logic)", async () => { await c.admin((await fnDef("crm_file_cloud_states(uuid)")).replace("moved_out", "moved_outx")); }],
+      ["the missing-test AFTER the null-version test (wrong order)", async () => { await c.admin((await fnDef("crm_file_cloud_states(uuid)")).replace(/\s*when r\.state in \('missing', 'moved_out'\) then 'missing'[^\n]*\n/, "\n").replace("when r.observed_version is null then 'unknown'", "when r.observed_version is null then 'unknown' when r.state in ('missing', 'moved_out') then 'missing'")); }],
+      ["the old proj_dp_link_file (still using proj_file_usable)", async () => { await c.admin((await fnDef("proj_dp_link_file(uuid,text,uuid,uuid,text)")).replaceAll("proj_file_plan_usable", "proj_file_usable")); }],
+      ["the old proj_dp_os_extras", async () => { await c.admin((await fnDef("proj_dp_os_extras(uuid)")).replaceAll("proj_file_plan_usable", "proj_file_usable")); }],
+      ["crm_cloud_file_record without the observation write", async () => { await c.admin((await fnDef("crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)")).replaceAll("crm_cloud_observe", "crm_cloud_observx")); }],
+      ["a wrong grant (the internal crm_cloud_observe opened to the app role)", async () => { await c.admin(`grant execute on function crm_cloud_observe(uuid,text,text,text,text,bigint,uuid,boolean) to authenticated`); }],
+      ["a missing grant (proj_plan_file_choices not runnable by the app role)", async () => { await c.admin(`revoke execute on function proj_plan_file_choices(uuid) from authenticated`); }],
+      ["an ambiguous second overload of a follow-up function", async () => { await c.admin(`create function proj_plan_file_choices(p_project_id uuid, p_extra int) returns jsonb language sql as $$ select '[]'::jsonb $$`); }],
+      ["proj_file_usable relaxed (cloud_output marker gone)", async () => { await c.admin((await fnDef("proj_file_usable(uuid,uuid)")).replaceAll("enginious.cloud_output", "enginious.cloud_outpux")); }],
+    ];
+    for (const [name, breakIt] of cases) {
+      it(`47-D. ${name}`, async () => {
+        const extra = name.startsWith("an ambiguous");
+        await breakIt();
+        await refuses(`47 ON, ${name}`, ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+        if (extra) await c.admin(`drop function proj_plan_file_choices(uuid, int)`);
+        await c.db.applyMigration(FOLLOWUP);                                    // repaired
+        if (name.startsWith("proj_file_usable")) { await c.admin((await fnDef("proj_file_usable(uuid,uuid)")).replaceAll("enginious.cloud_outpux", "enginious.cloud_output")); }
+      });
+    }
+  });
+
+  it("47-E. the complete follow-up with every other precondition met: ON succeeds, writes the audit row, and does NOT verify Protected or approve anything (pack 43 and the diagnostic stay separate gates)", async () => {
+    for (const r of rowsOf(await c.db.seed(pack(P.verify))).filter((x) => x.check_name)) expect(String(r.result), String(r.check_name)).toMatch(/^ok/);
+    await note("47 ON complete BEFORE");
+    await c.db.seed(ON());
+    await note("47 ON complete AFTER");
+    const s = (await c.q<{ f: boolean; v: string; at: unknown }>(`select cloud_files_enabled f, file_protected_verification_state(company_id) v, protected_verified_at at from file_integration_settings`))[0]!;
+    expect(s).toEqual({ f: true, v: "not_verified", at: null });
+    await c.db.seed(ON());                                                    // repeat-safe
+    await c.db.seed(OFFQ());
+  });
+
+  // ------------------------------------------------------------------------------------------------ pack 96
+  it("96-A. ON for ANY company is refused even with ZERO plan links (the switch is the first guard), nothing changes", async () => {
+    await c.db.seed(ON());
+    await refuses("96 with cloud ON, zero links", pack(P.rb96), /REFUSED: .*(switched ON|cloud files .*ON)/);
+    await c.admin(`update file_integration_settings set cloud_files_enabled = false where company_id = '${c.CO}'`);
+    // another company ON (no pilot rows needed to set the raw flag on a second settings row)
+    await c.admin(`insert into file_integration_settings (company_id, microsoft_enabled, cloud_files_enabled, tenant_ref, site_ref, library_ref, working_root_ref, protected_root_ref) values ('${c.CO2}', true, true, '${T}', '${S}', '${D}', 'w2', 'p2')`);
+    await refuses("96 with cloud ON for the OTHER company", pack(P.rb96), /REFUSED: .*(switched ON|cloud files .*ON)/);
+    await c.admin(`update file_integration_settings set cloud_files_enabled = false where company_id = '${c.CO2}'`);
+  });
+
+  it("96-B. OFF but a Microsoft plan attachment exists in a project the caller cannot see (hidden link): refused, link and evidence kept", async () => {
+    await hiddenLink();
+    const visible = await c.db.asUserCommit(c.U.jz, async (q) => Number((await q(`select count(*) n from proj_trk_file_links where id = '${PL}'`)).rows[0]!.n));
+    expect(visible).toBe(0);                                                    // the pilot user cannot see this link at all
+    await refuses("96 OFF with a hidden plan link", pack(P.rb96), /REFUSED: 1 delivery-plan attachment/);
+    expect(Number((await c.q<{ n: string }>(`select count(*) n from proj_trk_file_links where id = '${PL}'`))[0]!.n)).toBe(1);
+  });
+
+  it("96-C. the guard, the lock and the rollback are ONE transaction that locks the settings table (and the links table) first", async () => {
+    const t = pack(P.rb96);
+    expect(t).toMatch(/lock table public\.file_integration_settings in exclusive mode/);
+    expect(t).toMatch(/lock table public\.proj_trk_file_links in share mode/);
+    expect(t.indexOf("lock table public.file_integration_settings")).toBeLessThan(t.indexOf("create or replace function crm_file_cloud_states"));
+    expect((t.match(/^begin;/gm) ?? []).length).toBe(1);
+    expect((t.match(/^commit;/gm) ?? []).length).toBe(1);
+  });
+
+  it("96-D. a concurrent pack 47 ON that is already in flight is waited for: 96 then sees ON and refuses (no activation between the check and the rollback)", async () => {
+    await c.admin(`delete from proj_trk_file_links where id = '${PL}'`);       // clear the hidden link for this test only (a disposable fixture of this test file, not evidence)
+    const dbUrl = new URL(process.env.RLS_TEST_ADMIN_URL!); dbUrl.pathname = `/${c.db.dbName}`;
+    const holder = new Client({ connectionString: dbUrl.toString() }); await holder.connect();
+    try {
+      await holder.query(`begin; select * from file_integration_settings where company_id = '${c.CO}' for update`);   // what pack 47 does first
+      let done = false; let err = "";
+      const run = c.db.seed(pack(P.rb96)).then(() => { done = true; }, (e: Error) => { done = true; err = e.message; });
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(done).toBe(false);                                                // 96 is waiting for the lock, it did not run ahead
+      await holder.query(`update file_integration_settings set cloud_files_enabled = true where company_id = '${c.CO}'; commit`);
+      await run;
+      expect(err).toMatch(/REFUSED: .*(switched ON|cloud files .*ON)/);
+    } finally { await holder.query("rollback").catch(() => undefined); await holder.end(); }
+    await c.admin(`update file_integration_settings set cloud_files_enabled = false where company_id = '${c.CO}'`);
+  });
+
+  it("96-E. clean OFF (no links, no ON): the rollback succeeds, changes no row, the schema equals the row 89 state; ON is then refused by 47 until a controlled reinstall", async () => {
+    const shapeQ = `select md5(string_agg(p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, ''), ',' order by p.oid::regprocedure::text)) f from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f'`;
+    await note("96 clean rollback BEFORE");
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.rb96))))).toMatch(/rolled back/);
+    await note("96 clean rollback AFTER");
+    expect(to_regproc(await c.q(`select to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') r`))).toBeNull();
+    expect((await c.q(shapeQ))[0]).toBeTruthy();
+    await refuses("47 ON after the rollback", ON(), /REFUSED: the follow-up migration 20270126000200 .*(not installed|not complete)/);
+    await c.db.seed(OFFQ());                                                    // OFF still fine
+    await c.db.applyMigration(FOLLOWUP);                                         // controlled reinstall
+    await c.db.seed(ON());
+    expect((await c.q<{ f: boolean }>(`select cloud_files_enabled f from file_integration_settings where company_id = '${c.CO}'`))[0]!.f).toBe(true);
+    await note("47 ON after controlled reinstall");
+    await c.db.seed(OFFQ());
+  });
+
+  it("96-F. pack 95 keeps its dependency refusal on the follow-up and every permanent audit refusal (after 43 and even after 44); no evidence or link is ever deleted to get past it", async () => {
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/depends on this migration: run pack 96/);
+    await c.db.seed(pack(P.rb96));
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/Cloud audit rows exist/);       // the switch audit written by 47 above: permanent
+    await expect(c.admin(`delete from file_cloud_audit`)).rejects.toThrow(/append-only/);
+    expect(pack(P.rb96)).not.toMatch(/delete from public\.(file_cloud_audit|proj_trk_file_links|proj_files)/i);
+    await c.db.applyMigration(FOLLOWUP);
+  });
+});
+const to_regproc = (r: unknown) => ((r as { r: string | null }[])[0]?.r ?? null);

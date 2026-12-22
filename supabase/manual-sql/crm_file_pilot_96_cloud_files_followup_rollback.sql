@@ -3,16 +3,27 @@
 -- WHAT IT DOES: restores the exact function bodies that were installed before row 90 (crm_file_cloud_states from 20270124000600, proj_dp_link_file and proj_dp_os_extras from 20270120000400, crm_cloud_file_record from
 -- 20270126000100: signatures, owners and grants are unchanged) and drops what row 90 added (proj_file_plan_usable, proj_plan_file_choices, crm_cloud_observe). It changes no row: observations that row 90 recorded in
 -- file_item_refs and every file reference, plan link and audit row stay as they are. Row 89 (and the restricted pilot) are untouched.
--- IT REFUSES (changes nothing) while any delivery-plan attachment of a Microsoft file exists, because the restored plan reader would silently stop listing it. Keep the migration and switch Microsoft file management off
--- instead (pack 47 or 48): that is the safe way back (forward recovery).
--- ORDER OF USE: if pack 95 (the row 89 rollback) is ever to run, run THIS pack first. Pack 95 refuses while row 90 is installed. Nothing is changed unless the guard passes; the guard and every change run in ONE transaction.
+-- IT REFUSES (changes nothing) in each of these cases, all checked in ONE transaction that first LOCKS the settings table and the plan-links table:
+--   (a) cloud files (pack 47) are switched ON for ANY company, even when no plan attachment exists: the restored plan functions would be live under an active switch, and the owner must switch OFF first (pack 47 OFF or pack 48);
+--   (b) ANY delivery-plan attachment of a Microsoft file exists, including attachments the person running this cannot see (all rows are counted, not only the visible ones), because the restored plan reader would silently stop listing it.
+-- Keep the migration and switch Microsoft file management off instead (pack 47 or 48): that is the safe way back (forward recovery). Nothing is ever deleted to get past a refusal: not a link, not evidence, not an audit row.
+-- CONCURRENCY: the lock is taken before the checks and held until the end, so a pack 47 ON (which row-locks the same settings table first) or a new plan attachment that is in flight is waited for and then SEEN by the checks;
+-- nothing can switch cloud files ON, and pack 47 cannot pass its follow-up check, between the checks and the rollback. If another owner session holds the lock longer than 20 seconds this pack stops with a timeout and changes nothing.
+-- AFTER IT RAN: pack 47 ON refuses (the follow-up is no longer installed). To bring the plan route back, apply migration 20270126000200 again (it is idempotent), run pack 41 (all ok), then switch on with pack 47.
+-- ORDER OF USE: if pack 95 (the row 89 rollback) is ever to run, run THIS pack first. Pack 95 refuses while row 90 is installed, and after pack 43 it refuses for good (permanent audit); that is unchanged. Run the whole file in one go.
 begin;
+set local lock_timeout = '20s';
+set local row_security = off;       -- count every row, never only the rows this role may see (it stops with an error instead of silently filtering)
+lock table public.file_integration_settings in exclusive mode;
+lock table public.proj_trk_file_links in share mode;
 do $$
 declare v_n bigint;
 begin
   if to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then raise exception 'REFUSED: migration 20270126000200 is not installed, so there is nothing to roll back. Nothing changed.'; end if;
+  select count(*) into v_n from public.file_integration_settings where cloud_files_enabled;
+  if v_n > 0 then raise exception 'REFUSED: Microsoft cloud files are switched ON for % company(ies). Switch them OFF first (pack 47 OFF, or the emergency pack 48), then run this again. Nothing changed.', v_n; end if;
   select count(*) into v_n from public.proj_trk_file_links l join public.proj_files f on f.id = l.file_id where f.kind = 'cloud';
-  if v_n > 0 then raise exception 'REFUSED: % delivery-plan attachment(s) of Microsoft files exist; rolling back would hide them from the plan. Use forward recovery instead (switch Microsoft file management off). Nothing changed.', v_n; end if;
+  if v_n > 0 then raise exception 'REFUSED: % delivery-plan attachment(s) of Microsoft files exist (all projects counted, including ones you cannot see); rolling back would hide them from the plan. Use forward recovery instead (switch Microsoft file management off and keep the migration). Nothing changed.', v_n; end if;
 end $$;
 
 -- ---- 1. old function bodies ----

@@ -95,7 +95,7 @@ union all select 'row 90 function ' || g.sig,
             when exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', g.sig, 'execute') is distinct from g.server_can_run then case when g.server_can_run then 'server role cannot run it' else 'EXPOSED to the server role' end
             else 'ok' end
   from (values
-  ('public.crm_file_cloud_states(uuid)', 'v_cloud', true, false),
+  ('public.crm_file_cloud_states(uuid)', 'moved_out.\) then .missing..*observed_version is null then .unknown.', true, false),
   ('public.crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)', 'crm_cloud_observe', false, true),
   ('public.crm_cloud_observe(uuid,text,text,text,text,bigint,uuid,boolean)', 'p_replace', false, false),
   ('public.proj_file_plan_usable(uuid,uuid)', 'submission_export', true, false),
@@ -103,8 +103,11 @@ union all select 'row 90 function ' || g.sig,
   ('public.proj_dp_link_file(uuid,text,uuid,uuid,text)', 'proj_file_plan_usable', true, false),
   ('public.proj_dp_os_extras(uuid)', 'proj_file_plan_usable', true, false)
   ) as g(sig, marker, app_can_run, server_can_run)
+union all select 'row 90: each follow-up function exists exactly once (no second overload makes the state ambiguous)',
+       case when (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('crm_file_cloud_states', 'crm_cloud_observe', 'crm_cloud_file_record', 'proj_file_plan_usable', 'proj_plan_file_choices', 'proj_dp_link_file', 'proj_dp_os_extras')) = 7 then 'ok'
+            when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 90 not installed)' else 'AMBIGUOUS (a second overload exists)' end
 union all select 'row 90: proj_file_usable is NOT relaxed (still refuses a Microsoft file outside the Microsoft submission)',
        case when to_regprocedure('public.proj_file_usable(uuid,uuid)') is not null and (select p.prosrc ~ 'enginious.cloud_output' from pg_proc p where p.oid = to_regprocedure('public.proj_file_usable(uuid,uuid)')) then 'ok' else 'CHANGED' end
-union all select 'row 90: no delivery-plan attachment points at a file the plan rule refuses to this project (counts must be 0)',
+union all select 'row 90: no delivery-plan attachment links a Microsoft file that belongs to a DIFFERENT project than the link (cross-project mismatches only; this does not prove every link is visible to every caller) (count must be 0)',
        case when to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is null then 'MISSING (row 90 not installed)'
             when (select count(*) from proj_trk_file_links l join proj_files f on f.id = l.file_id where f.kind = 'cloud' and f.project_id is distinct from l.project_id) = 0 then 'ok (0)' else 'VIOLATION' end;

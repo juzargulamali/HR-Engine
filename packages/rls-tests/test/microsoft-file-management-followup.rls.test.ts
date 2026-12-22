@@ -1,3 +1,4 @@
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -321,6 +322,20 @@ describe("Microsoft files follow-up (D5b and the delivery plan route)", () => {
           insert into proj_task_output_versions (project_id, task_id, version_no, file_id, submitted_by) values ('${P}', '${TASK}', 2, '${CF}', '${U.eng}');`);
         expect((await extras(U.pm)).file_links.some((x: Row) => x.file_id === CF)).toBe(false);
         await expect(link(U.pm, "line", LINE, CF, "install_evidence")).rejects.toThrow(/not available/);
+      });
+      it("L10b. owner usability: the retained plan link of that submitted output STILL blocks pack 96 (it is not shown in the plan, but it is evidence and is never deleted); with cloud files OFF the refusal names the attachment, nothing changes, and recovery is forward (switch OFF, keep the schema)", async () => {
+        const pack96 = readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "../../../supabase/manual-sql/crm_file_pilot_96_cloud_files_followup_rollback.sql"), "utf8");
+        const cnt = async () => JSON.stringify((await admin(`select (select count(*) from proj_trk_file_links) links, (select count(*) from proj_task_output_versions) outputs, (select count(*) from proj_files where kind = 'cloud') files, (select count(*) from file_cloud_audit) audit`))[0]);
+        expect(Number((await admin<{ n: string }>(`select count(*) n from proj_trk_file_links where file_id = '${CF}'`))[0]!.n)).toBeGreaterThan(0);   // the link is retained although the plan list no longer shows it
+        await setCloud(false);                                                    // owner step 1: switch OFF (pack 47 OFF or the emergency pack 48); the schema stays installed
+        const before = await cnt();
+        mkdirSync(path.join(path.dirname(new URL(import.meta.url).pathname), "../../../.proof-out5"), { recursive: true });
+        appendFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "../../../.proof-out5/pack-counts.txt"), `L10 pack 96 BEFORE (cloud OFF, retained link of a submitted output): ${before}\n`);
+        await expect(admin(pack96)).rejects.toThrow(/REFUSED: \d+ delivery-plan attachment\(s\) of Microsoft files exist/);
+        expect(await cnt()).toBe(before);
+        appendFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "../../../.proof-out5/pack-counts.txt"), `L10 pack 96 AFTER (refused): ${await cnt()}\n`);
+        expect(await admin(`select 1 from pg_proc where proname = 'proj_file_plan_usable'`)).toHaveLength(1);   // the follow-up is still installed
+        await setCloud(true);
       });
       it("L11. the generic output path still refuses a Microsoft file (the plan rule is not reachable from it)", async () => {
         await call(U.pm, `proj_set_task_output('${TASK}', 'Fictional video', 1, true, null)`);
