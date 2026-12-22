@@ -7,10 +7,16 @@ import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFil
 import { db, adminClient as admin, scopeOf, runtimeFor, type Scope } from "@/lib/m365/context";
 import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
-import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
+import { checkNow, ensureWorkspace, isUnderRoot, isValidChild, protectExport, verifyEvidence, verifyRoots, verifyWorkspaceRoot, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { CloudError, SUBMIT_UNAVAILABLE, type CloudItem } from "@/lib/m365/types";
+import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { ATTEMPT_UNPROVEN_MESSAGE, checkUploadAttempt, issueUploadAttempt, type AttemptBinding } from "@/lib/m365/uploadAttempt";
+import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
+import { CloudError, MICROSOFT_MAX_UPLOAD_BYTES, SUBMIT_UNAVAILABLE, TEMP_ADDRESS_NOTICE, type CloudItem, type CloudSubmitView } from "@/lib/m365/types";
+import { validateMicrosoftFileName, suggestAlternativeName } from "@/lib/m365/fileTypes";
+import { checkMetadataSubmission, submitMetadataExport, type MetaCtx } from "@/lib/m365/metaSubmission";
 import { safeFolderName } from "@/lib/m365/approval";
+import { readRecordedFolder, verifyProtectedPlacement } from "@/lib/m365/placement";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 
 // The staff-facing cloud-file actions. ORDER IS THE SAFETY RULE: every action first asks, with no cloud contact at all, (1) are both environment switches on, (2) is the company
@@ -151,6 +157,11 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
   const client = await db();
   const g = await gate(client, "enquiry", p.data.opportunityId, { need: "provision", requireWorkspace: true });     // the owner or a founder, as for the checklist itself
   if ("stop" in g) return g.stop;
+  // With Microsoft file management ON this old path (it COPIES the bytes into Supabase Storage) must never run: the screen uses selectEnquiryMicrosoftFile (by reference) instead. A failed read refuses too.
+  const cloudOn = await client.rpc("file_cloud_enabled", { p_kind: "enquiry", p_scope: p.data.opportunityId });
+  if (cloudOn.error) return { ok: false, message: "Microsoft file management could not be checked. Nothing was changed. Try again." };
+  if (cloudOn.data !== true && cloudOn.data !== false) return { ok: false, message: "Microsoft file management could not be checked. Nothing was changed. Try again." };
+  if (cloudOn.data === true) return { ok: false, message: "Microsoft file management is on for this company, so files stay in Microsoft and are not copied. Choose the file from the Microsoft folder list instead. Nothing was changed." };
   const ws = g.ws!; const adm = admin();
   if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
   // The row is named by its id, and its name and kind are read from the database, never taken from the screen. A row that was removed is refused here, before anything is read or stored.
@@ -247,6 +258,8 @@ export type TaskFileContext = {
   /** The languages this task works in. One language is used and shown as such; two are kept apart. Empty when the task has no file output (hardware-only work). */
   languages: Lang[]; hasOutput: boolean; outputLabel: string | null;
   inputs: { label: string; language: "en" | "ar" | "both" }[];
+  /** Whether Microsoft-managed files (direct upload, Protected copy) apply to this project: the company's cloud switch from the database. "unreadable" = the switch could not be read (never shown as off). Absent on older answers = off. */
+  cloud?: "on" | "off" | "unreadable";
 };
 
 /** What the screen needs to show for ONE task: whether it has an expected output at all, which language(s), and the accepted inputs from Sales. A failed read says so; it never shows "none". */
@@ -279,7 +292,7 @@ export async function getTaskFileContext(projectId: string, taskId: string): Pro
     const set = new Set<Lang>();
     for (const i of inputs) { if (i.language === "both") { set.add("en"); set.add("ar"); } else set.add(i.language); }
     const languages: Lang[] = !hasOutput ? [] : planned ? [planned] : set.size === 1 ? [[...set][0]!] : ["en", "ar"];
-    return { ok: true, languages, hasOutput, outputLabel: t.output_label, inputs };
+    return { ok: true, languages, hasOutput, outputLabel: t.output_label, inputs, cloud: await cloudFlag(client, projectId) };
   } catch { return { ok: false, message: "The task could not be loaded.", ...empty }; }
 }
 
@@ -287,7 +300,7 @@ export type TaskFolderView = { ok: boolean; message: string; incomplete?: boolea
 
 type Stop = { ok: false; message: string; off?: boolean };
 type TaskOk = { client: SupabaseClient; rt: Live; ws: Workspace; scope: Scope; ctx: TaskFileContext };
-async function taskGate(projectId: string, taskId: string, language: string): Promise<{ stop: Stop } | { ok: TaskOk }> {
+async function taskGate(projectId: string, taskId: string, language: string, o: { requireCloud?: boolean } = {}): Promise<{ stop: Stop } | { ok: TaskOk }> {
   const client = await db();
   const g = await gate(client, "project", projectId, { taskId, need: "task", requireWorkspace: true });
   if ("stop" in g) return { stop: g.stop };
@@ -295,6 +308,11 @@ async function taskGate(projectId: string, taskId: string, language: string): Pr
   if (!ctx.ok) return { stop: { ok: false, message: ctx.message ?? "The task could not be loaded." } };
   if (!ctx.hasOutput) return { stop: { ok: false, message: "This task has no file output, so it has no working folder." } };
   if (!(ctx.languages as string[]).includes(language)) return { stop: { ok: false, message: `This task works in ${ctx.languages[0] === "ar" ? "Arabic" : "English"} only.` } };
+  if (o.requireCloud) {                                                                        // the company's cloud switch is a DATABASE answer: asked before the first read of the library
+    const flag = await cloudFlag(client, projectId);
+    if (flag === "unreadable") return { stop: { ok: false, message: CLOUD_UNREADABLE } };
+    if (flag === "off") return { stop: { ok: false, message: CLOUD_OFF, off: true } };
+  }
   const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws!); if (moved) return { stop: { ok: false, message: moved } };
   return { ok: { client, rt: g.rt, ws: g.ws!, scope: g.scope, ctx } };
 }
@@ -325,7 +343,8 @@ export async function openTaskFolder(projectId: string, taskId: string, language
   }
 }
 
-export type SubmitView = { ok: boolean; message: string; state?: "verified" | "pending" | "unavailable" | "retry" | "off"; versionNo?: number };
+export type SubmitView = { ok: boolean; message: string; state?: "verified" | "pending" | "unavailable" | "retry" | "off"; versionNo?: number;
+  /** Present for a Microsoft-managed submission (company cloud switch ON): the full result (state ready/copying/refused/changed/stale/retry/off, code, buttons). The legacy `state` above is its summary. */ cloud?: CloudSubmitView };
 
 const stable = (workspace: string, task: string, language: string, item: string, version: string) => `cloud-${sha256Hex(new TextEncoder().encode(`${workspace}|${task}|${language}|${item}|${version}`)).slice(0, 40)}`;
 
@@ -334,12 +353,20 @@ const stable = (workspace: string, task: string, language: string, item: string,
  * confirmed. The submission has one stable identity (task + file + version), so a retry after a lost answer finds the same version and its evidence instead of making another.
  * The working file is never changed by this action.
  */
-export async function submitCloudExport(input: { projectId: string; taskId: string; language: "en" | "ar"; itemId: string; versionId: string; itemCount?: number; note?: string }): Promise<SubmitView> {
-  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200), itemCount: z.number().int().min(1).max(999).optional(), note: z.string().max(2000).optional() }).safeParse(input);
+export async function submitCloudExport(input: { projectId: string; taskId: string; language: "en" | "ar"; itemId: string; versionId: string; itemCount?: number; note?: string; /** The version number the person last saw as current, so a revision cannot silently replace a newer one. */ expectedCurrent?: number | null }): Promise<SubmitView> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200), itemCount: z.number().int().min(1).max(999).optional(), note: z.string().max(2000).optional(), expectedCurrent: z.number().int().min(1).nullable().optional() }).safeParse(input);
   if (!p.success) return { ok: false, message: "Choose the file and version to submit." };
   const tg = await taskGate(p.data.projectId, p.data.taskId, p.data.language);
   if ("stop" in tg) return { ok: false, message: tg.stop.message, state: tg.stop.off ? "off" : undefined };
   const { client, rt, ws, scope } = tg.ok;
+  // Microsoft-managed (company cloud switch ON): metadata evidence, no Supabase Storage object, no byte through the server, never a silent fallback to the old path.
+  const flag = await cloudFlag(client, p.data.projectId);
+  if (flag === "unreadable") return { ok: false, state: "retry", message: CLOUD_UNREADABLE };
+  if (flag === "on") {
+    const r = await withTaskFolder(tg.ok, p.data.taskId, p.data.language, async (lf) => submitMetadataExport(await metaCtx(client, rt, scope), { taskId: p.data.taskId, language: p.data.language, workspaceId: ws.id, taskFolderId: lf, itemId: p.data.itemId, versionId: p.data.versionId, itemCount: p.data.itemCount, note: p.data.note, expectedCurrent: p.data.expectedCurrent ?? null }));
+    revalidatePath(`/projects/${p.data.projectId}`); revalidatePath("/projects/work");
+    return toSubmitView(r);
+  }
   // The live adapter cannot prove the Protected folder is restricted, so a protected submission is refused HERE, before any folder, byte, claim, file or version exists.
   if (rt.deps.port.provesProtection !== true) return { ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE };
   const clientKey = stable(ws.id, p.data.taskId, p.data.language, p.data.itemId, p.data.versionId);
@@ -463,7 +490,8 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
 }
 
 export type EvidenceView = { state: "none" | "pending" | "verified" | "changed" | "withdrawn" | "unknown"; sha256?: string; sizeBytes?: number; verifiedAt?: string; message?: string;
-  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean };
+  /** True only for a listed person on a listed record: the cloud details and the re-check are shown to them. Otherwise only the safe historical status is shown. */ canAct?: boolean; detailsUnavailable?: boolean;
+  /** "metadata" = the Protected copy was made inside Microsoft and recorded by its exact revision, eTag and size (no digest, no Supabase file); "digest" = the older byte-for-byte check. */ kind?: "digest" | "metadata" };
 
 /**
  * What a reviewer sees about the evidence of one version. The STATUS (pending, verified, changed, withdrawn) is always read from the ordinary status function, so a protected submission
@@ -480,7 +508,7 @@ export async function getEvidenceView(versionId: string): Promise<EvidenceView> 
   if (c.error) return { state, canAct: false, detailsUnavailable: true };                      // the status is kept; the details could not be read
   const j = (c.data ?? null) as Record<string, any> | null;
   if (!j) return { state, canAct: false };                                                    // not listed for this record: status only, no cloud details, no actions
-  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at };
+  return { state, canAct: true, sha256: j.sha256, sizeBytes: j.size_bytes, verifiedAt: j.verified_at, kind: j.evidence_kind === "metadata" ? "metadata" : j.evidence_kind === "sha256" || j.evidence_kind === "digest" ? "digest" : undefined };   // an unknown kind is NOT shown as a byte comparison
 }
 
 /** Re-read the protected copy and compare it with what was recorded. A mismatch or a missing copy blocks approval (the database is told by the trusted server only). */
@@ -502,4 +530,344 @@ export async function recheckEvidence(projectId: string, versionId: string): Pro
   if (r.status === "ok") return { ok: true, message: "The protected copy is still exactly what was submitted." };
   if (r.status === "off") return { ok: false, message: "The Microsoft file integration is switched off." };
   return { ok: false, message: r.message };
+}
+
+// ================================================================================================================================ Microsoft-managed Projects files
+// For a company with Microsoft file management switched ON (file_cloud_enabled), SharePoint holds every byte. These actions move NO file content: the browser uploads straight to an upload session
+// the server creates, Microsoft copies server-side into the Protected area, and a reviewer gets a temporary address on demand. Nothing here writes a Supabase Storage object, and no temporary address
+// is ever stored, logged or put in a message. Real Microsoft behaviour is UNVERIFIED (simulated drive only).
+const CLOUD_UNREADABLE = "Microsoft file management could not be checked. Nothing was changed. Try again.";
+const CLOUD_OFF = "Microsoft file management is not switched on for this company yet. Files are stored in the normal way.";
+
+/** The company's cloud switch for this project, from the database (never the cloud). A failed read is "unreadable", never off and never on. */
+async function cloudFlag(client: SupabaseClient, projectId: string): Promise<"on" | "off" | "unreadable"> {
+  const r = await client.rpc("file_cloud_enabled", { p_kind: "project", p_scope: projectId });
+  if (r.error) return "unreadable";
+  if (r.data === true) return "on";
+  if (r.data === false) return "off";
+  return "unreadable";   // null / missing / malformed is an unknown answer, never off
+}
+
+async function metaCtx(client: SupabaseClient, rt: Live, scope: Scope): Promise<MetaCtx> {
+  const { data: auth } = await client.auth.getUser();
+  return { port: rt.deps.port, driveId: rt.deps.driveId, protectedRootId: rt.deps.protectedRootId ?? null, protectedOwnerIds: rt.deps.protectedOwnerIds ?? [], appId: rt.deps.appId ?? "",
+    client, admin: admin(), actorId: auth.user?.id ?? "", projectId: scope.id, projectRef: scope.ref, companyId: scope.companyId, maxPolls: rt.deps.maxPolls, pollIntervalMs: rt.deps.pollIntervalMs, nowMs: rt.deps.now ? () => rt.deps.now!().getTime() : undefined };
+}
+
+/** The task's language folder, READ ONLY (never created here). Undefined when it does not exist. */
+async function findTaskFolder(rt: Live, ws: Workspace, taskId: string, language: string): Promise<CloudItem | undefined> {
+  const work = (await childFolders(rt, ws.rootItemId)).find((f) => f.name === "Work");
+  const tf = work ? (await childFolders(rt, work.id)).find((f) => f.name === taskId) : undefined;
+  return tf ? (await childFolders(rt, tf.id)).find((f) => f.name === language) : undefined;
+}
+async function withTaskFolder(ok: TaskOk, taskId: string, language: string, fn: (folderId: string) => Promise<CloudSubmitView>): Promise<CloudSubmitView> {
+  try {
+    const lf = await findTaskFolder(ok.rt, ok.ws, taskId, language);
+    if (!lf) return { ok: false, state: "refused", code: "source_missing", message: "This task's working folder is not there yet. Open the task folder first, then choose the file." };
+    return await fn(lf.id);
+  } catch (e) { return { ok: false, state: "retry", code: "retry", message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was changed. Try again.` }; }
+}
+function toSubmitView(r: CloudSubmitView): SubmitView {
+  const state: SubmitView["state"] = r.state === "ready" ? "verified" : r.state === "copying" ? "pending" : r.state === "retry" ? "retry" : r.state === "off" ? "off" : "unavailable";
+  return { ok: r.ok, state, message: r.message, versionNo: r.versionNo, cloud: r };
+}
+
+/**
+ * CHECK AGAIN for a copy that was still running: never starts a copy and never creates a version. It reads the attempt, and when the copy has landed verifies it exactly (destination identity,
+ * the source re-read) and registers the evidence. `outputVersionId` is the id the submit answer returned (`cloud.outputVersionId`).
+ */
+export async function checkCloudSubmission(input: { projectId: string; taskId: string; language: "en" | "ar"; itemId: string; versionId: string; outputVersionId: string }): Promise<SubmitView> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200), outputVersionId: uuid }).safeParse(input);
+  if (!p.success) return { ok: false, message: "Missing submission." };
+  const tg = await taskGate(p.data.projectId, p.data.taskId, p.data.language, { requireCloud: true });
+  if ("stop" in tg) return { ok: false, message: tg.stop.message, state: tg.stop.off ? "off" : "retry" };
+  const { client, rt, ws, scope } = tg.ok;
+  const r = await withTaskFolder(tg.ok, p.data.taskId, p.data.language, async (lf) => checkMetadataSubmission(await metaCtx(client, rt, scope), { taskId: p.data.taskId, language: p.data.language, workspaceId: ws.id, taskFolderId: lf, itemId: p.data.itemId, versionId: p.data.versionId, outputVersionId: p.data.outputVersionId }));
+  revalidatePath(`/projects/${p.data.projectId}`);
+  return toSubmitView(r);
+}
+
+type CloudGate = { stop: { ok: false; message: string; off?: boolean } } | { ok: TaskOk };
+/** The task gate plus the company's cloud switch (database answer, before any cloud contact). */
+async function cloudTaskGate(projectId: string, taskId: string, language: string): Promise<CloudGate> {
+  const tg = await taskGate(projectId, taskId, language, { requireCloud: true });
+  return "stop" in tg ? { stop: tg.stop } : tg;
+}
+
+async function listFolder(rt: Live, folderId: string): Promise<{ items: CloudItem[]; complete: boolean }> {
+  const items: CloudItem[] = []; let cursor: string | null = null; let pages = 0;
+  do { const pg = await rt.deps.port.listChildren(folderId, cursor); items.push(...pg.items); cursor = pg.nextCursor; pages++; } while (cursor && pages < 20);
+  return { items, complete: !cursor };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- direct upload of a working file
+export type UploadStart =
+  | { ok: true; state: "ready"; message: string; /** The temporary upload address. Give it to the browser upload client only; never store, log or display it. */ address: string; expiresAt: string | null; fileName: string; /** Server time the session was created (display only). */ startedAt: string; /** The server-issued attempt (signed, scoped to you, this task folder, this name and size). Pass it back to registerTaskFileUpload; without it nothing is recorded automatically. null = automatic confirmation is not available here. */ attempt: string | null }
+  | { ok: false; state: "refused" | "exists" | "off" | "retry"; code: string; message: string; /** For state "exists": a free name ("a (2).pdf") and the existing file's id to open instead. */ suggestedName?: string; existingItemId?: string };
+
+/**
+ * Step 1 of uploading a working file: validate the name and size, make sure the task's language folder exists, refuse a name that is already there, and ask Microsoft for an upload session.
+ * The browser sends the bytes straight to the returned address in slices; this server never sees them.
+ */
+export async function startTaskFileUpload(input: { projectId: string; taskId: string; language: "en" | "ar"; fileName: string; sizeBytes: number }): Promise<UploadStart> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), fileName: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).max(MICROSOFT_MAX_UPLOAD_BYTES) }).safeParse(input);
+  if (!p.success) return { ok: false, state: "refused", code: "refused", message: "Choose a file to upload (it cannot be empty)." };
+  const nm = validateMicrosoftFileName(p.data.fileName);
+  if (!nm.ok) return { ok: false, state: "refused", code: "file_type", message: nm.error };
+  const tg = await cloudTaskGate(p.data.projectId, p.data.taskId, p.data.language);
+  if ("stop" in tg) return { ok: false, state: tg.stop.off ? "off" : "retry", code: tg.stop.off ? "cloud_off" : "retry", message: tg.stop.message };
+  const { client: startClient, rt, ws } = tg.ok;
+  try {
+    const work = await rt.deps.port.ensureFolder(ws.rootItemId, "Work"); if (!isValidChild(rt.deps, work, ws.rootItemId, "Work")) return BAD_FOLDER;
+    const tf = await rt.deps.port.ensureFolder(work.id, p.data.taskId); if (!isValidChild(rt.deps, tf, work.id, p.data.taskId)) return BAD_FOLDER;
+    const lf = await rt.deps.port.ensureFolder(tf.id, p.data.language); if (!isValidChild(rt.deps, lf, tf.id, p.data.language)) return BAD_FOLDER;
+    const { items, complete } = await listFolder(rt, lf.id);
+    if (!complete) return { ok: false, state: "retry", code: "retry", message: "This folder has too many files to check for a duplicate name. Nothing was uploaded. Ask the owner to tidy the folder." };
+    const clash = items.find((i) => i.name.toLowerCase() === p.data.fileName.toLowerCase());
+    if (clash) return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Upload it as a new name, or open the existing one. Nothing was replaced.", suggestedName: suggestAlternativeName(p.data.fileName, items.map((i) => i.name)), existingItemId: clash.id };
+    const s = await rt.deps.port.createUploadSession(lf.id, p.data.fileName);
+    const { data: who } = await startClient.auth.getUser(); const now = Date.now();
+    const attempt = issueUploadAttempt(taskAttempt(who.user?.id ?? "", rt.deps.driveId, p.data, lf.id), now);
+    return { ok: true, state: "ready", message: "", address: s.address, expiresAt: s.expiresAt, fileName: p.data.fileName, startedAt: new Date(now).toISOString(), attempt };
+  } catch (e) {
+    if (e instanceof CloudError && e.kind === "conflict") return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Nothing was replaced." };
+    return { ok: false, state: "retry", code: "retry", message: `The upload could not be started (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was uploaded. Try again.` };
+  }
+}
+/** What an upload attempt is scoped to for a task file: the person, the task and language, the library, the exact folder, the name and the size. */
+const taskAttempt = (actorId: string, driveId: string, p: { projectId: string; taskId: string; language: string; fileName: string; sizeBytes: number }, folderId: string): AttemptBinding =>
+  ({ actorId, recordKey: `task:${p.projectId}:${p.taskId}:${p.language}`, driveId, folderId, name: p.fileName, sizeBytes: p.sizeBytes });
+const BAD_FOLDER = { ok: false as const, state: "retry" as const, code: "retry", message: "Microsoft returned a folder that is not where it was asked to be. Nothing was created. Try again; the owner checks the setup if it repeats." };
+
+export type UploadCandidate = { id: string; name: string; sizeBytes: number; versionId: string | null };
+export type UploadRegistered =
+  | { ok: true; state: "recorded"; message: string; fileId: string; item: { id: string; name: string; sizeBytes: number; versionId: string } }
+  /** "unconfirmed": there is no completion receipt (an interrupted or lost final reply). Nothing is recorded and nothing is re-sent; `candidates` are the same-name files now in the folder, for an EXPLICIT choice (recordTaskFileSelection). */
+  | { ok: false; state: "unconfirmed"; code: "unconfirmed"; message: string; candidates: UploadCandidate[] }
+  | { ok: false; state: "not_found" | "refused" | "off" | "retry"; code: string; message: string };
+
+/** Same-name files in the folder, or null when the folder could not be read completely (never an empty list in its place: an incomplete read must not suggest the file is absent). */
+async function sameNameCandidates(rt: Live, folderId: string, name: string): Promise<UploadCandidate[] | null> {
+  const { items, complete } = await listFolder(rt, folderId);
+  if (!complete) return null;
+  return items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId && i.name === name).map((i): UploadCandidate => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId }));
+}
+
+/** Is this recorded (kind cloud) project file already recorded by somebody else? A read as the signed-in person; a failed read is a retryable stop, never "no". */
+async function recordedByOther(client: SupabaseClient, wsId: string, itemId: string, me: string): Promise<"yes" | "no" | "unknown"> {
+  const r = await client.from("proj_files").select("id, uploaded_by").eq("kind", "cloud").eq("cloud_workspace_id", wsId).eq("cloud_item_id", itemId).is("deleted_at", null);
+  if (r.error) return "unknown";
+  return ((r.data ?? []) as { uploaded_by: string | null }[]).some((x) => x.uploaded_by && x.uploaded_by !== me) ? "yes" : "no";
+}
+
+/**
+ * Step 2, after the browser finished the last slice. The browser passes the item id from Microsoft's COMPLETION RECEIPT; the server uses it only as a hint and proves the item itself (verifyUploadedItem: library,
+ * the task's language folder, the exact name and size, a reported revision, created no earlier than the upload start), and refuses an item somebody else already recorded. WITHOUT a receipt nothing is
+ * recorded: state "unconfirmed" with the same-name files as candidates for an explicit choice, and nothing is sent again.
+ */
+export async function registerTaskFileUpload(input: { projectId: string; taskId: string; language: "en" | "ar"; fileName: string; sizeBytes: number; /** The completion receipt (uploadFileToSession's result): `itemId` and the content tags of the revision that finished. */ itemId?: string; etag?: string | null; ctag?: string | null; /** `attempt` returned by startTaskFileUpload. */ attempt?: string }): Promise<UploadRegistered> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), fileName: z.string().min(1).max(400), sizeBytes: z.number().int().min(1).max(MICROSOFT_MAX_UPLOAD_BYTES), itemId: z.string().min(1).max(200).optional(), etag: z.string().max(300).nullish(), ctag: z.string().max(300).nullish(), attempt: z.string().max(200).optional() }).safeParse(input);
+  if (!p.success) return { ok: false, state: "refused", code: "refused", message: "Missing file." };
+  const nm = validateMicrosoftFileName(p.data.fileName);
+  if (!nm.ok) return { ok: false, state: "refused", code: "file_type", message: nm.error };
+  const tg = await cloudTaskGate(p.data.projectId, p.data.taskId, p.data.language);
+  if ("stop" in tg) return { ok: false, state: tg.stop.off ? "off" : "retry", code: tg.stop.off ? "cloud_off" : "retry", message: tg.stop.message };
+  const { client, rt, ws } = tg.ok; const adm = admin();
+  if (!adm) return { ok: false, state: "retry", code: "retry", message: "The trusted server connection is not configured. Nothing was recorded." };
+  try {
+    const lf = await findTaskFolder(rt, ws, p.data.taskId, p.data.language);
+    if (!lf) return { ok: false, state: "not_found", code: "not_found", message: "The task's folder is not there. Nothing was recorded." };
+    const { data: who } = await client.auth.getUser();
+    // The attempt proves WHO started this upload, for which task folder, name and size. Without a valid one (none, another person's, altered, expired, wrong folder) nothing is recorded automatically.
+    const att = p.data.itemId ? checkUploadAttempt(p.data.attempt, taskAttempt(who.user?.id ?? "", rt.deps.driveId, p.data, lf.id)) : null;
+    if (!p.data.itemId || !att?.ok) {
+      const { items, complete } = await listFolder(rt, lf.id);
+      if (!complete) return { ok: false, state: "retry", code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." };
+      const candidates = items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId && i.name === p.data.fileName).map((i): UploadCandidate => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId }));
+      return { ok: false, state: "unconfirmed", code: "unconfirmed", message: p.data.itemId ? ATTEMPT_UNPROVEN_MESSAGE : UNCONFIRMED_MESSAGE, candidates };
+    }
+    const v = await verifyUploadedItem(rt.deps.port, { driveId: rt.deps.driveId, folderId: lf.id, name: p.data.fileName, sizeBytes: p.data.sizeBytes, itemId: p.data.itemId, startedAt: new Date(att.startedAtMs).toISOString(), receipt: { etag: p.data.etag, ctag: p.data.ctag } });
+    if (!v.ok && v.code === "unproven") { const candidates = await sameNameCandidates(rt, lf.id, p.data.fileName); return candidates ? { ok: false, state: "unconfirmed", code: "unconfirmed", message: v.message, candidates } : { ok: false, state: "retry", code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." }; }
+    if (!v.ok) return { ok: false, state: v.code === "not_found" ? "not_found" : v.code === "retry" ? "retry" : "refused", code: v.code, message: v.message };
+    const it = v.item;
+    const { data: auth } = await client.auth.getUser(); const me = auth.user?.id ?? "";
+    const other = await recordedByOther(client, ws.id, it.id, me);
+    if (other === "unknown") return { ok: false, state: "retry", code: "retry", message: "Whether this file was already recorded could not be checked. Nothing was recorded. Try again." };
+    if (other === "yes") return { ok: false, state: "refused", code: "recorded_by_other", message: "This file was already recorded by someone else, so it was not recorded for you." };
+    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: me, p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "uploaded", p_label: null, p_ctag: it.contentTag });
+    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
+    revalidatePath(`/projects/${p.data.projectId}`);
+    return { ok: true, state: "recorded", message: "The file is in the task's working folder.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId! } };
+  } catch (e) { return { ok: false, state: "retry", code: "retry", message: `The folder could not be read (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was recorded. Try again.` }; }
+}
+
+/**
+ * EXPLICIT selection of a file that is already in the task's language folder (for example after an "unconfirmed" upload): a fresh read by id proves it is a plain supported file directly in the folder with the
+ * revision the person saw, and records exactly that revision. A changed file is refused ("changed"): choose it again from a fresh list. Previous records and evidence are untouched.
+ */
+export async function recordTaskFileSelection(input: { projectId: string; taskId: string; language: "en" | "ar"; itemId: string; versionId: string }): Promise<UploadRegistered> {
+  const p = z.object({ projectId: uuid, taskId: uuid, language: z.enum(LANGS), itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200) }).safeParse(input);
+  if (!p.success) return { ok: false, state: "refused", code: "refused", message: "Choose the file." };
+  const tg = await cloudTaskGate(p.data.projectId, p.data.taskId, p.data.language);
+  if ("stop" in tg) return { ok: false, state: tg.stop.off ? "off" : "retry", code: tg.stop.off ? "cloud_off" : "retry", message: tg.stop.message };
+  const { client, rt, ws } = tg.ok; const adm = admin();
+  if (!adm) return { ok: false, state: "retry", code: "retry", message: "The trusted server connection is not configured. Nothing was recorded." };
+  try {
+    const lf = await findTaskFolder(rt, ws, p.data.taskId, p.data.language);
+    if (!lf) return { ok: false, state: "not_found", code: "not_found", message: "The task's folder is not there. Nothing was recorded." };
+    const it = await rt.deps.port.getItem(p.data.itemId);
+    if (!it || it.isFolder || it.isShortcut || it.driveId !== rt.deps.driveId || it.parentId !== lf.id) return { ok: false, state: "refused", code: "refused", message: "That item is not a file in this task's folder, so it was not recorded." };
+    if (!validateMicrosoftFileName(it.name).ok) return { ok: false, state: "refused", code: "file_type", message: "That kind of file cannot be used here. Ask the owner to add this type if it is needed." };
+    if (!it.versionId || !it.etag) return { ok: false, state: "retry", code: "retry", message: "Microsoft has not reported the file's revision yet. Wait a moment and try again." };
+    if (it.versionId !== p.data.versionId) return { ok: false, state: "refused", code: "changed", message: "This file changed since the list was shown. Choose it again from the current list." };
+    if (it.size < 1) return { ok: false, state: "refused", code: "refused", message: "This file is empty, so it was not recorded." };
+    const { data: auth } = await client.auth.getUser();
+    const rec = await adm.rpc("proj_cloud_file_record", { p_actor: auth.user?.id ?? "", p_workspace: ws.id, p_item: it.id, p_revision: it.versionId, p_etag: it.etag, p_name: it.name, p_size: it.size, p_mime: null, p_origin: "selected", p_label: null, p_ctag: it.contentTag });
+    if (rec.error || !rec.data) return { ok: false, state: "refused", code: "refused", message: (rec.error?.message ?? "The file could not be recorded.").replace(/^.*?:\s*/, "") };
+    revalidatePath(`/projects/${p.data.projectId}`);
+    return { ok: true, state: "recorded", message: "The file is selected.", fileId: String(rec.data), item: { id: it.id, name: it.name, sizeBytes: it.size, versionId: it.versionId } };
+  } catch (e) { return { ok: false, state: "retry", code: "retry", message: `The file could not be checked (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was recorded. Try again.` }; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the working files with their submission state
+export type TaskWorkingFile = { id: string; name: string; sizeBytes: number; versionId: string | null; modifiedAt: string | null;
+  /** The recorded database file of this exact revision, when there is one. */ fileId: string | null;
+  /** A submission of THIS exact revision, if any. Submit is not offered again for it (use Check again if its copy is running). */ submitted: { outputVersionId: string; versionNo: number; status: string } | null;
+  /** How many earlier revisions of this file were submitted (a revised submission is a new version). */ earlierSubmissions: number };
+export type TaskWorkingFiles = { ok: boolean; message: string; incomplete?: boolean; path?: string; webUrl?: string | null; files?: TaskWorkingFile[];
+  /** True when the submission flags could not be read: the files are listed but "already submitted" is NOT known (never shown as "not submitted"). */ flagsUnavailable?: boolean; /** The task-wide latest version number (any language); null = the task has NO version (a real zero). */ latestVersionNo?: number | null; /** True when the latest version could not be read: it is NOT zero and NOT unknown-as-none; do not offer a revised submission. */ latestUnknown?: boolean };
+
+/** The files in a task's working folder (the existing listing) with whether each revision was already submitted. A failed flag read says so; it never claims "not submitted". */
+export async function listTaskWorkingFiles(projectId: string, taskId: string, language: "en" | "ar"): Promise<TaskWorkingFiles> {
+  const base = await openTaskFolder(projectId, taskId, language);
+  if (!base.ok) return { ok: false, message: base.message };
+  const items = base.items ?? [];
+  const bare = (): TaskWorkingFile[] => items.map((i) => ({ id: i.id, name: i.name, sizeBytes: i.sizeBytes, versionId: i.versionId, modifiedAt: i.modifiedAt, fileId: null, submitted: null, earlierSubmissions: 0 }));
+  try {
+    const client = await db();
+    const flag = await cloudFlag(client, projectId);
+    if (flag === "unreadable") throw new Error("flag");
+    if (flag === "off") return { ok: true, message: "", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files: bare() };
+    const ids = items.map((i) => i.id);
+    const rows = ids.length ? await client.from("proj_files").select("id, cloud_item_id, cloud_revision").eq("project_id", projectId).eq("kind", "cloud").is("deleted_at", null).in("cloud_item_id", ids) : { data: [], error: null };
+    if (rows.error) throw new Error("files");
+    const fileRows = (rows.data ?? []) as { id: string; cloud_item_id: string; cloud_revision: string }[];
+    const vers = fileRows.length ? await client.from("proj_task_output_versions").select("id, file_id, version_no, status").eq("task_id", taskId).in("file_id", fileRows.map((r) => r.id)) : { data: [], error: null };
+    if (vers.error) throw new Error("versions");
+    const byFile = new Map(((vers.data ?? []) as { id: string; file_id: string; version_no: number; status: string }[]).map((v) => [v.file_id, v]));
+    const files = items.map((i): TaskWorkingFile => {
+      const mine = fileRows.filter((r) => r.cloud_item_id === i.id);
+      const cur = mine.find((r) => r.cloud_revision === i.versionId);
+      const sub = cur ? byFile.get(cur.id) : undefined;
+      return { id: i.id, name: i.name, sizeBytes: i.sizeBytes, versionId: i.versionId, modifiedAt: i.modifiedAt, fileId: cur?.id ?? null,
+        submitted: sub ? { outputVersionId: sub.id, versionNo: Number(sub.version_no), status: sub.status } : null,
+        earlierSubmissions: mine.filter((r) => r !== cur && byFile.has(r.id)).length };
+    });
+    // The task's ACTUAL latest version across every language and file (database), not the latest among the files listed here: an empty folder or the other language still has the real number.
+    const lat = await client.rpc("proj_task_latest_output", { p_task: taskId });
+    const l = (lat.data ?? null) as { version_count?: number; latest_version_no?: number | null } | null;
+    if (lat.error || !l || typeof l.version_count !== "number") return { ok: true, message: "The task's latest version could not be loaded, so a revised submission is not offered until it can.", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files, latestUnknown: true };
+    return { ok: true, message: "", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files, latestVersionNo: l.version_count === 0 ? null : Number(l.latest_version_no) };
+  } catch { return { ok: true, message: "The submission state of these files could not be loaded.", incomplete: base.incomplete, path: base.path, webUrl: base.webUrl, files: bare(), flagsUnavailable: true }; }
+}
+
+export type TaskSubmissionRow = { outputVersionId: string; versionNo: number; status: string; submittedAt: string; fileName: string | null; note: string | null; language: string | null; evidenceKind: "digest" | "metadata" | null;
+  /** The permission listing could not show every grant when this was submitted; it relied on the owner's verification (durable, recorded with the submission). */ visibilityIncomplete: boolean;
+  evidence: EvidenceView["state"]; copy: { state: string; canSubmitAgain: boolean; secondsLeft: number | null } | null };
+
+/** Earlier submissions (versions) of one task with their evidence and copy state: THREE database reads in all (versions, file names, ONE batch summary), however many versions (up to 50). A failed read says so, never "none". */
+export async function listTaskSubmissions(projectId: string, taskId: string): Promise<{ ok: boolean; message: string; versions?: TaskSubmissionRow[] }> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(taskId).success) return { ok: false, message: "Missing task." };
+  try {
+    const client = await db();
+    const v = await client.from("proj_task_output_versions").select("id, version_no, status, attached_at, file_id, note").eq("project_id", projectId).eq("task_id", taskId).order("version_no", { ascending: false }).limit(50);
+    if (v.error) return { ok: false, message: "The earlier submissions could not be loaded." };
+    const rows = (v.data ?? []) as { id: string; version_no: number; status: string; attached_at: string; file_id: string; note: string | null }[];
+    const names = rows.length ? await client.from("proj_files").select("id, original_name").in("id", rows.map((r) => r.file_id)) : { data: [], error: null };
+    const nameOf = new Map(((names.data ?? []) as { id: string; original_name: string }[]).map((n) => [n.id, n.original_name]));
+    type Sum = { version_id: string; error?: string; evidence_state?: string; attempt?: { state?: string; can_start_new?: boolean; seconds_left?: number | null } | null; evidence_kind?: string | null; language?: string | null; visibility_incomplete?: boolean };
+    let sums: Map<string, Sum> | null = null;
+    if (rows.length) {
+      const b = await client.rpc("proj_output_versions_summary", { p_versions: rows.map((r) => r.id) });
+      if (!b.error && Array.isArray(b.data)) sums = new Map((b.data as Sum[]).map((x) => [x.version_id, x]));
+    }
+    const out: TaskSubmissionRow[] = rows.map((r) => {
+      const x = sums?.get(r.id); const bad = !x || !!x.error;
+      const c = bad ? null : x!.attempt ?? null;
+      return { outputVersionId: r.id, versionNo: Number(r.version_no), status: r.status, submittedAt: r.attached_at, fileName: nameOf.get(r.file_id) ?? null, note: r.note, language: bad ? null : x!.language ?? null,
+        evidenceKind: bad ? null : x!.evidence_kind === "metadata" ? "metadata" : x!.evidence_kind === "sha256" || x!.evidence_kind === "digest" ? "digest" : null, visibilityIncomplete: !bad && x!.visibility_incomplete === true,
+        evidence: bad ? "unknown" : (x!.evidence_state as EvidenceView["state"]), copy: c && c.state ? { state: String(c.state), canSubmitAgain: c.can_start_new === true, secondsLeft: c.seconds_left ?? null } : null };
+    });
+    return { ok: true, message: "", versions: out };
+  } catch { return { ok: false, message: "The earlier submissions could not be loaded." }; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- on-demand open / download addresses
+export type FileAddress = { ok: true; address: string; expiresAt: string | null; name: string; sizeBytes: number | null; /** Shown with the address: it is temporary but cannot be recalled. */ notice: string } | { ok: false; state: "refused" | "off" | "retry" | "changed"; message: string };
+
+async function projectRuntime(client: SupabaseClient, projectId: string): Promise<{ rt: Live; scope: Scope; ws: Workspace } | { stop: Extract<FileAddress, { ok: false }> }> {
+  const scope = await scopeOf(client, "project", projectId);
+  if (!scope) return { stop: { ok: false, state: "refused", message: "The project could not be loaded." } };
+  const rt = await runtimeFor(client, scope);
+  if ("off" in rt) return { stop: { ok: false, state: "off", message: rt.reason } };
+  try {
+    if (!(await rt.deps.store.isEnabled())) return { stop: { ok: false, state: "off", message: "The Microsoft file integration is not switched on for you on this record." } };
+    const flag = await cloudFlag(client, projectId);
+    if (flag === "unreadable") return { stop: { ok: false, state: "retry", message: CLOUD_UNREADABLE } };
+    if (flag === "off") return { stop: { ok: false, state: "off", message: CLOUD_OFF } };
+    const ws = await rt.deps.store.getWorkspace("project", projectId);
+    if (!ws) return { stop: { ok: false, state: "refused", message: "There is no working folder for this project." } };
+    return { rt, scope, ws };
+  } catch (e) { return { stop: { ok: false, state: "retry", message: e instanceof IncompatibleScope || e instanceof PermissionUnreadable ? e.message : "Microsoft availability could not be checked. Nothing was changed. Try again." } }; }
+}
+
+/**
+ * A temporary address to open or download a recorded working file (a project file of kind cloud), issued NOW for the signed-in person after the database confirms they may open it
+ * (`proj_cloud_file_open`, rechecked at every open). The address is returned to the browser only: never stored, logged or put in a message. No byte passes through this server.
+ */
+export async function getCloudFileAddress(projectId: string, fileId: string): Promise<FileAddress> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(fileId).success) return { ok: false, state: "refused", message: "Missing file." };
+  const client = await db();
+  const o = await client.rpc("proj_cloud_file_open", { p_file: fileId });
+  if (o.error) return { ok: false, state: "refused", message: "You cannot open this file, or Microsoft file management is not switched on for it." };
+  const f = (o.data ?? {}) as { project_id?: string; name?: string; size?: number | null; drive_ref?: string; item_id?: string; revision?: string };
+  if (f.project_id !== projectId || !f.item_id || !f.revision) return { ok: false, state: "refused", message: "This file does not belong to this project." };
+  const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
+  if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, state: "refused", message: "This file belongs to a different Microsoft library than the one configured, so it is not opened." };
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision, etag: null, ctag: null, size: f.size ?? null },
+    async (it) => {
+      const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws);                                // the workspace is still where it was prepared, inside Working and apart from Protected
+      if (moved) return moved;
+      return (await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened.";
+    });
+  if (!o2.ok) return { ok: false, state: o2.state === "refused" ? "refused" : o2.state, message: o2.message };
+  return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
+}
+
+/**
+ * A temporary address for a reviewer to open the PROTECTED COPY of a submitted version through Enginious OS (never a SharePoint link). The database decides who may see the evidence
+ * (`proj_protected_copy_get`: pilot-listed and able to view the project); the copy is re-read by its recorded item id and must still be exactly the recorded revision, eTag and size.
+ */
+export async function getSubmittedCopyAddress(projectId: string, outputVersionId: string): Promise<FileAddress> {
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(outputVersionId).success) return { ok: false, state: "refused", message: "Missing version." };
+  const client = await db();
+  const own = await client.rpc("proj_protected_copy_get", { p_version: outputVersionId });
+  if (own.error) return { ok: false, state: "retry", message: "The evidence could not be loaded. Nothing was opened. Try again." };
+  const c = (own.data ?? null) as { project_id?: string; evidence_kind?: string; state?: string; protected_item_id?: string; protected_version_id?: string; protected_etag?: string; protected_ctag?: string | null; size_bytes?: number } | null;
+  if (!c) return { ok: false, state: "refused", message: "Microsoft is not available to you on this record, so the copy cannot be opened here." };
+  if (c.project_id !== projectId) return { ok: false, state: "refused", message: "This version does not belong to this project." };
+  if (c.evidence_kind !== "metadata" || c.state !== "verified" || !c.protected_item_id || !c.protected_version_id) return { ok: false, state: "refused", message: "This copy is not available to open here." };
+  const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
+  const root = g.rt.deps.protectedRootId;
+  const adm = admin();
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: c.protected_item_id, revision: c.protected_version_id, etag: c.protected_etag ?? null, ctag: c.protected_ctag ?? null, size: Number(c.size_bytes) },
+    async (it) => {
+      // Open and download use the SAME placement rule as registration and approval: copy -> the attempt folder the database recorded -> THIS project's Protected folder -> the configured Protected root (+ drive, identity, permissions).
+      try { const bad = await verifyRoots(g.rt.deps); if (bad) return bad; } catch { return "The Microsoft folders could not be checked just now, so the copy was not opened. Try again."; }
+      const place = await verifyProtectedPlacement({ port: g.rt.deps.port, driveId: g.rt.deps.driveId, protectedRootId: root ?? null, projectFolderName: safeFolderName(g.scope.ref), recorded: await readRecordedFolder(adm, outputVersionId),
+        permissions: { ownerIds: g.rt.deps.protectedOwnerIds ?? [], appId: g.rt.deps.appId ?? "" } }, it);
+      return place.ok ? null : place.message.replace(/so it was not used\./, "so it was not opened.").replace(/so the copy was not used\./, "so it was not opened.");
+    });
+  if (!o2.ok) return { ok: false, state: o2.state === "changed" ? "changed" : o2.state, message: o2.state === "changed" ? "The protected copy is no longer exactly what was recorded, so it was not opened." : o2.message };
+  return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }

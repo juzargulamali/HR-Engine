@@ -1620,6 +1620,47 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-microsoft-files",
+    "area": "projects",
+    "title": "Upload, open and submit task files kept in Microsoft",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "check again",
+      "copying",
+      "submit again",
+      "submit for approval",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "file changed",
+      "name already exists",
+      "file from sales opens"
+    ],
+    "summary": "When your company keeps files in Microsoft, the task shows Upload file instead of the older steps; Submit an output points you to it. Files go straight to Microsoft and nothing is copied into the app. Video, audio, images, design, 3D, CAD, documents and archives are accepted; programs and macro files are not, and archives are not checked for harmful content. If a type is refused, ask the owner to add it. A file from Sales opens through Enginious OS, never a SharePoint link.",
+    "steps": [
+      "Press Upload file under the language and choose one or more files. They upload one after another with progress and a Cancel button. A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); if it is not, upload it again. The app only records an upload on its own when it can prove it was you, in this folder, and the file is unchanged since it finished; otherwise it never guesses, and you choose the file yourself with This is my file: the screen then lists the files found in the folder, nothing is recorded until you press This is my file, and Check again only looks at the folder (it does not upload again; if the folder could not be read completely it says so and does not say the file is missing). On a phone, for a very large file, use the OneDrive app to save it into the task's folder, then press Refresh.",
+      "Press Open to look at a file or Download to save it. The address is made at that moment and is not kept; an address already opened may keep working until it expires, and a file that is no longer the recorded version is not opened.",
+      "Press Submit for approval next to the file. The reviewer sees a protected copy, never your working file. While it is being made the row says Copying: wait, then press Check again (it only looks, and works after a reload). The row never says Submitted until the copy is finished. After about ten minutes the button becomes Submit again, which starts a fresh copy.",
+      "If the file changes while it copies, or before approval, the screen says it changed: submit the latest version. If it says protected submission is not available yet, the owner has not confirmed the Protected folder or the check has expired: tell your Project Manager.",
+      "Anyone with access to the SharePoint site can also add or see files in the working folder directly in Microsoft; the app controls only what it shows and what can be submitted. A Sales file you open from Files from Sales shows as changed if Sales edits it: ask Sales to clear the current version. On the delivery plan, a project kept in Microsoft does not offer Upload here: a note says so and links to Your files for this task, where you upload the file (it goes straight to the project's Microsoft folder); then press Choose an existing file to attach it; it appears there as \"Microsoft: name\" (not confirmed on the live system yet). A Microsoft file can be attached as a reference or as installation evidence only, not as a workshop photo, and only if you are in the Microsoft file pilot for this project; people on the project who are not in the pilot do not see Microsoft attachments on the plan. The plan opens the exact version recorded; if the file was edited in Microsoft since, it is not opened. Submitted outputs, protected copies and restricted files are never offered. A line that belongs to no task has no link: upload in a task's folder first. If the screen says it could not check where files are kept, no upload is offered; reload to try again; if the list of files could not be loaded it says so."
+    ],
+    "links": [
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      },
+      {
+        "label": "Handovers",
+        "href": "/projects/handovers"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]"
+    ]
+  },
+  {
     "id": "projects-handover",
     "area": "projects",
     "title": "Accept a Sales handover",
@@ -4503,6 +4544,40 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/sales/proposals"
+    ]
+  },
+  {
+    "id": "sales-microsoft-files",
+    "area": "sales",
+    "title": "Upload and open files kept in Microsoft on an enquiry",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "name already exists",
+      "brief",
+      "drawing",
+      "purchase order upload"
+    ],
+    "summary": "When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.",
+    "steps": [
+      "On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add a file or link form on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. The app records an upload on its own only when it can prove it was you, in this enquiry's folder, and the file is unchanged since it finished; otherwise it never guesses and you choose the file yourself with This is my file. A row holds one file: choosing or dropping several files at once is refused before anything is sent, and a row that already holds a file offers no upload (to replace it, see step 3). If the screen lists the files found in the folder after an upload that could not be proved (also on the Add a file or link form), nothing has been recorded yet and no row has been marked Received: press This is my file next to yours. Check again only looks at the folder (it never uploads again and never asks the same unprovable question twice); if the folder could not be read completely the screen says so and does not say the file is missing.",
+      "A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.",
+      "Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft. If a file was edited in Microsoft after it was attached, press Check now: the row says Changed in Microsoft and Add latest file attaches the exact new version (the earlier version stays in the file list). Missing in Microsoft appears only after a check found the file gone. \"Has not been checked in Microsoft yet\" is neither a change nor a deletion: press Check now. If the status could not be loaded the screen says so. If someone else saved the row first, your file stays in the enquiry's file list (it is not deleted) but is not linked to the row; the screen says so.",
+      "For the purchase order, proposal or authorising e-mail, use the normal Upload; it stays on the usual path, and the normal upload of a brief is refused for a Microsoft enquiry.",
+      "If you choose a file that is already recorded on this enquiry as another technical file for the Client brief row, the screen refuses (the file was not changed and its type was not changed): attach it to a Technical drawing, Site photos or Other row, or upload a copy under a new name as the client brief. A file is never promoted to a client brief by choosing it. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
     ]
   },
   {

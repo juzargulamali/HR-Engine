@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CRM_ALLOWED_FILE_SUMMARY } from "@enginious-hr/domain";
 import { assignOutputReviewer, decideTaskOutput, linkFeedbackToOutput, rerouteOutputReview, saveTaskOutput, submitTaskOutput } from "@/lib/actions/projectsPhase2";
-import { getProjectFileUrl } from "@/lib/actions/projectsFiles";
+import { getProjectFileUrl, getProjectUploadRoute } from "@/lib/actions/projectsFiles";
 import { ActionForm, Field } from "@/components/sales/action-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -57,6 +57,11 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
   const [mode, setMode] = useState<"upload" | "existing" | "link">("upload");
   const [phase, setPhase] = useState<Phase>("idle");
   const uploader = usePrivateUpload(projectId);
+  // Where an uploaded file goes is the database's answer. A Microsoft-managed project takes its files through the Microsoft upload on this page (and the server refuses the private upload for it, so a stale form cannot write one);
+  // an unreadable answer offers no upload at all. Until the answer arrives the existing field is shown (the server guard applies either way).
+  const [route, setRoute] = useState<"cloud" | "legacy" | "unknown" | null>(null);
+  useEffect(() => { let live = true; getProjectUploadRoute(projectId).then((r) => { if (live) setRoute(r.route); }).catch(() => { if (live) setRoute("unknown"); }); return () => { live = false; }; }, [projectId]);
+  const noPrivateUpload = route === "cloud" || route === "unknown";
   const [chosen, setChosen] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [vals, setVals] = useState({ fileId: "", snapshotFileId: "", url: "", linkLabel: "", itemCount: String(expected), note: "", mutable: true });
@@ -71,6 +76,7 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
     if (vals.snapshotFileId) fd.set("snapshotFileId", vals.snapshotFileId);
     try {
       if (mode === "upload") {
+        if (noPrivateUpload) return setError(route === "cloud" ? "This project's files are kept in Microsoft. Upload the file in the task's Microsoft folder on this page." : "Where this file is kept could not be checked. Nothing was uploaded. Reload and try again.");
         const file = chosen;
         if (!(file instanceof File) || file.size === 0) return setError("Choose a file to upload.");
         const up = await uploader.upload(file, { label: vals.linkLabel, purpose: "document", restricted: false });
@@ -101,7 +107,11 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
       <div role="tablist" aria-label="How to attach it" className="flex flex-wrap gap-1 rounded-lg border border-border p-1">
         {tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={mode === t.key} onClick={() => { setMode(t.key); setChosen(null); }} className={`min-h-9 rounded-md px-3 text-sm font-medium ${mode === t.key ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground"}`}>{t.label}</button>)}
       </div>
-      {mode === "upload" ? <Field label="File" htmlFor="ov-file" hint={`${CRM_ALLOWED_FILE_SUMMARY}.`} help="It is stored privately and checked before it can be opened."><Input id="ov-file" name="file" type="file" disabled={busy} onChange={(e) => setChosen(e.target.files?.[0] ?? null)} /></Field> : null}
+      {mode === "upload" && route === "cloud" ? (
+        <Alert role="status" data-testid="output-upload-cloud">This project&apos;s files are kept in Microsoft, not uploaded here. Upload the file under <a href="#task-working-files" className="font-medium underline underline-offset-2">Your files for this task</a> on this page (it goes straight to the project&apos;s Microsoft folder), then use Submit for approval there. To use a file already in the project, choose the next tab.</Alert>
+      ) : mode === "upload" && route === "unknown" ? (
+        <Alert variant="warning" role="alert" data-testid="output-upload-unknown">Where files for this project are kept could not be checked, so no upload is offered. Reload to try again. Nothing was changed.</Alert>
+      ) : mode === "upload" ? <Field label="File" htmlFor="ov-file" hint={`${CRM_ALLOWED_FILE_SUMMARY}.`} help="It is stored privately and checked before it can be opened."><Input id="ov-file" name="file" type="file" disabled={busy} onChange={(e) => setChosen(e.target.files?.[0] ?? null)} /></Field> : null}
       {mode === "existing" ? (
         files === null ? <Alert variant="warning" role="status">The project&apos;s files could not be loaded just now. Upload a file or add a link instead.</Alert>
           : files.length === 0 ? <p className="text-sm text-muted-foreground">There are no project files you can use yet. Upload one or add a link.</p>
@@ -124,7 +134,7 @@ function SubmitForm({ projectId, taskId, expected, nextNo, files, done }: { proj
         <Field label="Note for the reviewer (optional)" htmlFor="ov-note"><Textarea id="ov-note" rows={2} maxLength={1000} value={vals.note} onChange={(e) => set({ note: e.target.value })} /></Field>
       </div>
       {error ? <Alert variant="destructive" role="alert" data-testid="output-submit-error">{error}</Alert> : null}
-      <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={busy} data-testid="output-submit-go">{uploader.busy ? { idle: "", checking: "Checking…", uploading: "Uploading…", verifying: "Verifying…" }[uploader.phase] : phase === "saving" ? "Saving…" : `Submit version ${nextNo}`}</Button></div>
+      <div className="flex flex-wrap items-center gap-2"><Button type="submit" disabled={busy || (mode === "upload" && noPrivateUpload)} data-testid="output-submit-go">{uploader.busy ? { idle: "", checking: "Checking…", uploading: "Uploading…", verifying: "Verifying…" }[uploader.phase] : phase === "saving" ? "Saving…" : `Submit version ${nextNo}`}</Button></div>
     </form>
   );
 }

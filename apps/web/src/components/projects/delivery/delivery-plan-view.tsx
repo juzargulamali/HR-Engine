@@ -50,7 +50,7 @@ export interface DeliveryPlanViewProps {
   /** The deliverables register rows, for the English / Arabic tracks (null = could not be read). Only read when a requirement is tagged with a language. */
   register?: readonly RegisterRow[] | null;
   /** The project's files the reader may open, for "choose an existing file" (null = could not be read). */
-  fileChoices?: { id: string; name: string; kind: "file" | "link" }[] | null;
+  fileChoices?: { id: string; name: string; kind: "file" | "link" | "cloud" }[] | null;
   /** The Deliverables register (Phase 2), built by the page from the same records as the task panel; drawn only in the Deliverables view. */
   deliverablesSlot?: React.ReactNode;
   /** The activation to open (its key, D001), from a link in the summary or the Work schedule. */
@@ -153,7 +153,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
         </div>
         {extras && (filesOf(extras, "line", l.id).length > 0 || editable(l.section)) ? (
           <div className="min-w-0 md:col-span-5" data-testid={`dp-files-${l.key}`}>
-            <FileAttachments projectId={id} targetType="line" targetId={l.id} links={filesOf(extras, "line", l.id)} roles={l.section === "site" ? ["install_evidence", "workshop_photo", "reference"] : ["reference", "workshop_photo"]} canEdit={editable(l.section)} readOnly={readOnly} files={fileChoices} />
+            <FileAttachments taskId={l.task?.id ?? null} projectId={id} targetType="line" targetId={l.id} links={filesOf(extras, "line", l.id)} roles={l.section === "site" ? ["install_evidence", "workshop_photo", "reference"] : ["reference", "workshop_photo"]} canEdit={editable(l.section)} readOnly={readOnly} files={fileChoices} />
           </div>
         ) : null}
         {att.length > 0 || l.task_pending ? (

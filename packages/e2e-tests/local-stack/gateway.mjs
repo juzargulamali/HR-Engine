@@ -55,6 +55,7 @@ http.createServer(async (req, res) => {
   res.setHeader("access-control-allow-headers", req.headers["access-control-request-headers"] ?? "authorization, apikey, content-type");
   res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
+  if (url.pathname.startsWith("/storage/v1/")) console.log(`storage-request ${req.method} ${url.pathname.split("/")[3] ?? ""}`);   // method and kind only (never a path or token): lets a proof count Storage calls made by the server
   try {
     if (url.pathname.startsWith("/rest/v1/")) {
       const upstream = http.request({ host: "127.0.0.1", port: PGRST, method: req.method, path: url.pathname.replace("/rest/v1", "") + url.search, headers: { ...req.headers, host: `127.0.0.1:${PGRST}` } }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });

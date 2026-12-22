@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { InfoHint } from "@/components/ui/info-hint";
 import { Muted } from "@/components/projects/parts";
 import { EvidencePanel } from "@/components/projects/deliverables/evidence-panel";
+import { DeferredEvidence } from "@/components/projects/deliverables/deferred-evidence";
 import { AssignReviewerDialog, DecideDialog, ExpectedOutputDialog, LinkFeedbackDialog, OpenOutputButton, RerouteDialog, SubmitVersionDialog } from "@/components/projects/deliverables/output-forms";
 import {
   fileLabel, formatAt, groupByActivation, NEEDS_REVIEWER_HELP, nextOutputAction, OUTPUT_STATE_LABELS, OUTPUT_STATE_TONE, quantityText, REGISTER_FILTERS, registerCounts, reviewStateWord,
@@ -32,7 +33,7 @@ function Times({ v, tz }: { v: OutputVersion; tz: string | null }) {
   );
 }
 
-function VersionBody({ v, row, tz, linkFeedback, projectId, canRecheck }: { v: OutputVersion; row: Pick<RegisterRow, "output_qty">; tz: string | null; linkFeedback?: React.ReactNode; projectId?: string; canRecheck?: boolean }) {
+function VersionBody({ v, row, tz, linkFeedback, projectId, canRecheck, deferEvidence }: { v: OutputVersion; row: Pick<RegisterRow, "output_qty">; tz: string | null; linkFeedback?: React.ReactNode; projectId?: string; canRecheck?: boolean; deferEvidence?: boolean }) {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">Version {v.version_no}</span><span data-testid={`output-version-state-${v.version_no}`}><OsBadge tone={v.status === "approved" ? "green" : v.status === "changes_requested" ? "amber" : v.status === "awaiting" ? (v.needs_reviewer ? "red" : "blue") : "quiet"}>{reviewStateWord(v)}</OsBadge></span>{quantityText(row, v) ? <span className="text-os-ui text-muted-foreground">{quantityText(row, v)}</span> : null}</div>
@@ -43,19 +44,19 @@ function VersionBody({ v, row, tz, linkFeedback, projectId, canRecheck }: { v: O
       {v.note ? <p className="whitespace-pre-wrap break-words text-os-ui"><span className="text-muted-foreground">Submitter&apos;s note: </span>{v.note}</p> : null}
       {v.decision_note ? <p className="whitespace-pre-wrap break-words text-os-ui"><span className="text-muted-foreground">Reviewer&apos;s feedback: </span>{v.decision_note}</p> : null}
       {v.feedback.length > 0 ? <ul className="space-y-0.5 text-os-ui" data-testid="output-feedback">{v.feedback.map((f) => <li key={f.id} className="break-words"><span className="text-muted-foreground">Client feedback ({f.source}, {f.status.replace("_", " ")}): </span>{f.text}</li>)}</ul> : null}
-      {projectId ? <EvidencePanel projectId={projectId} versionId={v.id} canRecheck={!!canRecheck} /> : null}
+      {projectId ? (deferEvidence ? <DeferredEvidence projectId={projectId} versionId={v.id} /> : <EvidencePanel projectId={projectId} versionId={v.id} canRecheck={!!canRecheck} />) : null}   {/* history entries read their evidence only when the history is opened */}
       {linkFeedback}
     </div>
   );
 }
 
 /** A compact version history: the newest first, each with its own review, times and feedback. Older versions stay readable. */
-export function VersionHistory({ row, tz }: { row: RegisterRow; tz: string | null }) {
+export function VersionHistory({ row, tz, projectId }: { row: RegisterRow; tz: string | null; projectId?: string }) {
   if (row.versions.length === 0) return null;
   return (
     <details className="rounded-md border border-border px-3 py-2" data-testid={`output-history-${row.task_id}`}>
       <summary className="cursor-pointer text-os-ui font-medium">Version history ({row.versions.length})</summary>
-      <ol className="mt-2 space-y-3">{row.versions.map((v) => <li key={v.id} className="border-l-2 border-border pl-3" data-testid={`output-version-${v.version_no}`}><VersionBody v={v} row={row} tz={tz} /></li>)}</ol>
+      <ol className="mt-2 space-y-3">{row.versions.map((v) => <li key={v.id} className="border-l-2 border-border pl-3" data-testid={`output-version-${v.version_no}`}><VersionBody v={v} row={row} tz={tz} projectId={projectId} canRecheck={false} deferEvidence /></li>)}</ol>
     </details>
   );
 }
@@ -99,7 +100,7 @@ export function TaskOutputSection({ projectId, task, row, tz, files, flags, focu
           {flags.canDefine && open ? <ExpectedOutputDialog projectId={projectId} taskId={task.id} taskVersion={task.version} current={{ label: row.output_label, qty: row.output_qty, required: row.output_required }} /> : null}
         </div>
       ) : null}
-      {row.versions.length > 1 ? <VersionHistory row={row} tz={tz} /> : null}
+      {row.versions.length > 1 ? <VersionHistory row={row} tz={tz} projectId={projectId} /> : null}
     </section>
   );
 }
@@ -142,7 +143,7 @@ export function RegisterView({ projectId, register, filter, rows, isReviewer, fe
                 <p className="break-words text-os-ui text-muted-foreground">Task: <Link href={`/projects/${projectId}/work?task=${r.task_id}${r.current ? `&version=${r.current.id}` : ""}`} className="underline-offset-4 hover:underline" data-testid={`deliverable-task-link-${r.task_id}`}>{r.task_title}</Link> · Owner {r.assignee_name ?? "not named"}{r.milestone ? ` · Milestone ${r.milestone.title}` : ""}</p>
                 {r.current ? <VersionBody v={r.current} row={r} tz={register.tz} projectId={projectId} canRecheck={r.current?.can_decide ?? isReviewer(r)} linkFeedback={(r.current?.can_decide ?? isReviewer(r)) ? <LinkFeedbackDialog projectId={projectId} versionId={r.current.id} feedback={feedback} activations={activations} /> : null} /> : null}
                 <p className="text-os-ui font-medium">{nextOutputAction(r, { isAssignee: false, isReviewer: isReviewer(r) })}</p>
-                {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} /> : null}
+                {r.versions.length > 1 ? <VersionHistory row={r} tz={register.tz} projectId={projectId} /> : null}
               </li>
             ))}
           </ul>

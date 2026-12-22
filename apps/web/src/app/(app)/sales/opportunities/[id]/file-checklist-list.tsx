@@ -1,11 +1,14 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { addFileRequest, removeFileRequest, saveFileRequest, setFileRequestOwner } from "@/lib/actions/fileRequests";
 import { attachCloudFile, listEnquiryCloudFiles, type CloudFileOption } from "@/lib/actions/fileWorkspace";
+import { getEnquiryCloudMode, listEnquiryMicrosoftFiles, registerEnquiryUpload, selectEnquiryMicrosoftFile, startEnquiryUpload, type EnquiryCloudMode } from "@/lib/actions/crmCloudFiles";
+import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
+import { OpenMicrosoftFileButtons, OpenMicrosoftFolderButton } from "./microsoft-file-buttons";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
 
@@ -13,8 +16,8 @@ const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missin
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
-export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean;
+export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false }: {
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
@@ -33,7 +36,10 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
                 <p className="text-xs text-muted-foreground">Owner: {r.ownerId ? (r.ownerId === currentUserId ? "You" : personName[r.ownerId] ?? "Former colleague") : "Nobody"}</p>
               </div>
               <p className="text-xs text-muted-foreground">Next: {r.nextAction ?? NEXT[r.state]}{r.fileId ? ` · file: ${files.find((f) => f.id === r.fileId)?.name ?? "removed from the enquiry"}` : ""}</p>
+              {r.fileId && files.find((f) => f.id === r.fileId)?.cloud ? <OpenMicrosoftFileButtons fileId={r.fileId} name={files.find((f) => f.id === r.fileId)!.name} /> : null}
               {r.fileId && cloud[r.fileId] === "changed" ? <p role="status" className="text-xs text-amber-700">Changed in Microsoft since it was attached. Add the latest file again to use it.</p> : null}
+              {r.fileId && cloud[r.fileId] === "unknown" ? <p role="status" className="text-xs text-muted-foreground" data-testid="cloud-not-checked">This file has not been checked in Microsoft yet. Use Check now to see whether it changed.</p> : null}
+              {r.fileId && cloudFailed && files.find((f) => f.id === r.fileId)?.cloud ? <p role="status" className="text-xs text-amber-700" data-testid="cloud-state-failed">The Microsoft status of this file could not be loaded. Nothing was changed. Reload the page to try again.</p> : null}
               {r.fileId && cloud[r.fileId] === "missing" ? <p role="status" className="text-xs text-destructive">Missing in Microsoft. The attached file was moved or deleted there.</p> : null}
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -68,12 +74,12 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
 const PURPOSE_FOR_KIND: Record<string, string> = { client_brief: "brief", purchase_order: "purchase_order" };
 
 /** One place to attach the file: upload it, or choose one already on the enquiry. Either way the row becomes Received at once, with no second upload and no separate "mark received". */
-function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string; purpose?: string | null }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [pending, start] = useTransition();
   const [cloudList, setCloudList] = useState<CloudFileOption[] | null>(null);
   // A file added as the client brief is never offered as a purchase order (the database refuses it too).
-  const offered = request.kind === "purchase_order" ? files.filter((f) => f.purpose !== "brief") : files;
+  const offered = (request.kind === "purchase_order" ? files.filter((f) => f.purpose !== "brief") : files).filter((f) => !f.cloud);
   const loadCloud = () => start(async () => { onError(null); const r = await listEnquiryCloudFiles(opportunityId); if (!r.ok) onError(r.message); else { setCloudList(r.items ?? []); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, move it nearer the top of the folder."); } });
   const attachCloud = (id: string) => { const it = cloudList?.find((c) => c.id === id); if (!it) return; start(async () => { onError(null); const r = await attachCloudFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, itemId: it.id, versionId: it.versionId }); if (!r.ok) onError(r.message); else onSaved(); }); };
   const attach = (fileId: string) => start(async () => { onError(null); const res = await saveFileRequest({ opportunityId, requestId: request.id, expectedRevision: request.revision, state: "received", fileId }); if (res.error) onError(res.error); else onSaved(); });
@@ -85,8 +91,16 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
     if (!r.fileId) { onError("The file was added to the enquiry, but it could not be linked to this row. Choose it from the list."); return; }
     attach(r.fileId);
   }
+  // Which path applies is the server's answer (the company's Microsoft switch). ON: files stay in Microsoft and are attached by reference (the old copy-into-Supabase attach is never used);
+  // purchase orders and other commercial files stay on the normal upload. A failed check says so and offers nothing.
+  const [mode, setMode] = useState<EnquiryCloudMode | null>(null);
+  useEffect(() => { let live = true; getEnquiryCloudMode(opportunityId).then((m) => { if (live) setMode(m); }).catch(() => { if (live) setMode({ mode: "failed", message: "Microsoft file management could not be checked. Nothing was changed. Try again." }); }); return () => { live = false; }; }, [opportunityId]);
+  if (mode === null) return <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground" role="status" data-testid="add-file-checking">Checking where files are kept…</p>;
+  if (mode.mode === "failed") return <Alert variant="destructive" role="alert" data-testid="cloud-mode-failed">{mode.message}</Alert>;
+  if (mode.mode === "reference" && request.kind !== "purchase_order") return <MicrosoftAddFile opportunityId={opportunityId} request={request} canAdd={mode.canAdd} onSaved={onSaved} onError={onError} />;
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-md bg-muted/40 p-2" data-testid="add-file-to-row">
+      {mode.mode === "reference" ? <p className="w-full text-xs text-muted-foreground" data-testid="commercial-stays-here">Purchase orders and other commercial files are kept in the normal Sales store, not in Microsoft. Upload it here.</p> : null}
       <label className="text-xs">Upload a file<input aria-label={`Upload file for ${request.label}`} type="file" accept={CRM_FILE_ACCEPT} disabled={busy || pending} onChange={onFile} className="mt-1 block text-xs" /></label>
       {offered.length > 0 ? (
         <label className="text-xs">or use a file already on the enquiry
@@ -96,7 +110,7 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
           </select>
         </label>
       ) : null}
-      {cloudReady ? (cloudList === null
+      {cloudReady && mode.mode === "off" ? (cloudList === null
         ? <Button type="button" size="sm" variant="outline" disabled={busy || pending} onClick={loadCloud}>Choose a file saved in the Microsoft folder</Button>
         : cloudList.length === 0 ? <p className="text-xs text-muted-foreground">No attachable files in the Microsoft folder yet. Save the file there, then choose again.</p> : (
           <label className="text-xs">Saved in the Microsoft folder
@@ -106,6 +120,48 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
             </select>
           </label>)) : null}
       {busy ? <span role="status" className="text-xs text-muted-foreground">{phaseText}</span> : null}
+    </div>
+  );
+}
+
+/** Microsoft path for a checklist row: upload straight to Microsoft, or choose a file already in the enquiry's Microsoft folder. The row is linked by reference; no file is copied anywhere. */
+function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError }: { opportunityId: string; request: FileRequest; canAdd: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+  const purpose = request.kind === "client_brief" ? "brief" : "other";
+  const replacing = request.state === "received" && !!request.fileId;     // only the deliberate "Add latest file" on a received row replaces; the server refuses an occupied row otherwise
+  const [pending, start] = useTransition();
+  const [folder, setFolder] = useState<{ id: string; name: string; versionId: string }[] | null>(null);
+  // The checklist row is linked (and shown Received) ONLY after the server confirmed the recording: either against the completion receipt, or by the person's explicit choice of a candidate.
+  const adapter: DirectUploadAdapter = {
+    start: async (name, sizeBytes) => { const r = await startEnquiryUpload({ opportunityId, name, sizeBytes, purpose }); return r.ok ? { ok: true, address: r.session.address, expiresAt: r.session.expiresAt, attempt: r.attempt } : { ok: false, message: r.message, suggestedName: "suggestedName" in r ? (r as { suggestedName?: string }).suggestedName : undefined }; },
+    register: async (name, sizeBytes, rc) => {
+      const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose, label: request.label, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
+      if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
+      return "candidates" in r ? { ok: false, message: r.message, code: r.code, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message, code: r.code };
+    },
+    select: async (c) => {
+      const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, replace: replacing, itemId: c.id, versionId: c.versionId! });
+      if (!r.ok) return { ok: false, message: r.message, code: r.code };
+      onSaved();
+      return { ok: true };
+    },
+  };
+  const select = (itemId: string, versionId: string) => start(async () => { onError(null); const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, replace: replacing, itemId, versionId }); if (!r.ok) onError(r.message); else onSaved(); });
+  const loadFolder = () => start(async () => { onError(null); const r = await listEnquiryMicrosoftFiles(opportunityId); if (!r.ok) onError(r.message); else { setFolder(r.available); if (r.incomplete) onError("Only part of the folder was read. If your file is missing, open the folder to check it."); } });
+  if (!canAdd) return <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground" data-testid="cannot-add">Only the enquiry owner or a founder can add files here.</p>;
+  return (
+    <div className="space-y-2 rounded-md bg-muted/40 p-2" data-testid="add-file-microsoft">
+      <MicrosoftUpload single adapter={adapter} disabled={pending} onRecorded={(_name, item) => { if (item) select(item.id, item.versionId); }} />
+      <div className="flex flex-wrap items-end gap-2">
+        {folder === null ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={loadFolder}>Choose a file from the Microsoft folder</Button>
+          : folder.length === 0 ? <p className="text-xs text-muted-foreground">No files in the Microsoft folder yet. Upload one, or save it there, then choose again.</p> : (
+            <label className="text-xs">In the Microsoft folder
+              <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={pending} onChange={(e) => { const c = folder.find((x) => x.id === e.target.value); if (c) select(c.id, c.versionId); }}>
+                <option value="">Choose a file</option>
+                {folder.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>)}
+        <OpenMicrosoftFolderButton opportunityId={opportunityId} onError={onError} />
+      </div>
     </div>
   );
 }

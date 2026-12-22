@@ -18,6 +18,17 @@ const GATE_ACK = "set privbd.confirm_stage_c = 'yes';\n";
 
 const ADMIN_URL = process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres";
 
+/**
+ * What a hosted Supabase project grants on every new object in the public schema (default privileges of the roles that create them): ALL on tables, functions and sequences to anon,
+ * authenticated and service_role (plus PostgreSQL's own execute-to-PUBLIC on a new function). Set RLS_HOSTED_DEFAULTS=1 (or pass supabaseDefaults: "hosted") to build a database that
+ * starts from those defaults BEFORE any migration runs, so a migration's own revokes are tested against what a hosted project has, not against the harness's later blanket grant.
+ * Verified by reasoning from the Supabase documentation and project templates only, not against a live project (Unverified).
+ */
+const HOSTED_DEFAULTS_ENV = process.env.RLS_HOSTED_DEFAULTS === "1";
+const HOSTED_DEFAULT_PRIVILEGES = `alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;`;
+
 function sanitizeDbName(name: string): string {
   return name.replace(/[^a-zA-Z0-9_]/g, "_");
 }
@@ -49,6 +60,7 @@ export class RlsTestDatabase {
 
     await this.runSqlFile(STUB_AUTH_SCHEMA);
     await this.runSqlFile(STUB_STORAGE_SCHEMA);
+    if (HOSTED_DEFAULTS_ENV) await this.requirePool().query(HOSTED_DEFAULT_PRIVILEGES);
     for (const file of this.migrationFiles()) {
       await this.runSqlFile(file);
     }
@@ -68,7 +80,7 @@ export class RlsTestDatabase {
    * creates later, which setup()'s all-at-once application can't exercise
    * (a fresh database has no pre-existing rows for a backfill to touch).
    */
-  async setupBefore(cutoffFilename: string, options: { supabaseDefaults?: boolean } = {}): Promise<void> {
+  async setupBefore(cutoffFilename: string, options: { supabaseDefaults?: boolean | "hosted" } = {}): Promise<void> {
     await this.adminPool.query(`CREATE DATABASE ${this.dbName}`);
     const dbUrl = new URL(ADMIN_URL);
     dbUrl.pathname = `/${this.dbName}`;
@@ -78,7 +90,9 @@ export class RlsTestDatabase {
     await this.runSqlFile(STUB_STORAGE_SCHEMA);
     // A real Supabase project grants every API privilege on each new table at creation (default privileges). Set that BEFORE the migrations create tables, so a test of a
     // migration's own privilege changes runs against what a real project has, not against the harness's later blanket grant.
-    if (options.supabaseDefaults) {
+    if (options.supabaseDefaults === "hosted" || HOSTED_DEFAULTS_ENV) {
+      await this.requirePool().query(HOSTED_DEFAULT_PRIVILEGES);
+    } else if (options.supabaseDefaults) {
       await this.requirePool().query("alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated; alter default privileges in schema public grant execute on functions to anon, authenticated;");
     }
     for (const file of this.migrationFiles()) {
