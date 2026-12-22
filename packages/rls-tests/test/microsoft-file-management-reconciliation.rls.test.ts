@@ -110,7 +110,8 @@ describe("row 91 forward reconciliation and C independence", () => {
 
   describe("C independence (Session C's REAL migration, read with git show; nothing committed or edited)", () => {
     it("f. unique versions: the candidate has no 20270126000200 file; C's file adds it; every version across B and C is unique", () => {
-      const mine = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql"));
+      // independent of the checkout: in a disposable combined tree C's own file may already be present, so only files OTHER than C's own may not carry its version
+      const mine = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && f !== C_NAME);
       expect(mine.filter((f) => f.startsWith("20270126000200"))).toEqual([]);
       const cFiles = (gitShow(C_REF, "supabase/migrations") ?? "").split("\n").filter((f) => f.endsWith(".sql"));
       expect(cFiles).toContain(C_NAME);
