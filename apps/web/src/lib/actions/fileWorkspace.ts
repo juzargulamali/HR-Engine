@@ -646,8 +646,10 @@ export type UploadRegistered =
   | { ok: false; state: "unconfirmed"; code: "unconfirmed"; message: string; candidates: UploadCandidate[] }
   | { ok: false; state: "not_found" | "refused" | "off" | "retry"; code: string; message: string };
 
-async function sameNameCandidates(rt: Live, folderId: string, name: string): Promise<UploadCandidate[]> {
-  const { items } = await listFolder(rt, folderId);
+/** Same-name files in the folder, or null when the folder could not be read completely (never an empty list in its place: an incomplete read must not suggest the file is absent). */
+async function sameNameCandidates(rt: Live, folderId: string, name: string): Promise<UploadCandidate[] | null> {
+  const { items, complete } = await listFolder(rt, folderId);
+  if (!complete) return null;
   return items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId && i.name === name).map((i): UploadCandidate => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId }));
 }
 
@@ -680,12 +682,13 @@ export async function registerTaskFileUpload(input: { projectId: string; taskId:
     const att = p.data.itemId ? checkUploadAttempt(p.data.attempt, taskAttempt(who.user?.id ?? "", rt.deps.driveId, p.data, lf.id)) : null;
     if (!p.data.itemId || !att?.ok) {
       const { items, complete } = await listFolder(rt, lf.id);
-      if (!complete) return { ok: false, state: "retry", code: "retry", message: "The folder could not be read completely. Nothing was recorded. Try again." };
+      if (!complete) return { ok: false, state: "retry", code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." };
       const candidates = items.filter((i) => !i.isFolder && !i.isShortcut && i.driveId === rt.deps.driveId && i.name === p.data.fileName).map((i): UploadCandidate => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId }));
       return { ok: false, state: "unconfirmed", code: "unconfirmed", message: p.data.itemId ? ATTEMPT_UNPROVEN_MESSAGE : UNCONFIRMED_MESSAGE, candidates };
     }
     const v = await verifyUploadedItem(rt.deps.port, { driveId: rt.deps.driveId, folderId: lf.id, name: p.data.fileName, sizeBytes: p.data.sizeBytes, itemId: p.data.itemId, startedAt: new Date(att.startedAtMs).toISOString(), receipt: { etag: p.data.etag, ctag: p.data.ctag } });
-    if (!v.ok) return v.code === "unproven" ? { ok: false, state: "unconfirmed", code: "unconfirmed", message: v.message, candidates: await sameNameCandidates(rt, lf.id, p.data.fileName) } : { ok: false, state: v.code === "not_found" ? "not_found" : v.code === "retry" ? "retry" : "refused", code: v.code, message: v.message };
+    if (!v.ok && v.code === "unproven") { const candidates = await sameNameCandidates(rt, lf.id, p.data.fileName); return candidates ? { ok: false, state: "unconfirmed", code: "unconfirmed", message: v.message, candidates } : { ok: false, state: "retry", code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." }; }
+    if (!v.ok) return { ok: false, state: v.code === "not_found" ? "not_found" : v.code === "retry" ? "retry" : "refused", code: v.code, message: v.message };
     const it = v.item;
     const { data: auth } = await client.auth.getUser(); const me = auth.user?.id ?? "";
     const other = await recordedByOther(client, ws.id, it.id, me);

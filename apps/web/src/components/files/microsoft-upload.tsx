@@ -17,7 +17,7 @@ export type UploadCandidate = { id: string; name: string; sizeBytes: number; ver
 export type UploadRegisterResult =
   | { ok: true; /** The recorded item, for a caller that links it further (a checklist row). */ item?: { id: string; versionId: string } }
   /** `unconfirmed`: there was no completion receipt, so nothing was recorded. `candidates` are the files now in the folder, for an explicit choice. */
-  | { ok: false; message: string; unconfirmed?: { candidates: UploadCandidate[] } };
+  | { ok: false; message: string; /** The server's refusal code (for example "retry", "not_found", "changed", "stale"). A definitive revision mismatch (`changed`, `stale`) is never retried as the same claim. */ code?: string; unconfirmed?: { candidates: UploadCandidate[] } };
 export type UploadReceipt = { itemId?: string; etag?: string | null; ctag?: string | null; attempt?: string | null };
 export type DirectUploadAdapter = {
   start: (name: string, size: number) => Promise<UploadStartResult>;
@@ -28,7 +28,9 @@ export type DirectUploadAdapter = {
 };
 
 type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "unrecorded" | "cancelled";
-type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: UploadReceipt };
+type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: UploadReceipt; attempt?: string | null; /** The server answered that the finished revision is not the one that was uploaded: the same claim is never retried; the person looks at the folder instead. */ definitive?: boolean };
+/** Refusals that are final for THAT claim (the file in the folder is not the revision that finished). Everything else (a read that failed, a not-yet-visible file) is temporary and may be asked again. */
+const DEFINITIVE_CODES = new Set(["changed", "stale"]);
 
 const GROUP_WORDS: Record<keyof typeof MICROSOFT_FILE_TYPE_GROUPS, string> = {
   video: "video", audio: "audio", images: "images", adobeDesign: "Adobe and design files", animationShow: "animation and show files", unityUnreal: "Unity and Unreal", threeD: "3D", cad: "CAD", documents: "documents", archives: "archives",
@@ -53,7 +55,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
 
   // One file at a time, in the order chosen (bounded memory, one connection).
   const run = async (key: number, file: File, name: string) => {
-    patch(key, { name, status: "uploading", sent: 0, message: "", suggested: undefined });
+    patch(key, { name, status: "uploading", sent: 0, message: "", suggested: undefined, receipt: undefined, definitive: false, candidates: undefined, checked: false });
     const bad = validateMicrosoftFileName(name);
     if (!bad.ok) { patch(key, { status: "failed", message: bad.error }); return; }
     if (file.size === 0) { patch(key, { status: "failed", message: "This file is empty, so it cannot be uploaded." }); return; }
@@ -61,21 +63,21 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     try { s = await adapter.start(name, file.size); } catch { patch(key, { status: "failed", message: "The upload could not be started. Nothing was uploaded. Try again." }); return; }
     if (!s.ok) { patch(key, s.suggestedName ? { status: "clash", message: s.message, suggested: s.suggestedName } : { status: "failed", message: s.message }); return; }
     const ac = new AbortController(); aborts.current.set(key, ac);
-    const attempt = s.attempt ?? null;
+    const attempt = s.attempt ?? null; patch(key, { attempt });
     // Register against the completion receipt. A refusal keeps the receipt so "Check again" re-asks the server WITHOUT sending a byte again.
     const recordReceipt = async (receipt: UploadReceipt) => {
       patch(key, { status: "recording", message: "", receipt });
       let r: UploadRegisterResult;
       try { r = await adapter.register(name, file.size, receipt); } catch { r = { ok: false, message: "The file could not be recorded just now. It is in the Microsoft folder; nothing was sent again." }; }
       if (r.ok) { patch(key, { status: "done", sent: file.size }); onRecorded(name, r.item); return; }
-      patch(key, { status: "unrecorded", message: r.message, receipt });
+      afterRefusal(key, r, receipt, attempt);
     };
     // No receipt (lost reply, interruption): look at the folder, record NOTHING, never send again. The person chooses from what is there.
     const lookAfterLoss = async (why: string) => {
       patch(key, { status: "recording", message: "" });
       let r: UploadRegisterResult;
       try { r = await adapter.register(name, file.size, attempt ? { attempt } : {}); } catch { r = { ok: false, message: "" }; }
-      if (!r.ok && r.unconfirmed) { patch(key, { status: "unconfirmed", message: r.message || why, candidates: r.unconfirmed.candidates, checked: true }); return; }
+      if (!r.ok && r.unconfirmed) { patch(key, { status: "unconfirmed", message: r.message || why, candidates: r.unconfirmed.candidates, checked: true, receipt: undefined }); return; }
       patch(key, { status: "unconfirmed", message: why, candidates: [], checked: false });
     };
     try {
@@ -89,14 +91,24 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
       else await lookAfterLoss("We could not confirm that this file arrived, so nothing was recorded and nothing was sent again. Check the files below.");
     } finally { aborts.current.delete(key); }
   };
-  // "Check again" after an unconfirmed outcome or an unrecorded receipt: a fresh server check, never a new upload.
+  // A refusal of a registration, by kind. `unconfirmed` (the server could not prove the file automatically: missing or unproven signed attempt, missing completion tag, lost reply) shows the files that might be this one
+  // for an explicit choice; the receipt is dropped so Check again LISTS the folder and never retries the same unprovable claim. A definitive revision mismatch is the same (look at the folder, do not re-ask). Only a
+  // temporary failure keeps the receipt, so Check again may ask the same claim again.
+  const afterRefusal = (key: number, r: Extract<UploadRegisterResult, { ok: false }>, receipt: UploadReceipt | undefined, attempt: string | null | undefined) => {
+    if (r.unconfirmed) { patch(key, { status: "unconfirmed", message: r.message, candidates: r.unconfirmed.candidates, checked: true, receipt: undefined, attempt, definitive: false }); return; }
+    // The folder could not be read completely: say so, keep what was shown, never claim the file is absent; Check again lists the folder (it does not re-ask the claim).
+    if (r.code === "incomplete") { patch(key, { status: "unconfirmed", message: r.message, checked: false, receipt: undefined, attempt, definitive: false }); return; }
+    if (r.code && DEFINITIVE_CODES.has(r.code)) { patch(key, { status: "unrecorded", message: r.message, receipt: undefined, attempt, definitive: true }); return; }
+    patch(key, { status: "unrecorded", message: r.message, receipt, attempt, definitive: false });
+  };
+  // "Check again" after an unconfirmed outcome or an unrecorded receipt: a fresh server check, never a new upload. With a receipt that is only temporarily unconfirmed, the same claim is asked again; otherwise the folder is listed.
   const recheck = async (e: Entry) => {
-    if (e.receipt) { patch(e.key, { status: "recording", message: "" }); let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, e.receipt); } catch { r = { ok: false, message: "The file could not be recorded just now." }; }
-      if (r.ok) { patch(e.key, { status: "done", sent: e.file.size }); onRecorded(e.name, r.item); } else patch(e.key, { status: "unrecorded", message: r.message }); return; }
+    if (e.receipt && !e.definitive) { patch(e.key, { status: "recording", message: "" }); let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, e.receipt); } catch { r = { ok: false, message: "The file could not be recorded just now." }; }
+      if (r.ok) { patch(e.key, { status: "done", sent: e.file.size }); onRecorded(e.name, r.item); } else afterRefusal(e.key, r, e.receipt, e.attempt); return; }
     patch(e.key, { status: "recording", message: "" });
-    let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, {}); } catch { r = { ok: false, message: "The folder could not be checked just now. Nothing was recorded." }; }
-    if (!r.ok && r.unconfirmed) patch(e.key, { status: "unconfirmed", message: r.message, candidates: r.unconfirmed.candidates, checked: true });
-    else patch(e.key, { status: "unconfirmed", message: r.ok ? "" : r.message, candidates: e.candidates ?? [], checked: false });
+    let r: UploadRegisterResult; try { r = await adapter.register(e.name, e.file.size, e.attempt ? { attempt: e.attempt } : {}); } catch { r = { ok: false, message: "The folder could not be checked just now. Nothing was recorded." }; }
+    if (!r.ok && r.unconfirmed) patch(e.key, { status: "unconfirmed", message: r.message, candidates: r.unconfirmed.candidates, checked: true, definitive: false });
+    else patch(e.key, { status: "unconfirmed", message: r.ok ? "" : r.message, candidates: e.candidates ?? [], checked: false, definitive: false });
   };
   const choose = async (e: Entry, c: UploadCandidate) => {
     if (!adapter.select) return;
@@ -145,7 +157,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
               {e.status === "cancelled" ? <p role="status">{e.message}</p> : null}
               {e.status === "failed" ? <Alert variant="destructive" role="alert">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => enqueueRetry(e)}>Try again</Button></Alert> : null}
               {e.status === "clash" ? <Alert role="alert" data-testid="upload-clash">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => { const n = e.suggested!; patch(e.key, { name: n, status: "uploading", message: "Waiting…" }); enqueue(e.key, e.file, n); }}>Upload as {e.suggested}</Button></Alert> : null}
-              {e.status === "unrecorded" ? <Alert variant="destructive" role="alert" data-testid="upload-unrecorded">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => recheck(e)}>Check again</Button></Alert> : null}
+              {e.status === "unrecorded" ? <Alert variant="destructive" role="alert" data-testid="upload-unrecorded">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => recheck(e)}>{e.definitive ? "See the files in the folder" : "Check again"}</Button></Alert> : null}
               {e.status === "unconfirmed" ? (
                 <Alert role="alert" data-testid="upload-unconfirmed">
                   <p>{e.message}</p>

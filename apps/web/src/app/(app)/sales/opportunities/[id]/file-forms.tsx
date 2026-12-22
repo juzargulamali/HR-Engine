@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { addLink } from "@/lib/actions/crm";
 import { getEnquiryUploadRoute } from "@/lib/actions/crmFiles";
-import { registerEnquiryUpload, startEnquiryUpload } from "@/lib/actions/crmCloudFiles";
+import { registerEnquiryUpload, selectEnquiryFileReference, startEnquiryUpload } from "@/lib/actions/crmCloudFiles";
 import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -65,7 +65,7 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
   // Where a new file goes is the database's answer (never guessed from the screen): a Microsoft-managed enquiry takes briefs and other files through the Microsoft upload (browser straight to Microsoft); commercial
   // purposes (proposal, purchase order, authorised e-mail) always keep the private path. The server refuses the private upload of an eligible file for a managed enquiry, so a stale form cannot write one.
   const [route, setRoute] = useState<"cloud" | "legacy" | "unknown" | null>(null);
-  useEffect(() => { let live = true; getEnquiryUploadRoute(opportunityId).then((r) => { if (live) setRoute(r.route); }).catch(() => { if (live) setRoute("unknown"); }); return () => { live = false; }; }, [opportunityId]);
+  useEffect(() => { let live = true; getEnquiryUploadRoute(opportunityId).then((r) => { if (live) setRoute(r?.route === "cloud" || r?.route === "legacy" ? r.route : "unknown"); }).catch(() => { if (live) setRoute("unknown"); }); return () => { live = false; }; }, [opportunityId]);
   const eligible = (CLOUD_PURPOSES as readonly string[]).includes(purpose);
   const viaMicrosoft = route === "cloud" && eligible;
   const blocked = route === "unknown" && eligible;
@@ -74,7 +74,12 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
     register: async (name, sizeBytes, rc) => {
       const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose: purpose as "brief" | "other", label: label.trim() || undefined, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
-      return "candidates" in r ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
+      return "candidates" in r ? { ok: false, message: r.message, code: r.code, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message, code: r.code };
+    },
+    // Explicit choice of a file now in the enquiry's folder (after an unconfirmed upload). Same purpose and label as the form; no checklist row is touched, nothing is uploaded again.
+    select: async (c) => {
+      const r = await selectEnquiryFileReference({ opportunityId, itemId: c.id, versionId: c.versionId!, purpose: purpose as "brief" | "other", label: label.trim() || undefined });
+      return r.ok ? { ok: true, item: { id: r.itemId, versionId: r.versionId } } : { ok: false, message: r.message, code: r.code };
     },
   }), [opportunityId, purpose, label]);
 

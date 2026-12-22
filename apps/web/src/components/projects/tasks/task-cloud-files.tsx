@@ -57,11 +57,11 @@ export function CloudLanguageFiles({ projectId, taskId, language, canSubmit, hea
     register: async (name, sizeBytes, rc) => {
       const r = await registerTaskFileUpload({ projectId, taskId, language, fileName: name, sizeBytes, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.item.id, versionId: r.item.versionId } };
-      return r.state === "unconfirmed" ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
+      return r.state === "unconfirmed" ? { ok: false, message: r.message, code: r.code, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message, code: r.code };
     },
     select: async (c): Promise<UploadRegisterResult> => {
       const r = await recordTaskFileSelection({ projectId, taskId, language, itemId: c.id, versionId: c.versionId! });
-      return r.ok ? { ok: true, item: { id: r.item.id, versionId: r.item.versionId } } : { ok: false, message: r.message };
+      return r.ok ? { ok: true, item: { id: r.item.id, versionId: r.item.versionId } } : { ok: false, message: r.message, code: r.code };
     },
   };
   // Everything shown about a submission comes from the server's list (durable across renders and reloads); the last answer only adds its message.

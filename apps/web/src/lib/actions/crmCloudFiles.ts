@@ -108,11 +108,11 @@ export async function registerEnquiryUpload(input: { opportunityId: string; name
     const att = p.data.itemId ? checkUploadAttempt(p.data.attempt, enquiryAttempt(who.user?.id ?? "", g.rt.deps.driveId, p.data.opportunityId, g.ws.rootItemId, p.data.name, p.data.sizeBytes!)) : null;
     if (!p.data.itemId || !att?.ok) {
       const { found, incomplete } = await folderFiles(g.rt, g.ws.rootItemId, false);
-      if (incomplete) return { ok: false, message: "The folder could not be read completely. Nothing was recorded. Try again." };
+      if (incomplete) return { ok: false, code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." };
       return { ok: false, code: "unconfirmed", message: p.data.itemId ? ATTEMPT_UNPROVEN_MESSAGE : UNCONFIRMED_MESSAGE, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) };
     }
     const v = await verifyUploadedItem(g.rt.deps.port, { driveId: g.rt.deps.driveId, folderId: g.ws.rootItemId, name: p.data.name, sizeBytes: p.data.sizeBytes!, itemId: p.data.itemId, startedAt: new Date(att.startedAtMs).toISOString(), receipt: { etag: p.data.etag, ctag: p.data.ctag } });
-    if (!v.ok && v.code === "unproven") { const { found } = await folderFiles(g.rt, g.ws.rootItemId, false); return { ok: false, code: "unconfirmed", message: v.message, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) }; }
+    if (!v.ok && v.code === "unproven") { const { found, incomplete } = await folderFiles(g.rt, g.ws.rootItemId, false); if (incomplete) return { ok: false, code: "incomplete", message: "The folder could not be read completely. Nothing was recorded. Try again." }; return { ok: false, code: "unconfirmed", message: v.message, candidates: found.filter((i) => i.name === p.data.name).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId })) }; }
     if (!v.ok) return { ok: false, message: v.message, code: v.code };
     item = v.item;
   } catch (e) { return { ok: false, message: `The folder could not be read (${kindOf(e)}). Nothing was recorded. Try again.` }; }
@@ -146,6 +146,43 @@ export async function listEnquiryMicrosoftFiles(opportunityId: string): Promise<
     const available = found.filter((i) => i.versionId && validateMicrosoftFileName(i.name).ok).slice(0, 100).map((i) => ({ id: i.id, name: i.name, sizeBytes: i.size, versionId: i.versionId! }));
     return { ok: true, message: "", registered, available, incomplete };
   } catch (e) { return { ok: false, message: `The folder could not be read (${kindOf(e)}). Nothing was changed. Try again.` }; }
+}
+
+/**
+ * EXPLICIT selection of a file that is already in the enquiry's Microsoft folder, for the Add a file form (no checklist row needed; used after an "unconfirmed" upload: missing or unproven signed attempt, missing completion
+ * tag, lost reply). It does what selecting for a checklist row does for the record and nothing more: a fresh read by id proves it is a plain supported file in this enquiry's folder at the revision the person saw; the exact
+ * revision is recorded BY REFERENCE with origin "selected" (never "uploaded": the person chose it, the server did not prove they uploaded it). No checklist row is touched (no automatic Received), nothing is uploaded again, and
+ * the record is idempotent per workspace, item and revision (crm_cloud_file_record returns the existing record, including its original purpose, origin and person, so a second selection or a stale screen cannot replace or
+ * duplicate anyone's work). Only brief or other are allowed (commercial purposes are never Microsoft); a file already recorded under another purpose is NOT re-typed.
+ */
+export async function selectEnquiryFileReference(input: { opportunityId: string; itemId: string; versionId: string; purpose: "brief" | "other"; label?: string }): Promise<Result<{ fileId: string; itemId: string; versionId: string; name: string; sizeBytes: number; /** The origin the record carries: "selected" for a new record made here; "uploaded" when this exact revision was already recorded by its upload (that record is kept as it was). */ origin: "uploaded" | "selected" }>> {
+  const p = z.object({ opportunityId: uuid, itemId: z.string().min(1).max(200), versionId: z.string().min(1).max(200), purpose: z.string(), label: z.string().max(200).optional() }).safeParse(input);
+  if (!p.success) return { ok: false, message: "Choose the file to select." };
+  if (COMMERCIAL.has(p.data.purpose)) return { ok: false, message: COMMERCIAL_REFUSED, code: "commercial" };
+  if (!(PURPOSES as readonly string[]).includes(p.data.purpose)) return { ok: false, message: "Choose whether this is a client brief or another technical file." };
+  const client = await db();
+  const g = await crmCloudGate(client, p.data.opportunityId, "provision");
+  if ("stop" in g) return g.stop;
+  const adm = admin(); if (!adm) return { ok: false, message: "The trusted server connection is not configured." };
+  let item: CloudItem | null;
+  try {
+    item = await g.rt.deps.port.getItem(p.data.itemId);
+    if (!item || item.isFolder || item.isShortcut || item.driveId !== g.ws.driveRef || !(await isUnderRoot(g.rt.deps, item, g.ws.rootItemId))) return { ok: false, message: "That file is not in this enquiry's folder any more. Check the folder again and choose it again.", code: "not_in_folder" };
+  } catch (e) { return { ok: false, message: `The file could not be checked (${kindOf(e)}). Nothing was recorded. Try again.`, code: "retry" }; }
+  if (!item.versionId || !item.etag) return { ok: false, message: "Microsoft has not reported the file's revision yet. Wait a moment and check again.", code: "retry" };
+  if (item.versionId !== p.data.versionId) return { ok: false, message: "This file changed since the list was shown. Check the folder again and choose the current version.", code: "changed" };
+  if (!validateMicrosoftFileName(item.name).ok) return { ok: false, message: "That kind of file cannot be attached here. Ask the owner to add this type if it is needed.", code: "name" };
+  if (item.size < 1) return { ok: false, message: "This file is empty, so it was not recorded.", code: "refused" };
+  const { data: au } = await client.auth.getUser();
+  const rec = await adm.rpc("crm_cloud_file_record", { p_actor: au.user?.id ?? null, p_workspace: g.ws.id, p_item: item.id, p_revision: p.data.versionId, p_etag: item.etag, p_name: item.name, p_size: item.size, p_mime: null, p_purpose: p.data.purpose, p_origin: "selected", p_label: p.data.label?.trim() || null });
+  if (rec.error || !rec.data) return { ok: false, message: clean(rec.error?.message ?? "The file could not be recorded.") };
+  const pr = await client.from("crm_files").select("purpose, cloud_origin").eq("id", String(rec.data)).maybeSingle();
+  if (pr.error || !pr.data) return { ok: false, message: "The file's type could not be checked. Nothing more was done. Try again." };
+  const got = pr.data as { purpose: string; cloud_origin?: string | null };
+  if (got.purpose !== p.data.purpose) return { ok: false, code: "purpose_mismatch", message: `${item.name} is already recorded on this enquiry as ${got.purpose === "brief" ? "a client brief" : "another technical file"}, so it was not recorded again as ${p.data.purpose === "brief" ? "a client brief" : "another technical file"}. Its type was not changed.` };
+  try { await g.rt.deps.store.recordItem(g.ws.id, { driveItemId: item.id, name: item.name, etag: item.etag, versionId: item.versionId, size: item.size, purpose: "enquiry_file", taskId: null, language: null, state: "matched" }); } catch { /* an observation only: Check now records it again */ }
+  page(p.data.opportunityId);
+  return { ok: true, message: `${item.name} is saved in the Microsoft folder.`, fileId: String(rec.data), itemId: item.id, versionId: item.versionId, name: item.name, sizeBytes: item.size, origin: got.cloud_origin === "uploaded" ? "uploaded" : "selected" };
 }
 
 const STALE_REMOVED = "This document was removed from the list by someone else. The latest list is shown.";

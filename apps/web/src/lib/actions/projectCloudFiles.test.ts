@@ -594,6 +594,47 @@ describe("R2: upload registration needs the completion receipt and an independen
     expect(await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: u.rc.itemId, versionId: (await w.drive.getItem(u.rc.itemId))!.versionId! })).toMatchObject({ ok: true, state: "recorded" });
     expect(w.db.t.files[0]).toMatchObject({ origin: "selected" });
   });
+  // ---- Round 4 FM1
+  const selectOf = async (w: W, c: { id: string }) => recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: c.id, versionId: (await w.drive.getItem(c.id))!.versionId! });
+  it("R4: completed upload with a missing signed attempt or missing cTag: unconfirmed WITH the candidate (initial registration and the recovery listing), then explicit selection records it once as 'selected'", async () => {
+    const w = await world(); const u = await upload(w);
+    for (const over of [{ attempt: undefined }, { ctag: undefined }]) {
+      const r = await reg({ ...u.rc, ...over }); expect(r).toMatchObject({ ok: false, state: "unconfirmed", candidates: [{ id: u.rc.itemId }] });
+      expect(await reg({ fileName: "same.mp4" })).toMatchObject({ ok: false, state: "unconfirmed", candidates: [{ id: u.rc.itemId }] });   // Check again = listing (no item id)
+    }
+    expect(w.db.t.files).toHaveLength(0);
+    expect(await selectOf(w, { id: u.rc.itemId })).toMatchObject({ ok: true, state: "recorded" });
+    expect(await selectOf(w, { id: u.rc.itemId })).toMatchObject({ ok: true, state: "recorded" });          // double click / stale screen: same record
+    expect(w.db.t.files).toHaveLength(1); expect(w.db.t.files[0]).toMatchObject({ origin: "selected" });
+    expect(w.drive.stop("createUploadSession")).toBe(1);                                                    // never uploaded again
+  });
+  it("R4: two people, identical name and size, one completes: the winner stays 'uploaded' by its person; the other can only select, which replaces nothing", async () => {
+    const w = await world();
+    w.as(SUBMITTER); const a = await sess();                                                               // A starts first (own attempt)
+    w.as(REVIEWER); const b = await upload(w, "same.mp4", 2);                                              // B starts and completes
+    w.as(SUBMITTER);
+    expect((await w.drive.handleUploadRequest("PUT", a.address, { "Content-Range": "bytes 0-999/1000" }, bytes(1000, 3))).status).toBe(409);
+    expect(await reg({ ...b.rc, attempt: undefined })).toMatchObject({ ok: false, state: "unconfirmed" });            // no attempt of A's own: nothing recorded automatically
+    expect(await reg({ ...b.rc, attempt: b.s.attempt ?? undefined })).toMatchObject({ ok: false, state: "unconfirmed" });   // B's attempt is bound to B: A cannot use it
+    // KNOWN LIMIT (documented, not closed): an attempt binds person + folder + name + size, not the item, so a hand-made client holding A's attempt AND B's completion tags (never shown by the app) is not told apart from B's own.
+    expect(w.db.t.files).toHaveLength(0);
+    w.as(REVIEWER); expect(await reg(b.rc)).toMatchObject({ ok: true, state: "recorded" });
+    const winner = { ...w.db.t.files[0]! };
+    w.as(SUBMITTER);
+    const cands = await reg({ fileName: "same.mp4" }); expect(cands).toMatchObject({ ok: false, state: "unconfirmed" });
+    expect(await selectOf(w, { id: b.rc.itemId })).toMatchObject({ ok: true, state: "recorded" });
+    expect(w.db.t.files).toHaveLength(1); expect(w.db.t.files[0]).toMatchObject({ origin: winner.origin, uploaded_by: winner.uploaded_by, cloud_revision: winner.cloud_revision });
+    w.drive.edit(b.rc.itemId, bytes(1000, 9));                                                              // B's file is edited; A's stale screen
+    expect(await recordTaskFileSelection({ projectId: P, taskId: T, language: "en", itemId: b.rc.itemId, versionId: winner.cloud_revision as string })).toMatchObject({ ok: false, code: "changed" });
+    expect(w.db.t.files).toHaveLength(1);
+  });
+  it("R4: an incomplete folder read never reports candidates (nor an empty list) after an unproven completion", async () => {
+    const w = await world(); const u = await upload(w);
+    const real = w.drive.listChildren.bind(w.drive); let n = 0; w.drive.listChildren = async (id: string, cur: string | null) => ({ ...(await real(id, cur)), nextCursor: `c${n++}` });
+    for (const over of [{ ctag: undefined }, { itemId: undefined, ctag: undefined, etag: undefined }]) {
+      const r = await reg({ ...u.rc, ...over }); expect(r).toMatchObject({ ok: false, code: "incomplete" }); expect(r).not.toHaveProperty("candidates");
+    }
+  });
 });
 
 // ROUND 2 (QA section 4): authority is decided by the database BEFORE any Microsoft access.
