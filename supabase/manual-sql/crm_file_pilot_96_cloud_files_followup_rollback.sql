@@ -1,4 +1,5 @@
 -- OWNER-RUN. CHANGES THE DATABASE. GUARDED ROLLBACK of migration 20270126000300 (Microsoft file management follow-up, install-order row 91). Read this whole header first.
+-- DISPOSABLE-ONLY NOTE: the repository's deliberate failure and rollback trials of this pack (refusals, a clean rollback, a reinstall) were run on disposable local databases only; never rehearse them on a shared database. The rollback does NOT put back the service_role execute grants that row 91 removed (stricter, deliberate).
 --
 -- WHAT IT DOES: restores the exact function bodies that were installed before row 91 (crm_file_cloud_states from 20270124000600, proj_dp_link_file and proj_dp_os_extras from 20270120000400, crm_cloud_file_record from
 -- 20270126000100: signatures, owners and grants are unchanged) and drops what row 91 added (proj_file_plan_usable, proj_plan_file_choices, crm_cloud_observe). It changes no row: observations that row 91 recorded in
