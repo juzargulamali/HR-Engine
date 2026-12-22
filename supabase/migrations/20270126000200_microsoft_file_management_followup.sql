@@ -41,8 +41,9 @@ begin
     union all
     -- new Microsoft rows: the recorded revision against the observation of the same workspace and item. Raw item data is never returned.
     select f.id,
-           case when not v_cloud or r.id is null or r.observed_version is null then 'unknown'
-                when r.state in ('missing', 'moved_out') then 'missing'
+           case when not v_cloud or r.id is null then 'unknown'
+                when r.state in ('missing', 'moved_out') then 'missing'   -- a deleted file is recorded with no version, so this test comes before the null-version test
+                when r.observed_version is null then 'unknown'
                 when r.state <> 'matched' then 'unknown'
                 when r.observed_version = f.cloud_revision then 'current'
                 when r.observed_at < f.created_at then 'unknown'            -- an observation older than the record cannot show a change

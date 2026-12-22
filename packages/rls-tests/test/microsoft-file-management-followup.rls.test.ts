@@ -144,8 +144,13 @@ describe("Microsoft files follow-up (D5b and the delivery plan route)", () => {
         expect(await stateOf(U.jz, E1, F3)).toBe("unknown");
       });
       it("S6. 'missing' only when a check recorded the item as gone; an observation OLDER than the record never proves a change", async () => {
+        await observe("item-b", null, "missing");                                          // how Check now records a deleted file: no version
+        expect(await stateOf(U.jz, E1, F3)).toBe("missing");
         await observe("item-b", "rb1", "missing");
         expect(await stateOf(U.jz, E1, F3)).toBe("missing");
+        await observe("item-b", null, "matched");                                          // matched with no version is not evidence of anything
+        expect(await stateOf(U.jz, E1, F3)).toBe("unknown");
+        await observe("item-b", "rb1", "missing");
         await observe("item-b", "rb1", "moved_out");
         expect(await stateOf(U.jz, E1, F3)).toBe("missing");
         await observe("item-b", "rb-older", "matched");
