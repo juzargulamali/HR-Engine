@@ -1,10 +1,10 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { Client } from "pg";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { pinnedSql } from "../src/fixtures";
 
 // Rehearsal of the Microsoft file-management owner packs (supabase/manual-sql, numbers 40 to 49 and 95) on a POPULATED disposable database that already holds the ACTIVE restricted pilot (switch ON, approved roots,
 // one founder, one fictional enquiry, audit rows). Fictional data; no name, e-mail or id is checked in any read-only output.
@@ -250,10 +250,7 @@ describe("Microsoft file management rollback pack on a clean ACTIVE-pilot instal
 // ROUND 5 (part 2): pack 47 ON must establish the COMPLETE follow-up; pack 96 refuses while cloud files are ON anywhere and while any Microsoft plan attachment exists, atomically and under a lock.
 // ===================================================================================================================================================================================================
 const COUNTS_FILE = path.join(DIR, "../../../.proof-out5b/pack-counts.txt");
-const C_REF = "origin/claude/r0a-approval-integrity";
-const C_FILE = "supabase/migrations/20270126000200_approval_decision_identity.sql";
-const cMigration = (): string | null => { try { return execFileSync("git", ["show", `${C_REF}:${C_FILE}`], { cwd: path.join(DIR, "../../.."), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
-const C_SQL = cMigration();
+const C_SQL = pinnedSql("c");                      // Session C's migration at 00f9e0f9, a pinned fixture (sha256 asserted; missing or changed fails the file)
 
 describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, atomic and lock-protected", () => {
   let c: Awaited<ReturnType<typeof build>>;
@@ -300,8 +297,8 @@ describe("ROUND 5: pack 47 ON needs the complete follow-up; pack 96 is guarded, 
     await c.admin(`update file_integration_settings set microsoft_enabled = true`);
   });
 
-  it.skipIf(C_SQL === null)("47-B. row 89 plus ONLY the other package at the same version (C: approval_decision_identity, read from git, never committed): ON is still refused, no write", async () => {
-    await c.db.seed(C_SQL!);
+  it("47-B. row 89 plus ONLY the other package at the same version (C: approval_decision_identity, pinned fixture): ON is still refused, no write", async () => {
+    await c.db.seed(C_SQL);
     expect(Number((await c.q<{ n: string }>(`select count(*) n from pg_proc where proname = 'approval_decide_internal'`))[0]!.n)).toBeGreaterThan(0);   // it really applied
     await refuses("47 ON, row 89 + C only", ON(), /REFUSED: the follow-up migration 20270126000300 .*(not installed|not complete)/);
   });

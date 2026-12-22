@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { PINNED, pinnedSql } from "../src/fixtures";
 
 // Round 5b (LOCAL): forward reconciliation of row 91 (20270126000300) when the history of the earlier follow-up revision is uncertain, and C's independence. Disposable local databases only.
 // "Ledger runner" below emulates the Supabase history table (version is the primary key) with one transaction per file. The real Supabase tooling was NOT run (Unverified).
@@ -11,21 +11,26 @@ const REPO = path.join(DIR, "../../..");
 const MIGRATIONS = path.join(REPO, "supabase/migrations");
 const MINE = "20270126000100_microsoft_file_management.sql";
 const FOLLOWUP = "20270126000300_microsoft_file_management_followup.sql";
-const OLD_REV_REF = "294990e5";                                           // the PR #144 head: the follow-up as 20270126000200 (Round 4 revision, kept in Git history)
-const OLD_REV_FILE = "supabase/migrations/20270126000200_microsoft_file_management_followup.sql";
-const C_REF = "origin/claude/r0a-approval-integrity";
-const C_NAME = "20270126000200_approval_decision_identity.sql";
-const gitShow = (ref: string, file: string): string | null => { try { return execFileSync("git", ["show", `${ref}:${file}`], { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64e6 }); } catch { return null; } };
-const OLD_SQL = gitShow(OLD_REV_REF, OLD_REV_FILE), C_SQL = gitShow(C_REF, `supabase/migrations/${C_NAME}`);
+// Pinned, immutable inputs from packages/rls-tests/fixtures (sha256 asserted; a missing or changed fixture THROWS, nothing is skipped, no Git history or remote branch is read):
+// OLD_SQL = the follow-up as it stood at 294990e5 under version 20270126000200; C_SQL = Session C's migration at its head 00f9e0f9.
+const C_NAME = PINNED.c.name;
+const OLD_SQL = pinnedSql("oldB"), C_SQL = pinnedSql("c");
 type Row = Record<string, unknown>;
 const rowsOf = (out: unknown): Row[] => ((Array.isArray(out) ? out : [out]) as { rows?: Row[] }[]).flatMap((r) => r.rows ?? []);
 const PACK50 = readFileSync(path.join(REPO, "supabase/manual-sql/crm_file_pilot_50_followup_identification_readonly.sql"), "utf8");
 const PACK96 = readFileSync(path.join(REPO, "supabase/manual-sql/crm_file_pilot_96_cloud_files_followup_rollback.sql"), "utf8");
 
-describe("the revision refs are available (these tests must RUN, not skip)", () => {
-  it("the old follow-up revision (294990e5) and Session C's real migration (read with git show) are readable", () => {
-    expect(OLD_SQL, "git history of 294990e5 must be present").toBeTruthy();
-    expect(C_SQL, `${C_REF} must be fetched (git fetch origin claude/r0a-approval-integrity)`).toBeTruthy();
+describe("the pinned fixtures are present and unchanged (these tests must RUN, not skip)", () => {
+  it("the old follow-up revision (294990e5) and Session C's migration (00f9e0f9) are committed fixtures whose sha256 matches", () => {
+    expect(OLD_SQL).toContain("microsoft_file_management");
+    expect(C_SQL).toContain("approval_decide_internal");
+  });
+  it("each fixture header names the same sha256 the test pins (drift in either place is caught), and a missing fixture file throws instead of skipping", () => {
+    for (const k of ["c", "oldB"] as const) expect(readFileSync(path.join(DIR, "../fixtures", PINNED[k].file), "utf8")).toContain(`Body sha256 (everything after the END line below, byte for byte): ${PINNED[k].sha256}`);
+    expect(() => readFileSync(path.join(DIR, "../fixtures", "no_such_fixture.sql"), "utf8")).toThrow();
+  });
+  it("the fixtures are not migrations: neither is under supabase/migrations", () => {
+    expect(readdirSync(MIGRATIONS).filter((f) => f.endsWith(PINNED.c.file) || f.endsWith(PINNED.oldB.file) || f === C_NAME)).toEqual([]);
   });
 });
 
@@ -59,7 +64,7 @@ describe("row 91 forward reconciliation and C independence", () => {
   it("b. PREVIOUSLY APPLIED AS 20270126000200 (history row with the follow-up's name, the exact old revision from Git): row 91 through the ledger succeeds, bodies are identical, the old row is untouched, only the server-role grants are tightened", async () => {
     await fresh();
     await db.seed(`insert into supabase_migrations.schema_migrations (version, name) values ('20270126000100', 'microsoft_file_management'), ('20270126000200', 'microsoft_file_management_followup')`);
-    await db.seed(OLD_SQL!);                                              // the old revision, executed as it was
+    await db.seed(OLD_SQL);                                              // the old revision, executed as it was
     const before = await fp(), n = await tableCounts(), oldRows = await hist();
     expect(g(await pack50(), "RECONCILIATION")).toMatch(/^FORWARD: already applied under 20270126000200/);
     await runLedger("20270126000300", "microsoft_file_management_followup", readFileSync(path.join(MIGRATIONS, FOLLOWUP), "utf8"));
@@ -77,7 +82,7 @@ describe("row 91 forward reconciliation and C independence", () => {
 
   it("c. applied by hand, NO history row: row 91 is safe, the missing history row is reported by pack 50 and never inserted for the owner", async () => {
     await fresh();
-    await db.seed(OLD_SQL!);
+    await db.seed(OLD_SQL);
     await db.seed(`insert into supabase_migrations.schema_migrations (version, name) values ('20270126000100', 'microsoft_file_management')`);
     expect(g(await pack50(), "RECONCILIATION")).toMatch(/^FORWARD: already applied with no history row/);
     const before = await fp();
@@ -91,7 +96,7 @@ describe("row 91 forward reconciliation and C independence", () => {
     await db.applyMigration(FOLLOWUP);
     const fresh1 = await fp();
     await fresh();
-    await db.seed(OLD_SQL!);
+    await db.seed(OLD_SQL);
     await db.seed(PACK96);                                                // disposable-only rollback trial
     expect(g(await pack50(), "VERDICT Microsoft follow-up")).toMatch(/^absent/);
     await db.applyMigration(FOLLOWUP);
@@ -108,15 +113,12 @@ describe("row 91 forward reconciliation and C independence", () => {
     expect(await fp()).toEqual(complete);
   });
 
-  describe("C independence (Session C's REAL migration, read with git show; nothing committed or edited)", () => {
-    it("f. unique versions: the candidate has no 20270126000200 file; C's file adds it; every version across B and C is unique", () => {
-      // independent of the checkout: in a disposable combined tree C's own file may already be present, so only files OTHER than C's own may not carry its version
-      const mine = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && f !== C_NAME);
+  describe("C independence (Session C's migration as a pinned fixture, never part of B)", () => {
+    it("f. unique versions: the candidate has no 20270126000200 file; C's pinned file adds it; every version across B and C is unique", () => {
+      const mine = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql") && f !== C_NAME);     // when this runs in a combined tree C's own file may be present
       expect(mine.filter((f) => f.startsWith("20270126000200"))).toEqual([]);
-      const cFiles = (gitShow(C_REF, "supabase/migrations") ?? "").split("\n").filter((f) => f.endsWith(".sql"));
-      expect(cFiles).toContain(C_NAME);
       const union = new Map<string, string>();
-      for (const f of [...mine, ...cFiles]) { const v = f.split("_")[0]!; if (union.has(v)) expect(union.get(v), `version ${v} must name one file`).toBe(f); union.set(v, f); }
+      for (const f of [...mine, C_NAME]) { const v = f.split("_")[0]!; if (union.has(v)) expect(union.get(v), `version ${v} must name one file`).toBe(f); union.set(v, f); }
       expect(union.get("20270126000100")).toBe(MINE);
       expect(union.get("20270126000200")).toBe(C_NAME);
       expect(union.get("20270126000300")).toBe(FOLLOWUP);
@@ -125,17 +127,19 @@ describe("row 91 forward reconciliation and C independence", () => {
     it("g. C applies ALONE on a database with neither row 89 nor row 91 (the hosted state), B does not need it, and pack 50 then reads C present, B absent, no conflict", async () => {
       if (db) await db.teardown();
       db = new RlsTestDatabase(); await db.setupBefore(MINE, { supabaseDefaults: "hosted" }); await historyTable();
-      await runLedger("20270126000200", "approval_decision_identity", C_SQL!);
+      await runLedger("20270126000200", "approval_decision_identity", C_SQL);
       const m = await pack50();
       expect(g(m, "VERDICT approval decision identity")).toBe("present");
       expect(g(m, "VERDICT summary")).toMatch(/^B base absent, follow-up absent \(0\/7\), C present/);
-      expect(g(m, "ACTION")).toMatch(/safe to install row 89 then row 91 in order; no rename conflict/);
+      expect(g(m, "CLASSIFICATION")).toBe("CLEAN");
+      expect(g(m, "ACTION")).toMatch(/^No current follow-up detected .*NOT historical clearance/);
+      expect(g(m, "ACTION")).not.toMatch(/safe to install/);
     });
 
     it("h. fresh replay of BOTH, through the ledger in file order (89 B, 90 C, 91 B follow-up): all apply, all versions record, and the same final state results when C is applied AFTER row 91", async () => {
       await fresh();
       await runLedger("20270126000100", "microsoft_file_management", "select 1");
-      await runLedger("20270126000200", "approval_decision_identity", C_SQL!);
+      await runLedger("20270126000200", "approval_decision_identity", C_SQL);
       await runLedger("20270126000300", "microsoft_file_management_followup", readFileSync(path.join(MIGRATIONS, FOLLOWUP), "utf8"));
       expect((await hist()).sort()).toEqual(["20270126000100:microsoft_file_management", "20270126000200:approval_decision_identity", "20270126000300:microsoft_file_management_followup"]);
       const orderA = await fp();
@@ -144,14 +148,14 @@ describe("row 91 forward reconciliation and C independence", () => {
       expect(g(m, "both packages installed")).toMatch(/records both under different versions/);
       await fresh();
       await db.applyMigration(FOLLOWUP);
-      await db.seed(C_SQL!);                                              // opposite order
+      await db.seed(C_SQL);                                              // opposite order
       expect((await fp()).bodies).toBe(orderA.bodies);
     });
 
     it("i. the OLD duplicate version really cannot be recorded twice (why the follow-up moved): the old revision and C under 20270126000200 collide in the ledger", async () => {
       await fresh();
-      await runLedger("20270126000200", "approval_decision_identity", C_SQL!);
-      await expect(runLedger("20270126000200", "microsoft_file_management_followup", OLD_SQL!)).rejects.toThrow(/duplicate key|schema_migrations_pkey/);
+      await runLedger("20270126000200", "approval_decision_identity", C_SQL);
+      await expect(runLedger("20270126000200", "microsoft_file_management_followup", OLD_SQL)).rejects.toThrow(/duplicate key|schema_migrations_pkey/);
     });
   });
 });
