@@ -17,6 +17,7 @@
     "build:jarvis-knowledge": "node scripts/build-jarvis-knowledge.mjs",
     "check:jarvis-knowledge": "node scripts/build-jarvis-knowledge.mjs --check",
     "check:launch-batch": "node scripts/build-launch-batch.mjs --check",
+    "check:b-install-atomic": "node scripts/build-b-install-atomic.mjs --check",
     "db:types": "supabase gen types typescript --local > apps/web/src/types/database.types.ts"
   },
   "devDependencies": {

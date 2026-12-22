@@ -1,0 +1,183 @@
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RlsTestDatabase } from "../src/harness";
+
+// Round 5c (LOCAL): owner pack 51 = row 89 + row 91 installed all-or-nothing in ONE transaction on a clean database (the manual owner route). Disposable PostgreSQL only; fictional/no data.
+// Proves: the generated file equals its sources (drift fails), success under the HOSTED DEFAULT privileges (all objects, effective grants equal intent for anon, authenticated and service_role),
+// a forced failure leaves NO partial installation, the guard refuses a non-clean database, and no history row / Session C text is ever part of it.
+const DIR = path.dirname(new URL(import.meta.url).pathname);
+const REPO = path.join(DIR, "../../..");
+const MIG = (n: string) => readFileSync(path.join(REPO, "supabase/migrations", n), "utf8");
+const SQL = (n: string) => readFileSync(path.join(REPO, "supabase/manual-sql", n), "utf8");
+const MINE = "20270126000100_microsoft_file_management.sql";
+const FOLLOWUP = "20270126000300_microsoft_file_management_followup.sql";
+const PACK51 = SQL("crm_file_pilot_51_b_install_atomic.sql");
+const P41 = SQL("crm_file_pilot_41_cloud_files_verify_readonly.sql");
+const OUTFILE = path.join(REPO, ".proof-out5c/atomic-counts.txt");
+const note = (s: string) => { mkdirSync(path.dirname(OUTFILE), { recursive: true }); appendFileSync(OUTFILE, s + "\n"); };
+type Row = Record<string, unknown>;
+const rowsOf = (out: unknown): Row[] => ((Array.isArray(out) ? out : [out]) as { rows?: Row[] }[]).flatMap((r) => r.rows ?? []);
+const INTENT = [...P41.matchAll(/^\s*\('(public\.[^']+)',\s*'(?:[^']|'')*',\s*(true|false),\s*(true|false)\)/gm)].map((m) => ({ sig: m[1]!, app: m[2] === "true", server: m[3] === "true" }));
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+describe("pack 51 generated file: equals its sources, nothing else", () => {
+  it("is exactly what scripts/build-b-install-atomic.mjs generates; both migrations are embedded byte for byte (row 89 sha256 unchanged); it fails when either source changes", async () => {
+    const mod = (await import(pathToFileURL(path.join(REPO, "scripts/build-b-install-atomic.mjs")).href)) as { build: () => string; embeddedBodies: (t: string) => { row89: string; row91: string } };
+    expect(PACK51).toBe(mod.build());
+    const b = mod.embeddedBodies(PACK51);
+    expect(b.row89).toBe(MIG(MINE));
+    expect(b.row91).toBe(MIG(FOLLOWUP));
+    expect(sha(MIG(MINE))).toBe("94b45a76c56df91b9c90d6f5d3f3f73e3ba8157b8771bad3e17c2aacbdb8b251");
+    expect(PACK51).toContain(`sha256 ${sha(MIG(MINE))}`);
+    expect(PACK51).toContain(`sha256 ${sha(MIG(FOLLOWUP))}`);
+    expect(PACK51).toContain(`sha256 ${sha(P41)}`);
+    // drift detection: a changed source byte changes the generated text (so the committed file would no longer equal the rebuild)
+    expect(PACK51.replace(MIG(FOLLOWUP), MIG(FOLLOWUP) + "\n-- drift")).not.toBe(PACK51);
+  });
+
+  it("holds one transaction (begin ... commit once), never writes a history row, never contains Session C's migration, and the two migration files stay independent versions", () => {
+    const code = PACK51.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n");
+    expect((code.match(/^begin;$/gm) ?? []).length).toBe(1);
+    expect((code.match(/^commit;$/gm) ?? []).length).toBe(1);
+    expect(code).not.toMatch(/insert\s+into\s+supabase_migrations|schema_migrations/i);
+    expect(PACK51).not.toMatch(/approval_decide_internal|approval_decision_identity/);
+    expect(MIG(FOLLOWUP)).not.toBe(MIG(MINE));
+  });
+
+  it("the transaction-unsafe statements are absent from both embedded files (no concurrently, no enum add value, no own transaction control)", () => {
+    for (const t of [MIG(MINE), MIG(FOLLOWUP)]) { expect(t).not.toMatch(/concurrently/i); expect(t).not.toMatch(/^\s*(begin|commit|rollback)\s*;/im); }
+  });
+});
+
+describe("pack 51 on a clean disposable database that starts from the HOSTED DEFAULT privileges", () => {
+  let db: RlsTestDatabase;
+  const q = async (sql: string) => rowsOf(await db.seed(sql));
+  const client = async () => { const u = new URL(process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres"); u.pathname = `/${db.dbName}`; const c = new Client({ connectionString: u.toString() }); await c.connect(); return c; };
+  // everything the two migrations can leave behind, as counts and hashes (catalog only)
+  const footprint = async () => JSON.stringify((await q(`select
+      (select count(*) from pg_proc where pronamespace = 'public'::regnamespace) fns,
+      (select md5(string_agg(oid::regprocedure::text || md5(prosrc) || coalesce(proacl::text, ''), ',' order by oid::regprocedure::text)) from pg_proc where pronamespace = 'public'::regnamespace) fn_md5,
+      (select count(*) from pg_class where relnamespace = 'public'::regnamespace) rels,
+      (select md5(string_agg(c.relname || coalesce(c.relacl::text, ''), ',' order by c.relname)) from pg_class c where c.relnamespace = 'public'::regnamespace) rel_acl_md5,
+      (select count(*) from pg_attribute a join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and a.attnum > 0 and not a.attisdropped) cols,
+      (select count(*) from pg_trigger where not tgisinternal) triggers,
+      (select count(*) from pg_constraint where connamespace = 'public'::regnamespace) cons,
+      (select count(*) from pg_policy) policies,
+      (select count(*) from pg_index i join pg_class c on c.oid = i.indrelid where c.relnamespace = 'public'::regnamespace) idx`))[0]);
+  const runPack = async (text: string) => { const c = await client(); try { return await c.query(text); } finally { await c.query("rollback").catch(() => undefined); await c.end(); } };
+  const fresh = async () => { if (db) await db.teardown(); db = new RlsTestDatabase(); await db.setupBefore(MINE, { supabaseDefaults: "hosted" }); };
+  const mismatches = async () => {
+    const out: string[] = [];
+    for (const f of INTENT) {
+      if (!(await q(`select to_regprocedure('${f.sig}') is not null as e`))[0]!.e) { out.push(`${f.sig} missing`); continue; }
+      for (const [role, want] of [["anon", false], ["authenticated", f.app], ["service_role", f.server]] as const) {
+        const got = (await q(`select has_function_privilege('${role}', '${f.sig}', 'execute') as r`))[0]!.r as boolean;
+        if (got !== want) out.push(`${f.sig} ${role} want ${want} got ${got}`);
+      }
+    }
+    return out;
+  };
+  afterAll(async () => { if (db) await db.teardown(); });
+
+  it("SUCCESS: one run commits, the result row says so, every object exists, no history row is written, effective grants equal the intent for anon, authenticated and service_role, pack 41 is all ok", async () => {
+    await fresh();
+    const before = await footprint();
+    const res = await runPack(PACK51) as unknown as { rows: Row[] }[];
+    expect(res.flatMap((r) => r.rows ?? []).some((r) => String(r.result).startsWith("B install: committed"))).toBe(true);
+    expect(await footprint()).not.toBe(before);
+    for (const sig of ["crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)", "proj_file_plan_usable(uuid,uuid)", "proj_plan_file_choices(uuid)", "file_protected_verification_set(uuid,text,text,text,text,text,text)"])
+      expect((await q(`select to_regprocedure('public.${sig}') is not null as e`))[0]!.e, sig).toBe(true);
+    expect((await q(`select to_regclass('supabase_migrations.schema_migrations') is null as none`))[0]!.none).toBe(true);   // no history table was created or written
+    expect(await mismatches()).toEqual([]);
+    const v41 = (await q(P41)).filter((r) => r.check_name);
+    expect(v41.filter((r) => !String(r.result).startsWith("ok")), "pack 41 rows that are not ok").toEqual([]);
+    const unique = new Set(INTENT.map((f) => f.sig));
+    const excluded = INTENT.filter((f) => !f.server), kept = INTENT.filter((f) => f.server);
+    note(`SUCCESS (hosted defaults): pack 41 rows ${v41.length}, all ok; intent entries ${INTENT.length} covering ${unique.size} unique functions (crm_cloud_file_record twice); excluded from server access ${new Set(excluded.map((f) => f.sig)).size} (${excluded.length} entries), retaining it ${new Set(kept.map((f) => f.sig)).size} (${kept.length} entries); grant mismatches 0`);
+    const sr = (await q(`select count(*)::int n from unnest(array[${[...unique].map((s) => `'${s}'`).join(",")}]) s where has_function_privilege('service_role', s, 'execute')`))[0]!.n;
+    note(`effective service_role execute among the ${unique.size}: ${sr} (the ${new Set(kept.map((f) => f.sig)).size} that retain it)`);
+    expect(INTENT.length).toBe(51);
+    expect(unique.size).toBe(50);
+    expect(excluded.length).toBe(39);
+    expect(new Set(kept.map((f) => f.sig)).size).toBe(11);   // 11 unique functions retain server access (crm_cloud_file_record is listed twice)
+    expect(new Set(excluded.map((f) => f.sig)).size).toBe(39);
+    expect(sr).toBe(11);
+  }, 240_000);
+
+  it("a committed row 89 ALONE is not enough: under the hosted defaults service_role can run functions pack 41 lists as not server-callable (what pack 51 prevents)", async () => {
+    await fresh();
+    await db.applyMigration(MINE);
+    const bad = (await mismatches()).filter((m) => m.includes("service_role"));
+    expect(bad.length).toBeGreaterThan(0);
+    note(`ROW 89 ALONE (hosted defaults): ${bad.length} service_role grant mismatches (and the row 91 functions missing); pack 51 leaves none`);
+  }, 240_000);
+
+  it("FORCED FAILURE 1 (an injected failing check at the end): the whole transaction aborts, the catalog footprint is IDENTICAL to before (zero objects, zero grant changes), nothing is committed", async () => {
+    await fresh();
+    const before = await footprint();
+    const injected = PACK51.replace("  where result not like 'ok%';", "  where result like 'ok%';");   // every row is now a failure
+    expect(injected).not.toBe(PACK51);
+    await expect(runPack(injected)).rejects.toThrow(/B install ABORTED, nothing is installed/);
+    expect(await footprint()).toBe(before);
+    expect((await q(`select to_regprocedure('public.crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)') is null as gone`))[0]!.gone).toBe(true);
+    note("FORCED FAILURE 1: footprint identical before and after (functions, relations, columns, triggers, constraints, policies, indexes, function and relation ACL hashes)");
+  }, 240_000);
+
+  it("FORCED FAILURE 2 (a conflicting pre-existing object the guard does not name: a second overload of crm_file_cloud_states): row 89 and row 91 run, pack 41's 'exactly once' check refuses, everything rolls back", async () => {
+    await fresh();
+    await db.seed("create function public.crm_file_cloud_states(p_x text) returns int language sql as $$ select 1 $$");
+    const before = await footprint();
+    await expect(runPack(PACK51)).rejects.toThrow(/B install ABORTED, nothing is installed: \d+ verification row\(s\) are not ok/);
+    expect(await footprint()).toBe(before);
+    note("FORCED FAILURE 2: footprint identical before and after");
+  }, 240_000);
+
+  it("FORCED FAILURE 3 (a statement of row 91 fails after row 89 succeeded): nothing of row 89 remains either", async () => {
+    await fresh();
+    const before = await footprint();
+    const broken = PACK51.replace("-- ===== END MIGRATION 20270126000300_microsoft_file_management_followup.sql =====", "select 1 / 0;\n-- ===== END MIGRATION 20270126000300_microsoft_file_management_followup.sql =====");
+    await expect(runPack(broken)).rejects.toThrow(/division by zero/);
+    expect(await footprint()).toBe(before);
+    note("FORCED FAILURE 3: footprint identical before and after");
+  }, 240_000);
+
+  it("GUARD: a database that already has row 89 (or any of its objects) is refused with STOP and nothing is changed", async () => {
+    await fresh();
+    await db.applyMigration(MINE);
+    const before = await footprint();
+    await expect(runPack(PACK51)).rejects.toThrow(/STOP \(nothing was changed\): this is not a clean baseline.*crm_cloud_file_record/s);
+    expect(await footprint()).toBe(before);
+    note("GUARD: refused on a database with row 89, footprint unchanged");
+  }, 240_000);
+
+  it("GUARD: a database without rows 82 to 86 is refused (prerequisites) and nothing is changed", async () => {
+    await fresh();
+    await db.seed("drop table crm_file_cloud_claims cascade");
+    const before = await footprint();
+    await expect(runPack(PACK51)).rejects.toThrow(/STOP \(nothing was changed\): the rows row 89 needs/);
+    expect(await footprint()).toBe(before);
+  }, 240_000);
+});
+
+describe("pack 41 on the plain test harness (blanket test grant) versus the clean targeted check", () => {
+  let plain: RlsTestDatabase, clean: RlsTestDatabase;
+  beforeAll(async () => {
+    plain = new RlsTestDatabase(); await plain.setup();   // every migration, then the harness's BLANKET test grant (this is what produced 67 of 68)
+    clean = new RlsTestDatabase(); await clean.setupBefore(MINE, { supabaseDefaults: "hosted" }); await clean.seed(PACK51);
+  }, 300_000);
+  afterAll(async () => { await plain.teardown(); await clean.teardown(); });
+  it("the harness database gives one row that is not ok (its blanket grant of every function to service_role); the clean database installed by pack 51 gives every row ok", async () => {
+    const a = rowsOf(await plain.seed(P41)).filter((r) => r.check_name), b = rowsOf(await clean.seed(P41)).filter((r) => r.check_name);
+    const notOkPlain = a.filter((r) => !String(r.result).startsWith("ok"));
+    note(`pack 41 rows: harness (blanket test grant) ${a.length - notOkPlain.length}/${a.length} ok, not ok: ${notOkPlain.map((r) => String(r.check_name).slice(0, 70)).join(" | ")}`);
+    note(`pack 41 rows: clean database through pack 51 ${b.length}/${b.length} ok`);
+    expect(b.filter((r) => !String(r.result).startsWith("ok"))).toEqual([]);
+    expect(b.length).toBe(a.length);
+    expect(a.length).toBe(68);
+    expect(notOkPlain.length).toBe(1);                 // 67 of 68 in the harness; the row is the harness grant, not a defect of the migrations
+  });
+});

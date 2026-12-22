@@ -1,5 +1,9 @@
 -- READ-ONLY. Run AFTER migration 20270126000100 (install-order row 89) on the hosted database (owner order: pack 40, pack 42 as the baseline, the migration, THIS pack, pack 42 again and compare). Changes nothing.
 -- Rows that start with 'row 91' check the follow-up migration 20270126000300 (install-order row 91): MISSING there only means row 91 is not installed yet.
+-- SCOPE (checked against the lists below): 51 function entries covering 50 unique functions (crm_cloud_file_record appears twice, once as row 89 and once as the row 91 restatement); 39 of them are NOT callable by the server role
+-- (service_role) and 11 retain that access. Row 91 section 4 revokes service_role execute from exactly those 39 signatures; there is no separate permission migration. On a hosted project row 89 ALONE leaves the default service_role
+-- grant on those functions, so this pack reports them as EXPOSED until row 91 is installed: a committed row 89 alone is insufficient. The owner pack crm_file_pilot_51_b_install_atomic.sql installs rows 89 and 91 in ONE transaction and
+-- embeds THIS pack's checks verbatim (any row that is not ok aborts that transaction before COMMIT). On the plain test harness (blanket test grant) one row, the first (tables owner/server only), reads not ok: that is the harness grant.
 -- Every row should say ok. A switch that is ON, or a verification that exists, is reported as an owner decision (not a fault). The last rows check each function BY SIGNATURE: it exists, carries the new body
 -- (the marker text), and has the intended privilege (the app role runs only the answer functions; every writer is service-only or owner-only; nothing is open to anon).
 select 'new tables exist and are owner/server only (no select, insert, update or delete for the app roles)' as check_name,

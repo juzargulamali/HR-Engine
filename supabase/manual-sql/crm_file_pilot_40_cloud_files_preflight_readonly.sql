@@ -1,5 +1,6 @@
 -- READ-ONLY. Run BEFORE migration 20270126000100 (Microsoft file management, install-order row 89) on the hosted database. Changes nothing. Output is counts and yes/no only (no names, e-mails or identifiers).
 -- Every row should say ok or an expected value. "INSTALL FIRST" means an earlier pilot row (82 to 86) is missing; "already installed" means run the verify pack (41) instead.
+-- On a CLEAN baseline (pack 50 says CLASSIFICATION CLEAN) rows 89 and 91 are installed together, all or nothing, by crm_file_pilot_51_b_install_atomic.sql; if either is already installed STOP and use pack 50 (never that file).
 -- The LIVE restricted pilot is expected to be ACTIVE (switch ON, one founder, one enquiry): this pack only REPORTS that, it never requires it and never changes it. The migration is additive: it enrols nobody,
 -- switches nothing, and leaves every row below exactly as it is (pack 42 proves that: run it before and after and compare).
 select 'earlier pilot migrations present (rows 82 to 86)' as check_name,

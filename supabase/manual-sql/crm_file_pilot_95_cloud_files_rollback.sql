@@ -1,5 +1,8 @@
 -- OWNER-RUN. CHANGES THE DATABASE. GUARDED ROLLBACK of migration 20270126000100 (Microsoft file management). Read this whole header first.
 --
+-- ORDER AND LIMITS (Round 5c): row 91 (20270126000300) is always installed together with row 89 (pack 51 does both in one transaction on a clean database); this pack refuses while row 91 is installed, so run pack 96 first.
+-- PACK 96 DOES NOT RESTORE the stricter service_role grants that row 91 section 4 removed (and a committed row 89 alone is insufficient for that reason). PACK 43'S AUDIT BLOCKS THIS PACK PERMANENTLY, EVEN AFTER PACK 44. Any rollback trial
+-- of this pack (refusal, clean rollback, reinstall) is DISPOSABLE-ONLY: never rehearse it on a shared or hosted database.
 -- WHAT IT DOES: restores the exact function bodies that were installed before (extracted from migrations 20270107000100 .. 20270124000700, last definition of each), drops everything that migration added
 -- (tables file_cloud_audit and proj_output_copy_attempts, the new columns, constraints, triggers, indexes and functions) and puts back the old file-kind check and the old NOT NULL rules. It does NOT touch the restricted pilot:
 -- the Microsoft switch, approved roots, enrolled people and records, workspaces, the pilot audit and every Supabase file stay exactly as they are.
