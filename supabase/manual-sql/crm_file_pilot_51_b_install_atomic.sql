@@ -3,32 +3,325 @@
 -- aborts before COMMIT). There is no committed state in which row 89 is installed without row 91's server-role privilege correction.
 --   embedded unchanged: supabase/migrations/20270126000100_microsoft_file_management.sql  (114193 bytes, sha256 94b45a76c56df91b9c90d6f5d3f3f73e3ba8157b8771bad3e17c2aacbdb8b251)
 --   embedded unchanged: supabase/migrations/20270126000300_microsoft_file_management_followup.sql  (26244 bytes, sha256 2009fd90194167bbd1062f331f4c0fc45e897b38ed97a23ef9406cc303b584f3)
---   checks embedded verbatim: supabase/manual-sql/crm_file_pilot_41_cloud_files_verify_readonly.sql  (17102 bytes, sha256 8673a5aef9a534fc2fd1512e522a1d9ffc3b548daf5df37bf7c096eba74c2e24)
--- WHEN TO USE IT. Only on a CLEAN BASELINE: pack 50 says CLASSIFICATION CLEAN with "row 89 base absent" and the follow-up absent (and pack 40 has been read). The guard below REFUSES (and changes nothing) if any object of row 89 or row 91 already exists:
--- then STOP and send pack 50's output to the reviewer (forward reconciliation, never this file). A committed row 89 ALONE is NOT enough: always install row 91 with it (this file does both). Pack 96 will not restore the stricter
+--   checks embedded verbatim: supabase/manual-sql/crm_file_pilot_41_cloud_files_verify_readonly.sql  (17167 bytes, sha256 f506aacfd0691c901cc79b5bb2daccf66f0ad73840eb1e88a9a6c024b3f234d0)
+-- WHEN TO USE IT. Only on a CLEAN BASELINE: pack 50 says CLASSIFICATION CLEAN with "row 89 base absent" and the follow-up absent (and pack 40 has been read). The guard below IS pack 50's classification (the same text, embedded unchanged) and REFUSES
+-- (changing nothing) unless it says CLEAN with both absent: a STOP, a stale history record, a partial or existing row 89, an unrecognised or missing earlier definition: then STOP and send pack 50's output to the reviewer (forward reconciliation, never this file). A committed row 89 ALONE is NOT enough: always install row 91 with it (this file does both). Pack 96 will not restore the stricter
 -- server-role grants this file leaves in place, and pack 43's audit permanently blocks pack 95 even after pack 44.
 -- WHAT IT DOES NOT DO. It does not install Session C's migration (separate path, row 90), writes NO migration-history row (the Supabase history table is never touched; if your route needs a history row that is a separate owner decision),
 -- switches nothing ON, enrols nobody. Where a tooling route (the Supabase CLI applying the two files one by one) cannot give the same guarantee it is HELD for this package: use this file for the manual owner route.
--- HOW: paste the whole file into the SQL editor and run it ONCE. A result row  'B install: committed'  means every check passed. An error means nothing was installed; copy the message to the reviewer.
+-- HOW: paste the whole file into the SQL editor and run it ONCE. The last statement runs only AFTER the commit succeeded and returns the row  'B install: committed'. An error at any point means nothing was installed (the transaction
+-- never reached COMMIT); copy the message to the reviewer.
 begin;
 
--- ===== GUARD (clean baseline only) =====
+-- ===== GUARD: pack 50's classification (shared, embedded unchanged); installs only on a CLEAN database with row 89 and the follow-up both absent =====
 do $guard$
-declare found text;
+declare v_code text; v_base text; v_b text; v_agree text; v_hist text; v_have int; v_total int; v_why text;
 begin
-  select string_agg(x, ', ') into found from (
-    select 'function ' || f as x from unnest(array['crm_cloud_file_record','proj_cloud_file_record','proj_file_plan_usable','crm_cloud_observe','proj_plan_file_choices','file_protected_verification_set','proj_copy_attempt_start','cloud_file_extension']) f
-      where exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = f)
-    union all select 'table ' || t from unnest(array['file_cloud_audit','proj_output_copy_attempts']) t where to_regclass('public.' || t) is not null
-    union all select 'column file_integration_settings.cloud_files_enabled' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.file_integration_settings') and a.attname = 'cloud_files_enabled' and not a.attisdropped)
-    union all select 'column proj_files.cloud_workspace_id' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.proj_files') and a.attname = 'cloud_workspace_id' and not a.attisdropped)
-    union all select 'column crm_files.cloud_workspace_id' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.crm_files') and a.attname = 'cloud_workspace_id' and not a.attisdropped)
-  ) s;
-  if found is not null then
-    raise exception 'STOP (nothing was changed): this is not a clean baseline, these objects of row 89 or row 91 already exist: %. Run pack 50 and send its output to the reviewer; do not use this file here.', found;
-  end if;
-  if to_regclass('public.crm_file_cloud_claims') is null or to_regclass('public.file_workspaces') is null or to_regprocedure('public.crm_file_cloud_states(uuid)') is null or to_regprocedure('public.proj_file_usable(uuid,uuid)') is null then
-    raise exception 'STOP (nothing was changed): the rows row 89 needs (82 to 86) are not installed; install them first (pack 40 reports it).';
+  with
+-- ===== BEGIN SHARED CLASSIFICATION =====
+-- Everything from here to END SHARED CLASSIFICATION is ONE decision: node scripts/build-b-install-atomic.mjs embeds it UNCHANGED, character for character, in pack 51 (the all-or-nothing install), which runs it
+-- before either migration and refuses unless it says CLEAN with the row 89 base and the follow-up both absent. Edit it only here, then regenerate pack 51 (a drift check and a test fail otherwise).
+obj as (
+  select * from (values
+    ('public.crm_file_cloud_states(uuid)',                                                              'v_cloud',                  '3dd291a723a951752baeb85aeab35225', true,  'adc48f006a2fb920d7a9c78227d87cf8'),
+    ('public.crm_cloud_observe(uuid,text,text,text,text,bigint,uuid,boolean)',                          'p_replace',                'b9aa1de8072974b0d5e0870616fcc19b', false, null),
+    ('public.crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)',          'crm_cloud_observe',        'e1b21bd84c24e3937bae2fab4f892f8f', false, 'db651174c20bbd501ebd57a68d5ab3cb'),
+    ('public.proj_file_plan_usable(uuid,uuid)',                                                         'submission_export',        '426d5afaa888d93abddfd1f02cc62000', true,  null),
+    ('public.proj_plan_file_choices(uuid)',                                                             'proj_file_plan_usable',    'cef2c8fc022a946d2b82b83fceaf0403', true,  null),
+    ('public.proj_dp_link_file(uuid,text,uuid,uuid,text)',                                              'proj_file_plan_usable',    'eb176d1afb8cf2abe094d64ceff73a55', true,  'cd7b017611c3b988df62c77527966acd'),
+    ('public.proj_dp_os_extras(uuid)',                                                                  'proj_file_plan_usable',    '21ed26c234a8349f9c409065c5c89d38', true,  '1dbdea9f460eb4f67d9ab507770a7080')
+  ) as t(sig, marker, fp, app_can_run, old_fp)
+), cls as (
+  select o.sig, o.marker,
+    case when to_regprocedure(o.sig) is null then 'absent'
+         when not (select p.prosrc ~ o.marker from pg_proc p where p.oid = to_regprocedure(o.sig))
+           then case when o.old_fp is not null and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(o.sig)) = o.old_fp then 'old body'
+                     else 'UNRECOGNISED old body (marker absent, and the definition is none of the known earlier definitions)' end
+         when (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(o.sig)) is distinct from o.fp then 'differing (marker present, definition not identical to this branch)'
+         when has_function_privilege('anon', o.sig, 'execute') or has_function_privilege('authenticated', o.sig, 'execute') is distinct from o.app_can_run
+           then 'differing (follow-up body, privileges differ)'
+         else 'follow-up body' end as state
+  from obj o
+), itm as (
+  -- EVERY object row 89 CREATES (not the ones it restates), derived mechanically: the catalog of a database before row 89 compared with the same database after row 89 (functions, tables, columns added to EXISTING tables,
+  -- indexes, triggers, constraints; a test recomputes this diff and fails if this list differs). Objects that exist before row 89 are NOT in it. 'kindchk' = an existing kind check that row 89 widens to allow 'cloud'.
+  select t.k, t.a, t.b, case t.k
+      when 'fn' then to_regprocedure(t.a) is not null
+      when 'tbl' then to_regclass('public.' || t.a) is not null
+      when 'col' then exists (select 1 from pg_attribute x where x.attrelid = to_regclass('public.' || t.a) and x.attname = t.b and not x.attisdropped)
+      when 'idx' then exists (select 1 from pg_class x where x.relnamespace = 'public'::regnamespace and x.relkind = 'i' and x.relname = t.a)
+      when 'trg' then exists (select 1 from pg_trigger x where x.tgrelid = to_regclass('public.' || t.a) and x.tgname = t.b and not x.tgisinternal)
+      when 'con' then exists (select 1 from pg_constraint x where x.conrelid = to_regclass('public.' || t.a) and x.conname = t.b)
+      when 'kindchk' then exists (select 1 from pg_constraint x where x.conrelid = to_regclass('public.' || t.a) and x.conname = t.b and pg_get_constraintdef(x.oid) like '%cloud%')
+    end as present
+  from (values
+    ('fn', 'public.cloud_file_extension(text)', null),
+    ('fn', 'public.cloud_file_extension_allowed(text)', null),
+    ('fn', 'public.cloud_file_name_valid(text)', null),
+    ('fn', 'public.cloud_file_row_guard()', null),
+    ('fn', 'public.cloud_same_content(text,text,text,bigint,text,text,text,bigint)', null),
+    ('fn', 'public.crm_cloud_file_open(uuid)', null),
+    ('fn', 'public.crm_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)', null),
+    ('fn', 'public.crm_cloud_not_commercial_guard()', null),
+    ('fn', 'public.file_cloud_audit_frozen()', null),
+    ('fn', 'public.file_cloud_company_on(uuid)', null),
+    ('fn', 'public.file_cloud_enabled(text,uuid)', null),
+    ('fn', 'public.file_cloud_protected_ok(text,uuid)', null),
+    ('fn', 'public.file_cloud_require(text,uuid,boolean)', null),
+    ('fn', 'public.file_protected_verification_clear(uuid)', null),
+    ('fn', 'public.file_protected_verification_set(uuid,text,text,text,text,text,text)', null),
+    ('fn', 'public.file_protected_verification_state(uuid)', null),
+    ('fn', 'public.file_protected_verification_valid(uuid)', null),
+    ('fn', 'public.file_settings_cloud_audit()', null),
+    ('fn', 'public.file_settings_verification_guard()', null),
+    ('fn', 'public.proj_cloud_actor_submission(uuid,uuid)', null),
+    ('fn', 'public.proj_cloud_approval_precheck(uuid,uuid,text,text,text,text,text)', null),
+    ('fn', 'public.proj_cloud_copy_register(uuid,uuid,integer,text,text,text,text,bigint,text,text,text,text,bigint,text,timestamp with time zone,boolean)', null),
+    ('fn', 'public.proj_cloud_file_open(uuid)', null),
+    ('fn', 'public.proj_cloud_file_record(uuid,uuid,text,text,text,text,bigint,text,text,text,text)', null),
+    ('fn', 'public.proj_cloud_submit_check(uuid,uuid)', null),
+    ('fn', 'public.proj_copy_attempt_mark(uuid,uuid,integer,text)', null),
+    ('fn', 'public.proj_copy_attempt_note_destination(uuid,uuid,integer,text)', null),
+    ('fn', 'public.proj_copy_attempt_note_folder(uuid,uuid,integer,text,text)', null),
+    ('fn', 'public.proj_copy_attempt_resume(uuid,uuid)', null),
+    ('fn', 'public.proj_copy_attempt_start(uuid,uuid,text)', null),
+    ('fn', 'public.proj_copy_attempt_state(uuid)', null),
+    ('fn', 'public.proj_output_cloud_guard()', null),
+    ('fn', 'public.proj_output_versions_summary(uuid[])', null),
+    ('fn', 'public.proj_pilot_decide_approved_meta(uuid,uuid,text,text,text,text,bigint,text,boolean)', null),
+    ('fn', 'public.proj_pilot_submission_claim_meta(uuid,text,uuid,text,text,text,text,bigint,text)', null),
+    ('fn', 'public.proj_pilot_submit_task_output_meta(uuid,uuid,integer,text,text,integer,uuid,boolean)', null),
+    ('fn', 'public.proj_task_latest_output(uuid)', null),
+    ('tbl', 'file_cloud_audit', null),
+    ('tbl', 'proj_output_copy_attempts', null),
+    ('col', 'crm_file_clearances', 'cloud_item_id'),
+    ('col', 'crm_file_clearances', 'cloud_revision'),
+    ('col', 'crm_file_clearances', 'cloud_workspace_id'),
+    ('col', 'crm_files', 'cloud_etag'),
+    ('col', 'crm_files', 'cloud_item_id'),
+    ('col', 'crm_files', 'cloud_origin'),
+    ('col', 'crm_files', 'cloud_revision'),
+    ('col', 'crm_files', 'cloud_workspace_id'),
+    ('col', 'file_integration_settings', 'cloud_files_enabled'),
+    ('col', 'file_integration_settings', 'protected_verified_at'),
+    ('col', 'file_integration_settings', 'protected_verified_by'),
+    ('col', 'file_integration_settings', 'protected_verified_library'),
+    ('col', 'file_integration_settings', 'protected_verified_note'),
+    ('col', 'file_integration_settings', 'protected_verified_root'),
+    ('col', 'file_integration_settings', 'protected_verified_site'),
+    ('col', 'file_integration_settings', 'protected_verified_tenant'),
+    ('col', 'proj_files', 'cloud_ctag'),
+    ('col', 'proj_files', 'cloud_etag'),
+    ('col', 'proj_files', 'cloud_item_id'),
+    ('col', 'proj_files', 'cloud_origin'),
+    ('col', 'proj_files', 'cloud_revision'),
+    ('col', 'proj_files', 'cloud_workspace_id'),
+    ('col', 'proj_output_approval_checks', 'evidence_kind'),
+    ('col', 'proj_output_approval_checks', 'protected_ctag'),
+    ('col', 'proj_output_approval_checks', 'protected_etag'),
+    ('col', 'proj_output_approval_checks', 'protected_item_id'),
+    ('col', 'proj_output_approval_checks', 'protected_size'),
+    ('col', 'proj_output_approval_checks', 'visibility_basis_at'),
+    ('col', 'proj_output_approval_checks', 'visibility_basis_by'),
+    ('col', 'proj_output_approval_checks', 'visibility_incomplete'),
+    ('col', 'proj_output_pilot_submissions', 'evidence_kind'),
+    ('col', 'proj_output_pilot_submissions', 'source_ctag'),
+    ('col', 'proj_output_pilot_submissions', 'source_etag'),
+    ('col', 'proj_output_pilot_submissions', 'source_size'),
+    ('col', 'proj_output_pilot_submissions', 'visibility_basis_at'),
+    ('col', 'proj_output_pilot_submissions', 'visibility_basis_by'),
+    ('col', 'proj_output_pilot_submissions', 'visibility_incomplete'),
+    ('col', 'proj_output_protected_copies', 'attempt_no'),
+    ('col', 'proj_output_protected_copies', 'evidence_kind'),
+    ('col', 'proj_output_protected_copies', 'protected_ctag'),
+    ('col', 'proj_output_protected_copies', 'protected_etag'),
+    ('col', 'proj_output_protected_copies', 'source_ctag'),
+    ('col', 'proj_output_protected_copies', 'source_etag'),
+    ('col', 'proj_output_protected_copies', 'visibility_basis_at'),
+    ('col', 'proj_output_protected_copies', 'visibility_basis_by'),
+    ('col', 'proj_output_protected_copies', 'visibility_incomplete'),
+    ('col', 'proj_pilot_submission_claims', 'evidence_kind'),
+    ('col', 'proj_pilot_submission_claims', 'source_ctag'),
+    ('col', 'proj_pilot_submission_claims', 'source_etag'),
+    ('col', 'proj_pilot_submission_claims', 'source_size'),
+    ('idx', 'uq_crm_files_cloud_live', null),
+    ('idx', 'uq_proj_files_cloud_live', null),
+    ('idx', 'uq_proj_protected_copy_meta_dest', null),
+    ('trg', 'crm_files', 'cloud_file_row_guard'),
+    ('trg', 'crm_proposals', 'crm_cloud_not_commercial_guard'),
+    ('trg', 'crm_quotation_lines', 'crm_cloud_not_commercial_guard'),
+    ('trg', 'file_cloud_audit', 'file_cloud_audit_frozen'),
+    ('trg', 'file_integration_settings', 'file_settings_cloud_audit'),
+    ('trg', 'file_integration_settings', 'file_settings_verification_guard'),
+    ('trg', 'proj_files', 'cloud_file_row_guard'),
+    ('trg', 'proj_task_output_versions', 'proj_output_cloud_guard'),
+    ('con', 'crm_file_clearances', 'crm_file_clearances_cloud_workspace_id_fkey'),
+    ('con', 'crm_file_clearances', 'crm_file_clearances_shape'),
+    ('con', 'crm_files', 'crm_files_cloud_shape'),
+    ('con', 'crm_files', 'crm_files_cloud_workspace_id_fkey'),
+    ('con', 'file_integration_settings', 'file_integration_protected_verification_shape'),
+    ('con', 'proj_files', 'proj_files_cloud_shape'),
+    ('con', 'proj_files', 'proj_files_cloud_workspace_id_fkey'),
+    ('con', 'proj_output_approval_checks', 'proj_output_approval_checks_evidence_kind_check'),
+    ('con', 'proj_output_approval_checks', 'proj_output_approval_checks_evidence_shape'),
+    ('con', 'proj_output_approval_checks', 'proj_output_approval_checks_visibility_basis'),
+    ('con', 'proj_output_pilot_submissions', 'proj_output_pilot_submissions_evidence_kind_check'),
+    ('con', 'proj_output_pilot_submissions', 'proj_output_pilot_submissions_evidence_shape'),
+    ('con', 'proj_output_pilot_submissions', 'proj_output_pilot_submissions_source_size_check'),
+    ('con', 'proj_output_pilot_submissions', 'proj_output_pilot_submissions_visibility_basis'),
+    ('con', 'proj_output_protected_copies', 'proj_output_protected_copies_evidence_kind_check'),
+    ('con', 'proj_output_protected_copies', 'proj_output_protected_copies_evidence_shape'),
+    ('con', 'proj_output_protected_copies', 'proj_output_protected_copies_visibility_basis'),
+    ('con', 'proj_pilot_submission_claims', 'proj_pilot_submission_claims_evidence_kind_check'),
+    ('con', 'proj_pilot_submission_claims', 'proj_pilot_submission_claims_evidence_shape'),
+    ('con', 'proj_pilot_submission_claims', 'proj_pilot_submission_claims_source_size_check'),
+    ('kindchk', 'proj_files', 'proj_files_kind_check'),
+    ('kindchk', 'crm_files', 'crm_files_kind_check')
+  ) as t(k, a, b)
+), req as (
+  -- REQUIRED PREDECESSORS: functions rows 59 to 86 define and row 89 restates (and the three the follow-up replaces). pre = md5 of the definition (white space collapsed) BEFORE row 89, post = AFTER row 89, fu = the follow-up
+  -- definition. The hashes come from this branch's migrations (rows 59, 85, 86 and row 89 itself) and were taken on disposable databases. A different hash is accepted ONLY after an independent source review (compare the owner's
+  -- definition with the migration that defines it, then add the hash here and in the test); until then it is UNRECOGNISED and the classification is STOP.
+  select * from (values
+    ('public.crm_file_clear_for_project(uuid,boolean)', '161cb1d3f37e23fa78d2d330440347eb', '7e2e6d903767c51aaf9ad2349ca0b99b', null),
+    ('public.crm_file_is_handover_eligible(uuid)', '49f4759bd0be68272cb0a033089e1b54', 'b7c3a32f80020e6e52444efbf92a7b34', null),
+    ('public.crm_file_request_save(uuid,bigint,text,text,uuid)', '2a96e6ddc0b9e74b3e4eba6f40eda0c7', '90d17da44acd539e1918070a3211eeb1', null),
+    ('public.crm_handover_select_input(uuid,uuid,boolean,text,uuid)', '9a2c2a145c346e8c99368b49fa2ae184', '6da928073bd47388675a78eeb9547ca6', null),
+    ('public.crm_input_still_cleared(uuid,uuid)', '7a652321590471e2cde2a91859629b1c', '7163d16ff3c2d79f0150e75ea317ea45', null),
+    ('public.proj_handover_input_access(uuid,boolean)', '5d714b1816bc2e9b0bd9d454efb969f1', '6c162bfebb7447a94aa5e48069d5dca4', null),
+    ('public.proj_handover_inputs(uuid,boolean)', '2ca589c18b213604fb28631a2619846d', '6e0df839d206589fa076736fbbb139da', null),
+    ('public.proj_pilot_approval_guard()', 'a90c80d27ede4eb554dfacce2d673df3', '486df88719db4e5f675b2d3a4f31eef2', null),
+    ('public.proj_pilot_decide_approved(uuid,uuid,text,text,text)', 'c4a0745be4735f0c183493f86b428d0e', '1558b5edb1a3d6276caa96104e4460c8', null),
+    ('public.proj_pilot_submission_claim(uuid,text,uuid,text,text,text,text)', 'a0c41a3e0947e38371273a593bd8c2fa', '97d7d331452e7fc2bb30d9b51cb5a878', null),
+    ('public.proj_pilot_submit_task_output(uuid,uuid,integer,text,text,integer,uuid,text)', '9d942d2b008e5e573b97e3cc1bc3ecb1', 'e37d2e0f8a61e45c01db99d4d36d9c11', null),
+    ('public.proj_protected_copy_get(uuid)', '314b81226294ab3c04f9feb441f1607d', 'c0d6cf19db737d2ba1f2fb75d269612b', null),
+    ('public.crm_file_cloud_states(uuid)', 'adc48f006a2fb920d7a9c78227d87cf8', 'adc48f006a2fb920d7a9c78227d87cf8', '3dd291a723a951752baeb85aeab35225'),
+    ('public.proj_dp_link_file(uuid,text,uuid,uuid,text)', 'cd7b017611c3b988df62c77527966acd', 'cd7b017611c3b988df62c77527966acd', 'eb176d1afb8cf2abe094d64ceff73a55'),
+    ('public.proj_dp_os_extras(uuid)', '1dbdea9f460eb4f67d9ab507770a7080', '1dbdea9f460eb4f67d9ab507770a7080', '21ed26c234a8349f9c409065c5c89d38')
+  ) as t(sig, pre_md5, post_md5, fu_md5)
+), rq as (
+  select r.*, case when to_regprocedure(r.sig) is null then null
+                   else (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure(r.sig)) end as h
+  from req r
+), rt as (
+  select t as tbl from unnest(array['crm_file_cloud_claims','crm_file_cloud_items','file_workspaces','file_integration_settings','proj_files','crm_files','crm_file_clearances','proj_output_pilot_submissions',
+    'proj_output_protected_copies','proj_output_approval_checks','proj_pilot_submission_claims','proj_task_output_versions','crm_proposals','crm_quotation_lines']) t
+), hist as (
+  select case when not exists (select 1 from pg_namespace where nspname = 'supabase_migrations') then 'missing'
+              when not has_schema_privilege('supabase_migrations', 'usage') then 'unreadable'
+              when to_regclass('supabase_migrations.schema_migrations') is null then 'missing'
+              when not has_table_privilege('supabase_migrations.schema_migrations', 'select') then 'unreadable'
+              else 'readable' end as hstate
+), histtxt as (
+  select case when (select hstate from hist) = 'readable' then coalesce((xpath('//r/text()', query_to_xml(
+                'select coalesce(string_agg(version || '':'' || coalesce(name, ''''), '' ; '' order by version), '''') as r from supabase_migrations.schema_migrations where version in (''20270126000100'', ''20270126000200'', ''20270126000300'')',
+                false, false, '')))[1]::text, '') end as txt
+), c as (
+  select
+    (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'approval_decide_internal') as n_internal,
+    coalesce((select p.prosrc ~* 'approval_decide_internal' from pg_proc p where p.oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')), false) as decide_calls,
+    coalesce((select p.prosrc ~* 'approval_decide_internal' from pg_proc p where p.oid = to_regprocedure('public.recovery_route_request(uuid)')), false) as route_calls
+), s as (
+  select
+    (select count(*) from cls where state = 'follow-up body') as n_exact,
+    (select count(*) from cls where state like 'differing%') as n_diff,
+    (select count(*) from cls where state = 'old body') as n_old,
+    (select count(*) from cls where state = 'absent') as n_abs,
+    (select count(*) from cls where state like 'UNRECOGNISED%') as n_unrec,
+    to_regprocedure('public.proj_file_usable(uuid,uuid)') is not null as usable_exists,
+    coalesce((select p.prosrc ~ 'enginious.cloud_output' from pg_proc p where p.oid = to_regprocedure('public.proj_file_usable(uuid,uuid)')), false) as usable_marker,
+    coalesce((select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.proj_file_usable(uuid,uuid)')), '') as usable_md5,
+    (select count(*) from itm where present) as n_items_present,
+    (select count(*) from itm) as n_items,
+    (select string_agg(a || coalesce('.' || b, ''), ', ' order by k, a) from (select * from itm where present limit 12) z) as items_present_list,
+    (select count(*) from rq where h is null) + (select count(*) from rt where to_regclass('public.' || tbl) is null) as n_pred_missing,
+    (select string_agg(x, ', ') from (select regexp_replace(sig, '^public\.|\(.*$', '', 'g') as x from rq where h is null union all select tbl from rt where to_regclass('public.' || tbl) is null) m) as pred_missing_list,
+    (select count(*) from rq where h is not null and h not in (pre_md5, coalesce(fu_md5, '-'))) as n_unrec_pre,
+    (select count(*) from rq where h is not null and h not in (post_md5, coalesce(fu_md5, '-'))) as n_unrec_post,
+    (select count(*) from rq where h is not null and h not in (pre_md5, post_md5, coalesce(fu_md5, '-'))) as n_unrec_either,
+    (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
+        and p.proname in (select split_part(substr(a, 8), '(', 1) from itm where k = 'fn' union select split_part(substr(sig, 8), '(', 1) from obj)
+        and not exists (select 1 from itm i where i.k = 'fn' and to_regprocedure(i.a)::oid = p.oid)
+        and not exists (select 1 from obj o where to_regprocedure(o.sig)::oid = p.oid)) as n_stray,
+    (select hstate from hist) as hstate,
+    (select txt from histtxt) as htxt,
+    (select (n_internal = 1)::int + decide_calls::int + route_calls::int from c) as c_parts
+), v0 as (
+  select s.*,
+    case when not usable_exists then 'missing'
+         when usable_md5 = '10302cb0d82a284173a92b6b80bb5cc7' then 'post89'
+         when usable_md5 = 'cbfcc1cbc19bef407f1930e3b7dfc65b' then 'pre89'
+         when usable_marker then 'changed'
+         else 'unrecognised' end as usable_state,
+    n_items_present + usable_marker::int as base_markers,
+    n_items + 1 as base_total
+  from s
+), v1 as (
+  select v0.*,
+    case when base_markers = 0 then 'absent' when base_markers = base_total then 'present' else 'incomplete' end as base_state,
+    case when c_parts = 3 then 'present' when c_parts = 0 then 'absent' else 'partial' end as c_verdict,
+    string_to_array(coalesce(htxt, ''), ' ; ') as harr
+  from v0
+), v as (
+  select v1.*,
+    (base_state = 'present') as base_present,
+    case base_state when 'absent' then n_unrec_pre when 'present' then n_unrec_post else n_unrec_either end as n_pred_unrec,
+    ('20270126000100:microsoft_file_management' = any(harr)) as h_100,
+    (select string_agg(regexp_replace(sig, '^public\.|\(.*$', '', 'g'), ', ') from rq where h is not null and h not in (case base_state when 'present' then post_md5 else pre_md5 end, case base_state when 'absent' then pre_md5 else post_md5 end, coalesce(fu_md5, '-'))) as pred_unrec_list,
+    case when base_state = 'absent' and (n_exact + n_diff) > 0 then 'ambiguous'
+         when n_exact = 7 and n_diff = 0 and n_unrec = 0 then 'complete'
+         when n_diff > 0 or n_unrec > 0 then 'ambiguous'
+         when n_exact > 0 then 'partial'
+         else 'absent' end as b_verdict,
+    ('20270126000200:microsoft_file_management_followup' = any(harr)) as h_b200,
+    ('20270126000300:microsoft_file_management_followup' = any(harr)) as h_b300,
+    ('20270126000200:approval_decision_identity' = any(harr)) as h_c,
+    exists (select 1 from unnest(harr) e where e like '20270126000200:%') as h_200,
+    exists (select 1 from unnest(harr) e where e like '20270126000300:%') as h_300,
+    exists (select 1 from unnest(harr) e where e like '20270126000100:%' and e <> '20270126000100:microsoft_file_management') as h_100_other
+  from v1
+), v2 as (
+  select v.*, (h_b200 or h_b300) as h_b from v
+), w as (
+  select v2.*, case
+      when hstate = 'missing' then 'cannot check (no history table); objects decide'
+      when hstate = 'unreadable' then 'cannot check (history table not readable for this role); objects decide'
+      when h_100_other then 'MISMATCH: a 20270126000100 history row has a name that is not row 89''s'
+      when h_100 and base_state = 'absent' then 'MISMATCH: a 20270126000100 history row names row 89 (microsoft_file_management) but none of row 89''s objects exist: a STALE record, possibly from a prior rollback or another database; it is not evidence that row 89 is installed and not clearance to install'
+      when h_200 and not (h_b200 or h_c) then 'MISMATCH: a 20270126000200 history row has a name that is neither package'
+      when h_300 and not h_b300 then 'MISMATCH: a 20270126000300 history row has a name that is not the Microsoft follow-up'
+      when h_b and b_verdict <> 'complete' then 'MISMATCH: history says the Microsoft follow-up is installed, the objects say ' || b_verdict
+      when h_c and c_verdict <> 'present' then 'MISMATCH: history says the approval package is installed, the objects say ' || c_verdict
+      when b_verdict <> 'absent' and not h_b then 'NO HISTORY ROW for installed Microsoft follow-up objects (manual install, or the history row was removed)'
+      when c_verdict <> 'absent' and h_b200 and not h_c then 'MISMATCH: history names the Microsoft follow-up under 20270126000200 but approval package objects are installed (manual install without its own history row)'
+      when c_verdict <> 'absent' and not h_c then 'NO HISTORY ROW for installed approval package objects (manual install, or the history row was removed)'
+      when (h_200 or h_300) and b_verdict = 'absent' and c_verdict = 'absent' then 'MISMATCH: a 20270126000200 or 20270126000300 history row exists but neither package''s objects are installed'
+      else 'consistent' end as agree
+  from v2
+), dc as (
+  -- THE ONE CLASSIFICATION. ACTION and RECONCILIATION below are two wordings of this code only.
+  select w.*, case
+      when usable_state in ('changed', 'unrecognised', 'missing') or (base_state = 'present' and usable_state <> 'post89') or (base_state = 'absent' and usable_state <> 'pre89') or n_unrec > 0 or n_pred_unrec > 0 or n_stray > 0 then 'STOP_DEFINITIONS'
+      when n_pred_missing > 0 then 'STOP_PREDECESSOR_MISSING'
+      when base_state = 'incomplete' then 'STOP_BASE_INCOMPLETE'
+      when b_verdict in ('partial', 'ambiguous') then 'STOP_B_PARTIAL_OR_AMBIGUOUS'
+      when c_verdict = 'partial' then 'STOP_C_PARTIAL'
+      when agree like 'MISMATCH%' then 'STOP_HISTORY_CONFLICT'
+      when b_verdict = 'complete' and h_b300 then case when c_verdict = 'present' and hstate <> 'readable' then 'STOP_BOTH_INSTALLED' when h_b200 then 'COMPLETE_RECORDED_OLD200' else 'COMPLETE_RECORDED' end
+      when b_verdict = 'complete' and c_verdict = 'present' then 'STOP_BOTH_INSTALLED'
+      when b_verdict = 'complete' and h_b200 then 'STOP_B_COMPLETE_OLD200'
+      when b_verdict = 'complete' and hstate <> 'readable' then 'STOP_B_COMPLETE_HISTORY_UNKNOWN'
+      when b_verdict = 'complete' then 'STOP_B_COMPLETE_NO_HISTORY_ROW'
+      else 'CLEAN' end as code
+  from w
+)
+  select code, base_state, b_verdict, agree, hstate, base_markers, base_total,
+         coalesce(pred_missing_list, '') || case when n_pred_unrec > 0 then ' unrecognised: ' || coalesce(pred_unrec_list, '') else '' end || case when n_stray > 0 then ' (a function this package creates exists with another signature)' else '' end
+    into v_code, v_base, v_b, v_agree, v_hist, v_have, v_total, v_why
+  from dc;
+  if v_code is distinct from 'CLEAN' or v_base is distinct from 'absent' or v_b is distinct from 'absent' then
+    raise exception 'STOP (nothing was changed): pack 50 classification is % (row 89 base % with % of % objects, follow-up %, history %, details: % %). This file installs ONLY on a clean database; run pack 50 and send its output to the reviewer (forward reconciliation, never this file).',
+      v_code, v_base, v_have, v_total, v_b, v_hist, case when v_code = 'STOP_HISTORY_CONFLICT' then v_agree else '' end, coalesce(nullif(v_why, ''), 'see pack 50');
   end if;
 end
 $guard$;
@@ -1669,7 +1962,7 @@ union all select 'function ' || f.sig,
   ('public.proj_copy_attempt_state(uuid)', 'can_start_new', true, false),
   ('public.proj_pilot_decide_approved_meta(uuid,uuid,text,text,text,text,bigint,text,boolean)', 'metadata', false, true)
   ) as f(sig, marker, app_can_run, server_can_run)
--- ---- install-order row 91: migration 20270126000300 (follow-up). MISSING here means row 91 is not installed yet (install it after row 89, then run this pack again). ----
+-- ---- install-order row 91: migration 20270126000300 (follow-up). MISSING here means row 91 is not installed yet (on a clean database pack 51 installs it WITH row 89; a row 89 present without row 91 is a reviewer matter, pack 50). ----
 union all select 'row 91 function ' || g.sig,
        case when to_regprocedure(g.sig) is null then 'MISSING'
             when (select p.prosrc !~ g.marker from pg_proc p where p.oid = to_regprocedure(g.sig)) then 'OLD BODY INSTALLED'
@@ -1705,5 +1998,6 @@ union all select 'row 91: no delivery-plan attachment links a Microsoft file tha
   end if;
 end
 $check$;
-select 'B install: committed (guard, row 89, row 91 and every pack 41 check passed in one transaction)' as result;
 commit;
+-- Runs only if the COMMIT above succeeded (an error before it ends the script with nothing installed):
+select 'B install: committed (guard, row 89, row 91 and every pack 41 check passed in one transaction)' as result;

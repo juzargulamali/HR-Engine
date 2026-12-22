@@ -79,7 +79,7 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     const v89 = rowsOf(await c.db.seed(pack(P.verify))).filter((r) => r.check_name);
     for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 91") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 91 function") ? /^(MISSING|OLD BODY INSTALLED)/ : HOSTED_DEFAULTS ? /^(ok|EXPOSED to the server role \(a hosted project grants it by default; row 91 revokes it)/ : /^ok/);
     expect(v89.filter((r) => String(r.check_name).startsWith("row 91")).length).toBeGreaterThanOrEqual(8);
-    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed; row 89 is installed, row 91 may follow\)/);
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/row 89 is installed and row 91 is not: STOP for the reviewer \(pack 50\); pack 51 refuses this state/);
     await c.db.applyMigration(FOLLOWUP);
     await c.db.applyMigration(FOLLOWUP);                              // idempotent
     expect(fpRows(await c.db.seed(pack(P.pres)))).toEqual(preFp);   // neither migration changed one existing row

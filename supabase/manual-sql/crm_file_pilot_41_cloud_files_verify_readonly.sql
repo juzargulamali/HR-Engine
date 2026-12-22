@@ -90,7 +90,7 @@ union all select 'function ' || f.sig,
   ('public.proj_copy_attempt_state(uuid)', 'can_start_new', true, false),
   ('public.proj_pilot_decide_approved_meta(uuid,uuid,text,text,text,text,bigint,text,boolean)', 'metadata', false, true)
   ) as f(sig, marker, app_can_run, server_can_run)
--- ---- install-order row 91: migration 20270126000300 (follow-up). MISSING here means row 91 is not installed yet (install it after row 89, then run this pack again). ----
+-- ---- install-order row 91: migration 20270126000300 (follow-up). MISSING here means row 91 is not installed yet (on a clean database pack 51 installs it WITH row 89; a row 89 present without row 91 is a reviewer matter, pack 50). ----
 union all select 'row 91 function ' || g.sig,
        case when to_regprocedure(g.sig) is null then 'MISSING'
             when (select p.prosrc !~ g.marker from pg_proc p where p.oid = to_regprocedure(g.sig)) then 'OLD BODY INSTALLED'

@@ -346,9 +346,9 @@ describe("pack 50, Round 5b: base absent, 0/7, C absent, history unavailable (th
       expect(action(m)).not.toMatch(STOP);
       expect(action(m)).toMatch(/^No current follow-up detected \(history table missing, so what was ever run is UNKNOWN\)/);
       expect(action(m)).toMatch(/NOT historical clearance/);
-      expect(action(m)).toMatch(/row 89 then row 91, as a CLEAN-BASELINE path/);
+      expect(action(m)).toMatch(/the ONLY fresh manual route is pack 51 \(rows 89 and 91 together, all or nothing, as the CLEAN-BASELINE path\), never row 89 alone and never two separate files/);
       expect(action(m)).not.toMatch(/safe to install/);
-      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: install row 89, then \(Session C's row 90 only if that package is also being installed\) row 91.*clean-baseline path.*No current follow-up detected.*not historical clearance/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: the ONLY fresh manual route is pack 51 \(rows 89 and 91 together.*clean-baseline path.*never row 89 alone.*No current follow-up detected.*not historical clearance/);
       expect(get(m, "VERSION EVIDENCE")).toMatch(/recorded versions UNKNOWN.*neither taken nor free/);
     });
 
@@ -376,10 +376,10 @@ describe("pack 50, Round 5b: base absent, 0/7, C absent, history unavailable (th
       const m = await run(db);
       expect(get(m, "VERDICT summary")).toMatch(/^B base present, follow-up absent \(0\/7\), C absent/);
       expect(get(m, "proj_file_usable is NOT relaxed")).toBe("ok");
-      expect(action(m)).toMatch(/row 91 after row 89, as a CLEAN-BASELINE path/);
+      expect(action(m)).toMatch(/a row 89 base is already PRESENT, so pack 51 refuses it and row 91 alone waits for the reviewer/);
       expect(action(m)).not.toMatch(/safe to install/);
       expect(action(m)).not.toMatch(STOP);
-      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: install row 91/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^none needed from this pack: a row 89 base is already present/);
     });
 
     it("with row 89 present a changed proj_file_usable is still reported as CHANGED (a real finding)", async () => {
@@ -582,4 +582,174 @@ describe("pack 50, Round 5c: a single classification drives ACTION and RECONCILI
       } finally { await fresh.teardown(); }
     });
   });
+});
+
+// ===================================================================================================================================================================================================
+// ROUND 5d: the three clean-baseline gaps found by independent QA (each reproduced red against the Round 5c pack first):
+//  A. a readable 20270126000100:microsoft_file_management history row with every row 89 object ABSENT (stale record, possibly a prior rollback) was reported consistent and CLEAN;
+//  B. a missing (or unrecognised) EARLIER function (proj_dp_link_file, proj_dp_os_extras, or any row 89 predecessor) could still give CLEAN;
+//  C. a lone leftover row 89 column (file_integration_settings.protected_verified_note) escaped the six markers (row 89 uses ADD COLUMN IF NOT EXISTS).
+// ===================================================================================================================================================================================================
+const itemsOfPack = () => [...PACK.matchAll(/^\s+\('(fn|tbl|col|idx|trg|con|kindchk)', '((?:[^']|'')*)', (null|'(?:[^']|'')*')\),?$/gm)].map((m) => [m[1]!, m[2]!, m[3] === "null" ? "" : m[3]!.slice(1, -1)] as const);
+const histRows = async (db: RlsTestDatabase) => String(flat(await db.seed(`select coalesce((select string_agg(version || ':' || coalesce(name, ''), ',' order by version) from supabase_migrations.schema_migrations), 'none') as h where to_regclass('supabase_migrations.schema_migrations') is not null union all select 'no table'`))[0]?.h);
+
+describe("pack 50, Round 5d: the clean-baseline decision (A stale history record, B required predecessors, C partial row 89 remnants)", () => {
+  let db: RlsTestDatabase, ref: RlsTestDatabase;
+  beforeAll(async () => {
+    db = new RlsTestDatabase(); await db.setupBefore(MINE, { supabaseDefaults: true });
+    ref = new RlsTestDatabase(); await ref.setupBefore(MINE, { supabaseDefaults: true });
+  }, 240_000);
+  afterAll(async () => { await db.teardown(); await ref.teardown(); });
+
+  const defOf = async (d: RlsTestDatabase, sig: string) => flat(await d.seed(`select pg_get_functiondef(to_regprocedure('public.${sig}')) as d`))[0]!.d as string;
+
+  it("PERMITTED baseline: recognised pre-89 objects, row 89 and the follow-up absent, no history table -> CLEAN (history UNKNOWN, 'not historical clearance')", async () => {
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("CLEAN");
+    expect(get(m, "required earlier objects")).toMatch(/^ok \(all present, bodies recognised for the absent row 89 base\)/);
+    expect(get(m, "row 89 base (")).toMatch(/^absent/);
+    expect(action(m)).not.toMatch(STOP);
+    expect(action(m)).toMatch(/NOT historical clearance/);
+  });
+
+  it("PERMITTED baseline with a readable history table that has no row for 100/200/300 -> CLEAN", async () => {
+    await history(db, [["20260101000000", "unrelated"]]);
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("CLEAN");
+    expect(action(m)).not.toMatch(STOP);
+    await db.seed("drop schema supabase_migrations cascade");
+  });
+
+  it("A. a readable 20270126000100:microsoft_file_management row with row 89 absent: STOP_HISTORY_CONFLICT in the classification, ACTION and RECONCILIATION (stale record, possible prior rollback); history untouched", async () => {
+    await history(db, [["20270126000100", "microsoft_file_management"]]);
+    const before = await histRows(db);
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("STOP_HISTORY_CONFLICT");
+    expect(get(m, "history and objects agree")).toMatch(/^MISMATCH: .*STALE record, possibly from a prior rollback/);
+    expect(action(m)).toMatch(STOP);
+    expect(action(m)).toMatch(/STALE record, possibly from a prior rollback/);
+    expect(get(m, "RECONCILIATION")).toMatch(/^REVIEWER: .*STALE record, possibly from a prior rollback/);
+    expect(action(m)).not.toMatch(/No current follow-up/);
+    expect(await histRows(db)).toBe(before);                                  // nothing edited, nothing deleted
+    await db.seed("drop schema supabase_migrations cascade");
+  });
+
+  it("B. a required PREDECESSOR missing is STOP_PREDECESSOR_MISSING (never CLEAN): proj_dp_link_file, proj_dp_os_extras, crm_file_cloud_states, restated functions of rows 59 to 86, and a required table", async () => {
+    for (const sig of ["proj_dp_link_file(uuid,text,uuid,uuid,text)", "proj_dp_os_extras(uuid)", "crm_file_cloud_states(uuid)", "crm_file_request_save(uuid,bigint,text,text,uuid)", "proj_handover_inputs(uuid,boolean)", "crm_input_still_cleared(uuid,uuid)"]) {
+      const def = await defOf(db, sig);
+      await db.seed(`drop function public.${sig}`);
+      const m = await run(db);
+      expect(get(m, "CLASSIFICATION"), sig).toBe("STOP_PREDECESSOR_MISSING");
+      expect(get(m, "required earlier objects")).toMatch(new RegExp(`^MISSING: ${sig.split("(")[0]}`));
+      expect(action(m), sig).toMatch(STOP);
+      expect(action(m)).toMatch(/required earlier object of rows 59 to 86 is missing/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^REVIEWER: .*earlier object .*missing/);
+      expect(action(m)).not.toMatch(/No current follow-up/);
+      await db.seed(def);
+    }
+    await db.seed("alter table crm_file_cloud_items rename to crm_file_cloud_items_gone");
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("STOP_PREDECESSOR_MISSING");
+    expect(get(m, "required earlier objects")).toMatch(/MISSING: crm_file_cloud_items/);
+    await db.seed("alter table crm_file_cloud_items_gone rename to crm_file_cloud_items");
+    expect(get(await run(db), "CLASSIFICATION")).toBe("CLEAN");               // restored: the same database is CLEAN again
+  });
+
+  it("B. an EXPECTED FUTURE object absent is fine (crm_cloud_observe, proj_file_plan_usable, proj_plan_file_choices, crm_cloud_file_record are created by row 89 / row 91): CLEAN", async () => {
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("CLEAN");
+    for (const o of ["crm_cloud_file_record", "crm_cloud_observe", "proj_file_plan_usable", "proj_plan_file_choices"]) expect(get(m, `follow-up object public.${o}`)).toBe("absent");
+  });
+
+  it("B. an UNRECOGNISED definition of a predecessor (any hash that is not a known earlier body) is STOP_DEFINITIONS, for proj_dp_link_file and for a restated function", async () => {
+    for (const sig of ["proj_dp_link_file(uuid,text,uuid,uuid,text)", "crm_file_request_save(uuid,bigint,text,text,uuid)"]) {
+      const def = await defOf(db, sig);
+      await db.seed(def.replace(/AS \$function\$/, "AS $function$ /* edited by hand */"));
+      const m = await run(db);
+      expect(get(m, "CLASSIFICATION"), sig).toBe("STOP_DEFINITIONS");
+      expect(get(m, "required earlier objects")).toMatch(new RegExp(`^UNRECOGNISED definition: ${sig.split("(")[0]}`));
+      expect(action(m)).toMatch(STOP);
+      expect(action(m)).toMatch(new RegExp(`earlier body of ${sig.split("(")[0]}`));
+      await db.seed(def);
+    }
+    expect(get(await run(db), "CLASSIFICATION")).toBe("CLEAN");
+  });
+
+  it("B. the baseline being claimed matters: row 89 base present with a restated function still at its PRE-89 body is a partial row 89 (STOP_DEFINITIONS), not the post-89 baseline", async () => {
+    const pre = await defOf(ref, "proj_protected_copy_get(uuid)");
+    await db.applyMigration(MINE);
+    expect(get(await run(db), "CLASSIFICATION")).toBe("CLEAN");               // genuine row 89 base, follow-up absent: the (separate) forward path
+    const post = await defOf(db, "proj_protected_copy_get(uuid)");
+    await db.seed(pre);
+    const m = await run(db);
+    expect(get(m, "CLASSIFICATION")).toBe("STOP_DEFINITIONS");
+    expect(get(m, "required earlier objects")).toMatch(/^UNRECOGNISED definition: proj_protected_copy_get/);
+    await db.seed(post);
+    expect(get(await run(db), "CLASSIFICATION")).toBe("CLEAN");
+  });
+
+  it("the item list equals the catalog difference row 89 makes (recomputed here; a row 89 object missing from the list, or a pre-existing object in it, fails)", async () => {
+    const snap = async (d: RlsTestDatabase) => {
+      const one = async (sql: string) => flat(await d.seed(sql)).map((r) => String(r.x));
+      return {
+        fn: await one(`select 'public.' || p.oid::regprocedure::text as x from pg_proc p where pronamespace = 'public'::regnamespace`),
+        tbl: await one(`select relname as x from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'`),
+        col: await one(`select c.relname || '.' || a.attname as x from pg_attribute a join pg_class c on c.oid = a.attrelid where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped`),
+        idx: await one(`select relname as x from pg_class where relnamespace = 'public'::regnamespace and relkind = 'i'`),
+        trg: await one(`select t.tgrelid::regclass::text || '.' || t.tgname as x from pg_trigger t join pg_class c on c.oid = t.tgrelid where c.relnamespace = 'public'::regnamespace and not t.tgisinternal`),
+        con: await one(`select conrelid::regclass::text || '.' || conname as x from pg_constraint where connamespace = 'public'::regnamespace`),
+      };
+    };
+    const before = await snap(ref);
+    await ref.applyMigration(MINE);
+    const after = await snap(ref);
+    const added = (k: keyof typeof before) => after[k].filter((x) => !before[k].includes(x));
+    const newTables = added("tbl");
+    const onNew = (x: string) => newTables.some((t) => x.startsWith(t + "."));
+    const derived = [
+      ...added("fn").map((x) => `fn|${x}`), ...newTables.map((x) => `tbl|${x}`),
+      ...added("col").filter((x) => !onNew(x)).map((x) => `col|${x}`),
+      ...added("idx").filter((x) => !x.endsWith("_pkey")).map((x) => `idx|${x}`),
+      ...added("trg").map((x) => `trg|${x}`),
+      ...added("con").filter((x) => !onNew(x)).map((x) => `con|${x}`),
+    ].sort();
+    const listed = itemsOfPack().filter(([k]) => k !== "kindchk").map(([k, a, b]) => `${k}|${a}${b ? "." + b : ""}`).sort();
+    expect(listed).toEqual(derived);
+    expect(itemsOfPack().filter(([k]) => k === "kindchk").map(([, a, b]) => `${a}.${b}`).sort()).toEqual(["crm_files.crm_files_kind_check", "proj_files.proj_files_kind_check"]);
+    expect(listed.length + 2).toBe(122);
+    // all of them exist after row 89 (the pack reads 'present', 123 of 123 with the proj_file_usable marker); before row 89 the other tests read 0 of N
+    const m = await run(ref);
+    expect(get(m, "row 89 base (")).toBe("present");
+    expect(Object.keys(m).find((k) => k.startsWith("row 89 base ("))).toMatch(/: 123 of 123 present$/);
+  });
+
+  it("C. EACH kind of leftover row 89 object on an otherwise clean database is a PARTIAL row 89 (STOP_BASE_INCOMPLETE, never CLEAN), the lone nullable column included; new B objects only (pre-existing objects are not flagged)", async () => {
+    const d2 = new RlsTestDatabase(); await d2.setupBefore(MINE, { supabaseDefaults: true });
+    try {
+      expect(get(await run(d2), "CLASSIFICATION")).toBe("CLEAN");                // nothing pre-existing is flagged: 0 of N
+      const cases: [string, string, string][] = [
+        ["lone column file_integration_settings.protected_verified_note", "alter table file_integration_settings add column protected_verified_note text", "alter table file_integration_settings drop column protected_verified_note"],
+        ["column on crm_files", "alter table crm_files add column cloud_item_id text", "alter table crm_files drop column cloud_item_id"],
+        ["column on proj_output_pilot_submissions", "alter table proj_output_pilot_submissions add column evidence_kind text", "alter table proj_output_pilot_submissions drop column evidence_kind"],
+        ["table file_cloud_audit", "create table file_cloud_audit (id int)", "drop table file_cloud_audit"],
+        ["table proj_output_copy_attempts", "create table proj_output_copy_attempts (id int)", "drop table proj_output_copy_attempts"],
+        ["function cloud_file_extension(text)", "create function cloud_file_extension(p text) returns text language sql as $$ select p $$", "drop function cloud_file_extension(text)"],
+        ["function with a row 89 name and ANOTHER signature", "create function proj_copy_attempt_start(p int) returns int language sql as $$ select 1 $$", "drop function proj_copy_attempt_start(int)"],
+        ["index uq_proj_files_cloud_live", "create index uq_proj_files_cloud_live on proj_files (id)", "drop index uq_proj_files_cloud_live"],
+        ["constraint crm_files_cloud_shape", "alter table crm_files add constraint crm_files_cloud_shape check (true)", "alter table crm_files drop constraint crm_files_cloud_shape"],
+        ["trigger on crm_files", "create function pg_temp_noop() returns trigger language plpgsql as $$ begin return new; end $$; create trigger cloud_file_row_guard before insert on crm_files for each row execute function pg_temp_noop()", "drop trigger cloud_file_row_guard on crm_files; drop function pg_temp_noop()"],
+      ];
+      for (const [name, up, down] of cases) {
+        await d2.seed(up);
+        const m = await run(d2);
+        const code = get(m, "CLASSIFICATION");
+        expect(["STOP_BASE_INCOMPLETE", "STOP_DEFINITIONS"], name).toContain(code);   // the stray-signature function is a definition stop, every other kind a partial base
+        if (!name.includes("ANOTHER")) { expect(code, name).toBe("STOP_BASE_INCOMPLETE"); expect(get(m, "row 89 base (")).toMatch(/^incomplete .*PARTIAL row 89/); expect(get(m, "RECONCILIATION")).toMatch(/^REVIEWER: row 89 is only partly present/); }
+        expect(action(m), name).toMatch(STOP);
+        expect(action(m)).not.toMatch(/No current follow-up/);
+        await d2.seed(down);
+      }
+      expect(get(await run(d2), "CLASSIFICATION")).toBe("CLEAN");
+    } finally { await d2.teardown(); }
+  }, 240_000);
 });

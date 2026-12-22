@@ -4,6 +4,8 @@
 // = a clean-baseline guard + row 89 (20270126000100, byte for byte) + row 91 (20270126000300, byte for byte) + owner pack 41's checks (verbatim, as a subquery) turned into a RAISE before COMMIT.
 // Why: the Supabase SQL editor cannot include files, and installing row 89 and row 91 as two separate commits leaves a committed state in which row 89's hosted-default function grants
 // (service_role can run owner-only and app-only functions) are not yet corrected by row 91 section 4. One transaction has no such intermediate committed state.
+// The clean-install decision is NOT written twice: the guard is pack 50's CLASSIFICATION block (between its BEGIN/END SHARED CLASSIFICATION markers) embedded unchanged and run as the first statement,
+// so pack 50 and pack 51 cannot disagree; pack 51 refuses unless that decision is CLEAN with the row 89 base AND the follow-up both absent.
 // The migration files are NOT edited and stay independent versions. This file never writes a migration-history row and never contains Session C's migration.
 //
 //   node scripts/build-b-install-atomic.mjs           write the file
@@ -18,8 +20,17 @@ export const OUT = path.join(ROOT, "supabase/manual-sql/crm_file_pilot_51_b_inst
 const ROW89 = "20270126000100_microsoft_file_management.sql";
 const ROW91 = "20270126000300_microsoft_file_management_followup.sql";
 const P41 = "crm_file_pilot_41_cloud_files_verify_readonly.sql";
+const P50 = "crm_file_pilot_50_followup_identification_readonly.sql";
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8");
+
+export function sharedClassification(p50 = read(`supabase/manual-sql/${P50}`)) {
+  const a = p50.indexOf("-- ===== BEGIN SHARED CLASSIFICATION =====\n"), b = p50.indexOf("\n-- ===== END SHARED CLASSIFICATION =====");
+  if (a < 0 || b < a) throw new Error("pack 50 has no shared classification block");
+  const block = p50.slice(a, b);
+  if (/\$\w*\$/.test(block)) throw new Error("the shared classification block contains a dollar quote; it cannot be embedded in a DO block");
+  return block;
+}
 
 export function build() {
   const m89 = read(`supabase/migrations/${ROW89}`), m91 = read(`supabase/migrations/${ROW91}`), p41 = read(`supabase/manual-sql/${P41}`);
@@ -35,32 +46,29 @@ export function build() {
 --   embedded unchanged: supabase/migrations/${ROW89}  (${Buffer.byteLength(m89)} bytes, sha256 ${sha(m89)})
 --   embedded unchanged: supabase/migrations/${ROW91}  (${Buffer.byteLength(m91)} bytes, sha256 ${sha(m91)})
 --   checks embedded verbatim: supabase/manual-sql/${P41}  (${Buffer.byteLength(p41)} bytes, sha256 ${sha(p41)})
--- WHEN TO USE IT. Only on a CLEAN BASELINE: pack 50 says CLASSIFICATION CLEAN with "row 89 base absent" and the follow-up absent (and pack 40 has been read). The guard below REFUSES (and changes nothing) if any object of row 89 or row 91 already exists:
--- then STOP and send pack 50's output to the reviewer (forward reconciliation, never this file). A committed row 89 ALONE is NOT enough: always install row 91 with it (this file does both). Pack 96 will not restore the stricter
+-- WHEN TO USE IT. Only on a CLEAN BASELINE: pack 50 says CLASSIFICATION CLEAN with "row 89 base absent" and the follow-up absent (and pack 40 has been read). The guard below IS pack 50's classification (the same text, embedded unchanged) and REFUSES
+-- (changing nothing) unless it says CLEAN with both absent: a STOP, a stale history record, a partial or existing row 89, an unrecognised or missing earlier definition: then STOP and send pack 50's output to the reviewer (forward reconciliation, never this file). A committed row 89 ALONE is NOT enough: always install row 91 with it (this file does both). Pack 96 will not restore the stricter
 -- server-role grants this file leaves in place, and pack 43's audit permanently blocks pack 95 even after pack 44.
 -- WHAT IT DOES NOT DO. It does not install Session C's migration (separate path, row 90), writes NO migration-history row (the Supabase history table is never touched; if your route needs a history row that is a separate owner decision),
 -- switches nothing ON, enrols nobody. Where a tooling route (the Supabase CLI applying the two files one by one) cannot give the same guarantee it is HELD for this package: use this file for the manual owner route.
--- HOW: paste the whole file into the SQL editor and run it ONCE. A result row  'B install: committed'  means every check passed. An error means nothing was installed; copy the message to the reviewer.
+-- HOW: paste the whole file into the SQL editor and run it ONCE. The last statement runs only AFTER the commit succeeded and returns the row  'B install: committed'. An error at any point means nothing was installed (the transaction
+-- never reached COMMIT); copy the message to the reviewer.
 begin;
 `;
   const guard = `
--- ===== GUARD (clean baseline only) =====
+-- ===== GUARD: pack 50's classification (shared, embedded unchanged); installs only on a CLEAN database with row 89 and the follow-up both absent =====
 do $guard$
-declare found text;
+declare v_code text; v_base text; v_b text; v_agree text; v_hist text; v_have int; v_total int; v_why text;
 begin
-  select string_agg(x, ', ') into found from (
-    select 'function ' || f as x from unnest(array['crm_cloud_file_record','proj_cloud_file_record','proj_file_plan_usable','crm_cloud_observe','proj_plan_file_choices','file_protected_verification_set','proj_copy_attempt_start','cloud_file_extension']) f
-      where exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = f)
-    union all select 'table ' || t from unnest(array['file_cloud_audit','proj_output_copy_attempts']) t where to_regclass('public.' || t) is not null
-    union all select 'column file_integration_settings.cloud_files_enabled' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.file_integration_settings') and a.attname = 'cloud_files_enabled' and not a.attisdropped)
-    union all select 'column proj_files.cloud_workspace_id' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.proj_files') and a.attname = 'cloud_workspace_id' and not a.attisdropped)
-    union all select 'column crm_files.cloud_workspace_id' where exists (select 1 from pg_attribute a where a.attrelid = to_regclass('public.crm_files') and a.attname = 'cloud_workspace_id' and not a.attisdropped)
-  ) s;
-  if found is not null then
-    raise exception 'STOP (nothing was changed): this is not a clean baseline, these objects of row 89 or row 91 already exist: %. Run pack 50 and send its output to the reviewer; do not use this file here.', found;
-  end if;
-  if to_regclass('public.crm_file_cloud_claims') is null or to_regclass('public.file_workspaces') is null or to_regprocedure('public.crm_file_cloud_states(uuid)') is null or to_regprocedure('public.proj_file_usable(uuid,uuid)') is null then
-    raise exception 'STOP (nothing was changed): the rows row 89 needs (82 to 86) are not installed; install them first (pack 40 reports it).';
+  with
+${sharedClassification()}
+  select code, base_state, b_verdict, agree, hstate, base_markers, base_total,
+         coalesce(pred_missing_list, '') || case when n_pred_unrec > 0 then ' unrecognised: ' || coalesce(pred_unrec_list, '') else '' end || case when n_stray > 0 then ' (a function this package creates exists with another signature)' else '' end
+    into v_code, v_base, v_b, v_agree, v_hist, v_have, v_total, v_why
+  from dc;
+  if v_code is distinct from 'CLEAN' or v_base is distinct from 'absent' or v_b is distinct from 'absent' then
+    raise exception 'STOP (nothing was changed): pack 50 classification is % (row 89 base % with % of % objects, follow-up %, history %, details: % %). This file installs ONLY on a clean database; run pack 50 and send its output to the reviewer (forward reconciliation, never this file).',
+      v_code, v_base, v_have, v_total, v_b, v_hist, case when v_code = 'STOP_HISTORY_CONFLICT' then v_agree else '' end, coalesce(nullif(v_why, ''), 'see pack 50');
   end if;
 end
 $guard$;
@@ -83,8 +91,9 @@ ${p41body}  ) q
   end if;
 end
 $check$;
-select 'B install: committed (guard, row 89, row 91 and every pack 41 check passed in one transaction)' as result;
 commit;
+-- Runs only if the COMMIT above succeeded (an error before it ends the script with nothing installed):
+select 'B install: committed (guard, row 89, row 91 and every pack 41 check passed in one transaction)' as result;
 `;
   return `${header}${guard}
 -- ===== BEGIN MIGRATION ${ROW89} (${Buffer.byteLength(m89)} bytes, sha256 ${sha(m89)}) =====
