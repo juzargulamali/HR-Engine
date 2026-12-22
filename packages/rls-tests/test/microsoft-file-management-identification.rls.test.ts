@@ -156,6 +156,18 @@ describe("pack 50: identification of the Microsoft follow-up by objects (read-on
       expect(action(m)).toMatch(STOP);
     });
 
+    it("history written under a renamed version 20270126000300 with its own name is recognised too (consistent, still STOP); under another name it is a mismatch", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000300", "microsoft_file_management_followup"]]);
+      let m = await run(db);
+      expect(verdictB(m)).toBe("complete");
+      expect(get(m, "history and objects agree")).toBe("consistent");
+      expect(action(m)).toMatch(STOP);
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000300", "approval_decision_identity"]]);
+      m = await run(db);
+      expect(get(m, "history and objects agree")).toMatch(/^MISMATCH: a 20270126000300 history row has a name that is not the Microsoft follow-up/);
+      expect(action(m)).toMatch(STOP);
+    });
+
     it("the fingerprints in the pack equal the definitions the migration file installs (the pack and the migration cannot drift apart unnoticed)", async () => {
       const m = await run(db);
       for (const k of Object.keys(m).filter((x) => x.startsWith("follow-up object "))) expect(m[k], k).toBe("follow-up body");

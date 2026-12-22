@@ -62,7 +62,9 @@ with obj as (
          when n_exact > 0 then 'partial'
          else 'absent' end as b_verdict,
     case when c_parts = 3 then 'present' when c_parts = 0 then 'absent' else 'partial' end as c_verdict,
-    coalesce(htxt ~ '20270126000200:microsoft_file_management_followup', false) as h_b,
+    coalesce(htxt ~ '20270126000[23]00:microsoft_file_management_followup', false) as h_b,
+    coalesce(htxt ~ '20270126000200:microsoft_file_management_followup', false) as h_b200,
+    coalesce(htxt ~ '20270126000300:microsoft_file_management_followup', false) as h_b300,
     coalesce(htxt ~ '20270126000200:approval_decision_identity', false) as h_c,
     coalesce(htxt ~ '20270126000200:', false) as h_200,
     coalesce(htxt ~ '20270126000300:', false) as h_300
@@ -77,16 +79,17 @@ union all select 20, 'proj_file_usable is NOT relaxed (the follow-up must not ch
 union all select 30, 'approval decision identity (Session C): approval_decide_internal exists', case when (select n_internal from c) = 1 then 'yes' when (select n_internal from c) = 0 then 'no' else 'MORE THAN ONE' end
 union all select 31, 'approval decision identity (Session C): decide_leave_approval calls approval_decide_internal', case when (select decide_calls from c) then 'yes' else 'no' end
 union all select 32, 'approval decision identity (Session C): recovery_route_request calls approval_decide_internal', case when (select route_calls from c) then 'yes' else 'no' end
-union all select 40, 'history and objects agree for version 20270126000200', case
+union all select 40, 'history and objects agree for versions 20270126000200 / 20270126000300', case
     when not (select htable from v) then 'cannot check (no history table); objects decide'
-    when (select h_200 from v) and not (select h_b or h_c from v) then 'MISMATCH: a 20270126000200 history row has a name that is neither package'
+    when (select h_200 from v) and not (select h_b200 or h_c from v) then 'MISMATCH: a 20270126000200 history row has a name that is neither package'
+    when (select h_300 from v) and not (select h_b300 from v) then 'MISMATCH: a 20270126000300 history row has a name that is not the Microsoft follow-up'
     when (select h_b from v) and (select b_verdict from v) <> 'complete' then 'MISMATCH: history says the Microsoft follow-up is installed, the objects say ' || (select b_verdict from v)
-    when (select h_c from v) and (select b_verdict from v) <> 'absent' then 'MISMATCH: history names the approval package but Microsoft follow-up objects are installed (manual install without its own history row, or another route)'
+    when (select h_c from v) and (select b_verdict from v) <> 'absent' and not (select h_b from v) then 'MISMATCH: history names the approval package but Microsoft follow-up objects are installed (manual install without its own history row, or another route)'
     when (select h_c from v) and (select c_verdict from v) <> 'present' then 'MISMATCH: history says the approval package is installed, the objects say ' || (select c_verdict from v)
-    when (select h_b from v) and (select c_verdict from v) <> 'absent' then 'MISMATCH: history names the Microsoft follow-up but approval package objects are installed (manual install without its own history row)'
-    when not (select h_200 from v) and (select b_verdict from v) <> 'absent' then 'NO HISTORY ROW for installed Microsoft follow-up objects (manual install, or the history row was removed)'
-    when not (select h_200 from v) and (select c_verdict from v) <> 'absent' then 'NO HISTORY ROW for installed approval package objects (manual install, or the history row was removed)'
-    when (select h_200 from v) and (select b_verdict from v) = 'absent' and (select c_verdict from v) = 'absent' then 'MISMATCH: a 20270126000200 history row exists but neither package''s objects are installed'
+    when (select b_verdict from v) <> 'absent' and not (select h_b from v) then 'NO HISTORY ROW for installed Microsoft follow-up objects (manual install, or the history row was removed)'
+    when (select c_verdict from v) <> 'absent' and (select h_b200 from v) and not (select h_c from v) then 'MISMATCH: history names the Microsoft follow-up under 20270126000200 but approval package objects are installed (manual install without its own history row)'
+    when (select c_verdict from v) <> 'absent' and not (select h_c from v) then 'NO HISTORY ROW for installed approval package objects (manual install, or the history row was removed)'
+    when (select h_200 or h_300 from v) and (select b_verdict from v) = 'absent' and (select c_verdict from v) = 'absent' then 'MISMATCH: a 20270126000200 or 20270126000300 history row exists but neither package''s objects are installed'
     else 'consistent' end
 union all select 41, 'both packages installed (one version cannot record both)', case when (select b_verdict from v) <> 'absent' and (select c_verdict from v) <> 'absent' then 'yes: both have objects; the history can show only one of them' else 'no' end
 union all select 90, 'VERDICT Microsoft follow-up (Session B, by objects)', (select b_verdict from v) || ' (' || (select n_exact from v) || ' of 7 objects at the follow-up definition, ' || (select n_old from v) || ' old body, ' || (select n_abs from v) || ' absent, ' || (select n_diff from v) || ' differing)'
@@ -94,7 +97,7 @@ union all select 91, 'VERDICT approval decision identity (Session C, by objects)
 union all select 92, 'VERDICT history for 20270126000200 / 20270126000300', case when not (select htable from v) then 'unknown (no history table)' when (select h_300 from v) then '20270126000300 PRESENT in history' when (select h_200 from v) then '20270126000200 present in history (' || (select htxt from v) || ')' else 'neither present' end
 union all select 99, 'ACTION', case
     when (select b_verdict from v) <> 'absent' or (select c_verdict from v) = 'partial' or (select h_300 from v)
-      or coalesce((select htable and h_200 and not (h_b and b_verdict = 'complete') and not (h_c and c_verdict = 'present') from v), false)
+      or coalesce((select htable and (h_200 or h_300) and not (h_b and b_verdict = 'complete') and not (h_c and c_verdict = 'present') from v), false)
       or ((select b_verdict from v) <> 'absent' and (select c_verdict from v) <> 'absent')
       then 'STOP. The Microsoft follow-up is applied, partly applied or ambiguous (or a history row conflicts). Do NOT rename, reapply or edit anything. Send this whole output to the owner''s reviewer.'
     when (select c_verdict from v) = 'present' then 'No Microsoft follow-up object found. The approval package is present: a different follow-up version number would be needed for the Microsoft follow-up (owner decision; nothing is changed by this pack).'
