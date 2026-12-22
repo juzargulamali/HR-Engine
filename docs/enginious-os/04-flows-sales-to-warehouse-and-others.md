@@ -262,7 +262,7 @@ Sources: `lib/actions/users.ts`, `lib/actions/account-status.ts`, `docs/people-a
 
 ## 4. Approvals and notifications
 
-**Who may decide a step (R0A, row 89, local draft, not applied hosted):** a signed-in, active, assigned person only, checked inside the database function; the rule table is in `03-roles-access-and-approvals.md`, section "R0A: approval decision identity".
+**Who may decide a step (R0A, row 90, draft PR, not applied hosted):** a signed-in, active, assigned person only, checked inside the database function; the rule table is in `03-roles-access-and-approvals.md`, section "R0A: approval decision identity".
 
 **How steps are created and routed.** An approval flow starts with `create_initial_approval(entity_type, entity_id)`: picks the company workflow (`approval_workflows`, seeded per entity type), resolves the approver with `resolve_approver` (or `resolve_approver_for_company` for payroll), refuses when none exists or the approver is the requester, and inserts an `approvals` row. `decide_leave_approval` (used for every entity type, despite the name) records the decision and creates the next step or applies the final effect. Recovery credit uses queue rows (`approver_id` null, `queue_roles` set). Budget and scope decisions are **not** `approvals` rows: they are decided by `pbx_decide_*` and `proj_decide_scope_change`; dispatch/return notes are not approvals either. Full routing tables, independence and inactive-approver rules: `03-roles-access-and-approvals.md` section 4. Sources: `20260926000000_phase3_leave_and_approvals.sql`; `20261216000300_account_deactivation_inactive_people.sql`.
 

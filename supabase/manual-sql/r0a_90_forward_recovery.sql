@@ -1,11 +1,89 @@
--- R0A approval integrity: FORWARD RECOVERY. CHANGES THE DATABASE. Owner-run, only if migration 20270126000100 must be withdrawn.
+-- R0A approval integrity: FORWARD RECOVERY. CHANGES THE DATABASE. Owner-run, only if migration 20270126000200 must be withdrawn.
 -- It puts back the two previous function bodies (as they stood after migration 20270125000200) and removes the internal function,
 -- and it KEEPS the containment: PUBLIC and anon stay without EXECUTE on decide_leave_approval. It never returns the database to the
 -- state in which an anonymous caller could decide an approval.
--- Limitation, stated plainly: with the previous body back, a caller that holds EXECUTE and has no signed-in identity (service_role) is
--- again not checked against the assigned approver. That is the pre-correction behaviour minus the anonymous path; re-apply the migration
--- to close it. No row is changed by this file. One transaction; repeatable.
+-- Before any write it requires the CORRECTED state exactly (all three fingerprints, owners, security settings, access lists, callers),
+-- or the CONTAINED state (a repeat: it then rewrites the same two bodies and changes nothing). It stops on the ORIGINAL state (nothing
+-- to withdraw; use r0a_10), on a partial installation, and on any later edit of these functions: in those cases this file is not the
+-- right tool and nothing is changed. Before commit it requires the CONTAINED state exactly.
+-- Limitation, stated plainly: with the previous body back, a caller that holds EXECUTE and has no signed-in identity is again not
+-- checked against the assigned approver. That is the pre-correction behaviour minus the anonymous path; re-apply the migration to close
+-- it. No row is changed by this file. One transaction.
 begin;
+
+do $r0a$
+declare
+  v_state text;
+  v_detail text;
+begin
+  select q.state, q.detail into v_state, v_detail from (
+-- r0a-state:begin (identical in every r0a file and in migration 20270126000200; generated, do not edit one copy)
+with fn as (
+  select p.oid, p.proname, md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) as fp, r.rolname as owner, p.prosecdef, l.lanname,
+         coalesce(p.proconfig::text, '') as cfg, p.prorettype::regtype::text as ret,
+         (select coalesce(string_agg(g.name, ',' order by g.name), '') from (
+            select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end as name
+            from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.privilege_type = 'EXECUTE') g) as grantees
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_roles r on r.oid = p.proowner join pg_language l on l.oid = p.prolang
+  where n.nspname = 'public' and p.proname in ('decide_leave_approval', 'recovery_route_request', 'approval_decide_internal')
+), d as (select * from fn where oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')
+), rt as (select * from fn where oid = to_regprocedure('public.recovery_route_request(uuid)')
+), it as (select * from fn where oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')
+), f as (
+  select
+    (select count(*) from fn where proname = 'decide_leave_approval') as n_d,
+    (select count(*) from fn where proname = 'recovery_route_request') as n_r,
+    (select count(*) from fn where proname = 'approval_decide_internal') as n_i,
+    (select fp from d) as fd, (select fp from rt) as fr, (select fp from it) as fi,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'void' from d), false) as d_shape,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'uuid' from rt), false) as r_shape,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'void' from it), false) as i_shape,
+    (select grantees from d) as d_acl, (select grantees from rt) as r_acl, (select grantees from it) as i_acl,
+    coalesce((select has_function_privilege('anon', oid, 'execute') from d), true) as d_anon,
+    coalesce((select has_function_privilege('authenticated', oid, 'execute') from d), false) as d_auth,
+    coalesce((select has_function_privilege('service_role', oid, 'execute') from d), false) as d_service,
+    coalesce((select has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute') from rt), true) as r_api,
+    coalesce((select has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('service_role', oid, 'execute') from it), false) as i_api,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'decide_leave_approval' and c.prosrc ~* '(perform|select)\s+(public\.)?decide_leave_approval\s*\(') as c_d,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'approval_decide_internal' and c.prosrc ~* '(perform|select)\s+(public\.)?approval_decide_internal\s*\(') as c_i,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'recovery_route_request' and c.prosrc ~* '(perform|select)\s+(public\.)?recovery_route_request\s*\(') as c_r,
+    -- every function that calls one of the three must itself run as the same owner, or it would depend on its caller's privileges
+    (select count(*) from pg_proc c join pg_namespace n on n.oid = c.pronamespace join pg_roles r on r.oid = c.proowner
+       where n.nspname = 'public' and c.prosrc ~* '(perform|select)\s+(public\.)?(decide_leave_approval|approval_decide_internal|recovery_route_request)\s*\('
+         and not (c.prosecdef and r.rolname = 'postgres')) as weak_callers
+), v as (
+  select f.*,
+    -- the decision function's access list may name only these; anything else is drift
+    not exists (select 1 from unnest(string_to_array(coalesce(f.d_acl, ''), ',')) g where g not in ('PUBLIC', 'anon', 'authenticated', 'postgres', 'service_role')) as d_acl_known,
+    (f.n_d = 1 and f.n_r = 1 and f.d_shape and f.r_shape and f.weak_callers = 0 and f.r_acl in ('postgres', 'postgres,service_role') and not f.r_api
+       and f.c_r = 'recovery_recalculate_employee(uuid,timestamp with time zone,text,text,uuid); recovery_sync_window_requests(uuid,uuid,text,text)') as base_ok
+  from f
+)
+select case
+    when not base_ok or not d_acl_known then 'UNRECOGNISED'
+    when fd = 'a6b75149a23ac38e4706e2e16fac8b75' and fr = '65092c507ac94c75cf320294177b9257' and n_i = 0 and c_d = 'create_initial_approval(approvable_entity,uuid); decide_recovery_credit_request(uuid,approval_decision,text,text); recovery_route_request(uuid)' and c_i = '' then
+      case when d_anon and d_auth then 'ORIGINAL'
+           when not d_anon and d_auth and d_acl not like '%PUBLIC%' and d_acl not like '%anon%' then 'CONTAINED'
+           else 'UNRECOGNISED' end
+    when fd = 'd69ceade1ca534a260b1789fe9f783ec' and fr = '249af42dce0d9199553ebd7f8d9fa5cb' and fi = '10872371eabca68eba147cac51906edb' and n_i = 1 and i_shape and i_acl = 'postgres' and not i_api
+         and c_d = 'create_initial_approval(approvable_entity,uuid); decide_recovery_credit_request(uuid,approval_decision,text,text)' and c_i = 'decide_leave_approval(uuid,approval_decision,text); recovery_route_request(uuid)'
+         and not d_anon and d_auth and d_acl not like '%PUBLIC%' and d_acl not like '%anon%' then 'CORRECTED'
+    else 'UNRECOGNISED' end as state,
+  format('decide: count=%s fingerprint=%s shape_ok=%s access=[%s] anon=%s authenticated=%s service_role=%s | route: count=%s fingerprint=%s shape_ok=%s access=[%s] api_roles=%s | internal: count=%s fingerprint=%s shape_ok=%s access=[%s] api_roles=%s | callers of decide=[%s] of internal=[%s] of route=[%s] not_owner_definer=%s',
+         n_d, coalesce(fd, 'none'), d_shape, coalesce(d_acl, ''), d_anon, d_auth, d_service, n_r, coalesce(fr, 'none'), r_shape, coalesce(r_acl, ''), r_api,
+         n_i, coalesce(fi, 'none'), i_shape, coalesce(i_acl, ''), i_api, c_d, c_i, c_r, weak_callers) as detail
+from v
+-- r0a-state:end
+  ) q;
+  if v_state is null or v_state not in ('CORRECTED', 'CONTAINED') then
+    raise exception 'R0A recovery stopped: this file withdraws a fully installed correction (or repeats on the contained state) and nothing else. State found: %. Nothing was changed. Facts: %', coalesce(v_state, 'none'), v_detail;
+  end if;
+  perform set_config('r0a.state_before', v_state, true);
+end
+$r0a$;
 
 CREATE OR REPLACE FUNCTION public.recovery_route_request(p_request_id uuid)
  RETURNS uuid
@@ -521,19 +599,82 @@ $function$;
 revoke execute on function public.decide_leave_approval(uuid, approval_decision, text) from public;
 revoke execute on function public.decide_leave_approval(uuid, approval_decision, text) from anon;
 grant execute on function public.decide_leave_approval(uuid, approval_decision, text) to authenticated;
-grant execute on function public.decide_leave_approval(uuid, approval_decision, text) to service_role;
 revoke all on function public.recovery_route_request(uuid) from public, anon, authenticated;
 
 drop function if exists public.approval_decide_internal(uuid, approval_decision, text, uuid, text);
 
 do $r0a$
+declare
+  v_state text;
+  v_detail text;
+  v_before text := current_setting('r0a.state_before', true);
 begin
-  if has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then
-    raise exception 'R0A recovery stopped: anon can execute decide_leave_approval. Nothing was changed.';
-  end if;
-  if not has_function_privilege('authenticated', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then
-    raise exception 'R0A recovery stopped: signed-in people lost access. Nothing was changed.';
+  select q.state, q.detail into v_state, v_detail from (
+-- r0a-state:begin (identical in every r0a file and in migration 20270126000200; generated, do not edit one copy)
+with fn as (
+  select p.oid, p.proname, md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) as fp, r.rolname as owner, p.prosecdef, l.lanname,
+         coalesce(p.proconfig::text, '') as cfg, p.prorettype::regtype::text as ret,
+         (select coalesce(string_agg(g.name, ',' order by g.name), '') from (
+            select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end as name
+            from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.privilege_type = 'EXECUTE') g) as grantees
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace join pg_roles r on r.oid = p.proowner join pg_language l on l.oid = p.prolang
+  where n.nspname = 'public' and p.proname in ('decide_leave_approval', 'recovery_route_request', 'approval_decide_internal')
+), d as (select * from fn where oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')
+), rt as (select * from fn where oid = to_regprocedure('public.recovery_route_request(uuid)')
+), it as (select * from fn where oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')
+), f as (
+  select
+    (select count(*) from fn where proname = 'decide_leave_approval') as n_d,
+    (select count(*) from fn where proname = 'recovery_route_request') as n_r,
+    (select count(*) from fn where proname = 'approval_decide_internal') as n_i,
+    (select fp from d) as fd, (select fp from rt) as fr, (select fp from it) as fi,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'void' from d), false) as d_shape,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'uuid' from rt), false) as r_shape,
+    coalesce((select owner = 'postgres' and prosecdef and lanname = 'plpgsql' and cfg = '{search_path=public}' and ret = 'void' from it), false) as i_shape,
+    (select grantees from d) as d_acl, (select grantees from rt) as r_acl, (select grantees from it) as i_acl,
+    coalesce((select has_function_privilege('anon', oid, 'execute') from d), true) as d_anon,
+    coalesce((select has_function_privilege('authenticated', oid, 'execute') from d), false) as d_auth,
+    coalesce((select has_function_privilege('service_role', oid, 'execute') from d), false) as d_service,
+    coalesce((select has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute') from rt), true) as r_api,
+    coalesce((select has_function_privilege('anon', oid, 'execute') or has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('service_role', oid, 'execute') from it), false) as i_api,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'decide_leave_approval' and c.prosrc ~* '(perform|select)\s+(public\.)?decide_leave_approval\s*\(') as c_d,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'approval_decide_internal' and c.prosrc ~* '(perform|select)\s+(public\.)?approval_decide_internal\s*\(') as c_i,
+    (select coalesce(string_agg(c.oid::regprocedure::text, '; ' order by c.oid::regprocedure::text), '') from pg_proc c join pg_namespace n on n.oid = c.pronamespace
+       where n.nspname = 'public' and c.proname <> 'recovery_route_request' and c.prosrc ~* '(perform|select)\s+(public\.)?recovery_route_request\s*\(') as c_r,
+    -- every function that calls one of the three must itself run as the same owner, or it would depend on its caller's privileges
+    (select count(*) from pg_proc c join pg_namespace n on n.oid = c.pronamespace join pg_roles r on r.oid = c.proowner
+       where n.nspname = 'public' and c.prosrc ~* '(perform|select)\s+(public\.)?(decide_leave_approval|approval_decide_internal|recovery_route_request)\s*\('
+         and not (c.prosecdef and r.rolname = 'postgres')) as weak_callers
+), v as (
+  select f.*,
+    -- the decision function's access list may name only these; anything else is drift
+    not exists (select 1 from unnest(string_to_array(coalesce(f.d_acl, ''), ',')) g where g not in ('PUBLIC', 'anon', 'authenticated', 'postgres', 'service_role')) as d_acl_known,
+    (f.n_d = 1 and f.n_r = 1 and f.d_shape and f.r_shape and f.weak_callers = 0 and f.r_acl in ('postgres', 'postgres,service_role') and not f.r_api
+       and f.c_r = 'recovery_recalculate_employee(uuid,timestamp with time zone,text,text,uuid); recovery_sync_window_requests(uuid,uuid,text,text)') as base_ok
+  from f
+)
+select case
+    when not base_ok or not d_acl_known then 'UNRECOGNISED'
+    when fd = 'a6b75149a23ac38e4706e2e16fac8b75' and fr = '65092c507ac94c75cf320294177b9257' and n_i = 0 and c_d = 'create_initial_approval(approvable_entity,uuid); decide_recovery_credit_request(uuid,approval_decision,text,text); recovery_route_request(uuid)' and c_i = '' then
+      case when d_anon and d_auth then 'ORIGINAL'
+           when not d_anon and d_auth and d_acl not like '%PUBLIC%' and d_acl not like '%anon%' then 'CONTAINED'
+           else 'UNRECOGNISED' end
+    when fd = 'd69ceade1ca534a260b1789fe9f783ec' and fr = '249af42dce0d9199553ebd7f8d9fa5cb' and fi = '10872371eabca68eba147cac51906edb' and n_i = 1 and i_shape and i_acl = 'postgres' and not i_api
+         and c_d = 'create_initial_approval(approvable_entity,uuid); decide_recovery_credit_request(uuid,approval_decision,text,text)' and c_i = 'decide_leave_approval(uuid,approval_decision,text); recovery_route_request(uuid)'
+         and not d_anon and d_auth and d_acl not like '%PUBLIC%' and d_acl not like '%anon%' then 'CORRECTED'
+    else 'UNRECOGNISED' end as state,
+  format('decide: count=%s fingerprint=%s shape_ok=%s access=[%s] anon=%s authenticated=%s service_role=%s | route: count=%s fingerprint=%s shape_ok=%s access=[%s] api_roles=%s | internal: count=%s fingerprint=%s shape_ok=%s access=[%s] api_roles=%s | callers of decide=[%s] of internal=[%s] of route=[%s] not_owner_definer=%s',
+         n_d, coalesce(fd, 'none'), d_shape, coalesce(d_acl, ''), d_anon, d_auth, d_service, n_r, coalesce(fr, 'none'), r_shape, coalesce(r_acl, ''), r_api,
+         n_i, coalesce(fi, 'none'), i_shape, coalesce(i_acl, ''), i_api, c_d, c_i, c_r, weak_callers) as detail
+from v
+-- r0a-state:end
+  ) q;
+  if not (v_state = 'CONTAINED') then
+    raise exception 'R0A recovery stopped: the result is not the contained state. State before: %, after: %. Nothing was changed. Facts: %', v_before, coalesce(v_state, 'none'), v_detail;
   end if;
 end
 $r0a$;
+
 commit;
