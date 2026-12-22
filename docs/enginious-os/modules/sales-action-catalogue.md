@@ -1333,7 +1333,7 @@ Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, st
 | Field | Entry |
 |---|---|
 | (1) Reached | `selectEnquiryFileReference` (`lib/actions/crmCloudFiles.ts`) from Add a file or link (`file-forms.tsx`, the select adapter of `MicrosoftUpload`; round 4); `crm_cloud_file_record` (service role, origin `selected`) |
-| (2) Record | A `crm_files` reference of kind `cloud` (item, revision, eTag, name, size, purpose, uploader = the selector) and its observation (`file_item_refs`, written by `crm_cloud_file_record` since row 90) |
+| (2) Record | A `crm_files` reference of kind `cloud` (item, revision, eTag, name, size, purpose, uploader = the selector) and its observation (`file_item_refs`, written by `crm_cloud_file_record` since row 91) |
 | (3) Inputs | Enquiry id, item id, version id (the revision shown), purpose (`brief` or `other`), optional label |
 | (4) Permissions | Gate `provision` (the same as an upload); commercial purposes are refused (`commercial`) before anything else |
 | (5) Starting states | A fresh read by id: a file (not a folder or shortcut) in the workspace's drive, under this enquiry's root, supported name, size above zero, a reported revision equal to the one shown (`changed` otherwise, nothing recorded; `retry` when Microsoft could not be read); a file already recorded here as another purpose is refused `purpose_mismatch` and its purpose is never changed |
@@ -1432,7 +1432,7 @@ After a handover is submitted, the next steps are Projects screens and functions
 
 ## 8. Totals and gaps
 
-* **Round 4 recount: 74 actions** (73 + 1 `sales.cloud_file.select_reference`, which changes data; `register_upload` and `select_for_checklist` reworded for round 4: candidates on the initial registration, Check again lists the folder, result codes `changed`, `stale`, `incomplete`, `row_changed` for a race loser whose file stays recorded and unlinked, and the checklist state that Add latest file depends on is the row 90 `crm_file_cloud_states`, see coverage row 115). The line below is the round-3 count, kept as history.
+* **Round 4 recount: 74 actions** (73 + 1 `sales.cloud_file.select_reference`, which changes data; `register_upload` and `select_for_checklist` reworded for round 4: candidates on the initial registration, Check again lists the folder, result codes `changed`, `stale`, `incomplete`, `row_changed` for a race loser whose file stays recorded and unlinked, and the checklist state that Add latest file depends on is the row 91 `crm_file_cloud_states`, see coverage row 115). The line below is the round-3 count, kept as history.
 * **Round 3 recount: 73 actions, unchanged** (no action added or removed; `start_upload`, `register_upload` and `select_for_checklist` reworded for round 3). The line below is the round-2 count, kept as history.
 * **Round 2 recount: 73 actions** (72 + 1 `sales.cloud_file.upload_route`, a read; the four earlier entries are reworded for round 2, none removed). The line below is the earlier count, kept as history.
 * **Recount with section 3.11 (Microsoft-managed enquiry files): 72 actions** (68 + 4 `#### \`sales.cloud_file.` headings: start_upload, register_upload, select_for_checklist, open_address; the folder open and the handover open are the same entry). Of the four, two change data (register_upload, select_for_checklist), one creates an external Microsoft upload session (start_upload) and one mints a temporary address. All `Unverified` for real Microsoft behaviour. The earlier counts below are unchanged history.
