@@ -408,9 +408,16 @@ describe("pack 50, Round 5b: base absent, 0/7, C absent, history unavailable (th
       await db.applyMigration(FOLLOWUP);   // row 91 is idempotent: re-applying restores the complete state
       expect(verdictB(await run(db))).toBe("complete");
     });
-    it("both packages installed (C objects too): the single version 20270126000200 cannot hold both; OWNER DECISION, nothing is renamed or deleted", async () => {
+    it("both packages installed, C recorded under 20270126000200, the follow-up has no row of its own: different versions, FORWARD (row 91 records under 000300); STOP until the reviewer agrees", async () => {
       await db.seed(C_STANDIN);
       await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "approval_decision_identity"]]);
+      const m = await run(db);
+      expect(action(m)).toMatch(STOP);
+      expect(get(m, "RECONCILIATION")).toMatch(/^FORWARD: both packages are installed and their versions are different.*approval package's history row stays as it is.*records it under 20270126000300/);
+    });
+
+    it("both packages installed and the FOLLOW-UP is the one recorded under 20270126000200 (old version): the single version cannot hold both; OWNER DECISION, nothing is renamed or deleted", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "microsoft_file_management_followup"]]);
       const m = await run(db);
       expect(action(m)).toMatch(STOP);
       expect(get(m, "RECONCILIATION")).toMatch(/^OWNER DECISION: both packages are installed.*20270126000200.*Session C.*another version.*never edit or delete a history row/i);
