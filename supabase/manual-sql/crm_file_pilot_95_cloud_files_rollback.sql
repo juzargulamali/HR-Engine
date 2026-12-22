@@ -11,12 +11,14 @@
 -- WHY IT REFUSES AFTER PACK 43: recording a Protected verification (pack 43) writes a permanent, append-only file_cloud_audit row, and so does every cloud switch and every clearing (pack 44, 47). This pack refuses while ANY such
 -- row exists, so it cannot run after pack 43 even once the verification is cleared (pack 44) and cloud files are OFF. Never delete audit rows to get past this: that destroys evidence. The recovery is FORWARD: pack 48
 -- (emergency switch-off) or 47 stops all use, every record stays, and a fix is a new migration. This pack is for a CLEAN install only (nothing switched, verified or recorded yet).
+-- DEPENDENCY: the follow-up migration 20270126000200 (row 90) depends on this one. If it is installed this pack REFUSES until pack 96 (the follow-up rollback) has run; the refusals below are unchanged.
 -- ORDER OF USE: nothing is changed unless the guard passes; the guard and every change below run in ONE transaction. Run the whole file in one go.
 begin;
 do $$
 declare v_n bigint; v_msg text := '';
 begin
   if to_regclass('public.file_cloud_audit') is null then raise exception 'REFUSED: migration 20270126000100 is not installed, so there is nothing to roll back. Nothing changed.'; end if;
+  if to_regprocedure('public.proj_file_plan_usable(uuid,uuid)') is not null then v_msg := v_msg || ' The follow-up migration 20270126000200 (install-order row 90) is installed and depends on this migration: run pack 96 (its guarded rollback) first.'; end if;
   select count(*) into v_n from public.proj_files where kind = 'cloud'; if v_n > 0 then v_msg := v_msg || ' Project cloud file references exist (' || v_n || ').'; end if;
   select count(*) into v_n from public.crm_files where kind = 'cloud'; if v_n > 0 then v_msg := v_msg || ' Sales cloud file references exist (' || v_n || ').'; end if;
   select count(*) into v_n from public.crm_file_clearances where cloud_item_id is not null; if v_n > 0 then v_msg := v_msg || ' Sales clearances of Microsoft files exist (' || v_n || ').'; end if;

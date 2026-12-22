@@ -9,11 +9,12 @@ import { RlsTestDatabase } from "../src/harness";
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const MIG = path.join(DIR, "../../../supabase/migrations");
 const MINE = "20270126000100_microsoft_file_management.sql";
+const FOLLOWUP = "20270126000200_microsoft_file_management_followup.sql";
 const M3 = "20270124000300_proj_file_reference_guard.sql";
 const pack = (n: string) => readFileSync(path.join(DIR, "../../../supabase/manual-sql", n), "utf8");
 const P = { pre: "crm_file_pilot_40_cloud_files_preflight_readonly.sql", verify: "crm_file_pilot_41_cloud_files_verify_readonly.sql", pres: "crm_file_pilot_42_cloud_files_preservation_readonly.sql",
   ver: "crm_file_pilot_43_protected_owner_verification.sql", clr: "crm_file_pilot_44_protected_verification_clear.sql", person: "crm_file_pilot_45_pilot_add_person.sql", rec: "crm_file_pilot_46_pilot_add_record.sql",
-  sw: "crm_file_pilot_47_cloud_files_switch.sql", off: "crm_file_pilot_48_emergency_switch_off.sql", resume: "crm_file_pilot_49_resumption_check_readonly.sql", rb: "crm_file_pilot_95_cloud_files_rollback.sql" };
+  sw: "crm_file_pilot_47_cloud_files_switch.sql", off: "crm_file_pilot_48_emergency_switch_off.sql", resume: "crm_file_pilot_49_resumption_check_readonly.sql", rb: "crm_file_pilot_95_cloud_files_rollback.sql", rb96: "crm_file_pilot_96_cloud_files_followup_rollback.sql" };
 const id = () => randomUUID();
 const T = "tenant-1", S = "site-1", D = "drive-1", WR = "WORK-ROOT", PR = "PROT-ROOT";
 // fill the placeholders of a pack by name
@@ -70,7 +71,14 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
 
   it("the migration applies, pack 42 is IDENTICAL before and after, pack 41 is all ok, and pack 40 now points to the verify pack", async () => {
     await c.db.applyMigration(MINE);
-    expect(fpRows(await c.db.seed(pack(P.pres)))).toEqual(preFp);
+    // row 89 alone: pack 41 reports the row 90 objects as MISSING (not an error of row 89), every other row is ok
+    const v89 = rowsOf(await c.db.seed(pack(P.verify))).filter((r) => r.check_name);
+    for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 90") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 90 function") ? /^(MISSING|OLD BODY INSTALLED)/ : /^ok/);
+    expect(v89.filter((r) => String(r.check_name).startsWith("row 90")).length).toBeGreaterThanOrEqual(8);
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed; row 89 is installed, row 90 may follow\)/);
+    await c.db.applyMigration(FOLLOWUP);
+    await c.db.applyMigration(FOLLOWUP);                              // idempotent
+    expect(fpRows(await c.db.seed(pack(P.pres)))).toEqual(preFp);   // neither migration changed one existing row
     const v = rowsOf(await c.db.seed(pack(P.verify))).filter((r) => r.check_name);
     expect(v.length).toBeGreaterThan(30);
     for (const r of v) expect(String(r.result), String(r.check_name)).toMatch(/^ok/);
@@ -141,6 +149,7 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     const err = await c.db.seed(pack(P.rb)).then(() => "", (e: Error) => e.message);
     expect(err).toMatch(/REFUSED: rolling back would destroy or strand data/);
     expect(err).toMatch(/Cloud audit rows exist/);
+    expect(err).toMatch(/run pack 96/);                                                              // row 90 is installed: named in the same refusal, the audit refusal is unchanged
     expect(err).not.toMatch(/Protected verification is recorded|switched ON/);                      // verification cleared and cloud OFF: only the audit remains
     await expect(c.admin(`delete from file_cloud_audit`)).rejects.toThrow(/append-only/);            // the audit is never deleted to allow a rollback
     expect((await c.q<{ s: string }>(`select string_agg(change, ',' order by id) s from file_cloud_audit`))[0]!.s).toBe(audit);
@@ -185,10 +194,13 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     await c.admin(`update file_integration_settings set microsoft_enabled = true`);            // the owner's own resumption
   });
 
-  it("pack 95 refuses while Microsoft file evidence, audit or a switch exists (forward recovery is the way back)", async () => {
+  it("pack 95 refuses while Microsoft file evidence, audit or a switch exists (forward recovery is the way back); with row 90 installed it first names pack 96", async () => {
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/follow-up migration 20270126000200 .* depends on this migration: run pack 96/);
+    await c.db.seed(pack(P.rb96));                                   // row 90 off (clean: no plan attachment of a Microsoft file); pack 95 then gives its own, unchanged refusal
     await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/REFUSED: rolling back would destroy or strand data/);
     await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/Cloud audit rows exist/);
     expect((await c.q<{ n: string }>(`select count(*) n from file_integration_settings`))[0]!.n).toBe("1");
+    await c.db.applyMigration(FOLLOWUP);
   });
 });
 
@@ -205,13 +217,23 @@ describe("Microsoft file management rollback pack on a clean ACTIVE-pilot instal
   it("the rollback restores the exact earlier schema and function bodies, keeps the ACTIVE pilot, and the migration re-applies cleanly", async () => {
     const before = await shape(), pil = await pilot();
     await c.db.applyMigration(MINE);
-    expect(await shape()).not.toBe(before);
+    const at89 = await shape();
+    expect(at89).not.toBe(before);
+    await c.db.applyMigration(FOLLOWUP);
+    expect(await shape()).not.toBe(at89);
+    await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/run pack 96/);                         // row 89 cannot go while row 90 depends on it
+    expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.rb96)))) ).toMatch(/rolled back/);
+    expect(await shape()).toBe(at89);                                                             // function bodies and grants identical to the database after row 89 only
+    await expect(c.db.seed(pack(P.rb96))).rejects.toThrow(/not installed, so there is nothing to roll back/);
+    await c.db.applyMigration(FOLLOWUP);                                                          // re-applies cleanly after its rollback
+    await c.db.seed(pack(P.rb96));
     await c.db.seed(pack(P.rb));
     expect(await shape()).toBe(before);                         // functions (bodies and grants), columns, constraints and triggers identical to the pre-migration database
     expect(await pilot()).toBe(pil);
     expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed\)/);
     await expect(c.db.seed(pack(P.rb))).rejects.toThrow(/not installed, so there is nothing to roll back/);
     await c.db.applyMigration(MINE);
+    await c.db.applyMigration(FOLLOWUP);
     for (const r of rowsOf(await c.db.seed(pack(P.verify))).filter((x) => x.check_name)) expect(String(r.result), String(r.check_name)).toMatch(/^ok/);
     expect(await pilot()).toBe(pil);
   });
