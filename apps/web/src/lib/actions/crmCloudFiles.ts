@@ -225,7 +225,8 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   }
   const saved = await client.rpc("crm_file_request_save", { p_request_id: req.id, p_expected_revision: p.data.expectedRevision, p_state: "received", p_next_action: null, p_file_id: String(rec.data) });
   page(p.data.opportunityId);
-  if (saved.error) return { ok: false, message: saved.error.message.replace(/^\d{5}:\s*/, "") };
+  // The file was recorded BEFORE the row save. If the save loses (another person changed the row first), the recorded file is kept (never deleted): it stays in the enquiry's file list, just not linked to this row.
+  if (saved.error) return { ok: false, code: "row_changed", message: `${saved.error.message.replace(/^\d{5}:\s*/, "")} ${item.name} was recorded in this enquiry's file list and was not deleted, but it is not linked to this row.` };
   return { ok: true, message: `${item.name} is attached.`, fileId: String(rec.data) };
 }
 

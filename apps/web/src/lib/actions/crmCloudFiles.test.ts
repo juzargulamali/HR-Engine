@@ -342,6 +342,13 @@ describe("R3 finding 5: one file per checklist row, and a brief row never shows 
     expect([ra.ok, rb.ok].filter(Boolean)).toHaveLength(1);
     expect(w.saves).toHaveLength(1); expect([ra, rb].find((r) => !r.ok)).toMatchObject({ ok: false, message: expect.stringMatching(/changed by someone else/) });
   });
+  it("R4 D5b: the race loser's file stays recorded (not deleted) and the message says it is in the enquiry's file list but not linked to this row", async () => {
+    const w = await world(); const a = w.drive.put(w.ws.rootItemId, "a.pdf", BYTES); const b = w.drive.put(w.ws.rootItemId, "b.pdf", BYTES);
+    const [ra, rb] = await Promise.all([sel(a), sel(b)]);
+    const loser = [ra, rb].find((r) => !r.ok)!;
+    expect(loser).toMatchObject({ ok: false, code: "row_changed", message: expect.stringMatching(/changed by someone else[\s\S]*recorded[\s\S]*file list[\s\S]*not deleted[\s\S]*not linked to this row/i) });
+    expect(w.rpcs.filter((x) => x.fn === "crm_cloud_file_record")).toHaveLength(2);   // both records exist; nothing was removed
+  });
   it("an occupied row refuses a second file; a deliberate replacement is allowed only on a RECEIVED row, and a stale replacement loses to the revision check", async () => {
     const w = await world({ reqFileId: "11111111-1111-4111-8111-111111111111", reqState: "received" }); const b = w.drive.put(w.ws.rootItemId, "b.pdf", BYTES);
     expect(await sel(b)).toMatchObject({ ok: false, code: "slot_full" }); expect(w.saves).toEqual([]);

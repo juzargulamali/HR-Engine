@@ -16,8 +16,8 @@ const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missin
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
-export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean;
+export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false }: {
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
@@ -38,6 +38,8 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
               <p className="text-xs text-muted-foreground">Next: {r.nextAction ?? NEXT[r.state]}{r.fileId ? ` · file: ${files.find((f) => f.id === r.fileId)?.name ?? "removed from the enquiry"}` : ""}</p>
               {r.fileId && files.find((f) => f.id === r.fileId)?.cloud ? <OpenMicrosoftFileButtons fileId={r.fileId} name={files.find((f) => f.id === r.fileId)!.name} /> : null}
               {r.fileId && cloud[r.fileId] === "changed" ? <p role="status" className="text-xs text-amber-700">Changed in Microsoft since it was attached. Add the latest file again to use it.</p> : null}
+              {r.fileId && cloud[r.fileId] === "unknown" ? <p role="status" className="text-xs text-muted-foreground" data-testid="cloud-not-checked">This file has not been checked in Microsoft yet. Use Check now to see whether it changed.</p> : null}
+              {r.fileId && cloudFailed && files.find((f) => f.id === r.fileId)?.cloud ? <p role="status" className="text-xs text-amber-700" data-testid="cloud-state-failed">The Microsoft status of this file could not be loaded. Nothing was changed. Reload the page to try again.</p> : null}
               {r.fileId && cloud[r.fileId] === "missing" ? <p role="status" className="text-xs text-destructive">Missing in Microsoft. The attached file was moved or deleted there.</p> : null}
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
@@ -134,11 +136,11 @@ function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError }: 
     register: async (name, sizeBytes, rc) => {
       const r = await registerEnquiryUpload({ opportunityId, name, sizeBytes, purpose, label: request.label, itemId: rc.itemId, etag: rc.etag, ctag: rc.ctag, attempt: rc.attempt ?? undefined });
       if (r.ok) return { ok: true, item: { id: r.itemId, versionId: r.versionId } };
-      return "candidates" in r ? { ok: false, message: r.message, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message };
+      return "candidates" in r ? { ok: false, message: r.message, code: r.code, unconfirmed: { candidates: r.candidates } } : { ok: false, message: r.message, code: r.code };
     },
     select: async (c) => {
       const r = await selectEnquiryMicrosoftFile({ opportunityId, requestId: request.id, expectedRevision: request.revision, replace: replacing, itemId: c.id, versionId: c.versionId! });
-      if (!r.ok) return { ok: false, message: r.message };
+      if (!r.ok) return { ok: false, message: r.message, code: r.code };
       onSaved();
       return { ok: true };
     },

@@ -197,7 +197,7 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
       </div>
       {edit ? (
         <div className="flex flex-wrap gap-2">
-          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files} /> : null}
+          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files?.filter((f) => f.kind !== "cloud")} /> : null}
           {staff ? <FormDialog label="Decide" ariaLabel={`Decide ${input.title}`} title="Decide this input" description={input.status === "received" ? `Version ${input.received_version} is waiting for a decision.` : undefined}>
             {(done) => <DecideForm projectId={p.projectId} input={input} done={done} />}
           </FormDialog> : null}
@@ -215,7 +215,7 @@ interface Props {
   /** When set, only that activation's inputs. */
   itemId?: string | null; today: string;
   /** Files the person may choose as "what arrived": null = could not be loaded (said so), undefined = none offered. */
-  files?: { id: string; name: string; kind: "link" | "file" }[] | null;
+  files?: { id: string; name: string; kind: "link" | "file" | "cloud" }[] | null;
   /** Whether this person may attach files to an input (the file control is drawn inside each input). */
   canAttach?: boolean;
 }

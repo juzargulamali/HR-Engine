@@ -14,10 +14,14 @@ import type { OppView } from "./view";
 export async function FileChecklistPanel({ view }: { view: OppView }) {
   const { opp, detail, ctx, canEdit, isLost, failed } = view;
   const [requests, workspace] = await Promise.all([loadFileRequests(opp.id), getWorkspaceView("enquiry", opp.id)]);
-  // The last Microsoft observation of each attached cloud file (current / changed / missing). A failed read shows nothing rather than a false "current".
-  let cloud: Record<string, string> = {};
+  // The state of each attached Microsoft file (current / changed / missing / unknown, from crm_file_cloud_states). A failed read is reported (cloudFailed), never shown as empty or "current".
+  let cloud: Record<string, string> = {}; let cloudFailed = false;
   if (workspace.mode === "ready") {
-    try { const { data } = await ((await createClient()) as unknown as { rpc: (f: string, a: object) => PromiseLike<{ data: unknown }> }).rpc("crm_file_cloud_states", { p_opportunity: opp.id }); cloud = Object.fromEntries(((data ?? []) as { file_id: string; state: string }[]).map((c) => [c.file_id, c.state])); } catch { cloud = {}; }
+    try {
+      const { data, error } = await ((await createClient()) as unknown as { rpc: (f: string, a: object) => PromiseLike<{ data: unknown; error: unknown }> }).rpc("crm_file_cloud_states", { p_opportunity: opp.id });
+      if (error || !Array.isArray(data)) cloudFailed = true;
+      else cloud = Object.fromEntries((data as { file_id: string; state: string }[]).filter((c) => c && typeof c.file_id === "string" && typeof c.state === "string").map((c) => [c.file_id, c.state]));
+    } catch { cloudFailed = true; }
   }
   const retry = `/sales/opportunities/${opp.id}?tab=proposals`;
   return (
@@ -26,7 +30,7 @@ export async function FileChecklistPanel({ view }: { view: OppView }) {
         <FileChecklistList
           opportunityId={opp.id} requests={requests.requests} canEdit={canEdit && !isLost}
           files={failed.has("files") ? [] : detail.files.filter((f) => f.kind !== "link").map((f) => ({ id: f.id, name: f.label ?? f.original_name ?? "File", purpose: f.purpose ?? null, cloud: f.kind === "cloud" }))}
-          people={view.people} personName={Object.fromEntries(view.people.map((p) => [p.id, p.name]))} currentUserId={ctx.userId} cloud={cloud} cloudReady={workspace.mode === "ready" && workspace.canOpen} />
+          people={view.people} personName={Object.fromEntries(view.people.map((p) => [p.id, p.name]))} currentUserId={ctx.userId} cloud={cloud} cloudFailed={cloudFailed} cloudReady={workspace.mode === "ready" && workspace.canOpen} />
       )}
       <div className="mt-4"><WorkspaceControls kind="enquiry" scopeId={opp.id} view={workspace} /></div>
     </Panel>

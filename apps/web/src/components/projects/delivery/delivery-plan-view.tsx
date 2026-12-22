@@ -50,7 +50,7 @@ export interface DeliveryPlanViewProps {
   /** The deliverables register rows, for the English / Arabic tracks (null = could not be read). Only read when a requirement is tagged with a language. */
   register?: readonly RegisterRow[] | null;
   /** The project's files the reader may open, for "choose an existing file" (null = could not be read). */
-  fileChoices?: { id: string; name: string; kind: "file" | "link" }[] | null;
+  fileChoices?: { id: string; name: string; kind: "file" | "link" | "cloud" }[] | null;
   /** The Deliverables register (Phase 2), built by the page from the same records as the task panel; drawn only in the Deliverables view. */
   deliverablesSlot?: React.ReactNode;
   /** The activation to open (its key, D001), from a link in the summary or the Work schedule. */
