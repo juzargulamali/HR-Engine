@@ -11,6 +11,7 @@ export PILOT_STATE="${SCRATCH}/pilot-state.json" EVIDENCE_DIR="${SCRATCH}/eviden
 export LOCAL_STACK_LOG_DIR="${SCRATCH}" LOCAL_DB_URL="postgres://postgres@127.0.0.1:${PGPORT}/${LOCAL_DB_NAME}" POSTGREST_BIN="${POSTGREST_BIN:-/tmp/pgrst/postgrest}"
 for n in postgrest gateway; do [ -f "$SCRATCH/$n.pid" ] && kill "$(cat "$SCRATCH/$n.pid")" 2>/dev/null || true; done; sleep 1
 bash "$ROOT/packages/e2e-tests/local-stack/build-db.sh" "$LOCAL_DB_NAME" >/dev/null
+[ -z "${AFTER_DB_SQL:-}" ] || psql "postgres://postgres@127.0.0.1:${PGPORT}/${LOCAL_DB_NAME}" -v ON_ERROR_STOP=1 -q -f "$AFTER_DB_SQL" >/dev/null   # optional: an owner pack (for example 96) applied to the freshly built database
 psql "postgres://postgres@127.0.0.1:${PGPORT}/${LOCAL_DB_NAME}" -v ON_ERROR_STOP=1 -q -f "$ROOT/packages/e2e-tests/local-stack/seed-file-pilot.sql" >/dev/null
 bash "$ROOT/packages/e2e-tests/local-stack/start.sh" >/dev/null
 sleep 3

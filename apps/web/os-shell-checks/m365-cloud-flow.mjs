@@ -10,7 +10,7 @@
 // never through an application route. Real Microsoft behaviour (Graph, SharePoint permissions, upload-session and download-address semantics) is NOT exercised: it is simulated or a live unknown.
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { chromium, newPage, login, BASE, sql, rpc, rows, uid, cloud, pdf, API } from "./file-pilot-lib.mjs";
+import { chromium, newPage, login, BASE, sql, rpc, rows, uid, cloud, pdf, API, SERVICE } from "./file-pilot-lib.mjs";
 
 const OUT = process.env.EVIDENCE_DIR ?? "/tmp/m365-proof-evidence"; fs.mkdirSync(OUT, { recursive: true });
 const S = JSON.parse(fs.readFileSync(process.env.PILOT_STATE, "utf8"));
@@ -22,7 +22,10 @@ const must = (r, w) => { if (!r.ok) throw new Error(`${w}: ${r.error}`); return 
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (t) => String(t).replace(/\s+/g, " ").slice(0, 500);
+const R4_ONLY = process.env.R4_ONLY === "1";
 const step = async (name, kind, fn) => {
+  if (R4_ONLY && !/^(S0|R4|C)/.test(name)) return;
+  if (process.env.R3_ONLY === "1" && /^R4/.test(name)) return;   // against a schema without row 90 the round 4 steps are not expected to pass
   const id = ++n;
   try { const detail = await fn(); results.push({ id, name, kind, status: "PASS", detail: detail ?? "" }); console.log("PASS", id, `[${kind}]`, name); }
   catch (e) {
@@ -52,6 +55,7 @@ const hostClass = (h) => (h === UP_HOST ? "upload" : h === DL_HOST ? "download" 
 const dls = [];             // files the BROWSER actually received (Playwright download events): { sha, size, name, host }
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-range, content-type", "access-control-allow-methods": "PUT, GET, DELETE, OPTIONS" };
 // HOLD (harness): keep the Nth PUT after arming unanswered until released, so a person can press Cancel while a slice is in flight (a real slow connection).
+const rep = { mode: null, arm: null, used: 0 };   // R4: what the NEXT completed upload reply looks like
 const hold = { armed: 0, seen: 0, hit: null, release: null, held: 0 };
 const armHold = (nth) => { hold.armed = nth; hold.seen = 0; hold.held = 0; hold.hit = new Promise((r) => { hold.hitResolve = r; }); hold.release = new Promise((r) => { hold.releaseResolve = r; }); };
 const answerUpload = async (route) => {
@@ -64,7 +68,11 @@ const answerUpload = async (route) => {
   for (let i = 0; i < parts; i++) r = await cloud({ op: "upload", method: m, address: rq.url(), headers: { "content-range": rq.headers()["content-range"] ?? "" }, bodyBase64: body ? body.subarray(i * PART, (i + 1) * PART).toString("base64") : null, partId, part: i, parts });
   if (r.status === 400 && r.body?.error === "network") return route.abort("connectionreset");   // a dropped connection (the stand-in threw a network fault: the request may still have taken effect)
   if (r.status !== 200) return route.fulfill({ status: 502, headers: CORS });
-  const { status, json } = r.body;
+  let { status, json } = r.body;
+  // R4 (harness, simulated Microsoft): the completion reply as Microsoft might send it: without the content tag, or with a tag from another revision; optionally arm a read fault for the server's NEXT read (after the upload completed).
+  if (rep.mode && json && typeof json.id === "string") {
+    json = { ...json }; if (rep.mode === "noctag") delete json.cTag; else if (rep.mode === "wrongctag") json.cTag = "ctag-of-an-earlier-revision"; if (rep.arm) await cloud({ op: "failNext", ...rep.arm }); rep.used += 1; rep.mode = null; rep.arm = null;
+  }
   return route.fulfill(json ? { status, headers: CORS, contentType: "application/json", body: JSON.stringify(json) } : { status, headers: CORS });
 };
 const answerDownload = async (route) => {
@@ -92,7 +100,7 @@ const sess = async (who, viewport) => {
   await ctx.route(`https://${UP_HOST}/**`, (r) => answerUpload(r).catch(() => undefined));   // a request the browser abandoned (Cancel) cannot be answered: not an error
   await ctx.route(`https://${DL_HOST}/**`, answerDownload);
   await ctx.route("https://fake-sharepoint.test/**", (r) => { handled.sharepoint += 1; return r.fulfill({ status: 200, contentType: "text/html", body: "<title>Fake SharePoint</title>" }); });
-  const watch = (p) => { p.on("request", (r) => { const u = new URL(r.url()); if (/^(data|blob):/.test(r.url())) return; const h = r.headers(); trace.push({ who, method: r.method(), host: u.host, path: u.pathname.replace(/[0-9a-f-]{36}/g, ":id"), action: !!h["next-action"], postBytes: r.postDataBuffer()?.length ?? 0, range: h["content-range"] ?? null, own: u.origin === BASE, data: u.origin === API }); });
+  const watch = (p) => { p.on("request", (r) => { const u = new URL(r.url()); if (/^(data|blob):/.test(r.url())) return; const h = r.headers(); trace.push({ who, method: r.method(), host: u.host, path: u.pathname.replace(/[0-9a-f-]{36}/g, ":id"), action: !!h["next-action"], postBytes: r.postDataBuffer()?.length ?? 0, range: h["content-range"] ?? null, own: u.origin === BASE, data: u.origin === API, body: h["next-action"] && (r.postDataBuffer()?.length ?? 0) < 20000 ? r.postData() : undefined }); });
     p.on("response", (r) => { if (new URL(r.url()).origin === BASE) { const h = r.headers(); ownResponses.push({ who, path: new URL(r.url()).pathname.replace(/[0-9a-f-]{36}/g, ":id"), ct: h["content-type"] ?? "", cd: h["content-disposition"] ?? "", cl: Number(h["content-length"] ?? 0) }); } });
     p.on("requestfailed", (r) => { const c = hostClass(new URL(r.url()).host); if (c) failedNet.push({ hostClass: c, method: r.method(), error: String(r.failure()?.errorText ?? "").replace(/[^A-Za-z0-9_:. ]/g, "").slice(0, 60) }); });
     hookDownloads(p); };
@@ -421,11 +429,7 @@ await step("D5b CHECKLIST replacement: a file edited in Microsoft shows 'Changed
   expect((await cloud({ op: "edit", id: item.id, text: "edited in SharePoint" })).status === 200, "edit");
   await omar.getByRole("button", { name: "Check now" }).first().click(); await omar.waitForTimeout(3500);   // "Check now" records what Microsoft shows now (the row reads the last observation)
   await omar.reload({ waitUntil: "networkidle" }); let row2 = omar.getByTestId("file-checklist").locator("li", { hasText: "Technical drawing (single file)" }).first();
-  if ((await row2.getByText(/Changed in Microsoft/).count()) === 0) {
-    const items = sql(`select count(*) from crm_file_cloud_items where file_id = '${rowFile}'`);
-    const seen = sql(`select coalesce(max(r.observed_version), 'none') || ' vs recorded ' || coalesce(max(f.cloud_revision), 'none') from crm_files f left join file_item_refs r on r.drive_item_id = f.cloud_item_id and r.workspace_id = f.cloud_workspace_id where f.id = '${rowFile}'`);
-    skip(`KNOWN DEFECT, NOT FIXED (needs an additive SQL change, not allowed this round): the row never shows 'Changed in Microsoft' for a file recorded by the new upload path, so 'Add latest file' is unreachable for it. Cause: crm_file_cloud_states (migration 20270124000600) reads crm_file_cloud_items (${items} rows for this file) and ignores crm_files.cloud_item_id/cloud_revision; Check now DID observe the edit (observed ${seen}). Replacement itself is covered by component tests (file-checklist-list.test.tsx).`);
-  }
+  expect((await row2.getByText(/Changed in Microsoft/).count()) === 1, "the row does not show 'Changed in Microsoft' after Check now (round 4: the state function reads the new records): " + (await row2.innerText()).replace(/\s+/g, " ").slice(0, 300));
   await row2.getByRole("button", { name: "Add latest file" }).click(); await row2.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
   await row2.getByTestId("upload-input").setInputFiles({ name: "checklist-replacement.pdf", mimeType: "application/pdf", buffer: dir.c1b }); uploadedFixtureBytes.total += dir.c1b.length;
   const t1 = Date.now(); let fid = rowFile; while (fid === rowFile && Date.now() - t1 < 60000) { await sleep(500); fid = sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Technical drawing (single file)'`); }
@@ -450,7 +454,357 @@ await step("D6 DIAGNOSTIC REFUSAL: the founder on the titled enquiry (diagnostic
 await step("D7 DIAGNOSTIC SUCCESS path in a browser", "live-unknown", async () => {
   skip("Not exercised. The diagnostic needs Production (VERCEL_ENV=production) AND the real Microsoft adapter: runtime.ts returns diagnostic=false under the local test adapter, and the test adapter itself is refused on a hosted environment, so no local setting satisfies both. No test-only bypass exists and none was added (it would weaken a Production safety gate). The steps are covered against the in-memory drive by diagnostic.test.ts and m365Diagnostic.test.ts, and never run against Microsoft.");
 });
-await dv.context().close();
+await dv?.context().close();
+
+let T5;
+// ================================================================ R4 (round 4). J1 explicit selection after a completed upload (FM1); J2 checklist replacement (D5b); J3 delivery-plan route.
+// Harness faults (simulated Microsoft, named): the completion reply without its content tag (rep.mode "noctag") or with the tag of another revision ("wrongctag"); a temporary read error injected into the stand-in (failNext);
+// lost reply / dropped connection (failUpload); a held slice (armHold). The signed-attempt-missing case needs an app started WITHOUT JARVIS_CONFIRMATION_SECRET: it is a second run of this flow (R4_PHASE=noattempt).
+const R4_PHASE = process.env.R4_PHASE ?? "main";
+const j1Name = (s) => s.replace(/'/g, "''");
+const reqSnap = () => sql(`select coalesce(string_agg(id || ':' || state || ':' || coalesce(file_id::text, '-') || ':' || revision, ',' order by id), '') from crm_file_requests where opportunity_id = '${S.OPP}'`);
+const crmRec = (name) => sql(`select count(*) || '|' || coalesce(string_agg(purpose || '/' || coalesce(cloud_origin, '-') || '/' || coalesce(label, '-') || '/' || coalesce((select split_part(email, '@', 1) from auth.users u where u.id = uploaded_by), '-'), ';'), '') from crm_files where opportunity_id = '${S.OPP}' and kind = 'cloud' and original_name = '${j1Name(name)}' and deleted_at is null`);
+const projRec = (name) => sql(`select count(*) || '|' || coalesce(string_agg(coalesce(cloud_origin, '-') || '/' || coalesce((select split_part(email, '@', 1) from auth.users u where u.id = uploaded_by), '-'), ';'), '') from proj_files where project_id = '${P}' and kind = 'cloud' and original_name = '${j1Name(name)}' and deleted_at is null`);
+const sCalls = async () => (await counters()).calls;
+const delta = (a, b, k) => (b[k] ?? 0) - (a[k] ?? 0);
+const ensureEnquiryFolder = async (p) => {   // the enquiry's working folder is prepared by the person who manages it (as B1 does); a no-op when it exists
+  if (sql(`select count(*) from file_workspaces where scope_kind = 'enquiry' and scope_id = '${S.OPP}'`) !== "0") return;
+  const wsBtn = p.getByRole("button", { name: /Open working folder|Prepare/ }); if (await wsBtn.count()) { const opened = p.context().waitForEvent("page", { timeout: 8000 }).then((t) => t.close()).catch(() => {}); await wsBtn.first().click(); await opened; await p.waitForTimeout(2000); }
+  expect(sql(`select count(*) from file_workspaces where scope_kind = 'enquiry' and scope_id = '${S.OPP}'`) !== "0", "the enquiry folder could not be prepared");
+};
+const salesForm = async (who, purposeLabel, label) => {
+  const p = await sess(who); await p.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); if (who === "omar") { await ensureEnquiryFolder(p); await p.reload({ waitUntil: "networkidle" }); }
+  const form = p.getByTestId("add-file-cloud"); await form.waitFor({ timeout: 30000 });
+  await p.locator("#up-purpose").selectOption({ label: purposeLabel }); await p.locator("#up-label").fill(label); return { p, form };
+};
+const upl = async (scope, name, buffer) => { await scope.getByTestId("upload-input").setInputFiles({ name, mimeType: "application/pdf", buffer }); uploadedFixtureBytes.total += buffer.length; return scope.getByTestId(`upload-${name}`); };
+const waitIn = async (ent, ids, ms = 60000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { for (const id of ids) if ((await ent.getByTestId(id).count()) > 0) return id; await sleep(250); } throw new Error(`none of ${ids.join(",")} appeared; entry text: ${clip(await ent.innerText())}`); };
+const entText = async (ent) => (await ent.innerText()).replace(/\s+/g, " ");
+const openRowFile = async (p, name, label) => { await p.reload({ waitUntil: "networkidle" }); return received(label ?? `Open ${name}`, () => p.locator("li", { hasText: name }).filter({ has: p.getByRole("button", { name: /^Open/ }) }).first().getByRole("button", { name: /^Open/ }).first().click()); };
+// A claim is "asked again" when a server action of the browser carries the finished item's id (the registration with a receipt); listing the folder / explicit selection by id are not the claim (selection carries the id too: only count calls BEFORE any choice).
+const reAsked = async (name, fromIdx) => { const it = (await allFiles()).find((f) => f.name === name); expect(!!it, "file not in the drive: " + name); return trace.slice(fromIdx).filter((t) => t.action && t.body && t.body.includes(it.id) && !/versionId/.test(t.body)).length; };
+const R4 = {};
+const j1buf = (tag) => fileBytes(`${tag} ${"j".repeat(120)}`);
+
+await step("R4-J1a SALES 'Add a file or link' (cloud): completed upload whose reply has NO content tag -> candidates shown (not 'unrecorded, 0 candidates'); Check again lists the folder and does not re-ask the claim; 'This is my file' records ONCE, purpose and label kept, origin 'selected', no checklist row touched, no second upload", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const { p, form } = await salesForm("omar", "Client brief", "Site brief J1"); const name = "j1-missing-ctag.pdf", buf = j1buf("j1 missing ctag");
+  const snap0 = reqSnap(), put0 = uploadsSeen.filter((u) => u.method === "PUT").length;
+  rep.mode = "noctag"; const ent = await upl(form, name, buf);
+  const un = ent.getByTestId("upload-unconfirmed"); await un.waitFor({ timeout: 60000 });
+  const t1 = await entText(un); expect(/Microsoft did not report which revision|could not be confirmed|not recorded automatically/i.test(t1), "message: " + t1);
+  expect((await un.getByTestId("upload-candidates").innerText()).includes(name), "no candidate listed: " + t1); expect(crmRec(name) === "0|", "recorded before the person chose: " + crmRec(name));
+  expect((await un.getByTestId("upload-nothing-arrived").count()) === 0, "says the file did not arrive although a candidate exists");
+  await shot(p, "J1a-1-candidates-after-completed-upload");
+  const c1 = await sCalls(); const k1 = trace.length; await un.getByRole("button", { name: "Check again" }).click(); await sleep(3000); const c2 = await sCalls();
+  expect((await ent.getByTestId("upload-candidates").count()) === 1, "candidates gone after Check again"); expect(await reAsked(name, k1) === 0, "Check again re-asked the same claim (the item id was sent to the server again)"); expect(delta(c1, c2, "listChildren") >= 1, "Check again did not list the folder"); expect(crmRec(name) === "0|", "recorded by Check again");
+  await un.getByRole("button", { name: "This is my file" }).click(); await ent.getByTestId("upload-done").waitFor({ timeout: 30000 });
+  expect(crmRec(name) === "1|brief/selected/Site brief J1/omar", "record: " + crmRec(name)); expect(reqSnap() === snap0, "a checklist row changed (automatic Received?)");
+  expect(uploadsSeen.filter((u) => u.method === "PUT").length - put0 === 1, "more than one PUT for this file");
+  await shot(p, "J1a-2-recorded-after-explicit-selection");
+  const o = await openRowFile(p, "Site brief J1", `Open ${name}`); R4.j1a = name; await p.context().close();
+  return `before (round 3 build, per the brief and the red-first tests): entry left unrecorded with 0 candidates. After: candidates shown, Check again = folder listing only, the finished item id is not sent to the server again, 0 records until the click, then record '${crmRec(name)}' (purpose brief, label kept, origin selected), checklist rows unchanged, 1 PUT; ` + sameBytes("Open", o, buf);
+});
+await step("R4-J1b SALES temporary read error vs definitive mismatch vs incomplete folder read (completed uploads)", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const { p, form } = await salesForm("omar", "Other", "J1b files"); const out = [];
+  // (1) temporary read error: Microsoft cannot be read at registration -> temporary ("Check again" re-asks the SAME claim and then records it as UPLOADED)
+  { const name = "j1-temp-error.pdf", buf = j1buf("j1 temp"); rep.mode = "keep"; rep.arm = { failOp: "getItem", kind: "unavailable", times: 1 };
+    const ent = await upl(form, name, buf); const w = await waitIn(ent, ["upload-unrecorded", "upload-unconfirmed", "upload-done"]);
+    expect(w === "upload-unrecorded", "temporary read error: expected the temporary 'unrecorded' state, got " + w + ": " + (await entText(ent)));
+    const tx = await entText(ent); expect(/could not be checked|try again/i.test(tx), "temporary text: " + tx); expect((await ent.getByRole("button", { name: "Check again" }).count()) === 1 && (await ent.getByRole("button", { name: "See the files in the folder" }).count()) === 0, "buttons: " + tx);
+    expect(crmRec(name) === "0|", "recorded on a read error"); await shot(p, "J1b-1-temporary-read-error");
+    await ent.getByRole("button", { name: "Check again" }).click(); await ent.getByTestId("upload-done").waitFor({ timeout: 30000 });
+    expect(crmRec(name) === "1|other/uploaded/J1b files/omar", "record after Check again: " + crmRec(name)); out.push("temporary read error -> Check again (same claim) -> recorded once as 'uploaded'"); }
+  // (2) definitive mismatch: the reply names the tag of another revision -> never re-asked; the folder is shown and the person chooses
+  { const name = "j1-definitive.pdf", buf = j1buf("j1 definitive"); rep.mode = "wrongctag";
+    const ent = await upl(form, name, buf); const w = await waitIn(ent, ["upload-unrecorded", "upload-unconfirmed", "upload-done"]);
+    expect(w === "upload-unrecorded", "definitive: expected 'unrecorded', got " + w + ": " + (await entText(ent)));
+    expect((await ent.getByRole("button", { name: "See the files in the folder" }).count()) === 1 && (await ent.getByRole("button", { name: "Check again" }).count()) === 0, "definitive buttons: " + (await entText(ent)));
+    await shot(p, "J1b-2-definitive-mismatch"); const k1 = trace.length; await ent.getByRole("button", { name: "See the files in the folder" }).click(); await waitIn(ent, ["upload-candidates"], 30000);
+    expect(await reAsked(name, k1) === 0, "definitive mismatch was asked again (the item id was sent in a registration)"); expect(crmRec(name) === "0|", "recorded before choosing");
+    await ent.getByRole("button", { name: "This is my file" }).click(); await ent.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(crmRec(name) === "1|other/selected/J1b files/omar", "record: " + crmRec(name)); out.push("definitive mismatch -> 'See the files in the folder' (no re-ask) -> explicit choice -> origin selected"); }
+  // (3) incomplete folder read while listing the candidates: never says the file is absent
+  { const name = "j1-incomplete.pdf", buf = j1buf("j1 incomplete"); rep.mode = "noctag"; rep.arm = { failOp: "listChildren", kind: "unavailable", times: 1 };
+    const ent = await upl(form, name, buf); const w = await waitIn(ent, ["upload-unrecorded", "upload-unconfirmed", "upload-done"]); const tx = await entText(ent); await shot(p, "J1b-3-incomplete-folder-read");
+    expect(w !== "upload-done", "recorded on an incomplete read");
+    expect(!/did not arrive|probably did not|No file with this name/i.test(tx) && (await ent.getByTestId("upload-nothing-arrived").count()) === 0, "claims the file is absent after an incomplete read: " + tx);
+    expect((await ent.getByRole("button", { name: "Upload again" }).count()) === 0, "offers Upload again after an incomplete read: " + tx); expect(/could not be read|try again|Nothing was recorded/i.test(tx), "no could-not-load wording: " + tx);
+    expect(crmRec(name) === "0|", "recorded"); const sayings = tx;
+    const chk = ent.getByRole("button", { name: "Check again" }); await chk.click(); await waitIn(ent, ["upload-candidates"], 30000);
+    await ent.getByRole("button", { name: "This is my file" }).click(); await ent.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(crmRec(name) === "1|other/selected/J1b files/omar", "record: " + crmRec(name)); out.push(`incomplete read: screen said "${clip(sayings).slice(0, 160)}" (no 'did not arrive', no Upload again) -> Check again lists -> explicit choice`); }
+  await p.context().close(); return out.join(" | ");
+});
+await step("R4-J1c CHECKLIST row and PROJECTS task: completed upload without a content tag -> candidates -> explicit choice (checklist row becomes Received only after the choice; Projects file recorded once as selected); a definitive mismatch on the row says 'See the files in the folder'", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const omar = await sess("omar"); await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  const mkRow = async (label) => { await omar.getByLabel("Document name").fill(label); await omar.getByLabel("Document type").selectOption({ label: "Other" }); await omar.getByRole("button", { name: "Add to the list" }).click(); await omar.locator("li", { hasText: label }).first().waitFor(); await omar.waitForLoadState("networkidle"); return omar.getByTestId("file-checklist").locator("li", { hasText: label }).first(); };
+  const row = await mkRow("J1 checklist row"); await row.getByRole("button", { name: "Add file" }).click(); await row.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
+  const name = "j1-row-noctag.pdf", buf = j1buf("j1 row"); rep.mode = "noctag"; const ent = await upl(row, name, buf); const un = ent.getByTestId("upload-unconfirmed"); await un.waitFor({ timeout: 60000 });
+  expect((await un.getByTestId("upload-candidates").innerText()).includes(name), "no candidate"); expect(sql(`select state from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'J1 checklist row'`) === "awaiting_client" && crmRec(name) === "0|", "row/record before choosing");
+  await shot(omar, "J1c-1-checklist-candidates"); await un.getByRole("button", { name: "This is my file" }).click(); await row.getByText("Received").first().waitFor({ timeout: 40000 });
+  expect(crmRec(name) === "1|other/selected/J1 checklist row/omar", "row record: " + crmRec(name)); expect(sql(`select count(*) from crm_file_requests r join crm_files f on f.id = r.file_id where r.opportunity_id = '${S.OPP}' and r.label = 'J1 checklist row' and f.original_name = '${name}'`) === "1", "row not linked to the chosen file");
+  // definitive mismatch on a second row
+  const row2 = await mkRow("J1 checklist row two"); await row2.getByRole("button", { name: "Add file" }).click(); await row2.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
+  const n2 = "j1-row-changed.pdf"; rep.mode = "wrongctag"; const ent2 = await upl(row2, n2, j1buf("j1 row two")); const w = await waitIn(ent2, ["upload-unrecorded", "upload-unconfirmed"]);
+  expect(w === "upload-unrecorded" && (await ent2.getByRole("button", { name: "See the files in the folder" }).count()) === 1 && (await ent2.getByRole("button", { name: "Check again" }).count()) === 0, "checklist definitive state: " + w + " " + (await entText(ent2)));
+  await shot(omar, "J1c-2-checklist-definitive"); await omar.context().close();
+  // Projects task page (the creator): same missing tag
+  const vp = await sess("vid"); T5 = await mkTask("J1 project upload task", "en", "A5"); await vp.goto(`${BASE}/projects/${P}/work/tasks/${T5}`, { waitUntil: "networkidle" }); await vp.getByTestId("upload-input").waitFor({ timeout: 20000 });
+  const pn = "j1-project-noctag.pdf", pb = j1buf("j1 project"); rep.mode = "noctag"; const pe = await upl(vp, pn, pb); const pu = pe.getByTestId("upload-unconfirmed"); await pu.waitFor({ timeout: 60000 });
+  expect((await pu.getByTestId("upload-candidates").innerText()).includes(pn), "project candidate missing"); expect(projRec(pn) === "0|", "project record before choosing"); await shot(vp, "J1c-3-project-candidates");
+  await pu.getByRole("button", { name: "This is my file" }).click(); await pe.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(projRec(pn) === "1|selected/vid", "project record: " + projRec(pn));
+  await vp.reload({ waitUntil: "networkidle" }); const o = await received("Open project file", () => vp.getByTestId(`working-file-${pn}`).getByRole("button", { name: "Open" }).click()); await vp.context().close();
+  return `checklist row: candidates, row stays Missing until the click, then Received with the chosen file (origin selected); second row definitive mismatch -> '${"See the files in the folder"}'; Projects: record '${projRec(pn)}'; ` + sameBytes("Projects Open", o, pb);
+});
+await step("R4-J1d TWO PEOPLE, identical name AND size in one folder, ONE completion: both screens show the same candidate and neither is recorded automatically; the first explicit selection records it once; the second (stale) screen cannot replace or duplicate it; the winner's record is preserved", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const a = await salesForm("omar", "Other", "twin file omar"), b = await salesForm("jz", "Other", "twin file jz");
+  const name = "twin-document.pdf"; const bufA = fileBytes("twin document, omar's bytes " + "o".repeat(60)), bufB = fileBytes("twin document, jz's bytes   " + "z".repeat(60)); expect(bufA.length === bufB.length, "twin sizes differ " + bufA.length + " vs " + bufB.length);
+  // omar starts first: his slice is held in flight. jz starts, his slice lands but the reply is lost. Then omar's connection fails for good (every retry), so his screen also ends up looking at the folder.
+  armHold(1); const entA = await upl(a.form, name, bufA); await Promise.race([hold.hit, sleep(60000).then(() => { throw new Error("omar's slice was not sent"); })]);
+  expect((await cloud({ op: "failUpload", method: "PUT", kind: "network", times: 1, lostReply: true })).status === 200, "failUpload lost reply");
+  const entB = await upl(b.form, name, bufB); const unB = entB.getByTestId("upload-unconfirmed"); await unB.waitFor({ timeout: 60000 });
+  expect((await cloud({ op: "failUpload", method: "PUT", kind: "network", times: 12 })).status === 200 && (await cloud({ op: "failUpload", method: "GET", kind: "network", times: 12 })).status === 200, "failUpload omar");
+  uploadedFixtureBytes.total -= bufA.length;   // omar's bytes never landed (the drive refuses a second file of this name): not counted as uploaded
+  hold.releaseResolve(); const unA = entA.getByTestId("upload-unconfirmed"); await unA.waitFor({ timeout: 120000 });
+  const lists = [await unA.getByTestId("upload-candidates").innerText(), await unB.getByTestId("upload-candidates").innerText()]; expect(lists.every((t) => t.includes(name)), "candidate lists " + JSON.stringify(lists)); expect(crmRec(name) === "0|", "recorded automatically: " + crmRec(name));
+  // drain what is left of the injected faults (each probe to an unknown address consumes one while any remains), so later uploads are unaffected
+  for (const m of ["PUT", "GET"]) { let n = 0; for (; n < 30; n++) { const r = await cloud({ op: "upload", method: m, address: "https://fake-upload.sharepoint.com/up/none", headers: {}, bodyBase64: null }); if (!(r.status === 400 && r.body?.error === "network")) break; } expect(n < 30, "faults not drained"); }
+  const filesInDrive = (await allFiles()).filter((f) => f.name === name).length; expect(filesInDrive === 1, "files with this name in the drive: " + filesInDrive);
+  await shot(a.p, "J1d-1-omar-sees-candidate"); await shot(b.p, "J1d-2-jz-sees-candidate");
+  await unB.getByRole("button", { name: "This is my file" }).click(); await entB.getByTestId("upload-done").waitFor({ timeout: 30000 }); const afterFirst = crmRec(name); expect(afterFirst === "1|other/selected/twin file jz/jz", "after the first selection: " + afterFirst);
+  const fid = sql(`select id from crm_files where opportunity_id = '${S.OPP}' and original_name = '${name}' and kind = 'cloud'`);
+  await unA.getByRole("button", { name: "This is my file" }).click(); await waitIn(entA, ["upload-done", "upload-unconfirmed", "upload-unrecorded"], 30000); await sleep(1500);
+  const afterSecond = crmRec(name); const screenA = await entText(entA); await shot(a.p, "J1d-3-omar-stale-selection");
+  expect(afterSecond === afterFirst, "the second selection changed the record: " + afterFirst + " -> " + afterSecond); expect(sql(`select id from crm_files where opportunity_id = '${S.OPP}' and original_name = '${name}' and kind = 'cloud'`) === fid, "record replaced");
+  expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and original_name = '${name}' and deleted_at is null`) === "1", "duplicate record");
+  await a.p.context().close(); await b.p.context().close();
+  return `both screens listed the same single candidate (drive holds 1 file named ${name}); 0 records until a person chose; first selection (jz) -> '${afterFirst}'; omar's stale screen then selected the same file -> '${afterSecond}' (same record id, nothing replaced or duplicated); omar's screen afterwards said: "${clip(screenA).slice(0, 160)}"`;
+});
+
+// ---------------------------------------------------------------- J3 delivery-plan route (round 4): a Microsoft task file chosen in the plan, attached, reloaded and opened at the EXACT revision
+let T6, J3 = {};
+const planPage = async (who) => { const p = await sess(who); await p.goto(`${BASE}/projects/${P}/delivery`, { waitUntil: "networkidle" }); await p.waitForTimeout(1500); return p; };
+const openAct = async (p, key, title) => { const f = p.getByTestId(`dp-files-${key}`); if (!(await f.isVisible())) { await p.getByText(title).first().click(); await p.waitForTimeout(700); } await f.waitFor({ state: "visible", timeout: 15000 }); return f; };
+const choiceOpts = async (f) => { await f.getByRole("button", { name: "Choose an existing file" }).click(); await f.getByLabel("Project file or link").waitFor({ timeout: 15000 }).catch(() => undefined); return f.locator("select option").allInnerTexts(); };
+const attachOne = async (f, optionLabel, roleLabel) => { if (roleLabel) await f.getByLabel("What is it").selectOption({ label: roleLabel }); await f.getByLabel("Project file or link").selectOption({ label: optionLabel }); await f.getByRole("button", { name: "Attach" }).click(); };
+const linkRows = (name) => sql(`select count(*) || ':' || coalesce(string_agg(l.target_type || '/' || l.role, ','), '') from proj_trk_file_links l join proj_files f on f.id = l.file_id where l.project_id = '${P}' and f.original_name = '${name}'`);
+const previewDownload = async (p, f, label, name) => { await f.getByRole("button", { name: `Preview ${label}` }).click(); const d = await received(`Download ${name}`, async () => { const btn = p.getByTestId("file-preview").getByRole("button", { name: "Download" }); await btn.waitFor({ timeout: 15000 }); await btn.click(); }); await p.keyboard.press("Escape"); return d; };
+await step("R4-J1e NO SIGNED ATTEMPT (app started without JARVIS_CONFIRMATION_SECRET): completed uploads on the Sales form, a checklist row and a Projects task are never recorded automatically; candidates are shown on the initial registration and on Check again; an explicit 'This is my file' records once (origin selected)", "simulated", async () => {
+  if (R4_PHASE !== "noattempt") skip("runs in the noattempt phase (a second run of this flow with the app started WITHOUT the signing secret)");
+  expect(!/^JARVIS_CONFIRMATION_SECRET=/m.test(fs.readFileSync(process.env.LOCAL_ENV, "utf8")), "this phase's environment still has the signing secret"); const out = [];
+  const { p, form } = await salesForm("omar", "Client brief", "No attempt J1e"); const n1 = "j1e-no-attempt.pdf", b1 = j1buf("j1e sales"); const snap0 = reqSnap(); const ent = await upl(form, n1, b1); const un = ent.getByTestId("upload-unconfirmed"); await un.waitFor({ timeout: 60000 });
+  const t1 = await entText(un); expect(/Nothing was recorded|not recorded|could not be confirmed|could not be proved|signed/i.test(t1) && (await un.getByTestId("upload-candidates").innerText()).includes(n1), "initial registration without an attempt: " + t1); expect(crmRec(n1) === "0|", "recorded without an attempt");
+  await shot(p, "J1e-1-sales-no-attempt-candidates"); const k1 = trace.length; await un.getByRole("button", { name: "Check again" }).click(); await sleep(3000); expect(await reAsked(n1, k1) === 0, "Check again re-asked the unprovable claim"); expect((await ent.getByTestId("upload-candidates").count()) === 1 && crmRec(n1) === "0|", "Check again lost the candidates or recorded");
+  await un.getByRole("button", { name: "This is my file" }).click(); await ent.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(crmRec(n1) === "1|brief/selected/No attempt J1e/omar" && reqSnap() === snap0, "record " + crmRec(n1)); out.push(`Sales form: candidates on registration and on Check again (claim not re-asked), 1 record '${crmRec(n1)}', rows unchanged`);
+  const o = await openRowFile(p, "No attempt J1e", "Open j1e sales"); out.push(sameBytes("Sales Open", o, b1)); await p.context().close();
+  const omar = await sess("omar"); await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); await ensureEnquiryFolder(omar);
+  await omar.getByLabel("Document name").fill("J1e checklist row"); await omar.getByLabel("Document type").selectOption({ label: "Other" }); await omar.getByRole("button", { name: "Add to the list" }).click(); await omar.locator("li", { hasText: "J1e checklist row" }).first().waitFor(); await omar.waitForLoadState("networkidle");
+  const row = omar.getByTestId("file-checklist").locator("li", { hasText: "J1e checklist row" }).first(); await row.getByRole("button", { name: "Add file" }).click(); await row.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 });
+  const n2 = "j1e-row.pdf"; const e2 = await upl(row, n2, j1buf("j1e row")); const u2 = e2.getByTestId("upload-unconfirmed"); await u2.waitFor({ timeout: 60000 }); expect(sql(`select state from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'J1e checklist row'`) === "awaiting_client", "row Received without a choice");
+  await shot(omar, "J1e-2-checklist-no-attempt"); await u2.getByRole("button", { name: "This is my file" }).click(); await row.getByText("Received").first().waitFor({ timeout: 40000 }); expect(crmRec(n2) === "1|other/selected/J1e checklist row/omar", "row record " + crmRec(n2)); out.push("checklist row: Received only after the explicit choice; origin selected"); await omar.context().close();
+  const vp = await sess("vid"); T5 = await mkTask("J1e project upload task", "en", "A5"); await vp.goto(`${BASE}/projects/${P}/work/tasks/${T5}`, { waitUntil: "networkidle" }); await vp.getByTestId("upload-input").waitFor({ timeout: 20000 });
+  const n3 = "j1e-project.pdf", b3 = j1buf("j1e project"); const e3 = await upl(vp, n3, b3); const u3 = e3.getByTestId("upload-unconfirmed"); await u3.waitFor({ timeout: 60000 }); expect(projRec(n3) === "0|", "project record without an attempt"); await shot(vp, "J1e-3-project-no-attempt");
+  await u3.getByRole("button", { name: "Check again" }).click(); await sleep(3000); await u3.getByRole("button", { name: "This is my file" }).click(); await e3.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(projRec(n3) === "1|selected/vid", "project record " + projRec(n3));
+  await vp.reload({ waitUntil: "networkidle" }); const o3 = await received("Open project file", () => vp.getByTestId(`working-file-${n3}`).getByRole("button", { name: "Open" }).click()); out.push("Projects task: " + sameBytes("Open", o3, b3)); await vp.context().close();
+  // one more Sales file, to show Check again after a lost reply on top of the missing attempt
+  const { p: p2, form: f2 } = await salesForm("omar", "Other", "No attempt J1e two"); const n4 = "j1e-two.pdf"; const e4 = await upl(f2, n4, j1buf("j1e two")); await e4.getByTestId("upload-unconfirmed").waitFor({ timeout: 60000 }); await e4.getByTestId("upload-unconfirmed").getByRole("button", { name: "This is my file" }).click(); await e4.getByTestId("upload-done").waitFor({ timeout: 30000 }); expect(crmRec(n4) === "1|other/selected/No attempt J1e two/omar", "record " + crmRec(n4)); await p2.context().close();
+  return out.join(" | ");
+});
+await step("R4-J3a DELIVERY PLAN: a file uploaded in the task's Microsoft folder is listed by 'Choose an existing file' and attached as a reference (task-backed row) and as installation evidence (item-only row); after a reload each opens the EXACT recorded revision (bytes), also after the file changed in Microsoft", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  T6 = await mkTask("J3 plan task", "en", "A6"); sql(`insert into proj_dp_items (project_id, item_key, zone, title, created_by) values ('${P}', 'A7', 'Entrance', 'A7 item without lines', '${uid("pm")}')`);
+  const vp = await sess("vid"); await vp.goto(`${BASE}/projects/${P}/work/tasks/${T6}`, { waitUntil: "networkidle" }); await vp.getByTestId("upload-input").waitFor({ timeout: 20000 });
+  J3.ref = Buffer.from(pdf("j3 reference revision one")); J3.ev = Buffer.from(pdf("j3 installation evidence"));
+  await uploadFile(vp, (x) => x, "j3-reference.pdf", J3.ref); await uploadFile(vp, (x) => x, "j3-evidence.pdf", J3.ev); await vp.context().close();
+  expect(projRec("j3-reference.pdf").startsWith("1|uploaded/vid") && projRec("j3-evidence.pdf").startsWith("1|uploaded/vid"), "uploads: " + projRec("j3-reference.pdf"));
+  const pm = await planPage("pm"); const f = await openAct(pm, "A6-1", "A6 J3 plan task");
+  const opts = await choiceOpts(f); expect(opts.includes("Microsoft: j3-reference.pdf") && opts.includes("Microsoft: j3-evidence.pdf"), "picker offers: " + JSON.stringify(opts));
+  expect(!(await f.getByLabel("What is it").locator("option").allInnerTexts()).includes("Installation evidence"), "content row offers installation evidence");
+  await f.getByLabel("Project file or link").selectOption({ label: "Microsoft: j3-reference.pdf" }); const roles = await f.getByLabel("What is it").locator("option").allInnerTexts();
+  expect(roles.length === 0, "a content row must offer no role choice for a Microsoft file beyond Reference (no select expected), got: " + roles.join()); expect((await f.getByTestId("cloud-role-note").count()) === 1, "no role note"); await shot(pm, "J3a-1-picker-microsoft-file-reference-only");
+  await f.getByRole("button", { name: "Attach" }).click(); await f.getByText("j3-reference.pdf").first().waitFor({ timeout: 30000 }); expect(linkRows("j3-reference.pdf") === "1:line/reference", "link row " + linkRows("j3-reference.pdf"));
+  // item-only row, installation evidence
+  const fi = await openAct(pm, "A7", "A7 item without lines"); const oi = await choiceOpts(fi); expect(oi.includes("Microsoft: j3-evidence.pdf"), "item picker offers: " + JSON.stringify(oi));
+  await fi.getByLabel("Project file or link").selectOption({ label: "Microsoft: j3-evidence.pdf" }); const ri = await fi.getByLabel("What is it").locator("option").allInnerTexts(); expect(ri.join() === "Reference,Installation evidence", "item roles for a Microsoft file: " + ri.join());
+  await fi.getByLabel("What is it").selectOption({ label: "Installation evidence" }); await fi.getByRole("button", { name: "Attach" }).click(); await fi.getByText("j3-evidence.pdf").first().waitFor({ timeout: 30000 }); expect(linkRows("j3-evidence.pdf") === "1:item/install_evidence", "item link " + linkRows("j3-evidence.pdf"));
+  // reload: both open at the exact recorded revision (bytes equal the fixtures)
+  await pm.reload({ waitUntil: "networkidle" }); await pm.waitForTimeout(1200);
+  const g = await openAct(pm, "A6-1", "A6 J3 plan task"); await shot(pm, "J3a-2-attached-after-reload");
+  const a0 = addressLog.length; const d1 = await previewDownload(pm, g, "j3-reference.pdf", "reference"); const gi = await openAct(pm, "A7", "A7 item without lines"); const d2 = await previewDownload(pm, gi, "j3-evidence.pdf", "evidence");
+  expect(addressLog.slice(a0).every((x) => x.status === 200), "address log " + JSON.stringify(addressLog.slice(a0)));
+  expect(sql(`select count(*) from proj_files where project_id = '${P}' and kind = 'cloud' and (url is not null or storage_path is not null)`) === "0", "a cloud row holds an address or storage path");
+  // the reference file is then CHANGED in Microsoft: the recorded revision is no longer what is there, so the plan refuses to open it (it never opens a different version under the old record); the evidence file is untouched and still opens
+  const it = (await allFiles()).find((x) => x.name === "j3-reference.pdf"); J3.ref2 = Buffer.from("j3 reference EDITED in SharePoint: revision two"); expect((await cloud({ op: "edit", id: it.id, text: J3.ref2.toString() })).status === 200, "edit");
+  await pm.reload({ waitUntil: "networkidle" }); await pm.waitForTimeout(1200); const g2 = await openAct(pm, "A6-1", "A6 J3 plan task"); const k = dls.length;
+  await g2.getByRole("button", { name: "Preview j3-reference.pdf" }).click(); await pm.getByTestId("file-preview").getByRole("button", { name: "Download" }).click(); await pm.waitForTimeout(4000);
+  const refusal = clip(await pm.getByTestId("file-preview").innerText()); expect(dls.length === k && /no longer exactly the version that was recorded/.test(refusal), "changed file: " + refusal + " (downloads " + (dls.length - k) + ")"); await shot(pm, "J3a-3-changed-file-refused"); await pm.keyboard.press("Escape");
+  const gi2 = await openAct(pm, "A7", "A7 item without lines"); const d3 = await previewDownload(pm, gi2, "j3-evidence.pdf", "evidence after the reference changed");
+  const out = sameBytes("task-backed reference", d1, J3.ref) + "; " + sameBytes("item-only installation evidence", d2, J3.ev) + `; after the reference changed in Microsoft: "${refusal.replace(/^.*?(This file is no longer[^.]*\.).*$/, "$1")}" (no bytes); ` + sameBytes("evidence still opens", d3, J3.ev);
+  await pm.context().close(); return `picker listed both Microsoft files; roles for a Microsoft file: reference only on the content row, reference/installation evidence on the item row (no workshop photo); links ${linkRows("j3-reference.pdf")} and ${linkRows("j3-evidence.pdf")}; ` + out;
+});
+await step("R4-J3b DELIVERY PLAN guards: workshop photo refused; a reader not on the pilot sees nothing; pilot/cloud switched off offers and shows nothing; the loading state offers nothing; empty vs failed list; existing private files and links unchanged; no temporary address stored", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const out = [];
+  // workshop photo: refused by the database even if a stale screen sent it
+  { const fid = sql(`select id from proj_files where project_id = '${P}' and original_name = 'j3-evidence.pdf'`); const line = sql(`select id from proj_dp_lines where project_id = '${P}' and line_key = 'A6-1'`);
+    const r = await rpc("pm", "proj_dp_link_file", { p_project_id: P, p_target_type: "line", p_target_id: line, p_file_id: fid, p_role: "workshop_photo" }); expect(!r.ok && /not as a workshop photo/.test(r.error ?? ""), "workshop photo: " + JSON.stringify(r)); out.push("workshop photo refused by the database (" + r.error + ")"); }
+  // existing private file and link are unchanged and attachable
+  { sql(`insert into proj_files (project_id, kind, purpose, url, label, uploaded_by) values ('${P}', 'link', 'document', 'https://example.test/j3-private-link', 'J3 private link', '${uid("pm")}')`);
+    const pm = await planPage("pm"); const f = await openAct(pm, "A6-1", "A6 J3 plan task"); const o = await choiceOpts(f); expect(o.includes("Link: J3 private link") && o.includes("Microsoft: j3-reference.pdf"), "options " + JSON.stringify(o));
+    await f.getByLabel("Project file or link").selectOption({ label: "Link: J3 private link" }); const roles = await f.getByLabel("What is it").locator("option").allInnerTexts(); expect(roles.includes("Workshop photo"), "a link lost the workshop photo role: " + roles.join());
+    await f.getByRole("button", { name: "Attach" }).click(); await f.getByText("J3 private link").first().waitFor({ timeout: 30000 }); out.push("a private link is still offered with Workshop photo and attaches; roles " + roles.join("/"));
+    // loading state: delay every server action by 2.5 s and watch that no upload/choose control is offered while 'Checking where this project's files are kept' shows
+    await pm.evaluate(() => { window.__r4 = { loadingSeen: 0, bad: 0 }; new MutationObserver(() => { const ld = document.querySelector('[data-testid="attach-route-loading"]'); if (ld) { window.__r4.loadingSeen += 1; if ([...document.querySelectorAll("button")].some((b) => /^Upload here$/.test(b.textContent ?? "") && b.closest('section[aria-label="Files"]'))) window.__r4.bad += 1; } }).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+    await pm.route("**/*", async (r) => { if (r.request().headers()["next-action"]) await sleep(2500); await r.continue(); });
+    await pm.reload({ waitUntil: "domcontentloaded" }); await pm.evaluate(() => { window.__r4 = window.__r4 ?? { loadingSeen: 0, bad: 0 }; });
+    const t0 = Date.now(); let seen = 0, offered = 0; while (Date.now() - t0 < 12000) { const s = await pm.evaluate(() => ({ ld: !!document.querySelector('[data-testid="attach-route-loading"]'), up: [...document.querySelectorAll("button")].some((b) => /^Upload here$/.test(b.textContent ?? "")) })); if (s.ld) { seen += 1; if (s.up) offered += 1; } await sleep(100); }
+    await pm.unroute("**/*"); expect(seen > 0, "never saw the loading state (the delay did not take effect)"); expect(offered === 0, "an Upload control was offered while the route was loading"); out.push(`loading state observed ${seen} times, 'Upload here' offered ${offered} times`); await shot(pm, "J3b-1-loading-state"); await pm.context().close(); }
+  // second reader: a member who is NOT on the pilot sees no Microsoft file and no Microsoft link
+  { must(await rpc("pm", "proj_add_member", { p_project_id: P, p_user_id: uid("spec"), p_team_id: null }), "add spec"); sql(`delete from file_pilot_participants where company_id = '${S.CO}' and user_id = '${uid("spec")}'`);
+    const ex = await rpc("spec", "proj_dp_os_extras", { p_project_id: P }); expect(ex.ok, "extras as spec: " + JSON.stringify(ex)); const cl = (ex.data.file_links ?? []).filter((x) => x.kind === "cloud"); expect(cl.length === 0, "a reader outside the pilot is shown Microsoft links: " + JSON.stringify(cl));
+    const ch = await rpc("spec", "proj_plan_file_choices", { p_project_id: P }); expect(ch.ok && !(ch.data ?? []).some((x) => x.kind === "cloud"), "choices as spec: " + JSON.stringify(ch));
+    const op = await rpc("spec", "proj_cloud_file_open", { p_file: sql(`select id from proj_files where project_id = '${P}' and original_name = 'j3-reference.pdf'`) }); expect(!op.ok, "open refused expected: " + JSON.stringify(op).slice(0, 200));
+    const sp = await planPage("spec"); const body = await sp.locator("main").innerText(); expect(!/j3-reference|j3-evidence/.test(body), "the reader's page names a Microsoft file"); await shot(sp, "J3b-2-reader-not-on-pilot"); await sp.context().close();
+    sql(`insert into file_pilot_participants (company_id, user_id) values ('${S.CO}', '${uid("spec")}') on conflict do nothing`); out.push("reader not on the pilot: 0 Microsoft links, 0 Microsoft choices, open refused, page names no Microsoft file"); }
+  // pilot / cloud switched off
+  { sql(`update file_integration_settings set cloud_files_enabled = false where company_id = '${S.CO}'`);
+    try { const pm = await planPage("pm"); const f = await openAct(pm, "A6-1", "A6 J3 plan task"); const body = await f.innerText(); expect(!/j3-reference/.test(body), "switched off: a Microsoft link is still listed: " + clip(body)); const o = await choiceOpts(f); expect(!o.some((x) => /^Microsoft:/.test(x)), "switched off: picker offers " + JSON.stringify(o)); await shot(pm, "J3b-3-cloud-switched-off"); await pm.context().close(); }
+    finally { sql(`update file_integration_settings set cloud_files_enabled = true where company_id = '${S.CO}'`); }
+    const pm2 = await planPage("pm"); const f2 = await openAct(pm2, "A6-1", "A6 J3 plan task"); expect((await f2.innerText()).includes("j3-reference.pdf"), "link not back after switching on"); await pm2.context().close(); out.push("cloud switch OFF: Microsoft link hidden and not offered; ON again: shown again (no stale cache)"); }
+  // failed vs empty list
+  { sql(`revoke execute on function public.proj_plan_file_choices(uuid) from authenticated`);
+    try { const pm = await planPage("pm"); const f = await openAct(pm, "A7", "A7 item without lines"); await f.getByRole("button", { name: "Choose an existing file" }).click(); await pm.waitForTimeout(800); const tx = await f.innerText(); expect(/could not be loaded/i.test(tx) && !/no files you can attach|no project files/i.test(tx), "failed list says: " + clip(tx)); await shot(pm, "J3b-4-failed-list"); await pm.context().close(); out.push("failed list: \"" + clip(tx.match(/The project[^.]*\./)?.[0] ?? tx) + "\" (not an empty picker)"); }
+    finally { sql(`grant execute on function public.proj_plan_file_choices(uuid) to authenticated`); }
+    sql(`drop table if exists r4_links_backup; create table r4_links_backup as select * from proj_trk_file_links where project_id = '${P}'; delete from proj_trk_file_links where project_id = '${P}'; drop table if exists r4_del_files; create table r4_del_files as select id from proj_files where project_id = '${P}' and deleted_at is null; do $d$ declare r record; begin for r in select id from r4_del_files loop begin update proj_files set deleted_at = now() where id = r.id; exception when others then null; end; end loop; end $d$`);   // files still used by a submitted output version stay (the plan never offers those)
+    try { const pm = await planPage("pm"); const f = await openAct(pm, "A7", "A7 item without lines"); await f.getByRole("button", { name: "Choose an existing file" }).click(); await pm.waitForTimeout(800); const tx = await f.innerText(); expect(/no files you can attach here yet/i.test(tx), "empty list says: " + clip(tx)); await shot(pm, "J3b-5-empty-list"); await pm.context().close(); out.push("empty list: \"There are no files you can attach here yet...\""); }
+    finally { sql(`update proj_files set deleted_at = null where id in (select id from r4_del_files); drop table r4_del_files; insert into proj_trk_file_links select * from r4_links_backup on conflict do nothing; drop table r4_links_backup`); } }
+  // no temporary address anywhere in the data (data-only dump of the public schema)
+  { const dump = (await import("node:child_process")).execSync(`pg_dump -h 127.0.0.1 -p ${process.env.PGPORT} -U postgres -d ${process.env.LOCAL_DB_NAME} --data-only --schema=public`, { maxBuffer: 1 << 30 }).toString("latin1");
+    const hits = ["fake-download.sharepoint.com", "fake-upload.sharepoint.com", "/dl/", "/up/"].map((k) => [k, dump.split(k).length - 1]); expect(hits.every(([, c]) => c === 0), "temporary address text found in the data: " + JSON.stringify(hits)); out.push("data-only dump of schema public (" + Math.round(dump.length / 1024) + " KiB): 0 occurrences of the fictional upload/download hosts or address paths"); }
+  return out.join(" | ");
+});
+
+// ---------------------------------------------------------------- J2 checklist replacement D5b (round 4): Changed / Add latest file / exact v2 bytes, and the other states
+const J2 = {}; const DEFECTS = [];
+const addRow = async (p, label, typeLabel) => { await p.getByLabel("Document name").fill(label); await p.getByLabel("Document type").selectOption({ label: typeLabel }); await p.getByRole("button", { name: "Add to the list" }).click(); await p.locator("li", { hasText: label }).first().waitFor(); await p.waitForLoadState("networkidle"); return rowOf(p, label); };
+const rowOf = (p, label) => p.getByTestId("file-checklist").locator("li", { hasText: label }).first();
+const stateOf = async (fileId, who = "omar") => { const r = await rpc(who, "crm_file_cloud_states", { p_opportunity: S.OPP }); if (!r.ok) return "ERR:" + r.error; const x = (r.data ?? []).find((y) => y.file_id === fileId); return x ? `${x.state}${x.observed_at ? "" : "/no-observation-time"}` : "absent"; };
+const rowFileId = (label) => sql(`select file_id from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`);
+const uploadToRow = async (row, name, buf) => { await row.getByRole("button", { name: "Add file" }).click(); await row.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 }); await row.getByTestId("upload-input").setInputFiles({ name, mimeType: "application/pdf", buffer: buf }); uploadedFixtureBytes.total += buf.length; await row.getByText("Received").first().waitFor({ timeout: 60000 }); };
+const driveItem = async (name) => { const it = (await allFiles()).find((f) => f.name === name); expect(!!it, `${name} not in the drive`); return it; };
+const watchText = (p) => p.evaluate(() => { window.__r4t = { missing: 0, changed: 0, unknown: 0 }; const tick = () => { const t = document.body.innerText; if (/Missing in Microsoft/.test(t)) window.__r4t.missing += 1; if (/Changed in Microsoft/.test(t)) window.__r4t.changed += 1; if (/has not been checked in Microsoft yet/.test(t)) window.__r4t.unknown += 1; }; new MutationObserver(tick).observe(document.body, { childList: true, subtree: true, characterData: true }); window.__r4tick = tick; });
+await step("R4-J2a CHECKLIST replacement (D5b): attach v1 in the row, change it in the simulator, Check now -> 'Changed in Microsoft' (no intermediate 'Missing'), Add latest file attaches the exact v2, reopen -> bytes equal the v2 fixture; v1 record kept", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const omar = await sess("omar"); await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); await ensureEnquiryFolder(omar); await omar.reload({ waitUntil: "networkidle" });
+  J2.v1 = Buffer.from(pdf("j2 version one " + "1".repeat(80))); J2.v2 = Buffer.from("j2 VERSION TWO edited in SharePoint, different size and bytes " + "2".repeat(40));
+  const label = "J2 replacement row"; let row = await addRow(omar, label, "Technical drawing"); await uploadToRow(row, "j2-drawing.pdf", J2.v1);
+  const f1 = rowFileId(label); J2.f1 = f1; expect(await stateOf(f1) === "current", "state after attaching v1: " + await stateOf(f1));
+  let txt = await row.innerText(); expect(!/Changed in Microsoft|Missing in Microsoft|has not been checked/.test(txt), "row says something about Microsoft state right after attaching: " + clip(txt));
+  const rev1 = sql(`select cloud_revision from crm_files where id = '${f1}'`); await shot(omar, "J2a-1-attached-v1-current");
+  const o1 = await received("Open v1", () => row.getByRole("button", { name: /^Open / }).click()); sameBytes("v1 Open", o1, J2.v1);
+  const it = await driveItem("j2-drawing.pdf"); expect((await cloud({ op: "edit", id: it.id, text: J2.v2.toString() })).status === 200, "edit"); await omar.reload({ waitUntil: "networkidle" }); await watchText(omar);
+  expect(await stateOf(f1) === "current", "before Check now the row must not claim a change it has not observed: " + await stateOf(f1));
+  await omar.getByRole("button", { name: "Check now" }).first().click(); const t0 = Date.now(); let seenChanged = false;
+  while (Date.now() - t0 < 25000) { row = rowOf(omar, label); if (await row.getByText(/Changed in Microsoft/).count()) { seenChanged = true; break; } await sleep(150); }
+  if (!seenChanged) { await omar.reload({ waitUntil: "networkidle" }); row = rowOf(omar, label); seenChanged = (await row.getByText(/Changed in Microsoft/).count()) > 0; }
+  const hist = await omar.evaluate(() => { window.__r4tick?.(); return window.__r4t ?? null; });
+  expect(seenChanged, "Changed in Microsoft not shown after Check now: " + clip(await row.innerText())); expect(await stateOf(f1) === "changed", "database state after Check now: " + await stateOf(f1));
+  if (hist) expect(hist.missing === 0 && hist.unknown === 0, "an intermediate state was shown while checking: " + JSON.stringify(hist));
+  await shot(omar, "J2a-2-changed-in-microsoft");
+  // Add latest file: choose the file from the Microsoft folder (the same item, now at revision two)
+  await row.getByRole("button", { name: "Add latest file" }).click(); await row.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 }); await row.getByRole("button", { name: "Choose a file from the Microsoft folder" }).click();
+  const sel = row.getByLabel(`Microsoft folder file for ${label}`); await sel.waitFor({ timeout: 20000 }); await shot(omar, "J2a-3-add-latest-file-picker"); await sel.selectOption({ label: "j2-drawing.pdf" });
+  const t1 = Date.now(); let f2 = f1; while (f2 === f1 && Date.now() - t1 < 40000) { await sleep(400); f2 = rowFileId(label); } expect(f2 !== f1, "the row still points at the v1 record");
+  const rev2 = sql(`select cloud_revision from crm_files where id = '${f2}'`); expect(rev2 !== rev1, "revision not new: " + rev1 + " vs " + rev2);
+  expect(sql(`select count(*) from crm_files where id in ('${f1}', '${f2}') and deleted_at is null`) === "2", "the v1 record was removed or the v2 record missing"); expect(await stateOf(f2) === "current", "state of the v2 record: " + await stateOf(f2));
+  await omar.reload({ waitUntil: "networkidle" }); row = rowOf(omar, label); const after = (await row.innerText()).replace(/\s+/g, " ");
+  expect(!/Changed in Microsoft|Missing in Microsoft/.test(after) && /Received/.test(after), "row after replacement: " + after);
+  const o2 = await received("Open v2", () => row.getByRole("button", { name: /^Open / }).click()); await shot(omar, "J2a-4-v2-attached");
+  { // idempotent confirmation: the same item and revision recorded again returns the SAME record (the trusted server call, as the app makes it)
+    const row2 = sql(`select cloud_workspace_id || '|' || cloud_item_id || '|' || cloud_revision || '|' || coalesce(cloud_etag, '') || '|' || original_name || '|' || size_bytes from crm_files where id = '${f2}'`).split("|");
+    const call = async (origin) => { const r = await fetch(`${API}/rest/v1/rpc/crm_cloud_file_record`, { method: "POST", headers: { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_actor: uid("omar"), p_workspace: row2[0], p_item: row2[1], p_revision: row2[2], p_etag: row2[3], p_name: row2[4], p_size: Number(row2[5]), p_mime: null, p_purpose: "other", p_origin: origin, p_label: "J2 replacement row" }) }); return (await r.text()).replace(/"/g, ""); };
+    const x = await call("selected"), y = await call("uploaded"); expect(x === f2 && y === f2, `idempotent record: ${x} / ${y} vs ${f2}`); expect(sql(`select count(*) from crm_files where cloud_item_id = '${row2[1]}' and cloud_revision = '${row2[2]}' and deleted_at is null`) === "1", "duplicate record"); J2.idem = "idempotent: recording the same item and revision again (as 'selected' and as 'uploaded') returned the same record, 1 row"; }
+  await omar.context().close();
+  return `${J2.idem}. before (round 3): Check now observed the edit but the row stayed silent, 'Add latest file' unreachable (SKIP). After: state current -> (edit) -> Check now -> changed (history of the screen text: missing ${hist?.missing ?? "n/a"}, not-checked ${hist?.unknown ?? "n/a"} while checking) -> Add latest file -> record v2 (revision ${rev2} vs ${rev1}); both records kept; ` + sameBytes("reopen v2 (checklist Open)", o2, J2.v2);
+});
+await step("R4-J2b CHECKLIST other states: unchanged, missing, unknown (never observed), unavailable state read ('could not load'), reader without access, cloud off for the reader, legacy rows", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const out = []; const omar = await sess("omar"); await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  // unchanged: Check now with no edit
+  { const row = rowOf(omar, "J2 replacement row"); await omar.getByRole("button", { name: "Check now" }).first().click(); await omar.waitForTimeout(3500); await omar.reload({ waitUntil: "networkidle" }); const tx = await rowOf(omar, "J2 replacement row").innerText(); const f = rowFileId("J2 replacement row");
+    expect(!/Changed in Microsoft|Missing in Microsoft|has not been checked/.test(tx) && await stateOf(f) === "current", "unchanged: " + clip(tx) + " / " + await stateOf(f)); out.push("unchanged: Check now leaves it current, no notice, no 'Add latest file'"); expect((await rowOf(omar, "J2 replacement row").getByRole("button", { name: "Add latest file" }).count()) === 0, "Add latest file offered for an unchanged file"); }
+  // missing: deleted in Microsoft, then checked
+  { const row = await addRow(omar, "J2 missing row", "Technical drawing"); await uploadToRow(row, "j2-missing.pdf", fileBytes("j2 missing")); const it = await driveItem("j2-missing.pdf"); expect((await cloud({ op: "remove", id: it.id })).status === 200, "remove");
+    await omar.getByRole("button", { name: "Check now" }).first().click(); await omar.waitForTimeout(3500); await omar.reload({ waitUntil: "networkidle" }); const r2 = rowOf(omar, "J2 missing row"); const tx = await r2.innerText(); const f = rowFileId("J2 missing row");
+    const okMissing = /Missing in Microsoft/.test(tx) && (await r2.getByRole("button", { name: "Add latest file" }).count()) === 1 && await stateOf(f) === "missing";
+    if (!okMissing) {   // DEFECT (database, row 90): Check now records a gone item with NO version (service.ts observe: versionId null), and crm_file_cloud_states tests "observed_version is null" BEFORE "state = missing", so a recorded-missing file reads 'unknown'.
+      const seen = `screen: ${clip(tx).slice(0, 200)} | database state ${await stateOf(f)} | observation ${sql(`select state || ' / version ' || coalesce(observed_version, 'NULL') from file_item_refs where drive_item_id = (select cloud_item_id from crm_files where id = '${f}')`)}`;
+      let def = sql(`select pg_get_functiondef('public.crm_file_cloud_states(uuid)'::regprocedure)`); const bad = "when not v_cloud or r.id is null or r.observed_version is null then 'unknown'"; expect(def.includes(bad), "patch anchor not found");
+      sql(def.replace(bad, "when not v_cloud or r.id is null then 'unknown'\n                when r.state in ('missing', 'moved_out') then 'missing'\n                when r.observed_version is null then 'unknown'"));   // LOCAL DATABASE ONLY, not a repo change: proves the smallest fix
+      await omar.reload({ waitUntil: "networkidle" }); const r3 = rowOf(omar, "J2 missing row"); const tx3 = await r3.innerText(); const patched = /Missing in Microsoft/.test(tx3) && (await r3.getByRole("button", { name: "Add latest file" }).count()) === 1 && await stateOf(f) === "missing";
+      sql(def);   // restore the shipped function so the rest of the run is against the repository's schema
+      DEFECTS.push(`R4-J2b missing: ${seen}. With the one-line reorder (test state in ('missing','moved_out') before observed_version is null) applied LOCALLY the same screen shows 'Missing in Microsoft' + Add latest file: ${patched}. SQL fix needed in migration 20270126000200 (lead decision; the agent did not edit SQL).`);
+    } else out.push("missing: only after a Check that recorded the item gone -> 'Missing in Microsoft' + Add latest file; file record kept");
+    await shot(omar, "J2b-1-missing"); }
+  // unknown: never observed (observation removed locally)
+  { const row = await addRow(omar, "J2 unknown row", "Technical drawing"); await uploadToRow(row, "j2-unknown.pdf", fileBytes("j2 unknown")); const f = rowFileId("J2 unknown row"); const item = sql(`select cloud_item_id from crm_files where id = '${f}'`);
+    sql(`delete from file_item_refs where drive_item_id = '${item}'`); await omar.reload({ waitUntil: "networkidle" }); const r2 = rowOf(omar, "J2 unknown row"); const tx = await r2.innerText();
+    expect((await stateOf(f)).startsWith("unknown") && (await r2.getByTestId("cloud-not-checked").count()) === 1 && !/Changed in Microsoft|Missing in Microsoft/.test(tx) && (await r2.getByRole("button", { name: "Add latest file" }).count()) === 0, "unknown: " + clip(tx) + " / " + await stateOf(f)); await shot(omar, "J2b-2-unknown-not-checked"); out.push("unknown (never observed): 'has not been checked in Microsoft yet. Use Check now'; not Changed, not Missing, no Add latest file"); }
+  // unavailable state read: the data function fails (local database fault, restored after)
+  { sql(`revoke execute on function public.crm_file_cloud_states(uuid) from authenticated`);
+    try { await omar.reload({ waitUntil: "networkidle" }); const r2 = rowOf(omar, "J2 replacement row"); const tx = await r2.innerText(); expect((await r2.getByTestId("cloud-state-failed").count()) === 1 && /could not be loaded/.test(tx) && !/Changed in Microsoft|Missing in Microsoft/.test(tx) && (await r2.getByRole("button", { name: "Add latest file" }).count()) === 0, "failed read: " + clip(tx)); await shot(omar, "J2b-3-state-could-not-load"); out.push("unavailable read: 'The Microsoft status of this file could not be loaded' (not current, not missing, no Add latest file)"); }
+    finally { sql(`grant execute on function public.crm_file_cloud_states(uuid) to authenticated`); } }
+  // unauthorised reader and cloud off
+  { const f = rowFileId("J2 replacement row"); const r = await rpc("vid", "crm_file_cloud_states", { p_opportunity: S.OPP }); expect(!r.ok && /Not allowed/.test(r.error ?? ""), "reader without access: " + JSON.stringify(r).slice(0, 200)); out.push("reader without access: refused ('Not allowed')");
+    sql(`update file_integration_settings set cloud_files_enabled = false where company_id = '${S.CO}'`); try { const s = await stateOf(f); expect(s === "unknown/no-observation-time", "cloud off for the reader: " + s); out.push("cloud switch off: 'unknown' with no observation time (no error, nothing disclosed)"); } finally { sql(`update file_integration_settings set cloud_files_enabled = true where company_id = '${S.CO}'`); } }
+  // legacy row: the older attach path, computed exactly as row 85 did
+  { const ws = sql(`select id from file_workspaces where scope_kind = 'enquiry' and scope_id = '${S.OPP}'`); const fid = S.F.drawing1;   // an existing ordinary (Supabase) enquiry file, attached through the older cloud-attach path
+    sql(`insert into crm_file_cloud_items (file_id, workspace_id, drive_item_id, version_id, size_bytes, recorded_by) values ('${fid}', '${ws}', 'legacy-item-j2', 'legacy-v1', 10, '${uid("omar")}')`);
+    const a = await stateOf(fid); sql(`insert into file_item_refs (workspace_id, drive_item_id, purpose, observed_name, observed_version, state, recorded_by) values ('${ws}', 'legacy-item-j2', 'enquiry_file', 'legacy.pdf', 'legacy-v1', 'matched', '${uid("omar")}')`); const b = await stateOf(fid); sql(`update file_item_refs set observed_version = 'legacy-v2' where drive_item_id = 'legacy-item-j2'`); const c = await stateOf(fid);
+    expect(a === "missing/no-observation-time" && b === "current" && c === "changed", `legacy states: no observation ${a}, matched same ${b}, matched other ${c}`); out.push(`legacy attach rows: no observation ${a}, same version ${b}, other version ${c} (the row 85 rule, unchanged)`); sql(`delete from crm_file_cloud_items where file_id = '${fid}'; delete from file_item_refs where drive_item_id = 'legacy-item-j2'`); }
+  await omar.context().close(); if (DEFECTS.length) throw new Error("DEFECT: " + DEFECTS.join(" || ") + " || passed parts: " + out.join(" | ")); return out.join(" | ");
+});
+await step("R4-J2c CHECKLIST races and rules: stale revision, concurrent replacement (race loser's unlinked record: what the screen says, file not deleted), 'other' not promoted to brief, handover clearance rules on a replaced file", "simulated", async () => {
+  if (R4_PHASE !== "main") skip("runs in the main phase");
+  const out = []; const A = await sess("omar"), B = await sess("jz");
+  for (const p of [A, B]) await p.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  const label = "J2 race row"; let rowA = await addRow(A, label, "Technical drawing"); await uploadToRow(rowA, "j2-race.pdf", fileBytes("j2 race v1")); const fRace1 = rowFileId(label);
+  // a second enquiry file for the loser to choose (put straight into the enquiry folder by the person in Explorer)
+  const raceItem = await driveItem("j2-race.pdf"); const parentPath = raceItem.path.split("/").filter(Boolean); expect((await cloud({ op: "put", path: parentPath, name: "j2-race-other.pdf", text: "j2 race: the other person's file " + "o".repeat(40) })).status === 200, "put other file");
+  expect((await cloud({ op: "edit", id: raceItem.id, text: "j2 race v2 edited " + "r".repeat(30) })).status === 200, "edit race file"); await A.getByRole("button", { name: "Check now" }).first().click(); await A.waitForTimeout(3500);
+  for (const p of [A, B]) await p.reload({ waitUntil: "networkidle" }); rowA = rowOf(A, label); const rowB = rowOf(B, label); await rowA.getByText(/Changed in Microsoft/).waitFor({ timeout: 20000 });
+  // both screens open Add latest file; A chooses the latest and saves first. B's screen is now stale (it still shows the old row revision): its choice is refused BEFORE anything is recorded.
+  for (const r of [rowA, rowB]) { await r.getByRole("button", { name: "Add latest file" }).click(); await r.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 }); await r.getByRole("button", { name: "Choose a file from the Microsoft folder" }).click(); await r.getByLabel(`Microsoft folder file for ${label}`).waitFor({ timeout: 20000 }); }
+  await rowA.getByLabel(`Microsoft folder file for ${label}`).selectOption({ label: "j2-race.pdf" }); const t0 = Date.now(); while (rowFileId(label) === fRace1 && Date.now() - t0 < 30000) await sleep(300); const fRace2 = rowFileId(label); expect(fRace2 !== fRace1, "A did not save");
+  await rowB.getByLabel(`Microsoft folder file for ${label}`).selectOption({ label: "j2-race-other.pdf" }); await B.waitForTimeout(3500); const msgStale = clip((await B.locator('[role="alert"]').allInnerTexts()).join(" | ")); await shot(B, "J2c-1-stale-revision");
+  expect(/changed by someone else/i.test(msgStale), "stale revision message: " + msgStale); expect(rowFileId(label) === fRace2, "a stale screen replaced the winner's file"); expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and original_name = 'j2-race-other.pdf' and deleted_at is null`) === "0", "a stale screen recorded a file");
+  out.push(`stale revision (B's screen older than A's save): "${msgStale.slice(0, 170)}"; the winner's file stays on the row; nothing was recorded`);
+  // TRUE simultaneous save: another person's save lands between this person's check and this person's save (simulated IN THE LOCAL DATABASE by a throw-away trigger that bumps the row's revision at the moment the chosen file is recorded)
+  { sql(`create or replace function public.r4_race_bump() returns trigger language plpgsql as $f$ begin update crm_file_requests set revision = revision + 1 where opportunity_id = new.opportunity_id and label = 'J2 race row'; return new; end $f$; create trigger r4_race after insert on crm_files for each row when (new.original_name = 'j2-race-other.pdf') execute function public.r4_race_bump();`);
+    try { await cloud({ op: "edit", id: (await driveItem("j2-race.pdf")).id, text: "j2 race v3 edited again " + "s".repeat(24) }); await B.getByRole("button", { name: "Check now" }).first().click(); await B.waitForTimeout(3500); await B.reload({ waitUntil: "networkidle" }); const rb = rowOf(B, label); await rb.getByText(/Changed in Microsoft/).waitFor({ timeout: 20000 }); await rb.getByRole("button", { name: "Add latest file" }).click(); await rb.getByTestId("add-file-microsoft").waitFor(); await rb.getByRole("button", { name: "Choose a file from the Microsoft folder" }).click(); const sb = rb.getByLabel(`Microsoft folder file for ${label}`); await sb.waitFor({ timeout: 20000 });
+      await sb.selectOption({ label: "j2-race-other.pdf" }); await B.waitForTimeout(3500); const msgB = clip((await B.locator('[role="alert"]').allInnerTexts()).join(" | ")); await shot(B, "J2c-2-race-loser-unlinked-record");
+      expect(rowFileId(label) === fRace2, "the loser replaced the winner's file"); expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and original_name = 'j2-race-other.pdf' and deleted_at is null`) === "1", "the loser's file record is missing");
+      expect(/not deleted/i.test(msgB) && /not linked to this row/.test(msgB), "loser's message: " + msgB); expect(!!(await driveItem("j2-race-other.pdf")), "the loser's file is gone from the drive");
+      expect(sql(`select count(*) from crm_file_requests where file_id = (select id from crm_files where original_name = 'j2-race-other.pdf' and opportunity_id = '${S.OPP}' and deleted_at is null)`) === "0", "the loser's file is linked to a row");
+      out.push(`concurrent replacement (race loser, other person's save landed in the window): the loser's screen said: "${msgB.slice(0, 280)}"; its file is recorded in the enquiry's file list (1 record), still in the drive (not deleted), linked to no row; the winner's file is kept on the row`); }
+    finally { sql(`drop trigger if exists r4_race on crm_files; drop function if exists public.r4_race_bump();`); } }
+  // 'other' is never promoted to 'brief'
+  { const brief = await addRow(A, "J2 brief row", "Client brief"); await A.getByRole("button", { name: "Add file" }).nth(0).waitFor().catch(() => undefined); const r = rowOf(A, "J2 brief row"); await r.getByRole("button", { name: "Add file" }).click(); await r.getByTestId("add-file-microsoft").waitFor({ timeout: 20000 }); await r.getByRole("button", { name: "Choose a file from the Microsoft folder" }).click();
+    const sel = r.getByLabel("Microsoft folder file for J2 brief row"); await sel.waitFor({ timeout: 20000 }); await sel.selectOption({ label: "j2-race-other.pdf" }); await A.waitForTimeout(3000); const msg = clip((await A.locator('[role="alert"]').allInnerTexts()).join(" | "));
+    const purp = sql(`select purpose from crm_files where opportunity_id = '${S.OPP}' and original_name = 'j2-race-other.pdf' and deleted_at is null`); expect(/not a client brief/.test(msg) && purp === "other" && rowFileId("J2 brief row") === "", `promotion check: "${msg}" purpose ${purp} row file '${rowFileId("J2 brief row")}'`); await shot(A, "J2c-3-other-not-promoted"); out.push(`'other' not promoted: "${msg.slice(0, 200)}"; purpose still 'other', the brief row stays Missing`); }
+  // handover clearance on a replaced brief file (existing rules; nothing here relaxes them)
+  { const lbl = "J2 clearance row"; const r = await addRow(A, lbl, "Client brief"); await uploadToRow(r, "j2-brief-v1.pdf", Buffer.from(pdf("j2 brief v1"))); const b1 = rowFileId(lbl);
+    const el1 = sql(`select crm_file_is_handover_eligible('${b1}')`); must(await rpc("omar", "crm_file_clear_for_project", { p_file_id: b1, p_audience_confirmed: true }), "clear v1"); const cl1 = sql(`select count(*) from crm_file_clearances where file_id = '${b1}' and revoked_at is null`);
+    const it = await driveItem("j2-brief-v1.pdf"); await cloud({ op: "edit", id: it.id, text: "j2 brief v2 edited " + "b".repeat(30) }); await A.getByRole("button", { name: "Check now" }).first().click(); await A.waitForTimeout(3500); await A.reload({ waitUntil: "networkidle" }); const r2 = rowOf(A, lbl); await r2.getByText(/Changed in Microsoft/).waitFor({ timeout: 15000 });
+    await r2.getByRole("button", { name: "Add latest file" }).click(); await r2.getByTestId("add-file-microsoft").waitFor(); await r2.getByRole("button", { name: "Choose a file from the Microsoft folder" }).click(); const s2 = r2.getByLabel(`Microsoft folder file for ${lbl}`); await s2.waitFor({ timeout: 20000 }); await s2.selectOption({ label: "j2-brief-v1.pdf" });
+    const t1 = Date.now(); let b2 = b1; while (b2 === b1 && Date.now() - t1 < 40000) { await sleep(400); b2 = rowFileId(lbl); } expect(b2 !== b1, "brief row not replaced");
+    const el2 = sql(`select crm_file_is_handover_eligible('${b2}')`), cl2 = sql(`select count(*) from crm_file_clearances where file_id = '${b2}' and revoked_at is null`), cl1b = sql(`select count(*) from crm_file_clearances where file_id = '${b1}' and revoked_at is null`);
+    expect(el1 === "t" && el2 === "t" && cl1 === "1" && cl2 === "0" && cl1b === "1", `clearance: v1 eligible ${el1}, cleared ${cl1}; v2 eligible ${el2}, cleared ${cl2}; v1 clearance after replacement ${cl1b}`);
+    out.push(`handover rules: brief v1 eligible and cleared (${cl1}); replacement v2 is eligible (a brief) but NOT cleared (${cl2}): it must be cleared again; v1's clearance is untouched (${cl1b})`); }
+  await A.context().close(); await B.context().close(); return out.join(" | ");
+});
 
 // ---------------------------------------------------------------- C. zero Supabase Storage objects, request trace, nothing proxied
 await step("C1 storage.objects count in EVERY bucket (crm-files, proj-files, quarantine and any other) is identical before and after", "real-local", async () => {
@@ -487,7 +841,7 @@ await step("C5 Fictional hosts: every browser request to them was answered by th
   const byOutcome = {}; for (const f of failedNet) { const k = `${f.hostClass} ${f.method} ${f.error}`; byOutcome[k] = (byOutcome[k] ?? 0) + 1; }
   fs.writeFileSync(`${OUT}/fake-host-outcomes.json`, JSON.stringify({ requestsSeenByBrowser: req, answeredByHarness: handled, failedRequests: byOutcome, note: "host class, method and browser error code only; no addresses" }, null, 1));
   expect(handled.download >= req.download && handled.sharepoint >= req.sharepoint, `requests vs answered: ${JSON.stringify(req)} vs ${JSON.stringify(handled)}`);
-  const unexpected = Object.entries(byOutcome).filter(([k]) => !/^(upload (PUT|DELETE) net::ERR_(ABORTED|CONNECTION_RESET|FAILED)|download GET net::ERR_ABORTED)/.test(k)); expect(unexpected.length === 0, "unexpected failed requests: " + JSON.stringify(unexpected));
+  const unexpected = Object.entries(byOutcome).filter(([k]) => !/^(upload (PUT|DELETE|GET) net::ERR_(ABORTED|CONNECTION_RESET|FAILED)|download GET net::ERR_ABORTED)/.test(k)); expect(unexpected.length === 0, "unexpected failed requests: " + JSON.stringify(unexpected));
   return `browser requests ${JSON.stringify(req)}; answered by the harness ${JSON.stringify(handled)}; failed requests (deliberate Cancel / dropped reply only): ${JSON.stringify(byOutcome)}`;
 });
 await vid.context().close(); await browser.close();

@@ -12,10 +12,12 @@ mkdir -p "$EVIDENCE_DIR"
 stop() { for n in postgrest gateway next; do [ -f "$SCRATCH/$n.pid" ] && kill $(cat "$SCRATCH/$n.pid") 2>/dev/null || true; done; }
 stop; sleep 1
 bash "$ROOT/packages/e2e-tests/local-stack/build-db.sh" "$LOCAL_DB_NAME" >/dev/null
+[ -z "${AFTER_DB_SQL:-}" ] || psql "postgres://postgres@127.0.0.1:${PGPORT}/${LOCAL_DB_NAME}" -v ON_ERROR_STOP=1 -q -f "$AFTER_DB_SQL" >/dev/null   # optional: an owner pack (for example 96) applied to the freshly built database
 psql "postgres://postgres@127.0.0.1:${PGPORT}/${LOCAL_DB_NAME}" -v ON_ERROR_STOP=1 -q -f "$ROOT/packages/e2e-tests/local-stack/seed-file-pilot.sql" >/dev/null
 bash "$ROOT/packages/e2e-tests/local-stack/start.sh" >/dev/null
 # the app is restarted for every run: the in-memory drive lives inside it
-( cd "$ROOT/apps/web"; set -a; . "$LOCAL_ENV"; set +a; nohup "$ROOT/node_modules/.bin/next" start -p "$APP_PORT" >"$SCRATCH/next.log" 2>&1 & echo $! >"$SCRATCH/next.pid" )
+APPDIR="${APPDIR:-$ROOT}"   # APPDIR=<another worktree with its own build> runs that build against this database and flow
+( cd "$APPDIR/apps/web"; set -a; . "$LOCAL_ENV"; set +a; nohup "$APPDIR/node_modules/.bin/next" start -p "$APP_PORT" >"$SCRATCH/next.log" 2>&1 & echo $! >"$SCRATCH/next.pid" )
 sleep 8
 node "$HERE/file-pilot-setup.mjs" >/dev/null
 rc=0; node "$HERE/m365-cloud-flow.mjs" || rc=$?
