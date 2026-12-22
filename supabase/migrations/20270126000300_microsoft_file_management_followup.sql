@@ -16,7 +16,9 @@
 --    Microsoft submission). proj_dp_link_file and proj_dp_os_extras are restated (same signatures and grants) to use it; proj_plan_file_choices is the user-scoped list the picker shows.
 --    Opening the exact revision is the existing proj_cloud_file_open (view access + cloud gates, rechecked at every open); no temporary address is stored anywhere.
 --
--- ROLLBACK: supabase/manual-sql/crm_file_pilot_95_cloud_files_rollback.sql (restores the row 85 and row 59 bodies and removes the new functions before row 89's objects).
+-- 4. Server-role privileges: removes the hosted default EXECUTE grant of service_role from the owner-only and app-only functions that packs 41 and 47 list as not server-callable (see the last section).
+--
+-- ROLLBACK: supabase/manual-sql/crm_file_pilot_96_cloud_files_followup_rollback.sql (restores the row 85 and row 59 bodies and removes the new functions; it does NOT put the removed service_role grants back, which only makes the privileges stricter).
 
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -232,3 +234,35 @@ $$;
 
 revoke all on function proj_dp_link_file(uuid, text, uuid, uuid, text), proj_dp_os_extras(uuid) from public, anon, authenticated;
 grant execute on function proj_dp_link_file(uuid, text, uuid, uuid, text), proj_dp_os_extras(uuid) to authenticated;
+
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- 4. Server-role privileges (forward correction, found by the local hosted-default-privileges rehearsal). A hosted Supabase project grants EXECUTE on every new function to service_role (and anon and
+--    authenticated) by default; earlier migrations revoke from public, anon and authenticated only, so service_role could also run owner-only and app-only functions that were never meant for the server
+--    key. This revokes service_role execute from exactly the functions that owner packs 41 and 47 list as NOT server-callable (the SAME list, so the packs and this file cannot disagree). It never touches
+--    a function the server must call (the recorders, copy attempts and approval functions keep their explicit service_role grant from row 89), changes no table or row, and is a no-op where the role has
+--    no such grant (a plain local database). Idempotent.
+-- ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+do $$
+declare s text;
+begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    foreach s in array array[
+    'cloud_file_extension(text)', 'cloud_file_extension_allowed(text)', 'cloud_file_name_valid(text)',
+    'file_protected_verification_state(uuid)', 'file_protected_verification_valid(uuid)', 'file_cloud_company_on(uuid)',
+    'file_cloud_enabled(text,uuid)', 'file_cloud_protected_ok(text,uuid)', 'file_cloud_require(text,uuid,boolean)',
+    'file_protected_verification_set(uuid,text,text,text,text,text,text)', 'file_protected_verification_clear(uuid)', 'proj_cloud_file_open(uuid)',
+    'crm_cloud_file_open(uuid)', 'proj_file_usable(uuid,uuid)', 'crm_file_request_save(uuid,bigint,text,text,uuid)',
+    'crm_file_is_handover_eligible(uuid)', 'crm_input_still_cleared(uuid,uuid)', 'crm_file_clear_for_project(uuid,boolean)',
+    'crm_handover_select_input(uuid,uuid,boolean,text,uuid)', 'proj_handover_inputs(uuid,boolean)', 'proj_handover_input_access(uuid,boolean)',
+    'proj_pilot_submission_claim(uuid,text,uuid,text,text,text,text)', 'proj_pilot_submit_task_output(uuid,uuid,integer,text,text,integer,uuid,text)', 'proj_pilot_approval_guard()',
+    'proj_protected_copy_get(uuid)', 'proj_cloud_submit_check(uuid,uuid)', 'proj_pilot_submission_claim_meta(uuid,text,uuid,text,text,text,text,bigint,text)',
+    'proj_pilot_submit_task_output_meta(uuid,uuid,integer,text,text,integer,uuid,boolean)', 'proj_cloud_actor_submission(uuid,uuid)', 'cloud_same_content(text,text,text,bigint,text,text,text,bigint)',
+    'proj_task_latest_output(uuid)', 'proj_output_versions_summary(uuid[])', 'proj_copy_attempt_state(uuid)',
+    'crm_file_cloud_states(uuid)', 'crm_cloud_observe(uuid,text,text,text,text,bigint,uuid,boolean)', 'proj_file_plan_usable(uuid,uuid)',
+    'proj_plan_file_choices(uuid)', 'proj_dp_link_file(uuid,text,uuid,uuid,text)', 'proj_dp_os_extras(uuid)'
+    ] loop
+      if to_regprocedure('public.' || s) is not null then execute format('revoke all on function public.%s from service_role', s); end if;
+    end loop;
+  end if;
+end $$;

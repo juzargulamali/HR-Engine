@@ -18,6 +18,8 @@ const P = { pre: "crm_file_pilot_40_cloud_files_preflight_readonly.sql", verify:
   ver: "crm_file_pilot_43_protected_owner_verification.sql", clr: "crm_file_pilot_44_protected_verification_clear.sql", person: "crm_file_pilot_45_pilot_add_person.sql", rec: "crm_file_pilot_46_pilot_add_record.sql",
   sw: "crm_file_pilot_47_cloud_files_switch.sql", off: "crm_file_pilot_48_emergency_switch_off.sql", resume: "crm_file_pilot_49_resumption_check_readonly.sql", rb: "crm_file_pilot_95_cloud_files_rollback.sql", rb96: "crm_file_pilot_96_cloud_files_followup_rollback.sql" };
 const id = () => randomUUID();
+// RLS_HOSTED_DEFAULTS=1: every object starts with the hosted default privileges (ALL to anon, authenticated, service_role). Row 89 alone then leaves service_role able to run owner-only functions; row 91 removes that.
+const HOSTED_DEFAULTS = process.env.RLS_HOSTED_DEFAULTS === "1";
 const T = "tenant-1", S = "site-1", D = "drive-1", WR = "WORK-ROOT", PR = "PROT-ROOT";
 // fill the placeholders of a pack by name
 const fill = (name: string, v: Record<string, string>) => Object.entries(v).reduce((s, [k, val]) => s.split(`'<${k}>'`).join(`'${val}'`), pack(name));
@@ -75,7 +77,7 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
     await c.db.applyMigration(MINE);
     // row 89 alone: pack 41 reports the row 91 objects as MISSING (not an error of row 89), every other row is ok
     const v89 = rowsOf(await c.db.seed(pack(P.verify))).filter((r) => r.check_name);
-    for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 91") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 91 function") ? /^(MISSING|OLD BODY INSTALLED)/ : /^ok/);
+    for (const r of v89) expect(String(r.result), String(r.check_name)).toMatch(String(r.check_name).startsWith("row 91") && String(r.result).startsWith("MISSING") ? /^MISSING/ : String(r.check_name).startsWith("row 91 function") ? /^(MISSING|OLD BODY INSTALLED)/ : HOSTED_DEFAULTS ? /^(ok|EXPOSED to the server role \(a hosted project grants it by default; row 91 revokes it)/ : /^ok/);
     expect(v89.filter((r) => String(r.check_name).startsWith("row 91")).length).toBeGreaterThanOrEqual(8);
     expect(JSON.stringify(rowsOf(await c.db.seed(pack(P.pre))))).toMatch(/ok \(not installed; row 89 is installed, row 91 may follow\)/);
     await c.db.applyMigration(FOLLOWUP);
@@ -208,7 +210,9 @@ describe("Microsoft file management owner packs: the ACTIVE pilot upgrade and th
 
 describe("Microsoft file management rollback pack on a clean ACTIVE-pilot install", () => {
   let c: Awaited<ReturnType<typeof build>>;
-  const shape = async () => JSON.stringify(await c.q(`select (select md5(string_agg(p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, ''), ',' order by p.oid::regprocedure::text)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f') f,
+  // Under the hosted default privileges row 91 removes service_role's default execute grant and pack 96 does not put it back (stricter, deliberate): there the comparison ignores service_role entries only.
+  const ACL = HOSTED_DEFAULTS ? "coalesce((select string_agg(a.grantee::text || a.privilege_type, ',' order by a.grantee, a.privilege_type) from aclexplode(p.proacl) a where a.grantee <> (select oid from pg_roles where rolname = 'service_role')), p.proacl::text, '')" : "coalesce(p.proacl::text, '')";
+  const shape = async () => JSON.stringify(await c.q(`select (select md5(string_agg(p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || ${ACL}, ',' order by p.oid::regprocedure::text)) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f') f,
     (select md5(string_agg(table_name || '.' || column_name || is_nullable, ',' order by table_name, column_name)) from information_schema.columns where table_schema = 'public') c,
     (select md5(string_agg(conrelid::regclass || conname || pg_get_constraintdef(oid), ',' order by conrelid::regclass::text, conname)) from pg_constraint where connamespace = 'public'::regnamespace) k,
     (select md5(string_agg(tgrelid::regclass || tgname, ',' order by tgrelid::regclass::text, tgname)) from pg_trigger where not tgisinternal) t`));

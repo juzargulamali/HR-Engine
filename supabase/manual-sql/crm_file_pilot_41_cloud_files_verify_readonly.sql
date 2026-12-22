@@ -38,7 +38,7 @@ union all select 'function ' || f.sig,
             when (select p.prosrc !~ f.marker from pg_proc p where p.oid = to_regprocedure(f.sig)) then 'OLD BODY INSTALLED'
             when has_function_privilege('anon', f.sig, 'execute') then 'EXPOSED to anon'
             when has_function_privilege('authenticated', f.sig, 'execute') is distinct from f.app_can_run then case when f.app_can_run then 'app role cannot run it' else 'EXPOSED to the app role' end
-            when exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', f.sig, 'execute') is distinct from f.server_can_run then case when f.server_can_run then 'server role cannot run it' else 'EXPOSED to the server role' end
+            when exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', f.sig, 'execute') is distinct from f.server_can_run then case when f.server_can_run then 'server role cannot run it' else 'EXPOSED to the server role (a hosted project grants it by default; row 91 revokes it: install or re-apply row 91)' end
             else 'ok' end
   from (values
   ('public.cloud_file_extension(text)', 'substring', true, false),
@@ -92,7 +92,7 @@ union all select 'row 91 function ' || g.sig,
             when (select p.prosrc !~ g.marker from pg_proc p where p.oid = to_regprocedure(g.sig)) then 'OLD BODY INSTALLED'
             when has_function_privilege('anon', g.sig, 'execute') then 'EXPOSED to anon'
             when has_function_privilege('authenticated', g.sig, 'execute') is distinct from g.app_can_run then case when g.app_can_run then 'app role cannot run it' else 'EXPOSED to the app role' end
-            when exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', g.sig, 'execute') is distinct from g.server_can_run then case when g.server_can_run then 'server role cannot run it' else 'EXPOSED to the server role' end
+            when exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', g.sig, 'execute') is distinct from g.server_can_run then case when g.server_can_run then 'server role cannot run it' else 'EXPOSED to the server role (a hosted project grants it by default; row 91 revokes it: install or re-apply row 91)' end
             else 'ok' end
   from (values
   ('public.crm_file_cloud_states(uuid)', 'moved_out.\) then .missing..*observed_version is null then .unknown.', true, false),

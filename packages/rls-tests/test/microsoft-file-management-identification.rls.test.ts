@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { Client } from "pg";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,12 +12,16 @@ import { RlsTestDatabase } from "../src/harness";
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const REPO = path.join(DIR, "../../..");
 const MINE = "20270126000100_microsoft_file_management.sql";
-const FOLLOWUP = "20270126000200_microsoft_file_management_followup.sql";
+const FOLLOWUP = "20270126000300_microsoft_file_management_followup.sql";
 const PACK = readFileSync(path.join(REPO, "supabase/manual-sql/crm_file_pilot_50_followup_identification_readonly.sql"), "utf8");
 const C_REF = "origin/claude/r0a-approval-integrity";
 const C_FILE = "supabase/migrations/20270126000200_approval_decision_identity.sql";
 let cSql: string | null = null;
 try { cSql = execFileSync("git", ["show", `${C_REF}:${C_FILE}`], { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { cSql = null; }
+
+// "row 89 base only", built by NAME: every migration before row 89, then row 89, nothing else. (Not "everything that sorts before the follow-up": once the follow-up is row 91 that includes
+// Session C's 20270126000200 when it is in the tree, so that fixture would silently be "row 89 + C".)
+const row89BaseOnly = async (db: RlsTestDatabase) => { await db.setupBefore(MINE, { supabaseDefaults: true }); await db.applyMigration(MINE); };
 
 type Res = { rows?: Record<string, unknown>[] };
 const flat = (out: unknown) => ((Array.isArray(out) ? out : [out]) as Res[]).flatMap((r) => r.rows ?? []);
@@ -47,9 +52,10 @@ const C_STANDIN = `create or replace function approval_decide_internal(p_approva
   create or replace function recovery_route_request(p_request_id uuid) returns uuid language plpgsql security definer set search_path = public as $$ begin perform approval_decide_internal(null, null, null, null, 'automation'); return null; end; $$;`;
 
 describe("pack 50: identification of the Microsoft follow-up by objects (read-only)", () => {
-  it("is read-only by construction: begins a READ ONLY transaction and contains no write statement outside comments", () => {
+  it("is read-only by construction: its first statement is SET TRANSACTION READ ONLY and contains no write statement outside comments", () => {
     const code = PACK.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n").replace(/'(?:[^']|'')*'/g, "''").toLowerCase();
-    expect(code.trimStart().startsWith("begin read only;")).toBe(true);
+    expect(code.trimStart().startsWith("set transaction read only;")).toBe(true);
+    expect(code).not.toMatch(/\b(begin|start transaction)\b/);   // nothing is opened that would have to be closed
     for (const w of ["insert", "update", "delete", "truncate", "create", "alter", "drop", "grant", "revoke", "execute", "perform", "set_config", "nextval", "copy", "do "]) expect(code, w).not.toMatch(new RegExp(`\\b${w}\\b`));
   });
 
@@ -119,7 +125,7 @@ describe("pack 50: identification of the Microsoft follow-up by objects (read-on
 
   describe("the follow-up installed, and damaged in each way", () => {
     let db: RlsTestDatabase;
-    beforeAll(async () => { db = new RlsTestDatabase(); await db.setupBefore(FOLLOWUP, { supabaseDefaults: true }); await db.applyMigration(FOLLOWUP); }, 180_000);
+    beforeAll(async () => { db = new RlsTestDatabase(); await row89BaseOnly(db); await db.applyMigration(FOLLOWUP); }, 180_000);
     afterAll(async () => { await db.teardown(); });
 
     it("complete, no history table (manual install): complete, STOP", async () => {
@@ -156,12 +162,14 @@ describe("pack 50: identification of the Microsoft follow-up by objects (read-on
       expect(action(m)).toMatch(STOP);
     });
 
-    it("history written under a renamed version 20270126000300 with its own name is recognised too (consistent, still STOP); under another name it is a mismatch", async () => {
+    it("history written under the renamed version 20270126000300 with its own name is the finished state (consistent, no action); under another name it is a mismatch and STOPs", async () => {
       await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000300", "microsoft_file_management_followup"]]);
       let m = await run(db);
       expect(verdictB(m)).toBe("complete");
       expect(get(m, "history and objects agree")).toBe("consistent");
-      expect(action(m)).toMatch(STOP);
+      expect(action(m)).toMatch(/^No action\. The Microsoft follow-up is installed and recorded as row 91/);
+      expect(action(m)).not.toMatch(STOP);
+      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: row 91 \(20270126000300\) is applied and recorded/);
       await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000300", "approval_decision_identity"]]);
       m = await run(db);
       expect(get(m, "history and objects agree")).toMatch(/^MISMATCH: a 20270126000300 history row has a name that is not the Microsoft follow-up/);
@@ -253,5 +261,168 @@ describe("pack 50: identification of the Microsoft follow-up by objects (read-on
       expect(get(m, "both packages installed")).toMatch(/^yes/);
       expect(action(m)).toMatch(STOP);
     });
+  });
+});
+
+// ===================================================================================================================================================================================================
+// ROUND 5b: mirror of the hosted pack-50 result (row 89 base absent, follow-up absent 0/7, Session C absent, migration history table unavailable). What row 89 itself changes (proj_file_usable)
+// differs from the follow-up's expectation BEFORE row 89 and must be labelled "expected before row 89 (not a finding)"; it must not push the verdict. An unavailable history table is said plainly.
+// ===================================================================================================================================================================================================
+describe("pack 50, Round 5b: base absent, 0/7, C absent, history unavailable (the hosted result) and the forward-reconciliation line", () => {
+  describe("neither row 89 nor the follow-up, no history table", () => {
+    let db: RlsTestDatabase;
+    beforeAll(async () => { db = new RlsTestDatabase(); await db.setupBefore(MINE, { supabaseDefaults: true }); }, 180_000);
+    afterAll(async () => { await db.teardown(); });
+
+    it("proj_file_usable differing before row 89 is 'expected before row 89 (not a finding)', never CHANGED", async () => {
+      const m = await run(db);
+      expect(get(m, "proj_file_usable")).toMatch(/expected before row 89 \(not a finding\)/);
+      expect(get(m, "proj_file_usable")).not.toMatch(/CHANGED/);
+    });
+
+    it("the summary verdict reads 'B base absent, follow-up absent (0/7), C absent' and says the history is unknown, objects decide", async () => {
+      const m = await run(db);
+      expect(get(m, "VERDICT summary")).toMatch(/^B base absent, follow-up absent \(0\/7\), C absent; history unknown/);
+      expect(get(m, "VERDICT history")).toMatch(/^unknown \(no history table\)/);
+      expect(get(m, "migration history table")).toMatch(/objects below decide/);
+    });
+
+    it("mirrors the hosted pack 50 output: 0 of 7, THREE old bodies and FOUR absent (crm_file_cloud_states, proj_dp_link_file, proj_dp_os_extras old; the other four absent)", async () => {
+      const m = await run(db);
+      expect(get(m, "VERDICT Microsoft follow-up")).toBe("absent (0 of 7 objects at the follow-up definition, 3 old body, 4 absent, 0 differing)");
+      for (const o of ["crm_file_cloud_states", "proj_dp_link_file", "proj_dp_os_extras"]) expect(get(m, `follow-up object public.${o}`)).toBe("old body");
+      for (const o of ["crm_cloud_file_record", "crm_cloud_observe", "proj_file_plan_usable", "proj_plan_file_choices"]) expect(get(m, `follow-up object public.${o}`)).toBe("absent");
+    });
+
+    it("proj_file_usable: the recognised pre-89 body is named as such (the enginious.cloud_output marker arrives in row 89); an unexpected body before row 89 is called UNEXPECTED and still does not move the verdict", async () => {
+      let m = await run(db);
+      expect(get(m, "proj_file_usable")).toMatch(/^recognised pre-row-89 body \(no enginious\.cloud_output marker yet; the marker arrives in row 89\): expected before row 89 \(not a finding\)/);
+      const def = flat(await db.seed(`select pg_get_functiondef(to_regprocedure('public.proj_file_usable(uuid,uuid)')) as d`))[0]!.d as string;
+      await db.seed(def.replace(/AS \$function\$/, "AS $function$ /* hand edit */"));
+      m = await run(db);
+      expect(get(m, "proj_file_usable")).toMatch(/^UNEXPECTED: neither the recognised pre-row-89 body nor the row 89 body/);
+      expect(get(m, "VERDICT summary")).toMatch(/^B base absent, follow-up absent \(0\/7\), C absent/);
+      expect(action(m)).not.toMatch(STOP);
+      await db.seed(def);
+    });
+
+    it("the transaction is closed by the database when the text ends, the last result stays visible, nothing is left open, and a write in the same text is refused", async () => {
+      const u = new URL(process.env.RLS_TEST_ADMIN_URL ?? "postgres://postgres:postgres@127.0.0.1:5432/postgres"); u.pathname = `/${db.dbName}`;
+      const c = new Client({ connectionString: u.toString() });
+      await c.connect();
+      try {
+        const res = (await c.query(PACK)) as unknown as { rows: Record<string, unknown>[] }[];
+        const last = res[res.length - 1]!;
+        expect(last.rows.some((r) => String(r.check_name) === "ACTION")).toBe(true);                       // results retained, nothing after the final select
+        const st = (await c.query(`select current_setting('transaction_read_only') as ro, txid_current_if_assigned() is null as no_xid`)).rows[0]!;
+        expect(st.ro).toBe("off");                                                                         // no transaction left open, no read-only mode leaked to the connection
+        expect(st.no_xid).toBe(true);
+        await expect(c.query(`${PACK}\ncreate table pack50_probe2 (x int);`)).rejects.toThrow(/read-only transaction/);
+        expect((await c.query(`select to_regclass('public.pack50_probe2') is null as gone`)).rows[0]!.gone).toBe(true);
+      } finally { await c.end(); }
+    });
+
+    it("the ACTION is to install row 89 then row 91 in order with no rename conflict, and is not a STOP", async () => {
+      const m = await run(db);
+      expect(action(m)).not.toMatch(STOP);
+      expect(action(m)).toMatch(/safe to install row 89 then row 91 in order/);
+      expect(action(m)).toMatch(/no rename conflict/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: install row 89, then \(Session C's row 90 only if that package is also being installed\) row 91/);
+    });
+
+    it("the same result when the history table exists but is unreadable for the caller (unavailable, not 'empty')", async () => {
+      await db.seed(`create schema if not exists supabase_migrations; create table if not exists supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
+        revoke all on schema supabase_migrations from public, anon; revoke all on supabase_migrations.schema_migrations from public, anon;`);
+      const out = flat(await db.seed(`set role anon;\n${PACK}\nreset role;\nrollback;`));
+      const m: Record<string, string> = {};
+      for (const r of out) if ("check_name" in r) m[String(r.check_name)] = String(r.result);
+      expect(get(m, "migration history table")).toMatch(/^no \(history cannot be checked/);
+      expect(get(m, "VERDICT summary")).toMatch(/history unknown/);
+      expect(action(m)).toMatch(/safe to install row 89 then row 91 in order/);
+      await db.seed("drop schema supabase_migrations cascade");
+    });
+  });
+
+  describe("after row 89 (row 91 not yet installed)", () => {
+    let db: RlsTestDatabase;
+    beforeAll(async () => { db = new RlsTestDatabase(); await row89BaseOnly(db); }, 180_000);
+    afterAll(async () => { await db.teardown(); });
+
+    it("B base present, follow-up absent, C absent: ACTION says install row 91 (no rename conflict); proj_file_usable is ok (not relaxed)", async () => {
+      const m = await run(db);
+      expect(get(m, "VERDICT summary")).toMatch(/^B base present, follow-up absent \(0\/7\), C absent/);
+      expect(get(m, "proj_file_usable is NOT relaxed")).toBe("ok");
+      expect(action(m)).toMatch(/safe to install row 91/);
+      expect(action(m)).not.toMatch(STOP);
+      expect(get(m, "RECONCILIATION")).toMatch(/^none needed: install row 91/);
+    });
+
+    it("with row 89 present a changed proj_file_usable is still reported as CHANGED (a real finding)", async () => {
+      const def = flat(await db.seed(`select pg_get_functiondef(to_regprocedure('public.proj_file_usable(uuid,uuid)')) as d`))[0]!.d as string;
+      await db.seed(def.replace(/enginious\.cloud_output/g, "enginious.cloudx_output"));
+      const m = await run(db);
+      expect(get(m, "proj_file_usable is NOT relaxed")).toBe("CHANGED");
+      await db.applyMigration(MINE);
+    });
+  });
+
+  describe("forward reconciliation line for the cases where the objects are already installed (never an edit or a delete of history)", () => {
+    let db: RlsTestDatabase;
+    beforeAll(async () => { db = new RlsTestDatabase(); await row89BaseOnly(db); await db.applyMigration(FOLLOWUP); }, 180_000);
+    afterAll(async () => { await db.teardown(); });
+
+    it("applied under the OLD version 20270126000200 with its history row, C absent: STOP before a rename; reconcile forward: row 91 is a no-op, the old history row stays", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "microsoft_file_management_followup"]]);
+      const m = await run(db);
+      expect(action(m)).toMatch(STOP);
+      expect(get(m, "VERDICT summary")).toMatch(/^B base present, follow-up complete \(7\/7\), C absent; history: .*20270126000200/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^FORWARD: already applied under 20270126000200.*row 91 re-creates identical objects \(no-op\).*leave the 20270126000200 history row as it is.*never edit or delete a history row/i);
+    });
+
+    it("applied by hand (no history row), C absent: forward reconcile; the missing history row is reported, not repaired", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"]]);
+      const m = await run(db);
+      expect(get(m, "RECONCILIATION")).toMatch(/^FORWARD: already applied with no history row.*row 91 re-creates identical objects \(no-op\)/i);
+    });
+
+    it("no history table at all: objects decide, forward reconcile", async () => {
+      await db.seed("drop schema supabase_migrations cascade");
+      const m = await run(db);
+      expect(get(m, "VERDICT summary")).toMatch(/history unknown/);
+      expect(get(m, "RECONCILIATION")).toMatch(/^FORWARD: already applied \(history unknown/);
+    });
+
+    it("forward-reconciled: the old 20270126000200 row kept AND row 91 recorded under 20270126000300: finished, the old row is named as history", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "microsoft_file_management_followup"], ["20270126000300", "microsoft_file_management_followup"]]);
+      const m = await run(db);
+      expect(get(m, "history and objects agree")).toBe("consistent");
+      expect(action(m)).toMatch(/^No action\./);
+      expect(get(m, "RECONCILIATION")).toMatch(/the earlier 20270126000200 history row of the same follow-up is kept as history/);
+    });
+
+    it("partial follow-up: send to the reviewer; re-applying row 91 is idempotent but may overwrite a hand edit, so it waits for the reviewer", async () => {
+      await db.seed("drop function proj_plan_file_choices(uuid)");
+      const m = await run(db);
+      expect(verdictB(m)).toBe("partial");
+      expect(get(m, "RECONCILIATION")).toMatch(/^REVIEWER: .*partial.*row 91 .*idempotent.*only after the reviewer agrees/);
+      await db.applyMigration(FOLLOWUP);   // row 91 is idempotent: re-applying restores the complete state
+      expect(verdictB(await run(db))).toBe("complete");
+    });
+    it("both packages installed (C objects too): the single version 20270126000200 cannot hold both; OWNER DECISION, nothing is renamed or deleted", async () => {
+      await db.seed(C_STANDIN);
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "approval_decision_identity"]]);
+      const m = await run(db);
+      expect(action(m)).toMatch(STOP);
+      expect(get(m, "RECONCILIATION")).toMatch(/^OWNER DECISION: both packages are installed.*20270126000200.*Session C.*another version.*never edit or delete a history row/i);
+    });
+
+    it("both packages installed and BOTH recorded under their own versions (000200 approval, 000300 follow-up): finished, versions unique, no action", async () => {
+      await history(db, [["20270126000100", "microsoft_file_management"], ["20270126000200", "approval_decision_identity"], ["20270126000300", "microsoft_file_management_followup"]]);
+      const m = await run(db);
+      expect(get(m, "history and objects agree")).toBe("consistent");
+      expect(get(m, "both packages installed")).toMatch(/records both under different versions/);
+      expect(action(m)).toMatch(/^No action\..*approval package \(row 90, 20270126000200\) is recorded under its own version/);
+    });
+
   });
 });
