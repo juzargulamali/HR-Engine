@@ -89,6 +89,16 @@ function tools(db: RlsTestDatabase) {
     const client = new Client({ connectionString: url.toString() });
     await client.connect();
     try {
+      if (kind === "service") {
+        // The API login role is cluster-wide and not created by the harness (the browser stack creates it the same way:
+        // packages/e2e-tests/local-stack/build-db.sh). Create it when this server does not have it yet.
+        await client.query(`do $$ begin
+          if not exists (select 1 from pg_roles where rolname = 'authenticator') then
+            create role authenticator login password 'authenticator' noinherit;
+          end if;
+        exception when duplicate_object or unique_violation then null; end $$`);
+        await client.query("grant anon, authenticated, service_role to authenticator");
+      }
       await client.query("begin");
       for (const statement of prepare) await client.query(statement);
       if (kind === "service") {
