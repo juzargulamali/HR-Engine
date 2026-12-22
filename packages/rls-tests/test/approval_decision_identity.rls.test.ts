@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -276,27 +276,107 @@ async function leaveRequest(db: RlsTestDatabase, who: Person) {
   return id;
 }
 
-describe("R0A: an approval is decided only by an identified, active, authorised person (all migrations applied)", () => {
+/**
+ * The two starting states a database can be in before the R0A migration, with the result each must give. Every expected value is written
+ * out here per fixture; none is computed from the privileges under test, and the two refusals are never interchangeable.
+ *  - "public-only":   service_role never held a direct grant on the decision function (it could execute it through PUBLIC only). After
+ *                     R0A it cannot execute it at all, so the service key with no person is stopped by the privilege.
+ *  - "direct-grant":  the owner's default privileges gave every new function to anon, authenticated and service_role BEFORE the functions
+ *                     were created (what a hosted project does; the owner's preflight of 23 December showed this, CONTAINED, with a direct
+ *                     service grant). R0A neither adds nor removes that grant, so the service key with no person reaches the function,
+ *                     and the function itself refuses it.
+ */
+const STARTING_STATES = [
+  {
+    name: "public-only",
+    directServiceGrant: false,
+    stages: {
+      before: { grantees: ["PUBLIC", "postgres"], state: "OK: ORIGINAL", service: true, anon: true },
+      contained: { grantees: ["authenticated", "postgres"], state: "OK: CONTAINED", service: false, anon: false },
+      after: { grantees: ["authenticated", "postgres"], state: "OK: CORRECTED", service: false, anon: false },
+    },
+    granteesAfter: ["authenticated", "postgres"],
+    serviceCanExecuteAfter: false,
+    serviceRefusal: /permission denied for function decide_leave_approval/,
+  },
+  {
+    name: "direct-grant",
+    directServiceGrant: true,
+    stages: {
+      before: { grantees: ["PUBLIC", "anon", "authenticated", "postgres", "service_role"], state: "OK: ORIGINAL", service: true, anon: true },
+      contained: { grantees: ["authenticated", "postgres", "service_role"], state: "OK: CONTAINED", service: true, anon: false },
+      after: { grantees: ["authenticated", "postgres", "service_role"], state: "OK: CORRECTED", service: true, anon: false },
+    },
+    granteesAfter: ["authenticated", "postgres", "service_role"],
+    serviceCanExecuteAfter: true,
+    serviceRefusal: /Sign in to decide an approval/,
+  },
+] as const;
+
+describe.each(STARTING_STATES)("R0A: an approval is decided only by an identified, active, authorised person (all migrations applied; service access before R0A: $name)", (start) => {
   const db = new RlsTestDatabase();
   const fx = createRecoveryFixtures(db);
   const t = tools(db);
   let p: Awaited<ReturnType<typeof people>>;
+  /** Who is named on the decision function's access list (PUBLIC shown as such), sorted. */
+  const grantees = async () =>
+    (await t.admin<{ g: string }>(
+      `select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+        where p.oid = '${DECIDE}'::regprocedure and a.privilege_type = 'EXECUTE' order by 1`,
+    )).map((r) => r.g);
+  const stateNow = async () =>
+    (await t.admin<{ row_no: number; result: string }>(readFileSync(path.join(MANUAL_SQL, "r0a_00_preflight_readonly.sql"), "utf8").replace(/;\s*$/, ""))).find((r) => r.row_no === 1)!.result;
+  /** What was on the access list before R0A, after the owner's containment and after the migration, as observed while the database was built. */
+  const stages: Record<string, { grantees: string[]; state: string; service: boolean; anon: boolean }> = {};
+  /**
+   * Builds the database in the order a real one gets there: the owner's default privileges for new functions are settled BEFORE any function
+   * is created (given to the three API roles for "direct-grant"; explicitly absent for "public-only", whatever the server's template says),
+   * every migration before R0A is applied, the owner's containment is applied (the contained baseline), and only then the actual R0A
+   * migration. No privilege on the decision function is granted or revoked by hand afterwards. The tail mirrors RlsTestDatabase.setup() (the harness's table grants for the API
+   * roles and the re-applied Stage C file), which is unrelated to function privileges.
+   */
+  async function build() {
+    await db.setupBefore("0"); // the empty database and the auth and storage stubs; no migration yet
+    await db.seed(`alter default privileges in schema public ${start.directServiceGrant ? "grant execute on functions to" : "revoke execute on functions from"} anon, authenticated, service_role`);
+    const record = async (stage: string) => {
+      stages[stage] = { grantees: await grantees(), state: await stateNow(), service: await t.privilege("service_role", DECIDE), anon: await t.privilege("anon", DECIDE) };
+    };
+    for (const name of readdirSync(path.join(REPO, "supabase/migrations")).filter((n) => n.endsWith(".sql")).sort()) {
+      if (name === FIX) {
+        await record("before");
+        await t.runFile(readFileSync(path.join(MANUAL_SQL, "r0a_10_containment.sql"), "utf8"));
+        await record("contained");
+      }
+      await db.applyMigration(name);
+      if (name === FIX) await record("after");
+    }
+    await db.seed(readFileSync(path.join(REPO, "supabase/tests/grant-authenticated-access.sql"), "utf8"));
+    await db.applyMigration("20270119000300_employee_private_columns_restrict.sql");
+  }
   const deductions = (requestId: string) =>
     t.admin<{ amount: number; created_by: string }>(`select amount_days::float8 as amount, created_by from leave_ledger where reference_id = '${requestId}' and entry_type = 'deduction'`);
   const leaveStatus = async (id: string) => (await t.admin<{ status: string }>(`select status from leave_requests where id = '${id}'`))[0]!.status;
 
   beforeAll(async () => {
-    await db.setup();
+    await build();
     await t.roles.create("api");
     p = await people(db, fx);
-  }, 180_000);
+  }, 240_000);
   afterAll(() => t.roles.cleanup());
 
   describe("effective privileges", () => {
-    it("anon cannot execute the decision function; signed-in people can; service_role was never given it directly and none is added; no API role can execute the internal function", async () => {
+    it("the starting state is what this fixture says: the access list before, after the containment and after the migration, with the direct service grant neither added nor removed", async () => {
+      expect(await grantees()).toEqual(start.granteesAfter);
+      expect(await stateNow()).toBe("OK: CORRECTED");
+      expect(stages).toEqual(start.stages);
+      expect(stages.after!.grantees.includes("service_role")).toBe(start.directServiceGrant);
+    });
+
+    it("anon cannot execute the decision function; signed-in people can; a service_role grant is neither added nor removed; no API role can execute the internal function", async () => {
       expect(await t.privilege("anon", DECIDE)).toBe(false);
       expect(await t.privilege("authenticated", DECIDE)).toBe(true);
-      expect(await t.privilege("service_role", DECIDE)).toBe(false); // in this build it only ever had it through PUBLIC
+      // Explicit per fixture: without a direct grant it only ever had it through PUBLIC, which is gone; a direct grant is kept, not added.
+      expect(await t.privilege("service_role", DECIDE)).toBe(start.serviceCanExecuteAfter);
       for (const role of ["anon", "authenticated", "service_role"]) expect(await t.privilege(role, INTERNAL)).toBe(false);
       const acl = (await t.admin<{ public_execute: boolean }>(
         `select exists (select 1 from aclexplode(proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_execute from pg_proc where oid = '${DECIDE}'::regprocedure`,
@@ -673,11 +753,17 @@ describe("R0A: an approval is decided only by an identified, active, authorised 
       expect(await credit(exec)).toBe(0);
       const step = (await t.steps(request.id))[0]!;
       expect(step).toMatchObject({ decision: "pending", approver_id: null, queue_roles: ["hr_admin"] });
-      await t.refused(() => t.session("service", `select decide_leave_approval($1, 'approved', null)`, [step.id]), DENIED);
+      // The service key with no person, outside a processor run. Which refusal it meets is fixed per fixture (the privilege, or the function's
+      // own identity check); either way nothing changes (t.refused compares steps, requests, ledgers and the audit count before and after).
+      await t.refused(() => t.session("service", `select decide_leave_approval($1, 'approved', null)`, [step.id]), start.serviceRefusal);
       await t.refused(() => t.session("service", `select decide_leave_approval($1, 'approved', null)`, [step.id], [`grant execute on function ${DECIDE} to service_role`]), SIGN_IN);
+      expect((await t.steps(request.id))[0]).toMatchObject({ decision: "pending", approver_id: null });
+      expect(await credit(exec)).toBe(0);
+      expect(await t.trail(step.id)).toHaveLength(1); // only its creation: no decision was recorded by either refusal
       await t.decide(p.hr.userId, step.id, "approved");
-      expect(await credit(exec)).toBe(1);
-      expect(await t.audit(step.id)).toEqual([{ actor_id: p.hr.userId, origin: "user", decision: "approved" }]);
+      expect(await credit(exec)).toBe(1); // exactly one credit
+      expect(await creditRows(exec)).toHaveLength(1);
+      expect(await t.audit(step.id)).toEqual([{ actor_id: p.hr.userId, origin: "user", decision: "approved" }]); // exactly one decision, by the HR Admin
     });
 
     it("the signed-in executive path is kept and recorded as the executive; a deactivated executive is refused and nothing changes", async () => {
