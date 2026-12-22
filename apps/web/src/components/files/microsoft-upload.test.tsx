@@ -56,6 +56,18 @@ describe("FM1: an unconfirmed answer on a COMPLETED upload shows the candidates"
     expect(a.select).toHaveBeenCalledTimes(1);
     expect(a.onRecorded).toHaveBeenCalledWith("a.pdf", { id: "item-1", versionId: "v1" });
   });
+  it("J1d wording: after an explicit selection (possibly of a record someone else already selected) the screen never claims 'Uploaded.'", async () => {
+    a.register.mockResolvedValue(UNPROVEN); a.select.mockResolvedValue({ ok: true, item: { id: "item-1", versionId: "v1" } }); mount(); choose();
+    fireEvent.click(await screen.findByRole("button", { name: "This is my file" }));
+    const done = await screen.findByTestId("upload-done");
+    expect(done.textContent).not.toMatch(/uploaded/i);
+    expect(done.textContent).toMatch(/recorded in the list/i);
+    expect(done.textContent).not.toMatch(/\b(you|your|jz|omar)\b/i);                         // no claim about who sent it
+  });
+  it("an automatic registration of a finished upload still says 'Uploaded.'", async () => {
+    a.register.mockResolvedValue({ ok: true, item: { id: "item-1", versionId: "v1" } }); mount(); choose();
+    expect((await screen.findByTestId("upload-done")).textContent).toBe("Uploaded.");
+  });
 });
 
 describe("FM1: temporary read error vs definitive mismatch vs incomplete folder read", () => {

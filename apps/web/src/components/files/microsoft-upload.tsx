@@ -28,7 +28,7 @@ export type DirectUploadAdapter = {
 };
 
 type Status = "uploading" | "recording" | "done" | "failed" | "clash" | "unconfirmed" | "unrecorded" | "cancelled";
-type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; receipt?: UploadReceipt; attempt?: string | null; /** The server answered that the finished revision is not the one that was uploaded: the same claim is never retried; the person looks at the folder instead. */ definitive?: boolean };
+type Entry = { key: number; file: File; name: string; status: Status; sent: number; message: string; suggested?: string; candidates?: UploadCandidate[]; checked?: boolean; /** The file was recorded by an explicit choice from the folder (the record may be one another person already made); the screen then never says "Uploaded." */ chosen?: boolean; receipt?: UploadReceipt; attempt?: string | null; /** The server answered that the finished revision is not the one that was uploaded: the same claim is never retried; the person looks at the folder instead. */ definitive?: boolean };
 /** Refusals that are final for THAT claim (the file in the folder is not the revision that finished). Everything else (a read that failed, a not-yet-visible file) is temporary and may be asked again. */
 const DEFINITIVE_CODES = new Set(["changed", "stale"]);
 
@@ -55,7 +55,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
 
   // One file at a time, in the order chosen (bounded memory, one connection).
   const run = async (key: number, file: File, name: string) => {
-    patch(key, { name, status: "uploading", sent: 0, message: "", suggested: undefined, receipt: undefined, definitive: false, candidates: undefined, checked: false });
+    patch(key, { name, status: "uploading", sent: 0, message: "", chosen: false, suggested: undefined, receipt: undefined, definitive: false, candidates: undefined, checked: false });
     const bad = validateMicrosoftFileName(name);
     if (!bad.ok) { patch(key, { status: "failed", message: bad.error }); return; }
     if (file.size === 0) { patch(key, { status: "failed", message: "This file is empty, so it cannot be uploaded." }); return; }
@@ -114,7 +114,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     if (!adapter.select) return;
     patch(e.key, { status: "recording", message: "" });
     let r: UploadRegisterResult; try { r = await adapter.select(c, e.name, e.file.size); } catch { r = { ok: false, message: "The file could not be recorded just now. Nothing was recorded." }; }
-    if (r.ok) { patch(e.key, { status: "done", sent: e.file.size }); onRecorded(c.name, r.item); } else patch(e.key, { status: "unconfirmed", message: r.message, candidates: e.candidates, checked: true });
+    if (r.ok) { patch(e.key, { status: "done", sent: e.file.size, chosen: true }); onRecorded(c.name, r.item); } else patch(e.key, { status: "unconfirmed", message: r.message, candidates: e.candidates, checked: true });
   };
   const enqueue = (key: number, file: File, name: string) => { chain.current = chain.current.then(() => run(key, file, name)); };
   const add = (files: FileList | File[] | null) => {
@@ -153,7 +153,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
               </p>
               {e.status === "uploading" ? <p role="status">{e.message === "Waiting…" ? "Waiting…" : <progress className="w-full" value={e.sent} max={e.file.size} aria-label={`Uploading ${e.name}`} />}</p> : null}
               {e.status === "recording" ? <p role="status">Checking…</p> : null}
-              {e.status === "done" ? <p role="status" data-testid="upload-done">Uploaded.</p> : null}
+              {e.status === "done" ? <p role="status" data-testid="upload-done">{e.chosen ? "This file is recorded in the list." : "Uploaded."}</p> : null}
               {e.status === "cancelled" ? <p role="status">{e.message}</p> : null}
               {e.status === "failed" ? <Alert variant="destructive" role="alert">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => enqueueRetry(e)}>Try again</Button></Alert> : null}
               {e.status === "clash" ? <Alert role="alert" data-testid="upload-clash">{e.message} <Button type="button" size="sm" variant="outline" className="ml-2" onClick={() => { const n = e.suggested!; patch(e.key, { name: n, status: "uploading", message: "Waiting…" }); enqueue(e.key, e.file, n); }}>Upload as {e.suggested}</Button></Alert> : null}
