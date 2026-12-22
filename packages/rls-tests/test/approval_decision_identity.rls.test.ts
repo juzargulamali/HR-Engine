@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
@@ -24,9 +24,96 @@ const ALREADY = /already been decided/;
 const DENIED = /permission denied for function decide_leave_approval/;
 const SAT = "2027-01-09T05:00:00Z"; // a Saturday (weekly rest day) in AE
 
+/**
+ * Cluster roles belong to the database server, not to the disposable test database, so they outlive it. This run therefore uses its own
+ * roles only: uniquely named, NOLOGIN, no password, created here and dropped here. It never creates, alters, grants to or drops a role it
+ * did not create (in particular not the real API login "authenticator", nor a role somebody else named "r0a_stranger").
+ *  - api:   stands in for the API login. Its only membership is service_role, which is what SET ROLE needs. As the session's own
+ *           identity it is distinct from the owner of the functions, which is the point of the automation-evidence tests.
+ *  - other: an unrelated principal, used to model an unexpected grant, owner or default privilege.
+ */
+function runRoles(db: RlsTestDatabase) {
+  const tag = `${process.pid.toString(36)}_${randomBytes(6).toString("hex")}`;
+  const names = { api: `r0a_api_${tag}`, other: `r0a_other_${tag}` } as const;
+  const created: string[] = [];
+  const OUTSIDE = ["authenticator", "r0a_stranger"];
+  let outsideBefore: string | null = null;
+  const admin = async <T>(work: (client: Client) => Promise<T>, database?: string) => {
+    const url = new URL(ADMIN_URL);
+    if (database) url.pathname = `/${database}`;
+    const client = new Client({ connectionString: url.toString() });
+    await client.connect();
+    try {
+      return await work(client);
+    } finally {
+      await client.end();
+    }
+  };
+  /** Existence, login flag, inheritance, whether a password is set (never its value) and memberships in both directions of the roles this run must not touch. */
+  const outside = (client: Client) =>
+    client
+      .query(
+        `select coalesce(json_agg(json_build_array(a.rolname, a.rolcanlogin, a.rolinherit, a.rolpassword is not null, md5(coalesce(a.rolpassword, '')),
+                  (select coalesce(json_agg(g.rolname order by g.rolname), '[]'::json) from pg_auth_members m join pg_roles g on g.oid = m.roleid where m.member = a.oid),
+                  (select coalesce(json_agg(g.rolname order by g.rolname), '[]'::json) from pg_auth_members m join pg_roles g on g.oid = m.member where m.roleid = a.oid))
+                order by a.rolname), '[]'::json)::text as v
+           from pg_authid a where a.rolname = any($1)`,
+        [OUTSIDE],
+      )
+      .then((r) => r.rows[0].v as string);
+  /** Creates one of this run's roles. A name that already exists is an error (never adopted); a role counts as ours only once CREATE succeeded. */
+  async function create(kind: keyof typeof names) {
+    await admin(async (client) => {
+      if (outsideBefore === null) outsideBefore = await outside(client);
+      await client.query(`create role ${names[kind]} nologin noinherit`);
+      created.push(names[kind]);
+      if (kind === "api") await client.query(`grant service_role to ${names[kind]}`);
+    });
+  }
+  /** Removes what this run created, and only that: first what the roles hold inside the test database, then the database, then the roles.
+   *  Runs after success, after a failed test and after a setup that stopped half way. Every failure is reported, none is swallowed. */
+  async function cleanup() {
+    const problems: string[] = [];
+    const attempt = async (what: string, work: () => Promise<unknown>) => {
+      try {
+        await work();
+      } catch (error) {
+        problems.push(`${what}: ${(error as Error).message}`);
+      }
+    };
+    if (created.length > 0) {
+      await attempt("release what this run's roles hold in the test database", () =>
+        admin(async (client) => {
+          const exists = (await client.query("select 1 from pg_database where datname = $1", [db.dbName])).rowCount;
+          if (!exists) return;
+          await admin(async (inside) => {
+            for (const role of created) {
+              await inside.query(`reassign owned by ${role} to current_user`);
+              await inside.query(`drop owned by ${role}`);
+            }
+          }, db.dbName);
+        }),
+      );
+    }
+    await attempt("drop the test database", () => db.teardown());
+    for (const role of [...created].reverse()) await attempt(`drop role ${role}`, () => admin((client) => client.query(`drop role ${role}`)));
+    await attempt("check the result", () =>
+      admin(async (client) => {
+        const left = (await client.query("select rolname from pg_roles where rolname = any($1)", [Object.values(names)])).rows.map((r) => r.rolname);
+        if (left.length > 0) problems.push(`roles of this run still exist: ${left.join(", ")}`);
+        if (outsideBefore !== null && (await outside(client)) !== outsideBefore) problems.push("a role this run must not touch (authenticator, r0a_stranger) changed");
+      }),
+    );
+    created.length = 0;
+    if (problems.length > 0) throw new Error(`R0A test cleanup failed. ${problems.join("; ")}`);
+  }
+  return { names, create, cleanup };
+}
+
 type Step = { id: string; step_order: number; decision: string; approver_id: string | null; queue_roles: string[] | null; comments: string | null };
 
 function tools(db: RlsTestDatabase) {
+  const roles = runRoles(db);
   const admin = async <T = Record<string, unknown>>(sql: string) => (await db.seed(sql)).rows as T[];
   const as = (user: string, sql: string, params: unknown[] = []) => db.asUserCommit(user, (q) => q(sql, params));
   const decide = (user: string, approvalId: string, decision: "approved" | "rejected", comment: string | null = null) =>
@@ -81,7 +168,7 @@ function tools(db: RlsTestDatabase) {
     await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: user, role: "authenticated" })]);
     return client;
   }
-  /** A dedicated connection, optionally exactly as the hosted API presents the service key (login authenticator, role service_role, a JWT
+  /** A dedicated connection, optionally exactly as the hosted API presents the service key (a session identity that is not the function owner, role service_role, a JWT
    *  whose role is service_role and no person) or as the database owner carrying a person's identity. Committed on success, rolled back on error. */
   async function session(kind: "owner" | "service" | { ownerAs: string }, sql: string, params: unknown[] = [], prepare: string[] = []) {
     const url = new URL(ADMIN_URL);
@@ -89,20 +176,10 @@ function tools(db: RlsTestDatabase) {
     const client = new Client({ connectionString: url.toString() });
     await client.connect();
     try {
-      if (kind === "service") {
-        // The API login role is cluster-wide and not created by the harness (the browser stack creates it the same way:
-        // packages/e2e-tests/local-stack/build-db.sh). Create it when this server does not have it yet.
-        await client.query(`do $$ begin
-          if not exists (select 1 from pg_roles where rolname = 'authenticator') then
-            create role authenticator login password 'authenticator' noinherit;
-          end if;
-        exception when duplicate_object or unique_violation then null; end $$`);
-        await client.query("grant anon, authenticated, service_role to authenticator");
-      }
       await client.query("begin");
       for (const statement of prepare) await client.query(statement);
       if (kind === "service") {
-        await client.query("set local session authorization authenticator");
+        await client.query(`set local session authorization ${roles.names.api}`);
         await client.query("set local role service_role");
         await client.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: "service_role" })]);
       } else if (kind !== "owner") {
@@ -149,7 +226,7 @@ function tools(db: RlsTestDatabase) {
     admin<{ action: string; actor_id: string | null; origin: string; at: string }>(
       `select action, actor_id, origin, occurred_at::text as at from audit_log where table_name = 'approvals' and record_id = '${approvalId}' order by occurred_at, action`,
     );
-  return { admin, as, decide, steps, snapshot, refused, asRoleNoIdentity, open, privilege, audit, session, runFile, objects, trail };
+  return { admin, as, decide, steps, snapshot, refused, asRoleNoIdentity, open, privilege, audit, session, runFile, objects, trail, roles };
 }
 
 async function people(db: RlsTestDatabase, fx: ReturnType<typeof createRecoveryFixtures>) {
@@ -210,11 +287,10 @@ describe("R0A: an approval is decided only by an identified, active, authorised 
 
   beforeAll(async () => {
     await db.setup();
+    await t.roles.create("api");
     p = await people(db, fx);
   }, 180_000);
-  afterAll(async () => {
-    await db.teardown();
-  });
+  afterAll(() => t.roles.cleanup());
 
   describe("effective privileges", () => {
     it("anon cannot execute the decision function; signed-in people can; service_role was never given it directly and none is added; no API role can execute the internal function", async () => {
@@ -702,18 +778,13 @@ describe("R0A: owner pack on the database as it stood before the migration (cont
       revoke execute on function ${DECIDE} from service_role;
       -- A hosted project gives every new function in public to the three API roles: the migration must end with the internal function restricted anyway.
       alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
-      create role r0a_stranger nologin;
     `);
+    await t.roles.create("api");
+    await t.roles.create("other");
     p = await people(db, fx);
     kept = await leaveRequest(db, p.emp); // a pending step that must survive every stage untouched
   }, 180_000);
-  afterAll(async () => {
-    await db.teardown();
-    const admin = new Client({ connectionString: ADMIN_URL });
-    await admin.connect();
-    await admin.query("drop role if exists r0a_stranger").catch(() => undefined);
-    await admin.end();
-  });
+  afterAll(() => t.roles.cleanup());
 
   it("every file carries the same state recognition, byte for byte", () => {
     const block = (text: string) => [...text.matchAll(/-- r0a-state:begin[\s\S]*?-- r0a-state:end/g)].map((m) => m[0]);
@@ -782,9 +853,9 @@ describe("R0A: owner pack on the database as it stood before the migration (cont
   });
 
   it("drift before installation: an unexpected grant or an unexpected caller makes the state UNRECOGNISED and every writing file refuses", async () => {
-    await db.seed(`grant execute on function ${DECIDE} to r0a_stranger`);
+    await db.seed(`grant execute on function ${DECIDE} to ${t.roles.names.other}`);
     await everythingRefuses(/^FAIL: UNRECOGNISED/);
-    await db.seed(`revoke execute on function ${DECIDE} from r0a_stranger`);
+    await db.seed(`revoke execute on function ${DECIDE} from ${t.roles.names.other}`);
     expect(await state()).toBe("OK: CONTAINED");
 
     await db.seed(`create function public.r0a_unexpected_caller(p uuid) returns void language plpgsql as $f$ begin perform decide_leave_approval(p, 'approved', null); end; $f$`);
@@ -796,7 +867,7 @@ describe("R0A: owner pack on the database as it stood before the migration (cont
     await db.seed(`alter function ${DECIDE} security definer`);
     expect(await state()).toBe("OK: CONTAINED");
 
-    await db.seed(`alter function public.recovery_route_request(uuid) owner to r0a_stranger`);
+    await db.seed(`alter function public.recovery_route_request(uuid) owner to ${t.roles.names.other}`);
     await everythingRefuses(/^FAIL: UNRECOGNISED/);
     await db.seed(`alter function public.recovery_route_request(uuid) owner to postgres`);
     expect(await state()).toBe("OK: CONTAINED");
@@ -804,14 +875,14 @@ describe("R0A: owner pack on the database as it stood before the migration (cont
 
   it("a late failure rolls the whole migration back: nothing partial is left", async () => {
     // The last check fails because a role nobody expected is given every new function: the internal function would not be owner-only.
-    await db.seed(`alter default privileges in schema public grant execute on functions to r0a_stranger`);
+    await db.seed(`alter default privileges in schema public grant execute on functions to ${t.roles.names.other}`);
     const [objects, business] = [await t.objects(), await t.snapshot()];
     await expect(t.runFile(MIGRATION)).rejects.toThrow(/R0A migration stopped: the result is not the corrected state\. State before: CONTAINED, after: UNRECOGNISED/);
     expect(await t.objects()).toBe(objects);
     expect(await t.snapshot()).toBe(business);
     expect((await t.admin<{ v: string | null }>(`select to_regprocedure('${INTERNAL}')::text as v`))[0]!.v).toBeNull();
     expect(await state()).toBe("OK: CONTAINED");
-    await db.seed(`alter default privileges in schema public revoke execute on functions from r0a_stranger`);
+    await db.seed(`alter default privileges in schema public revoke execute on functions from ${t.roles.names.other}`);
   });
 
   it("the migration installs over existing data without changing a row, restricts the internal function to its owner, and is repeatable", async () => {
