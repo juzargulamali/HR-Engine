@@ -29,7 +29,7 @@ const run = async (db: RlsTestDatabase) => {
   expect(noXid, "the pack must never be assigned a transaction id (it wrote nothing)").toBe(true);
   return map;
 };
-const get = (m: Record<string, string>, prefix: string) => { const k = Object.keys(m).find((x) => x.startsWith(prefix)); expect(k, prefix).toBeDefined(); return m[k as string]; };
+const get = (m: Record<string, string>, prefix: string) => { const k = Object.keys(m).find((x) => x.startsWith(prefix)); expect(k, prefix).toBeDefined(); return m[k as string]!; };
 const verdictB = (m: Record<string, string>) => get(m, "VERDICT Microsoft follow-up").split(" ")[0]!;
 const verdictC = (m: Record<string, string>) => get(m, "VERDICT approval decision identity");
 const action = (m: Record<string, string>) => get(m, "ACTION");
