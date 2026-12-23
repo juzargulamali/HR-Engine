@@ -323,7 +323,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
     (await t.admin<{ g: string }>(
       `select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end as g from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
         where p.oid = '${DECIDE}'::regprocedure and a.privilege_type = 'EXECUTE' order by 1`,
-    )).map((r) => r.g);
+    )).map((r) => r.g).sort();
   const stateNow = async () =>
     (await t.admin<{ row_no: number; result: string }>(readFileSync(path.join(MANUAL_SQL, "r0a_00_preflight_readonly.sql"), "utf8").replace(/;\s*$/, ""))).find((r) => r.row_no === 1)!.result;
   /** What was on the access list before R0A, after the owner's containment and after the migration, as observed while the database was built. */
