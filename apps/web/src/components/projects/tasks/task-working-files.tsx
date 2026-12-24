@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { CloudLanguageFiles } from "./task-cloud-files";
 import { getTaskFileContext, getWorkspaceView, openTaskFolder, openWorkspace, submitCloudExport, type SubmitView, type TaskFileContext, type TaskFolderView, type WorkspaceView } from "@/lib/actions/fileWorkspace";
 
 const size = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -62,7 +63,7 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
   });
   const single = ctx.languages.length === 1;
   return (
-    <section aria-label="Working files" className="space-y-3 rounded-md border p-3 text-sm" data-testid="task-working-files">
+    <section id="task-working-files" aria-label="Working files" className="space-y-3 rounded-md border p-3 text-sm" data-testid="task-working-files">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Your files for this task{view.mode === "none" || view.mode === "ready" ? <span className="ml-2 text-xs font-normal text-muted-foreground">({view.label})</span> : null}{(view.mode === "none" || view.mode === "ready") && view.test ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" data-testid="test-adapter-badge">Test adapter, not Microsoft</span> : null}</p>
         <span className="text-xs text-muted-foreground" data-testid="task-needs">Needed: {ctx.outputLabel}{single ? <> · <span data-testid="task-language">{LANG_NAME[ctx.languages[0]!]} only</span></> : null}</span>
@@ -77,7 +78,9 @@ export function TaskWorkingFiles({ projectId, taskId, canSubmit }: { projectId: 
           {prep ? <span className="ml-2" role="status">{prep}</span> : null}
         </Alert>
       ) : null}
-      {view.mode === "ready" ? ctx.languages.map((l) => {
+      {view.mode === "ready" && ctx.cloud === "unreadable" ? <Alert variant="destructive" role="alert" data-testid="cloud-unreadable">Microsoft file management could not be checked. Nothing was changed. Reload to try again.</Alert> : null}
+      {view.mode === "ready" && ctx.cloud === "on" ? ctx.languages.map((l) => <CloudLanguageFiles key={l} projectId={projectId} taskId={taskId} language={l} canSubmit={canSubmit} heading={single ? undefined : LANG_NAME[l]} />) : null}
+      {view.mode === "ready" && ctx.cloud !== "on" && ctx.cloud !== "unreadable" ? ctx.languages.map((l) => {
         const f = folders[l];
         return (
           <div key={l} className="space-y-2" data-testid={`lang-${l}`}>

@@ -122,6 +122,31 @@ describe("LeaveDayReviewPanel", () => {
   });
 });
 
+// HR Batch 1 correction: with no manager on record nobody can confirm the work, and the panel says who puts that right.
+describe("no manager on record", () => {
+  const mount = async (noManager: boolean | null) => {
+    vi.mocked(actions.getLeaveDayReview).mockResolvedValue({ error: null, review: review(), confirmation: null, confirmationFailed: false, noManager });
+    render(<LeaveDayReviewPanel requestId={REQ} localDate="2027-01-12" onDone={vi.fn()} />);
+    await screen.findByTestId("leave-review-facts");
+    return screen.getByTestId("leave-review-manager-confirmation").textContent ?? "";
+  };
+
+  it("says a manager must be assigned first and that an HR Admin records it on the person's profile", async () => {
+    const text = await mount(true);
+    expect(text).toContain("no manager is recorded for this person");
+    expect(text).toContain("A manager must be assigned first: an HR Admin of the company records it in the Manager field on the person's employee profile.");
+    expect(text).toContain("leave can be kept but not restored");
+  });
+
+  it("with a manager on record the ordinary line stays; a manager that could not be checked is said, never guessed", async () => {
+    expect(await mount(false)).toContain("Not confirmed yet. The employee's manager confirms the work on Approvals");
+    cleanup();
+    const unknown = await mount(null);
+    expect(unknown).toContain("could not be checked");
+    expect(unknown).not.toContain("no manager is recorded");
+  });
+});
+
 describe("register wiring", () => {
   const row = (requestId?: string): RegisterRowView => ({
     employeeId: "l1", name: "Lena Leave", timeZone: "Asia/Dubai", clockStatus: "clocked_out", attendanceStatus: "present", attendanceSource: "self_clock", workModes: ["office"],

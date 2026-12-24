@@ -1,5 +1,5 @@
 import type { RoleGrant } from "../types";
-import { isFinance, isHrAdmin } from "./core";
+import { hasRole, isFinance, isHrAdmin } from "./core";
 
 /** Mirrors employee_documents_table_insert/_update in supabase/migrations/20260928000000_phase5_...sql. */
 export function canManageEmployeeDocuments(grants: readonly RoleGrant[], companyId: string): boolean {
@@ -11,7 +11,10 @@ export function canViewEmployeeDocuments(grants: readonly RoleGrant[], companyId
   return isSelf || isHrAdmin(grants, { companyId });
 }
 
-/** HR Admin and Finance are the only roles with any visibility into final settlement figures. */
+/**
+ * Who may open a leaver's final settlement statement: HR Admin (prepares), Finance (checks) and a CEO / CTO (approves) of the employee's own company.
+ * The database applies the same test and also refuses the person concerned (final_settlement_view, migration 20270126000800).
+ */
 export function canViewFinalSettlement(grants: readonly RoleGrant[], companyId: string): boolean {
-  return isHrAdmin(grants, { companyId }) || isFinance(grants, { companyId });
+  return isHrAdmin(grants, { companyId }) || isFinance(grants, { companyId }) || hasRole(grants, "ceo", { companyId }) || hasRole(grants, "cto", { companyId });
 }

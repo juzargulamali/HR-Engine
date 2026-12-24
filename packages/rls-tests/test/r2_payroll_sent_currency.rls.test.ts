@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { decidePayrollStep } from "../src/payrollFixtures";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -26,8 +27,13 @@ function suite(patched: boolean) {
     };
     const newRun = async (status: string, sentAt: string | null = null) => {
       const r = id(); period += 1;
-      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status, sent_at) values ('${r}', '${CO}', ${1 + (period % 12)}, ${2030 + Math.floor(period / 12)}, '${U.fin}', '${status}', ${sentAt ? `'${sentAt}'` : "null"})`);
+      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status, sent_at) values ('${r}', '${CO}', ${1 + (period % 12)}, ${2030 + Math.floor(period / 12)}, '${U.hr}', '${status}', ${sentAt ? `'${sentAt}'` : "null"})`);
       return r;
+    };
+    // (payroll roles, row 96 B10) HR prepares the run (generated_by above); a payroll decision is prepared and then made, as the app does.
+    const decide = async (uid: string, step: string, comment: string) => {
+      try { await decidePayrollStep(db, uid, step, "approved", comment); return { ok: true as const }; }
+      catch (e) { return { ok: false as const, code: (e as { code?: string }).code, message: String((e as Error).message) }; }
     };
     const stored = async (run: string) => (await admin(`select status, sent_at::text from payroll_export_runs where id = '${run}'`))[0]!;
 
@@ -77,9 +83,9 @@ function suite(patched: boolean) {
       const wf = (await admin(`select id from approval_workflows where company_id = '${CO}' and entity_type = 'payroll_export_run'`))[0]!.id;
       await admin(`insert into approvals (entity_type, entity_id, workflow_id, step_order, approver_id) values ('payroll_export_run', '${r}', '${wf}', 1, '${U.fin}')`);
       const s1 = (await admin(`select id from approvals where entity_id = '${r}' and step_order = 1`))[0]!.id;
-      expect(await attempt(U.fin, `select decide_leave_approval('${s1}', 'approved', 'figures reviewed')`)).toMatchObject({ ok: true });
+      expect(await decide(U.fin, s1, "figures reviewed")).toMatchObject({ ok: true });
       const s2 = (await admin(`select id from approvals where entity_id = '${r}' and step_order = 2`))[0]!.id;
-      expect(await attempt(U.ceo, `select decide_leave_approval('${s2}', 'approved', 'signed off')`)).toMatchObject({ ok: true });
+      expect(await decide(U.ceo, s2, "signed off")).toMatchObject({ ok: true });
       expect((await stored(r)).status).toBe("approved");
       expect(await attempt(U.fin, `update payroll_export_runs set sent_at = now() where id = '${r}' and sent_at is null`)).toMatchObject({ ok: true, rowCount: 1 });
       const first = (await stored(r)).sent_at;

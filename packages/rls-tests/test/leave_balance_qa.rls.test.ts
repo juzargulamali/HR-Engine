@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 import { classifyLedgerRows } from "../../../apps/web/src/lib/leaveLedger/classifyLedgerRows";
 import { computeConfirmationBasis, confirmedAnnualAccrualDelta } from "../../domain/src/leaveBalanceConfirmation";
 import { computeAnnualLeaveEntitlementToDate } from "../../domain/src/annualLeaveEntitlement";
@@ -67,6 +69,8 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
   const reviewFacts = (rid: string, d: string) => db.asUser(U.hr, async (q) => (await q("select hr_get_leave_day_review($1, $2) as v", [rid, d])).rows[0].v as Row);
   async function restore(rid: string, d: string, decision: "restore_one" | "restore_half") {
     const token = (await reviewFacts(rid, d)).evidence_token as string;
+    // HR Batch 1 (20270126000600): a restoration needs the manager's confirmation first. These suites test HR's decision, so the fixture records the confirmation (whole day) as the owner.
+    await db.seed(`insert into leave_day_work_confirmations (leave_request_id, local_date, employee_id, company_id, confirmed_days, note, confirmed_by) select lr.id, '${d}', lr.employee_id, e.company_id, 1, 'Fixture: the manager confirmed the work', '00000000-0000-0000-0000-0000000000aa' from leave_requests lr join employees e on e.id = lr.employee_id where lr.id = '${rid}' on conflict do nothing`);
     return db.asUserCommit(U.hr, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, 'QA fixture', $4) as v", [rid, d, decision, token])).rows[0].v as Row);
   }
   const facts = (uid: string | null, emp: string, d: string | null = null) => db.asUser(uid, async (q) => (await q("select hr_leave_balance_facts($1, $2) as v", [emp, d])).rows[0].v as Row);
@@ -95,6 +99,7 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
     const f = await facts(uid, emp, a.through ?? null);
     const through = a.through ?? f.confirmed_through;
     if (a.recovery && Array.isArray(a.recovery.breakdown) && a.recovery.breakdown.length > 0) a = { ...a, recovery: { ...a.recovery, breakdown: await echoParts(uid, emp, through, a.recovery.breakdown) } };
+    await stageSecondReview(db, emp, through, a.annual, a.recovery); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7) as v",
       [emp, through, a.annual ? JSON.stringify(a.annual) : null, a.recovery ? JSON.stringify(a.recovery) : null, a.reason ?? null, a.token ?? f.evidence_token, a.key ?? id()])).rows[0].v as Row);
   }
@@ -204,7 +209,8 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       await admin(`update leave_day_reviews set status = 'decided', decision = 'restore_half', restored_days = 0.5, reason = 'fixture', decided_by = '${U.hr}', decided_at = now(), ledger_entry_id = '${rev}' where id = '${review}'`);
       expect(await net(e)).toBe(28.5);
       expect(Number((await facts(U.hr, e)).annual.future_deducted_days)).toBe(1.5);
-      await db.asUserCommit(USR.cancel!, async (q) => q("select cancel_leave_request($1)", [rid]));
+      // round 2 (Q14): the employee asks, the manager approves; the amount returned is unchanged
+      await cancelLeaveWithApproval(db, USR.cancel!, rid, { fixtureManager: true });
       expect(await net(e)).toBe(30); // 28.5 + only the remaining 1.5, never the full 2
       const after = await facts(U.hr, e);
       expect([Number(after.annual.future_deducted_days), Number(after.annual.figure_as_of_date)]).toEqual([0, 30]);
@@ -224,6 +230,9 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
       const adjust = db.asUserCommit(U.hr, async (q) => {
+        // HR Batch 1: nobody inserts into the leave ledger directly any more. The in-flight writer here is a writer with no signed-in person (a batch, owner maintenance): same locks, same timing.
+        await q("reset role");
+        await q("select set_config('request.jwt.claims', '', true)");
         await q("insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by) values ($1, 'annual', current_date, 'adjustment', 3, 'manual_adjustment', 'QA manual', $2)", [e, U.hr]);
         await gate; // the app's single insert is open: not yet committed
       });
@@ -252,6 +261,9 @@ describe("PR 131 QA: confirmation basis, per-date reserve, writer ordering, fact
         await q("select now()"); // the transaction (and its now()) begins here
         startedLate();
         await gate;
+        // HR Batch 1: nobody inserts into the leave ledger directly any more. The in-flight writer here is a writer with no signed-in person (a batch, owner maintenance): same locks, same timing.
+        await q("reset role");
+        await q("select set_config('request.jwt.claims', '', true)");
         await q("insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by) values ($1, 'annual', current_date, 'accrual', 4, 'manual_grant', 'QA late grant', $2)", [e, U.hr]);
       });
       await started;

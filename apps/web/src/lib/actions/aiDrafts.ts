@@ -18,7 +18,7 @@ interface AdjustBalancePayload {
  * separate write path for AI-originated changes; if the normal action
  * rejects the payload, the draft stays pending and nothing changes.
  */
-export async function authorizeAiDraft(draftId: string): Promise<{ error: string | null }> {
+export async function authorizeAiDraft(draftId: string): Promise<{ error: string | null; notice?: string }> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -54,6 +54,9 @@ export async function authorizeAiDraft(draftId: string): Promise<{ error: string
       leaveTypeCode: payload.leave_type_code,
       amountDays: payload.amount_days,
       note: payload.note,
+      // HR Batch 1: authorising no longer posts. It prepares the change for a second HR Admin; the same draft always prepares the same change.
+      reference: `HR suggestion ${draftId}`,
+      idempotencyKey: `ai-draft:${draftId}`,
     });
     if (result.error) {
       // Undo the claim so the draft goes back to "draft" and can be
@@ -62,7 +65,8 @@ export async function authorizeAiDraft(draftId: string): Promise<{ error: string
       await supabase.from("ai_drafts").update({ status: "draft", authorized_by: null, authorized_at: null }).eq("id", draftId);
       return result;
     }
-    referenceId = result.ledgerEntryId;
+    // The back-link is the prepared change (leave_balance_change_reviews); the ledger entry is linked from it once a second HR Admin approves.
+    referenceId = result.reviewId;
   } else {
     await supabase.from("ai_drafts").update({ status: "draft", authorized_by: null, authorized_at: null }).eq("id", draftId);
     return { error: `No authorize handler is wired up yet for ${draft.entity_type}/${draft.proposed_action}.` };
@@ -72,7 +76,7 @@ export async function authorizeAiDraft(draftId: string): Promise<{ error: string
   if (error) return { error: error.message };
 
   revalidatePath("/ai-suggestions");
-  return { error: null };
+  return { error: null, notice: "Sent to a second HR Admin for review. Nothing has been posted: the balance changes only when a different HR Admin approves it on the employee's Leave tab." };
 }
 
 export async function rejectAiDraft(draftId: string): Promise<{ error: string | null }> {

@@ -57,7 +57,20 @@ function suite(mode: "before" | "after") {
     const readRows = (uid: string, active: boolean, where: string) => run(uid, active, (q) => q(`select id, base_salary::float8 as v from compensation_details where ${where}`), false).then((r) => r.rows);
     const upd = (rec: string, v: number) => `update compensation_details set base_salary = ${v} where id = '${rec}'`;
     const ins = (emp: string, by: string, v = 9100) => `insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, is_current, created_by) values ('${emp}', '2025-02-02', ${v}, '{}', 'AED', false, '${by}')`;
-    const call = (uid: string, active: boolean, expr: string) => attempt(uid, active, `select ${expr} as v`);
+    // HR Batch 1 round 2 (Q24), full migration set only: a pay change or correction is prepared by one authorised person and approved by a
+    // second. `call` sends the request; when it now waits for a second person, another active authorised person of the company approves
+    // it and the answer is given in the earlier words, so each case below still reads the state after the change is in force or scheduled.
+    const TWO_PERSON = /takes effect only after one authorised person prepared it and a second approved it/;
+    const call = async (uid: string, active: boolean, expr: string) => {
+      const r = await attempt(uid, active, `select ${expr} as v`);
+      const v = r.ok ? (r.rows[0]?.v as Row | undefined) : undefined;
+      if (!fixed || !r.ok || !v || v.status !== "awaiting_approval") return r;
+      const second = uid === U.both ? U.hr : U.both;
+      const d = (await db.asUserCommit(second, async (q) => (await q(`select decide_pay_change('${v.approval_id}', 'approved', null) as v`)).rows[0] as { v: Row })).v;
+      v.status = v.event_id ? (d.result === "approved_in_force" ? "applied" : "scheduled") : "applied";
+      if (!v.event_id) v.correction_id = d.applied_correction_id;
+      return r;
+    };
     const changePay = (emp: string, basic: number) => `record_employment_change('${emp}', '${TODAY}', null, ${basic}, null, 'Update pay')`;
     const correct = (rec: string, basic: number, k: string) => `correct_pay_record('${rec}', null, ${basic}, null, 'Fixture correction', '${k}')`;
     const denied = (r: Awaited<ReturnType<typeof attempt>>) => { expect(r.ok).toBe(false); if (!r.ok) { expect(r.code).toBe("42501"); expect(r.message).toBe(GUARD); } };
@@ -126,12 +139,28 @@ function suite(mode: "before" | "after") {
     });
 
     // ------------------------------------------------------------------------------------------------ UPDATE
-    it("positive controls: ACTIVE HR and ACTIVE Finance update a pay row (rowCount 1, stored value changed)", async () => {
+    it(fixed ? "positive controls: ACTIVE HR and ACTIVE Finance update a pay row's bank details directly (rowCount 1); a direct change of the SALARY by one person is refused (two-person rule)" : "positive controls: ACTIVE HR and ACTIVE Finance update a pay row (rowCount 1, stored value changed)", async () => {
       const a = await fresh(), b = await fresh();
-      expect(await attempt(U.hr, true, upd(a.rec, 5500))).toMatchObject({ ok: true, rowCount: 1 });
-      expect(await salary(a.rec)).toBe(5500);
-      expect(await attempt(U.fin, true, upd(b.rec, 5600))).toMatchObject({ ok: true, rowCount: 1 });
-      expect(await salary(b.rec)).toBe(5600);
+      if (!fixed) {
+        expect(await attempt(U.hr, true, upd(a.rec, 5500))).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await salary(a.rec)).toBe(5500);
+        expect(await attempt(U.fin, true, upd(b.rec, 5600))).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await salary(b.rec)).toBe(5600);
+        return;
+      }
+      // CHANGED (HR Batch 1 round 2, Q24). Before: an active HR Admin or Finance holder rewrote a salary directly, alone. Now that write is
+      // refused for everyone signed in (a salary moves only through a prepared and separately approved change), and the positive control
+      // of "an active session may write this table" is a field one person may still change: the bank details.
+      const bank = (rec: string, v: string) => `update compensation_details set bank_name = '${v}' where id = '${rec}'`;
+      expect(await attempt(U.hr, true, bank(a.rec, "Fictional Bank One"))).toMatchObject({ ok: true, rowCount: 1 });
+      expect(await attempt(U.fin, true, bank(b.rec, "Fictional Bank Two"))).toMatchObject({ ok: true, rowCount: 1 });
+      expect((await admin(`select bank_name from compensation_details where id in ('${a.rec}', '${b.rec}') order by bank_name`)).map((r) => r.bank_name)).toEqual(["Fictional Bank One", "Fictional Bank Two"]);
+      for (const [u, rec, v] of [[U.hr, a.rec, 5500], [U.fin, b.rec, 5600]] as const) {
+        const r = await attempt(u, true, upd(rec, v));
+        expect(r).toMatchObject({ ok: false, code: "42501" });
+        if (!r.ok) expect(r.message).toMatch(TWO_PERSON);
+        expect(await salary(rec)).toBe(5000);
+      }
     });
     it(fixed ? "a DEACTIVATED Finance, HR and both-role user: UPDATE changes 0 rows and the stored value is unchanged" : "DEFECT: a DEACTIVATED Finance, HR and both-role user UPDATE 1 row and the committed stored value changes", async () => {
       for (const [u, v] of [[U.finD, 7001], [U.hrD, 7002], [U.both, 7003]] as const) {
@@ -151,17 +180,40 @@ function suite(mode: "before" | "after") {
     });
 
     // ------------------------------------------------------------------------------------------------ INSERT
-    it("positive controls: ACTIVE HR and ACTIVE Finance INSERT a pay row; HR of company B and an employee are refused 42501", async () => {
+    it(fixed ? "positive controls: ACTIVE HR and ACTIVE Finance INSERT the FIRST pay row of an employee who has none; a further pay row by one person is refused (two-person rule); HR of company B and an employee are refused 42501" : "positive controls: ACTIVE HR and ACTIVE Finance INSERT a pay row; HR of company B and an employee are refused 42501", async () => {
       const t = await fresh();
-      expect(await attempt(U.hr, true, ins(t.emp, U.hr))).toMatchObject({ ok: true, rowCount: 1 });
-      expect(await attempt(U.fin, true, ins(t.emp, U.fin))).toMatchObject({ ok: true, rowCount: 1 });
-      expect(await rowCountOf(t.emp)).toBe(3);
-      for (const u of [U.hrB, U.other]) {
+      if (!fixed) {
+        expect(await attempt(U.hr, true, ins(t.emp, U.hr))).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await attempt(U.fin, true, ins(t.emp, U.fin))).toMatchObject({ ok: true, rowCount: 1 });
+        expect(await rowCountOf(t.emp)).toBe(3);
+        for (const u of [U.hrB, U.other]) {
+          const r = await attempt(u, true, ins(t.emp, u));
+          expect(r).toMatchObject({ ok: false, code: "42501" });
+          if (!r.ok) expect(r.message).toMatch(/row-level security/);
+        }
+        expect(await rowCountOf(t.emp)).toBe(3);
+        return;
+      }
+      // CHANGED (HR Batch 1 round 2, Q24). Before: an active HR Admin or Finance holder added a further pay row directly, alone. Now only
+      // the FIRST pay row of an employee with none is written by one person (set-up at hiring); a further one is a pay change and is refused
+      // on a direct write. The other company's HR Admin and an ordinary employee are refused by row security exactly as before.
+      const bare = async () => { const emp = id(); n += 1; await admin(`insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, job_title) values ('${emp}', null, 'CS-B${n}', '${CO.a}', 'AE', 'Fictional', 'Bare${n}', '2024-01-01', 'Technician')`); return emp; };
+      const e1 = await bare(), e2 = await bare();
+      expect(await attempt(U.hr, true, ins(e1, U.hr))).toMatchObject({ ok: true, rowCount: 1 });
+      expect(await attempt(U.fin, true, ins(e2, U.fin))).toMatchObject({ ok: true, rowCount: 1 });
+      for (const u of [U.hr, U.fin]) {
         const r = await attempt(u, true, ins(t.emp, u));
+        expect(r).toMatchObject({ ok: false, code: "42501" });
+        if (!r.ok) expect(r.message).toMatch(TWO_PERSON);
+      }
+      expect(await rowCountOf(t.emp)).toBe(1);
+      const e3 = await bare();
+      for (const u of [U.hrB, U.other]) {
+        const r = await attempt(u, true, ins(e3, u));
         expect(r).toMatchObject({ ok: false, code: "42501" });
         if (!r.ok) expect(r.message).toMatch(/row-level security/);
       }
-      expect(await rowCountOf(t.emp)).toBe(3);
+      expect(await rowCountOf(e3)).toBe(0);
     });
     it(fixed ? "a DEACTIVATED HR, Finance and both-role user: INSERT is refused 42501 (guard message) and no row is added" : "DEFECT: a DEACTIVATED HR, Finance and both-role user INSERT a pay row (rowCount 1, row stored)", async () => {
       const t = await fresh();

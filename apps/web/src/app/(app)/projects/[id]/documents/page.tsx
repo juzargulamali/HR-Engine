@@ -10,6 +10,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Fact, Muted, Panel } from "@/components/projects/parts";
 import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
+import { Fm1JobFolderSlot } from "@/components/fm1/job-folder-slot";
+import { Fm2ProjectFiles } from "@/components/fm2/project-files";
 import { formatFileSize } from "@/components/sales/format";
 import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectView } from "@/lib/projects/data";
@@ -87,6 +89,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
   return (
     <div className="space-y-6">
       <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/documents`} />
+      <div className="space-y-4 empty:hidden"><Fm1JobFolderSlot kind="project" scopeId={id} /><Fm2ProjectFiles projectId={id} people={view.people.map((p) => ({ id: p.user_id, name: p.full_name ?? "Unnamed" }))} files={files.filter((f) => f.id).map((f) => ({ id: f.id, name: f.label || f.original_name || "File" }))} /></div>
       <Panel title="Project files" description="Private to this project's members and founders. Not part of the client timeline."
         hint={<>Files are checked before they become available, and every download re-checks that you still have access. Restricted files are visible to the Project Manager only. Commercial documents belong in Sales &amp; CRM, not here.</>}>
         {files.length === 0 ? (

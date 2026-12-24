@@ -11,6 +11,8 @@ import { DeleteLetterButton } from "./delete-letter-button";
 import { DeleteTemplateButton } from "./delete-template-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { canDownloadLetter } from "./download-rule";
+import { DocumentLinkButton } from "../employees/[id]/document-link-button";
+import { CompanyChooser, pickCompany } from "@/components/workspace/company-chooser";
 
 export const metadata = { title: "Letters" };
 
@@ -21,33 +23,54 @@ const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "dest
   void: "destructive",
 };
 
-export default async function LettersPage() {
+export default async function LettersPage({ searchParams }: { searchParams?: Promise<{ company?: string }> } = {}) {
   const session = await getCurrentSession();
   if (!session) return null;
+  // A failed role / employee read is not "No letters yet" and not "no access".
+  if (session.loadFailed) return <LoadError what="your account" retryHref="/letters" />;
 
   const supabase = await createClient();
-  const { data: employee, error: employeeError } = session.employeeId
-    ? await supabase.from("employees").select("company_id").eq("id", session.employeeId).single()
-    : { data: null, error: null };
-  // A failed read is not "No letters yet".
-  if (employeeError) return <LoadError what="the letters" retryHref="/letters" />;
+  // HR works in every company it holds the HR Admin role for, one at a time, whether or not the person has an employee record there.
+  // The companies come from the person's roles; an employee with no such role sees only the letters issued for them.
+  const { data: companies, error: companiesError } = await supabase.from("companies").select("id, legal_name");
+  if (companiesError) return <LoadError what="the letters" retryHref="/letters" note="The companies could not be read, so access could not be checked. This is a problem loading the information, not a missing permission." />;
+  const manageable = (companies ?? []).filter((c) => canManageLetters(session.grants, c.id));
+  const company = pickCompany(manageable, (await searchParams)?.company);
+  const canManage = company !== null;
 
-  const canManage = employee ? canManageLetters(session.grants, employee.company_id) : false;
+  if (!canManage && !session.employeeId) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">Letters</h1>
+        <p role="status" className="os-card max-w-2xl p-4 text-sm">You do not have access to letters. Issuing letters is for the HR Admin of a company, and no employee record is linked to your account, so there are no letters of your own to show.</p>
+      </div>
+    );
+  }
 
-  const { data: templates, error: templatesError } = employee
+  const { data: templates, error: templatesError } = company
     ? await supabase
         .from("letter_templates")
         .select("id, name, template_type, requires_approval")
-        .eq("company_id", employee.company_id)
+        .eq("company_id", company.id)
         .is("deleted_at", null)
         .order("name")
     : { data: [] as never[], error: null };
 
+  // The chosen company's people: the issue form offers only them, and the letter list holds only their letters (never two companies in one list).
+  const { data: companyEmployees, error: companyEmployeesError } = company
+    ? await supabase.from("employees").select("id, first_name, last_name, deleted_at").eq("company_id", company.id).order("first_name")
+    : { data: [] as never[], error: null };
+  if (companyEmployeesError) return <LoadError what="the letters" retryHref="/letters" />;
+  const companyEmployeeIds = (companyEmployees ?? []).map((e) => e.id);
+
   const lettersQuery = canManage
-    ? supabase
-        .from("generated_letters")
-        .select("id, employee_id, template_id, status, generated_at, file_path")
-        .order("generated_at", { ascending: false })
+    ? companyEmployeeIds.length > 0
+      ? supabase
+          .from("generated_letters")
+          .select("id, employee_id, template_id, status, generated_at, file_path")
+          .in("employee_id", companyEmployeeIds)
+          .order("generated_at", { ascending: false })
+      : null
     : session.employeeId
       ? supabase
           .from("generated_letters")
@@ -58,16 +81,9 @@ export default async function LettersPage() {
   const { data: letters, error: lettersError } = lettersQuery ? await lettersQuery : { data: [] as never[], error: null };
   if (templatesError || lettersError) return <LoadError what="the letters" retryHref="/letters" />;
 
-  const downloadUrlByLetter = new Map(
-    await Promise.all(
-      (letters ?? []).map(async (l) => {
-        // An employee gets the file only once the letter is issued (the storage policy enforces the same rule); HR keeps downloading for review.
-        if (!l.file_path || !canDownloadLetter(l.status, canManage)) return [l.id, null] as const;
-        const { data } = await supabase.storage.from("letters").createSignedUrl(l.file_path, 300);
-        return [l.id, data?.signedUrl ?? null] as const;
-      }),
-    ),
-  );
+  // No file link is made when the page renders. Each Download asks for a one-minute link for that one letter when it is pressed
+  // (openDocumentLink), which applies the same rule again: HR in every status, the employee only once the letter is issued.
+  const canDownload = (l: { status: string; file_path: string | null }) => Boolean(l.file_path) && canDownloadLetter(l.status, canManage);
 
   const employeeIds = [...new Set((letters ?? []).map((l) => l.employee_id))];
   const { data: employees } =
@@ -79,20 +95,20 @@ export default async function LettersPage() {
     allTemplateIds.length > 0 ? await supabase.from("letter_templates").select("id, name").in("id", allTemplateIds) : { data: [] as never[] };
   const templateNameById = new Map((allTemplates ?? []).map((t) => [t.id, t.name]));
 
-  const employeesForIssue = canManage
-    ? (await supabase.from("employees").select("id, first_name, last_name").is("deleted_at", null).eq("company_id", employee!.company_id).order("first_name")).data ?? []
-    : [];
+  const employeesForIssue = (companyEmployees ?? []).filter((e) => !e.deleted_at).map((e) => ({ id: e.id, first_name: e.first_name, last_name: e.last_name }));
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Letters</h1>
+        <h1 className="text-2xl font-semibold">{company ? `Letters: ${company.legal_name}` : "Letters"}</h1>
         <p className="text-muted-foreground">
           {canManage
             ? "Issue employment letters from templates; some require CEO/CTO sign-off before they're issued."
             : "Letters HR has issued for you."}
         </p>
       </div>
+
+      {company ? <CompanyChooser companies={manageable} selectedId={company.id} basePath="/letters" /> : null}
 
       {canManage ? (
         <div className="grid gap-6 lg:grid-cols-2">
@@ -114,7 +130,7 @@ export default async function LettersPage() {
               <CardTitle>New template</CardTitle>
             </CardHeader>
             <CardContent>
-              <NewTemplateForm companyId={employee!.company_id} />
+              <NewTemplateForm companyId={company!.id} />
             </CardContent>
           </Card>
         </div>
@@ -185,10 +201,8 @@ export default async function LettersPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      {downloadUrlByLetter.get(l.id) ? (
-                        <a href={downloadUrlByLetter.get(l.id)!} className="text-sm text-accent hover:underline">
-                          Download
-                        </a>
+                      {canDownload(l) ? (
+                        <DocumentLinkButton store="letter" documentId={l.id} label="Download" />
                       ) : !canManage && l.file_path && l.status === "pending_approval" ? (
                         <span className="text-sm text-muted-foreground">Available once it is approved</span>
                       ) : null}

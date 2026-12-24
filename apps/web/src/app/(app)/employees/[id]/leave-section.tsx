@@ -11,7 +11,11 @@ import { OvernightRecoveryForm } from "./overnight-recovery-form";
 import { ConfirmLeaveBalancesCard } from "./confirm-leave-balances-form";
 import { BalanceStatusBadge } from "./balance-status-badge";
 import { readAutomationStatus, readLeaveBalanceFacts, type RpcClient } from "@/lib/hr/leaveBalanceData";
+import { readBalanceChangeReviews } from "@/lib/hr/leaveBalanceReview";
+import { ReturnUnusedLeave } from "./return-unused-leave";
 import { automationLine } from "@/lib/hr/leaveBalances";
+import { RecoveryCreditsCard } from "./recovery-credits-card";
+import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
   submitted: "secondary",
@@ -42,7 +46,7 @@ export async function LeaveSection({
   confirmBalances?: { employeeName: string; companyName: string; open: boolean };
 }) {
   const supabase = await createClient();
-  const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, { data: recoveryCreditRequests, error: recoveryError }, balanceFacts, automation] = await Promise.all([
+  const [{ data: leaveBalances, error: balancesError }, { data: compBalance, error: compError }, { data: requests, error: requestsError }, { data: recoveryCreditRequests, error: recoveryError }, balanceFacts, automation, balanceReviews] = await Promise.all([
     supabase.from("leave_balances").select("leave_type_code, balance_days").eq("employee_id", employeeId),
     supabase.rpc("comp_day_spendable", { p_employee_id: employeeId }),
     supabase
@@ -65,7 +69,16 @@ export async function LeaveSection({
     // confirm. Both come from the database functions through this viewer's own session; a failed read says so below and never shows zero.
     confirmBalances ? readLeaveBalanceFacts(supabase as unknown as RpcClient, employeeId) : Promise.resolve(null),
     confirmBalances ? readAutomationStatus(supabase as unknown as RpcClient) : Promise.resolve(null),
+    // HR Batch 1: balance changes waiting for a second reviewer, shown on the same confirmation card (no second queue). A failed read says so on the card.
+    confirmBalances ? readBalanceChangeReviews(supabase as unknown as RpcClient, employeeId) : Promise.resolve(null),
   ]);
+
+  // HR Batch 1: the person's Recovery credits with each one's last usable date; an HR Admin of the company can hold a disputed credit, release it and record a
+  // documented extension here. `undefined` = not installed in this environment (nothing is drawn); `null` = the read failed (said on the card).
+  const lotsRes = await supabase.rpc("recovery_credit_lots", { p_employee_id: employeeId });
+  const creditLots: RecoveryCreditLot[] | null | undefined = lotsRes.error && (lotsRes.error.code === "42883" || lotsRes.error.code === "PGRST202") ? undefined
+    : lotsRes.error || !Array.isArray(lotsRes.data) ? null
+      : (lotsRes.data as RecoveryCreditLot[]).map((l) => ({ ...l, days_remaining: Number(l.days_remaining) }));
 
   // Each part stands alone: a failed read says so (never "0 days" or "No ... yet") and the other parts still show.
   const balancesFailed = !!(balancesError || compError || compBalance === null || compBalance === undefined);
@@ -84,6 +97,9 @@ export async function LeaveSection({
             </CardHeader>
             <CardContent className="space-y-1">
               <p className="text-2xl font-semibold">{b.balance_days} days</p>
+              {/* A balance below zero is advance leave (taken before it was earned), never shown as a plain shortfall or as zero. */}
+              {b.leave_type_code === "annual" && Number(b.balance_days) < 0 ? <p className="text-sm text-warning" data-testid="annual-advance-outstanding">{Math.abs(Number(b.balance_days))} days of advance leave outstanding. Kept for reconciliation; never turned into unpaid leave or a wage deduction automatically.</p> : null}
+              {b.leave_type_code === "annual" ? <p className="text-xs text-muted-foreground" data-testid="annual-carry-note">Carry-over limits are not applied automatically. HR applies them when confirming this balance.</p> : null}
               {balanceFacts?.facts && b.leave_type_code === "annual" ? <BalanceStatusBadge status={balanceFacts.facts.annual.status} testId="annual-card-status" label="Balance" /> : null}
             </CardContent>
           </Card>
@@ -110,11 +126,15 @@ export async function LeaveSection({
             open={confirmBalances.open}
             automationLines={automation?.jobs ? automation.jobs.map(automationLine) : null}
             automationError={automation?.error ?? null}
+            reviews={balanceReviews?.reviews ?? null}
+            reviewsError={balanceReviews?.error ?? null}
           />
         ) : (
           <LoadError what="the leave balances to confirm" retryHref={`${here}?tab=leave`} note="Confirming is withheld until this loads, so a figure is never saved against balances you could not see. This is a problem loading the information, not zero days." />
         )
       ) : null}
+
+      {creditLots === undefined ? null : <RecoveryCreditsCard lots={creditLots} canManage={!!confirmBalances} retryHref={`${here}?tab=leave`} />}
 
       {!requestsError && !recoveryError ? (() => {
         const waiting = [
@@ -155,8 +175,12 @@ export async function LeaveSection({
               <TableCell className="capitalize">{r.leave_type_code.replace(/_/g, " ")}</TableCell>
               <TableCell>{r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}</TableCell>
               <TableCell>{r.total_days}</TableCell>
-              <TableCell>
+              <TableCell className="space-y-2">
                 <Badge variant={STATUS_VARIANT[r.status] ?? "outline"}>{r.status.replace(/_/g, " ")}</Badge>
+                {/* HR only, approved leave that has started (the employee can no longer cancel it): unused days go back through the second-reviewer step. Recovery Leave has its own corrections. */}
+                {confirmBalances && balanceFacts?.facts && r.status === "approved" && r.leave_type_code !== "recovery" && r.start_date <= balanceFacts.facts.employee.local_today ? (
+                  <ReturnUnusedLeave employeeId={employeeId} requestId={r.id} leaveTypeCode={r.leave_type_code} totalDays={Number(r.total_days)} />
+                ) : null}
               </TableCell>
             </TableRow>
           ))}

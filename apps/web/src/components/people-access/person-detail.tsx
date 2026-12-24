@@ -6,6 +6,7 @@ import { Muted, Panel } from "@/components/projects/parts";
 import type { PaTab, PeopleAccessData } from "@/lib/people-access/data";
 import { AccountStatusBadge, AccountStatusControls } from "./account-status-controls";
 import { AssignRoleForm } from "./assign-role-form";
+import { roleScopeText } from "@/lib/people-access/role-scope";
 import { DeleteUserButton } from "./delete-user-button";
 import { JobPanel } from "./job-panel";
 import { ModuleAccessPanel } from "./module-access-panel";
@@ -83,7 +84,7 @@ export function PersonDetail({ data, tab, params }: { data: PeopleAccessData; ta
               <div className="flex flex-wrap gap-1.5">
                 {p.roles.map((r) => (
                   <span key={r.id} className="inline-flex items-center gap-1">
-                    <Badge variant="secondary">{ROLE_LABELS[r.role]}{r.companyId ? ` · ${companyName.get(r.companyId) ?? ""}` : ""}</Badge>
+                    <Badge variant="secondary">{ROLE_LABELS[r.role]} · {roleScopeText(r, r.companyId ? companyName.get(r.companyId) : null)}</Badge>
                     <RevokeRoleButton roleGrantId={r.id} />
                   </span>
                 ))}

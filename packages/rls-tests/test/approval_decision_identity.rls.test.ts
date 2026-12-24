@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
+import { ALSO_HR_ADMIN, decidePayrollStep, MARK_PAYROLL_RUN_CHECKED } from "../src/payrollFixtures";
 
 // R0A approval integrity (audit FOUND-01 and NEW-V3): 20270126000200_approval_decision_identity.sql and the owner pack r0a_*.sql.
 // Everything here is fictional. Part 1 runs on a database with every migration applied. Part 2 builds the database as it stood BEFORE
@@ -118,6 +119,9 @@ function tools(db: RlsTestDatabase) {
   const as = (user: string, sql: string, params: unknown[] = []) => db.asUserCommit(user, (q) => q(sql, params));
   const decide = (user: string, approvalId: string, decision: "approved" | "rejected", comment: string | null = null) =>
     as(user, `select decide_leave_approval($1, $2::approval_decision, $3)`, [approvalId, decision, comment]);
+  // (payroll roles, row 96 B10) a payroll step is decided the way the app does it: prepared with the version shown, then decided by the same
+  // signed-in person through decide_leave_approval. The refusals in this file keep the bare call, which that function answers first.
+  const decidePayroll = (user: string, approvalId: string, decision: "approved" | "rejected", comment: string | null = null) => decidePayrollStep(db, user, approvalId, decision, comment);
   const steps = (entityId: string) =>
     admin<Step>(`select id, step_order, decision, approver_id, queue_roles::text[] as queue_roles, comments from approvals where entity_id = '${entityId}' order by step_order`);
   /** Everything a decision can touch, as one value: any refused call must leave it exactly as it was. */
@@ -226,7 +230,7 @@ function tools(db: RlsTestDatabase) {
     admin<{ action: string; actor_id: string | null; origin: string; at: string }>(
       `select action, actor_id, origin, occurred_at::text as at from audit_log where table_name = 'approvals' and record_id = '${approvalId}' order by occurred_at, action`,
     );
-  return { admin, as, decide, steps, snapshot, refused, asRoleNoIdentity, open, privilege, audit, session, runFile, objects, trail, roles };
+  return { admin, as, decide, decidePayroll, steps, snapshot, refused, asRoleNoIdentity, open, privilege, audit, session, runFile, objects, trail, roles };
 }
 
 async function people(db: RlsTestDatabase, fx: ReturnType<typeof createRecoveryFixtures>) {
@@ -255,6 +259,8 @@ async function people(db: RlsTestDatabase, fx: ReturnType<typeof createRecoveryF
     update employees set manager_id = '${p.ceo.employeeId}' where id in ('${p.mgr.employeeId}', '${p.fin.employeeId}', '${p.gen.employeeId}', '${p.hr.employeeId}');
     -- The first payroll step goes to the longest-standing Finance holder: make that the reviewer, not the person who generates the run.
     update user_roles set granted_at = now() - interval '30 days' where user_id = '${p.fin.userId}' and role = 'finance';
+    -- (payroll roles, row 96 B10) starting and submitting a payroll run is an HR Admin's: the person who generates the run here holds both roles
+    ${ALSO_HR_ADMIN(p.gen.userId, COMPANY_AE)}
     insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
       values (gen_random_uuid(), 'AE', 'leave_rules', 96, '2020-01-01', 'active', '{}'::jsonb, '${p.hr.userId}', '${p.ceo.userId}', now());
     insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
@@ -443,7 +449,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
 
     it("a payroll run can never be authorised by the automated origin, even on a step assigned to a CEO", async () => {
       const run = await payrollRun();
-      await t.decide(p.fin.userId, (await t.steps(run))[0]!.id, "approved");
+      await t.decidePayroll(p.fin.userId, (await t.steps(run))[0]!.id, "approved");
       const ceoStep = (await t.steps(run))[1]!;
       expect(ceoStep.approver_id).toBe(p.ceo.userId);
       await t.refused(
@@ -499,7 +505,12 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
 
     it("a CEO's own leave is still approved on submission, in the CEO's own session and recorded as the CEO", async () => {
       await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${p.ceo.employeeId}', 'annual', '2026-01-01', 'accrual', 5, '${p.hr.userId}')`);
-      const id = await leaveRequest(db, p.ceo);
+      // HR Batch 1 (owner answer Q13; migration 20270126000700 section 6): only a CEO or CTO for ALL companies is processed at once. The
+      // fixture CEO holds the role for one company, so for this one test the CEO is also given it for all companies; where that migration
+      // is not applied (the before-R0A build of this file) the extra grant changes nothing. What this test guards is unchanged: the
+      // decision is made in the CEO's own session and recorded as the CEO. The grant is removed again so no other test sees it.
+      const globalGrant = (await db.seed(`insert into user_roles (user_id, role, company_id) values ('${p.ceo.userId}', 'ceo', null) returning id`)).rows[0].id as string;
+      const id = await leaveRequest(db, p.ceo).finally(() => db.seed(`delete from user_roles where id = '${globalGrant}'`));
       const step = (await t.steps(id))[0]!;
       expect(step).toMatchObject({ decision: "approved", approver_id: p.ceo.userId });
       expect(await leaveStatus(id)).toBe("approved");
@@ -557,6 +568,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
     period++;
     await t.as(p.gen.userId, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)`, [id, COMPANY_AE, (period % 12) + 1, 2031 + Math.floor(period / 12), p.gen.userId]);
     await t.as(p.gen.userId, `insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency) values ($1, $2, 'bonus', 'Fictional bonus', 500, 'AED')`, [id, p.emp.employeeId]);
+    await db.seed(MARK_PAYROLL_RUN_CHECKED(id)); // set-up only (HR Batch 1 payroll correction): this suite is about who decides, not the check
     await t.as(p.gen.userId, `update payroll_export_runs set status = 'submitted' where id = $1`, [id]);
     await t.as(p.gen.userId, `select create_initial_approval('payroll_export_run', $1)`, [id]);
     return id;
@@ -576,7 +588,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
       await t.refused(() => t.decide(p.gen.userId, one.id, "approved"), ONLY_ASSIGNED);
       await t.refused(() => t.decide(p.ceo.userId, one.id, "approved"), ONLY_ASSIGNED);
 
-      await t.decide(p.fin.userId, one.id, "approved", "Figures reviewed");
+      await t.decidePayroll(p.fin.userId, one.id, "approved", "Figures reviewed");
       expect(await run(id)).toMatchObject({ authorized_by: null, authorized: false, sent: false });
       expect((await run(id)).status).not.toBe("approved");
       const two = (await t.steps(id))[1]!;
@@ -588,7 +600,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
       await t.refused(() => t.decide(p.gen.userId, two.id, "approved"), ONLY_ASSIGNED);
       expect(await run(id)).toMatchObject({ authorized_by: null, authorized: false, sent: false });
 
-      await t.decide(p.ceo.userId, two.id, "approved", "Signed off");
+      await t.decidePayroll(p.ceo.userId, two.id, "approved", "Signed off");
       expect(await run(id)).toEqual({ status: "approved", generated_by: p.gen.userId, authorized_by: p.ceo.userId, authorized: true, sent: false });
       expect(await t.audit(one.id)).toEqual([{ actor_id: p.fin.userId, origin: "user", decision: "approved" }]);
       expect(await t.audit(two.id)).toEqual([{ actor_id: p.ceo.userId, origin: "user", decision: "approved" }]);
@@ -598,7 +610,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
     it("a rejection by Finance authorises nothing and opens no second step", async () => {
       const id = await payrollRun();
       const one = (await t.steps(id))[0]!;
-      await t.decide(p.fin.userId, one.id, "rejected", "Numbers look wrong");
+      await t.decidePayroll(p.fin.userId, one.id, "rejected", "Numbers look wrong");
       expect(await run(id)).toMatchObject({ status: "rejected", authorized_by: null, authorized: false, sent: false, generated_by: p.gen.userId });
       expect(await t.steps(id)).toHaveLength(1);
     });

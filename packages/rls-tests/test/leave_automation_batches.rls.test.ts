@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 
 // 20270123001100: the automation switches (OFF by default), run bookkeeping, HR status scoping and the write-time-verified posting batches
@@ -42,6 +43,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
     const calc = computeConfirmationBasis({ countryCode: e.c, hireDate: e.h, confirmedThrough: f.confirmed_through, mode: "imported_balance" });
     if (!calc.ok) throw new Error(calc.reason);
     const basis = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${emp}', '${f.confirmed_through}', 'imported_balance', ${calc.entitlementCovered}, 0, '{}'::jsonb, null) as v`))[0]!.v as Row;
+    await stageSecondReview(db, emp, f.confirmed_through, { figure, mode: "imported_balance" }, null); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v",
       [emp, f.confirmed_through, JSON.stringify({ figure, mode: "imported_balance", basis_id: basis.basis_id }), reason, f.evidence_token, id()])).rows[0].v as Row);
   }
@@ -162,16 +164,20 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       expect(r5.rows[0]).toMatchObject({ outcome: "stale" });
     });
 
-    it("the cap is re-checked against the SQL balance at write time", async () => {
+    // HR Batch 1 (20270126000600: Q02, Session A F8, LEAVE-06): this test used to assert that the 30 days due were cut to 10 to stay under a maximum of 50 (and the
+    // next run refused as "at the policy maximum"). That was the reported defect: the balance already held used up the room and suppressed new entitlement.
+    // The full entitlement due is posted; the plan must still name the policy's current maximum (a different one is stale).
+    it("the policy maximum does not reduce the entitlement due at write time; a plan that names a different maximum is still stale", async () => {
       const { emp: e } = await employee({ annual: 40, opening: true });
       const c = (await confirmImported(e, 40, 60)).annual.confirmation_id as string;
       await admin(`update policy_leave_types set max_balance_days = 50 where policy_version_id = '${POLICY}' and leave_type_code = 'annual'`);
       try {
+        const stale = await accrual([arow(e, c, { max_balance_days: null, idempotency_key: `stale-cap:${e}` })]);
+        expect(stale.rows[0]).toMatchObject({ outcome: "stale", reason: expect.stringMatching(/balance cap changed/i) });
+        expect(await net(e)).toBe(40);
         const r = await accrual([arow(e, c, { max_balance_days: 50 })]);
-        expect(r.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 10, reason: expect.stringMatching(/reduced/i) });
-        expect(await net(e)).toBe(50);
-        const r2 = await accrual([arow(e, c, { max_balance_days: 50, idempotency_key: `accrual:${e}:annual:${addDays(today, 35).slice(0, 7)}`, expected_grants: 10, entitlement_to_date: 130 })]);
-        expect(r2.rows[0]).toMatchObject({ outcome: "refused", reason: expect.stringMatching(/policy maximum/i) });
+        expect(r.rows[0]).toMatchObject({ outcome: "posted", amount_posted: 30, reason: null });
+        expect(await net(e)).toBe(70);
       } finally {
         await admin(`update policy_leave_types set max_balance_days = null where policy_version_id = '${POLICY}' and leave_type_code = 'annual'`);
       }
@@ -195,6 +201,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const { emp: nr } = await employee({ country: "PL" }); // Poland with no contract history: the calculator (and the database) cannot decide
       const f = await facts(U.hr, nr);
       const nb = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${nr}', '${f.confirmed_through}', 'imported_balance', null, 0, '{}'::jsonb, 'No FTE history') as v`))[0]!.v as Row;
+      await stageSecondReview(db, nr, f.confirmed_through, { figure: 5, mode: "imported_balance" }, null); // HR Batch 1: a changed figure needs a second reviewer
       const c = (await db.asUserCommit(U.hr, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, null, $4, $5) as v",
         [nr, f.confirmed_through, JSON.stringify({ figure: 5, mode: "imported_balance", basis_id: nb.basis_id }), f.evidence_token, id()])).rows[0].v as Row)).annual.confirmation_id as string;
       const review = await accrual([arow(nr, c, { txn_date: todayPL, idempotency_key: `accrual:${nr}:annual:${todayPL.slice(0, 7)}` })]); // a Polish row carries Poland's business date and month
@@ -223,6 +230,7 @@ describe("leave automation: switches, statuses and the posting batches", () => {
       const c1 = (await confirmImported(e, 18, 60)).annual.confirmation_id as string;
       const f = await facts(U.hr, e);
       const bid = (await admin(`select lbc_issue_entitlement_basis('${U.hr}', '${e}', '${f.confirmed_through}', 'imported_balance', 60, 0, '{}'::jsonb, null) as v`))[0]!.v.basis_id as string;
+      await stageSecondReview(db, e, f.confirmed_through, { figure: 20, mode: "imported_balance" }, null); // HR Batch 1: a changed figure needs a second reviewer
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
       const conf = db.asUserCommit(U.hr, async (q) => {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
 
 // Fix: 20270120000200_cancel_leave_comp_reversal_note.sql. cancel_leave_request() wrote a 'note' into comp_day_ledger, which has no such column, so an employee could not
 // cancel their own APPROVED future leave that had consumed comp days. BEFORE = every migration before the fix; AFTER = all migrations. Every call here COMMITS
@@ -49,7 +50,7 @@ async function build(db: RlsTestDatabase, before: boolean) {
       values ('${COMPANY}', 'annual', 'comp_day', 1, '2026-01-01'), ('${COMPANY}', 'annual', 'leave_ledger', 2, '2026-01-01');
     insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by)
       select id, 'annual', '2026-01-01', 'accrual', 10, '${USER_HR}' from employees where id in (${WHO.map((w) => `'${emps[w]}'`).join(",")});
-    insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, created_by) values ('${emps.comp}', '2026-01-01', 'earned', 2, 'holiday_worked', '${USER_HR}');
+    insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by) values ('${emps.comp}', '2026-01-01', 'earned', 2, 'holiday_worked', '2099-01-01', '${USER_HR}'); -- dated: a credit with no date is not used by a booking (HR Batch 1 round 2, Q07)
   `);
 }
 
@@ -114,7 +115,11 @@ describe.each([
       return;
     }
 
+    // HR Batch 1 round 2 (owner answer 14): approved leave is cancelled when the manager approves the employee's ask (cancelLeaveWithApproval).
+    // OLD: the requester's own call cancelled it. NEW: the call asks, nothing moves, and the manager's approval cancels it. Same ledger result.
     await cancel(users.comp, requestId);
+    expect(await state("comp", requestId)).toEqual(approved);
+    await cancelLeaveWithApproval(db, users.comp, requestId);
     const after = await state("comp", requestId);
     expect(after.status).toBe("cancelled");
     expect(after.decisions).toEqual(["approved"]); // the decided approval stays as decided; nothing was pending
@@ -137,7 +142,7 @@ describe.each([
     expect(approved.comp).toHaveLength(0);
     expect(approved.leave[0]).toMatchObject({ entry_type: "deduction", amount: -2 });
     expect(approved.annualBalance).toBe(8);
-    await cancel(users.annual, requestId);
+    await cancelLeaveWithApproval(db, users.annual, requestId); // round 2: the employee asks, the manager approves
     const after = await state("annual", requestId);
     expect(after.status).toBe("cancelled");
     expect(after.leave[1]).toMatchObject({ entry_type: "reversal", amount: 2, reversal_of_id: approved.leave[0].id });

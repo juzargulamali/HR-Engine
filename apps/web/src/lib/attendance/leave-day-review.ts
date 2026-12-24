@@ -30,6 +30,29 @@ export interface LeaveDayReview {
   decided: boolean;
 }
 
+/** The manager's confirmation of how much of a leave day was worked (leave_day_work_confirmations). HR can restore at most this much. */
+export interface LeaveDayWorkConfirmation {
+  confirmed_days: number;
+  note: string;
+  confirmed_at: string;
+}
+
+/** One approved Annual Leave day of a direct report with recorded work, as the manager sees it (manager_leave_day_work_list). */
+export interface ManagerLeaveDayWorkRow {
+  request_id: string;
+  employee_id: string;
+  employee_name: string;
+  local_date: string;
+  recorded_minutes: number;
+  confirmed_days: number | null;
+  confirmed_at: string | null;
+  confirmed_by_me: boolean | null;
+  note: string | null;
+}
+
+export const CONFIRMED_WORK_LABELS: Record<string, string> = { "0": "No work to count", "0.5": "Half a day worked", "1": "The whole day worked" };
+export const confirmedWorkLabel = (days: number) => CONFIRMED_WORK_LABELS[String(Number(days))] ?? `${Number(days)} day worked`;
+
 export interface LeaveDayDecisionResult {
   review_id: string;
   local_date: string;
@@ -86,9 +109,24 @@ export const KNOWN_REVIEW_ERRORS: RegExp[] = [
   /^Reload this day before deciding: the evidence reference is missing\.$/,
   /^The evidence for this day has changed since you opened it\. Reload it and review again\.$/,
   /^Not enough charge is left on this day to restore that much\.$/,
+  /^The employee's manager has not confirmed the work on this day yet\. /,
+  /^The manager confirmed [\d.]+ day of work on this day\. You can restore at most that\.$/,
+  /^You cannot review work on your own leave\. Ask another HR Admin\.$/,
+  /^Only the employee's manager may confirm work on a leave day\.$/,
+  /^Choose a day inside an approved leave request\.$/,
+  /^Choose No work, Half a day or The whole day\.$/,
+  /^Say what you are confirming\.$/,
+  /^The note must be 500 characters or fewer\.$/,
+  /^Work on this day has already been confirmed \([\d.]+ day\)\. It cannot be changed here: HR reviews the day\.$/,
 ];
 
 export function mapReviewError(message: string | undefined | null, fallback: string): string {
   if (message && KNOWN_REVIEW_ERRORS.some((re) => re.test(message))) return message;
   return fallback;
+}
+
+/** Reads the manager's list as the database returns it (a JSON array). Anything else is treated as a failed read, never as an empty list. */
+export function parseManagerLeaveDayWork(data: unknown): ManagerLeaveDayWorkRow[] | null {
+  if (!Array.isArray(data)) return null;
+  return (data as ManagerLeaveDayWorkRow[]).map((r) => ({ ...r, recorded_minutes: Number(r.recorded_minutes), confirmed_days: r.confirmed_days == null ? null : Number(r.confirmed_days) }));
 }

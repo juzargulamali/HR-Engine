@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { splitHolidays, type HolidayRow } from "@/lib/policies/holidays";
@@ -18,7 +19,7 @@ function List({ rows, showCountry }: { rows: HolidayRow[]; showCountry?: boolean
 }
 
 /** Staff read the calendar for their own country first (what is coming, then what has passed); other countries are folded away. No settings, no add or delete. */
-export function StaffHolidays({ holidays, ownCountry, ownCountryName, today }: { holidays: HolidayRow[]; ownCountry: string | null; ownCountryName: string | null; today: string }) {
+export function StaffHolidays({ holidays, ownCountry, ownCountryName, today, footer }: { holidays: HolidayRow[]; ownCountry: string | null; ownCountryName: string | null; today: string; footer?: ReactNode }) {
   const { upcoming, earlier, others } = splitHolidays(holidays, ownCountry, today);
   return (
     <div className="space-y-6">
@@ -41,6 +42,7 @@ export function StaffHolidays({ holidays, ownCountry, ownCountryName, today }: {
         <details className="rounded-lg border border-border bg-card" open={!ownCountry}><summary className="cursor-pointer px-4 py-3 text-sm font-medium">{ownCountry ? `Other countries (${others.length})` : `All countries (${others.length})`}</summary><div className="px-4 pb-3"><List rows={others} showCountry /></div></details>
       ) : null}
       {holidays.length === 0 ? <EmptyState title="No holidays are on the calendar yet." /> : null}
+      {footer ?? null}
     </div>
   );
 }

@@ -33,7 +33,8 @@ function from(table: string) {
 }
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc, from }) }));
 let sessionGrants: { role: string; companyId: string | null; countryCode: string | null }[] = [];
-vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ userId: "me", email: null, fullName: null, grants: sessionGrants, employeeId: null }) }));
+let sessionEmployeeId: string | null = null;   // HR Batch 1: set to the employee id to test a person acting on their OWN record
+vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ userId: "me", email: null, fullName: null, grants: sessionGrants, employeeId: sessionEmployeeId }) }));
 
 import { addDepartment, applyModuleAccess, revokeModuleAccess, updateJobDetails } from "./peopleAccess";
 
@@ -52,6 +53,7 @@ const fd = (o: Record<string, string | string[]>) => {
 const idle = { error: null };
 
 beforeEach(() => {
+  sessionEmployeeId = null;
   tables = {};
   updated = [];
   inserted = []; insertRefused = false; listError = false; insertError = null; updateError = null;
@@ -191,6 +193,25 @@ describe("updateJobDetails", () => {
     tables.employees = [{ ...employees()[0]! }, { ...employees()[1]!, manager_id: E1 }, employees()[2]!];
     expect((await updateJobDetails(idle, fd({ employeeId: E1, managerId: E2 }))).error).toMatch(/reporting circle/);
     expect(updated).toEqual([]);
+  });
+
+  it("HR Batch 1: a person cannot change their own job title or reporting manager here, and can still change their own department", async () => {
+    sessionEmployeeId = E1;
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, jobTitle: "Director" }))).error).toMatch(/cannot change your own job title/);
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, jobTitle: "Technician", managerId: E2 }))).error).toMatch(/cannot change your own reporting manager/);
+    expect(updated).toEqual([]);
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, jobTitle: "Technician", departmentId: D1 }))).error).toBeNull();
+    expect(updated).toEqual([{ table: "employees", patch: { job_title: "Technician", department_id: D1, manager_id: null } }]);
+  });
+
+  it("HR Batch 1: the database's refusal of a reporting circle or an own-record change is shown in its own words, never as a department problem", async () => {
+    updateError = { code: "23514", message: "That would make a reporting circle: the chosen manager already reports, directly or not, to this person." };
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, managerId: E2 }))).error).toMatch(/reporting circle/);
+    updateError = { code: "42501", message: "You cannot change your own reporting manager. Another HR Admin must make the change." };
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, managerId: E2 }))).error).toMatch(/your own reporting manager/);
+    updateError = { code: "23514", message: "The chosen manager's own reporting line already contains a circle. HR must correct that line first." };
+    expect((await updateJobDetails(idle, fd({ employeeId: E1, managerId: E2 }))).error).toMatch(/already contains a circle/);
+    updateError = null;
   });
 
   it("does nothing, and says nothing is wrong, when nothing changed", async () => {

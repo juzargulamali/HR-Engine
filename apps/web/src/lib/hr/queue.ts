@@ -9,7 +9,10 @@ import { currentVersions, expiryState, EXPIRING_SOON_DAYS } from "./document-typ
  *               due_soon       coming up inside its look-ahead, not yet seen
  *               acknowledged   somebody saw it; it stays listed, with the same link, for as long as the source says it is still open
  */
-export type QueueKind = "contract_end" | "probation" | "employee_document" | "identity_document" | "attendance" | "recovery_alert" | "ai_suggestion";
+export type QueueKind = "contract_end" | "probation" | "employee_document" | "identity_document" | "attendance" | "recovery_alert" | "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review";
+/** The kinds "Mark as seen" exists for. An AI suggestion is decided on its own screen; an overdue exit or scheduled change cannot be acknowledged away, only applied or cancelled; a leave request listed for HR goes when the request is decided or withdrawn. */
+export type AcknowledgeableKind = Exclude<QueueKind, "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review">;
+export const isAcknowledgeable = (kind: QueueKind): kind is AcknowledgeableKind => kind !== "ai_suggestion" && kind !== "employment_exit" && kind !== "scheduled_change" && kind !== "leave_review";
 export type QueueState = "needs_action" | "due_soon" | "acknowledged";
 
 /** Contracts and probation use the Alerts page's existing 30-day horizon; documents use the profile's existing 60-day look-ahead. */
@@ -24,6 +27,9 @@ export const KIND_LABEL: Record<QueueKind, string> = {
   attendance: "Attendance",
   recovery_alert: "Recovery Leave",
   ai_suggestion: "AI suggestion",
+  employment_exit: "End of employment",
+  scheduled_change: "Job or pay change",
+  leave_review: "Leave request for HR",
 };
 
 /** The groups a person thinks in (HR says "documents", not "employee documents and identity documents"). The Alerts filter and My Day's HR rows use the same groups and words. */
@@ -35,6 +41,9 @@ export const QUEUE_GROUPS: readonly { value: string; label: string; kinds: reado
   { value: "attendance", label: "Attendance exceptions", kinds: ["attendance"] },
   { value: "recovery", label: "Recovery Leave alerts", kinds: ["recovery_alert"] },
   { value: "ai", label: "AI suggestions", kinds: ["ai_suggestion"] },
+  { value: "exits", label: "Ends of employment", kinds: ["employment_exit"] },
+  { value: "changes", label: "Overdue job or pay changes", kinds: ["scheduled_change"] },
+  { value: "leave", label: "Leave requests for HR", kinds: ["leave_review"] },
 ];
 
 export const STATE_LABEL: Record<QueueState, string> = { needs_action: "Needs action", due_soon: "Due soon", acknowledged: "Acknowledged" };
@@ -244,6 +253,112 @@ export function aiSuggestionItems(rows: readonly AiDraftRow[], c: Ctx): QueueIte
     issue: `AI suggestion waiting for a decision: ${r.proposed_action.replace(/_/g, " ")} on ${r.entity_type.replace(/_/g, " ")}`, dueDate: null, days: null, urgency: "attention" as const, state: "needs_action" as const,
     actsNext: "HR Admin or System Administrator", canAcknowledge: false, href: `/ai-suggestions#draft-${r.id}`, actionLabel: "Review the suggestion",
   }));
+}
+
+export interface ExitQueueRow { id: string; employee_id: string; last_day: string; access_cutoff_at: string; status: string; access_applied_at: string | null; access_blocker: string | null; closed_by_rehire_at: string | null }
+
+/**
+ * Ends of employment that are DUE and have not been applied (the daily run missed them, or has not reached them yet), and access cutoffs that have passed without the account being
+ * deactivated. Judged from the record's own dates against the employee's own calendar day (`todayFor`) and the current instant (`now`), never from a status a missed run did not
+ * write. These cannot be acknowledged away: the item goes when the exit is applied (the daily run, or HR's Apply now on the profile) or cancelled. A cutoff the database could not
+ * apply because the account is the only active holder of something names that reason and who must act. The same reason is shown BEFORE the cutoff (due soon) as soon as the
+ * database has recorded it, so it can be resolved in time.
+ */
+export function exitItems(rows: readonly ExitQueueRow[], c: Ctx, todayFor: (employeeId: string) => string, now: string): QueueItem[] {
+  const out: QueueItem[] = [];
+  for (const r of rows) {
+    if (!c.employees.has(r.employee_id) || r.status === "cancelled" || r.closed_by_rehire_at) continue;
+    const w = who(c, r.employee_id);
+    const today = todayFor(r.employee_id);
+    const href = `/employees/${r.employee_id}`;
+    const common = { kind: "employment_exit" as const, sourceId: r.id, ...w, urgency: "overdue" as const, state: "needs_action" as const, canAcknowledge: false, href };
+    if (r.status === "scheduled" && today > r.last_day) {
+      const due = new Date(Date.parse(`${r.last_day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      out.push({ ...common, key: `employment_exit:${r.id}:effect`, sourceDate: r.last_day, issue: `End of employment overdue: the last day was ${r.last_day} and it has not been applied`, dueDate: due, days: daysBetween(today, due), actsNext: actsNext(c.viewer, w.companyId, w.companyName), actionLabel: "Open the profile and apply now" });
+    }
+    if (!r.access_applied_at && Date.parse(r.access_cutoff_at) <= Date.parse(now)) {
+      const cutoffDay = r.access_cutoff_at.slice(0, 10);
+      out.push({
+        ...common, key: `employment_exit:${r.id}:access`, sourceDate: cutoffDay, dueDate: cutoffDay, days: daysBetween(now.slice(0, 10), cutoffDay),
+        issue: r.access_blocker ? `Access not removed at the cutoff: ${r.access_blocker}` : "Access cutoff overdue: the cutoff has passed and the account is still active",
+        actsNext: r.access_blocker ? "System Administrator" : actsNext(c.viewer, w.companyId, w.companyName),
+        actionLabel: r.access_blocker ? "Open the profile" : "Open the profile and apply now",
+      });
+    }
+    // BEFORE the cutoff: the database has already worked out that the account cannot be deactivated when the cutoff comes (20270126000500, _hr_process_exit). Shown now so a
+    // System Administrator can appoint another holder in time. The person's own session is refused at the cutoff either way; this is about the account and what it alone holds.
+    if (!r.access_applied_at && r.access_blocker && Date.parse(r.access_cutoff_at) > Date.parse(now)) {
+      const cutoffDay = r.access_cutoff_at.slice(0, 10);
+      out.push({
+        ...common, urgency: "due_soon", state: "due_soon", key: `employment_exit:${r.id}:access_ahead`, sourceDate: cutoffDay, dueDate: cutoffDay, days: daysBetween(now.slice(0, 10), cutoffDay),
+        issue: `Resolve before the access cutoff: ${r.access_blocker}`, actsNext: "System Administrator", actionLabel: "Open the profile",
+      });
+    }
+  }
+  return out;
+}
+
+export interface ScheduledChangeRow { id: string; employee_id: string; effective_date: string; conflict_reason?: string | null }
+
+/**
+ * Scheduled job or pay changes whose date has arrived (by the employee's own calendar) and that are still not in force: the daily run missed them, or held them back for review.
+ * The rows passed in are unapplied, not cancelled. They cannot be acknowledged away: the item goes when the change is applied or HR cancels it on the Employment tab.
+ * A pay change that is waiting for its second authorised person (HR Batch 1 round 2) is held too, and says that: it is not in force because nobody has approved it yet.
+ */
+export function scheduledChangeItems(rows: readonly ScheduledChangeRow[], c: Ctx, todayFor: (employeeId: string) => string): QueueItem[] {
+  const out: QueueItem[] = [];
+  for (const r of rows) {
+    if (!c.employees.has(r.employee_id)) continue;
+    const today = todayFor(r.employee_id);
+    if (r.effective_date > today) continue;
+    const w = who(c, r.employee_id);
+    out.push({
+      key: `scheduled_change:${r.id}`, kind: "scheduled_change", sourceId: r.id, sourceDate: r.effective_date, ...w,
+      issue: (r.conflict_reason ?? "").startsWith("Waiting for a second authorised person") ? `Pay change dated ${r.effective_date} is waiting for a second authorised person to approve it: it is not in force`
+        : r.conflict_reason ? `Scheduled job or pay change held for review since ${r.effective_date}: it was not applied` : `Scheduled job or pay change overdue: due ${r.effective_date} and not applied`,
+      dueDate: r.effective_date, days: daysBetween(today, r.effective_date), urgency: "overdue", state: "needs_action", actsNext: actsNext(c.viewer, w.companyId, w.companyName), canAcknowledge: false,
+      href: `/employees/${r.employee_id}?tab=employment`, actionLabel: "Open employment",
+    });
+  }
+  return out;
+}
+
+export interface LeaveReviewRow { id: string; employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean | null; half_day_end: boolean | null; created_at: string }
+/** What the builder needs to know about the person who sent a request. Null means "not known to this viewer": that reason is then simply not raised. */
+export interface LeaveReviewPerson { countryCode: string | null; probationEnd: string | null }
+/** How many calendar days back a request may begin and still be an ordinary correction (owner answer Q12). The leave form uses the same number. */
+export const LEAVE_LATE_WINDOW_DAYS = 7;
+
+/**
+ * WAITING leave requests that HR should look at (HR Batch 1 round 2; owner answers Q11 and Q12). This list decides nothing itself: it keeps the request in front of HR.
+ * Since the remaining corrections the database also holds each of these until HR has acted (leave_request_reviews, 20270126000600): HR agrees or declines on Approvals.
+ *   - sent more than seven calendar days after its first day ("HR handles older requests"), judged on the day it was sent by the person's own calendar (`sentOn`);
+ *   - dates inside the person's probation period (probation requests go "through manager and HR");
+ *   - a half-day in Poland (leave there is counted by scheduled hours, which the app does not calculate: it is kept and never approved or charged).
+ * One item per request, with every reason that applies. The rows passed in are waiting requests only. `self` is the viewer's own employee record: their own request
+ * is never listed for them to handle.
+ */
+export function leaveReviewItems(rows: readonly LeaveReviewRow[], c: Ctx, sentOn: (createdAt: string, employeeId: string) => string, person: (employeeId: string) => LeaveReviewPerson, self: string | null = null): QueueItem[] {
+  const out: QueueItem[] = [];
+  for (const r of rows) {
+    if (!c.employees.has(r.employee_id) || r.employee_id === self) continue;
+    const p = person(r.employee_id);
+    const reasons: string[] = [];
+    const daysBack = daysBetween(r.start_date, sentOn(r.created_at, r.employee_id));
+    if (daysBack > LEAVE_LATE_WINDOW_DAYS) reasons.push(`sent ${daysBack} days after its first day, more than seven days back, so HR handles it (it needs HR's agreement on Approvals)`);
+    if (p.probationEnd && r.start_date <= p.probationEnd) reasons.push(`its dates are inside the probation period (to ${p.probationEnd}), so it needs HR's agreement on Approvals as well as its reviewer's decision`);
+    if (p.countryCode === "PL" && (r.half_day_start || r.half_day_end)) reasons.push("a half-day in Poland cannot be approved or charged, because the app does not count scheduled hours: it is kept until HR declines it or the person cancels it");
+    if (reasons.length === 0) continue;
+    const w = who(c, r.employee_id);
+    const dates = r.start_date === r.end_date ? r.start_date : `${r.start_date} to ${r.end_date}`;
+    out.push({
+      key: `leave_review:${r.id}`, kind: "leave_review", sourceId: r.id, sourceDate: r.start_date, ...w,
+      issue: `Leave request waiting (${r.leave_type_code.replace(/_/g, " ")}, ${dates}): ${reasons.join("; ")}`,
+      dueDate: r.start_date, days: daysBetween(c.today, r.start_date), urgency: "attention", state: "needs_action", actsNext: actsNext(c.viewer, w.companyId, w.companyName), canAcknowledge: false,
+      href: `/employees/${r.employee_id}?tab=leave`, actionLabel: "Open the person's leave",
+    });
+  }
+  return out;
 }
 
 /** Everything but the pieces a builder fills in itself. */

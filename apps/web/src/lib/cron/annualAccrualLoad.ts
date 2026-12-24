@@ -3,7 +3,7 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 import { fteSignature, type FteSignatureRow } from "@/lib/cron/fteSignature";
 import { fetchAllRows, DEFAULT_PAGE_SIZE } from "@/lib/cron/paging";
 import { annualQueryWindow, ENTITLEMENT_FORMULA_LEAVE_TYPE, planAnnualAccrual, usesEntitlementFormula, type AnnualPlan, type PlannerEmployee, type PlannerHistoryRow, type PlannerLeaveType } from "@/lib/cron/annualAccrualPlanner";
-import { isInScope } from "@/lib/cron/eligibility";
+import { countServiceReview, isInScope, type ServiceReviewCount } from "@/lib/cron/eligibility";
 import type { AnnualConfirmation } from "@/lib/leaveLedger/classifyLedgerRows";
 
 /**
@@ -22,7 +22,11 @@ export interface PolicyGap {
   reason: "no_active_policy" | "no_annual_leave_type";
   employees: number;
 }
-export type Loaded = { ok: true; plan: AnnualPlan; ranAt: string; note?: string; policyGaps: PolicyGap[] } | { ok: false; error: string };
+/**
+ * `serviceReview`: people recorded as on leave or suspended (counted apart). Nothing is posted for them and they are not silently dropped: whether the period
+ * counts as service is HR's review, so they are reported as waiting for it (see lib/cron/eligibility.ts).
+ */
+export type Loaded = { ok: true; plan: AnnualPlan; ranAt: string; note?: string; policyGaps: PolicyGap[]; serviceReview: ServiceReviewCount } | { ok: false; error: string };
 
 /**
  * Every bulk read is paged (stable order, exact count) and fails closed: a failed or truncated read returns "could not load" BEFORE anything is posted — never a silent
@@ -74,12 +78,14 @@ export async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, n
 
   const employeesRead = await fetchAllRows<PlannerEmployee>(
     "employees",
-    (from, to) => admin.from("employees").select("id, company_id, country_code, hire_date, created_at, employment_status, deleted_at", { count: "exact" }).eq("employment_status", "active").is("deleted_at", null).order("id").range(from, to),
+    (from, to) => admin.from("employees").select("id, company_id, country_code, hire_date, created_at, employment_status, deleted_at", { count: "exact" }).in("employment_status", ["active", "on_leave", "suspended"]).is("deleted_at", null).order("id").range(from, to),
     pageSize,
   );
   if (employeesRead.error !== null) return couldNotLoad(employeesRead.error);
   // ONE scope rule (lib/cron/eligibility.ts, twin of lbc_employee_in_scope): a future starter is not a person to accrue for and not a policy gap either, so they are dropped HERE, before any country or gap counting.
   const inScopeEmployees = employeesRead.data.filter((e) => isInScope(e, now));
+  // On leave and suspended people are read too (they used to be left out of the read, so nobody saw them): never accrued for by this run, counted apart for HR's service review.
+  const serviceReview = countServiceReview(employeesRead.data, now);
 
   // The policy in force for each country on THAT country's local date (never one global "today": around midnight Dubai/Riyadh and Warsaw are on different dates).
   const inForce = new Map<string, PolicyRow>();
@@ -191,5 +197,5 @@ export async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, n
 
   const fteSignatureByEmployee = new Map([...contractsByEmployee].map(([employeeId, rows]) => [employeeId, fteSignature(rows)]));
   const plan = planAnnualAccrual({ now, employees: inScopeEmployees, leaveTypesByCountry, fteFractionHistoryByEmployee, fteSignatureByEmployee, alreadyAccruedKeys, balanceByKey, historyRows, confirmations });
-  return { ok: true, ranAt: today, plan, policyGaps, ...noPolicy };
+  return { ok: true, ranAt: today, plan, policyGaps, serviceReview, ...noPolicy };
 }

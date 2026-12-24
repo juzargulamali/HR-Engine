@@ -1,5 +1,5 @@
 import { COUNTRY_TIMEZONES, explainCompDayExpiry, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
-import { isInScope } from "@/lib/cron/eligibility";
+import { isInScope, serviceReviewStatus } from "@/lib/cron/eligibility";
 
 /**
  * THE planner for the daily Recovery Leave expiry sweep. Pure over rows the route has already read (paged, complete, fail-closed). The read-only preview
@@ -57,6 +57,11 @@ export interface ExpiryPlan {
    * lots were suspect (ambiguous placement). They are not repeated in `held` or `pendingConfirmation`: each is counted once.
    */
   outsideScope: { people: number; lots: number; days: number; heldForReview: number };
+  /**
+   * The same people as `outsideScope.people`, split by why: on leave and suspended apart (they wait for HR's service review: the status label alone does not
+   * decide whether their credits lapse), everyone else (left, not started, deleted, unknown) together. Absent on an empty plan.
+   */
+  outsideScopeByStatus?: { onLeave: number; suspended: number; other: number };
   incompleteRead?: string;
 }
 
@@ -103,6 +108,7 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
   let undatedDays = 0;
   const pendingPeople = new Set<string>();
   const outsidePeople = new Set<string>();
+  const outsideByStatus = { onLeave: 0, suspended: 0, other: 0 };
   let pendingDays = 0;
   let outsideDays = 0;
   let outsideLots = 0;
@@ -145,7 +151,13 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
         outsideLots += 1;
         outsideDays += p.expiredDays;
       }
-      if (touched) outsidePeople.add(employeeId);
+      if (touched && !outsidePeople.has(employeeId)) {
+        outsidePeople.add(employeeId);
+        const why = person ? serviceReviewStatus(person, now) : null;
+        if (why === "on_leave") outsideByStatus.onLeave += 1;
+        else if (why === "suspended") outsideByStatus.suspended += 1;
+        else outsideByStatus.other += 1;
+      }
       continue;
     }
     for (const h of explained.heldCredits) held.push({ employeeId, companyId, earnedEntryId: h.id, remaining: h.remaining, expiryDate: h.expiryDate, reasonCode: "ambiguous_placement" });
@@ -186,5 +198,6 @@ export function planCompDayExpiry(input: { now: Date; employees: readonly Expiry
     undatedDays,
     pendingConfirmation: { people: pendingPeople.size, days: round2(pendingDays) },
     outsideScope: { people: outsidePeople.size, lots: outsideLots, days: round2(outsideDays), heldForReview: outsideSuspect },
+    outsideScopeByStatus: outsideByStatus,
   };
 }

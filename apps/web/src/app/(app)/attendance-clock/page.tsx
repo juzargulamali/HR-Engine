@@ -1,6 +1,6 @@
 import { LoadError } from "@/components/workspace/states";
 import { CalendarClock, MapPin } from "lucide-react";
-import { resolveCountryTimeZone, formatBusinessTime } from "@enginious-hr/domain";
+import { resolveCountryTimeZone, formatBusinessTime, getBusinessDateString } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { loadLeadCandidates } from "@/lib/attendance/lead-candidates";
@@ -11,6 +11,8 @@ import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ClockControls } from "./clock-controls";
 import { ResolveProjectLeadForm } from "./resolve-project-lead-form";
+import { parsePersonalCorrections } from "@/lib/hr/personal-corrections";
+import { MyPersonalCorrections, PersonalCorrectionRequestForm } from "../employees/[id]/personal-correction-request";
 
 export const metadata = { title: "Attendance clock" };
 
@@ -131,6 +133,13 @@ export default async function AttendanceClockPage() {
       </div>
     );
   }
+
+  // HR Batch 1 round 2 (owner answer Q19): the person's own requests to correct their attendance. They propose; their manager decides; an HR Admin makes the
+  // correction. Read through the same function the Approvals page uses. Not installed in this environment: the card stays away. A failed read says so.
+  const correctionsRes = await supabase.rpc("list_personal_corrections");
+  const correctionsMissing = !!correctionsRes.error && (correctionsRes.error.code === "42883" || correctionsRes.error.code === "PGRST202");
+  const correctionsAll = correctionsRes.error ? null : parsePersonalCorrections(correctionsRes.data);
+  const attendanceCorrections = correctionsAll?.filter((c) => c.my_part === "requester" && c.category === "attendance") ?? null;
 
   const sessionIds = (recentSessions ?? []).map((s) => s.id);
   const { data: recentSegments, error: recentSegmentsError } =
@@ -284,6 +293,22 @@ export default async function AttendanceClockPage() {
           </p>
         </CardContent>
       </Card>
+      {correctionsMissing ? null : (
+        <Card id="attendance-correction" data-testid="attendance-correction-card">
+          <CardHeader>
+            <CardTitle>A clock time is wrong or missing?</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              You cannot change a recorded time yourself. Ask for a correction here and give the reason: your manager checks it, and an HR Admin then corrects the record. The original times are kept in the history.
+            </p>
+            <PersonalCorrectionRequestForm today={getBusinessDateString(timeZone)} only="attendance" />
+            {attendanceCorrections === null
+              ? <LoadError what="your correction requests" retryHref="/attendance-clock" note="This is a problem loading the information, not a sign that you have none." />
+              : attendanceCorrections.length === 0 ? null : <MyPersonalCorrections requests={attendanceCorrections} />}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

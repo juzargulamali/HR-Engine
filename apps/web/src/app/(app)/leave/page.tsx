@@ -10,6 +10,11 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { CancelRequestButton } from "./cancel-request-button";
+import { AdvanceRecheckNote } from "./advance-recheck-note";
+import { parseLeaveRequestImpact, type AdvanceRecheck } from "@/lib/leave/requestPreview";
+import { LeaveChangeControls } from "./leave-change-controls";
+import { LeaveChangeSummary } from "./leave-change-summary";
+import { parseLeaveChangeStates, type LeaveChangeState } from "@/lib/leave/change";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import type { RequestStatus } from "@/types/database.types";
@@ -20,6 +25,10 @@ import { loadLeaveApprover, type LeaveApprover } from "@/lib/leave/approver";
 import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { loadLeaveTeam } from "@/lib/leave/team-data";
 import { TeamLeaveSection } from "./team-section";
+import { leaveWaitingLines, parseExecutiveLeaveRoute, parseLeaveWaitingStates, type LeaveWaitingState } from "@/lib/leave/waiting";
+import { MyRecoveryCredits } from "./my-recovery-credits";
+import { sentLateLine } from "@/lib/leave/requestPreview";
+import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
 
 export const metadata = { title: "Leave" };
 
@@ -59,7 +68,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
 
   let requestsQuery = supabase
     .from("leave_requests")
-    .select("id, leave_type_code, start_date, end_date, total_days, status, reason")
+    .select("id, leave_type_code, start_date, end_date, total_days, status, reason, created_at")
     .eq("employee_id", session.employeeId)
     .order("start_date", { ascending: false });
   if (status) requestsQuery = requestsQuery.eq("status", status);
@@ -76,7 +85,47 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
     loadLeaveTeam(supabase, { employeeId, grants: session.grants }, today),
   ]);
   // "Awaiting approval." is said only for a request whose waiting approval step was actually read (wording only; nothing is decided from it).
+  // HR Batch 1 correction (Q13, Q01): what a waiting request of the person's own is waiting for beyond its reviewer (a reviewer to be named by HR, HR's agreement
+  // to an advance, HR's decision on a Recovery Leave exception), how their own leave is routed when they are a CEO or CTO, and their Recovery credits with each
+  // one's last usable date. Each read stands alone; one that fails says so. A function that is not installed in this environment adds nothing.
+  const notInstalled = (e: { code?: string } | null) => !!e && (e.code === "42883" || e.code === "PGRST202");
+  const [waitingRes, execRes, lotsRes, changeRes] = await Promise.all([supabase.rpc("my_leave_waiting_states"), supabase.rpc("my_leave_executive_route"), supabase.rpc("recovery_credit_lots", { p_employee_id: employeeId }), supabase.rpc("my_leave_change_states")]);
+  // HR Batch 1 round 2 (owner answer 14): approved leave is cancelled or moved only when the manager approves. For each approved request: the days first
+  // booked, returned and still charged, what may be asked for, and the ask that is waiting. undefined = not installed here (the earlier Cancel button stays);
+  // null = the read failed (said on each approved row; no control is offered on a guess).
+  const changeStates: Map<string, LeaveChangeState> | null | undefined = notInstalled(changeRes.error) ? undefined : changeRes.error ? null : parseLeaveChangeStates(changeRes.data);
+  if (changeStates === null) console.error("[leave] changes to approved leave could not be loaded", changeRes.error);
+  const waitingStates: Map<string, LeaveWaitingState> | null = notInstalled(waitingRes.error) ? new Map() : waitingRes.error ? null : parseLeaveWaitingStates(waitingRes.data);
+  if (waitingStates === null) console.error("[leave] waiting states could not be loaded", waitingRes.error);
+  // undefined = could not be read; null = the ordinary route applies
+  const execRoute = notInstalled(execRes.error) ? null : execRes.error ? undefined : parseExecutiveLeaveRoute(execRes.data);
+  const creditLots: RecoveryCreditLot[] | null | undefined = notInstalled(lotsRes.error) ? undefined : lotsRes.error || !Array.isArray(lotsRes.data) ? null : (lotsRes.data as RecoveryCreditLot[]);
+  if (creditLots === null) console.error("[leave] recovery credits could not be loaded", lotsRes.error);
+  // HR Batch 1 round 2 (Q01): for each of the person's own waiting Annual Leave requests, what a decision made now would meet (the advance is worked out again
+  // from the balance as it is). undefined = could not be read (said on the row); null = nothing holds the request.
+  const recheckById = new Map<string, AdvanceRecheck | null | undefined>(
+    await Promise.all(
+      (requests ?? []).filter((r) => r.leave_type_code === "annual" && (r.status === "submitted" || r.status === "pending_approval")).map(async (r): Promise<[string, AdvanceRecheck | null | undefined]> => {
+        try {
+          const { data, error } = await supabase.rpc("leave_request_impact", { p_request_id: r.id });
+          if (notInstalled(error)) return [r.id, null];
+          const impact = error ? null : parseLeaveRequestImpact(data);
+          return [r.id, impact ? (impact.recheck ?? null) : undefined];
+        } catch {
+          return [r.id, undefined];
+        }
+      }),
+    ),
+  );
   const queued = await loadQueuedRequestIds(supabase, "leave_request", (requests ?? []).filter((r) => r.status === "submitted" || r.status === "pending_approval").map((r) => r.id));
+  // HR Batch 1 (Q28): the reason the approver gave for a rejection, shown to the person on the request itself. Read through the person's own session
+  // (they may already read the approval steps of their own requests). A failed read says so; a rejection with no reason says that too.
+  const rejectedIds = (requests ?? []).filter((r) => r.status === "rejected").map((r) => r.id);
+  const rejectionRes = rejectedIds.length > 0
+    ? await supabase.from("approvals").select("entity_id, comments, decided_at").eq("entity_type", "leave_request").eq("decision", "rejected").in("entity_id", rejectedIds)
+    : { data: [] as { entity_id: string; comments: string | null; decided_at: string | null }[], error: null };
+  const rejectionReasons = rejectionRes.error ? null : new Map((rejectionRes.data ?? []).map((a) => [a.entity_id, (a.comments ?? "").trim()]));
+  if (rejectionRes.error) console.error("[leave] rejection reasons could not be loaded", rejectionRes.error);
   const recoveryFailed = !!recoveryRes.error;
   if (recoveryFailed) console.error("[leave] recovery requests could not be loaded", recoveryRes.error);
   const approver = "ok" in approverRes ? approverRes.ok : null;
@@ -102,9 +151,13 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
 
       <p className="text-sm" data-testid="leave-approver">
         <span className="text-muted-foreground">Your leave requests go to </span>
-        {approver === null ? <span className="text-destructive">Could not load who approves your leave. <Link href="/leave" className="font-medium underline underline-offset-2">Try again</Link></span>
+        {approver === null || (approver.kind === "self_approved" && execRoute === undefined) ? <span className="text-destructive">Could not load who approves your leave. <Link href="/leave" className="font-medium underline underline-offset-2">Try again</Link></span>
           : approver.kind === "person" ? <strong>{approver.name}</strong>
-          : approver.kind === "self_approved" ? <span>nobody: as a company executive your own leave needs no approver.</span>
+          : approver.kind === "self_approved" ? (
+              execRoute?.kind === "person" ? <span><strong>{execRoute.name ?? "a CEO or CTO for all companies"}</strong>, a CEO or CTO for all companies: an executive of one company does not approve their own leave.</span>
+              : execRoute?.kind === "needs_reviewer" ? <span>nobody yet. Your own leave is decided only by a different, active CEO or CTO for all companies, and there is none now. A request you send is kept with HR, and an HR Admin of your company names a reviewer as soon as there is such a person. Nobody else can decide it.</span>
+              : execRoute?.kind === "auto" ? <span>nobody: as a CEO or CTO for all companies your own ordinary leave needs no approver: it is processed when you send it and recorded in your name. A request that includes advance Annual Leave or a Recovery Leave exception still waits for HR and another CEO or CTO.</span>
+              : <span>nobody: as a company executive your own leave needs no approver.</span>)
           : <span>nobody yet. {approver.why}</span>}
         {approver?.kind === "person" ? <span className="text-muted-foreground"> first.</span> : null}
       </p>
@@ -120,6 +173,20 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
           <OsStatCard label="Recovery Leave" value={`${Number(compBalance)} days`} icon={Clock} edge={Number(compBalance) > 0 ? "blue" : "muted"} compact={false} />
         </div>
       )}
+
+      {!balancesFailed ? (() => {
+        // A balance below zero is advance leave (taken before it was earned): said in words, never left as a bare minus or shown as zero.
+        const annual = (leaveBalances ?? []).find((b) => b.leave_type_code === "annual");
+        const advance = annual && Number(annual.balance_days) < 0 ? Math.abs(Number(annual.balance_days)) : 0;
+        return (
+          <div className="space-y-1 text-sm text-muted-foreground">
+            {advance > 0 ? <p className="text-warning" data-testid="my-leave-advance">You have {advance} day{advance === 1 ? "" : "s"} of advance Annual Leave outstanding (leave taken before it was earned). It is kept as a negative balance until you earn it back; it is never turned into unpaid leave or a wage deduction automatically.</p> : null}
+            {annual ? <p data-testid="my-leave-carry-note">Carry-over limits are not applied automatically: HR applies them when confirming your balance. When you request leave, the form shows whether HR has confirmed your balance yet.</p> : null}
+          </div>
+        );
+      })() : null}
+
+      {creditLots === undefined ? null : <MyRecoveryCredits lots={creditLots} today={today} />}
 
       {recoveryFailed ? (
         <LoadError what="your Recovery Leave requests" retryHref="/leave" note="This is a problem loading the information, not an empty list." />
@@ -197,11 +264,51 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                     <div className="space-y-0.5">
                       <StatusBadge status={r.status} />
                       <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>
+                      {(r.status === "submitted" || r.status === "pending_approval") && r.created_at && sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at))) ? (
+                        <p className="text-sm text-muted-foreground" data-testid="leave-sent-late">{sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at)))}</p>
+                      ) : null}
+                      {r.status === "submitted" || r.status === "pending_approval" ? (
+                        waitingStates === null
+                          ? <p className="text-sm text-destructive" data-testid="leave-waiting-failed">Could not load what this request is waiting for. Reload the page to try again.</p>
+                          : waitingStates.get(r.id)
+                            ? leaveWaitingLines(waitingStates.get(r.id)!, "requester").map((l) => <p key={l.text} className={l.tone === "warning" ? "text-sm text-warning" : "text-sm"} data-testid="leave-waiting-line">{l.text}</p>)
+                            : null
+                      ) : null}
+                      {recheckById.has(r.id) ? <AdvanceRecheckNote requestId={r.id} recheck={recheckById.get(r.id)} /> : null}
+                      {changeStates === null && r.status === "approved" ? (
+                        <p className="text-sm text-destructive" data-testid="leave-change-failed">Could not load the days charged for this leave, or whether a change to it is waiting. Reload the page to try again. Nothing was changed.</p>
+                      ) : changeStates?.get(r.id) ? (
+                        <LeaveChangeSummary state={changeStates.get(r.id)!} viewer="requester" />
+                      ) : null}
+                      {r.status === "rejected" ? (
+                        <p className="text-sm" data-testid="leave-rejection-reason">
+                          {rejectionReasons === null
+                            ? "Could not load the reason for this decision. Reload the page to try again."
+                            : rejectionReasons.get(r.id)
+                              ? `Reason given: ${rejectionReasons.get(r.id)}`
+                              : "No reason was recorded. Ask your approver, or ask HR to review."}
+                        </p>
+                      ) : null}
                     </div>
                   </TableCell>
                   <TableCell>
-                    {r.status === "submitted" || r.status === "pending_approval" || (r.status === "approved" && r.start_date > today) ? (
-                      <CancelRequestButton requestId={r.id} restoresBalance={r.status === "approved"} />
+                    {r.status === "submitted" || r.status === "pending_approval" ? (
+                      <CancelRequestButton requestId={r.id} />
+                    ) : r.status === "approved" && changeStates === undefined && r.start_date > today ? (
+                      <CancelRequestButton requestId={r.id} restoresBalance />
+                    ) : r.status === "approved" && changeStates?.get(r.id) ? (
+                      ((s: LeaveChangeState) => (
+                        <LeaveChangeControls
+                          requestId={r.id}
+                          startDate={s.startDate}
+                          endDate={s.endDate}
+                          remainingCharge={s.remainingCharge}
+                          canAskCancel={s.canAskCancel}
+                          canAskChange={s.canAskChange}
+                          canAskReturn={s.canAskReturn}
+                          open={s.openChange ? { id: s.openChange.id, needsManager: s.openChange.status === "waiting_manager" && s.openChange.needsManager } : null}
+                        />
+                      ))(changeStates.get(r.id)!)
                     ) : null}
                   </TableCell>
                 </TableRow>

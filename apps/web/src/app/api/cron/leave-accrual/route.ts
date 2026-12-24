@@ -104,7 +104,7 @@ export async function GET(request: Request) {
     if (!isPreview && switchState === "enabled") await recordRun(rpcClient, JOB, "failed", loaded.error, {});
     return NextResponse.json({ error: loaded.error }, { status: 500 });
   }
-  const { plan, ranAt, note, policyGaps } = loaded;
+  const { plan, ranAt, note, policyGaps, serviceReview } = loaded;
   const previewBody = {
     ranAt,
     ...(note ? { note } : {}),
@@ -117,6 +117,8 @@ export async function GET(request: Request) {
     blockedEntitlementConfig: plan.blocked,
     // Countries with active employees whose policy is missing or has no Annual row: REPORTED here, never read as "nothing due".
     policyGaps,
+    // People recorded as on leave or suspended: nothing is posted for them by this run and they are not forgotten. HR reviews whether the period counts as service.
+    serviceReviewPending: serviceReview,
     ...accountSummary(plan),
   };
 
@@ -157,6 +159,8 @@ export async function GET(request: Request) {
     skipped: plan.skipped,
     blocked: plan.blocked.length,
     policy_gaps: policyGaps.length,
+    service_review_on_leave: serviceReview.onLeave,
+    service_review_suspended: serviceReview.suspended,
   });
   if (recordError) failures.push(recordError);
 

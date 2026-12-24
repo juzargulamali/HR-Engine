@@ -11,6 +11,7 @@ import { DeleteLineButton } from "./delete-line-button";
 import { ClaimActions } from "./claim-actions";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
+import { claimPayrollText, type ClaimPosition } from "@/lib/payroll/claim-position";
 import { BackLink } from "@/components/workspace/list-memory";
 import { LoadError } from "@/components/workspace/states";
 
@@ -50,6 +51,12 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   const isCancellable = claim.status === "submitted" || claim.status === "pending_approval";
   // "Awaiting approval." is said only when this claim's waiting approval step was actually read (wording only).
   const queued = isCancellable ? await loadQueuedRequestIds(supabase, "reimbursement_claim", [claim.id]) : null;
+  // An approved claim says where it stands on payroll (its own read; a failure is said as such, never "no further action").
+  let payrollText: string | null = null;
+  if (claim.status === "approved") {
+    const { data: pos, error: posError } = await supabase.rpc("claim_payroll_positions", { p_claim_ids: [claim.id] });
+    payrollText = claimPayrollText(((pos ?? []) as ClaimPosition[])[0], Boolean(posError));
+  }
 
   return (
     <div className="space-y-6">
@@ -63,7 +70,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
         </div>
         <div className="space-y-0.5 text-right">
           <StatusBadge status={claim.status} />
-          <p className="text-sm text-muted-foreground">{statusNextAction(claim.status, { queued: queued?.has(claim.id) })}</p>
+          <p className="text-sm text-muted-foreground">{payrollText ?? statusNextAction(claim.status, { queued: queued?.has(claim.id) })}</p>
         </div>
       </div>
 

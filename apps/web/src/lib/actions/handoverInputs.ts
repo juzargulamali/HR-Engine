@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { friendlyCrmError } from "@/lib/crm/errors";
+import { openClearedCloudInput } from "@/lib/m365/crm-cloud-open";
 import type { ActionState } from "./companies";
 
 // Choosing, withdrawing, receiving and opening the inputs of a Sales to Projects handover. Every check is in the database (migration 20270124000400); these actions only
@@ -58,7 +59,10 @@ export async function getHandoverInputUrl(inputId: string, asProject = false): P
   if (!uuid.safeParse(inputId).success) return { url: null, error: "Missing file." };
   const { data, error } = await (await db()).rpc("proj_handover_input_access", { p_input_id: inputId, p_as_project: asProject });
   if (error || !data) return { url: null, error: friendlyCrmError(error?.message ?? "The file could not be opened.") };
-  const { storage_path, name } = data as { storage_path: string; name: string | null };
+  const access = data as { kind?: string; storage_path: string | null; name: string | null; drive_ref?: string; item_id?: string; revision?: string };
+  // A Microsoft file: the database has authorised this exact cleared item and revision; the app now asks Microsoft for a short-lived address for that revision only (never stored or logged).
+  if (access.kind === "cloud") return openClearedCloudInput(await db(), inputId, { name: access.name, drive_ref: String(access.drive_ref), item_id: String(access.item_id), revision: String(access.revision) });
+  const { storage_path, name } = access as { storage_path: string; name: string | null };
   const signed = await createAdminClient().storage.from(BUCKET).createSignedUrl(storage_path, 60, { download: name ?? true });
   if (signed.error || !signed.data) return { url: null, error: "The file could not be opened." };
   return { url: signed.data.signedUrl, error: null };

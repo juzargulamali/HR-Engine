@@ -32,7 +32,7 @@ export function parseHoldings(raw: unknown): AccountHoldings | null {
 
 const APPROVAL_LABEL: Record<string, string> = {
   leave_request: "leave request", reimbursement_claim: "expense claim", timesheet: "timesheet", generated_letter: "letter",
-  payroll_export_run: "payroll run", recovery_credit: "Recovery Leave request",
+  payroll_export_run: "payroll run", recovery_credit: "Recovery Leave request", leave_change: "change to approved leave",
 };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

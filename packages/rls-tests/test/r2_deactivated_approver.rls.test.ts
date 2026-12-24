@@ -50,6 +50,8 @@ function suite(after: boolean) {
       await seed(`update employees set manager_id = '${mgr.employeeId}' where id in ('${rep.employeeId}','${repL.employeeId}')`);
       ts.id = (await seed(`insert into timesheets (employee_id, period_start, period_end, status, submitted_at) values ('${rep.employeeId}','2027-01-04','2027-01-10','submitted', now()) returning id`))[0]!.id;
       await db.asUserCommit(rep.userId, async (q) => q("select create_initial_approval('timesheet', $1)", [ts.id]));
+      // HR Batch 1 round 2 (Q01): an approval is held when the balance on record does not cover the days and HR has not confirmed it, so the person has fictional days on record.
+      await seed(`set local session_replication_role = replica; insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at) values ('${repL.employeeId}','annual','2026-01-01','accrual',20,'Fictional days on record','${mgr.userId}','2026-01-01T00:00:00Z')`);
       leave.id = (await seed(`set local session_replication_role = replica; insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days, status) values ('${repL.employeeId}','annual','2027-03-08','2027-03-09',2,'submitted') returning id`))[0]!.id;
       await db.asUserCommit(repL.userId, async (q) => q("select create_initial_approval('leave_request', $1)", [leave.id]));
       applicant = await newPerson(COMPANY_AE, "AE");

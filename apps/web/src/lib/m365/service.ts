@@ -37,7 +37,7 @@ export interface WorkspaceStore {
   recordProtectedCopy(workspaceId: string, c: { versionId: string; sourceItemId: string; sourceVersionId: string; protectedItemId: string; protectedVersionId: string; sha256: string; sizeBytes: number }): Promise<void>;
 }
 
-export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; now?: () => Date; maxPolls?: number; maxPages?: number; maxDepth?: number };
+export type Deps = { enabled: boolean; port: CloudFilePort; store: WorkspaceStore; rootFolderId: string; driveId: string; protectedRootId?: string | null; /** Expected Owner principals of the Protected area (config.ts M365_PROTECTED_OWNER_IDS). */ protectedOwnerIds?: string[]; /** The app's own client id (the one application allowed in the Protected area). */ appId?: string; now?: () => Date; maxPolls?: number; /** Pause between copy-status reads (ms); tests set 0. */ pollIntervalMs?: number; maxPages?: number; maxDepth?: number };
 const off = { status: "off" as const };
 const unreadable = { status: "retry" as const, message: "Microsoft availability could not be checked. Nothing was changed" };
 /** Environment switch, then the database's pilot answer. A failed permission read is "unreadable" (the screen says it could not load), never "off" and never "on". */
@@ -48,7 +48,10 @@ async function gateState(d: Deps): Promise<"on" | "off" | "unreadable" | "mismat
 const mismatch = { status: "retry" as const, message: "The Microsoft setup does not match what the owner approved. Nothing was contacted or changed." };
 /** The one answer every entry point gives for a gate that is not "on" (the caller returns it as is). */
 function refused(g: "off" | "unreadable" | "mismatch") { return g === "off" ? off : g === "mismatch" ? mismatch : unreadable; }
-const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable" });
+/** QA3: WHY a read could not be made, kept apart all the way to the person and the database: refused (denied), a temporary problem (transient: timeout, throttled, unavailable) or anything else that stopped the read (failed_read). */
+export type CheckFailure = "denied" | "failed_read" | "transient";
+export const failureOf = (e: unknown): CheckFailure => e instanceof CloudError ? (e.kind === "forbidden" ? "denied" : e.kind === "timeout" || e.kind === "throttled" || e.kind === "unavailable" ? "transient" : "failed_read") : "failed_read";
+const retry = (e: unknown) => ({ status: "retry" as const, message: e instanceof CloudError ? `${e.kind}: ${e.message}` : "unavailable", failure: failureOf(e) });
 const CHANGED_WHILE_COPYING = "The working file changed after you chose this version, so that exact version cannot be copied. Choose the current version and submit again. Your working file was not changed.";
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120);
 
@@ -86,7 +89,7 @@ const MAX_HOPS = 16;
  * The ids of every ancestor of an item, from its parent up to the library (the item with no parent), each one read from the cloud and checked: the id returned is the id asked for, it is
  * a folder (not a shortcut) of the configured library. Returns null when the chain cannot be proven (missing or foreign ancestor, wrong answer, or longer than the bound).
  */
-async function proveAncestry(d: Deps, item: CloudItem): Promise<string[] | null> {
+export async function proveAncestry(d: Deps, item: CloudItem): Promise<string[] | null> {
   const ids: string[] = []; let cur = item;
   for (let hops = 0; hops < MAX_HOPS; hops++) {
     if (!cur.parentId) return cur.isRoot ? ids : null;                                        // the library itself is POSITIVELY marked; a folder with no parent information is unproven
@@ -115,7 +118,7 @@ export async function verifyRoots(d: Deps): Promise<string | null> {
 }
 
 /** Is the Protected area clear of this workspace (not the same folder, not inside it, not containing it), proven from the cloud's own answers? Null when proven apart, else a plain sentence. */
-async function protectedApartFrom(d: Deps, wsRootId: string, wsChain: string[], workingRootId: string): Promise<string | null> {
+export async function protectedApartFrom(d: Deps, wsRootId: string, wsChain: string[], workingRootId: string): Promise<string | null> {
   if (!d.protectedRootId) return null;                                                        // no Protected area is in use here
   const prot = await d.port.getItem(d.protectedRootId);
   if (!prot || prot.id !== d.protectedRootId || !prot.isFolder || prot.isShortcut || prot.driveId !== d.driveId) return APART;
@@ -147,8 +150,12 @@ async function libraryRootId(d: Deps): Promise<string | null> {
  * configured library root (for example Sales / 2027 / OPP-0001). The same name moved to another year or branch, a folder replaced by a look-alike, or one moved out of the library
  * is refused: nothing is read or written there. Returns a plain sentence when it is not, or null when it is fine.
  */
-export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<string | null> {
-  const lost = "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
+export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<string | null> { return (await rootProblem(d, ws))?.message ?? null; }
+/** The same proof, with the TYPE of what stopped it (QA3): a refusal by Microsoft is `denied`, a temporary problem `transient`, anything else (the folder is not where it was prepared, not proven) `failed_read`. */
+export async function rootProblem(d: Deps, ws: Workspace): Promise<{ message: string; failure: CheckFailure } | null> {
+  const lostText = "The working folder is not where it was prepared (it was moved, deleted or replaced). Nothing was read or changed. The person who manages this asks the owner to restore it.";
+  const lost = { message: lostText, failure: "failed_read" as CheckFailure };
+  const fail = (message: string): { message: string; failure: CheckFailure } => ({ message, failure: "failed_read" });
   try {
     const segs = ws.pathKey.split("/").filter(Boolean);
     let cur = await d.port.getItem(ws.rootItemId); const chain: string[] = [];
@@ -162,12 +169,13 @@ export async function verifyWorkspaceRoot(d: Deps, ws: Workspace): Promise<strin
       if (i === 0) break;
     }
     const lib = await libraryRootId(d);
-    if (!lib || cur.id !== lib) return "The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.";
+    if (!lib || cur.id !== lib) return fail("The working folder is no longer inside the configured library area. Nothing was read or changed. The person who manages this asks the owner to restore it.");
     if (!d.protectedRootId) return null;
     const up = await proveAncestry(d, cur);                                                   // the working root's OWN ancestors: the whole root under Protected, or an unproven parent, refuses
-    if (!up) return APART;
-    return await protectedApartFrom(d, ws.rootItemId, [...chain, ...up], cur.id);                               // the Protected area is never reached through, or under, an ordinary workspace
-  } catch { return "The working folder could not be checked just now. Nothing was changed. Try again."; }
+    if (!up) return fail(APART);
+    const apart = await protectedApartFrom(d, ws.rootItemId, [...chain, ...up], cur.id);
+    return apart ? fail(apart) : null;                               // the Protected area is never reached through, or under, an ordinary workspace
+  } catch (e) { return { message: "The working folder could not be checked just now. Nothing was changed. Try again.", failure: failureOf(e) }; }
 }
 
 export type Classify = (item: CloudItem) => { purpose: string; taskId: string | null; language: string | null } | null;

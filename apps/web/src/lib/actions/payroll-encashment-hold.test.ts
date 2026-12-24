@@ -41,20 +41,20 @@ describe("encashment hold in the actions", () => {
   });
   it("submit is refused for an affected run: no status write, no approval created", async () => {
     linesAre([{ component_code: "leave_encashment", source_reference_type: "leave_ledger" }]);
-    expect(await submitPayrollRun(RUN, "co")).toEqual({ error: HOLD_ERROR });
+    expect(await submitPayrollRun(RUN)).toEqual({ error: HOLD_ERROR });
     expect(writes()).toEqual([]);
     expect(rpc).not.toHaveBeenCalled();
   });
   it("submit is refused with 'could not check' when the lines cannot be read", async () => {
     linesAre(null, "boom");
-    expect(await submitPayrollRun(RUN, "co")).toEqual({ error: HOLD_COULD_NOT_CHECK });
+    expect(await submitPayrollRun(RUN)).toEqual({ error: HOLD_COULD_NOT_CHECK });
     expect(writes()).toEqual([]);
   });
   it("submit of an unaffected run (genuine monetary 3) goes ahead", async () => {
     linesAre([{ component_code: "bonus", source_reference_type: null }]);
     // Since the Session C1 second QA round the submit is one database call (submit_payroll_run), not a status write followed by a routing call.
     rpc.mockResolvedValueOnce({ data: "submitted", error: null } as never);
-    expect(await submitPayrollRun(RUN, "co")).toEqual({ error: null });
+    expect(await submitPayrollRun(RUN)).toEqual({ error: null });
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(rpc).toHaveBeenCalledWith("submit_payroll_run", { p_run_id: RUN });
     expect(writes()).toEqual([]);

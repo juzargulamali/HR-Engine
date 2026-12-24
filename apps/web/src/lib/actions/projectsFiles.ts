@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { checkbox, fail, firstIssue, ok, optionalText, refreshProjects, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
 import { friendlyProjectError } from "@/lib/projects/errors";
+import { PROJECT_CLOUD_MESSAGE, PROJECT_CLOUD_PURPOSES, ROUTE_UNKNOWN_MESSAGE, cloudUploadRoute } from "@/lib/m365/uploadRoute";
 
 const QUARANTINE = "proj-quarantine";
 const BUCKET = "proj-files";
@@ -22,6 +23,12 @@ type S = ProjectActionState;
  */
 export type PrepareProjectUploadResult = { error: string } | { error: null; intentId: string; path: string; token: string };
 
+/** Which upload the screen offers for this project: Microsoft ('cloud') or the existing private upload ('legacy'). 'unknown' = could not be checked (say so; offer nothing). Database answer only. */
+export async function getProjectUploadRoute(projectId: string): Promise<{ route: "cloud" | "legacy" | "unknown" }> {
+  if (!uuid.safeParse(projectId).success) return { route: "unknown" };
+  return { route: await cloudUploadRoute((await createClient()) as never, "project", projectId) };
+}
+
 export async function prepareProjectUpload(input: { projectId: string; name: string; size: number; type: string; purpose?: string; label?: string; restricted?: boolean }): Promise<PrepareProjectUploadResult> {
   const projectId = uuid.safeParse(input.projectId);
   if (!projectId.success) return { error: "Missing project." };
@@ -30,6 +37,12 @@ export async function prepareProjectUpload(input: { projectId: string; name: str
   const metaError = validateCrmFileMeta({ name: input.name, size: input.size, type: input.type });
   if (metaError) return { error: metaError };
   const supabase = await createClient();
+  // Routing guard before any storage upload authority (see lib/m365/uploadRoute.ts): a Microsoft-managed project takes its eligible files through the Microsoft upload only; evidence and restricted files keep the private path.
+  if (!input.restricted && PROJECT_CLOUD_PURPOSES.includes(purpose.data)) {
+    const route = await cloudUploadRoute(supabase as never, "project", projectId.data);
+    if (route === "cloud") return { error: PROJECT_CLOUD_MESSAGE };
+    if (route === "unknown") return { error: ROUTE_UNKNOWN_MESSAGE };
+  }
   const { data, error } = await supabase.rpc("proj_create_upload_intent", {
     p_project_id: projectId.data, p_original_name: input.name, p_mime_type: input.type, p_size_bytes: input.size,
     p_safe_name: sanitizeCrmFileName(input.name), p_purpose: purpose.data, p_label: input.label?.trim() || null, p_restricted: Boolean(input.restricted),

@@ -2,6 +2,8 @@
 
 **Status.** Written for **People & HR Phase 1** on branch `feat/people-hr-phase1`: a draft pull request, **not merged**, hosted migration `20270115000100` **applied by the owner (owner-confirmed, not seen by Claude)**, Production not deployed from this branch. Required CI: first run recorded on the pull request (not part of this file). Verified locally on the isolated stack only (20 of 20 steps passed (run before the migration was renamed and the cron route added to the proxy list; the rename changes no behaviour)); nothing hosted, no real phone.
 
+**Status, HR Batch 1 (sections 14 to 22, at the end of this file).** Local only on branch `claude/session-c-hr-batch-1` (base `main` `9f080284`): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, not deployed. No workflow there was driven in a browser (`Unverified`).
+
 The module's shared facts, roles, database and enforcement are in [`people-hr.md`](./people-hr.md). Every screen and part is in [`people-hr-coverage-index.md`](./people-hr-coverage-index.md), every data-changing action in [`people-hr-action-catalogue.md`](./people-hr-action-catalogue.md). This file is each workflow, step by step, with what the screen fills in so nothing is typed twice.
 
 Evidence labels: `Flow` = `apps/web/os-shell-checks/people-hr-phase1-flow.mjs` (seed `seed/people-hr.sh`), driven signed in at 390 px; `RLS` = `packages/rls-tests/test/people-hr-phase1.rls.test.ts`; `Code` = unit or component tests only.
@@ -171,7 +173,7 @@ Run once before go-live, by the owner, in the Production SQL editor; never autom
 
 ## 11. Staff guidance written for these workflows
 
-Five published topics in [`../staff-guidance/people.md`](../staff-guidance/people.md): add an employee; finish a new employee's remaining steps; change someone's job title or pay; add or renew a document; find someone's account and module access. They use the screens' own words and carry no record data.
+Five published topics in [`../staff-guidance/people.md`](../staff-guidance/people.md): add an employee; finish a new employee's remaining steps; change someone's job title or pay; add or renew a document; find someone's account and module access. They use the screens' own words and carry no record data. *(That count is Phase 1's. Later changes added more; the HR Batch 1 topics, local and not merged, are listed in `people-hr-coverage-index.md` section 10 and in `jarvis.md` section 18.5.)*
 
 ## 12. Real-phone checklist for HR (for the owner's own phone; not run by Claude)
 
@@ -192,5 +194,136 @@ On a phone, signed in as an HR Admin of one company, with **fictional** people o
 ## 13. Stop and ask
 
 * A person who cannot see Compensation or Documents is **not** shown a "to do" for them; ask an HR Admin.
-* There is no screen to cancel or edit a scheduled change in Phase 1 (an open decision in `people-hr.md` section 11). Ask the database owner before removing one by hand.
+* *History (the first Phase 1 text, superseded):* "There is no screen to cancel or edit a scheduled change in Phase 1". A scheduled or held change can now be cancelled by an HR Admin on the Employment tab (`people.employment.cancel` in the action catalogue, section 1; `people-hr.md` section 11 item 6); it still cannot be edited in place.
 * Anything about invitations, resets or module access: People & Access, by a System Administrator or the people who manage it.
+
+## HR Batch 1 workflows (sections 14 to 22; LOCAL ONLY: branch `claude/session-c-hr-batch-1` on `main` `9f080284`; not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, not deployed)
+
+Reference: [`people-hr.md`](./people-hr.md) section 22 (screens, functions, who is permitted and where it is enforced). Actions: [`people-hr-action-catalogue.md`](./people-hr-action-catalogue.md) section 7. Evidence labels in these sections: `DB` = a database test on a disposable PostgreSQL with fictional data (file named); `Code` = unit or component test; **no step below was driven in a browser or on a phone by the builders (`Unverified`)**. Section 17 was re-read against the correction round (code at `6ed339af`, 2026-12-23).
+
+## 14. End someone's employment, cancel a scheduled exit, apply an overdue one
+
+1. HR Admin of the company opens the person, Overview, card **End of employment**, and presses **End employment**. (Nobody does this for their own record; the profile edit form no longer has a Terminated option or a termination date.)
+2. Enter **Last day of employment**, **Access to the system ends** (date and time in the company time zone; it starts at the end of the last day) and the reason.
+3. Press **Review the impact** and read **What this will do**: when employment ends, when access ends, Recovery Leave that will be forfeited, the Annual Leave balance, open leave requests, direct reports, outstanding assets, and anything that would stop the account being deactivated.
+4. Confirm. A last day of today or earlier ends employment now. A later last day is **Scheduled**: status, leave and pay stay as they are until the day after the last day, by the employee's own country calendar.
+5. To stop a scheduled exit: **Cancel the scheduled exit**, give the reason, **Yes, cancel the scheduled exit**. Employment continues; the record stays in the history as cancelled.
+6. A due exit is applied by the existing daily run if the host schedules it (`Unverified`, owner decision), by HR pressing **Apply now** (shown with **Overdue** or **Access cutoff overdue**), and, for access, on the person's own next page load. Each applies once.
+7. Afterwards work through **Next steps** on the card: account and roles (People & Access), assets, leave booked after the last day, the Final settlement card, and for Poland the Annual Leave true-up.
+
+Evidence: `DB` `hr_employment_exit.rls.test.ts`; `Code` `employmentExit.test.ts`, `exit.test.ts`, `employment-exit-section.test.tsx`, `employees.dob.test.ts` ("ending employment is not part of the profile save"), `employment-changes/route.test.ts`, `layout.test.tsx`.
+
+## 15. Correct a recorded exit date (two people)
+
+1. HR Admin opens the leaver, card **End of employment**, **Correct exit date**.
+2. Enter **Corrected last day** (a day that has already passed) and **Reason and evidence**; press **Review the impact**; tick that you have read it; **Send for review**.
+3. A **different** HR Admin, the CEO or the CTO of the company opens the same card and approves or rejects (a note is needed to reject). The preparer cannot decide it and can **Withdraw the correction**.
+4. The recorded day changes only on approval. The original day stays on the correction and in the audit trail. With one HR Admin and no CEO or CTO the correction stays waiting.
+5. Rehire and a new correction are offered again once the waiting correction is decided or withdrawn.
+
+Evidence: `DB` `hr_employment_exit.rls.test.ts` (preparer, employee and other company refused; approval and rejection).
+
+## 16. Rehire, and the access review
+
+1. HR Admin opens the leaver, **Rehire this person**, enters **New start date** and the reason, **Confirm the rehire**. The same person record is used; the earlier period is kept in the history.
+2. Nothing is given back: Recovery Leave forfeited at the earlier exit is not restored, nothing is forfeited twice, and the account stays inactive.
+3. If Annual Leave remained from the earlier period it reads "payment not tracked: HR and Finance to reconcile." and a new Annual Leave request is refused until HR records **What HR and Finance agreed** (**Record the reconciliation**), which needs a balance confirmation dated on or after the new start. *`Unverified`: confirming a rehired person's balance through the existing confirmation function was not exercised.*
+4. A System Administrator opens the person in People & Access, reviews the Roles and Module access tabs (nothing held before was restored or removed automatically), types **What you reviewed and decided** and presses **Record access review**.
+5. Only then can the account be reactivated (**Reactivate account**). Before step 1 reactivation is refused: HR records the rehire first.
+6. Pay, contract and manager for the new period are recorded on the Employment and Compensation tabs as usual.
+
+Evidence: `DB` `hr_employment_exit.rls.test.ts`; `Code` `account-status-controls.test.tsx`.
+
+## 17. Ask for leave: the preview, advance leave, Recovery days
+
+1. The employee opens My Leave, starts a new request, chooses the type and dates.
+2. **What this request uses** shows the days charged, the day back at work, the balance now, what is waiting and booked, what is left, whether HR has confirmed the balance (else "Provisional"), any shortfall and who decides first. Recovery Leave is charged on scheduled workdays only.
+3. If no public holidays are entered for a year the count needs, the form names the year, says HR Admin enters them and sends nothing.
+4. If the request needs more Annual Leave than is left, the form shows the figures and a tick to ask for the days as advance leave; at most 10 days may be outstanding at one time, and above that the request cannot be sent. The form says the manager and HR must both agree. HR's agreement is a stored step: the request cannot be given final approval until an HR Admin of the employee's company (never the requester) agrees on Approvals, under **Leave requests waiting for HR** (**Agree to the advance** / **Decline the advance**; a note is needed to decline). After a decline the request can only be rejected or cancelled.
+5. A refused or failed submit keeps everything typed. The approver sees the same advance, shortfall and provisional lines on Approvals.
+6. A Recovery break of more than three scheduled workdays alone, or more than ten Recovery days joined to Annual Leave, needs an exception. The form shows the days in the break, the usual limit and the field **Reason for the exception**; Submit stays disabled until a reason is typed, and the reason is sent with the same request. An HR Admin of the company decides it on Approvals (**Approve the exception** / **Decline the exception**, with a reason); the reviewer's approval is refused until HR has approved it. **Not built:** one request cannot carry both an advance and a Recovery exception; the form's action refuses it and sends nothing.
+7. Who decides. Ordinary staff go to their manager. A CEO or CTO for all companies has their own ordinary leave processed when it is sent; a CEO or CTO of one company or country waits with an all-companies CEO or CTO, and with none available the request is kept and marked for HR. When a person's manager changes, their leave requests waiting with the former manager move to the new manager in the same change; if the new manager cannot act, the request is left with nobody and marked for HR.
+8. A request whose reviewer cannot act: an HR Admin of the company opens Approvals, **Leave requests waiting for HR**, chooses a **Reviewer**, types **Why a reviewer is being named** and presses **Name reviewer**. HR cannot do this for their own request and cannot name themselves or the requester. The named person decides that one request and gains nothing else.
+9. While a request waits, My Leave (for the employee) and Approvals (for the reviewer) say what it waits for: reassignment, HR's agreement to the advance, or HR's decision on the Recovery exception.
+10. Recovery credits: My Leave lists the person's credits with each last usable date. On the profile's Leave tab an HR Admin of the company (never for their own credits) can **Put on hold**, **Release the hold** and **Extend** a credit, each with a reason.
+11. Not built: a notice to HR or to the other executive about an executive's leave; moving waiting claims or timesheets when a manager changes.
+
+Evidence: `DB` `hr_leave_requests_trusted_boundary.rls.test.ts`, `hr_leave_routing_checks.rls.test.ts` (24 tests), `hr_recovery_integrity.rls.test.ts`; `Code` `requestPreview.test.ts`, `leave-request-form.test.tsx`, `waiting.test.ts`, `leave-hr-controls.test.tsx`, `recovery-credits-card.test.tsx`, `leave/page.test.tsx`, `approvals/page.test.tsx`. Steps 4 and 6 to 10 were not driven in a browser (`Unverified`).
+
+## 18. Change a leave balance (two HR Admins), and return unused days
+
+1. HR Admin opens the person's Leave tab, the Confirm leave balances card, types the figures and previews.
+2. If a typed figure differs from the records, the button is **Send to a second reviewer**; a reason and a reference are required. Nothing is posted.
+3. A different HR Admin of the same company opens the card (badge **Waiting for a second reviewer**), presses **Use these figures**, reads the preview and presses **Approve and confirm**. It posts once. The preparer can **Withdraw**.
+4. To return days of a leave that has started: **Return unused days** on that request (days, reason, reference); a different HR Admin **Approve**s or **Reject**s with a note. The same time is never returned twice.
+5. Nobody prepares, confirms or reviews their own balance. A company with one HR Admin cannot change a balance until a second exists.
+
+Evidence: `DB` `hr_leave_balance_change_review.rls.test.ts`; `Code` `leaveBalanceReview.test.ts`, `confirm-leave-balances-review.test.tsx`, `aiDrafts.refusal.test.ts`.
+
+## 19. Work during approved leave
+
+1. The work is recorded by the clock as before; the register row says recorded work on approved leave (section 10a and `people-hr.md` 20.1).
+2. The person's manager opens Approvals, **Work recorded on approved leave**, chooses **No work to count**, **Half a day** or **The whole day**, writes what the work was and presses **Confirm (cannot be changed afterwards)**.
+3. HR Admin opens **Review** on the register row; the panel shows "Manager's confirmation: …". HR keeps the charge or restores at most what the manager confirmed, with a reason. HR cannot review work on their own leave.
+4. A later cancellation of the rest of the booking, or **Return unused days**, can only return what is left.
+5. With no manager on record nobody can confirm, and HR can only Keep (open owner decision).
+
+Evidence: `DB` `hr_recovery_integrity.rls.test.ts` (the half-day example end to end), `leave_day_review*.rls.test.ts`; `Code` `work-on-leave-confirmations.test.tsx`, `leaveDayReview.test.ts`.
+
+## 20. An HR or Finance person's own correction
+
+1. The person opens their own record, Employment tab, **A correction to your own record**, **Ask for a correction**; fills what it is about, which record, recorded now, should be, the effective date and the reason; reads the effect; sends. They cannot post it themselves on any screen.
+2. Their current reporting manager (read when the decision is made) opens Approvals, **Corrections to a colleague's own record**, and approves or declines with a note.
+3. If there is no usable manager, another HR Admin of the company presses **Name reviewer** and chooses a manager or executive of the company; that HR Admin does not decide it.
+4. After approval a different authorised person makes the correction with the usual tool (HR Admin, or Finance for a pay case) and presses **Mark as corrected** with where it was made.
+5. The requester can **Withdraw request** while it waits and sees status, who is responsible and the next step on their own record.
+
+Evidence: `DB` `hr_personal_adjustments.rls.test.ts`; `Code` `personalCorrections.test.ts`, `personal-correction-request.test.tsx`, `personal-corrections-section.test.tsx`.
+
+## 21. Payroll: prepare, submit to Finance, check, approve, reconcile (rewritten 2026-12-24 for the payroll roles; reference 22.11)
+
+1. **HR Admin** opens Payroll; with more than one company, chooses the **Company**. Under **Start a new run for {company}** presses **Generate lines**. Finance, the CEO and the CTO cannot start a run and are told an HR Admin does.
+2. HR checks the roster, joining and leaving dates, leave and changes on the run, presses **Re-check for new lines** after records change, then **Submit to Finance**. Open Finance review cases do not stop the submission: they go to Finance with the run. If nobody eligible in Finance can check it, nothing is sent, the draft is kept and the message says who arranges cover.
+3. **Finance** opens the run from Approvals (**Payroll runs**, **Open the run to decide**) or from Payroll. **Needs Finance review** lists each person the rules could not decide, with why and the basis. For each, Finance chooses **Pay this amount as salary on this run** (with the amount) or **No salary line on this run**, gives the reason and presses **Record the decision**. Another Finance person decides a Finance person's own case.
+4. **Not given a salary line on this run** lists everyone excluded, with the reason.
+5. Finance presses **Checked: forward to the CEO or CTO** (one press, no second Finance signature), or **Return with a reason**. The forward is refused while a case is open or a leave request for that month still waits for a Finance review. Finance never checks a run it prepared or submitted, or one that changes its own pay: the page says who else can.
+6. The **CEO and the CTO** both see the run in Approvals. Either presses **Approve this payroll run** once, or **Return with a reason**. The first decision is the decision; the other sees who decided and when. If the figures changed after the Finance check the run can only be returned.
+7. A returned run pays nothing. HR presses **Prepare a replacement**; the replacement is linked to the returned run and needs a new check and a new approval.
+8. After approval Finance has the payment made outside the app and presses **Mark as sent**; the person is recorded. Sent is not paid.
+9. On an approved or sent run, **Download reconciliation file (CSV)**. Each download is a numbered version. It is not a bank file and does not show that anyone was paid. A correction after the lock is a hand-entered line with a reason on a later run.
+
+Evidence: `DB` `payroll_roles_workflow.rls.test.ts`, `hr_payroll_claims_r96b.rls.test.ts`, `payroll_single_finance_holder.rls.test.ts`; `Code` `payroll/page.test.tsx`, `payroll/[id]/page.test.tsx`, `run-decision.test.tsx`, `payroll-decide.test.ts`, `reconciliation/route.test.ts`, `reconciliation-csv.test.ts`, `payroll-review-decision.test.ts`, `payroll-submit.test.ts`. Browser: see the handoff of 2026-12-24 (local stack only).
+
+### 21a. A late leave request and payroll (Q12; reference 22.11)
+
+1. Leave asked for in advance follows its ordinary path. A month whose payroll is still a draft asks nothing extra: HR re-checks the draft.
+2. When a month's payroll has left draft, Approvals shows Finance the request under **Leave requests that also need your agreement** with the months and where each month's payroll stands. **Agree** or **Decline** (a note is needed to decline) covers exactly the months listed.
+3. If payroll changed after the page was opened, the decision is refused with "Payroll changed. Review the updated months before deciding." Press **Refresh the months**, read the list again, then decide. Months already agreed on unchanged facts are not asked again.
+4. For a month already sent, Finance says what it found. A pay difference is carried to the next payroll only with Finance's own amount, currency and reason, after Finance has confirmed the month was paid and HR has agreed; otherwise choose **to reconcile outside the app**. Nothing is resent or deducted automatically.
+5. The reviewer's final approval is refused until every outstanding review is agreed; leave days are deducted once, at that approval.
+
+Evidence: `DB` `hr_leave_review_bound_decision.rls.test.ts`, `hr_leave_review_at_final_effect.rls.test.ts`, `hr_leave_second_review.rls.test.ts`; `Code` `leaveHr.second-review.test.ts`, `leave-second-review-section.test.tsx`, `waiting.second-review.test.ts`.
+
+### 21b. A pay difference from late leave: classify, verify, carry, correct (correction of 2026-12-24; reference 22.12; where step 4 of 21a differs, this is current)
+
+1. **Finance states a finding for every month** in the leave review. Not sent: the figures stand, a known difference, or not known yet. Sent: no pay difference, to reconcile (payment not confirmed), or underpaid / to recover with its own figure after confirming the month was paid. Nothing is chosen for Finance.
+2. **A figure is carried only after HR has classified the leave.** If an HR Admin already agreed to the request as it is recorded, that is reused. If not, the figure is kept as a proposal and an HR Admin (not the employee, not the Finance recorder) opens Approvals, **Leave pay differences**, and presses **Confirm: recorded correctly** or **Dispute**. HR sees the leave, not the amount. Finance then settles the finding and the figure is carried.
+3. **The next draft shows the correction once**, locked: no Edit or Delete, with **Source and correction**. A draft generated before the figure became due says a correction is due and cannot be submitted until HR presses **Re-check for new lines**.
+4. **A wrong figure is withdrawn, never edited.** Finance (not the person concerned) presses **Withdraw this figure** with the reason. On a draft the line goes; on a run with Finance or the executive the run must be returned and prepared again; on an approved run it is refused and the correction is entered by hand on the next payroll.
+5. **A known or unresolved difference in a month not yet sent holds that month only.** Finance returns the run and HR prepares it again. While the leave is still waiting for its final approval, Approvals asks Finance about it again for the new run (the review is bound to the run it was shown); answering that the figures stand replaces the earlier difference. For leave already approved, Finance settles the finding as **The run was prepared again and now shows this leave**. Then Finance checks the run. For an approved, unsent run Finance settles the finding or releases the run as approved with a reason; the difference then stays open until it is reconciled after payment.
+
+6. **Two different people (closeout of 2026-12-24).** On one correction the HR Admin who confirms the leave and the Finance person who proposes or verifies the figure are never the same person, in either order, also when an earlier HR agreement is reused. A person holding both roles who has acted on one side is told that a colleague completes the other side; the item stays in the colleague's list.
+7. **A disagreement (owner decision).** The employee raises it with HR or Finance. HR checks the facts, Finance checks the calculation. If the employee still disagrees or it is beyond their authority, HR or Finance takes it to the CEO or the CTO. The employee does not escalate to an executive themselves. Nothing in the app routes this.
+
+Evidence: `DB` `payroll_carried_corrections.rls.test.ts`; `Code` `leave-pay-differences-section.test.tsx`, `leavePayFindings.test.ts`, `payroll-carried-line.test.ts`, `payroll/[id]/page.test.tsx`.
+
+## 22. Final settlement statement (three different people)
+
+1. HR Admin first records the validated methods for the company and country on the card (**Record validation**); until then exit leave pay and the end-of-service benefit are withheld, never shown as zero.
+2. HR Admin reads **Withheld until resolved** and **For HR to reconcile**, then **Confirm dates and balances**, **Confirm and save version** (version 1).
+3. Finance, a different person, reads **For Finance to check** and the claim groups, then **Record Finance check**.
+4. A CEO or CTO of the company, different from both, ticks the sentence and presses **Approve as liability**. Refused while any item is withheld.
+5. If anything the statement depends on changes afterwards, the card says the version no longer matches; review is reopened and saving makes a new version. Earlier versions stay under **Saved versions**.
+6. Approval records an amount owed. Payment is not tracked in OS; a claim on a sent payroll run is not proof of payment and is never added again.
+
+Evidence: `DB` `hr_final_settlement_statement.rls.test.ts`, `hr_final_settlement_owner_pack.rls.test.ts`; `Code` `final-settlement-section.test.tsx`; domain `exitLeaveReconciliation.test.ts`, `finalSettlement.test.ts`.

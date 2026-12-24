@@ -10,11 +10,13 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 - links: My Leave -> /leave; New leave request -> /leave/new
 - screens: /leave; /leave/new
 
-Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. JARVIS cannot read or change leave: use the screens.
+Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A rejected request shows the reason the approver gave. JARVIS cannot read or change leave: use the screens.
 
 1. Open My Leave.
-2. Press the button for a new request and fill it in.
+2. Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.
 3. Under a request's status, "Awaiting approval." means it is with an approver now. "Not confirmed with an approver yet." means the page could not confirm that: refresh, and ask HR if it stays that way.
+4. A rejected request shows "Reason given:" with the approver's words, or "No reason was recorded". An Annual Leave balance below zero is shown as advance leave outstanding.
+5. A waiting request may also say what else it waits for: reassignment (HR names a reviewer and your request is kept), HR agreeing to an advance, or HR deciding a Recovery Leave exception. A line starting "Next: HR must agree" or "Next: Finance must agree" means that person acts before your reviewer can approve; there is nothing you need to do. The card Your Recovery Leave credits lists each credit with its last usable date.
 
 ## Clock in and out
 - id: people-clock
@@ -44,6 +46,7 @@ Your own expense claims are on the My Reimbursements page, and each claim opens 
 2. Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says "Add an expense before submitting." and the claim stays a draft you can keep editing.
 3. Under a submitted claim, "Awaiting approval." means it is with an approver now. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.
 4. If the page says "We couldn't confirm the change. Refresh to check the status.", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet.
+5. An approved claim says where it stands on payroll: not on a payroll run yet, included in a run that is not sent yet, or included in a run marked as sent. Sent is not proof of payment. A person with the Finance role also sees Approved claims for their company on this page.
 
 ## Getting access to a module
 - id: people-access
@@ -132,7 +135,7 @@ An HR Admin confirms, once per person, the Annual Leave balance left and the Rec
 1. From Employees, filter Leave balances to Pending or Needs review and press the status beside the person (or, for a new hire, press Confirm leave balances on their Onboarding page, or open their Leave tab). The status word is a link to that person's card, which sits under the balance summary and shows Annual and Recovery separately with the one that is next. Beside each box, before you type, it shows what the records show. For Annual Leave, type the balance left after leave already taken and before approved future leave: the days credited minus the days already used. Approved leave for later dates is not taken off. It shows that figure as the OS figure to compare, then Already reserved for future approved leave, Available now, and Pending requests (separate, not reserved, not counted). Example: 30 credited, 8 used, 5 approved for later: type 22, available now is 17, and confirming 22 posts nothing. Type another amount and the card shows the exact signed difference that would post. If the records hold no history for the person, the starting figure is unknown: the card suggests no number, so check your own records. Recovery Leave shows the days spendable. The date starts at the one the system suggests: today in the person's own calendar, or the joining date for a first-time confirmation; an earlier date is accepted only when it can be rebuilt reliably. If the balances for a date cannot be loaded, the card says so and shows no figures for that date until you retry.
 2. Type the figures, up to 400 days. An empty box leaves that kind unconfirmed; 0 confirms zero. Confirm 0 and 0 for a new starter appears only while a fresh start is allowed: never after a confirmation was saved, and it never fills a Recovery zero when the person already has Recovery history. If Recovery is higher than the spendable days, give each extra part with its earned or expiry date, adding up exactly (an expired part cannot be added, and the earned date cannot be after the expiry date), or tick that you have no dates and the days stay unclassified for review. A lower Recovery figure is accepted only when it comes off one credit; otherwise the form says what is possible for those days. Some Recovery days have no reduction action in OS: leave the figure and tell the owner.
 3. Press Preview: the balance in the records, your figure, the exact difference, the date and the balance afterwards. What you previewed is exactly what is saved: if you change the date, a figure or the dates, or the result changes, the preview is discarded and you preview again (a preview also expires after 15 minutes). For dated Recovery parts it shows each part's earned and expiry date as the system works them out (an earned date alone takes its expiry from the Recovery window rule); if any part's date, amount or expired state is different when you save, nothing is saved and you preview again. Days already reserved are not subtracted again, and a match posts nothing. Do not approve a real request to test it.
-4. Give a reason when asked (always for a correction), tick the box and press Confirm. To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.
+4. Give a reason when asked (always for a correction), tick the box and press Confirm. If a figure you typed differs from the records, the button says Send to a second reviewer instead: a different HR Admin approves it before anything is posted (see A leave balance change needs a second reviewer). To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.
 5. Recovery days without dates show a section on the same card. Enter each part's earned or expiry date and press Preview classification: it shows each part, the spendable Recovery days before and after, and what the later expiry run records. A part that has already expired is not spendable and you must tick that part yourself; nothing is ticked for you. Give the reason and press Classify these days. It happens once and never adds days twice. If the connection drops while saving, press the same button again: a save that already went through comes back as Already saved with the saved figures and posts nothing more; if the card says the request was already used for different figures, open the Leave card to check what was saved before trying again. Annual Leave confirmation stays available meanwhile.
 
 ## Change someone's job title or pay
@@ -143,7 +146,7 @@ An HR Admin confirms, once per person, the Annual Leave balance left and the Rec
 - links: Employees -> /employees
 - screens: /employees/[id]
 
-A job title and pay change is made in one form on the person's Employment tab, and the Compensation tab's Change salary button opens the same form. You choose the date it takes effect. A date of today or earlier, by the employee's own country calendar, applies now; a later date is scheduled and changes nothing until that day. The job title and pay are saved together or not at all, and allowances you do not edit are kept.
+A job title and pay change is made in one form on the person's Employment tab, and the Compensation tab's Change salary button opens the same form. You choose the date it takes effect. A date of today or earlier, by the employee's own country calendar, applies now; a later date is scheduled and changes nothing until that day. The job title and pay are saved together or not at all, and allowances you do not edit are kept. Nobody changes their own job or pay: another authorised person does it.
 
 1. Open the person and go to the Employment tab, or press Change salary on the Compensation tab.
 2. Enter the new job title and/or the new pay, and the date it takes effect.
@@ -189,7 +192,7 @@ Employment details and access are kept apart: saving an employee never changes a
 - links: Alerts -> /alerts
 - screens: /alerts
 
-Alerts is the HR work queue: contracts ending, probation reviews, document expiries, attendance exceptions, Recovery Leave alerts and AI suggestions waiting for a decision, in three groups: Needs action, Due soon and Acknowledged. Each row names the employee and company, what is wrong, its date and who acts next, with one button that opens the exact record. Mark as seen only records that you looked; the item stays until the record itself is fixed.
+Alerts is the HR work queue: contracts ending, probation reviews, document expiries, attendance exceptions, Recovery Leave alerts and AI suggestions waiting for a decision, in three groups: Needs action, Due soon and Acknowledged. Each row names the employee and company, what is wrong, its date and who acts next, with one button that opens the exact record. Mark as seen only records that you looked; the item stays until the record itself is fixed. Ends of employment cannot be marked.
 
 1. Open Alerts and narrow it by company or type if you need to.
 2. Press the button on a row. It opens the exact record: the renewal form, the Employment tab, or the register on that day.
@@ -233,7 +236,7 @@ A register row whose clock-in started on an earlier day shows "Since 14 Dec, 9 A
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is "Open clock", never counted; half days are not flagged. HR Admin can open Review (next topic). A reviewed row shows "Reviewed: kept (no leave restored)", "Reviewed: restored half a day" or "Reviewed: restored one day" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.
+A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is "Open clock", never counted; half days are not flagged. HR Admin can open Review (next topic); the manager confirms the work first. A reviewed row shows "Reviewed: kept (no leave restored)", "Reviewed: restored half a day" or "Reviewed: restored one day" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.
 
 ## Review work done on approved leave
 - id: people-attendance-review-work-on-leave
@@ -243,9 +246,9 @@ A row can say "Recorded work (8h 10m) on approved Annual Leave" (or Recovery Lea
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-Only an HR Admin of the person's company can do this. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.
+Only an HR Admin of the person's company can do this, never for their own leave. The manager confirms the work first, on Approvals; HR restores at most that. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.
 
-1. Choose Review and read the facts.
+1. Choose Review and read the facts, including the Manager's confirmation line. If it says the manager has not confirmed yet, ask them to confirm on Approvals first: until then you can only Keep.
 2. If the day can be changed, choose Keep (no leave given back), Restore half (0.5 day) or Restore one day, and enter the reason. The reason is required and kept in the audit history.
 3. Choose Continue, read the sentence, then Confirm. If the day's records changed after you opened it, reload and review again. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified. The row then says Reviewed (kept, restored half a day or restored one day); it stays in Needs review only if a Recovery window for that day still waits for HR to verify it, which is a separate check.
 4. If the panel says "Review only", no change can be made there. This covers Recovery Leave, half days, any public holiday (even one that was charged), days paid from more than one source, work that may already be covered by Recovery credit (a window with no credit, request or entitlement does not count), an open clock, overlapping or edited records and requests already adjusted. The panel gives each reason in plain words. Speak to the person and use HR's normal adjustment process.
@@ -275,7 +278,7 @@ Onboarding is one page for one person, opened when you add an employee. It lists
 - links: Employees -> /employees
 - screens: /employees/[id]
 
-Use Correct pay record on the Compensation tab's history when an entry was wrong, for example the current salary entered with the joining date. Use Update pay for real raises, promotions and scheduled changes. The correction changes that entry in place; the original values stay in the audit trail with your reason and the date. HR Admin or Finance of the employee's company can correct a record.
+Use Correct pay record on the Compensation tab's history when an entry was wrong, for example the current salary entered with the joining date. Use Update pay for real raises, promotions and scheduled changes. The correction changes that entry in place; the original values stay in the audit trail with your reason and the date. HR Admin or Finance of the employee's company can correct a record, but never their own.
 
 1. Open the person's Compensation tab and find the entry in the history.
 2. Press Correct pay record on that entry and change the amount, the allowances or the effective date.
@@ -295,24 +298,24 @@ A payroll run is held when it has a leave-encashment line, which is a number of 
 
 1. Open the run. Days of leave encashment are shown as "N days - amount pending" and are left out of every money total; the totals say "partial". Re-checking does not turn those days into money.
 2. If the message says a leave entry was added after the run was generated and the run is a draft, press Re-check for new lines. It adds the missing line once. Pressing it again adds nothing.
-3. If the run is already submitted or approved, Re-check is not offered. While it still waits for approval, reject it so that Finance can start again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.
+3. If the run is already submitted or approved, Re-check is not offered. While it still waits for the Finance check or the final approval, it is returned with a reason so that HR can prepare it again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.
 4. The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again. Rejecting or deleting only restarts the run. The money value of leave encashment needs a separate rule that has not been agreed, so ask the owner.
 5. A run that was already marked as sent stays as history, with its original sent date. Days on it are a quantity, not a payment, and this page does not confirm that anything was paid.
 
-## A payroll run is submitted but no approver has it
+## A payroll run is submitted but Finance does not have it
 - id: people-payroll-not-with-approver
 - area: people
 - status: published
-- keywords: payroll submitted nobody approving; payroll stuck submitted; send for approval; payroll not in approvals; payroll run not with approver; approver cannot see payroll run
+- keywords: payroll submitted nobody approving; payroll stuck submitted; send to finance; send for approval; payroll not in approvals; payroll run not with finance; finance cannot see payroll run
 - links: Payroll -> /payroll
 - screens: /payroll/[id]
 
-Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.
+Rarely, a payroll run shows as submitted but never reached Finance, because the connection dropped while it was being submitted. An HR Admin sends it from the run's own page.
 
-1. Open Payroll and open the run. If it was never sent to an approver, the page says "Ready to send for approval." and shows Send for approval (the line goes away while the send is in progress).
-2. Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.
-3. If the page says "We couldn't confirm the change. Refresh to check the status.", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.
-4. The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason.
+1. Open Payroll and open the run. Where this run stands says "With HR (submitted, not yet with Finance)" and the page shows Send to Finance.
+2. Press Send to Finance once. The run goes to Finance for its check; its lines and amounts are not changed.
+3. If the page says "We couldn't confirm the change. Refresh to check the status.", refresh before pressing anything again. Once the run is with Finance the button is no longer shown.
+4. The button is not shown for a run that already has a decision, an approval or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason.
 
 ## Things a leaver has not handed back
 - id: people-leaver-asset-returns
@@ -324,7 +327,339 @@ Rarely, a payroll run shows as submitted but was never sent to an approver, beca
 
 A laptop, phone or card issued to one person is tracked on the Assets page, which is separate from stock and project equipment. A leaver's profile shows what has not been handed back.
 
-1. Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner.
+1. Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner; the End of employment card lists it under Next steps.
 2. Press Return when it is handed back. The page reports the result only after it is saved; a refusal is shown as a refusal.
-3. In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows "Total not available" instead of one combined total.
-4. The leave-encashment daily rate shows who saved it and when; a later rate replaces it and both stay in the audit history.
+3. In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows "Total withheld" instead of one combined total.
+4. The Daily rate entered for exit leave shows who saved it and when; a later rate replaces it and both stay in the audit history. The reviewed statement itself is explained in The final settlement statement.
+
+## What a leave request will use, and advance leave
+- id: people-leave-preview-advance
+- area: people
+- status: published
+- keywords: what will my leave use; days charged; back at work date; leave shortfall; provisional balance; advance leave; not enough leave days; borrow leave; leave before it is earned; notice before leave
+- links: New leave request -> /leave/new
+- screens: /leave/new
+
+When you choose the type and dates, the new request page shows What this request uses: the days charged, the day you are back at work, your balance now, what is waiting or already booked, what would be left, and who decides first. If HR has not confirmed your balance yet, the figures say Provisional. If you need more Annual Leave than you have, you can ask for the extra days as advance leave, up to 10 days outstanding at any one time. An HR Admin must agree to an advance as well as your approver.
+
+1. Open New leave request and choose the leave type and the dates. The panel fills in by itself. If it says it could not load, press Try again: that is a loading problem, not a zero balance.
+2. If the page shows an advance leave notice, read the figures and tick the box that says you are asking for those days as advance leave. Advance leave stays as a negative balance until you earn it back. It is never turned into unpaid leave or a wage deduction automatically.
+3. If the advance would go above the limit, the page says so with the figures and the request cannot be sent. Shorten it or talk to HR.
+4. A planning reminder may appear for longer leave: 7 days' notice for 3 to 5 days off, 14 for 6 to 14, and 30 for 15 or more. It is advice only; urgent and short-notice requests can still be sent.
+5. If the request is refused or fails, everything you typed is still there. After you send a request with an advance, My Leave shows "Waiting for HR to agree to the advance" until an HR Admin agrees; your approver cannot approve it before then. If HR does not agree, the request cannot be approved as it is: cancel it and send a shorter one.
+
+## Recovery Leave: which days are charged, and the limit per break
+- id: people-recovery-leave-days
+- area: people
+- status: published
+- keywords: recovery leave days charged; recovery leave limit; three days recovery; recovery break; recovery with annual leave; recovery exception; public holidays not entered; holiday calendar missing; rest days recovery
+- links: New leave request -> /leave/new; My Leave -> /leave
+- screens: /leave/new
+
+Recovery Leave is charged on your scheduled workdays only: rest days and public holidays inside the dates are not charged. One Recovery break on its own can hold up to three working days, half days included. Joined to Annual Leave, the whole break can hold up to ten Recovery days. Requests either side of rest days or public holidays count as one break until you are really back at work. A longer break needs an exception: your manager decides the request and an HR Admin decides the exception.
+
+1. Open New leave request, choose Recovery Leave and the dates, and read the days charged in What this request uses.
+2. If the dates hold only rest days or public holidays, the page says there are no days to charge: choose other dates.
+3. If the page says no public holidays have been entered for a year, nothing was sent. An HR Admin enters that year's holidays; until then choose dates in a year that has them, or ask HR.
+4. If the break is over the limit, the page shows the days in the break and the usual limit, with a box Reason for the exception. Shorten the request, or type the reason and send it: the button stays off until a reason is typed.
+5. My Leave then shows "Waiting for HR to decide the Recovery Leave exception", and your approver cannot approve the request until HR approves the exception. One request cannot ask for both advance Annual Leave and a Recovery exception: shorten it, or split the dates into two requests.
+
+## Leave requests waiting for HR: name a reviewer, agree to an advance, decide a Recovery exception
+- id: people-leave-waiting-for-hr
+- area: people
+- status: published
+- keywords: leave requests waiting for HR; name reviewer; name a reviewer for leave; leave request stuck; reviewer left the company; reviewer account not active; waiting for reassignment; agree to the advance; decline the advance; approve the exception; decline the exception; recovery leave exception decision
+- links: Approvals -> /approvals
+- screens: /approvals
+
+An HR Admin sees Leave requests waiting for HR on Approvals when a leave request in their company cannot move until HR does something. HR does not approve or reject the request there: its reviewer still decides it. HR names a reviewer when the present one cannot act, agrees to or declines advance Annual Leave, and decides a Recovery Leave exception. You cannot do any of these on your own request: another HR Admin does.
+
+1. Open Approvals. The section appears only when something is waiting for HR. If it says it could not load, that is a loading problem, not an empty list: try again.
+2. Waiting for reassignment: choose the Reviewer, type Why a reviewer is being named and press Name reviewer. The list holds only people who may already see that person's leave: a CEO or CTO for the company, or someone above the person in the reporting line. You cannot name yourself or the person who sent the request.
+3. If the page says nobody can be named yet, a System Administrator gives the CEO or CTO role in People & Access, or an HR Admin records the person's manager on their profile.
+4. Advance Annual Leave: press Agree to the advance, or type a note and press Decline the advance. The employee and the manager see the note, and the decision cannot be changed.
+5. Recovery Leave exception: read the days in the break, the usual limit and the reason given, type the Reason for your decision, and press Approve the exception or Decline the exception. After a decline the request cannot be approved as it is.
+
+## Leave requests that also need your agreement (HR or Finance)
+- id: people-leave-second-agreement
+- area: people
+- status: published
+- keywords: leave requests that also need your agreement; leave needs finance; leave needs HR agreement; finance must agree; HR must agree; leave in probation; late leave request; leave after payroll submitted; agree to leave; decline leave review; why can I not approve this leave
+- links: Approvals -> /approvals
+- screens: /approvals
+
+Some leave requests need a second agreement before their reviewer can approve them: leave that starts in probation or was asked for more than seven days after it started (an HR Admin agrees), and leave in a month whose payroll has already left draft (Finance agrees). Agreeing approves nothing: the reviewer still decides. Your decision covers exactly the months listed. You cannot agree to your own request.
+
+1. Open Approvals. The section Leave requests that also need your agreement appears only when one is waiting for you. If it says it could not load, that is a loading problem, not an empty list: try again.
+2. Read why it needs you and, for Finance, the months and where each month's payroll stands. Then press Agree. To decline, type a note first: the manager's view does not show it, so tell the employee the reason yourself, in private. No medical or private details.
+3. If the page says "Payroll changed. Review the updated months before deciding.", nothing was saved. Press Refresh the months, read the list again, then decide.
+4. Finance: for every month, choose what you found; nothing is chosen for you. A known or unresolved difference puts that month's payroll on hold. For a month already sent, give your own figure only after confirming it was paid; HR confirms the leave record before it is carried (see Leave pay differences).
+5. After a decline the request is kept and cannot be approved as it is. A reviewer who presses Approve too early is told which agreement is missing.
+
+## Recovery Leave credits: last usable date, hold, release and extend
+- id: people-recovery-credit-hold-extend
+- area: people
+- status: published
+- keywords: recovery leave credits; last usable date; recovery credit expiry date; put credit on hold; hold recovery credit; release the hold; extend recovery credit; recovery credit on hold; credits with no last usable date
+- links: My Leave -> /leave; Employees -> /employees
+- screens: /employees/[id]
+
+Each Recovery Leave credit that still has days is listed with its last usable date: for yourself on My Leave, under Your Recovery Leave credits, and for an employee on the Leave tab of their profile, under Recovery Leave credits. Credits with no date recorded are listed apart and no date is made up for them. An HR Admin of the company can put a credit on hold while it is reviewed, release the hold, or record an extension, each with a reason. Nobody changes their own credits: another HR Admin does.
+
+1. To see your own credits, open My Leave. A credit on hold, or one past its last usable date, says so. If the card says it could not load, that is a loading problem, not an empty list.
+2. HR Admin: open the employee's profile, then the Leave tab, and find the credit under Recovery Leave credits.
+3. Press Put on hold and type why. A credit on hold is not removed by expiry while HR reviews it.
+4. Press Release the hold and type how the review ended.
+5. Press Extend, enter the New expiry date (the first date the credit can no longer be used; the last usable date is the day before) and the reason, naming the document or decision it rests on, then press Record the extension. Extend is not offered for a credit with no date or one whose history needs review.
+
+## Confirm work a team member did on approved leave
+- id: people-work-on-leave-manager-confirm
+- area: people
+- status: published
+- keywords: work recorded on approved leave; confirm work on leave; team member worked on leave; half a day worked; whole day worked; no work to count; manager confirmation of leave work
+- links: Approvals -> /approvals
+- screens: /approvals
+
+If someone who reports to you has recorded work on a day of approved Annual Leave, Approvals shows it under Work recorded on approved leave. You say how much of the day was really worked. HR then decides whether to give leave back, and can give back at most what you confirmed. A clock-in alone gives nothing back.
+
+1. Open Approvals and find Work recorded on approved leave.
+2. For the day, choose No work to count, Half a day or The whole day.
+3. Write what the work was. It is required and HR sees it.
+4. Press Confirm. It cannot be changed afterwards, so check with the person first if you are unsure.
+5. If the list says it could not load, reload the page; that is not the same as nothing to confirm.
+
+## A leave balance change needs a second reviewer
+- id: people-balance-second-reviewer
+- area: people
+- status: published
+- keywords: second reviewer; waiting for a second reviewer; send to a second reviewer; approve balance change; use these figures; return unused days; give back unused leave; leave cut short; balance adjustment approval
+- links: Employees -> /employees
+- screens: /employees/[id]
+
+A manual change to someone's leave balance is prepared by one HR Admin and approved by a different HR Admin of the same company. Nothing is posted until the second person approves, and it is posted once. Nobody prepares or approves a change to their own balance. Confirming a balance that already matches the records needs one HR Admin only. Return unused days gives back days of a leave that has already started, in the same way.
+
+1. Preparer: on the person's Leave tab, open Confirm leave balances, type the figure and preview. If it differs from the records, enter the reason and a reference and press Send to a second reviewer.
+2. Reviewer, a different HR Admin: open the same card, which says Waiting for a second reviewer and shows what would change, who prepared it and why. Press Use these figures, read the preview and press Approve and confirm.
+3. To return days of a leave that has started, press Return unused days on that request and enter the days, the reason and a reference. A different HR Admin presses Approve, or Reject with a note. The same time is never returned twice.
+4. The preparer can press Withdraw while it waits. If the balance changed in the meantime the approval is refused: prepare it again.
+5. If your company has only one HR Admin, a balance cannot be changed until there is a second: tell the System Administrator. On AI Suggestions, Authorize also sends the change to a second HR Admin and posts nothing by itself.
+
+## End someone's employment
+- id: people-end-employment
+- area: people
+- status: published
+- keywords: end employment; terminate employee; termination; resignation; last day; last working day; employee leaving; offboarding; access cutoff; schedule an exit
+- links: Employees -> /employees
+- screens: /employees/[id]
+
+An HR Admin ends someone's employment from the End of employment card on the person's Overview, not from the profile form. You enter the last day, when access to the system ends, and the reason, and you see what it will do before you confirm. A last day in the future is only scheduled: nothing changes until the day after it. Saving other profile details never ends or re-dates employment. You cannot end your own employment: another HR Admin does it.
+
+1. Open the person and find End of employment on the Overview. Press End employment.
+2. Enter Last day of employment, the date and time under Access to the system ends (it starts at the end of the last day), and the reason.
+3. Press Review the impact and read What this will do: Recovery Leave that will be lost, the Annual Leave balance, open leave requests, direct reports, things not handed back, and anything that would stop the account being closed.
+4. Confirm. A last day of today or earlier ends employment now; a later one shows as Scheduled.
+5. Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave booked after the last day and the Final settlement.
+
+## Cancel a scheduled exit, or apply one that is past its date
+- id: people-scheduled-exit
+- area: people
+- status: published
+- keywords: cancel exit; cancel scheduled exit; employee staying after all; withdrew resignation; exit past its date; access cutoff not applied; apply now; ends of employment alert
+- links: Employees -> /employees; Alerts -> /alerts
+- screens: /employees/[id]; /alerts
+
+An HR Admin can cancel a scheduled exit until it takes effect: employment continues as before and the record stays in the history as cancelled. If an exit's day has passed and it has not been applied yet, the card shows Overdue or Access cutoff overdue, and Alerts lists it under Ends of employment. Those alerts cannot be marked as seen: they clear when the exit is applied or cancelled.
+
+1. Open the person's Overview and find End of employment.
+2. To cancel, press Cancel the scheduled exit, say why, and press Yes, cancel the scheduled exit.
+3. If it is overdue, press Apply now. It is applied once, however many times it is pressed.
+4. If Alerts says the access cutoff is blocked, the account could not be closed because the person is the only holder of something. A System Administrator sorts that out in People & Access.
+5. To change the date of a scheduled exit, cancel it and record it again.
+
+## Correct an exit date that was recorded wrongly
+- id: people-correct-exit-date
+- area: people
+- status: published
+- keywords: correct exit date; wrong last day; wrong termination date; change last day; fix leaving date; exit date correction; correction waiting for review
+- links: Employees -> /employees
+- screens: /employees/[id]
+
+If a leaver's last day was recorded wrongly, an HR Admin asks for a correction and a different person approves it: another HR Admin, the CEO or the CTO of the company. The recorded day changes only on approval, and the original day is kept in the history. The person who asked cannot approve their own correction.
+
+1. Open the leaver's Overview, find End of employment and press Correct exit date.
+2. Enter the Corrected last day (a day that has already passed) and the Reason and evidence, then press Review the impact.
+3. Tick that you have read the impact and press Send for review. The card says the correction is waiting for review.
+4. The reviewer opens the same card and approves or rejects it; a note is needed to reject. The person who asked can press Withdraw the correction.
+5. If nobody else in your company can review it, it stays waiting: ask the owner who should review.
+
+## Rehire someone who left, and review their access
+- id: people-rehire
+- area: people
+- status: published
+- keywords: rehire; re-hire; returning employee; employee coming back; reinstate employee; new employment period; access review; reactivate account after rehire; cannot reactivate account
+- links: Employees -> /employees; People & Access -> /people-access
+- screens: /employees/[id]; /people-access
+
+A returning employee keeps the same record and starts a new employment period. An HR Admin records the rehire on the person's Overview. Nothing comes back by itself: Recovery Leave lost when they left is not returned, and the account stays closed until a System Administrator has reviewed their roles and module access. An account cannot be reactivated for someone whose employment has ended until HR records the rehire.
+
+1. HR Admin: open the leaver's Overview, press Rehire this person, enter the New start date and the reason, and press Confirm the rehire.
+2. If Annual Leave was left from the earlier period, the card says its payment is not tracked and that HR and Finance must reconcile it. Agree it with Finance, fill in What HR and Finance agreed and press Record the reconciliation. Until then the person cannot ask for Annual Leave.
+3. System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.
+4. On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.
+5. Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual.
+
+## When a screen says Your access has ended
+- id: people-access-ended
+- area: people
+- status: published
+- keywords: your access has ended; account can no longer use the system; access ended; locked out after leaving; cannot sign in after leaving; access removed
+- links: People & Access -> /people-access; Employees -> /employees
+- screens: /people-access
+
+When someone's access ends, at the time HR recorded for the end of their employment or because their account was suspended or deactivated, the next page they open says Your access has ended: This account can no longer use the system, with a Sign out button. No reason or date is shown. Nothing they were working on in that window was saved after access ended. If it looks like a mistake, the person contacts HR or a System Administrator.
+
+1. HR Admin: check the End of employment card on the person's profile for the recorded last day and the time access ends.
+2. System Administrator: check the person's account in People & Access.
+3. If the person was rehired, the account is reactivated only after the access review is recorded (see Rehire someone who left, and review their access).
+
+## Ask for a correction to your own record (HR and Finance staff)
+- id: people-own-correction-request
+- area: people
+- status: published
+- keywords: correct my own record; hr own correction; finance own correction; cannot change my own pay; cannot change own record; own salary correction; corrections to a colleague's own record; name reviewer; mark as corrected
+- links: Employees -> /employees; Approvals -> /approvals
+- screens: /employees/[id]; /approvals
+
+HR and Finance staff correct other people's records, never their own. If your own attendance, leave balance, employment detail or pay input is wrong, you ask for a correction from your own record. Your current reporting manager decides it, and then a different authorised person makes the correction. Extra roles or temporary cover do not change this.
+
+1. On your own record, open the Employment tab and find A correction to your own record. Press Ask for a correction.
+2. Say what it is about, which record, what is recorded now, what it should be, the date it applies from and the reason. Read the effect shown and send it. Withdraw request is available while it waits.
+3. Manager: open Approvals, find Corrections to a colleague's own record, and press Approve, or Decline with a note.
+4. If the person has no manager who can decide, another HR Admin presses Name reviewer and chooses a manager or executive of the company. The HR Admin who names the reviewer does not decide.
+5. After approval, HR (or Finance for a pay case) makes the correction with the usual tool, then presses Mark as corrected and says where it was made.
+
+## Giving an HR role: one company, or all companies
+- id: people-roles-all-companies
+- area: people
+- status: published
+- keywords: hr role; assign hr role; all companies role; role for every company; global role; give myself a role; my own role; absence cover role; cover for finance; temporary cover; country only role
+- links: People & Access -> /people-access
+- screens: /people-access
+
+A System Administrator gives HR roles in People & Access, for a named company. A role for every company is a separate, deliberate choice: you choose All companies and tick a confirmation before the button can be pressed. Nobody can give themselves a role or widen their own: another System Administrator does it. A role that names a country but no company gives no company access until companies are named.
+
+1. Open People & Access, choose the person and open HR roles.
+2. Choose the role and the company. A company must be chosen.
+3. Only if the person really needs every company, now and later: choose All companies, tick the confirmation and press the button, which then names all companies.
+4. For cover while someone is away, give the substitute only the role needed, for the one company, on their own account. Set yourself a reminder: the role is not removed automatically. Remove it at handover and check it has gone.
+5. If a save is refused, your choices are kept: read the message before trying again.
+
+## Reporting manager rules
+- id: people-reporting-line-rules
+- area: people
+- status: published
+- keywords: change reporting manager; change my own manager; my own manager; reporting circle; circular reporting; manager change; cannot be their own manager
+- links: People & Access -> /people-access; Approvals -> /approvals
+- screens: /people-access
+
+An HR Admin sets a person's reporting manager in People & Access, on the Job & department tab. Nobody changes their own manager: another HR Admin does it. A person cannot be their own manager, and a change that would make a circle of managers is refused. The manager on record is the one who decides an HR or Finance colleague's own correction request.
+
+1. Open People & Access, choose the employee and open Job & department.
+2. Choose the Reporting manager and press Save job details.
+3. If the page says the chosen manager's reporting line already contains a circle, correct that line first.
+4. If it is your own manager that needs changing, ask another HR Admin.
+5. When a manager is changed, that person's leave requests still waiting with the former manager move to the new manager straight away, and the former manager can no longer decide them. If the new manager cannot decide (no active account, or has left), the request is kept and an HR Admin names a reviewer on Approvals, under Leave requests waiting for HR.
+
+## Leave pay differences: confirm, verify, carry and correct
+- id: people-leave-pay-differences
+- area: people
+- status: published
+- keywords: leave pay differences; leave pay difference; pay difference from leave; carried correction; leave pay correction; recovery from pay; owed to the employee; source and correction; withdraw this figure; confirm recorded correctly; payroll on hold leave; release the approved run; cannot edit payroll line; cannot delete payroll line
+- links: Approvals -> /approvals; Payroll -> /payroll
+- screens: /approvals; /payroll/[id]
+
+When leave changes pay for a month already paid, Finance records its own verified figure and the app carries it once, as a locked line, to the next payroll run. The app works out no amount and deducts nothing by itself. HR confirms the leave record first and sees no amount. A carried line cannot be edited or deleted on the run: a wrong figure is withdrawn with a reason. A recovery needs who authorised it. HR and Finance on one correction are two different people.
+
+1. HR Admin: open Approvals, Leave pay differences. Check the leave's type, dates and days, then press Confirm: recorded correctly, or Dispute with a note. You approve no amount.
+2. Finance: in the same section choose What you found, confirm the month was paid, check your figure and press Save. If you confirmed or agreed to that leave as HR, the page says a Finance colleague does this instead.
+3. On the run the line reads Recovery from pay or Owed to the employee, with Source and correction. There is no Edit or Delete.
+4. Wrong figure: Finance presses Withdraw this figure and gives the reason, then records the right one. On an approved run this is refused: enter the correction by hand on the next payroll.
+5. A month on hold: Finance settles the difference here, returns the run, or releases an approved run as approved with a reason and reconciles after payment.
+
+## If you disagree with a leave pay difference or a pay correction
+- id: people-pay-concern
+- area: people
+- status: published
+- keywords: disagree with pay; disagree with deduction; pay correction wrong; leave pay difference wrong; raise a concern about pay; dispute a deduction; who decides a pay dispute; escalate pay concern; take it to the CEO; complain about payroll
+- links: Approvals -> /approvals
+- screens: /approvals
+
+If you think a leave pay difference or a pay correction is wrong, raise it with HR or Finance in the usual way. HR checks the facts of the leave and Finance checks the calculation. If you still disagree, or the matter is beyond what HR and Finance may decide, HR or Finance takes it to the CEO or the CTO. You do not escalate to an executive yourself, and there is no button for it in the app.
+
+1. Tell HR or Finance what you think is wrong and why. Nothing is deducted or paid by the app itself in the meantime.
+2. HR checks how the leave is recorded: its type, dates and days. If the record is wrong, HR disputes it and Finance carries nothing.
+3. Finance checks the figure. A wrong figure is withdrawn with a reason and the right one recorded; approved and sent payroll is not changed.
+4. If you still disagree, say so to HR or Finance. They take it to the CEO or the CTO and tell you the outcome.
+
+## Payroll: HR prepares and submits the month
+- id: people-payroll-review
+- area: people
+- status: published
+- keywords: payroll run; start a new run; submit to finance; who starts payroll; who submits payroll; HR prepares payroll; generate lines; re-check for new lines; not given a salary line; payroll company; payroll for another company; payroll returned; prepare a replacement
+- links: Payroll -> /payroll
+- screens: /payroll; /payroll/[id]
+
+Payroll works one company at a time. An HR Admin prepares the month and submits it to Finance. One Finance person checks it and forwards it. The CEO or the CTO gives the one final approval. Finance then has the payment made outside the app and marks the run as sent. HR enters no amounts and approves nothing.
+
+1. HR Admin: open Payroll, choose the Company if asked, and under Start a new run press Generate lines. Every employee gets a line or is listed with the reason.
+2. Check the roster, joining and leaving dates, leave and changes. Press Re-check for new lines if records changed since, or if the page says a leave pay correction is due: the run cannot be submitted until you do.
+3. Press Submit to Finance. People listed under Needs Finance review go with the run: Finance decides them. Where this run stands shows who has the run and what happens next.
+4. If nothing was sent because nobody in Finance can check the run, the draft is kept. A System Administrator gives the Finance role for the company to an alternate in People & Access.
+5. If the run comes back, read the reason on the run and press Prepare a replacement. The returned run stays on record and pays nothing.
+
+## Payroll: the Finance check and the final approval
+- id: people-payroll-check-approve
+- area: people
+- status: published
+- keywords: finance check payroll; check and forward payroll; approve payroll; CEO approve payroll; CTO approve payroll; return payroll with a reason; payroll runs in approvals; needs finance review; record the decision; payroll changed after check; mark as sent; cannot approve own payroll
+- links: Approvals -> /approvals; Payroll -> /payroll
+- screens: /payroll/[id]; /approvals
+
+After HR submits a payroll run, one Finance person checks it and forwards it, and the CEO or the CTO approves it once. Both executives see the same run; the first decision is the decision. A run is decided on its own page, where the figures are. Nobody checks or approves a run they prepared, submitted or checked, or one that changes their own pay: the page says who else can.
+
+1. Open Approvals, find Payroll runs and press Open the run to decide. Read Where this run stands and the totals by currency.
+2. Finance: under Needs Finance review, choose Pay this amount as salary on this run or No salary line on this run for each person, give the reason and press Record the decision. Then press Checked: forward to the CEO or CTO. No second Finance signature is needed.
+3. CEO or CTO: press Approve this payroll run. If the figures changed after the Finance check, or Finance recorded a leave pay difference for the month that is not settled, the run cannot be forwarded or approved: return it, or Finance settles the difference in Approvals.
+4. To send it back, press Return with a reason and type the reason. HR reads it and prepares the run again.
+5. After approval, Finance has the payment made outside the app and presses Mark as sent. Sent is not paid: the app holds no payment confirmation.
+
+## The payroll reconciliation file
+- id: people-payroll-reconciliation-file
+- area: people
+- status: published
+- keywords: payroll file; payroll download; reconciliation file; payroll csv; export payroll; bank file; payroll export; proof of payment; mark as sent
+- links: Payroll -> /payroll
+- screens: /payroll/[id]
+
+Once a payroll run is approved, its page offers Download reconciliation file (CSV). It lists every line and every person left out, with the reasons and who prepared, approved and authorised the run. It is for checking the run against your own records. It is not a bank file and it does not show that anyone was paid. Marking a run as sent records that the file was passed on, not a payment.
+
+1. Open the approved or sent run and find Reconciliation file.
+2. Press Download reconciliation file (CSV). Each download is a numbered version, and the page lists the versions already downloaded.
+3. Before a run is approved there is no file: the page says one becomes available once the run is approved.
+4. To correct something after approval, add a line with a reason on a later run; the approved run stays as it is. If the page says the file is on hold, Finance first settles the leave pay difference in Approvals.
+
+## The final settlement statement
+- id: people-final-settlement
+- area: people
+- status: published
+- keywords: final settlement statement; end of service; exit leave pay; withheld; total withheld; approve settlement; finance check; settlement version; payment not tracked; approve as liability
+- links: Employees -> /employees
+- screens: /employees/[id]
+
+A leaver's Final settlement card is on their Compensation tab. It is an estimate until three different people have reviewed a saved version: an HR Admin confirms dates and balances, Finance checks it, and a CEO or CTO approves it as an amount owed. A figure that cannot be relied on is shown as Withheld with who resolves it, never as zero. Approval does not record a payment: payment is not tracked in OS.
+
+1. HR Admin: under Validated methods, record who validated the calculation for the company and country. Until then exit leave pay and the end-of-service benefit are withheld.
+2. HR Admin: resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.
+3. Finance, not the same person: read For Finance to check and the claims lists, then press Record Finance check. A claim on a payroll run that was sent is not proof of payment and is not added again.
+4. CEO or CTO, a third person: tick the sentence and press Approve as liability. It is refused while anything is withheld.
+5. If the record changes afterwards, the card says the version no longer matches: review is reopened and saving makes a new version. Earlier ones stay under Saved versions. Final salary, notice pay and other deductions are worked out by Finance outside OS.

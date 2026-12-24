@@ -1,232 +1,312 @@
-import { computeFinalSettlement, type EosbPolicyPayload } from "@enginious-hr/domain";
-import { checkPolandTerminationSettlementReadiness } from "@/lib/actions/polandTermination";
+import { SETTLEMENT_VERSION_STATUS_LABELS } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
 import { Alert } from "@/components/ui/alert";
 import { LoadError } from "@/components/workspace/states";
+import {
+  changedInputsText,
+  isSettlementView,
+  money,
+  nextStep,
+  runLabel,
+  when,
+  type SettlementClaim,
+  type SettlementFigures,
+  type SettlementItem,
+  type SettlementValidation,
+  type SettlementVersion,
+} from "@/lib/hr/settlementStatement";
 import { SettlementRateForm } from "./settlement-rate-form";
 import { AcknowledgePolandExcessButton } from "./acknowledge-poland-excess-button";
 import { ConfirmPolandManualReconciliationButton } from "./confirm-poland-manual-reconciliation-button";
+import { ApproveSettlementForm, FinanceCheckForm, MethodValidationForm, ReopenSettlementForm, SaveSettlementVersionForm } from "./settlement-statement-forms";
 
-// UAE settles at basic salary (computeFinalSettlement's default — no
-// override needed). Saudi and Poland require a different, statutory wage
-// basis this system has no way to compute automatically; §5 of the Phase 2b
-// correction round requires blocking rather than guessing it.
-const COUNTRIES_REQUIRING_STATUTORY_RATE = new Set(["SA", "PL"]);
+// Saudi Arabia and Poland use a daily rate entered for the person (termination_settlement_inputs); every other country uses the divisor a reviewer validated.
+const COUNTRIES_WITH_ENTERED_RATE = new Set(["SA", "PL"]);
 
-export async function FinalSettlementSection({
-  employeeId,
-  countryCode,
-  hireDate,
-  terminationDate,
-}: {
-  employeeId: string;
-  countryCode: string;
-  hireDate: string;
-  terminationDate: string;
-}) {
+/**
+ * Final settlement on the Compensation tab. Every figure, every unresolved item and every permission comes from the database
+ * (final_settlement_view, migration 20270126000800): this component only lays them out. A figure that is missing or not validated is shown as
+ * withheld with who resolves it, never as zero. Estimate, approved liability, sent and paid are kept apart; payment is not tracked in OS.
+ */
+export async function FinalSettlementSection({ employeeId, countryCode }: { employeeId: string; countryCode: string; hireDate?: string; terminationDate?: string }) {
   const supabase = await createClient();
-
-  const needsStatutoryRate = COUNTRIES_REQUIRING_STATUTORY_RATE.has(countryCode);
-  const isPoland = countryCode === "PL";
-
-  // Poland only — the actual gate is whether the termination true-up
-  // (lib/actions/polandTermination.ts, run right after terminate_employee())
-  // has COMPLETED for this exact termination date, read from the
-  // poland_termination_leave_reconciliations marker it writes. Deliberately
-  // NOT inferred from a live recomputation of the entitlement: a successful
-  // recomputation only proves the calculation is possible, never that the
-  // true-up actually ran (or ran successfully) and reconciled the ledger —
-  // see checkPolandTerminationSettlementReadiness's own doc comment.
-  const readiness = isPoland ? await checkPolandTerminationSettlementReadiness(supabase, employeeId, terminationDate) : null;
-  if (readiness && !readiness.ready) {
-    return (
-      <div className="space-y-3">
-        <Alert variant="destructive">{readiness.reason}</Alert>
-        {readiness.excessRequiringReview > 0 ? (
-          <AcknowledgePolandExcessButton employeeId={employeeId} />
-        ) : (
-          <ConfirmPolandManualReconciliationButton employeeId={employeeId} />
-        )}
-      </div>
-    );
+  const { data, error } = await supabase.rpc("final_settlement_view", { p_employee_id: employeeId });
+  if (error && /your own settlement statement/.test(error.message ?? "")) {
+    return <Alert>You cannot open your own settlement statement. HR Admin, Finance and an executive of your company prepare and review it.</Alert>;
+  }
+  if (error || !isSettlementView(data)) {
+    return <LoadError what="the final settlement" retryHref={`/employees/${employeeId}?tab=compensation`} note="No figure is shown because a missing input would change the total." />;
   }
 
-  const [
-    { data: compensation, error: compensationError },
-    { data: leaveBalance, error: leaveError },
-    { data: approvedClaims, error: claimsError },
-    { data: eosbPolicy, error: policyError },
-    { data: loans, error: loansError },
-    { data: settlementInput, error: inputError },
-  ] =
-    await Promise.all([
-      supabase
-        .from("compensation_details")
-        .select("base_salary, currency")
-        .eq("employee_id", employeeId)
-        .eq("is_current", true)
-        .maybeSingle(),
-      supabase.from("leave_balances").select("balance_days").eq("employee_id", employeeId).eq("leave_type_code", "annual").maybeSingle(),
-      supabase.from("reimbursement_claims").select("total_amount, currency").eq("employee_id", employeeId).eq("status", "approved"),
-      supabase.rpc("resolve_policy", { p_country_code: countryCode, p_policy_type: "end_of_service_benefit", p_as_of: terminationDate }),
-      // Every employee_loans row is treated as still outstanding — there's no
-      // "settled" status (HR deletes a record once it's repaid/netted, per
-      // that table's own add/delete-only design), so this is a live figure,
-      // not a point-in-time snapshot.
-      // Each record carries its own currency (the loan form accepts any); nothing in the database ties it to the salary currency.
-      supabase.from("employee_loans").select("loan_type, amount, currency").eq("employee_id", employeeId),
-      // Recovery Leave never appears here — leaveBalance above is scoped to
-      // leave_type_code = 'annual' only, and Recovery Leave has no leave_ledger
-      // row at all (it's comp_day_ledger-only), so it was already excluded
-      // from cash settlement before this correction; forfeit_recovery_leave_on_termination()
-      // (via terminate_employee()) is what actually clears its balance,
-      // without cash conversion, at termination.
-      needsStatutoryRate
-        ? supabase.from("termination_settlement_inputs").select("leave_encashment_daily_rate, entered_by, entered_at").eq("employee_id", employeeId).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-    ]);
-
-  // Every figure below feeds the total: with any input unreadable no estimate is shown (a missing loan or claim would silently change the total).
-  if (compensationError || leaveError || claimsError || policyError || loansError || inputError) {
-    return <LoadError what="the final settlement inputs" retryHref={`/employees/${employeeId}?tab=compensation`} note="No figure is shown because a missing input would change the total." />;
-  }
-
-  if (!compensation) {
-    return <Alert>No current compensation record on file — can&apos;t compute a settlement figure.</Alert>;
-  }
-
-  if (needsStatutoryRate && !settlementInput) {
-    return (
-      <div className="space-y-3">
-        <Alert variant="destructive">
-          This country requires a statutory leave-encashment wage basis for final settlement — Enginious cannot compute it
-          automatically. Settlement preparation is blocked until HR/Finance enters it below.
-        </Alert>
-        <SettlementRateForm employeeId={employeeId} />
-      </div>
-    );
-  }
-
-  // Who saved the statutory rate, and when (the database stamps both; the form never sends them). A name that cannot be read does not hide the figures: it says so.
-  let enteredByLabel: string | null = null;
-  if (needsStatutoryRate && settlementInput?.entered_by) {
-    const { data: person, error: personError } = await supabase.from("profiles").select("full_name, email").eq("id", settlementInput.entered_by).maybeSingle();
-    enteredByLabel = personError ? "a person whose name could not be loaded" : (person?.full_name || person?.email || "an unknown user");
-  }
-
-  const dailyRate = Number(compensation.base_salary) / 30; // simple monthly-to-daily approximation, not a country-specific working-day convention
-  const leaveEncashmentDailyRate = needsStatutoryRate ? Number(settlementInput?.leave_encashment_daily_rate) : undefined;
-  // Claims are stored in the currency they were made in. Only those in the salary currency can enter the salary-currency total; the rest are listed per currency and the combined total is withheld (no exchange rates exist).
-  const claimTotals = new Map<string, number>();
-  for (const c of approvedClaims ?? []) claimTotals.set(c.currency, (claimTotals.get(c.currency) ?? 0) + Number(c.total_amount));
-  const pendingApprovedReimbursements = claimTotals.get(compensation.currency) ?? 0;
-  const otherCurrencyClaims = [...claimTotals].filter(([cur]) => cur !== compensation.currency);
-  const claimsInMixedCurrencies = otherCurrencyClaims.length > 0;
-  // Same rule for loans and cash advances: only salary-currency records are deducted from the salary-currency figures; each record in another currency is listed as it is (no exchange rate, no netting) and the combined total is withheld.
-  const outstandingLoans = (loans ?? []).filter((l) => l.currency === compensation.currency).reduce((sum, l) => sum + Number(l.amount), 0);
-  const otherCurrencyLoans = (loans ?? []).filter((l) => l.currency !== compensation.currency);
-  const loansInMixedCurrencies = otherCurrencyLoans.length > 0;
-  const loanKind = (t: string) => (t === "cash_advance" ? "Cash advance" : "Loan");
-  const otherCurrencyClaimRecords = (approvedClaims ?? []).filter((c) => c.currency !== compensation.currency);
-  const totalWithheld = claimsInMixedCurrencies || loansInMixedCurrencies;
-
-  const result = computeFinalSettlement({
-    hireDate,
-    terminationDate,
-    dailyRate,
-    leaveEncashmentDailyRate,
-    unusedLeaveDays: Number(leaveBalance?.balance_days ?? 0),
-    pendingApprovedReimbursements,
-    outstandingLoans,
-    eosbPolicy: (eosbPolicy as EosbPolicyPayload | null) ?? null,
-  });
+  const { viewer, live, versions, latest_out_of_date: outOfDate, latest_changed: changed } = data;
+  const f = live.figures;
+  const inputs = live.inputs;
+  const currency = f.currency;
+  const latest = versions[0] ?? null;
+  const open = latest && latest.status !== "reopened" && !outOfDate ? latest : null;
+  const step = nextStep(data);
+  const blocking = f.unresolved.filter((i) => i.kind === "blocking");
+  const forHr = f.unresolved.filter((i) => i.kind === "hr");
+  const forFinance = f.unresolved.filter((i) => i.kind === "finance");
+  const canEnterRate = (viewer.is_hr || viewer.is_finance) && COUNTRIES_WITH_ENTERED_RATE.has(countryCode);
+  const poland = inputs.leave.poland;
+  const polandBlocked = blocking.some((i) => i.code === "poland_reconciliation");
+  const polandExcess = poland && poland.recorded && poland.termination_date === inputs.employee.termination_date && poland.excess_requiring_review_days > 0 && !poland.excess_reviewed;
 
   return (
-    <div className="space-y-3">
-      {!eosbPolicy ? (
-        <Alert>
-          No active end-of-service-benefit policy is configured for this country — the EOSB component below is $0 until HR
-          Admin activates one.
+    <div className="space-y-4" data-testid="final-settlement">
+      <p className="text-sm text-muted-foreground">
+        {open?.status === "approved"
+          ? "Approved liability. Payment is not tracked in OS, so nothing here says it was paid."
+          : "Estimate. It becomes an approved liability only after HR Admin, Finance and a CEO or CTO have each reviewed a saved version. Payment is not tracked in OS."}
+      </p>
+
+      {blocking.length > 0 ? (
+        <Alert variant="destructive" data-testid="settlement-blocking">
+          <p className="font-medium">Withheld until resolved</p>
+          <ItemList items={blocking} />
         </Alert>
       ) : null}
-      {needsStatutoryRate && settlementInput ? (
-        <div className="space-y-3 rounded-md border border-border p-3" data-testid="settlement-rate-saved">
-          <p className="text-sm">
-            <span className="text-muted-foreground">Statutory leave-encashment daily rate used: </span>
-            <span className="font-medium">{compensation.currency} {Number(settlementInput.leave_encashment_daily_rate).toFixed(2)}</span>
+
+      {polandBlocked && viewer.is_hr ? (
+        polandExcess ? <AcknowledgePolandExcessButton employeeId={employeeId} />
+        : poland?.review === "last_day_changed" ? (
+          // The record of this exit was made for the last day before it was corrected. Confirming again would record nothing (one record per exit), so no
+          // button is offered: what a corrected date does to a true-up already made is an open owner decision (20270126000500 section 8b).
+          <p className="text-sm text-muted-foreground" data-testid="poland-last-day-changed">
+            Poland&apos;s Annual Leave was reconciled for {poland.termination_date ?? "an earlier date"}, before the last day was corrected. That record is kept as it is and nothing is posted again automatically. This cannot be cleared here yet: the statement stays withheld until the rule for a corrected last day is decided.
           </p>
-          <p className="text-sm text-muted-foreground">
-            Saved by {enteredByLabel ?? "an unknown user"}{settlementInput.entered_at ? ` on ${new Date(settlementInput.entered_at).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}.
-          </p>
-          <SettlementRateForm key={String(settlementInput.leave_encashment_daily_rate)} employeeId={employeeId} currentRate={Number(settlementInput.leave_encashment_daily_rate)} currency={compensation.currency} />
+        ) : <ConfirmPolandManualReconciliationButton employeeId={employeeId} />
+      ) : null}
+
+      <Figures f={f} currency={currency} />
+
+      {forHr.length > 0 ? (
+        <div className="rounded-md border border-border p-3 text-sm" data-testid="settlement-for-hr">
+          <p className="font-medium">For HR to reconcile</p>
+          <ItemList items={forHr} />
         </div>
       ) : null}
+      {forFinance.length > 0 ? (
+        <div className="rounded-md border border-border p-3 text-sm" data-testid="settlement-for-finance">
+          <p className="font-medium">For Finance to check</p>
+          <ItemList items={forFinance} />
+        </div>
+      ) : null}
+
+      <p className="text-sm text-muted-foreground">
+        Not included: final salary, notice pay, overtime, commission and other deductions. Finance works these out outside OS.
+      </p>
+
+      {COUNTRIES_WITH_ENTERED_RATE.has(countryCode) ? (
+        <div className="space-y-3 rounded-md border border-border p-3" data-testid="settlement-rate-saved">
+          {inputs.rate_input ? (
+            <>
+              <p className="text-sm">
+                <span className="text-muted-foreground">Daily rate entered for exit leave: </span>
+                <span className="font-medium">{money(inputs.rate_input.leave_encashment_daily_rate, currency)}</span>
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Saved by {inputs.display.rate_entered_by ?? "a person whose name is not on record"}{inputs.display.rate_entered_at ? ` on ${when(inputs.display.rate_entered_at)}` : ""}.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {inputs.rate_input_from_earlier_period
+                ? "The daily rate on record was entered for an earlier employment period and is not used. HR Admin or Finance enters the rate for this one."
+                : "No daily rate has been entered for exit leave yet. HR Admin or Finance enters it."}
+            </p>
+          )}
+          {canEnterRate ? (
+            <SettlementRateForm key={String(inputs.rate_input?.leave_encashment_daily_rate ?? "none")} employeeId={employeeId} currentRate={inputs.rate_input?.leave_encashment_daily_rate} currency={currency ?? undefined} />
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="space-y-2" data-testid="settlement-methods">
+        <p className="text-sm font-medium">Validated methods</p>
+        <ValidationLine label="Exit leave" v={inputs.validations.exit_leave} recordedBy={inputs.display.validation_recorded_by?.exit_leave} />
+        <ValidationLine label="End-of-service benefit" v={inputs.validations.end_of_service_benefit} recordedBy={inputs.display.validation_recorded_by?.end_of_service_benefit} />
+        {viewer.is_hr ? (
+          <>
+            <MethodValidationForm employeeId={employeeId} companyId={inputs.employee.company_id} countryCode={countryCode} component="exit_leave" title={inputs.validations.exit_leave ? "Replace the exit leave validation" : "Record the exit leave validation"} />
+            <MethodValidationForm employeeId={employeeId} companyId={inputs.employee.company_id} countryCode={countryCode} component="end_of_service_benefit" title={inputs.validations.end_of_service_benefit ? "Replace the end-of-service validation" : "Record the end-of-service validation"} />
+          </>
+        ) : null}
+      </div>
+
+      <div className="space-y-3 border-t border-border pt-3" data-testid="settlement-statement">
+        <p className="text-sm font-medium">Reviewed statement</p>
+        {latest && outOfDate ? (
+          <Alert variant="warning" data-testid="settlement-out-of-date">
+            Version {latest.version_no} no longer matches the record: {changedInputsText(changed)} changed after it was saved. Review is reopened{latest.status === "approved" ? " and its approval no longer stands" : ""}.
+            HR Admin saves a new version; version {latest.version_no} stays below for the record.
+          </Alert>
+        ) : null}
+        {open ? <VersionSummary v={open} /> : !latest ? <p className="text-sm text-muted-foreground">No version has been saved yet.</p> : null}
+        <p className="text-sm" data-testid="settlement-next-step"><span className="text-muted-foreground">Next step: </span>{step.message}</p>
+
+        {step.action === "save" ? (
+          <>
+            {latest ? (
+              <p className="text-sm text-muted-foreground" data-testid="settlement-compare">
+                Version {latest.version_no} total: {money(latest.total_amount, latest.currency)}. New version total: {money(f.total, currency)}.
+                {latest.total_amount !== null && f.total !== null ? ` Difference: ${money(Math.round((f.total - latest.total_amount) * 100) / 100, currency)}.` : ""}
+              </p>
+            ) : null}
+            <SaveSettlementVersionForm employeeId={employeeId} fingerprint={live.fingerprint} needsNote={forHr.length > 0} items={forHr.map((i) => i.message)} />
+          </>
+        ) : null}
+        {step.action === "finance_check" && open ? (
+          <FinanceCheckForm employeeId={employeeId} statementId={open.id} versionNo={open.version_no} needsNote={open.unresolved.some((i) => i.kind === "finance")} items={open.unresolved.filter((i) => i.kind === "finance").map((i) => i.message)} />
+        ) : null}
+        {step.action === "approve" && open ? (
+          <ApproveSettlementForm employeeId={employeeId} statementId={open.id} versionNo={open.version_no} total={money(open.total_amount, open.currency)} />
+        ) : null}
+        {open ? <ReopenSettlementForm employeeId={employeeId} statementId={open.id} versionNo={open.version_no} /> : null}
+
+        {versions.length > 0 ? (
+          <details className="rounded-md border border-border p-3 text-sm" data-testid="settlement-history">
+            <summary className="cursor-pointer font-medium">Saved versions ({versions.length})</summary>
+            <div className="mt-3 space-y-4">
+              {versions.map((v) => (
+                <div key={v.id} className="space-y-2 border-t border-border pt-3 first:border-t-0 first:pt-0">
+                  <VersionSummary v={v} />
+                  <Figures f={v.figures} currency={v.currency} compact />
+                  {v.unresolved.length > 0 ? <ItemList items={v.unresolved} /> : null}
+                </div>
+              ))}
+            </div>
+          </details>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ItemList({ items }: { items: SettlementItem[] }) {
+  return (
+    <ul className="mt-1 list-disc space-y-1 pl-5">
+      {items.map((i, n) => (
+        <li key={`${i.code}-${n}`}>
+          {i.message} <span className="text-muted-foreground">Who resolves it: {i.owner}.</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ValidationLine({ label, v, recordedBy }: { label: string; v: SettlementValidation | undefined; recordedBy: string | undefined }) {
+  if (!v) return <p className="text-sm text-muted-foreground">{label}: method not validated. A local payroll reviewer and the HR owner must confirm it.</p>;
+  return (
+    <p className="text-sm">
+      <span className="text-muted-foreground">{label}: </span>
+      {v.applies ? "validated" : "confirmed as not applicable"} by {v.local_reviewer_name} on {v.validated_on}, rule version {v.rule_version}
+      {v.daily_rate_divisor !== null ? `, divisor ${v.daily_rate_divisor}` : ""}. <span className="text-muted-foreground">Recorded by {recordedBy ?? "a person whose name is not on record"}; worked example: {v.worked_example_ref}.</span>
+    </p>
+  );
+}
+
+function ClaimRows({ title, note, claims, testId }: { title: string; note: string; claims: SettlementClaim[]; testId: string }) {
+  if (claims.length === 0) return null;
+  return (
+    <div data-testid={testId}>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="text-sm text-muted-foreground">{note}</p>
+      <ul className="list-disc pl-5 text-sm">
+        {claims.map((c) => (
+          <li key={c.id}>
+            {money(c.amount, c.currency)}, claim of {c.claim_date}
+            {c.run ? `, on the ${runLabel(c.run)}${c.run.sent_at ? ` (sent ${when(c.run.sent_at)})` : " (not sent yet)"}` : c.status === "approved" ? "" : " (not decided yet)"}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Figures({ f, currency, compact = false }: { f: SettlementFigures; currency: string | null; compact?: boolean }) {
+  const big = compact ? "font-medium" : "text-lg font-medium";
+  const validatedBy = (reviewer: string | null, rule: string | null) => (reviewer ? ` Validated by ${reviewer}, rule version ${rule ?? "not recorded"}.` : "");
+  return (
+    <div className="space-y-3">
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
-          <dt className="text-sm text-muted-foreground">Years of service</dt>
-          <dd className="text-lg font-medium">{result.yearsOfService}</dd>
+          <dt className="text-sm text-muted-foreground">Years of service in this employment period</dt>
+          <dd className={big}>{f.years_of_service ?? "Not available"}</dd>
         </div>
-        <div>
-          <dt className="text-sm text-muted-foreground">Leave encashment</dt>
-          <dd className="text-lg font-medium">
-            {compensation.currency} {result.leaveEncashmentAmount}
+        <div data-testid="settlement-leave">
+          <dt className="text-sm text-muted-foreground">Exit leave pay</dt>
+          <dd className={big}>{f.leave.status === "advance" && f.leave.amount !== null ? "No leave pay due" : money(f.leave.amount, currency)}</dd>
+          <dd className="text-sm text-muted-foreground">
+            {f.leave.status === "advance"
+              ? `${Math.abs(f.leave.days)} day(s) were taken in advance. Shown for reconciliation; nothing is deducted.`
+              : `${f.leave.days} day(s) on the leave record for this employment period${f.leave.daily_rate !== null ? ` at ${money(f.leave.daily_rate, currency)} a day (${f.leave.rate_basis})` : ""}.`}
+            {f.leave.amount !== null ? validatedBy(f.leave.reviewer, f.leave.rule_version) : ""}
           </dd>
+          {f.leave.entitlement_through_exit !== null && f.leave.credited_days !== null ? (
+            <dd className="text-sm text-muted-foreground">
+              Due through the last day: {f.leave.entitlement_through_exit}. Credited: {f.leave.credited_days}. Difference: {f.leave.difference_days}.
+            </dd>
+          ) : null}
         </div>
-        <div>
+        <div data-testid="settlement-eosb">
           <dt className="text-sm text-muted-foreground">End-of-service benefit</dt>
-          <dd className="text-lg font-medium">
-            {compensation.currency} {result.eosbAmount}
-          </dd>
+          <dd className={big}>{f.eosb.status === "not_applicable" ? "Does not apply" : f.eosb.status === "figure" ? money(f.eosb.amount, currency) : "Withheld: method not validated"}</dd>
+          {f.eosb.status !== "withheld" ? (
+            <dd className="text-sm text-muted-foreground">
+              {f.eosb.status === "not_applicable" ? `Confirmed by ${f.eosb.reviewer}, rule version ${f.eosb.rule_version}.` : `${validatedBy(f.eosb.reviewer, f.eosb.rule_version).trim()} Policy version ${f.eosb.policy_version_no}.`}
+            </dd>
+          ) : null}
+        </div>
+        <div data-testid="settlement-claims-payable">
+          <dt className="text-sm text-muted-foreground">Approved claims not on any payroll run</dt>
+          <dd className={big}>{f.claims.payable_amount === 0 && f.claims.approved_not_on_run.length === 0 ? "None" : money(f.claims.payable_amount, currency)}</dd>
         </div>
         <div>
-          <dt className="text-sm text-muted-foreground">Pending approved reimbursements</dt>
-          <dd className="text-lg font-medium">
-            {claimsInMixedCurrencies
-              ? [...claimTotals].map(([cur, total]) => `${cur} ${cur === compensation.currency ? result.pendingReimbursementsAmount : total}`).join(" + ")
-              : `${compensation.currency} ${result.pendingReimbursementsAmount}`}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted-foreground">Outstanding loans / cash advances</dt>
-          <dd className="text-lg font-medium text-destructive">
-            −{compensation.currency} {result.loanDeductionsAmount}
-            {otherCurrencyLoans.map((l, i) => (
-              <span key={i} className="block" data-testid="settlement-foreign-loan">
-                −{l.currency} {Number(l.amount)} <span className="text-sm font-normal text-muted-foreground">({loanKind(l.loan_type)})</span>
+          <dt className="text-sm text-muted-foreground">Loans and cash advances to deduct</dt>
+          <dd className={`${big} text-destructive`}>
+            {f.loans.deduction_amount === null ? "Withheld" : f.loans.deduction_amount === 0 ? (f.loans.other_currency.length === 0 ? "None on record" : "None in the pay currency") : `−${money(f.loans.deduction_amount, currency)}`}
+            {f.loans.other_currency.map((l) => (
+              <span key={l.id} className="block" data-testid="settlement-foreign-loan">
+                −{money(l.amount, l.currency)} <span className="text-sm font-normal text-muted-foreground">({l.loan_type === "cash_advance" ? "Cash advance" : "Loan"}, not deducted here)</span>
               </span>
             ))}
           </dd>
         </div>
       </dl>
-      {totalWithheld ? (
-        <div className="space-y-2 border-t border-border pt-3" data-testid="settlement-total-withheld">
-          {claimsInMixedCurrencies ? <Alert variant="destructive">A combined total is not available because these claims are in different currencies.</Alert> : null}
-          {loansInMixedCurrencies ? <Alert variant="destructive">A combined total is not available because a loan or cash advance is in a currency other than the salary currency ({compensation.currency}).</Alert> : null}
-          <span className="text-sm text-muted-foreground">Total not available</span>
-          <p className="text-sm text-muted-foreground">
-            Everything except the items in other currencies comes to {compensation.currency} {result.totalAmount}. This is not the final total. Finance still needs to reconcile these separately, with no exchange rate applied:
-          </p>
-          <ul className="list-disc pl-5 text-sm text-muted-foreground">
-            {otherCurrencyClaimRecords.map((c, i) => (
-              <li key={`c${i}`}>Add reimbursement claim {c.currency} {Number(c.total_amount)}</li>
-            ))}
-            {otherCurrencyLoans.map((l, i) => (
-              <li key={`l${i}`}>Deduct {loanKind(l.loan_type).toLowerCase()} {l.currency} {Number(l.amount)}</li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <div className="border-t border-border pt-3">
-          <span className="text-sm text-muted-foreground">Total settlement</span>
-          <div className="text-2xl font-semibold">
-            {compensation.currency} {result.totalAmount}
-          </div>
-        </div>
-      )}
-      <p className="text-sm text-muted-foreground">
-        Estimate only — verify against local labor law before processing final payment (see
-        docs/05-automation-rules.md §5.2).
+      <ClaimRows testId="settlement-claims-approved" title="Approved, not on a payroll run" note="Counted in the figure above." claims={f.claims.approved_not_on_run} />
+      <ClaimRows testId="settlement-claims-included" title="On a payroll run that has not been sent" note="Not added here: they are paid through that run. Finance to confirm." claims={f.claims.included_not_sent} />
+      <ClaimRows testId="settlement-claims-sent" title="On a payroll run that was sent" note="Not added here. Sent is not proof of payment; Finance to confirm. Payment is tracked outside OS." claims={f.claims.sent} />
+      <ClaimRows testId="settlement-claims-unresolved" title="Unresolved" note="Not added here. Finance to say how each is handled." claims={f.claims.unresolved} />
+      <div className="border-t border-border pt-3" data-testid={f.total === null ? "settlement-total-withheld" : "settlement-total"}>
+        <span className="text-sm text-muted-foreground">Total for the components above</span>
+        <div className={compact ? "font-semibold" : "text-2xl font-semibold"}>{f.total === null ? "Total withheld" : money(f.total, currency)}</div>
+        <span className="text-sm text-muted-foreground">Payment status: {f.payment_status}.</span>
+      </div>
+    </div>
+  );
+}
+
+const INPUTS_CHANGED = "Inputs changed since this version was saved: ";
+/** The database stores which input groups changed; the screen names them in plain words. A typed reason is shown as typed. */
+function reopenReasonText(reason: string | null): string {
+  if (!reason) return "no reason recorded";
+  return reason.startsWith(INPUTS_CHANGED) ? `${changedInputsText(reason.slice(INPUTS_CHANGED.length).split(", "))} changed after it was saved.` : reason;
+}
+
+function VersionSummary({ v }: { v: SettlementVersion }) {
+  return (
+    <div className="space-y-1 text-sm" data-testid={`settlement-version-${v.version_no}`}>
+      <p>
+        <span className="font-medium">Version {v.version_no}</span>: {SETTLEMENT_VERSION_STATUS_LABELS[v.status] ?? v.status}. Employment period {v.period_start} to {v.period_end}. Total: {money(v.total_amount, v.currency)}.
       </p>
+      <ul className="list-disc pl-5 text-muted-foreground">
+        <li>Dates and balances confirmed by {v.prepared_by_name} (HR Admin) on {when(v.prepared_at)}{v.hr_note ? `: ${v.hr_note}` : "."}</li>
+        {v.finance_checked_at ? <li>Finance check by {v.finance_checked_by_name} on {when(v.finance_checked_at)}{v.finance_note ? `: ${v.finance_note}` : "."}</li> : null}
+        {v.approved_at ? <li>Approved as a liability by {v.approved_by_name} on {when(v.approved_at)}. Payment is not tracked in OS.</li> : null}
+        {v.reopened_at ? <li>Reopened by {v.reopened_by_name} on {when(v.reopened_at)}: {reopenReasonText(v.reopen_reason)}</li> : null}
+      </ul>
     </div>
   );
 }

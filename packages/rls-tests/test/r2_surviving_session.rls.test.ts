@@ -293,9 +293,17 @@ function suite(after: boolean) {
         }
       });
       it("controls: active HR, active dual-role and global HR authorize and post exactly one ledger entry (balance +2, reference stored); active sysadmin and country-only HR claim then are refused by the company-only ledger policy and nothing moves", async () => {
+        // HR Batch 1 (20270126000600, Session A F3): one HR Admin can no longer post a manual balance change alone. The direct insert this helper copies from the old app path is refused for everyone; the app now prepares the change for a second reviewer (hr_prepare_leave_adjustment, tested in hr_leave_balance_change_review.rls.test.ts).
         for (const u of [U.hrA, U.dualA, U.hrGlobal]) {
           const d = await newDraft(); const l0 = await ledgerCount(); const b0 = await balanceSum();
-          expect((await authorize(u, d, `'${E.staff}'`)).stage).toBe("done");
+          const out = await authorize(u, d, `'${E.staff}'`);
+          if (after) {
+            expect(out.stage).toBe("ledger-refused");
+            expect(await ledgerCount()).toBe(l0); expect(await balanceSum()).toBe(b0);
+            const s = await stored(d); expect(s.status).toBe("draft"); expect(s.authorized_by).toBeNull(); expect(s.reference_id).toBeNull();
+            continue;
+          }
+          expect(out.stage).toBe("done");
           expect(await ledgerCount()).toBe(l0 + 1); expect(await balanceSum()).toBe(b0 + 2);
           const s = await stored(d); expect(s.status).toBe("authorized"); expect(s.authorized_by).toBe(u); expect(s.reference_id).toBeTruthy();
         }

@@ -86,6 +86,8 @@ export async function applyPolandTerminationLeaveTrueUp(
       p_note: `Termination true-up: entitled to ${entitlementThroughTermination} day(s) through ${terminationDate}, ${grantTotal} already granted.`,
     })
     .single();
+  // (20270126000500 section 8b) a rehired person: the database refuses the automatic amount and posts nothing. Its sentence is the whole instruction.
+  if (error && (error as { hint?: string }).hint === "poland_rehire_needs_review") return error.message;
   if (error) {
     return `Could not post the Poland Annual Leave termination adjustment automatically (${error.message}). Post it manually via a leave-ledger adjustment before preparing Final Settlement.`;
   }
@@ -122,6 +124,13 @@ export interface PolandSettlementReadiness {
  * excess_requiring_review_days (HR must explicitly acknowledge it via
  * acknowledgePolandTerminationLeaveExcess() first — see that table's own
  * migration header comment for why this can never be inferred or automatic).
+ *
+ * HR Batch 1 (row 96): the settlement card no longer calls this. The database
+ * applies the same three conditions itself when it builds the statement
+ * (fss_collect in migration 20270126000800: a marker exists, it is for this
+ * exact termination date, and any excess is acknowledged), so the saved
+ * statement and its approval cannot disagree with what the card shows. This
+ * function is kept as the documented rule and for any other caller.
  */
 export async function checkPolandTerminationSettlementReadiness(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -132,6 +141,9 @@ export async function checkPolandTerminationSettlementReadiness(
     .from("poland_termination_leave_reconciliations")
     .select("termination_date, excess_requiring_review_days, excess_reviewed_at")
     .eq("employee_id", employeeId)
+    // one record per exit since 20270126000500 section 8b: only the newest can be for the current termination date
+    .order("created_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
 
   if (error) {

@@ -7,6 +7,7 @@ import { parseHoldings } from "@/lib/people-access/holdings";
 
 const actions = vi.hoisted(() => ({
   deactivateAccount: vi.fn(), reactivateAccount: vi.fn(), getAccountHoldings: vi.fn(), adminSendPasswordReset: vi.fn(), checkAccountStatusConsistency: vi.fn(),
+  getRehireReviewState: vi.fn(), recordRehireAccessReview: vi.fn(),
 }));
 vi.mock("@/lib/actions/account-status", () => actions);
 
@@ -19,6 +20,9 @@ beforeEach(() => {
   for (const a of Object.values(actions)) a.mockReset();
   actions.deactivateAccount.mockResolvedValue({ error: null });
   actions.reactivateAccount.mockResolvedValue({ error: null });
+  // Nothing about the person's employment holds the reactivation back unless a test says so (HR Batch 1, row 93).
+  actions.getRehireReviewState.mockResolvedValue({ state: { employee: false, employmentEnded: false, reviewRequired: false, rehireStartDate: null, reviewedAt: null }, error: null });
+  actions.recordRehireAccessReview.mockResolvedValue({ error: null });
   vi.spyOn(window, "prompt").mockImplementation(() => { throw new Error("a browser dialog must not be used"); });
 });
 afterEach(() => cleanup());
@@ -99,6 +103,8 @@ describe("Reactivate and your own account", () => {
     render(<AccountStatusControls userId="u1" status="deactivated" isSelf={false} />);
     fireEvent.click(screen.getByRole("button", { name: "Reactivate" }));
     fireEvent.change(await screen.findByLabelText(/Reason/), { target: { value: "Returned" } });
+    // the employment check (new in HR Batch 1) answers first; the button is available once it has
+    await waitFor(() => expect((screen.getByRole("button", { name: "Reactivate account" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Reactivate account" }));
     await waitFor(() => expect(actions.reactivateAccount).toHaveBeenCalledWith("u1", "Returned"));
     expect(actions.getAccountHoldings).not.toHaveBeenCalled();
@@ -110,3 +116,58 @@ describe("Reactivate and your own account", () => {
     expect(screen.getByText(/can.t change your own account status/i)).toBeTruthy();
   });
 });
+
+// HR Batch 1, row 93 (owner answer Q23): a leaver's account is not reactivated, and a rehired person's account only after a fresh access review is recorded.
+describe("Reactivate: held by the person's employment", () => {
+  const state = (over: Record<string, unknown>) => ({ state: { employee: true, employmentEnded: false, reviewRequired: false, rehireStartDate: null, reviewedAt: null, ...over }, error: null });
+  const openReactivate = () => { render(<AccountStatusControls userId="u1" status="deactivated" isSelf={false} />); fireEvent.click(screen.getByRole("button", { name: "Reactivate" })); };
+  const confirmButton = () => screen.getByRole("button", { name: "Reactivate account" }) as HTMLButtonElement;
+
+  it("employment ended and not rehired: says so and will not reactivate", async () => {
+    actions.getRehireReviewState.mockResolvedValue(state({ employmentEnded: true }));
+    openReactivate();
+    expect(await screen.findByText(/employment has ended and they have not been rehired/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Asked to" } });
+    expect(confirmButton().disabled).toBe(true);
+    fireEvent.click(confirmButton());
+    expect(actions.reactivateAccount).not.toHaveBeenCalled();
+  });
+
+  it("rehired: reactivation waits until the access review is recorded, then becomes available", async () => {
+    actions.getRehireReviewState.mockResolvedValueOnce(state({ reviewRequired: true, rehireStartDate: "2027-03-01" })).mockResolvedValue(state({ reviewedAt: "2027-03-02T08:00:00Z" }));
+    openReactivate();
+    expect(await screen.findByText(/Nothing they held before was restored or removed automatically/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Reason \(required\)/), { target: { value: "Rehired" } });
+    expect(confirmButton().disabled).toBe(true);
+    const record = screen.getByRole("button", { name: "Record access review" }) as HTMLButtonElement;
+    expect(record.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/What you reviewed and decided/), { target: { value: "Removed the Finance role; kept Projects access" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record access review" }));
+    await waitFor(() => expect(actions.recordRehireAccessReview).toHaveBeenCalledWith("u1", "Removed the Finance role; kept Projects access"));
+    expect(await screen.findByText(/access review for this person.s rehire is recorded/)).toBeTruthy();
+    await waitFor(() => expect(confirmButton().disabled).toBe(false));
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(actions.reactivateAccount).toHaveBeenCalledWith("u1", "Rehired"));
+  });
+
+  it("a review that could not be recorded says why and reactivation stays withheld", async () => {
+    actions.getRehireReviewState.mockResolvedValue(state({ reviewRequired: true }));
+    actions.recordRehireAccessReview.mockResolvedValue({ error: "You cannot record the access review of your own account. Ask another System Administrator." });
+    openReactivate();
+    fireEvent.change(await screen.findByLabelText(/What you reviewed and decided/), { target: { value: "Reviewed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record access review" }));
+    expect(await screen.findByText(/Ask another System Administrator/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Reason \(required\)/), { target: { value: "Rehired" } });
+    expect(confirmButton().disabled).toBe(true);
+  });
+
+  it("a failed employment check says it could not check (never 'nothing needed'); the database still decides", async () => {
+    actions.getRehireReviewState.mockResolvedValue({ state: null, error: "Couldn't check whether this person's employment allows reactivation. Try again." });
+    openReactivate();
+    expect(await screen.findByText(/Couldn't check whether this person's employment allows reactivation/)).toBeTruthy();
+    expect(screen.getByText(/the database still refuses/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(actions.getRehireReviewState).toHaveBeenCalledTimes(2));
+  });
+});
+

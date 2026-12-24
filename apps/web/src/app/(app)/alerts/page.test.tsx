@@ -150,3 +150,32 @@ describe("Alerts page: the HR work queue", () => {
     expect(html).not.toContain("Database fingerprint");
   });
 });
+
+// HR Batch 1 round 2 (owner answers Q11, Q12): a waiting leave request the app has no validated rule for is on HR's existing work list. Fictional data.
+describe("Alerts page: leave requests listed for HR", () => {
+  const late = { id: "lr1", employee_id: "e2", leave_type_code: "annual", start_date: day(-12), end_date: day(-12), half_day_start: false, half_day_end: false, created_at: `${day(-2)}T06:00:00Z` };
+  it("a request sent more than seven days after its first day is under Needs action, with the person, why, who acts and a link to their leave; it has no Mark as seen", async () => {
+    tables = { ...tables, leave_requests: rows([late]) };
+    const html = await render();
+    expect(html).toContain('data-testid="queue-needs_action"');
+    expect(html).toContain("Omar Ali");
+    expect(html).toContain("sent 10 days after its first day, more than seven days back, so HR handles it");
+    expect(html).toContain("/employees/e2?tab=leave");
+    expect(html).toContain("Leave request for HR");
+    expect(html).not.toContain('data-testid="ack-form"');
+    expect(html).not.toContain("Nothing needs attention right now.");
+  });
+  it("the Leave requests filter shows only those; a request sent in time is not listed at all", async () => {
+    tables = { ...tables, leave_requests: rows([late, { ...late, id: "lr2", start_date: day(3), end_date: day(3) }]), employee_documents: rows([{ id: "d1", employee_id: "e2", document_type: "visa", expiry_date: day(-3), created_at: "2026-01-01T00:00:00Z" }]) };
+    const html = await render({ type: "leave" });
+    expect(html).toContain("more than seven days back");
+    expect(html).not.toContain("Visa expired");
+    expect(html.split("Leave request waiting").length - 1).toBe(1);
+  });
+  it("a failed read of the waiting requests is named, never shown as nothing to do", async () => {
+    tables = { ...tables, leave_requests: failing() };
+    const html = await render();
+    expect(html).toContain("leave requests");
+    expect(html).not.toContain("Nothing needs attention right now.");
+  });
+});

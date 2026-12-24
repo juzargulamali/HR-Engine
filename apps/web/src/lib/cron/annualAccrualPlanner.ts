@@ -18,10 +18,11 @@ import { classifyLedgerRows, HELD_REASON_TEXT, type AmbiguousBaseline, type Annu
  * logic the real run does not use. Nothing here reads or writes data, the clock is the `now` passed in.
  *
  * Policy rules preserved from the route this was extracted from: AE/SA/PL business-local dates, the monthly idempotency key accrual:<employee>:<type>:<YYYY-MM>, min
- * service days, FTE safeguards (Poland entitlement null => blocked with the calculator's reason), rounding (the calculator's), max_balance_days caps, Annual only (Recovery
+ * service days, FTE safeguards (Poland entitlement null => blocked with the calculator's reason), rounding (the calculator's), max_balance_days caps for a per-period rate
+ * only (HR Batch 1: the maximum never reduces the Annual entitlement that is due, so 7 days carried in plus 26 newly due make 33), Annual only (Recovery
  * is never accrued by the entitlement formula), and the safe path for UNCONFIRMED employees (valid history posts the lifetime delta, anything else is held).
  * New: an employee with a current HR confirmation is owed only entitlementToDate - entitlementCovered - grantsAfterBoundary (confirmedAnnualAccrualDelta), the net balance
- * only limits room under the cap, and the old opening/adjustment rows the confirmation covers no longer hold them.
+ * no longer limits it (HR Batch 1), and the old opening/adjustment rows the confirmation covers no longer hold them.
  */
 export const ENTITLEMENT_FORMULA_LEAVE_TYPE = "annual";
 const ENTITLEMENT_TO_DATE_COUNTRIES = new Set(["AE", "SA", "PL"]);
@@ -255,8 +256,9 @@ export function planAnnualAccrual(input: {
           confirmationId = confirmation.confirmationId;
           amount = confirmedAnnualAccrualDelta({ entitlementToDate, entitlementCovered: entitlementCovered as number, grantsAfterBoundary: grantsConsidered, netBalance: currentBalance, maxBalanceDays: maxBalance });
         } else {
-          const delta = entitlementToDate - grantsConsidered;
-          amount = maxBalance !== null ? Math.min(delta, Math.max(0, maxBalance - currentBalance)) : delta;
+          // HR Batch 1 (Q02, F8, LEAVE-06): the entitlement due is never cut to fit under the policy maximum (see confirmedAnnualAccrualDelta): with 7 days
+          // carried in and 26 newly due, 26 are due and the balance becomes 33. Carry-over limits are applied by HR when the balance is confirmed.
+          amount = entitlementToDate - grantsConsidered;
         }
       } else {
         // 'per_service_year'/'annual_grant' outside AE/SA/PL, or any other accrual_method: not silently mis-accrued, left for HR/engineering to review.

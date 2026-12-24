@@ -1,0 +1,27 @@
+// Where an APPROVED reimbursement claim stands on payroll, in plain words. The app does not track payment: "sent" means the payroll run
+// was marked as sent, which is not proof that the claim was paid.
+
+export interface ClaimPosition { claim_id: string; payroll_position: string; run_id: string | null; period_month: number | null; period_year: number | null; run_status: string | null; sent_at: string | null }
+
+const period = (p: ClaimPosition) => (p.period_month && p.period_year ? `${p.period_month}/${p.period_year}` : "an unknown month");
+
+/** One sentence for an approved claim. `position` undefined means it could not be read: say so, never "nothing to do". */
+export function claimPayrollText(position: ClaimPosition | undefined, failed: boolean): string {
+  if (failed || !position) return "Approved. Its place on payroll could not be loaded.";
+  switch (position.payroll_position) {
+    case "not_on_a_run":
+      return "Approved. Not on a payroll run yet.";
+    case "on_a_run_not_sent":
+      return `Approved. Included in the ${period(position)} payroll run (${(position.run_status ?? "").replace(/_/g, " ") || "status unknown"}, not sent yet).`;
+    case "on_a_sent_run":
+      return `Approved. On the ${period(position)} payroll run, marked as sent${position.sent_at ? ` on ${position.sent_at.slice(0, 10)}` : ""}. Sent is not proof of payment: Finance confirms payment outside this app.`;
+    default:
+      return "Approved. Its place on payroll is not known.";
+  }
+}
+
+export const CLAIM_POSITION_SHORT: Record<string, string> = {
+  not_on_a_run: "Not on a run",
+  on_a_run_not_sent: "On a run, not sent",
+  on_a_sent_run: "On a sent run (not proof of payment)",
+};

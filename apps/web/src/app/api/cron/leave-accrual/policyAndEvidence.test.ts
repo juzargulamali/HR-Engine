@@ -240,10 +240,13 @@ describe("each posting row carries the evidence the database re-checks (D3 TS si
     expect(row).toMatchObject({ expected_country: "PL", expected_hire_date: "2025-06-01", expected_policy_version_id: pol("PL"), expected_fte_signature: md5("2025-06-01:1.0000|2025-06-01:1.0000") });
   });
 
-  it("a cap of 0 is a cap of 0 (nothing posts), never 'no cap'; the wire row sends the policy cap faithfully (null only when the policy has none)", async () => {
+  // HR Batch 1 (Q02, F8, LEAVE-06): the first half of this test used to assert that a maximum of 0 planned nothing. The policy maximum no longer reduces the Annual
+  // entitlement that is due, so the entitlement is planned; what must still hold is that the wire row carries the policy's maximum faithfully (0 stays 0, never "none").
+  it("a cap of 0 is sent as 0, never as 'no cap', and does not withhold the entitlement due; the wire row sends the policy cap faithfully (null only when the policy has none)", async () => {
     const zero = world({ policies: [policy("AE")], types: [annual("AE", { max_balance_days: 0 })], employees: [emp(1, "AE")] });
     const zbody = await (await get(zero, "?mode=preview")).json();
-    expect(zbody.postings).toEqual([]);
+    expect(zbody.postings).toHaveLength(1);
+    expect(zbody.postings[0].maxBalanceDays).toBe(0);
     const capped = world({ policies: [policy("AE")], types: [annual("AE", { max_balance_days: 40 })], employees: [emp(1, "AE")] });
     await get(capped);
     expect(wire(capped)[0]).toMatchObject({ max_balance_days: 40 });

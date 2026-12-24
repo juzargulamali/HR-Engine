@@ -1280,6 +1280,100 @@ The entry in section 3.1 stands, with three differences once migrations `2027011
 
 Other entries whose inputs changed with migration `20270112000500` (the date and time are typed on the company's clock; nothing else): `sales.follow_up.create`, `.reschedule`, `.complete`, `sales.enquiry.add_activity`, `.resume`, `.reopen`, `sales.account.follow_up.create`.
 
+### 3.11 Microsoft-managed enquiry files (branch `claude/sweet-albattani-pojujf`; migration `20270126000100`, install-order row 89, **not installed**; local proof only; every Microsoft behaviour `Unverified`; a documented function is not an approved tool)
+
+Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, stubbed Microsoft). Purposes are only `brief` or `other`: **commercial originals (purchase order, proposal, authorising e-mail, quotation, pricing-bearing files) are never Microsoft-managed** and a cloud file on a purchase-order row is refused in the screen and in the database (`crm_file_request_save`). Reference: `commercial-access-and-file-pilot.md` section 9.
+
+#### `sales.cloud_file.start_upload`
+| Field | Entry |
+|---|---|
+| (1) Reached | `startEnquiryUpload` (`crmCloudFiles.ts`) from Add file > Upload file on a checklist row; creates a Microsoft upload session |
+| (2) Record | The enquiry's Microsoft Working workspace (`file_workspaces`); no database row is written |
+| (3) Inputs | Enquiry id, file name, **size in bytes (round 3: required)**, purpose `brief` or `other`. Round 3: returns an `attempt` token (see `register_upload`); with no `JARVIS_CONFIRMATION_SECRET` in a production-mode server no token is issued and every upload ends in the explicit selection |
+| (4) Permissions | Gate: All of: environment switches, `file_pilot_enabled` and approved roots, `file_cloud_enabled('enquiry', id)` (a failed read says it could not be checked; false says off; no fallback to Supabase), then authority on the enquiry and `verifyWorkspaceRoot`; no Microsoft contact before all pass (`crmCloudGate`, `lib/m365/crm-gate.ts`) |
+| (5) Starting states | Enquiry not Lost; name valid and allowed (`validateMicrosoftFileName`); name not already in the folder (case-insensitive). Refusal codes `commercial`, `name`, `name_conflict` (with `suggestedName`) |
+| (6) Changes | Nothing in the database; a one-time upload address goes to the browser only |
+| (7) Side effects | None; the address is never stored or logged |
+| (8) Verify | The browser uploads, then `registerEnquiryUpload` finds the item; no Supabase Storage object exists |
+| (9) STOP | No |
+| (10) Retry | Safe to repeat; a name clash offers "name (2)" |
+| (11) Surface | UI (`MicrosoftUpload` in `file-checklist-list.tsx`); no file bytes pass through the server action |
+
+#### `sales.cloud_file.register_upload`
+| Field | Entry |
+|---|---|
+| (1) Reached | `registerEnquiryUpload`; `crm_cloud_file_record` (service role, acts for the named person) |
+| (2) Record | `crm_files` row of kind `cloud`: workspace, item id, revision, eTag, name, size, purpose, origin `uploaded` |
+| (3) Inputs | Enquiry id, name, size (required with the receipt id), purpose, optional label, the completion receipt's item id, **eTag and cTag of the revision that finished, and the signed `attempt` token returned by `startEnquiryUpload` (round 3; the browser-supplied start time was removed: the start time now comes from the verified token)**. The token (`lib/m365/uploadAttempt.ts`, stateless HMAC under a key derived from `JARVIS_CONFIRMATION_SECRET`, 48 h) binds the signed-in person, the enquiry, the library, the folder, the exact name and size; one for another person, folder, name or size, an altered or expired one, or none proves nothing. The item id is only a hint: `verifyUploadedItem` re-reads it and proves library, folder, exact name and size, a reported revision, a creation time not before the start, **and that the file is still the revision that finished (a receipt without a cTag is `unproven`; a same-size edit after completion is `changed`; both give `unconfirmed` with candidates)** |
+| (4) Permissions | Same gate |
+| (5) Starting states | The upload finished with a receipt. **No receipt, no valid attempt token, a receipt without a revision tag, or a file changed after completion (lost reply, interruption, round 3) returns `unconfirmed` with the files of that name found in the folder as candidates and records nothing**; a file already recorded by another person is refused (`recorded_by_other`); other codes `not_found`, `size_differs`, `refused`, `stale` |
+| (6) Changes | One `crm_files` reference row (same item and revision is one row); no storage path |
+| (7) Side effects | No `crm_opportunity_events` row is written by `crm_cloud_file_record` (none in the migration; whether the app adds one is `Unverified`) |
+| (8) Verify | Row in the Files list; the checklist row can then select it |
+| (9) STOP | No |
+| (10) Retry | Safe to repeat; never resends. Round 4: after `unconfirmed` the candidates are shown on the FIRST registration too; the person selects one (`selectEnquiryMicrosoftFile` on a row, `selectEnquiryFileReference` on the Files form) or presses Check again, which lists the folder and does not re-ask the unprovable claim; only a temporary failure (`retry`, `not_found`) re-asks the same claim; `changed` and `stale` are definitive; `incomplete` (folder not read completely) never says the file is absent |
+| (11) Surface | UI over a service-only DB function |
+
+#### `sales.cloud_file.select_for_checklist`
+| Field | Entry |
+|---|---|
+| (1) Reached | `selectEnquiryMicrosoftFile`; `crm_cloud_file_record` (origin `selected`) then `crm_file_request_save` (status received) |
+| (2) Record | A checklist row (`crm_file_requests`) and the `crm_files` reference |
+| (3) Inputs | Enquiry id, row id, expected revision, item id, version id, **optional `replace` (round 3; honoured only on a Received row, set only by Add latest file)** |
+| (4) Permissions | Same gate; owner or founder changes the list, as for any checklist change |
+| (5) Starting states | Row not removed; revision current (stale screen refused); the row holds no file yet (`slot_full` otherwise: one file per row, enforced here only; `crm_file_request_save` has no single-slot check of its own, but its revision compare-and-swap under a row lock makes two simultaneous saves safe; round 3: `replace` on a Received row is the only way to change it); **a file already recorded on the enquiry as another purpose chosen for the Client brief row is refused as `purpose_mismatch`, nothing saved and its purpose not changed (no silent promotion)**; not a purchase-order row; item in the enquiry folder and an allowed type |
+| (6) Changes | The row points at the file by reference and moves to received; no bytes are copied |
+| (7) Side effects | As the existing `crm_file_request_save` (unchanged by the migration except refusing a cloud file on a purchase-order row) |
+| (8) Verify | Row shows the file with Open |
+| (9) STOP | No |
+| (10) Retry | Stale revision refused with the latest shown; repeating selects the same reference. Round 4: a loser of a simultaneous save gets `row_changed` and the message that the file was recorded in the enquiry's file list, not deleted, and not linked to the row; "Add latest file" is offered only for `changed` or `missing` (never for `unknown`) |
+| (11) Surface | UI over DB functions |
+
+#### `sales.cloud_file.select_reference`
+| Field | Entry |
+|---|---|
+| (1) Reached | `selectEnquiryFileReference` (`lib/actions/crmCloudFiles.ts`) from Add a file or link (`file-forms.tsx`, the select adapter of `MicrosoftUpload`; round 4); `crm_cloud_file_record` (service role, origin `selected`) |
+| (2) Record | A `crm_files` reference of kind `cloud` (item, revision, eTag, name, size, purpose, uploader = the selector) and its observation (`file_item_refs`, written by `crm_cloud_file_record` since row 91) |
+| (3) Inputs | Enquiry id, item id, version id (the revision shown), purpose (`brief` or `other`), optional label |
+| (4) Permissions | Gate `provision` (the same as an upload); commercial purposes are refused (`commercial`) before anything else |
+| (5) Starting states | A fresh read by id: a file (not a folder or shortcut) in the workspace's drive, under this enquiry's root, supported name, size above zero, a reported revision equal to the one shown (`changed` otherwise, nothing recorded; `retry` when Microsoft could not be read); a file already recorded here as another purpose is refused `purpose_mismatch` and its purpose is never changed |
+| (6) Changes | One reference row (the same item and revision is one row: the first record, its origin, purpose and uploader are kept; a later selection returns the same id). No checklist row is touched, nothing is set Received, no byte is read or copied, no second upload |
+| (7) Side effects | Best-effort observation of the item (Check now records it again); the enquiry's file list changes |
+| (8) Verify | The file appears in the Files list with Open; the record's origin is `selected` unless this exact revision was already recorded by its upload (then `uploaded`, kept as it was) |
+| (9) STOP | No |
+| (10) Retry | Safe to repeat; a stale screen is refused with the latest shown. Two people selecting the one candidate give one record |
+| (11) Surface | UI over a server action and a service-only DB function |
+
+#### `sales.cloud_file.upload_route`
+| Field | Entry |
+|---|---|
+| (1) Reached | `getEnquiryUploadRoute` (`lib/actions/crmFiles.ts`) from Add a file or link (`file-forms.tsx`); database function `file_cloud_enabled('enquiry', id)` via `lib/m365/uploadRoute.ts` |
+| (2) Record | None |
+| (3) Inputs | Enquiry id |
+| (4) Permissions | Signed-in person; the database answers for the record |
+| (5) Starting states | Any enquiry |
+| (6) Changes | Nothing |
+| (7) Side effects | None; no Microsoft contact |
+| (8) Verify | `cloud` shows the Microsoft upload for a brief or other file; `legacy` the normal upload; `unknown` (a failed read) a warning and no upload. The existing private upload action (`prepareCrmUpload`, not a new entry) refuses a `brief` or `other` file for a Microsoft-managed enquiry before any storage authority and says to use the Microsoft upload; commercial purposes are never asked |
+| (9) STOP | No |
+| (10) Retry | Safe to repeat |
+| (11) Surface | UI read |
+
+#### `sales.cloud_file.open_address`
+| Field | Entry |
+|---|---|
+| (1) Reached | `openEnquiryMicrosoftFile`; `crm_cloud_file_open`; folder: `openEnquiryMicrosoftFolder` (wraps the existing folder open); project side: `openHandoverMicrosoftInput` / `getHandoverInputUrl` |
+| (2) Record | A `crm_files` cloud row (or a handover input) |
+| (3) Inputs | File id (or input id) |
+| (4) Permissions | Same gate plus the file's own visibility; handover: `proj_handover_input_access` rechecks clearance on the exact item and revision each time |
+| (5) Starting states | Item still at exactly the recorded revision (content identity: revision, cTag, size; a rename still opens) and under the enquiry folder (handover: under that enquiry's workspace root, the input, file and workspace proven the same in the database first); otherwise `changed`, "Ask Sales to clear the current version" |
+| (6) Changes | Nothing is changed or stored: one temporary address returned once, issued together with the revision metadata (`openRecordedRevision`) and a `notice` that an opened address may keep working until it expires |
+| (7) Side effects | None; the address is not logged |
+| (8) Verify | Browser opens or downloads at once |
+| (9) STOP | No |
+| (10) Retry | Safe to repeat; a changed revision needs a new clearance |
+| (11) Surface | UI; read-like (mints an address) |
+
 ## 4. Actions that communicate outside the system
 
 | Action or job | Reaches outside? | What leaves, to whom |
@@ -1338,6 +1432,10 @@ After a handover is submitted, the next steps are Projects screens and functions
 
 ## 8. Totals and gaps
 
+* **Round 4 recount: 74 actions** (73 + 1 `sales.cloud_file.select_reference`, which changes data; `register_upload` and `select_for_checklist` reworded for round 4: candidates on the initial registration, Check again lists the folder, result codes `changed`, `stale`, `incomplete`, `row_changed` for a race loser whose file stays recorded and unlinked, and the checklist state that Add latest file depends on is the row 91 `crm_file_cloud_states`, see coverage row 115). The line below is the round-3 count, kept as history.
+* **Round 3 recount: 73 actions, unchanged** (no action added or removed; `start_upload`, `register_upload` and `select_for_checklist` reworded for round 3). The line below is the round-2 count, kept as history.
+* **Round 2 recount: 73 actions** (72 + 1 `sales.cloud_file.upload_route`, a read; the four earlier entries are reworded for round 2, none removed). The line below is the earlier count, kept as history.
+* **Recount with section 3.11 (Microsoft-managed enquiry files): 72 actions** (68 + 4 `#### \`sales.cloud_file.` headings: start_upload, register_upload, select_for_checklist, open_address; the folder open and the handover open are the same entry). Of the four, two change data (register_upload, select_for_checklist), one creates an external Microsoft upload session (start_upload) and one mints a temporary address. All `Unverified` for real Microsoft behaviour. The earlier counts below are unchanged history.
 * **69 actions** catalogued in section 3 since 2026-11-15 (`sales.estimate.replace_inherited_terms` added: estimates 13; stop-and-ask 35, of which 26 unconditional; it is safely retryable, so the not-safely-retryable count stays 23 and the others are 46). The lines below are the earlier counts, kept as history.
 * **68 actions** catalogued in section 3 (plus one enabled JARVIS action and six disabled ones in section 3.9, counted separately: they sit on top of the actions below) (enquiries, contacts and files 13; stage changes 6; follow-ups, reminders and the handover notice 8, with `sales.handover_notice.dismiss` added 2026-11-12; proposals, availability, approval and Zoho 9; handover 4; settings and company 4; accounts, import and outreach 9; estimates 12, with `sales.estimate.record_sent` added 2026-11-11; Operations planning 3, section 3.10, added 2026-11-12 on branch `claude/projects-phase-2b-operations`). Plus 6 read-only action groups (section 5), the external-communication table (section 4) and the internal list (section 6).
 * **Flagged stop-and-ask: 34** (25 unconditional, `sales.estimate.record_sent` added 2026-11-11; 9 conditional, `sales.ops.set_planning` added 2026-11-12: `sales.enquiry.edit_details`, `.move_stage`, `sales.followup.complete`, `.reassign`, `sales.account.save_profile`, `sales.outreach.set_status`, `sales.estimate.delete_section`, `.delete_line`, `sales.ops.set_planning`). Unconditional: `sales.enquiry.assign_owner`, `.mark_won`, `.mark_lost`, `.reopen`, `.remove_file`, `sales.contact.update_shared`, `sales.proposal.record_sent`, `.record_accepted`, `.supersede`, `sales.zoho.save_references`, `sales.availability.record_result`, `sales.approval.decide`, `sales.handover.save_and_submit`, `.withdraw`, `.update_legacy`, `sales.settings.save_company`, `.save_vat_choice`, `sales.company.save_issuer_details`, `.upload_logo`, `sales.account.assign_owner`, `sales.import.apply`, `sales.outreach.assign`, `sales.estimate.decide_approval`, `.finalise`.
@@ -1347,3 +1445,5 @@ After a handover is submitted, the next steps are Projects screens and functions
 * **Entries whose permission or starting state was not fully confirmed:** `sales.enquiry.add_link` (the Lost-enquiry refusal of `crm_register_file` was not read), `sales.company.save_issuer_details` (the exact write mechanism behind the System Administrator rule), `sales.estimate.finalise` (clean-up of pinned copies after a failed finalise), `sales.estimate.save_draft` (partial-failure behaviour), `sales.enquiry.upload_file` (the storage side needs a running stack). Hosted state of every action is `Unverified` (nothing was run against any hosted project).
 
 * **Recount, 2026-11-15, confirmed against `main` `5063812` (PR #99, **merged** as `b1d1cdd`; hosted SQL applied and verified, owner-confirmed): 73 actions.** The 69 on `main` plus the four of section 3.11 (`sales.handover.set_site_contact`, `sales.ops_question.dismiss`, `sales.outreach.set_contact`, `sales.settings.set_follow_up_time_zone`). `sales.enquiry.create` is changed, not new: its "(changed)" note in section 3.11 is a 74th heading, not a 74th action. New internal functions that are not tools: `crm_create_opportunity_json`, `crm_outreach_one_enquiry`, `ops_question_recipients`, `ops_question_notify`, `crm_valid_time_zone`, `crm_default_time_zone`, `crm_company_settings_time_zone`, and the five `proj_handover_*` triggers and helpers. `crm_create_enquiry` and `crm_create_enquiry_from_outreach` are reached only through `sales.enquiry.create`. No new action communicates outside the system: the Operations question notice is in-app only.
+
+> **Pointer (added 2026-12-23, local candidate, no action above changed):** the job-folder and required-file actions (prepare, move, assign, outcome, exception) are catalogued in [`microsoft-folder-lifecycle-and-file-accountability.md`](./microsoft-folder-lifecycle-and-file-accountability.md) section 7. They are not approved tools for JARVIS or any automation.

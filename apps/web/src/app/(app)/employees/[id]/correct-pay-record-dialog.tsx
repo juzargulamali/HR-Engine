@@ -37,7 +37,8 @@ export interface CorrectPayRecordProps {
 
 /**
  * "Correct pay record": opens a dialog for ONE entry of the pay history. Step 1 edits the date and/or the amounts and asks for a reason; step 2 REVIEWS the old and new values side by side, and says what
- * pay is in force today before and after; only then is "Confirm correction" offered. The original stays on the entry afterwards. Update pay is separate and unchanged: it is for raises, promotions and
+ * pay is in force today before and after; only then is "Send for approval" offered: a second authorised person approves the correction on the employee's record before the pay record changes.
+ * The original stays on the entry afterwards. Update pay is separate and unchanged: it is for raises, promotions and
  * scheduled changes, this is only for a record that was entered wrongly.
  */
 export function CorrectPayRecordButton(props: CorrectPayRecordProps) {
@@ -91,12 +92,12 @@ function CorrectionForm({ employeeId, hireDate, today, record, records, pending,
   if (state.saved) {
     return (
       <div className="space-y-3" data-testid="correct-pay-saved">
-        <Alert variant="success" role="status">{state.saved.message}</Alert>
+        <Alert variant={state.saved.waiting ? "warning" : "success"} role="status" data-testid={state.saved.waiting ? "correct-pay-waiting" : undefined}>{state.saved.message}</Alert>
         {state.saved.affects.length > 0 ? (
           <Alert variant="warning" data-testid="correct-pay-affects">
-            <p className="font-medium">This correction affects:</p>
+            <p className="font-medium">{state.saved.waiting ? "Once approved, this correction affects:" : "This correction affects:"}</p>
             <ul className="mt-1 list-disc space-y-1 pl-5">{state.saved.affects.map((line) => <li key={line}>{line}</li>)}</ul>
-            <p className="mt-2">Nothing in payroll or in a settlement was changed. Review with Finance or payroll.</p>
+            <p className="mt-2">Nothing in payroll or in a settlement {state.saved.waiting ? "is" : "was"} changed. Review with Finance or payroll.</p>
           </Alert>
         ) : (
           <p className="text-sm text-muted-foreground" data-testid="correct-pay-no-impact">No approved payroll export or final settlement uses this pay record’s period.</p>
@@ -167,7 +168,7 @@ function CorrectionForm({ employeeId, hireDate, today, record, records, pending,
       ) : (
         plan.ok ? (
           <>
-            <p className="text-sm">Check the change below. Nothing is saved until you confirm.</p>
+            <p className="text-sm">Check the change below. Nothing is saved until you send it, and the pay record changes only after a second authorised person approves it.</p>
             <table className="w-full text-sm" data-testid="correct-pay-compare">
               <thead>
                 <tr className="text-left text-muted-foreground">
@@ -199,7 +200,7 @@ function CorrectionForm({ employeeId, hireDate, today, record, records, pending,
             {state.error ? <Alert variant="destructive" data-testid="correct-pay-error">{state.error}</Alert> : null}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
               <Button type="button" variant="outline" onClick={() => setStep("edit")} disabled={submitting}>Back</Button>
-              <Button type="submit" disabled={submitting} data-testid="correct-pay-confirm">{submitting ? "Saving…" : "Confirm correction"}</Button>
+              <Button type="submit" disabled={submitting} data-testid="correct-pay-confirm">{submitting ? "Saving…" : "Send for approval"}</Button>
             </div>
           </>
         ) : (

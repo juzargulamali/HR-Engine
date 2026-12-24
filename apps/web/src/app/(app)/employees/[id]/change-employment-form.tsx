@@ -14,7 +14,8 @@ const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateStrin
 
 /**
  * The ONE form for a job title and/or pay change (the Compensation tab's "Change salary" opens this same form). The employee and company stay at the top while editing; the sentence beside
- * the button says what saving will do (in force today, or scheduled with nothing changing until its date) and which of the two will change, before anything is saved.
+ * the button says what saving will do (in force today, scheduled with nothing changing until its date, or, for a change to pay, sent to a second authorised person with nothing changing until
+ * they approve) and which of the two will change, before anything is saved. Everything typed stays in the form when a save is refused.
  */
 export function ChangeEmploymentForm({
   employeeId, employeeName, companyName, today, hireDate,
@@ -43,6 +44,7 @@ export function ChangeEmploymentForm({
   const [title, setTitle] = useState("");
   const [basic, setBasic] = useState("");
   const [other, setOther] = useState("");
+  const [note, setNote] = useState("");
   const basicRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (startOpen) (leadWith === "pay" ? basicRef : titleRef).current?.focus(); }, [startOpen, leadWith]);
@@ -54,8 +56,13 @@ export function ChangeEmploymentForm({
     currentBasic, currentOther,
   });
   const total = (basic === "" ? currentBasic ?? 0 : Number(basic) || 0) + (other === "" ? currentOther : Number(other) || 0);
+  // A change to pay that is already on record is prepared here and approved by a second authorised person; the first salary is set-up and is saved at once.
+  const needsApproval = plan.ok && plan.payChanged && !firstSalary;
+  const reasonOk = !needsApproval || note.trim().length >= 5;
   const effect = !plan.ok
     ? "Nothing to save yet: enter what is changing."
+    : needsApproval
+      ? `Sent for approval: nothing changes until a second authorised person approves it. Then it takes effect ${plan.when === "scheduled" ? `on ${longDate(date)}, applied automatically that day` : date === today ? "at once" : `from ${longDate(date)}`}.`
     : plan.when === "scheduled"
       ? `Scheduled: nothing changes until ${longDate(date)}. It is applied automatically that day.`
       : `Takes effect ${date === today ? "today" : `from ${longDate(date)}`}: saved and in force now.`;
@@ -108,18 +115,19 @@ export function ChangeEmploymentForm({
 
       {leadWith === "pay" ? <>{payFields}{titleField}</> : <>{titleField}{payFields}</>}
 
-      {canChangeTitle ? (
+      {canChangeTitle || !firstSalary ? (
         <div className="space-y-1.5">
-          <Label htmlFor="note">Note (optional)</Label>
-          <Input id="note" name="note" maxLength={300} placeholder="e.g. Annual review, promoted to team lead" />
+          <Label htmlFor="note">{needsApproval || !canChangeTitle ? "Reason for the pay change" : "Note (optional)"}</Label>
+          <Input id="note" name="note" maxLength={500} required={needsApproval} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Annual review, promoted to team lead" />
+          {needsApproval || !canChangeTitle ? <p className="text-xs text-muted-foreground">The person who approves the change reads this. At least 5 characters.</p> : null}
         </div>
       ) : null}
 
       {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
-      {state.saved ? <Alert variant={state.saved.status === "scheduled" ? "warning" : undefined} role="status" data-testid="change-employment-saved">{state.saved.message}</Alert> : null}
+      {state.saved ? <Alert variant={state.saved.status === "applied" ? undefined : "warning"} role="status" data-testid="change-employment-saved">{state.saved.message}</Alert> : null}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
-        <Button type="submit" disabled={pending || !plan.ok}>{pending ? "Saving…" : firstSalary ? "Add salary" : plan.ok && plan.when === "scheduled" ? "Schedule change" : "Save change"}</Button>
+        <Button type="submit" disabled={pending || !plan.ok || !reasonOk}>{pending ? "Saving…" : firstSalary ? "Add salary" : needsApproval ? "Send for approval" : plan.ok && plan.when === "scheduled" ? "Schedule change" : "Save change"}</Button>
         <p className="min-w-0 flex-1 text-sm text-muted-foreground" aria-live="polite" data-testid="change-employment-effect">{effect} {changing}</p>
       </div>
     </form>

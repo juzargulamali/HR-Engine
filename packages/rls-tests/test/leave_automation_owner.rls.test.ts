@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 
 // Rows 80 and 81 (20270124000100 / 20270124000200) against real PostgreSQL. FICTIONAL data only. The story, in order:
@@ -53,6 +54,7 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     const miss = calc.ok ? null : String(calc.reason).replace(/'/g, "''");
     const basis = (await admin(`select lbc_issue_entitlement_basis('${uid}', '${emp}', '${through}', '${mode}', ${cov === null ? "null" : cov}, ${grant}, '{}'::jsonb, ${miss ? `'${miss}'` : "null"}) as v`))[0]!.v as Row;
     const ft = mode === "fresh_start" ? (await facts(uid, emp)) : f;
+    await stageSecondReview(db, emp, through, { figure, mode }, null); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $6, $4, $5) as v",
       [emp, through, JSON.stringify({ figure, mode, basis_id: basis.basis_id }), ft.evidence_token, id(), reason])).rows[0].v as Row);
   }
@@ -512,6 +514,7 @@ describe("leave automation: owner binding, readiness, switch protocol and the fu
     const e = await employee({ company: CO.a, comp: 2 });
     await confirmAnnual(e);
     const f = await facts(U.hrA, e);
+    await stageSecondReview(db, e, f.confirmed_through, null, { figure: 7 }); // HR Batch 1: a changed figure needs a second reviewer
     await db.asUserCommit(U.hrA, async (q) => (await q("select hr_confirm_leave_balances($1, $2, null, $3::jsonb, $4, $5, $6) as v", [e, f.confirmed_through, JSON.stringify({ figure: 7, acknowledge_unclassified: true }), "Five days carried from before the system; dates unknown", f.evidence_token, id()])).rows[0].v);
     const r = await readiness();
     expect(r.intentionally_undated_days_excluded).toBe(5);

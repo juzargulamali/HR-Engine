@@ -9,7 +9,7 @@ const UAE_STYLE_TIERS: EosbPolicyPayload = {
 };
 
 describe("computeFinalSettlement", () => {
-  it("returns zero EOSB when no policy is configured, but still encashes leave and pending claims", () => {
+  it("withholds EOSB and the total when no policy is configured (never zero), but still works out leave and claims", () => {
     const result = computeFinalSettlement({
       hireDate: "2020-01-01",
       terminationDate: "2026-01-01",
@@ -19,10 +19,10 @@ describe("computeFinalSettlement", () => {
       outstandingLoans: 0,
       eosbPolicy: null,
     });
-    expect(result.eosbAmount).toBe(0);
+    expect(result.eosbAmount).toBeNull();
     expect(result.leaveEncashmentAmount).toBe(1000);
     expect(result.pendingReimbursementsAmount).toBe(250);
-    expect(result.totalAmount).toBe(1250);
+    expect(result.totalAmount).toBeNull();
   });
 
   it("applies only the first tier's rate for service entirely within it", () => {
@@ -92,7 +92,7 @@ describe("computeFinalSettlement", () => {
       outstandingLoans: 0,
       eosbPolicy: UAE_STYLE_TIERS,
     });
-    expect(result.totalAmount).toBeCloseTo(result.leaveEncashmentAmount + result.eosbAmount + result.pendingReimbursementsAmount, 5);
+    expect(result.totalAmount).toBeCloseTo(result.leaveEncashmentAmount + (result.eosbAmount ?? 0) + result.pendingReimbursementsAmount, 5);
   });
 
   it("nets outstanding loans/cash advances against the payout instead of adding them", () => {
@@ -103,7 +103,7 @@ describe("computeFinalSettlement", () => {
       unusedLeaveDays: 10,
       pendingApprovedReimbursements: 0,
       outstandingLoans: 0,
-      eosbPolicy: null,
+      eosbPolicy: UAE_STYLE_TIERS,
     });
     const withLoan = computeFinalSettlement({
       hireDate: "2020-01-01",
@@ -112,10 +112,10 @@ describe("computeFinalSettlement", () => {
       unusedLeaveDays: 10,
       pendingApprovedReimbursements: 0,
       outstandingLoans: 400,
-      eosbPolicy: null,
+      eosbPolicy: UAE_STYLE_TIERS,
     });
     expect(withLoan.loanDeductionsAmount).toBe(400);
-    expect(withLoan.totalAmount).toBe(withoutLoan.totalAmount - 400);
+    expect(withLoan.totalAmount).toBe(withoutLoan.totalAmount! - 400);
   });
 
   it("never lets a negative outstandingLoans value (data error) increase the payout", () => {

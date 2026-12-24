@@ -95,7 +95,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open Approvals from the menu or from My Day.",
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
-      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim."
+      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim.",
+      "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: it cannot be approved until an HR Admin has agreed.",
+      "Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
     ],
     "links": [
       {
@@ -702,11 +704,13 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "new leave request",
       "day off"
     ],
-    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. JARVIS cannot read or change leave: use the screens.",
+    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A rejected request shows the reason the approver gave. JARVIS cannot read or change leave: use the screens.",
     "steps": [
       "Open My Leave.",
-      "Press the button for a new request and fill it in.",
-      "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Not confirmed with an approver yet.\" means the page could not confirm that: refresh, and ask HR if it stays that way."
+      "Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.",
+      "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Not confirmed with an approver yet.\" means the page could not confirm that: refresh, and ask HR if it stays that way.",
+      "A rejected request shows \"Reason given:\" with the approver's words, or \"No reason was recorded\". An Annual Leave balance below zero is shown as advance leave outstanding.",
+      "A waiting request may also say what else it waits for: reassignment (HR names a reviewer and your request is kept), HR agreeing to an advance, or HR deciding a Recovery Leave exception. A line starting \"Next: HR must agree\" or \"Next: Finance must agree\" means that person acts before your reviewer can approve; there is nothing you need to do. The card Your Recovery Leave credits lists each credit with its last usable date."
     ],
     "links": [
       {
@@ -778,7 +782,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open My Reimbursements and choose a claim, or start a new one there.",
       "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
       "Under a submitted claim, \"Awaiting approval.\" means it is with an approver now. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
-      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet."
+      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet.",
+      "An approved claim says where it stands on payroll: not on a payroll run yet, included in a run that is not sent yet, or included in a run marked as sent. Sent is not proof of payment. A person with the Finance role also sees Approved claims for their company on this page."
     ],
     "links": [
       {
@@ -982,7 +987,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "From Employees, filter Leave balances to Pending or Needs review and press the status beside the person (or, for a new hire, press Confirm leave balances on their Onboarding page, or open their Leave tab). The status word is a link to that person's card, which sits under the balance summary and shows Annual and Recovery separately with the one that is next. Beside each box, before you type, it shows what the records show. For Annual Leave, type the balance left after leave already taken and before approved future leave: the days credited minus the days already used. Approved leave for later dates is not taken off. It shows that figure as the OS figure to compare, then Already reserved for future approved leave, Available now, and Pending requests (separate, not reserved, not counted). Example: 30 credited, 8 used, 5 approved for later: type 22, available now is 17, and confirming 22 posts nothing. Type another amount and the card shows the exact signed difference that would post. If the records hold no history for the person, the starting figure is unknown: the card suggests no number, so check your own records. Recovery Leave shows the days spendable. The date starts at the one the system suggests: today in the person's own calendar, or the joining date for a first-time confirmation; an earlier date is accepted only when it can be rebuilt reliably. If the balances for a date cannot be loaded, the card says so and shows no figures for that date until you retry.",
       "Type the figures, up to 400 days. An empty box leaves that kind unconfirmed; 0 confirms zero. Confirm 0 and 0 for a new starter appears only while a fresh start is allowed: never after a confirmation was saved, and it never fills a Recovery zero when the person already has Recovery history. If Recovery is higher than the spendable days, give each extra part with its earned or expiry date, adding up exactly (an expired part cannot be added, and the earned date cannot be after the expiry date), or tick that you have no dates and the days stay unclassified for review. A lower Recovery figure is accepted only when it comes off one credit; otherwise the form says what is possible for those days. Some Recovery days have no reduction action in OS: leave the figure and tell the owner.",
       "Press Preview: the balance in the records, your figure, the exact difference, the date and the balance afterwards. What you previewed is exactly what is saved: if you change the date, a figure or the dates, or the result changes, the preview is discarded and you preview again (a preview also expires after 15 minutes). For dated Recovery parts it shows each part's earned and expiry date as the system works them out (an earned date alone takes its expiry from the Recovery window rule); if any part's date, amount or expired state is different when you save, nothing is saved and you preview again. Days already reserved are not subtracted again, and a match posts nothing. Do not approve a real request to test it.",
-      "Give a reason when asked (always for a correction), tick the box and press Confirm. To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.",
+      "Give a reason when asked (always for a correction), tick the box and press Confirm. If a figure you typed differs from the records, the button says Send to a second reviewer instead: a different HR Admin approves it before anything is posted (see A leave balance change needs a second reviewer). To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.",
       "Recovery days without dates show a section on the same card. Enter each part's earned or expiry date and press Preview classification: it shows each part, the spendable Recovery days before and after, and what the later expiry run records. A part that has already expired is not spendable and you must tick that part yourself; nothing is ticked for you. Give the reason and press Classify these days. It happens once and never adds days twice. If the connection drops while saving, press the same button again: a save that already went through comes back as Already saved with the saved figures and posts nothing more; if the card says the request was already used for different figures, open the Leave card to check what was saved before trying again. Annual Leave confirmation stays available meanwhile."
     ],
     "links": [
@@ -1014,7 +1019,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "pay history",
       "scheduled change"
     ],
-    "summary": "A job title and pay change is made in one form on the person's Employment tab, and the Compensation tab's Change salary button opens the same form. You choose the date it takes effect. A date of today or earlier, by the employee's own country calendar, applies now; a later date is scheduled and changes nothing until that day. The job title and pay are saved together or not at all, and allowances you do not edit are kept.",
+    "summary": "A job title and pay change is made in one form on the person's Employment tab, and the Compensation tab's Change salary button opens the same form. You choose the date it takes effect. A date of today or earlier, by the employee's own country calendar, applies now; a later date is scheduled and changes nothing until that day. The job title and pay are saved together or not at all, and allowances you do not edit are kept. Nobody changes their own job or pay: another authorised person does it.",
     "steps": [
       "Open the person and go to the Employment tab, or press Change salary on the Compensation tab.",
       "Enter the new job title and/or the new pay, and the date it takes effect.",
@@ -1123,7 +1128,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "renew passport",
       "attendance exception"
     ],
-    "summary": "Alerts is the HR work queue: contracts ending, probation reviews, document expiries, attendance exceptions, Recovery Leave alerts and AI suggestions waiting for a decision, in three groups: Needs action, Due soon and Acknowledged. Each row names the employee and company, what is wrong, its date and who acts next, with one button that opens the exact record. Mark as seen only records that you looked; the item stays until the record itself is fixed.",
+    "summary": "Alerts is the HR work queue: contracts ending, probation reviews, document expiries, attendance exceptions, Recovery Leave alerts and AI suggestions waiting for a decision, in three groups: Needs action, Due soon and Acknowledged. Each row names the employee and company, what is wrong, its date and who acts next, with one button that opens the exact record. Mark as seen only records that you looked; the item stays until the record itself is fixed. Ends of employment cannot be marked.",
     "steps": [
       "Open Alerts and narrow it by company or type if you need to.",
       "Press the button on a row. It opens the exact record: the renewal form, the Employment tab, or the register on that day.",
@@ -1225,7 +1230,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "recorded work leave day",
       "leave review cue"
     ],
-    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is \"Open clock\", never counted; half days are not flagged. HR Admin can open Review (next topic). A reviewed row shows \"Reviewed: kept (no leave restored)\", \"Reviewed: restored half a day\" or \"Reviewed: restored one day\" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.",
+    "summary": "A row can say \"Recorded work (8h 10m) on approved Annual Leave\" (or Recovery Leave) in Needs review. Hours count on each day they fall on; a clock still open is \"Open clock\", never counted; half days are not flagged. HR Admin can open Review (next topic); the manager confirms the work first. A reviewed row shows \"Reviewed: kept (no leave restored)\", \"Reviewed: restored half a day\" or \"Reviewed: restored one day\" and leaves Needs review for that reason; if the status cannot load, the row says so and stays.",
     "steps": [],
     "links": [
       {
@@ -1251,9 +1256,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "give back annual leave",
       "leave day review"
     ],
-    "summary": "Only an HR Admin of the person's company can do this. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.",
+    "summary": "Only an HR Admin of the person's company can do this, never for their own leave. The manager confirms the work first, on Approvals; HR restores at most that. On a register row that says work was recorded on approved leave, choose Review. The panel shows the original charge, how it was paid for, the time recorded on that day and, for information only, any related Recovery Leave window (that time is not proof of an earned credit). Nothing is ever refunded automatically from clocked hours.",
     "steps": [
-      "Choose Review and read the facts.",
+      "Choose Review and read the facts, including the Manager's confirmation line. If it says the manager has not confirmed yet, ask them to confirm on Approvals first: until then you can only Keep.",
       "If the day can be changed, choose Keep (no leave given back), Restore half (0.5 day) or Restore one day, and enter the reason. The reason is required and kept in the audit history.",
       "Choose Continue, read the sentence, then Confirm. If the day's records changed after you opened it, reload and review again. A decision cannot be changed. Saving the same choice twice records it once. The person is not notified. The row then says Reviewed (kept, restored half a day or restored one day); it stays in Needs review only if a Recovery window for that day still waits for HR to verify it, which is a separate check.",
       "If the panel says \"Review only\", no change can be made there. This covers Recovery Leave, half days, any public holiday (even one that was charged), days paid from more than one source, work that may already be covered by Recovery credit (a window with no credit, request or entitlement does not count), an open clock, overlapping or edited records and requests already adjusted. The panel gives each reason in plain words. Speak to the person and use HR's normal adjustment process.",
@@ -1322,7 +1327,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "pay history correction",
       "mistaken pay"
     ],
-    "summary": "Use Correct pay record on the Compensation tab's history when an entry was wrong, for example the current salary entered with the joining date. Use Update pay for real raises, promotions and scheduled changes. The correction changes that entry in place; the original values stay in the audit trail with your reason and the date. HR Admin or Finance of the employee's company can correct a record.",
+    "summary": "Use Correct pay record on the Compensation tab's history when an entry was wrong, for example the current salary entered with the joining date. Use Update pay for real raises, promotions and scheduled changes. The correction changes that entry in place; the original values stay in the audit trail with your reason and the date. HR Admin or Finance of the employee's company can correct a record, but never their own.",
     "steps": [
       "Open the person's Compensation tab and find the entry in the history.",
       "Press Correct pay record on that entry and change the amount, the allowances or the effective date.",
@@ -1359,7 +1364,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open the run. Days of leave encashment are shown as \"N days - amount pending\" and are left out of every money total; the totals say \"partial\". Re-checking does not turn those days into money.",
       "If the message says a leave entry was added after the run was generated and the run is a draft, press Re-check for new lines. It adds the missing line once. Pressing it again adds nothing.",
-      "If the run is already submitted or approved, Re-check is not offered. While it still waits for approval, reject it so that Finance can start again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.",
+      "If the run is already submitted or approved, Re-check is not offered. While it still waits for the Finance check or the final approval, it is returned with a reason so that HR can prepare it again; the leave entry is picked up by the next run for that month. An approved run cannot be rejected from the app: ask the administrator.",
       "The automatic leave-encashment line has no Delete. Do not delete lines or a whole run to clear a hold: the next run regenerates the line and holds again. Rejecting or deleting only restarts the run. The money value of leave encashment needs a separate rule that has not been agreed, so ask the owner.",
       "A run that was already marked as sent stays as history, with its original sent date. Days on it are a quantity, not a payment, and this page does not confirm that anything was paid."
     ],
@@ -1377,21 +1382,22 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
   {
     "id": "people-payroll-not-with-approver",
     "area": "people",
-    "title": "A payroll run is submitted but no approver has it",
+    "title": "A payroll run is submitted but Finance does not have it",
     "keywords": [
       "payroll submitted nobody approving",
       "payroll stuck submitted",
+      "send to finance",
       "send for approval",
       "payroll not in approvals",
-      "payroll run not with approver",
-      "approver cannot see payroll run"
+      "payroll run not with finance",
+      "finance cannot see payroll run"
     ],
-    "summary": "Rarely, a payroll run shows as submitted but was never sent to an approver, because the connection dropped while it was being submitted. Finance can send it from the run's own page.",
+    "summary": "Rarely, a payroll run shows as submitted but never reached Finance, because the connection dropped while it was being submitted. An HR Admin sends it from the run's own page.",
     "steps": [
-      "Open Payroll and open the run. If it was never sent to an approver, the page says \"Ready to send for approval.\" and shows Send for approval (the line goes away while the send is in progress).",
-      "Press Send for approval once. The run goes to the first approver; its lines and amounts are not changed.",
-      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", refresh before pressing anything again. Once the run is with an approver the button is no longer shown.",
-      "The button is not shown for a run that already has an approval decision, an authorisation or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason."
+      "Open Payroll and open the run. Where this run stands says \"With HR (submitted, not yet with Finance)\" and the page shows Send to Finance.",
+      "Press Send to Finance once. The run goes to Finance for its check; its lines and amounts are not changed.",
+      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", refresh before pressing anything again. Once the run is with Finance the button is no longer shown.",
+      "The button is not shown for a run that already has a decision, an approval or a sent date. Ask the administrator about such a run. While a run is on hold for leave encashment the button is shown but cannot be pressed, and the page gives the hold as the one reason."
     ],
     "links": [
       {
@@ -1417,10 +1423,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "A laptop, phone or card issued to one person is tracked on the Assets page, which is separate from stock and project equipment. A leaver's profile shows what has not been handed back.",
     "steps": [
-      "Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner.",
+      "Open the Assets page: the Outstanding returns card lists people who have left, or are leaving, and still hold something. Open the person's profile to see the same list as a banner; the End of employment card lists it under Next steps.",
       "Press Return when it is handed back. The page reports the result only after it is saved; a refusal is shown as a refusal.",
-      "In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows \"Total not available\" instead of one combined total.",
-      "The leave-encashment daily rate shows who saved it and when; a later rate replaces it and both stay in the audit history."
+      "In the final settlement, loans and cash advances stay in the currency they were entered in. If any claim, loan or advance is in a currency other than the salary currency, the page lists each with its own currency and shows \"Total withheld\" instead of one combined total.",
+      "The Daily rate entered for exit leave shows who saved it and when; a later rate replaces it and both stay in the audit history. The reviewed statement itself is explained in The final settlement statement."
     ],
     "links": [
       {
@@ -1430,6 +1436,750 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/assets",
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-leave-preview-advance",
+    "area": "people",
+    "title": "What a leave request will use, and advance leave",
+    "keywords": [
+      "what will my leave use",
+      "days charged",
+      "back at work date",
+      "leave shortfall",
+      "provisional balance",
+      "advance leave",
+      "not enough leave days",
+      "borrow leave",
+      "leave before it is earned",
+      "notice before leave"
+    ],
+    "summary": "When you choose the type and dates, the new request page shows What this request uses: the days charged, the day you are back at work, your balance now, what is waiting or already booked, what would be left, and who decides first. If HR has not confirmed your balance yet, the figures say Provisional. If you need more Annual Leave than you have, you can ask for the extra days as advance leave, up to 10 days outstanding at any one time. An HR Admin must agree to an advance as well as your approver.",
+    "steps": [
+      "Open New leave request and choose the leave type and the dates. The panel fills in by itself. If it says it could not load, press Try again: that is a loading problem, not a zero balance.",
+      "If the page shows an advance leave notice, read the figures and tick the box that says you are asking for those days as advance leave. Advance leave stays as a negative balance until you earn it back. It is never turned into unpaid leave or a wage deduction automatically.",
+      "If the advance would go above the limit, the page says so with the figures and the request cannot be sent. Shorten it or talk to HR.",
+      "A planning reminder may appear for longer leave: 7 days' notice for 3 to 5 days off, 14 for 6 to 14, and 30 for 15 or more. It is advice only; urgent and short-notice requests can still be sent.",
+      "If the request is refused or fails, everything you typed is still there. After you send a request with an advance, My Leave shows \"Waiting for HR to agree to the advance\" until an HR Admin agrees; your approver cannot approve it before then. If HR does not agree, the request cannot be approved as it is: cancel it and send a shorter one."
+    ],
+    "links": [
+      {
+        "label": "New leave request",
+        "href": "/leave/new"
+      }
+    ],
+    "screens": [
+      "/leave/new"
+    ]
+  },
+  {
+    "id": "people-recovery-leave-days",
+    "area": "people",
+    "title": "Recovery Leave: which days are charged, and the limit per break",
+    "keywords": [
+      "recovery leave days charged",
+      "recovery leave limit",
+      "three days recovery",
+      "recovery break",
+      "recovery with annual leave",
+      "recovery exception",
+      "public holidays not entered",
+      "holiday calendar missing",
+      "rest days recovery"
+    ],
+    "summary": "Recovery Leave is charged on your scheduled workdays only: rest days and public holidays inside the dates are not charged. One Recovery break on its own can hold up to three working days, half days included. Joined to Annual Leave, the whole break can hold up to ten Recovery days. Requests either side of rest days or public holidays count as one break until you are really back at work. A longer break needs an exception: your manager decides the request and an HR Admin decides the exception.",
+    "steps": [
+      "Open New leave request, choose Recovery Leave and the dates, and read the days charged in What this request uses.",
+      "If the dates hold only rest days or public holidays, the page says there are no days to charge: choose other dates.",
+      "If the page says no public holidays have been entered for a year, nothing was sent. An HR Admin enters that year's holidays; until then choose dates in a year that has them, or ask HR.",
+      "If the break is over the limit, the page shows the days in the break and the usual limit, with a box Reason for the exception. Shorten the request, or type the reason and send it: the button stays off until a reason is typed.",
+      "My Leave then shows \"Waiting for HR to decide the Recovery Leave exception\", and your approver cannot approve the request until HR approves the exception. One request cannot ask for both advance Annual Leave and a Recovery exception: shorten it, or split the dates into two requests."
+    ],
+    "links": [
+      {
+        "label": "New leave request",
+        "href": "/leave/new"
+      },
+      {
+        "label": "My Leave",
+        "href": "/leave"
+      }
+    ],
+    "screens": [
+      "/leave/new"
+    ]
+  },
+  {
+    "id": "people-leave-waiting-for-hr",
+    "area": "people",
+    "title": "Leave requests waiting for HR: name a reviewer, agree to an advance, decide a Recovery exception",
+    "keywords": [
+      "leave requests waiting for HR",
+      "name reviewer",
+      "name a reviewer for leave",
+      "leave request stuck",
+      "reviewer left the company",
+      "reviewer account not active",
+      "waiting for reassignment",
+      "agree to the advance",
+      "decline the advance",
+      "approve the exception",
+      "decline the exception",
+      "recovery leave exception decision"
+    ],
+    "summary": "An HR Admin sees Leave requests waiting for HR on Approvals when a leave request in their company cannot move until HR does something. HR does not approve or reject the request there: its reviewer still decides it. HR names a reviewer when the present one cannot act, agrees to or declines advance Annual Leave, and decides a Recovery Leave exception. You cannot do any of these on your own request: another HR Admin does.",
+    "steps": [
+      "Open Approvals. The section appears only when something is waiting for HR. If it says it could not load, that is a loading problem, not an empty list: try again.",
+      "Waiting for reassignment: choose the Reviewer, type Why a reviewer is being named and press Name reviewer. The list holds only people who may already see that person's leave: a CEO or CTO for the company, or someone above the person in the reporting line. You cannot name yourself or the person who sent the request.",
+      "If the page says nobody can be named yet, a System Administrator gives the CEO or CTO role in People & Access, or an HR Admin records the person's manager on their profile.",
+      "Advance Annual Leave: press Agree to the advance, or type a note and press Decline the advance. The employee and the manager see the note, and the decision cannot be changed.",
+      "Recovery Leave exception: read the days in the break, the usual limit and the reason given, type the Reason for your decision, and press Approve the exception or Decline the exception. After a decline the request cannot be approved as it is."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-leave-second-agreement",
+    "area": "people",
+    "title": "Leave requests that also need your agreement (HR or Finance)",
+    "keywords": [
+      "leave requests that also need your agreement",
+      "leave needs finance",
+      "leave needs HR agreement",
+      "finance must agree",
+      "HR must agree",
+      "leave in probation",
+      "late leave request",
+      "leave after payroll submitted",
+      "agree to leave",
+      "decline leave review",
+      "why can I not approve this leave"
+    ],
+    "summary": "Some leave requests need a second agreement before their reviewer can approve them: leave that starts in probation or was asked for more than seven days after it started (an HR Admin agrees), and leave in a month whose payroll has already left draft (Finance agrees). Agreeing approves nothing: the reviewer still decides. Your decision covers exactly the months listed. You cannot agree to your own request.",
+    "steps": [
+      "Open Approvals. The section Leave requests that also need your agreement appears only when one is waiting for you. If it says it could not load, that is a loading problem, not an empty list: try again.",
+      "Read why it needs you and, for Finance, the months and where each month's payroll stands. Then press Agree. To decline, type a note first: the manager's view does not show it, so tell the employee the reason yourself, in private. No medical or private details.",
+      "If the page says \"Payroll changed. Review the updated months before deciding.\", nothing was saved. Press Refresh the months, read the list again, then decide.",
+      "Finance: for every month, choose what you found; nothing is chosen for you. A known or unresolved difference puts that month's payroll on hold. For a month already sent, give your own figure only after confirming it was paid; HR confirms the leave record before it is carried (see Leave pay differences).",
+      "After a decline the request is kept and cannot be approved as it is. A reviewer who presses Approve too early is told which agreement is missing."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-recovery-credit-hold-extend",
+    "area": "people",
+    "title": "Recovery Leave credits: last usable date, hold, release and extend",
+    "keywords": [
+      "recovery leave credits",
+      "last usable date",
+      "recovery credit expiry date",
+      "put credit on hold",
+      "hold recovery credit",
+      "release the hold",
+      "extend recovery credit",
+      "recovery credit on hold",
+      "credits with no last usable date"
+    ],
+    "summary": "Each Recovery Leave credit that still has days is listed with its last usable date: for yourself on My Leave, under Your Recovery Leave credits, and for an employee on the Leave tab of their profile, under Recovery Leave credits. Credits with no date recorded are listed apart and no date is made up for them. An HR Admin of the company can put a credit on hold while it is reviewed, release the hold, or record an extension, each with a reason. Nobody changes their own credits: another HR Admin does.",
+    "steps": [
+      "To see your own credits, open My Leave. A credit on hold, or one past its last usable date, says so. If the card says it could not load, that is a loading problem, not an empty list.",
+      "HR Admin: open the employee's profile, then the Leave tab, and find the credit under Recovery Leave credits.",
+      "Press Put on hold and type why. A credit on hold is not removed by expiry while HR reviews it.",
+      "Press Release the hold and type how the review ended.",
+      "Press Extend, enter the New expiry date (the first date the credit can no longer be used; the last usable date is the day before) and the reason, naming the document or decision it rests on, then press Record the extension. Extend is not offered for a credit with no date or one whose history needs review."
+    ],
+    "links": [
+      {
+        "label": "My Leave",
+        "href": "/leave"
+      },
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-work-on-leave-manager-confirm",
+    "area": "people",
+    "title": "Confirm work a team member did on approved leave",
+    "keywords": [
+      "work recorded on approved leave",
+      "confirm work on leave",
+      "team member worked on leave",
+      "half a day worked",
+      "whole day worked",
+      "no work to count",
+      "manager confirmation of leave work"
+    ],
+    "summary": "If someone who reports to you has recorded work on a day of approved Annual Leave, Approvals shows it under Work recorded on approved leave. You say how much of the day was really worked. HR then decides whether to give leave back, and can give back at most what you confirmed. A clock-in alone gives nothing back.",
+    "steps": [
+      "Open Approvals and find Work recorded on approved leave.",
+      "For the day, choose No work to count, Half a day or The whole day.",
+      "Write what the work was. It is required and HR sees it.",
+      "Press Confirm. It cannot be changed afterwards, so check with the person first if you are unsure.",
+      "If the list says it could not load, reload the page; that is not the same as nothing to confirm."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-balance-second-reviewer",
+    "area": "people",
+    "title": "A leave balance change needs a second reviewer",
+    "keywords": [
+      "second reviewer",
+      "waiting for a second reviewer",
+      "send to a second reviewer",
+      "approve balance change",
+      "use these figures",
+      "return unused days",
+      "give back unused leave",
+      "leave cut short",
+      "balance adjustment approval"
+    ],
+    "summary": "A manual change to someone's leave balance is prepared by one HR Admin and approved by a different HR Admin of the same company. Nothing is posted until the second person approves, and it is posted once. Nobody prepares or approves a change to their own balance. Confirming a balance that already matches the records needs one HR Admin only. Return unused days gives back days of a leave that has already started, in the same way.",
+    "steps": [
+      "Preparer: on the person's Leave tab, open Confirm leave balances, type the figure and preview. If it differs from the records, enter the reason and a reference and press Send to a second reviewer.",
+      "Reviewer, a different HR Admin: open the same card, which says Waiting for a second reviewer and shows what would change, who prepared it and why. Press Use these figures, read the preview and press Approve and confirm.",
+      "To return days of a leave that has started, press Return unused days on that request and enter the days, the reason and a reference. A different HR Admin presses Approve, or Reject with a note. The same time is never returned twice.",
+      "The preparer can press Withdraw while it waits. If the balance changed in the meantime the approval is refused: prepare it again.",
+      "If your company has only one HR Admin, a balance cannot be changed until there is a second: tell the System Administrator. On AI Suggestions, Authorize also sends the change to a second HR Admin and posts nothing by itself."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-end-employment",
+    "area": "people",
+    "title": "End someone's employment",
+    "keywords": [
+      "end employment",
+      "terminate employee",
+      "termination",
+      "resignation",
+      "last day",
+      "last working day",
+      "employee leaving",
+      "offboarding",
+      "access cutoff",
+      "schedule an exit"
+    ],
+    "summary": "An HR Admin ends someone's employment from the End of employment card on the person's Overview, not from the profile form. You enter the last day, when access to the system ends, and the reason, and you see what it will do before you confirm. A last day in the future is only scheduled: nothing changes until the day after it. Saving other profile details never ends or re-dates employment. You cannot end your own employment: another HR Admin does it.",
+    "steps": [
+      "Open the person and find End of employment on the Overview. Press End employment.",
+      "Enter Last day of employment, the date and time under Access to the system ends (it starts at the end of the last day), and the reason.",
+      "Press Review the impact and read What this will do: Recovery Leave that will be lost, the Annual Leave balance, open leave requests, direct reports, things not handed back, and anything that would stop the account being closed.",
+      "Confirm. A last day of today or earlier ends employment now; a later one shows as Scheduled.",
+      "Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave booked after the last day and the Final settlement."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-scheduled-exit",
+    "area": "people",
+    "title": "Cancel a scheduled exit, or apply one that is past its date",
+    "keywords": [
+      "cancel exit",
+      "cancel scheduled exit",
+      "employee staying after all",
+      "withdrew resignation",
+      "exit past its date",
+      "access cutoff not applied",
+      "apply now",
+      "ends of employment alert"
+    ],
+    "summary": "An HR Admin can cancel a scheduled exit until it takes effect: employment continues as before and the record stays in the history as cancelled. If an exit's day has passed and it has not been applied yet, the card shows Overdue or Access cutoff overdue, and Alerts lists it under Ends of employment. Those alerts cannot be marked as seen: they clear when the exit is applied or cancelled.",
+    "steps": [
+      "Open the person's Overview and find End of employment.",
+      "To cancel, press Cancel the scheduled exit, say why, and press Yes, cancel the scheduled exit.",
+      "If it is overdue, press Apply now. It is applied once, however many times it is pressed.",
+      "If Alerts says the access cutoff is blocked, the account could not be closed because the person is the only holder of something. A System Administrator sorts that out in People & Access.",
+      "To change the date of a scheduled exit, cancel it and record it again."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      },
+      {
+        "label": "Alerts",
+        "href": "/alerts"
+      }
+    ],
+    "screens": [
+      "/employees/[id]",
+      "/alerts"
+    ]
+  },
+  {
+    "id": "people-correct-exit-date",
+    "area": "people",
+    "title": "Correct an exit date that was recorded wrongly",
+    "keywords": [
+      "correct exit date",
+      "wrong last day",
+      "wrong termination date",
+      "change last day",
+      "fix leaving date",
+      "exit date correction",
+      "correction waiting for review"
+    ],
+    "summary": "If a leaver's last day was recorded wrongly, an HR Admin asks for a correction and a different person approves it: another HR Admin, the CEO or the CTO of the company. The recorded day changes only on approval, and the original day is kept in the history. The person who asked cannot approve their own correction.",
+    "steps": [
+      "Open the leaver's Overview, find End of employment and press Correct exit date.",
+      "Enter the Corrected last day (a day that has already passed) and the Reason and evidence, then press Review the impact.",
+      "Tick that you have read the impact and press Send for review. The card says the correction is waiting for review.",
+      "The reviewer opens the same card and approves or rejects it; a note is needed to reject. The person who asked can press Withdraw the correction.",
+      "If nobody else in your company can review it, it stays waiting: ask the owner who should review."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-rehire",
+    "area": "people",
+    "title": "Rehire someone who left, and review their access",
+    "keywords": [
+      "rehire",
+      "re-hire",
+      "returning employee",
+      "employee coming back",
+      "reinstate employee",
+      "new employment period",
+      "access review",
+      "reactivate account after rehire",
+      "cannot reactivate account"
+    ],
+    "summary": "A returning employee keeps the same record and starts a new employment period. An HR Admin records the rehire on the person's Overview. Nothing comes back by itself: Recovery Leave lost when they left is not returned, and the account stays closed until a System Administrator has reviewed their roles and module access. An account cannot be reactivated for someone whose employment has ended until HR records the rehire.",
+    "steps": [
+      "HR Admin: open the leaver's Overview, press Rehire this person, enter the New start date and the reason, and press Confirm the rehire.",
+      "If Annual Leave was left from the earlier period, the card says its payment is not tracked and that HR and Finance must reconcile it. Agree it with Finance, fill in What HR and Finance agreed and press Record the reconciliation. Until then the person cannot ask for Annual Leave.",
+      "System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.",
+      "On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.",
+      "Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      },
+      {
+        "label": "People & Access",
+        "href": "/people-access"
+      }
+    ],
+    "screens": [
+      "/employees/[id]",
+      "/people-access"
+    ]
+  },
+  {
+    "id": "people-access-ended",
+    "area": "people",
+    "title": "When a screen says Your access has ended",
+    "keywords": [
+      "your access has ended",
+      "account can no longer use the system",
+      "access ended",
+      "locked out after leaving",
+      "cannot sign in after leaving",
+      "access removed"
+    ],
+    "summary": "When someone's access ends, at the time HR recorded for the end of their employment or because their account was suspended or deactivated, the next page they open says Your access has ended: This account can no longer use the system, with a Sign out button. No reason or date is shown. Nothing they were working on in that window was saved after access ended. If it looks like a mistake, the person contacts HR or a System Administrator.",
+    "steps": [
+      "HR Admin: check the End of employment card on the person's profile for the recorded last day and the time access ends.",
+      "System Administrator: check the person's account in People & Access.",
+      "If the person was rehired, the account is reactivated only after the access review is recorded (see Rehire someone who left, and review their access)."
+    ],
+    "links": [
+      {
+        "label": "People & Access",
+        "href": "/people-access"
+      },
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
+      "/people-access"
+    ]
+  },
+  {
+    "id": "people-own-correction-request",
+    "area": "people",
+    "title": "Ask for a correction to your own record (HR and Finance staff)",
+    "keywords": [
+      "correct my own record",
+      "hr own correction",
+      "finance own correction",
+      "cannot change my own pay",
+      "cannot change own record",
+      "own salary correction",
+      "corrections to a colleague's own record",
+      "name reviewer",
+      "mark as corrected"
+    ],
+    "summary": "HR and Finance staff correct other people's records, never their own. If your own attendance, leave balance, employment detail or pay input is wrong, you ask for a correction from your own record. Your current reporting manager decides it, and then a different authorised person makes the correction. Extra roles or temporary cover do not change this.",
+    "steps": [
+      "On your own record, open the Employment tab and find A correction to your own record. Press Ask for a correction.",
+      "Say what it is about, which record, what is recorded now, what it should be, the date it applies from and the reason. Read the effect shown and send it. Withdraw request is available while it waits.",
+      "Manager: open Approvals, find Corrections to a colleague's own record, and press Approve, or Decline with a note.",
+      "If the person has no manager who can decide, another HR Admin presses Name reviewer and chooses a manager or executive of the company. The HR Admin who names the reviewer does not decide.",
+      "After approval, HR (or Finance for a pay case) makes the correction with the usual tool, then presses Mark as corrected and says where it was made."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      },
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/employees/[id]",
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-roles-all-companies",
+    "area": "people",
+    "title": "Giving an HR role: one company, or all companies",
+    "keywords": [
+      "hr role",
+      "assign hr role",
+      "all companies role",
+      "role for every company",
+      "global role",
+      "give myself a role",
+      "my own role",
+      "absence cover role",
+      "cover for finance",
+      "temporary cover",
+      "country only role"
+    ],
+    "summary": "A System Administrator gives HR roles in People & Access, for a named company. A role for every company is a separate, deliberate choice: you choose All companies and tick a confirmation before the button can be pressed. Nobody can give themselves a role or widen their own: another System Administrator does it. A role that names a country but no company gives no company access until companies are named.",
+    "steps": [
+      "Open People & Access, choose the person and open HR roles.",
+      "Choose the role and the company. A company must be chosen.",
+      "Only if the person really needs every company, now and later: choose All companies, tick the confirmation and press the button, which then names all companies.",
+      "For cover while someone is away, give the substitute only the role needed, for the one company, on their own account. Set yourself a reminder: the role is not removed automatically. Remove it at handover and check it has gone.",
+      "If a save is refused, your choices are kept: read the message before trying again."
+    ],
+    "links": [
+      {
+        "label": "People & Access",
+        "href": "/people-access"
+      }
+    ],
+    "screens": [
+      "/people-access"
+    ]
+  },
+  {
+    "id": "people-reporting-line-rules",
+    "area": "people",
+    "title": "Reporting manager rules",
+    "keywords": [
+      "change reporting manager",
+      "change my own manager",
+      "my own manager",
+      "reporting circle",
+      "circular reporting",
+      "manager change",
+      "cannot be their own manager"
+    ],
+    "summary": "An HR Admin sets a person's reporting manager in People & Access, on the Job & department tab. Nobody changes their own manager: another HR Admin does it. A person cannot be their own manager, and a change that would make a circle of managers is refused. The manager on record is the one who decides an HR or Finance colleague's own correction request.",
+    "steps": [
+      "Open People & Access, choose the employee and open Job & department.",
+      "Choose the Reporting manager and press Save job details.",
+      "If the page says the chosen manager's reporting line already contains a circle, correct that line first.",
+      "If it is your own manager that needs changing, ask another HR Admin.",
+      "When a manager is changed, that person's leave requests still waiting with the former manager move to the new manager straight away, and the former manager can no longer decide them. If the new manager cannot decide (no active account, or has left), the request is kept and an HR Admin names a reviewer on Approvals, under Leave requests waiting for HR."
+    ],
+    "links": [
+      {
+        "label": "People & Access",
+        "href": "/people-access"
+      },
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/people-access"
+    ]
+  },
+  {
+    "id": "people-leave-pay-differences",
+    "area": "people",
+    "title": "Leave pay differences: confirm, verify, carry and correct",
+    "keywords": [
+      "leave pay differences",
+      "leave pay difference",
+      "pay difference from leave",
+      "carried correction",
+      "leave pay correction",
+      "recovery from pay",
+      "owed to the employee",
+      "source and correction",
+      "withdraw this figure",
+      "confirm recorded correctly",
+      "payroll on hold leave",
+      "release the approved run",
+      "cannot edit payroll line",
+      "cannot delete payroll line"
+    ],
+    "summary": "When leave changes pay for a month already paid, Finance records its own verified figure and the app carries it once, as a locked line, to the next payroll run. The app works out no amount and deducts nothing by itself. HR confirms the leave record first and sees no amount. A carried line cannot be edited or deleted on the run: a wrong figure is withdrawn with a reason. A recovery needs who authorised it. HR and Finance on one correction are two different people.",
+    "steps": [
+      "HR Admin: open Approvals, Leave pay differences. Check the leave's type, dates and days, then press Confirm: recorded correctly, or Dispute with a note. You approve no amount.",
+      "Finance: in the same section choose What you found, confirm the month was paid, check your figure and press Save. If you confirmed or agreed to that leave as HR, the page says a Finance colleague does this instead.",
+      "On the run the line reads Recovery from pay or Owed to the employee, with Source and correction. There is no Edit or Delete.",
+      "Wrong figure: Finance presses Withdraw this figure and gives the reason, then records the right one. On an approved run this is refused: enter the correction by hand on the next payroll.",
+      "A month on hold: Finance settles the difference here, returns the run, or releases an approved run as approved with a reason and reconciles after payment."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      },
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/approvals",
+      "/payroll/[id]"
+    ]
+  },
+  {
+    "id": "people-pay-concern",
+    "area": "people",
+    "title": "If you disagree with a leave pay difference or a pay correction",
+    "keywords": [
+      "disagree with pay",
+      "disagree with deduction",
+      "pay correction wrong",
+      "leave pay difference wrong",
+      "raise a concern about pay",
+      "dispute a deduction",
+      "who decides a pay dispute",
+      "escalate pay concern",
+      "take it to the CEO",
+      "complain about payroll"
+    ],
+    "summary": "If you think a leave pay difference or a pay correction is wrong, raise it with HR or Finance in the usual way. HR checks the facts of the leave and Finance checks the calculation. If you still disagree, or the matter is beyond what HR and Finance may decide, HR or Finance takes it to the CEO or the CTO. You do not escalate to an executive yourself, and there is no button for it in the app.",
+    "steps": [
+      "Tell HR or Finance what you think is wrong and why. Nothing is deducted or paid by the app itself in the meantime.",
+      "HR checks how the leave is recorded: its type, dates and days. If the record is wrong, HR disputes it and Finance carries nothing.",
+      "Finance checks the figure. A wrong figure is withdrawn with a reason and the right one recorded; approved and sent payroll is not changed.",
+      "If you still disagree, say so to HR or Finance. They take it to the CEO or the CTO and tell you the outcome."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-payroll-review",
+    "area": "people",
+    "title": "Payroll: HR prepares and submits the month",
+    "keywords": [
+      "payroll run",
+      "start a new run",
+      "submit to finance",
+      "who starts payroll",
+      "who submits payroll",
+      "HR prepares payroll",
+      "generate lines",
+      "re-check for new lines",
+      "not given a salary line",
+      "payroll company",
+      "payroll for another company",
+      "payroll returned",
+      "prepare a replacement"
+    ],
+    "summary": "Payroll works one company at a time. An HR Admin prepares the month and submits it to Finance. One Finance person checks it and forwards it. The CEO or the CTO gives the one final approval. Finance then has the payment made outside the app and marks the run as sent. HR enters no amounts and approves nothing.",
+    "steps": [
+      "HR Admin: open Payroll, choose the Company if asked, and under Start a new run press Generate lines. Every employee gets a line or is listed with the reason.",
+      "Check the roster, joining and leaving dates, leave and changes. Press Re-check for new lines if records changed since, or if the page says a leave pay correction is due: the run cannot be submitted until you do.",
+      "Press Submit to Finance. People listed under Needs Finance review go with the run: Finance decides them. Where this run stands shows who has the run and what happens next.",
+      "If nothing was sent because nobody in Finance can check the run, the draft is kept. A System Administrator gives the Finance role for the company to an alternate in People & Access.",
+      "If the run comes back, read the reason on the run and press Prepare a replacement. The returned run stays on record and pays nothing."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll",
+      "/payroll/[id]"
+    ]
+  },
+  {
+    "id": "people-payroll-check-approve",
+    "area": "people",
+    "title": "Payroll: the Finance check and the final approval",
+    "keywords": [
+      "finance check payroll",
+      "check and forward payroll",
+      "approve payroll",
+      "CEO approve payroll",
+      "CTO approve payroll",
+      "return payroll with a reason",
+      "payroll runs in approvals",
+      "needs finance review",
+      "record the decision",
+      "payroll changed after check",
+      "mark as sent",
+      "cannot approve own payroll"
+    ],
+    "summary": "After HR submits a payroll run, one Finance person checks it and forwards it, and the CEO or the CTO approves it once. Both executives see the same run; the first decision is the decision. A run is decided on its own page, where the figures are. Nobody checks or approves a run they prepared, submitted or checked, or one that changes their own pay: the page says who else can.",
+    "steps": [
+      "Open Approvals, find Payroll runs and press Open the run to decide. Read Where this run stands and the totals by currency.",
+      "Finance: under Needs Finance review, choose Pay this amount as salary on this run or No salary line on this run for each person, give the reason and press Record the decision. Then press Checked: forward to the CEO or CTO. No second Finance signature is needed.",
+      "CEO or CTO: press Approve this payroll run. If the figures changed after the Finance check, or Finance recorded a leave pay difference for the month that is not settled, the run cannot be forwarded or approved: return it, or Finance settles the difference in Approvals.",
+      "To send it back, press Return with a reason and type the reason. HR reads it and prepares the run again.",
+      "After approval, Finance has the payment made outside the app and presses Mark as sent. Sent is not paid: the app holds no payment confirmation."
+    ],
+    "links": [
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      },
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]",
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-payroll-reconciliation-file",
+    "area": "people",
+    "title": "The payroll reconciliation file",
+    "keywords": [
+      "payroll file",
+      "payroll download",
+      "reconciliation file",
+      "payroll csv",
+      "export payroll",
+      "bank file",
+      "payroll export",
+      "proof of payment",
+      "mark as sent"
+    ],
+    "summary": "Once a payroll run is approved, its page offers Download reconciliation file (CSV). It lists every line and every person left out, with the reasons and who prepared, approved and authorised the run. It is for checking the run against your own records. It is not a bank file and it does not show that anyone was paid. Marking a run as sent records that the file was passed on, not a payment.",
+    "steps": [
+      "Open the approved or sent run and find Reconciliation file.",
+      "Press Download reconciliation file (CSV). Each download is a numbered version, and the page lists the versions already downloaded.",
+      "Before a run is approved there is no file: the page says one becomes available once the run is approved.",
+      "To correct something after approval, add a line with a reason on a later run; the approved run stays as it is. If the page says the file is on hold, Finance first settles the leave pay difference in Approvals."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]"
+    ]
+  },
+  {
+    "id": "people-final-settlement",
+    "area": "people",
+    "title": "The final settlement statement",
+    "keywords": [
+      "final settlement statement",
+      "end of service",
+      "exit leave pay",
+      "withheld",
+      "total withheld",
+      "approve settlement",
+      "finance check",
+      "settlement version",
+      "payment not tracked",
+      "approve as liability"
+    ],
+    "summary": "A leaver's Final settlement card is on their Compensation tab. It is an estimate until three different people have reviewed a saved version: an HR Admin confirms dates and balances, Finance checks it, and a CEO or CTO approves it as an amount owed. A figure that cannot be relied on is shown as Withheld with who resolves it, never as zero. Approval does not record a payment: payment is not tracked in OS.",
+    "steps": [
+      "HR Admin: under Validated methods, record who validated the calculation for the company and country. Until then exit leave pay and the end-of-service benefit are withheld.",
+      "HR Admin: resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.",
+      "Finance, not the same person: read For Finance to check and the claims lists, then press Record Finance check. A claim on a payroll run that was sent is not proof of payment and is not added again.",
+      "CEO or CTO, a third person: tick the sentence and press Approve as liability. It is refused while anything is withheld.",
+      "If the record changes afterwards, the card says the version no longer matches: review is reopened and saving makes a new version. Earlier ones stay under Saved versions. Final salary, notice pay and other deductions are worked out by Finance outside OS."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      }
+    ],
+    "screens": [
       "/employees/[id]"
     ]
   },
@@ -1613,6 +2363,47 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       {
         "label": "My Work",
         "href": "/projects/work"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]"
+    ]
+  },
+  {
+    "id": "projects-microsoft-files",
+    "area": "projects",
+    "title": "Upload, open and submit task files kept in Microsoft",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "check again",
+      "copying",
+      "submit again",
+      "submit for approval",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "file changed",
+      "name already exists",
+      "file from sales opens"
+    ],
+    "summary": "When your company keeps files in Microsoft, the task shows Upload file instead of the older steps; Submit an output points you to it. Files go straight to Microsoft and nothing is copied into the app. Video, audio, images, design, 3D, CAD, documents and archives are accepted; programs and macro files are not, and archives are not checked for harmful content. If a type is refused, ask the owner to add it. A file from Sales opens through Enginious OS, never a SharePoint link.",
+    "steps": [
+      "Press Upload file under the language and choose one or more files. They upload one after another with progress and a Cancel button. A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); if it is not, upload it again. The app only records an upload on its own when it can prove it was you, in this folder, and the file is unchanged since it finished; otherwise it never guesses, and you choose the file yourself with This is my file: the screen then lists the files found in the folder, nothing is recorded until you press This is my file, and Check again only looks at the folder (it does not upload again; if the folder could not be read completely it says so and does not say the file is missing). On a phone, for a very large file, use the OneDrive app to save it into the task's folder, then press Refresh.",
+      "Press Open to look at a file or Download to save it. The address is made at that moment and is not kept; an address already opened may keep working until it expires, and a file that is no longer the recorded version is not opened.",
+      "Press Submit for approval next to the file. The reviewer sees a protected copy, never your working file. While it is being made the row says Copying: wait, then press Check again (it only looks, and works after a reload). The row never says Submitted until the copy is finished. After about ten minutes the button becomes Submit again, which starts a fresh copy.",
+      "If the file changes while it copies, or before approval, the screen says it changed: submit the latest version. If it says protected submission is not available yet, the owner has not confirmed the Protected folder or the check has expired: tell your Project Manager.",
+      "Anyone with access to the SharePoint site can also add or see files in the working folder directly in Microsoft; the app controls only what it shows and what can be submitted. A Sales file you open from Files from Sales shows as changed if Sales edits it: ask Sales to clear the current version. On the delivery plan, a project kept in Microsoft does not offer Upload here: a note says so and links to Your files for this task, where you upload the file (it goes straight to the project's Microsoft folder); then press Choose an existing file to attach it; it appears there as \"Microsoft: name\" (not confirmed on the live system yet). A Microsoft file can be attached as a reference or as installation evidence only, not as a workshop photo, and only if you are in the Microsoft file pilot for this project; people on the project who are not in the pilot do not see Microsoft attachments on the plan. The plan opens the exact version recorded; if the file was edited in Microsoft since, it is not opened. Submitted outputs, protected copies and restricted files are never offered. A line that belongs to no task has no link: upload in a task's folder first. If the screen says it could not check where files are kept, no upload is offered; reload to try again; if the list of files could not be loaded it says so."
+    ],
+    "links": [
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      },
+      {
+        "label": "Handovers",
+        "href": "/projects/handovers"
       }
     ],
     "screens": [
@@ -3668,6 +4459,147 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "projects-job-folder",
+    "area": "projects",
+    "title": "The project's job folder",
+    "keywords": [
+      "job folder",
+      "project folder",
+      "microsoft folder",
+      "prepare job folder",
+      "project folder not ready",
+      "try again folder",
+      "prepare folders",
+      "activation folders",
+      "folder renamed",
+      "folder moved",
+      "folder missing",
+      "project section folders"
+    ],
+    "summary": "When job folders are on, accepting the handover adds a Project folder to the same Microsoft job folder the enquiry already has: sections 00 Brief to 10 Completion. Projects that already had a working folder keep it unchanged. The app cannot stop anyone changing things directly in Microsoft.",
+    "steps": [
+      "Open the project's Tracker, Documents or Work page and find Job folder. Being prepared means Microsoft has not confirmed the folder yet: the handover is not undone. The Project Manager presses Try again after the time shown. If it says \"This record has no job folder yet\" (or the Project folder is not set up), the Project Manager presses Prepare job folder: it makes or completes the one job folder with separate Sales and Project folders, and pressing it twice makes nothing new.",
+      "On the Tracker the Project Manager presses Prepare folders on a confirmed activation to make only its relevant folders (English and Arabic only where the language applies). Existing folders are never overwritten; one that no longer fits the plan is kept and listed. Uploads still go to the task's own folder.",
+      "Needs a manager's review means the folder was renamed, moved, not found, refused or unreadable (a different sentence for each). File actions on this job pause; nothing was changed. The Project Manager or a founder presses Review this folder.",
+      "Open folder appears only when who can open the folder has been confirmed (the owner approved the audience and the app has just read it). Otherwise the page says a direct address is not given, or that direct folder access has not been confirmed: nothing was changed or granted; use the files listed on the page.",
+      "If the panel says the job folder could not load, or \"could not be checked just now\", the app could not tell whether this project uses a job folder: nothing was created or changed. Refresh and try again."
+    ],
+    "links": [
+      {
+        "label": "Project Tracker",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/delivery",
+      "/projects/[id]/documents",
+      "/projects/[id]/work"
+    ]
+  },
+  {
+    "id": "projects-required-files",
+    "area": "projects",
+    "title": "Who is responsible for each required project file",
+    "keywords": [
+      "required project files",
+      "who is responsible for the file",
+      "file due date",
+      "files that need attention",
+      "my work files",
+      "not applicable file",
+      "confirmed missing",
+      "ask for exception",
+      "what this does",
+      "extension",
+      "marketing review",
+      "hand files to marketing"
+    ],
+    "summary": "When file accountability is on, Required project files lists each file the project needs with a responsible person, a due date, a stage and a status. My Work shows Files that need attention for you. It sends no notification, and it does not read e-mail or WhatsApp.",
+    "steps": [
+      "Open the project's Documents or Tracker page. The Project Manager presses Add the standard list, then Owner and date to choose an active project member and a due date, and Attach file to link a project file.",
+      "Status is Pending, Waiting for the client, Received, Not applicable or Missing (only after a person confirms). What Microsoft shows is a separate File check: Changed, Not found or Not checked. Press Check files now to refresh it.",
+      "The Project Manager (or a manager who is not responsible for it) uses Record outcome with a reason. The person responsible uses Ask for an exception instead; a manager who is neither the requester nor the person responsible decides it. Nothing approves itself. Before you ask or decide, \"What this does\" is shown: an exception to go ahead without a file leaves it shown as Missing and it still blocks completion until the owner decides otherwise. If that text cannot be shown the exception is not offered.",
+      "The Project Manager can press Hand files to marketing review to give chosen cleared files to a named project member. No notice is sent.",
+      "If the screen says the item was changed by someone else, it has refreshed: look again. The list says \"Showing N of M, most urgent first\"; press Show more for the next page. Files that need attention counts only project files and links each one to its Job folder when that is ready."
+    ],
+    "links": [
+      {
+        "label": "Project Tracker",
+        "href": "/projects"
+      },
+      {
+        "label": "My Work",
+        "href": "/projects/work"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/documents",
+      "/projects/[id]/delivery",
+      "/projects/work"
+    ]
+  },
+  {
+    "id": "projects-complete-and-move-folder",
+    "area": "projects",
+    "title": "Moving a finished project's folder to Completed Projects",
+    "keywords": [
+      "move to completed projects",
+      "completed projects folder",
+      "complete with open files",
+      "readiness to move",
+      "delivery documentation readiness",
+      "return after reopen",
+      "move folder back",
+      "open files before completing"
+    ],
+    "summary": "Completing a project and moving its folder are separate steps. After the project is completed, the Complete page shows Delivery, Documentation and Readiness to move as three separate answers. The move changes the Microsoft folder only: it is not a backup and not an archive.",
+    "steps": [
+      "Open the project's Complete page. Read each answer. One that could not load says so; it is never shown as done.",
+      "Anything still outstanding is listed in plain words (open file work, files still required). The Documentation line starts with Blocked, Not yet checked or Clear, and the move uses the same answer. Blocked means a required file is genuinely missing, not received, changed after it was received, or an exception is waiting for a manager. A required file marked Missing, even one accepted as missing by an exception, still blocks the move for now. Not yet checked means nothing is known to be missing but some received files were not checked in Microsoft, or could not be opened or read: it is not the same as Missing, and you then confirm the documents yourself after looking. An upload that has started and not finished, from any window, also holds the move back.",
+      "Press Move to Completed Projects, tick each confirmation (nobody is editing a file from a synced computer, linked media was checked, who can open the folder) and press Confirm and move. It goes to Completed Projects under the year of completion.",
+      "If it says the move is not confirmed, press Check and retry: it checks where the folder really is first and never moves twice. A folder that was moved or renamed outside the app needs a manager's review. A move is refused when who can open the folders could not be established (\"Current access to the folders could not be established, so nothing was moved\"), or when the audience is not the one the owner approved. Nothing is changed or granted and the folder is not moved: ask the owner to review who can see these folders.",
+      "After a reopen, the same panel offers the move back to Projects in Progress with the same confirmations."
+    ],
+    "links": [
+      {
+        "label": "Project Tracker",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/complete"
+    ]
+  },
+  {
+    "id": "projects-review-newer-working-file",
+    "area": "projects",
+    "title": "A newer working file exists while you review",
+    "keywords": [
+      "newer working file",
+      "reviewing submitted copy",
+      "working file changed after submission",
+      "review newer revision",
+      "approve submitted version",
+      "file changed after submit"
+    ],
+    "summary": "While you review a submitted version of a Protected output, a note appears if a newer working file was seen after it was submitted. Ordinary submissions show no note. It is information only: you are reviewing the submitted copy, it has not changed, and your decision applies to that copy.",
+    "steps": [
+      "Open the task or the Tracker and look at the version awaiting your decision. A note says Working has a newer observed revision and when it was seen, or that this could not be checked or is not known.",
+      "Decide on the submitted version as usual (approve, reject or ask a question). The note changes nothing and does not block the decision.",
+      "To see a fresher reading, press Check now on the files, then reload. If the newer file should be reviewed, ask for it to be submitted as a new version."
+    ],
+    "links": [
+      {
+        "label": "Project Tracker",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/work/tasks/[taskId]",
+      "/projects/[id]/delivery"
+    ]
+  },
+  {
     "id": "sales-overview",
     "area": "sales",
     "title": "How Sales & CRM works",
@@ -4506,6 +5438,40 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "sales-microsoft-files",
+    "area": "sales",
+    "title": "Upload and open files kept in Microsoft on an enquiry",
+    "keywords": [
+      "upload file",
+      "open file",
+      "download file",
+      "supported file types",
+      "large file phone onedrive",
+      "file stays in microsoft",
+      "name already exists",
+      "brief",
+      "drawing",
+      "purchase order upload"
+    ],
+    "summary": "When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.",
+    "steps": [
+      "On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add a file or link form on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. The app records an upload on its own only when it can prove it was you, in this enquiry's folder, and the file is unchanged since it finished; otherwise it never guesses and you choose the file yourself with This is my file. A row holds one file: choosing or dropping several files at once is refused before anything is sent, and a row that already holds a file offers no upload (to replace it, see step 3). If the screen lists the files found in the folder after an upload that could not be proved (also on the Add a file or link form), nothing has been recorded yet and no row has been marked Received: press This is my file next to yours. Check again only looks at the folder (it never uploads again and never asks the same unprovable question twice); if the folder could not be read completely the screen says so and does not say the file is missing.",
+      "A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.",
+      "Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft. If a file was edited in Microsoft after it was attached, press Check now: the row says Changed in Microsoft and Add latest file attaches the exact new version (the earlier version stays in the file list). Missing in Microsoft appears only after a check found the file gone. \"Has not been checked in Microsoft yet\" is neither a change nor a deletion: press Check now. If the status could not be loaded the screen says so. If someone else saved the row first, your file stays in the enquiry's file list (it is not deleted) but is not linked to the row; the screen says so.",
+      "For the purchase order, proposal or authorising e-mail, use the normal Upload; it stays on the usual path, and the normal upload of a brief is refused for a Microsoft enquiry.",
+      "If you choose a file that is already recorded on this enquiry as another technical file for the Client brief row, the screen refuses (the file was not changed and its type was not changed): attach it to a Technical drawing, Site photos or Other row, or upload a copy under a new name as the client brief. A file is never promoted to a client brief by choosing it. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
+    ]
+  },
+  {
     "id": "sales-commercial-access",
     "area": "sales",
     "title": "Who can see an enquiry's value, files and quotations",
@@ -4565,6 +5531,78 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.",
       "If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.",
       "Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with \"This document was changed by someone else\" (or \"removed from the list by someone else\") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
+    ]
+  },
+  {
+    "id": "sales-job-folder",
+    "area": "sales",
+    "title": "The job folder of an enquiry",
+    "keywords": [
+      "job folder",
+      "enquiry folder",
+      "microsoft folder",
+      "where is the folder",
+      "prepare job folder",
+      "folder being prepared",
+      "folder needs review",
+      "folder was renamed",
+      "folder was moved",
+      "folder missing",
+      "move to projects in progress"
+    ],
+    "summary": "When job folders are switched on for your company, a new enquiry gets one Microsoft job folder that stays with the job from enquiry to completion. The Job folder panel on the enquiry shows where it is and whether it is ready. Enquiries that already had a working folder keep it unchanged. The app cannot stop anyone from deleting or renaming things directly in Microsoft; it only notices and asks a manager to look.",
+    "steps": [
+      "Open the enquiry and find Job folder under Documents to collect. Being prepared means the folder is saved in the app but Microsoft has not confirmed it yet: your enquiry is not affected; press Try again once the time shown has passed. If it says \"This record has no job folder yet\", a person who can set up job folders presses Prepare job folder (one folder for the whole job, with its own Sales and Project folders; pressing it twice makes nothing new; nothing is moved or shared).",
+      "When it says Ready, press Open folder. If Open folder is not shown or says \"A direct folder address is not given because who can open this folder could not be confirmed\", use the files listed on the enquiry: nothing was changed or granted.",
+      "Needs a manager's review means the folder was renamed, moved, not found, refused or could not be read (a different sentence for each). File actions on this job stay paused until a manager (the enquiry owner, a founder or the project manager) uses Review this folder.",
+      "After the win is confirmed the panel offers the move to Projects in Progress as a separate step: read what is outstanding, tick the confirmations and press Confirm and move. It is refused, with nothing changed or granted, if who can open the folders could not be established (\"Current access to the folders could not be established\"), or while an upload is unfinished (try again when it finishes). If the move is not confirmed, press Check and retry; do not start it again.",
+      "If the panel says the job folder could not load, or \"could not be checked just now\", the app could not tell whether this enquiry uses a job folder: nothing was created or changed. Refresh and try again; tell your manager if it stays."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities/[id]"
+    ]
+  },
+  {
+    "id": "sales-required-files",
+    "area": "sales",
+    "title": "Who is responsible for each required file on an enquiry",
+    "keywords": [
+      "required files",
+      "who is responsible for the file",
+      "file owner",
+      "file due date",
+      "missing file",
+      "not applicable",
+      "ask for exception",
+      "what this does",
+      "extension",
+      "add the standard list",
+      "show more",
+      "files that need attention",
+      "waiting for the client"
+    ],
+    "summary": "When file accountability is switched on, the enquiry shows Required files: each document to collect has a responsible person, a due date, a status and a separate line for what was seen in Microsoft. It adds no notification and does not read e-mail or WhatsApp.",
+    "steps": [
+      "Open the enquiry. Add the standard list adds only the missing standard rows. Press Owner and date on a row to choose the responsible person (they must be active and have Sales access) and the due date. A manager does this.",
+      "A row is Waiting for the client or Pending until a file is attached with Attach file; it is shown Missing only when a person confirmed it. Overdue, Nobody is responsible yet and Not checked in Microsoft are listed under Files that need attention. Press Check files now to refresh what Microsoft shows.",
+      "A manager who is not responsible for the file uses Record outcome for Not applicable or Confirmed missing, with a reason. The person responsible cannot do this for their own file: use Ask for an exception (not needed, go ahead without it, or more time) with a reason.",
+      "A manager who is neither the person asking nor the person responsible decides with Decide exception. With nobody to decide, the request stays waiting for review and nothing is approved by itself. Before you ask or decide, the box shows \"What this does\". An exception to go ahead without a file leaves the file shown as Missing and it still blocks completion until the owner decides otherwise. If that text cannot be shown, the exception is not offered and nothing is changed.",
+      "If the screen says the item was changed by someone else, it has refreshed: look again and repeat. The list says \"Showing N of M, most urgent first\". Press Show more to load the next page; a long list is never cut off. If more could not load it says so and nothing was changed: try again."
     ],
     "links": [
       {

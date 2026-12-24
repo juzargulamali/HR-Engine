@@ -1,9 +1,21 @@
 import type { RoleGrant } from "../types";
 import { isCLevel, isFinance, isHrAdmin } from "./core";
 
-/** Mirrors payroll_runs_insert / payroll_runs_update_finance. */
+/**
+ * The Finance side of a payroll run: hand-entered lines on a draft, the decision on a review case, the Finance check, "Mark as sent".
+ * Mirrors payroll_runs_update_finance and the payroll line policies. It no longer starts or submits a run (payroll roles, row 96 B10).
+ */
 export function canManagePayrollExport(grants: readonly RoleGrant[], companyId: string): boolean {
   return isFinance(grants, { companyId });
+}
+
+/**
+ * Who prepares a payroll run: an HR Admin of the company starts the draft, re-checks it, submits it to Finance, deletes it and prepares
+ * the replacement of a returned run. Mirrors payroll_runs_insert, payroll_runs_delete_draft and submit_payroll_run (row 96 B10). The
+ * database decides; this only chooses what the screen offers.
+ */
+export function canPreparePayrollRun(grants: readonly RoleGrant[], companyId: string): boolean {
+  return isHrAdmin(grants, { companyId });
 }
 
 /** Mirrors payroll_runs_select: HR Admin, Finance, and any C-level exec (CEO/CTO) can all view a run. */

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
 import { COMPANY_AE, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
 import { computeCompDayExpiry, replayCompDayLedger, type CompDayLedgerEntryLike } from "../../domain/src/compDayExpiry";
 
@@ -157,7 +158,8 @@ describe.each([
     return requestId;
   }
   async function cancel(p: Person, requestId: string, atOff: number) {
-    await stamp(p, await day(atOff), () => asCommit(p, "select cancel_leave_request($1)", [requestId]));
+    // HR Batch 1 round 2 (owner answer 14): the employee asks and the manager approves; the refund is posted by that approval and re-timed as before.
+    await stamp(p, await day(atOff), () => cancelLeaveWithApproval(db, p.userId, requestId, { fixtureManager: true }));
     expect((await db.seed(`select status from leave_requests where id = '${requestId}'`)).rows[0].status).toBe("cancelled");
   }
 

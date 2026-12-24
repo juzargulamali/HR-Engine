@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { payrollDecideSql } from "../src/payrollFixtures";
 
 // Round 2 (payroll). #124 (20270120000100) made compensation_details, compensation_corrections and employee_career_events refuse a DEACTIVATED signed-in session.
 // The payroll RUN tables (payroll_export_runs, payroll_export_lines: the salary lines Finance exports, plus run submit, mark-sent and the approval stamp) were not
@@ -34,7 +35,7 @@ function suite(patched: boolean) {
     const DECIDE_GUARD = "This account is not active, so it cannot decide approvals.";
     const newRun = async (co = CO.a, status = "draft") => {
       const r = id(); period += 1;
-      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r}', '${co}', ${1 + (period % 12)}, ${2030 + Math.floor(period / 12)}, '${U.fin}', '${status}')`);
+      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r}', '${co}', ${1 + (period % 12)}, ${2030 + Math.floor(period / 12)}, '${patched ? U.hr : U.fin}', '${status}')`);   // (row 96 B10) HR prepares on the current schema
       return r;
     };
     const lines = (run: string) => admin(`select e.employee_number as n, l.component_code as c, l.amount::float8 as a, l.currency from payroll_export_lines l join employees e on e.id = l.employee_id where l.run_id = '${run}' order by 1, 2`);
@@ -75,7 +76,10 @@ await db.seed(`
         { n: "PR-001", c: "basic_salary", a: 5000, currency: "AED" }, { n: "PR-001", c: "other_allowance", a: 250, currency: "AED" },
         { n: "PR-002", c: "basic_salary", a: 4000, currency: "AED" }, { n: "PR-004", c: "basic_salary", a: 4500, currency: "AED" }]);   // PR-003 (Birch) never appears
       for (const u of [U.fin, U.hr, U.ceo]) expect(await read(u, `select count(*)::int n from payroll_export_lines where run_id = '${r}'`)).toEqual([{ n: 4 }]);
-      expect(await attempt(U.fin, `insert into payroll_export_runs (company_id, period_month, period_year, generated_by) values ('${CO.a}', 1, 2099, '${U.fin}')`)).toMatchObject({ ok: true, rowCount: 1 });
+      // (payroll roles, row 96 B10) on the current schema an HR Admin starts the draft and Finance does not; before it, Finance did
+      const starter = patched ? U.hr : U.fin;
+      expect(await attempt(starter, `insert into payroll_export_runs (company_id, period_month, period_year, generated_by) values ('${CO.a}', 1, 2099, '${starter}')`)).toMatchObject({ ok: true, rowCount: 1 });
+      if (patched) expect(await attempt(U.fin, `insert into payroll_export_runs (company_id, period_month, period_year, generated_by) values ('${CO.a}', 2, 2099, '${U.fin}')`)).toMatchObject({ ok: false, code: "42501" });
     });
 
     it("controls: wrong-company Finance, a plain employee and anon read 0 runs/lines and cannot create, generate for, edit or submit company A's run", async () => {
@@ -98,7 +102,14 @@ await db.seed(`
       const r = await withLines();
       expect(await attempt(U.fin, `update payroll_export_runs set status = 'approved', authorized_by = '${U.fin}' where id = '${r}'`)).toMatchObject({ ok: false });
       expect((await status(r)).status).toBe("draft");
-      expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: true, rowCount: 1 });
+      if (patched) {
+        // (payroll roles, row 96 B10) submitting is HR's: the Finance person's direct write is refused, and an ACTIVE HR Admin submits it
+        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: false, code: "42501" });
+        expect((await status(r)).status).toBe("draft");
+        expect(await attempt(U.hr, `select submit_payroll_run('${r}')`)).toMatchObject({ ok: true });
+      } else {
+        expect(await attempt(U.fin, `update payroll_export_runs set status = 'submitted' where id = '${r}'`)).toMatchObject({ ok: true, rowCount: 1 });
+      }
       expect((await status(r)).status).toBe("submitted");
       expect(await attempt(U.fin, `update payroll_export_lines set amount = 1 where run_id = '${r}'`)).toMatchObject({ ok: true, rowCount: 0 });   // lines are frozen once submitted
     });
@@ -148,23 +159,26 @@ await db.seed(`
       await admin(`update payroll_export_runs set status = 'submitted' where id = '${r}'`);
       const a1 = await startApproval(r, U.finD);   // the deactivated Finance user is the recorded step-1 approver
       await setActive(U.finD, false);
+      // the decision function itself refuses the deactivated person (the guard this file proves); so does the prepared route the app uses
       const d1 = await attempt(U.finD, `select decide_leave_approval('${a1[0]!.id}', 'approved', 'probe')`);
+      if (patched) expect((await attempt(U.finD, await payrollDecideSql(db, a1[0]!.id, "approved", "probe"))).ok).toBe(false);
       if (patched) { denied(d1, DECIDE_GUARD); expect((await status(r)).status).toBe("submitted"); }
       else { expect(d1.ok).toBe(true); expect((await status(r)).status).toBe("pending_approval"); }
       // the happy path with ACTIVE users still works in both modes
       const r2 = await withLines();
       await admin(`update payroll_export_runs set status = 'submitted' where id = '${r2}'`);
       const s1 = (await startApproval(r2, U.fin))[0]!.id;
-      expect(await attempt(U.fin, `select decide_leave_approval('${s1}', 'approved', 'figures reviewed')`)).toMatchObject({ ok: true });
+      expect(await attempt(U.fin, await payrollDecideSql(db, s1, "approved", "figures reviewed"))).toMatchObject({ ok: true });
       const s2 = (await admin(`select id from approvals where entity_id = '${r2}' and step_order = 2`))[0]!.id;
       await admin(`update approvals set approver_id = '${U.ceoD}' where id = '${s2}'`);
       await setActive(U.ceoD, false);
       const d2 = await attempt(U.ceoD, `select decide_leave_approval('${s2}', 'approved', 'probe')`);
+      if (patched) expect((await attempt(U.ceoD, await payrollDecideSql(db, s2, "approved", "probe"))).ok).toBe(false);
       if (patched) { denied(d2, DECIDE_GUARD); expect((await status(r2)).status).toBe("pending_approval"); }
       else { expect(d2.ok).toBe(true); expect((await status(r2)).status).toBe("approved"); }
       if (patched) {
         await setActive(U.ceoD, true);
-        expect(await attempt(U.ceoD, `select decide_leave_approval('${s2}', 'approved', 'signed off')`)).toMatchObject({ ok: true });
+        expect(await attempt(U.ceoD, await payrollDecideSql(db, s2, "approved", "signed off"))).toMatchObject({ ok: true });
         expect(await admin(`select status, authorized_by from payroll_export_runs where id = '${r2}'`)).toEqual([{ status: "approved", authorized_by: U.ceoD }]);
       }
     });

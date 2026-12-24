@@ -68,6 +68,8 @@ export async function issueLetter(_prevState: { error: string | null }, formData
   ]);
   if (!template) return { error: "Template not found." };
   if (!employee) return { error: "Employee not found." };
+  // One company per letter: a person who holds HR Admin in several companies cannot put one company's template on another company's employee.
+  if (template.company_id !== employee.company_id) return { error: "This template belongs to a different company from the employee. Choose the employee's company on the Letters page and use one of its templates. Nothing was issued." };
 
   // Resolved BEFORE anything is generated or stored — every other entity
   // type (leave, reimbursement, timesheet, payroll) already fails fast this

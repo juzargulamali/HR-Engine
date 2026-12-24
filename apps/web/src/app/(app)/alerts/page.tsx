@@ -35,7 +35,7 @@ export default async function AlertsPage({ searchParams }: { searchParams?: Prom
   }
 
   const today = getBusinessDateString(resolveCountryTimeZone(null));
-  const data = await loadHrQueue({ grants: session.grants, today });
+  const data = await loadHrQueue({ grants: session.grants, today, viewerEmployeeId: session.employeeId });
 
   // The filters live in the address, so Back and the record's "back to Alerts" link return to the same company, type and view.
   const company = data.companies.some((c) => c.id === sp.company) ? sp.company! : "";

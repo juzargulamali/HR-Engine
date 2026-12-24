@@ -75,7 +75,7 @@ describe("Onboarding: which account can do which action (isolated accounts)", ()
     const by = await admin(`select granted_by::text g from user_roles where user_id = '${U.newbie}' and role = 'employee' and revoked_at is null`);
     expect(by).toHaveLength(1);
     expect(await outcome(U.hrOnly, `insert into user_roles (user_id, role, company_id, granted_by) values ('${U.t1}', 'employee', '${A}', '${U.hrOnly}')`)).toBe("ok");   // own id as granted_by is fine
-    expect(await outcome(U.hrOnly, `insert into user_roles (user_id, role, company_id, granted_by) values ('${U.t2}', 'employee', '${A}', '${U.owner}')`)).toMatch(/row-level security/);   // someone else's id is not
+    expect(await outcome(U.hrOnly, `insert into user_roles (user_id, role, company_id, granted_by) values ('${U.t2}', 'employee', '${A}', '${U.owner}')`)).toMatch(/row-level security|recorded automatically/);   // someone else's id is not (HR Batch 1: the grantor guard answers before the policy)
   });
 
   it("ASSIGN A ROLE, what stays refused: privileged roles (hr_admin, finance, ceo, cto, sys_admin) for HR Admin, scoped System Administrator, access manager and founder; 'all companies', a country scope, an already-revoked row; the unscoped System Administrator keeps every role", async () => {

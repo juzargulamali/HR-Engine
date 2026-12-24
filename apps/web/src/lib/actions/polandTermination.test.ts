@@ -18,6 +18,8 @@ function createFakeSupabase(queue: Array<{ data: unknown; error?: unknown }>, rp
       const builder = {
         select: () => builder,
         eq: () => builder,
+        order: () => builder, // the readiness check reads the newest record (one per exit since 20270126000500 section 8b)
+        limit: () => builder,
         maybeSingle() {
           return Promise.resolve(queue[i++]);
         },
@@ -203,5 +205,17 @@ describe("checkPolandTerminationSettlementReadiness — the actual gate Final Se
     );
     const result = await checkPolandTerminationSettlementReadiness(supabase as never, EMPLOYEE_ID, "2026-06-30");
     expect(result.ready).toBe(true);
+  });
+});
+
+// HR Batch 1 remaining corrections (Q05/Q22/Q23): a rehired person. The database refuses the automatic amount (20270126000500 section 8b).
+describe("applyPolandTerminationLeaveTrueUp for a rehired person", () => {
+  it("relays the database's own sentence, without telling HR to post an adjustment as if the automatic step had merely failed", async () => {
+    const message = "This person was rehired, so the automatic Annual Leave true-up does not apply to this exit: it would compare one employment period's entitlement with the whole leave history. Nothing was posted and the earlier exit's record is unchanged. An HR Admin reviews the balance and, once the ledger is right, confirms the manual reconciliation on the settlement card.";
+    const rpc = rpcReturning(null, { message, hint: "poland_rehire_needs_review" });
+    const supabase = createFakeSupabase([{ data: [{ start_date: "2024-01-01", fte_fraction: 1 }] }, { data: [] }], rpc);
+    const warning = await applyPolandTerminationLeaveTrueUp(supabase as never, EMPLOYEE_ID, "2024-01-01", "2026-06-30");
+    expect(warning).toBe(message);
+    expect(warning).not.toMatch(/Could not post/);
   });
 });

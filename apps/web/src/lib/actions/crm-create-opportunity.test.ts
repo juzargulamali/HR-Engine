@@ -13,8 +13,9 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc, from
 let salesContext: unknown = null;
 vi.mock("@/lib/crm/context", () => ({ getCrmContext: async () => salesContext }));
 
-vi.mock("@/lib/m365/provision", () => ({ prepareWorkspaceQuietly: vi.fn(async () => undefined) }));
+vi.mock("@/lib/m365/provision", () => ({ prepareWorkspaceQuietly: vi.fn(async () => undefined), fm1PrepareContainerQuietly: vi.fn(async () => false), fm1PlanWinQuietly: vi.fn(async () => undefined) }));
 import { createOpportunity } from "./crm";
+import { fm1PrepareContainerQuietly, prepareWorkspaceQuietly } from "@/lib/m365/provision";
 
 const ME = "33333333-3333-4333-8333-333333333333";
 const UAE = "11111111-1111-4111-8111-111111111111";
@@ -33,6 +34,19 @@ beforeEach(() => {
     userId: ME, grants: [{ companyId: UAE, capabilities: [] }, { companyId: NO_SETTINGS, capabilities: [] }], people: [],
     companies: [{ id: UAE, name: "Fictional UAE", settings: { default_quote_currency: "AED" } }, { id: NO_SETTINGS, name: "Fictional Unset Co", settings: null }],
   };
+});
+
+describe("createOpportunity: the job folder (FM1) and the old working folder are never both prepared", () => {
+  it("FM1 not applicable: exactly the old route, as before", async () => {
+    vi.mocked(fm1PrepareContainerQuietly).mockResolvedValueOnce(false); vi.mocked(prepareWorkspaceQuietly).mockClear();
+    await expect(createOpportunity({ error: null }, fd({ ...base, currency: "" }))).rejects.toThrow("redirect:");
+    expect(prepareWorkspaceQuietly).toHaveBeenCalledWith("enquiry", "new-id");
+  });
+  it("FM1 handled it (even if its folder is still pending): no fallback to the old route", async () => {
+    vi.mocked(fm1PrepareContainerQuietly).mockResolvedValueOnce(true); vi.mocked(prepareWorkspaceQuietly).mockClear();
+    await expect(createOpportunity({ error: null }, fd({ ...base, currency: "" }))).rejects.toThrow("redirect:");
+    expect(prepareWorkspaceQuietly).not.toHaveBeenCalled();
+  });
 });
 
 describe("createOpportunity: the company is checked against the person's Sales access before anything is saved", () => {

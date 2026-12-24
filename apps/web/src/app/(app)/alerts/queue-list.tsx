@@ -3,7 +3,7 @@ import { OsBadge, type OsTone } from "@/components/os/pills";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatDate } from "@/components/sales/format";
-import { KIND_LABEL, STATE_LABEL, type QueueItem, type QueueState } from "@/lib/hr/queue";
+import { KIND_LABEL, STATE_LABEL, isAcknowledgeable, type QueueItem, type QueueState } from "@/lib/hr/queue";
 import { cn } from "@/lib/utils";
 import { AcknowledgeItemForm } from "./acknowledge-item-form";
 
@@ -56,7 +56,7 @@ export function QueueList({ title, hint, items, empty, tone, from }: { title: st
               <p className="text-sm text-muted-foreground">Acts next: {i.actsNext}</p>
               <div className="flex flex-wrap items-start gap-3 pt-1">
                 <Link href={withFrom(i.href, from)} className={buttonVariants({ size: "sm" })} data-testid={`queue-action-${i.key}`}>{i.actionLabel}</Link>
-                {i.canAcknowledge && i.kind !== "ai_suggestion" ? <AcknowledgeItemForm kind={i.kind} sourceId={i.sourceId} sourceDate={i.sourceDate ?? ""} employeeId={i.employeeId} /> : null}
+                {i.canAcknowledge && isAcknowledgeable(i.kind) ? <AcknowledgeItemForm kind={i.kind} sourceId={i.sourceId} sourceDate={i.sourceDate ?? ""} employeeId={i.employeeId} /> : null}
               </div>
             </li>
           ))}

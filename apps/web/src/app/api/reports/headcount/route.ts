@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
+import { hasRoleAnyScope, isSysAdmin } from "@enginious-hr/domain";
+import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-
-function csvEscape(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
+import { csvDocument, csvText } from "@/lib/csv";
 
 /**
- * A downloadable CSV report — RLS on `employees` does the actual scoping
- * (an HR Admin sees their own company, a plain employee sees only
- * themselves), the same "RLS enforces access control, not the app layer"
- * rule every other page in this codebase follows. No admin client here.
+ * A downloadable CSV report. Two checks, the same two the Employees screen applies: the Download CSV button is shown only to an HR Admin
+ * (of any company) or a System Administrator, so the file is refused to anyone else; and the rows are read as the signed-in person, so
+ * row level security on `employees` scopes them exactly as it scopes the list on screen. No admin client. The file holds no personal
+ * e-mail, phone or date of birth, and every cell is neutralised against spreadsheet formulas.
  */
 export async function GET() {
   const supabase = await createClient();
@@ -17,13 +16,16 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const session = await getCurrentSession();
+  if (!session || session.loadFailed) return NextResponse.json({ error: "Your access could not be checked, so no file was made. Try again." }, { status: 503 });
+  if (!hasRoleAnyScope(session.grants, "hr_admin") && !isSysAdmin(session.grants)) return NextResponse.json({ error: "The headcount file is for HR Admin." }, { status: 403 });
 
   const { data: employees, error } = await supabase
     .from("employees")
     .select("employee_number, first_name, last_name, country_code, job_title, employment_status, employment_type, hire_date, termination_date")
     .is("deleted_at", null)
     .order("last_name");
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: "The employees could not be loaded, so no file was made. Try again." }, { status: 500 });
 
   const header = [
     "Employee number",
@@ -47,15 +49,14 @@ export async function GET() {
       e.employment_type,
       e.hire_date,
       e.termination_date ?? "",
-    ]
-      .map((v) => csvEscape(String(v)))
-      .join(","),
+    ].map((v) => csvText(v)),
   );
-  const csv = [header.join(","), ...rows].join("\n");
+  const csv = csvDocument([header.map((h) => csvText(h)), ...rows]);
 
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
+      "Cache-Control": "no-store",
       "Content-Disposition": `attachment; filename="headcount-${new Date().toISOString().slice(0, 10)}.csv"`,
     },
   });

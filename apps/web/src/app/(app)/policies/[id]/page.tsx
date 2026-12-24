@@ -266,6 +266,12 @@ export default async function PolicyDetailPage({ params }: { params: Promise<{ i
                 ) : null}
               </TableBody>
             </Table>
+            {/* HR Batch 1 (Q02, F8, LEAVE-04/06): what these two columns do today, so nobody reads them as rules the system applies on its own. */}
+            <p className="text-sm text-muted-foreground" data-testid="carry-limit-note">
+              Carryover and max balance are recorded here for reference. They are not applied automatically: carry-over limits are applied by HR when an
+              employee&apos;s balance is confirmed, and the max balance never withholds Annual Leave that is newly due (for example 7 days carried in plus 26
+              newly due make 33). Automatic accrual is switched off.
+            </p>
 
             {canEditContent ? <AddLeaveTypeForm policyVersionId={policy.id} /> : null}
           </CardContent>

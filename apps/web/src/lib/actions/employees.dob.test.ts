@@ -10,7 +10,7 @@ type Call = { kind: "rpc"; name: string; args: Record<string, unknown> } | { kin
 const calls: Call[] = [];
 let rpcResults: Record<string, Result> = {};
 let updateResult: Result = { error: null };
-let lookupResult: Result = { data: { country_code: "AE", hire_date: "2024-01-01" }, error: null };
+let lookupResult: Result = { data: { employment_status: "active" }, error: null };
 
 function from(table: string) {
   let pending: { payload: Record<string, unknown> } | null = null;
@@ -51,16 +51,19 @@ beforeEach(() => {
   calls.length = 0;
   rpcResults = { [DOB]: { data: "updated", error: null } };
   updateResult = { error: null };
-  lookupResult = { data: { country_code: "AE", hire_date: "2024-01-01" }, error: null };
+  lookupResult = { data: { employment_status: "active" }, error: null };
 });
 
+// The second path was "status terminated → terminate_employee" before HR Batch 1 (the PEOPLE-01 defect: every save of a leaver's profile called it). Ending employment is now its own step,
+// so the two paths are a person still employed and a person who has already left (whose form posts no status); neither may ever call terminate_employee.
 const PATHS = [
-  { name: "non-terminated update", status: "active", after: [] as string[], tail: ["update:employees"] },
-  { name: "terminated status path", status: "terminated", after: ["rpc:terminate_employee"], tail: ["update:employees"] },
+  { name: "non-terminated update", status: "active", stored: "active", after: [] as string[], tail: ["update:employees"] },
+  { name: "a person who has already left", status: "", stored: "terminated", after: [] as string[], tail: ["update:employees"] },
 ] as const;
 
 describe.each(PATHS)("updateEmployee: $name", (path) => {
-  const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: path.status, ...o }));
+  beforeEach(() => { lookupResult = { data: { employment_status: path.stored }, error: null }; });
+  const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, ...(path.status ? { employmentStatus: path.status } : {}), ...o }));
   const written = () => updates()[0]?.payload;
   const okOrder = (dob: boolean) => [...(dob ? [`rpc:${DOB}`] : []), ...path.after, ...path.tail];
 
@@ -80,7 +83,7 @@ describe.each(PATHS)("updateEmployee: $name", (path) => {
     expect(sideEffects()).toHaveLength(0);
   });
 
-  it("a valid leap day reaches the compare-and-set rpc (and on the termination path terminate_employee follows it)", async () => {
+  it("a valid leap day reaches the compare-and-set rpc, and the ordinary update follows it", async () => {
     const r = await run({ dobIncluded: "1", dateOfBirth: "2028-02-29", dobExpected: "1990-05-17" });
     expect(r.error).toBeNull();
     expect(rpcs(DOB)[0]).toEqual({ kind: "rpc", name: DOB, args: { p_employee_id: EMP, p_expected: "1990-05-17", p_new: "2028-02-29" } });
@@ -204,59 +207,75 @@ describe.each(PATHS)("updateEmployee: $name", (path) => {
   });
 });
 
-describe("updateEmployee: terminated path details", () => {
-  const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: "terminated", ...o }));
+// PEOPLE-01 / PEOPLE-04 (HR Batch 1). These replace the earlier "terminated path details" tests, which asserted the defect: that every save with status "terminated" called
+// terminate_employee (defaulting the date to today). The real database behaviour is proved by packages/rls-tests/test/hr_employment_exit.rls.test.ts.
+describe("updateEmployee: ending employment is not part of the profile save", () => {
+  const run = (o: Record<string, string>) => updateEmployee({ error: null }, fd({ employeeId: EMP, ...o }));
 
-  it("ordering: DOB rpc, then terminate_employee with the employee and the posted date, then the second update", async () => {
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17", terminationDate: "2026-12-31", jobTitle: "Analyst" });
-    expect(r.error).toBeNull();
-    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee", "update:employees"]);
-    expect(rpcs("terminate_employee")).toEqual([{ kind: "rpc", name: "terminate_employee", args: { p_employee_id: EMP, p_termination_date: "2026-12-31" } }]);
-    expect(updates()[0]!.payload).toMatchObject({ job_title: "Analyst" });
-    expect(updates()[0]!.payload).not.toHaveProperty("date_of_birth");
+  it("saving an unrelated field TWICE on a person who has left never calls terminate_employee and never writes a status or a last day", async () => {
+    lookupResult = { data: { employment_status: "terminated" }, error: null };
+    for (const title of ["Analyst", "Senior Analyst"]) {
+      // what the old form posted for a leaver: the preselected status and a blank termination date
+      const r = await run({ employmentStatus: "terminated", terminationDate: "", jobTitle: title, managerId: "" });
+      expect(r.error).toBeNull();
+    }
+    expect(rpcs("terminate_employee")).toHaveLength(0);
+    expect(order()).toEqual(["update:employees", "update:employees"]);
+    for (const u of updates()) {
+      expect(u.payload).not.toHaveProperty("employment_status");
+      expect(u.payload).not.toHaveProperty("termination_date");
+      expect(Object.keys(u.payload).sort()).toEqual(["is_first_ever_employment", "job_title", "manager_id", "recognised_prior_service_years"]);
+    }
+    expect(updates().map((u) => u.payload.job_title)).toEqual(["Analyst", "Senior Analyst"]);
   });
 
-  it("defaults the termination date to the employee's own business-local day when left blank", async () => {
-    await run({});
-    const [t] = rpcs("terminate_employee");
-    expect(t).toMatchObject({ args: { p_employee_id: EMP } });
-    expect(String(t!.args.p_termination_date)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  it("a leaver's form that posts no status at all is saved the same way", async () => {
+    lookupResult = { data: { employment_status: "terminated" }, error: null };
+    expect((await run({ jobTitle: "Analyst" })).error).toBeNull();
+    expect(updates()[0]!.payload).not.toHaveProperty("employment_status");
   });
 
-  it("a terminate_employee failure after a saved date: the note is shown, no second update", async () => {
-    rpcResults.terminate_employee = { data: null, error: { message: "cannot terminate" } };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
-    expect(r.error).toBe(NOTE + "cannot terminate");
+  it("a posted termination date is ignored (it is not a field of this save any more)", async () => {
+    lookupResult = { data: { employment_status: "terminated" }, error: null };
+    await run({ terminationDate: "2026-12-31", jobTitle: "Analyst" });
+    expect(JSON.stringify(calls)).not.toContain("2026-12-31");
+  });
+
+  it("status 'terminated' for someone still employed is refused with the right next step, and nothing is written", async () => {
+    lookupResult = { data: { employment_status: "active" }, error: null };
+    const r = await run({ employmentStatus: "terminated", terminationDate: "2026-12-31", jobTitle: "Analyst" });
+    expect(r.error).toMatch(/End employment/);
+    expect(sideEffects()).toHaveLength(0);
+  });
+
+  it("the same refusal after a saved date of birth says the date was saved", async () => {
+    const r = await run({ employmentStatus: "terminated", dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r.error!.startsWith(NOTE)).toBe(true);
+    expect(order()).toEqual([`rpc:${DOB}`]);
+  });
+
+  it("the other statuses still save for someone still employed", async () => {
+    for (const status of ["active", "on_leave", "suspended"]) {
+      calls.length = 0;
+      expect((await run({ employmentStatus: status })).error).toBeNull();
+      expect(updates()[0]!.payload).toMatchObject({ employment_status: status });
+    }
+  });
+
+  it("a missing status for someone still employed is refused", async () => {
+    expect((await run({ jobTitle: "Analyst" })).error).toBe("Choose a status.");
     expect(updates()).toHaveLength(0);
-    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee"]);
   });
 
-  it("a terminate_employee failure with no date change has no note", async () => {
-    rpcResults.terminate_employee = { data: null, error: { message: "cannot terminate" } };
-    const r = await run({});
-    expect(r.error).toBe("cannot terminate");
-  });
-
-  it("a second-update failure after a saved date: the note is shown", async () => {
-    updateResult = { error: { message: "fields refused" } };
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
-    expect(r.error).toBe(NOTE + "fields refused");
-    expect(order()).toEqual([`rpc:${DOB}`, "rpc:terminate_employee", "update:employees"]);
-  });
-
-  it("a second-update failure with no date change has no note", async () => {
-    updateResult = { error: { message: "fields refused" } };
-    expect((await run({})).error).toBe("fields refused");
-  });
-
-  it("an employee lookup failure stops before terminate_employee (note only when a date was saved)", async () => {
+  it("when the stored status cannot be read nothing is saved (never a guess)", async () => {
     lookupResult = { data: null, error: { message: "lookup failed" } };
-    expect((await run({})).error).toBe("lookup failed");
-    expect(rpcs("terminate_employee")).toHaveLength(0);
+    const r = await run({ employmentStatus: "active", jobTitle: "Analyst" });
+    expect(r.error).toMatch(/Could not read this person's current status/);
+    expect(r.error).not.toContain("lookup failed");
+    expect(sideEffects()).toHaveLength(0);
     calls.length = 0;
-    const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
-    expect(r.error).toBe(NOTE + "lookup failed");
-    expect(rpcs("terminate_employee")).toHaveLength(0);
+    const r2 = await run({ employmentStatus: "active", dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
+    expect(r2.error!.startsWith(NOTE)).toBe(true);
     expect(updates()).toHaveLength(0);
   });
 });
@@ -308,5 +327,24 @@ describe("updateOwnContactInfo", () => {
   it("a database refusal is reported as is", async () => {
     updateResult = { error: { message: "permission denied" } };
     expect((await run({ phone: "1" })).error).toBe("permission denied");
+  });
+});
+
+// HR Batch 1 (reporting lines). The database refuses a self-manager, a circle and a change to your own manager on every path; this covers what the edit form's action adds and shows.
+describe.each(PATHS)("updateEmployee, reporting line: $name", (path) => {
+  beforeEach(() => { lookupResult = { data: { employment_status: path.stored }, error: null }; });
+  const OTHER = "33333333-3333-4333-8333-333333333333";
+  it("a person named as their own manager is refused before any side effect (so no termination can start)", async () => {
+    const r = await updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: path.status, managerId: EMP }));
+    expect(r.error).toBe("A person cannot be their own manager.");
+    expect(sideEffects()).toEqual([]);
+  });
+  it("the database's refusal of a reporting circle, or of a change to your own manager, is shown in its own words", async () => {
+    for (const message of ["That would make a reporting circle: the chosen manager already reports, directly or not, to this person.", "You cannot change your own reporting manager. Another HR Admin must make the change."]) {
+      calls.length = 0;
+      updateResult = { error: { code: "23514", message } };
+      const r = await updateEmployee({ error: null }, fd({ employeeId: EMP, employmentStatus: path.status, managerId: OTHER }));
+      expect(r.error).toBe(message);
+    }
   });
 });

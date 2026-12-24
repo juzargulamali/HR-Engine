@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { computeLeaveDays, resolvePolicyVersionAsOf } from "@enginious-hr/domain";
+import { computeLeaveDays, getBusinessDateString, leaveChargeNeedsHolidayCalendar, leaveChargeRule, resolveCountryTimeZone, resolvePolicyVersionAsOf } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { resolveInitialApprover } from "./approvals";
 import { notifyLeaveSubmitted } from "@/lib/email/leave-notifications";
+import { mapLeaveChangeError } from "@/lib/leave/change";
+import { calendarMissingMessage, mapConfirmAdvanceError, mapSubmitLeaveError, parseLeaveRequestImpact, parseLeaveRequestPreview, PAST_DATE_REASON_MISSING, pastDateRule, type LeaveRequestImpact, type LeaveRequestPreview } from "@/lib/leave/requestPreview";
 
 const submitLeaveRequestSchema = z
   .object({
@@ -17,6 +19,10 @@ const submitLeaveRequestSchema = z
     halfDayStart: z.coerce.boolean().optional(),
     halfDayEnd: z.coerce.boolean().optional(),
     reason: z.string().optional(),
+    /** Q01: the person ticked "I am asking for these days as advance leave". The database decides whether an advance is involved and refuses without it. */
+    confirmAdvance: z.coerce.boolean().optional(),
+    /** Recovery Leave limit: the reason for asking for an exception on THIS request. Sent only when the form showed the request is over the usual limit. */
+    exceptionReason: z.string().trim().max(500, "The reason for the exception must be 500 characters or fewer.").optional(),
   })
   .refine((v) => v.endDate >= v.startDate, { message: "End date must be on or after the start date", path: ["endDate"] });
 
@@ -41,6 +47,12 @@ export async function submitLeaveRequest(_prevState: ActionState, formData: Form
     .maybeSingle();
   if (employeeError) return { error: "Could not check your employee record. Please try again." };
   if (!employee) return { error: "No employee record is linked to your account." };
+
+  // Q12: dates that have already begun (by the person's own calendar day) need a reason. Up to seven days back it is an ordinary correction, routed as usual;
+  // further back the request is still recorded with its reason and the HR work list shows it. Nothing is refused for being late, only for having no reason.
+  if (pastDateRule(d.startDate, getBusinessDateString(resolveCountryTimeZone(employee.country_code))).kind !== "none" && (d.reason ?? "").trim() === "") {
+    return { error: PAST_DATE_REASON_MISSING };
+  }
 
   const { data: country } = await supabase.from("countries").select("week_start_day, working_weekdays").eq("code", employee.country_code).single();
   if (!country) return { error: "Could not resolve your country's working week." };
@@ -122,8 +134,25 @@ export async function submitLeaveRequest(_prevState: ActionState, formData: Form
   // computeLeaveDays' own pre-existing defaults (workingDays, no holiday
   // extension) when a policy doesn't set them, so a country with no
   // deduction_mode configured behaves exactly as before this field existed.
-  const deductionMode = activePolicy.payload?.deduction_mode === "calendarDays" ? "calendarDays" : "workingDays";
-  const extendForHolidays = activePolicy.payload?.extend_for_holidays === true;
+  // HR Batch 1 (LEAVE-02): Recovery Leave is the exception. It is charged on scheduled workdays only (never a rest day or a public holiday),
+  // whatever the policy says for Annual Leave; leaveChargeRule() is the one place that says so and the database applies the same rule.
+  const chargeRule = leaveChargeRule(d.leaveTypeCode, activePolicy.payload);
+  const { deductionMode, extendForHolidays } = chargeRule;
+
+  // An incomplete calendar is said, never silently charged: when the count depends on public holidays and a year of the request has none
+  // entered at all, stop with the year and who resolves it (the database refuses the same request for the same reason).
+  if (leaveChargeNeedsHolidayCalendar(chargeRule)) {
+    for (let year = Number(d.startDate.slice(0, 4)); year <= Number(d.endDate.slice(0, 4)); year += 1) {
+      const { count, error: yearError } = await supabase
+        .from("public_holidays")
+        .select("holiday_date", { count: "exact", head: true })
+        .eq("country_code", employee.country_code)
+        .gte("holiday_date", `${year}-01-01`)
+        .lte("holiday_date", `${year}-12-31`);
+      if (yearError || count === null) return { error: "Could not check the public holidays for these dates, try again." };
+      if (count === 0) return { error: calendarMissingMessage(year) };
+    }
+  }
 
   const totalDays = computeLeaveDays({
     startDate: d.startDate,
@@ -161,7 +190,14 @@ export async function submitLeaveRequest(_prevState: ActionState, formData: Form
   // so a failure at any point (no workflow configured, no approver
   // resolvable, self-approval) rolls back the insert too: either the
   // request is fully submitted and routed, or nothing was written at all.
-  const { data: requestId, error: submitError } = await supabase.rpc("submit_leave_request", {
+  // HR Batch 1 (Recovery limit): a request over the usual Recovery Leave limit is sent with the reason for an exception ON THE SAME REQUEST. The database
+  // records the exception with the request in one transaction; the manager decides the request and an HR Admin decides the exception.
+  const exceptionReason = d.exceptionReason ?? "";
+  if (exceptionReason !== "" && d.confirmAdvance) {
+    // The exception path cannot carry an advance of Annual Leave as well. Said plainly rather than sending a request that would be refused.
+    return { error: "This request asks for both an advance of Annual Leave and a Recovery Leave exception, and one request cannot carry both. Nothing was sent. Shorten it, or split the dates into two requests, or speak to HR." };
+  }
+  const common = {
     p_leave_type_code: d.leaveTypeCode,
     p_start_date: d.startDate,
     p_end_date: d.endDate,
@@ -169,9 +205,13 @@ export async function submitLeaveRequest(_prevState: ActionState, formData: Form
     p_half_day_end: d.halfDayEnd ?? false,
     p_total_days: totalDays,
     p_reason: d.reason || null,
-  });
+  };
+  const { data: requestId, error: submitError } = exceptionReason !== ""
+    ? await supabase.rpc("submit_leave_request_with_recovery_exception", { ...common, p_exception_reason: exceptionReason })
+    : await supabase.rpc("submit_leave_request", { ...common, p_confirm_advance: d.confirmAdvance ?? false });
   if (submitError || !requestId) {
-    return { error: "Could not submit the leave request. Please try again, or contact HR Admin if the problem continues." };
+    // The function's own refusals (advance limit, advance not confirmed, calendar, routing) are written for staff; anything else is never echoed raw.
+    return { error: mapSubmitLeaveError(submitError) };
   }
 
   await notifyLeaveSubmitted(supabase, {
@@ -196,9 +236,70 @@ export async function cancelLeaveRequest(requestId: string): Promise<{ error: st
   // authenticated at all) — cancel_leave_request() closes out any
   // still-pending approval step atomically with the status change, so a
   // withdrawn request stops showing up in the approver's queue and count.
+  // HR Batch 1 round 2 (owner answer 14): a request that is still waiting is withdrawn at once. For APPROVED leave the same function only
+  // records the ask and sends it to the manager; nothing is cancelled or returned until the manager approves (My Leave uses
+  // requestLeaveChange for that, with a reason). The database's refusals are written for staff; nothing else is echoed.
   const { error } = await supabase.rpc("cancel_leave_request", { p_request_id: requestId });
   revalidatePath("/leave");
   revalidatePath("/approvals");
-  return { error: error?.message ?? null };
+  return { error: error ? mapLeaveChangeError(error, "This could not be withdrawn. Nothing was changed. Reload the page to see where it stands.") : null };
 }
 
+
+export interface LeavePreviewOutcome { error: string | null; preview: LeaveRequestPreview | null }
+
+const previewSchema = z.object({
+  leaveTypeCode: z.string().min(1),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  halfDayStart: z.boolean().optional(),
+  halfDayEnd: z.boolean().optional(),
+});
+
+/**
+ * Read-only: what this request would charge and what it does to the balance, BEFORE it is sent (leave_request_preview). The days charged, the day back at work,
+ * available / waiting / booked / left, whether HR has confirmed the balance, any shortfall or advance, and who decides first. A failed read is an error, never zero.
+ */
+export async function previewLeaveRequest(input: z.input<typeof previewSchema>): Promise<LeavePreviewOutcome> {
+  const parsed = previewSchema.safeParse(input);
+  if (!parsed.success) return { error: "Choose a start date and an end date.", preview: null };
+  const d = parsed.data;
+  if (d.endDate < d.startDate) return { error: "End date must be on or after the start date.", preview: null };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("leave_request_preview", {
+    p_leave_type_code: d.leaveTypeCode,
+    p_start_date: d.startDate,
+    p_end_date: d.endDate,
+    p_half_day_start: d.halfDayStart ?? false,
+    p_half_day_end: d.halfDayEnd ?? false,
+  });
+  const preview = error ? null : parseLeaveRequestPreview(data);
+  if (!preview) return { error: "Could not load what this request would use. This is a problem loading the information, not a zero balance. You can still try again.", preview: null };
+  return { error: null, preview };
+}
+
+export interface LeaveImpactOutcome { error: string | null; impact: LeaveRequestImpact | null }
+
+/** Read-only: the balance effect of one request for the people who handle it (leave_request_impact: requester, assigned approver, manager, HR Admin of the company). */
+export async function loadLeaveRequestImpact(requestId: string): Promise<LeaveImpactOutcome> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId)) return { error: "Invalid request.", impact: null };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("leave_request_impact", { p_request_id: requestId });
+  const impact = error ? null : parseLeaveRequestImpact(data);
+  if (!impact) return { error: "Could not load the balance for this request.", impact: null };
+  return { error: null, impact };
+}
+
+/**
+ * HR Batch 1 round 2 (Q01): the person's explicit agreement to the advance their own waiting request needs NOW (confirm_leave_advance). `days` is the figure they
+ * were shown; the database works the figure out again and saves nothing when the two differ, when the balance is not confirmed, or when the limit would be passed.
+ * Nothing is taken off the balance here: HR and the approver still decide.
+ */
+export async function confirmLeaveAdvance(requestId: string, days: number): Promise<{ error: string | null }> {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId) || !Number.isFinite(days) || days <= 0) return { error: "Reload the page and confirm the figure shown. Nothing was changed." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("confirm_leave_advance", { p_request_id: requestId, p_days: days });
+  revalidatePath("/leave");
+  revalidatePath("/approvals");
+  return { error: error ? mapConfirmAdvanceError(error) : null };
+}

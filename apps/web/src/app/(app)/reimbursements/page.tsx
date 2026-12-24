@@ -12,17 +12,50 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import { ClickableRow } from "@/components/workspace/clickable-row";
 import { RememberList } from "@/components/workspace/list-memory";
+import { canManagePayrollExport } from "@enginious-hr/domain";
+import { CompanyChooser, pickCompany } from "@/components/workspace/company-chooser";
+import { CLAIM_POSITION_SHORT, claimPayrollText, type ClaimPosition } from "@/lib/payroll/claim-position";
 
 export const metadata = { title: "Reimbursements" };
 
-export default async function ReimbursementsPage() {
+export default async function ReimbursementsPage({ searchParams }: { searchParams?: Promise<{ company?: string }> } = {}) {
   const session = await getCurrentSession();
   if (!session) return null;
 
   // A failed role / employee read is not "no employee record": say it could not load.
   if (session.loadFailed) return <LoadError what="your account" />;
 
-  if (!session.employeeId) {
+  const supabase = await createClient();
+
+  // Finance: the approved claims of ONE company it holds the Finance role for (the claims read policy already allows this; nothing is
+  // widened). Whether a person is Finance somewhere is read from their roles, so it works with or without an employee record.
+  const financeSomewhere = session.grants.some((g) => g.role === "finance");
+  let financeCompanies: { id: string; legal_name: string }[] = [];
+  let financeFailed = false;
+  if (financeSomewhere) {
+    const { data: companies, error: companiesError } = await supabase.from("companies").select("id, legal_name");
+    if (companiesError) financeFailed = true;
+    else financeCompanies = (companies ?? []).filter((c) => canManagePayrollExport(session.grants, c.id));
+  }
+  const financeCompany = pickCompany(financeCompanies, (await searchParams)?.company);
+  type FinanceClaim = { id: string; employee_id: string; claim_date: string; currency: string; total_amount: number | string; status: string };
+  let financeClaims: FinanceClaim[] = [];
+  const financeNames = new Map<string, string>();
+  if (financeCompany) {
+    const { data: people, error: peopleError } = await supabase.from("employees").select("id, first_name, last_name").eq("company_id", financeCompany.id);
+    if (peopleError) financeFailed = true;
+    else {
+      for (const e of people ?? []) financeNames.set(e.id, `${e.first_name} ${e.last_name}`);
+      const ids = (people ?? []).map((e) => e.id);
+      if (ids.length > 0) {
+        const { data: approved, error: approvedError } = await supabase.from("reimbursement_claims").select("id, employee_id, claim_date, currency, total_amount, status").eq("status", "approved").in("employee_id", ids).order("claim_date", { ascending: false });
+        if (approvedError) financeFailed = true;
+        else financeClaims = (approved ?? []) as FinanceClaim[];
+      }
+    }
+  }
+
+  if (!session.employeeId && !financeSomewhere) {
     return (
       <Card>
         <CardHeader>
@@ -35,15 +68,26 @@ export default async function ReimbursementsPage() {
     );
   }
 
-  const supabase = await createClient();
-  const [{ data: claims, error: claimsError }, { data: employee, error: employeeError }] = await Promise.all([
-    supabase
-      .from("reimbursement_claims")
-      .select("id, claim_date, currency, total_amount, status")
-      .eq("employee_id", session.employeeId)
-      .order("claim_date", { ascending: false }),
-    supabase.from("employees").select("company_id").eq("id", session.employeeId).single(),
-  ]);
+  const [{ data: claims, error: claimsError }, { data: employee, error: employeeError }] = session.employeeId
+    ? await Promise.all([
+        supabase
+          .from("reimbursement_claims")
+          .select("id, claim_date, currency, total_amount, status")
+          .eq("employee_id", session.employeeId)
+          .order("claim_date", { ascending: false }),
+        supabase.from("employees").select("company_id").eq("id", session.employeeId).single(),
+      ])
+    : [{ data: [] as { id: string; claim_date: string; currency: string; total_amount: number | string; status: string }[], error: null }, { data: null, error: null }];
+
+  // Where each approved claim stands on payroll (own claims and the Finance list in one read). A failed read is said as such.
+  const approvedIds = [...new Set([...(claims ?? []).filter((c) => c.status === "approved").map((c) => c.id), ...financeClaims.map((c) => c.id)])];
+  const positions = new Map<string, ClaimPosition>();
+  let positionsFailed = false;
+  if (approvedIds.length > 0) {
+    const { data: pos, error: posError } = await supabase.rpc("claim_payroll_positions", { p_claim_ids: approvedIds });
+    if (posError) positionsFailed = true;
+    else for (const p of (pos ?? []) as ClaimPosition[]) positions.set(p.claim_id, p);
+  }
 
   // "Awaiting approval." is said only for a claim whose waiting approval step was actually read (wording only).
   const queued = await loadQueuedRequestIds(supabase, "reimbursement_claim", (claims ?? []).filter((c) => c.status === "submitted" || c.status === "pending_approval").map((c) => c.id));
@@ -62,10 +106,11 @@ export default async function ReimbursementsPage() {
     <div className="space-y-6">
       <RememberList section="reimbursements" />
       <div>
-        <h1 className="text-2xl font-semibold">My Reimbursements</h1>
-        <p className="text-muted-foreground">Submit an expense claim and track its approval.</p>
+        <h1 className="text-2xl font-semibold">{session.employeeId ? "My Reimbursements" : "Reimbursements"}</h1>
+        <p className="text-muted-foreground">{session.employeeId ? "Submit an expense claim, track its approval and see where it stands on payroll." : "Approved claims for the companies you cover as Finance."}</p>
       </div>
 
+      {session.employeeId ? (<>
       <Card className="max-w-md">
         <CardHeader>
           <CardTitle>Start a new claim</CardTitle>
@@ -102,7 +147,7 @@ export default async function ReimbursementsPage() {
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={c.status} />
-                      <p className="text-sm text-muted-foreground">{statusNextAction(c.status, { queued: queued?.has(c.id) })}</p>
+                      <p className="text-sm text-muted-foreground">{c.status === "approved" ? claimPayrollText(positions.get(c.id), positionsFailed) : statusNextAction(c.status, { queued: queued?.has(c.id) })}</p>
                     </div>
                   </TableCell>
                   <TableCell>{c.status === "draft" ? <DeleteDraftClaimButton claimId={c.id} /> : null}</TableCell>
@@ -120,6 +165,65 @@ export default async function ReimbursementsPage() {
           )}
         </CardContent>
       </Card>
+      </>) : null}
+
+      {financeSomewhere ? (
+        <Card data-testid="finance-approved-claims">
+          <CardHeader>
+            <CardTitle>Approved claims{financeCompany ? `: ${financeCompany.legal_name}` : ""}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="max-w-3xl text-sm text-muted-foreground">
+              For Finance. Each approved claim of this company and where it stands on payroll. A claim goes onto one payroll run only.
+              &quot;Sent&quot; means the run was marked as sent; it is not proof of payment, and this app does not record payments.
+            </p>
+            {financeCompany ? <CompanyChooser companies={financeCompanies} selectedId={financeCompany.id} basePath="/reimbursements" /> : null}
+            {financeFailed ? <LoadError what="the approved claims" retryHref="/reimbursements" note="This is a problem loading the information, not an empty list." /> : !financeCompany ? (
+              <p className="text-sm text-muted-foreground">You do not hold the Finance role for a company, so there are no approved claims to show here.</p>
+            ) : (
+              <Table stack>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Employee</TableHead>
+                    <TableHead>Date</TableHead>
+                    <TableHead className="md:text-right">Amount</TableHead>
+                    <TableHead>On payroll</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {financeClaims.map((c) => {
+                    const pos = positions.get(c.id);
+                    return (
+                      <TableRow key={c.id}>
+                        <TableCell className="min-w-0 break-words">{financeNames.get(c.employee_id) ?? "Name could not load"}</TableCell>
+                        <TableCell>{c.claim_date}</TableCell>
+                        <TableCell className="whitespace-nowrap tabular-nums md:text-right">
+                          <Link href={`/reimbursements/${c.id}`} className="hover:underline">{c.currency} {claimAmount(c.total_amount)}</Link>
+                        </TableCell>
+                        <TableCell>
+                          {positionsFailed || !pos ? "Could not be loaded" : (
+                            <>
+                              {CLAIM_POSITION_SHORT[pos.payroll_position] ?? "Not known"}
+                              {pos.run_id ? <>{" · "}<Link href={`/payroll/${pos.run_id}`} className="text-accent hover:underline">{pos.period_month}/{pos.period_year} run</Link></> : null}
+                            </>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {financeClaims.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4}>
+                        <EmptyState dense title={`No approved claims for ${financeCompany.legal_name}.`} />
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

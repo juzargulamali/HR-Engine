@@ -7,6 +7,8 @@ import { CancelChangeButton } from "./cancel-change-button";
 const EVENT_LABEL: Record<string, string> = { promotion: "Promotion", title_change: "Title change", salary_change: "Salary change" };
 const EVENT_VARIANT: Record<string, "default" | "secondary" | "outline"> = { promotion: "default", title_change: "secondary", salary_change: "outline" };
 const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** A pay change that is saved and waits for its second authorised person (HR Batch 1 round 2): held, but for approval, not because pay moved on. */
+const awaitsApproval = (e: CareerEventRow) => isHeld(e) && (e.conflict_reason ?? "").startsWith("Waiting for a second authorised person");
 
 function what(e: CareerEventRow) {
   const parts: string[] = [];
@@ -19,18 +21,28 @@ function what(e: CareerEventRow) {
  * Changes recorded for a later date: saved, but NOT in force yet. Each says when it will take effect. One the daily job held back (pay changed after it was scheduled) says so, with the reason,
  * and stays here for HR to review; an HR Admin can cancel any of them (`employeeId` is given only to someone who may).
  */
-export function ScheduledChanges({ events, employeeId }: { events: CareerEventRow[]; employeeId?: string }) {
+export function ScheduledChanges({ events, employeeId, today }: { events: CareerEventRow[]; employeeId?: string; /** The employee's own calendar day; with it, a change whose date has arrived and is still not in force is said to be overdue. */ today?: string }) {
+  const overdue = (e: CareerEventRow) => !!today && e.effective_date <= today && !isHeld(e);
   if (events.length === 0) return <p className="text-sm text-muted-foreground" data-testid="scheduled-empty">No changes are scheduled.</p>;
   return (
     <ul className="divide-y divide-border" data-testid="scheduled-changes">
       {events.map((e) => (
         <li key={e.id} className="space-y-1 py-3 first:pt-0 last:pb-0" data-testid={`scheduled-${e.id}`}>
-          <p className="font-medium">Takes effect on {longDate(e.effective_date)} <Badge variant="outline" className="ml-1 align-middle">Not in force yet</Badge>{isHeld(e) ? <Badge variant="destructive" className="ml-1 align-middle">Held for review</Badge> : null}</p>
+          <p className="font-medium">Takes effect on {longDate(e.effective_date)} <Badge variant="outline" className="ml-1 align-middle">Not in force yet</Badge>{awaitsApproval(e) ? <Badge variant="warning" className="ml-1 align-middle" data-testid={`awaiting-${e.id}`}>Waiting for approval</Badge> : isHeld(e) ? <Badge variant="destructive" className="ml-1 align-middle">Held for review</Badge> : null}{overdue(e) ? <Badge variant="destructive" className="ml-1 align-middle" data-testid={`overdue-${e.id}`}>Overdue</Badge> : null}</p>
           {what(e).map((line) => <p key={line} className="text-sm">{line}</p>)}
           {e.note ? <p className="text-sm text-muted-foreground">{e.note}</p> : null}
-          {isHeld(e) ? (
+          {awaitsApproval(e) ? (
+            <p className="text-sm" data-testid={`awaiting-note-${e.id}`}>
+              {e.conflict_reason} Who can approve it is shown under the pay changes on this tab.
+            </p>
+          ) : isHeld(e) ? (
             <p className="text-sm text-destructive" data-testid={`held-${e.id}`}>
               Held for review: {e.conflict_reason} Nothing was changed. Cancel it and record the change again from today&apos;s pay if it is still wanted.
+            </p>
+          ) : null}
+          {overdue(e) ? (
+            <p className="text-sm text-destructive" data-testid={`overdue-note-${e.id}`}>
+              Overdue: this should have been in force since {longDate(e.effective_date)} and the daily run has not applied it. Nothing has changed yet. It is applied on the next run; if it stays here, an HR Admin can cancel it and record the change again.
             </p>
           ) : null}
           {employeeId ? <CancelChangeButton employeeId={employeeId} eventId={e.id} held={isHeld(e)} /> : null}

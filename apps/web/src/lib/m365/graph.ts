@@ -1,4 +1,4 @@
-import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type Page } from "./types";
+import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type BoundAddress, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
 
 // Microsoft Graph adapter. EVERY ENDPOINT AND BEHAVIOUR BELOW IS UNVERIFIED against the live service: the Microsoft documentation host was not reachable from the build
 // environment and no tenant was used. The shapes follow the documented v1.0 driveItem / driveItemVersion resources and must be confirmed in the owner's later empty-test-site
@@ -15,7 +15,16 @@ const CUR = "current:";
 const MAX_PAGES = 50;                                                                       // bounded paging: a runaway or looping history is an error, not an endless read
 const MAX_HOPS = 3;
 const MAX_PERMISSION_PAGES = 5;
+/**
+ * The hosts the adapter will ever send a request to or hand out as an upload / download / monitor / paging address. Exactly: graph.microsoft.com, a tenant SharePoint host (one label: `contoso.sharepoint.com`, which also
+ * covers the multi-geo `contoso-eur.sharepoint.com`) and a tenant OneDrive-for-work host (`contoso-my.sharepoint.com`, used by personal upload sessions under /personal/...). Deliberately NOT allowed: consumer onedrive.live.com /
+ * api.onedrive.com, sovereign clouds, a host with more labels, a look-alike (`sharepoint.com.evil.example`), a trailing dot, a non-default port, an http address, or an address carrying credentials.
+ * Live tenant compatibility of these formats is UNVERIFIED (no real tenant was used). The check never logs or returns the address.
+ */
 const SAFE_HOST = /^(graph\.microsoft\.com|[a-z0-9-]+\.sharepoint\.com|[a-z0-9-]+-my\.sharepoint\.com)$/i;
+export function isAllowedMicrosoftAddress(u: unknown): boolean {
+  try { const url = new URL(String(u)); return url.protocol === "https:" && url.port === "" && !url.username && !url.password && SAFE_HOST.test(url.hostname); } catch { return false; }
+}
 
 export type GraphDeps = { driveId: string; getToken: () => Promise<string>; fetchImpl?: typeof fetch; timeoutMs?: number; /** The owner-provisioned restricted folder under which protected copies live. */ protectedRootId?: string; /** Our own application (client) id: the only application allowed to write in the Protected area. */ clientId?: string; /** Object ids of the people or groups EXPECTED to read the Protected area (the reviewers). A reader not listed here is unexpected, so protection is not proven. Empty: no person or group may be listed at all. */ readerIds?: string[] };
 
@@ -23,14 +32,14 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   const f = deps.fetchImpl ?? fetch;
   const drive = `${GRAPH}/drives/${encodeURIComponent(deps.driveId)}`;
   const guardUrl = (u: string) => {
-    const url = new URL(u);                                                                // a continuation or monitor URL from the service is followed only if it is https on a Microsoft host
-    if (url.protocol !== "https:" || !SAFE_HOST.test(url.hostname)) throw new CloudError("unavailable", "refused a link that does not point at Microsoft");
-    return url.toString();
+    if (!isAllowedMicrosoftAddress(u)) throw new CloudError("unavailable", "refused a link that does not point at Microsoft");   // a continuation, monitor, upload or download address is used only if it is https on an approved Microsoft host
+    return new URL(u).toString();
   };
-  async function call(method: string, url: string, init: { body?: unknown; auth?: boolean; raw?: boolean } = {}): Promise<Response> {
+  async function call(method: string, url: string, init: { body?: unknown; auth?: boolean; raw?: boolean; headers?: Record<string, string> } = {}): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (init.auth !== false && new URL(url).origin === GRAPH_ORIGIN) headers.Authorization = `Bearer ${await deps.getToken()}`;   // the app token goes to the Graph origin ONLY, never to a download, monitor or paging link elsewhere
     if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    if (init.headers) Object.assign(headers, init.headers);
     let res: Response;
     try { res = await f(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: AbortSignal.timeout(deps.timeoutMs ?? 15_000), redirect: init.raw ? "follow" : "manual" }); }
     catch (e) { throw new CloudError((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError" ? "timeout" : "unavailable", "request failed"); }
@@ -44,8 +53,10 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     driveId: String(j.parentReference?.driveId ?? deps.driveId), size: Number(j.size ?? 0), etag: j.eTag ?? null, contentTag: j.cTag ? String(j.cTag) : null, versionId: !j.folder && !j.remoteItem && j.cTag ? `${CUR}${j.cTag}` : null, modifiedAt: j.lastModifiedDateTime ?? null,
     isRoot: !!j.root,
     webUrl: j.remoteItem ? null : webUrlOf(j.webUrl),
+    createdAt: typeof j.createdDateTime === "string" ? j.createdDateTime : null,
+    quickXorHash: typeof j.file?.hashes?.quickXorHash === "string" ? j.file.hashes.quickXorHash : null,    // never sha256Hash: this is the only digest read, and only when the service reports it
   });
-  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,root,remoteItem,parentReference,lastModifiedDateTime,webUrl";
+  const SELECT = "$select=id,name,size,eTag,cTag,file,folder,root,remoteItem,parentReference,lastModifiedDateTime,createdDateTime,webUrl";
 
   return {
     provesProtection: false,                                                                  // see protectionOf: a non-owner caller can refute protection, never prove it
@@ -62,6 +73,18 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
         } while (cursor);
       }
       throw new CloudError("unavailable", `could not create the folder (${res.status})`);
+    },
+    async moveItem(itemId, newParentId, opts) {
+      // Documented shape: PATCH /items/{id} with parentReference. UNVERIFIED against the live service (synchronous completion for a large folder, id stability, unique-permission copying). Only the parent changes: never the name.
+      const res = await call("PATCH", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT}`, { body: { parentReference: { id: newParentId, driveId: deps.driveId }, "@microsoft.graph.conflictBehavior": "fail" }, headers: opts?.ifMatchEtag ? { "If-Match": opts.ifMatchEtag } : undefined });
+      if (res.status === 409 || res.status === 412) throw new CloudError("conflict", "the item changed or the name is already used there");
+      if (res.status === 404) throw new CloudError("not_found", "item or destination");
+      if (!res.ok) throw new CloudError("unavailable", `could not move the item (${res.status})`);
+      const j = (await res.json().catch(() => null)) as Record<string, any> | null;
+      if (!j || typeof j.id !== "string") throw new CloudError("unavailable", "the move was not confirmed");
+      const out = toItem(j);
+      if (out.id !== itemId || out.parentId !== newParentId || out.driveId !== deps.driveId) throw new CloudError("unavailable", "the service answered with a different item or place");   // never trusted: the caller re-reads by id
+      return out;
     },
     async getItem(itemId) {
       const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT}`);
@@ -99,11 +122,69 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       const cur = await this.getItem(itemId);
       if (!cur) throw new CloudError("not_found", "item");
       if (cur.versionId !== versionId) throw new CloudError("conflict", "the chosen version is no longer the current one, so it cannot be copied exactly");
-      const res = await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/copy`, { body: { parentReference: { driveId: deps.driveId, id: destFolderId }, name: newName } });
+      const res = await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/copy?@microsoft.graph.conflictBehavior=fail`, { body: { parentReference: { driveId: deps.driveId, id: destFolderId }, name: newName } });
       if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
       const monitor = res.headers.get("Location");
       if (res.status !== 202 || !monitor) throw new CloudError("unavailable", `the copy was not accepted (${res.status})`);
       return { monitor: guardUrl(monitor) };
+    },
+    async createUploadSession(parentId, name): Promise<UploadSession> {
+      // Documented shape: POST /items/{parent}:/{name}:/createUploadSession. The browser sends the bytes to the returned address; this server only makes this small call.
+      const res = await call("POST", `${drive}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/createUploadSession`, { body: { item: { "@microsoft.graph.conflictBehavior": "fail", name } } });
+      if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
+      if (res.status === 404) throw new CloudError("not_found", "folder");
+      if (!res.ok) throw new CloudError("unavailable", `could not start the upload (${res.status})`);
+      const j = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (typeof j.uploadUrl !== "string") throw new CloudError("unavailable", "the service did not return an upload address");
+      return { address: guardUrl(j.uploadUrl), expiresAt: typeof j.expirationDateTime === "string" ? j.expirationDateTime : null };
+    },
+    async downloadAddress(itemId, versionId): Promise<DownloadAddress> {
+      // Ask for the content with redirects NOT followed: the answer is a redirect to a short-lived pre-authenticated address. No byte is read here.
+      const old = versionId && !versionId.startsWith(CUR);
+      const route = old ? `${drive}/items/${encodeURIComponent(itemId)}/versions/${encodeURIComponent(versionId)}/content` : `${drive}/items/${encodeURIComponent(itemId)}/content`;
+      const res = await call("GET", route);
+      if (res.status === 404) throw new CloudError("not_found", "item");
+      const to = res.headers.get("Location");
+      if (res.status < 300 || res.status >= 400 || !to) { await res.body?.cancel().catch(() => undefined); throw new CloudError("unavailable", `could not get a download address (${res.status})`); }
+      return { address: guardUrl(to), expiresAt: null };
+    },
+    async issueBoundAddress(itemId, versionId): Promise<BoundAddress> {
+      // ONE call returns the item metadata and its short-lived pre-authenticated address (@microsoft.graph.downloadUrl), so the address belongs to exactly the metadata that is compared. UNVERIFIED against the live service.
+      if (versionId.startsWith(CUR)) {
+        const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT},@microsoft.graph.downloadUrl`);
+        if (res.status === 404) throw new CloudError("not_found", "item");
+        if (!res.ok) throw new CloudError("unavailable", `could not read the item (${res.status})`);
+        const j = (await res.json().catch(() => null)) as Record<string, any> | null;
+        if (!j || typeof j.id !== "string") throw new CloudError("unavailable", "the item could not be read");
+        const item = toItem(j);
+        if (item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");
+        if (item.versionId !== versionId) throw new CloudError("conflict", "the file is no longer the recorded revision");
+        const to = j["@microsoft.graph.downloadUrl"];
+        if (typeof to !== "string") throw new CloudError("unavailable", "the service gave no address together with the metadata, so the address cannot be tied to this revision");
+        return { address: guardUrl(to), expiresAt: null, item };
+      }
+      const item = await this.getItem(itemId);
+      if (!item || item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");
+      const a = await this.downloadAddress(itemId, versionId);                               // a real earlier version has its own content address
+      return { ...a, item };
+    },
+    async permissionsView(itemId): Promise<PermissionsView> {
+      // A failed request, a timeout, a refusal or an unreadable body is NOT the same as an empty list: it is `readable:false`. A listing that worked is still never `complete` here: the app
+      // sees only the permissions it is shown (inheritedFrom is omitted in SharePoint libraries and some grants are hidden from a non-owner).
+      try {
+        const entries: PermissionEntry[] = [];
+        let url: string | null = `${drive}/items/${encodeURIComponent(itemId)}/permissions`;
+        for (let page = 0; url; page++) {
+          if (page >= MAX_PERMISSION_PAGES) return { readable: false, complete: false, entries: [] };
+          const res: Response = await call("GET", url);
+          if (!res.ok) return { readable: false, complete: false, entries: [] };
+          const j = (await res.json()) as { value?: unknown; "@odata.nextLink"?: string };
+          if (!Array.isArray(j.value)) return { readable: false, complete: false, entries: [] };
+          for (const g of j.value as Record<string, any>[]) entries.push(...permissionEntries(g));
+          url = j["@odata.nextLink"] ? guardUrl(j["@odata.nextLink"]) : null;
+        }
+        return { readable: true, complete: false, entries };
+      } catch { return { readable: false, complete: false, entries: [] }; }
     },
     async getCopyStatus(handle): Promise<CopyStatus> {
       const res = await call("GET", guardUrl(handle.monitor), { auth: false });                 // the monitor URL is pre-authorised; the app token is not sent to it
@@ -115,8 +196,9 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
         if (j.status === "completed" || res.status === 303) return { state: "completed", resultItemId: resultId };
         return { state: "pending" };
       }
-      if (res.status === 202) return { state: "pending" };
-      return { state: "failed" };
+      // Only Microsoft's explicit terminal answer (status "failed" in the monitor body) is a failure. Any other answer (500/502/504, 404, 400, an unreadable reply) says nothing about whether the accepted copy
+      // will finish, so it is "pending" (unknown): the attempt, its grace period and "Check again" stay. Throttling and network errors already throw from call() and are treated as unknown by the caller.
+      return { state: "pending" };
     },
     async readVersion(itemId, versionId, maxBytes) {
       const pinned = versionId.startsWith(CUR);
@@ -171,6 +253,22 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       } catch { return "unknown"; }
     },
   };
+  function permissionEntries(g: Record<string, any>): PermissionEntry[] {
+    const roles: string[] = Array.isArray(g.roles) ? g.roles.map(String) : [];
+    const inheritedFromId = typeof g.inheritedFrom?.id === "string" ? g.inheritedFrom.id : undefined;
+    const mk = (kind: PermissionEntry["kind"], id?: unknown): PermissionEntry => ({ kind, ...(typeof id === "string" ? { id } : {}), roles, ...(inheritedFromId ? { inheritedFromId } : {}) });
+    if (g.link) return [mk("link")];
+    const out: PermissionEntry[] = [];
+    const sources = [g.grantedToV2, g.grantedTo, ...(Array.isArray(g.grantedToIdentitiesV2) ? g.grantedToIdentitiesV2 : []), ...(Array.isArray(g.grantedToIdentities) ? g.grantedToIdentities : [])].filter(Boolean);
+    for (const x of sources as Record<string, any>[]) {
+      if (x.application) out.push(mk("application", x.application.id));
+      if (x.user) out.push(mk("user", x.user.id));
+      if (x.siteUser) out.push(mk("user", x.siteUser.id ?? x.siteUser.loginName));
+      if (x.group) out.push(mk("group", x.group.id));
+      if (x.siteGroup) out.push(mk("siteGroup", x.siteGroup.id));
+    }
+    return out.length ? out : [mk("unknown")];
+  }
   async function follow(route: string): Promise<Response> {
     let res = await call("GET", route);
     for (let hop = 0; res.status >= 300 && res.status < 400; hop++) {                       // the content URL is pre-authorised: follow it by hand, only to a Microsoft host, without the app token

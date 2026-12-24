@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
 import { RlsTestDatabase } from "../src/harness";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 
 // PR #133 corrections (rows 80 and 81, edited in place before publication) against real PostgreSQL. FICTIONAL data only.
@@ -53,6 +54,7 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
     const miss = calc.ok ? null : String(calc.reason).replace(/'/g, "''");
     const basis = (await admin(`select lbc_issue_entitlement_basis('${uid}', '${emp}', '${through}', '${mode}', ${cov === null ? "null" : cov}, ${grant}, '{}'::jsonb, ${miss ? `'${miss}'` : "null"}) as v`))[0]!.v as Row;
     const ft = mode === "fresh_start" ? (await facts(uid, emp)) : f;
+    await stageSecondReview(db, emp, through, { figure, mode }, null); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $6, $4, $5) as v",
       [emp, through, JSON.stringify({ figure, mode, basis_id: basis.basis_id }), ft.evidence_token, id(), reason])).rows[0].v as Row);
   }
@@ -471,6 +473,7 @@ describe("leave automation: one scope rule, proof of a genuine review, and one R
   const reviewRow = async (emp: string) => (await admin(`select annual_status, recovery_status, undated_days::float8 as undated from lbc_leave_review_rows() where employee_id = '${emp}'`))[0] as Row | undefined;
   async function confirmUndated(emp: string, figure: number) {
     const f = await facts(U.hrA, emp);
+    await stageSecondReview(db, emp, f.confirmed_through, null, { figure }); // HR Batch 1: a changed figure needs a second reviewer
     return db.asUserCommit(U.hrA, async (q) => (await q("select hr_confirm_leave_balances($1, $2, null, $3::jsonb, $4, $5, $6) as v", [emp, f.confirmed_through, JSON.stringify({ figure, acknowledge_unclassified: true }), "Five days carried from before the system; dates unknown", f.evidence_token, id()])).rows[0].v);
   }
 

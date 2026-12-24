@@ -6,6 +6,7 @@ import { canCorrectPayRecord } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { impactLines, numericAllowances, payCorrectionErrorMessage, type PayCorrectionImpact } from "@/lib/hr/payCorrection";
+import { awaitingApprovalMessage, readApproverNames } from "@/lib/hr/pay-change-approvals";
 import type { ActionState } from "./companies";
 
 const schema = z.object({
@@ -27,11 +28,14 @@ export interface PayCorrectionState extends ActionState {
     affects: string[];
     /** True when this was a repeat of a correction already saved (the same request): nothing was applied a second time. */
     repeat: boolean;
+    /** True when the correction is saved as a proposal and the pay record has NOT changed yet: a second authorised person approves it first. */
+    waiting?: boolean;
   } | null;
 }
 
 /**
- * Corrects ONE pay record (a mistaken effective date, basic salary or allowances) and keeps the original. HR Admin or Finance of the employee's company, the same permission as changing pay;
+ * Prepares the correction of ONE pay record (a mistaken effective date, basic salary or allowances). HR Batch 1 round 2: the correction is checked in full and saved as a proposal; a SECOND
+ * authorised person approves it on the employee's record before the pay record changes (the original is kept then, as before). HR Admin or Finance of the employee's company, the same permission as changing pay;
  * the database function correct_pay_record is the real boundary (it locks the employee, checks dates against the neighbouring records and any scheduled changes, stores the original values, and
  * lists the approved payroll runs and final settlement that use the record WITHOUT changing them). This action only gives the same refusals in words before a round trip, sends a request key so a
  * repeated press never applies twice, and puts the database's answer into plain sentences. It never shows a raw database message.
@@ -69,6 +73,8 @@ export async function correctPayRecord(_prev: PayCorrectionState, formData: Form
   if (employeeError) return { error: "Couldn’t read this employee’s record. Nothing was changed. Try again." };
   if (!employee) return { error: "You cannot see this employee record." };
   if (!canCorrectPayRecord(session.grants, employee.company_id)) return { error: "You are not allowed to correct this pay record." };
+  // Your own record (HR Batch 1): nobody corrects their own pay record, whatever roles they hold. The database refuses it on every path.
+  if (session.employeeId === employee.id) return { error: "You cannot correct your own pay record. Another authorised person must make the correction. You can ask for a correction from your own record." };
 
   const sameDate = d.effectiveDate === undefined || d.effectiveDate === record.effective_from;
   const sameBasic = d.basicSalary === undefined || d.basicSalary === Number(record.base_salary);
@@ -89,6 +95,14 @@ export async function correctPayRecord(_prev: PayCorrectionState, formData: Form
   const done = (result ?? {}) as { status?: string; impact?: PayCorrectionImpact };
   const affects = impactLines(done.impact);
   const repeat = done.status === "already_applied";
+  if (done.status === "awaiting_approval") {
+    const { approvers, resolvers } = readApproverNames(result);
+    return { error: null, saved: { repeat: false, waiting: true, affects, message: awaitingApprovalMessage("correction", approvers, resolvers) } };
+  }
+  if (done.status === "already_declined" || done.status === "already_withdrawn" || done.status === "already_approved") {
+    const word = done.status === "already_declined" ? "declined by the second person" : done.status === "already_withdrawn" ? "withdrawn" : "approved";
+    return { error: null, saved: { repeat: true, waiting: done.status !== "already_approved", affects: [], message: `This correction was already sent and was ${word}. Nothing was sent a second time.` } };
+  }
   return {
     error: null,
     saved: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeLeaveDays, isWeekend } from "../src/leaveDays";
+import { leaveChargeNeedsHolidayCalendar, leaveChargeRule, computeLeaveDays, isWeekend } from "../src/leaveDays";
 
 describe("computeLeaveDays", () => {
   it("counts a plain work week correctly for a Sun-Thu week (UAE/KSA, weekStartDay=0)", () => {
@@ -130,5 +130,43 @@ describe("isWeekend", () => {
   it("falls back to weekStartDay when workingWeekdays is null or empty", () => {
     expect(isWeekend("2026-03-06", 0, null)).toBe(true); // Friday, Sun-Thu week
     expect(isWeekend("2026-03-06", 0, [])).toBe(true);
+  });
+});
+
+// HR Batch 1 (audit LEAVE-02, owner brief R0D): Recovery Leave is charged on scheduled workdays only; Annual Leave is unchanged.
+describe("leaveChargeRule: Recovery Leave counts scheduled workdays, Annual Leave follows the policy", () => {
+  const uaePolicy = { deduction_mode: "calendarDays", extend_for_holidays: false };
+  const uae = { weekStartDay: 1, workingWeekdays: [1, 2, 3, 4, 5], holidays: [] as string[] };
+  const count = (type: string, policy: Record<string, unknown> | null, start: string, end: string, extra: Partial<Parameters<typeof computeLeaveDays>[0]> = {}) =>
+    computeLeaveDays({ startDate: start, endDate: end, ...uae, ...leaveChargeRule(type, policy), ...extra });
+
+  it("UAE roster, Friday 5 to Monday 8 February 2027: four Annual days, two Recovery days", () => {
+    expect(count("annual", uaePolicy, "2027-02-05", "2027-02-08")).toBe(4);
+    expect(count("recovery", uaePolicy, "2027-02-05", "2027-02-08")).toBe(2);
+  });
+
+  it("Recovery never charges a public holiday or a rest day, even under a calendar-day policy; Annual under that policy still does", () => {
+    // fixture holiday (not a live date): Wednesday 10 February 2027
+    const holidays = ["2027-02-10"];
+    expect(count("recovery", uaePolicy, "2027-02-08", "2027-02-14", { holidays })).toBe(4);
+    expect(count("annual", uaePolicy, "2027-02-08", "2027-02-14", { holidays })).toBe(7);
+    expect(count("recovery", uaePolicy, "2027-02-06", "2027-02-07")).toBe(0);
+  });
+
+  it("a half day of Recovery on a workday is half a day", () => {
+    expect(count("recovery", uaePolicy, "2027-02-08", "2027-02-08", { halfDayStart: true })).toBe(0.5);
+  });
+
+  it("other leave types and a missing policy keep the existing rules", () => {
+    expect(leaveChargeRule("annual", null)).toEqual({ deductionMode: "workingDays", extendForHolidays: false });
+    expect(leaveChargeRule("sick", { deduction_mode: "calendarDays", extend_for_holidays: true })).toEqual({ deductionMode: "calendarDays", extendForHolidays: true });
+    expect(leaveChargeRule("recovery", { deduction_mode: "calendarDays", extend_for_holidays: true })).toEqual({ deductionMode: "workingDays", extendForHolidays: false });
+  });
+
+  it("says when the count depends on the holiday calendar", () => {
+    expect(leaveChargeNeedsHolidayCalendar(leaveChargeRule("annual", uaePolicy))).toBe(false);
+    expect(leaveChargeNeedsHolidayCalendar(leaveChargeRule("recovery", uaePolicy))).toBe(true);
+    expect(leaveChargeNeedsHolidayCalendar(leaveChargeRule("annual", { deduction_mode: "calendarDays", extend_for_holidays: true }))).toBe(true);
+    expect(leaveChargeNeedsHolidayCalendar(leaveChargeRule("annual", null))).toBe(true);
   });
 });

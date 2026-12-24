@@ -6,7 +6,7 @@ import type { ProjectsContext } from "@/lib/projects/context";
 import { createClient } from "@/lib/supabase/server";
 import type { ProjTaskCommentRow, ProjTaskEventRow, ProjTaskRow } from "@/types/projects";
 import { buildTaskRow, type PickOption, type TaskRowData } from "./task-logic";
-import { loadProjectFileChoices, loadRegister } from "@/lib/projects/phase2/data";
+import { loadOutputFileChoices, loadRegister } from "@/lib/projects/phase2/data";
 import type { RegisterRow } from "@/lib/projects/phase2/model";
 
 export interface TaskDetailData {
@@ -88,7 +88,7 @@ export async function loadTaskDetail(view: ProjectView, ctx: ProjectsContext, ta
   const reg = await loadRegister(id, taskId);
   const outputRow = reg.state === "ok" ? (reg.data.rows[0] ?? null) : null;
   const mayAttach = !readOnly && role !== null && !!outputRow && isOpenTask(task.status);
-  const output: TaskDetailData["output"] = { state: reg.state === "ok" || reg.state === "not_installed" ? "ok" : "unavailable", row: outputRow, tz: reg.state === "ok" ? reg.data.tz : null, files: mayAttach ? await loadProjectFileChoices(id) : null };
+  const output: TaskDetailData["output"] = { state: reg.state === "ok" || reg.state === "not_installed" ? "ok" : "unavailable", row: outputRow, tz: reg.state === "ok" ? reg.data.tz : null, files: mayAttach ? await loadOutputFileChoices(id) : null };
   return {
     task, row, readOnly, viewerId: ctx.userId, role,
     leader: role === "manager" || role === "head",

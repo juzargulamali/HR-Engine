@@ -12,7 +12,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("notFound"); }, useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/payroll/r1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ grants: {} }) }));
-vi.mock("@enginious-hr/domain", async (orig) => ({ ...(await orig<object>()), canViewPayrollExport: () => true, canManagePayrollExport: () => true }));
+vi.mock("@enginious-hr/domain", async (orig) => ({ ...(await orig<object>()), canViewPayrollExport: () => true, canManagePayrollExport: () => true, canPreparePayrollRun: () => true }));
 vi.mock("@/lib/actions/payroll");
 vi.mock("@/components/workspace/list-memory", () => ({ BackLink: () => null }));
 
@@ -21,11 +21,32 @@ let tables: Record<string, FakeResult | (() => FakeResult)> = {};
 let rpcs: Record<string, FakeResult | (() => FakeResult)> = {};
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
-    const base = fakeSupabase(tables, rpcs);
+    // CHANGED (payroll roles): what the page offers comes from payroll_run_state. Unless a test says otherwise the reader holds both the
+    // HR and the Finance side of a run of their company, so the earlier expectations about each button still describe one page.
+    const base = fakeSupabase(tables, { payroll_run_state: stateAnswer, ...rpcs });
     return { ...base, from: (t: string) => (tables[t] === undefined ? base.from("__down__") : base.from(t)) };
   },
 }));
-beforeEach(() => { tables = { __down__: down }; rpcs = {}; });
+let stateOver: Record<string, unknown> | "down" = {};
+let viewerOver: Record<string, unknown> = {};
+const stateAnswer = (): FakeResult => {
+  if (stateOver === "down") return failing();
+  const r = ((tables.payroll_export_runs as FakeResult | undefined)?.data ?? {}) as { status?: string; sent_at?: string | null };
+  const status = (stateOver.status as string | undefined) ?? r.status ?? "draft";
+  const stage = status === "submitted" ? "finance" : status === "pending_approval" ? "executive" : status === "approved" ? (r.sent_at ? "sent" : "approved") : status;
+  const st = (stateOver.stage as string | undefined) ?? stage;
+  return row({
+    run_id: "r1", status, stage, version: "v1", period_year: 2041, period_month: 5, company_id: "c1", company: "Fictional Alder LLC",
+    prepared_by: "Fictional Preparer", prepared_at: "2041-05-28T08:00:00Z", submitted_by: null, submitted_at: null, finance_checked_by: null, finance_checked_at: null,
+    changed_since_finance_check: false, authorised_by: null, authorised_at: null, sent_by: null, sent_at: r.sent_at ?? null, lines_checked_at: "2041-05-28T09:00:00Z",
+    open_review_cases: 0, leave_reviews_waiting: 0, changed_cases: 0, material_changes: 0, totals: [{ currency: "AED", total: 6000, lines: 1, people: 1 }], history: [], next_people: ["Fictional Checker"],
+    replaces_run_id: null, replaced_by_run_id: null, ...stateOver,
+    viewer: { is_hr: true, is_finance: true, is_executive: false, can_prepare: st === "draft", can_submit: st === "draft" || st === "unrouted", can_record_review: st === "draft" || st === "finance",
+      can_decide: st === "finance", can_approve: st === "finance", approve_blocked_because: null, alternates: null, can_replace: status === "rejected", can_export: status === "approved",
+      can_mark_sent: status === "approved" && !r.sent_at, ...viewerOver },
+  });
+};
+beforeEach(() => { tables = { __down__: down }; rpcs = {}; stateOver = {}; viewerOver = {}; });
 
 async function settle(node: unknown): Promise<unknown> {
   if (Array.isArray(node)) return Promise.all(node.map(settle));
@@ -40,7 +61,9 @@ const rendered = async (node: Promise<unknown> | unknown) => renderToStaticMarku
 const salary = { id: "l1", employee_id: "e1", component_code: "basic_salary", amount: "6000", currency: "AED", label: null, is_manual: false, source_reference_type: null };
 const days = { id: "l2", employee_id: "e1", component_code: "leave_encashment", amount: "3", currency: "AED", label: null, is_manual: false, source_reference_type: "leave_ledger" };
 const bonus = { id: "l3", employee_id: "e1", component_code: "bonus", amount: "3", currency: "AED", label: "Genuine bonus", is_manual: true, source_reference_type: null };
-const run = (status: string, sent_at: string | null) => ({ id: "r1", company_id: "c1", period_month: 5, period_year: 2041, status, authorized_by: null, authorized_at: null, sent_at });
+// Set-up (payroll correction): a run whose lines were checked, as every generated run is. The unchecked and rejected cases set their own fields.
+const run = (status: string, sent_at: string | null, extra: Record<string, unknown> = {}) =>
+  ({ id: "r1", company_id: "c1", period_month: 5, period_year: 2041, status, authorized_by: null, authorized_at: null, sent_at, lines_checked_at: "2041-05-28T09:00:00Z", replaces_run_id: null, ...extra });
 const setup = (r: ReturnType<typeof run>, lines: unknown[]) => {
   tables = { payroll_export_runs: row(r), payroll_export_lines: rows(lines as never), employees: rows([{ id: "e1", first_name: "Fictional", last_name: "One" }]), companies: row({ default_currency: "AED" }) };
 };
@@ -77,7 +100,7 @@ describe("payroll run page", () => {
     expect(html).toContain("3 days - historical quantity, not an amount");
     expect(html).toContain("excludes leave encashment days recorded in this run");
     expect(html).not.toContain("AED 3");
-    expect(html).not.toMatch(/Submit for approval|Mark as sent/);
+    expect(html).not.toMatch(/Submit to Finance|Mark as sent<\/button>/);
   });
   it("clean draft with a genuine monetary 3 renders as before: no hold, AED 3 shown, Delete on every line", async () => {
     setup(run("draft", null), [salary, bonus]);
@@ -115,64 +138,359 @@ describe("payroll run page", () => {
 
   // Session C1 recovery round: the one exceptional action on this page.
   describe("a submitted run with no approval history (left by a lost reply of the earlier submit)", () => {
-    const noStep = () => { rpcs = { payroll_run_has_approval_step: row(false) }; };
-    const SEND = /<button(?![^>]*\sdisabled="")[^>]*>Send for approval/; // enabled (the class list mentions "disabled:" styles)
-    it("Finance is offered Send for approval, and nothing a draft offers (no edit, delete, add line, re-check or Submit)", async () => {
+    // CHANGED (payroll roles): the database says the run never reached Finance (stage "unrouted") and whether this person may send it.
+    const noStep = () => { stateOver = { stage: "unrouted" }; };
+    const SEND = /<button(?![^>]*\sdisabled="")[^>]*>Send to Finance/; // enabled (the class list mentions "disabled:" styles)
+    it("HR is offered Send to Finance, and nothing a draft offers (no edit, delete, add line, re-check or Submit)", async () => {
       setup(run("submitted", null), [salary, bonus]);
       noStep();
       const html = await page();
       expect(html).toMatch(SEND);
-      expect(html).toContain("Ready to send for approval.");
-      expect(html).toContain("never reached an approver");
-      expect(html).not.toMatch(/Submit for approval|Delete draft|Re-check for new lines|Add manual line|Mark as sent/);
+      expect(html).toContain("Ready to send to Finance.");
+      expect(html).toContain("never reached Finance");
+      expect(html).not.toMatch(/Submit to Finance|Delete draft|Re-check for new lines|Add manual line|Mark as sent<\/button>/);
       expect(html).not.toMatch(/>Delete</);
     });
-    it.each([
-      ["the helper says a step exists", row(true)],
-      ["the helper cannot be read", failing()],
-      ["the helper refuses (not Finance, not active, another company)", { data: null, error: { message: "Not allowed", code: "42501" } } as FakeResult],
-      ["the helper answers nothing", row(null)],
-      ["the helper answers something that is not exactly false", rows([])],
-    ])("not offered when %s", async (_name, answer) => {
+    it("not offered when the run is with Finance, when the reader is not HR, or when where the run stands cannot be read", async () => {
       setup(run("submitted", null), [salary]);
-      rpcs = { payroll_run_has_approval_step: answer };
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance"); // stage: finance
+      noStep(); viewerOver = { is_hr: false, can_submit: false };
+      expect(await page()).not.toContain("Send to Finance");
+      stateOver = "down";
+      const html = await page();
+      expect(html).not.toContain("Send to Finance");
+      expect(html).toContain("Could not load where this run stands and what you can do on it");
+      expect(html).toContain("not a missing permission");
+      stateOver = { run_id: 5 }; // an answer this page does not understand is not read as "nothing to do"
+      expect(await page()).toContain("Could not load where this run stands");
     });
-    it.each(["draft", "pending_approval", "approved", "rejected", "cancelled"])("never offered on a %s run, whatever the helper says", async (status) => {
+    it.each(["draft", "pending_approval", "approved", "rejected", "cancelled"])("never offered on a %s run", async (status) => {
       setup(run(status, null), [salary]);
-      noStep();
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance");
     });
     it("not offered when the run carries an authorisation or a sent date, or its lines cannot be read", async () => {
       noStep();
       setup({ ...run("submitted", null), authorized_at: "2041-06-01T09:00:00Z" } as never, [salary]);
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance");
       setup({ ...run("submitted", null), authorized_by: "u9" } as never, [salary]);
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance");
       setup(run("submitted", "2041-06-02T09:00:00Z"), [salary]);
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance");
       tables = { payroll_export_runs: row(run("submitted", null)), payroll_export_lines: failing(), employees: rows([]), companies: row({ default_currency: "AED" }) };
-      expect(await page()).not.toContain("Send for approval");
+      expect(await page()).not.toContain("Send to Finance");
     });
     it("on hold (leave encashment in days): shown but disabled, with the reason", async () => {
       setup(run("submitted", null), [salary, days]);
       noStep();
       const html = await page();
-      expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Send for approval/);
-      expect(html).toContain("cannot be sent for approval yet");
-      expect(html).not.toContain("Ready to send for approval");      // one reason only: a held run is not called ready
-      expect(html).not.toContain("never reached an approver");
+      expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Send to Finance/);
+      expect(html).toContain("cannot be sent to Finance yet");
+      expect(html).not.toContain("Ready to send to Finance");      // one reason only: a held run is not called ready
+      expect(html).not.toContain("Sending it changes nothing else about the run.</p>");
     });
     it("once the run is with its approver there is no empty action card (nothing to press, nothing to say)", async () => {
       const { renderToStaticMarkup } = await import("react-dom/server");
       const { RunActions } = await import("./run-actions");
-      const card = (over: Partial<Parameters<typeof RunActions>[0]>) => renderToStaticMarkup(<RunActions runId="r1" companyId="c1" status="submitted" sentAt={null} {...over} />);
+      const card = (over: Partial<Parameters<typeof RunActions>[0]>) => renderToStaticMarkup(<RunActions runId="r1" canPrepare canMarkSent status="submitted" sentAt={null} {...over} />);
       expect(card({})).toBe("");                                                              // submitted and already routed
       expect(card({ status: "pending_approval" })).toBe("");
       expect(card({ status: "approved", sentAt: "2041-06-02T09:00:00Z" })).toBe("");           // sent history
-      expect(card({ needsRouting: true })).toContain("Send for approval");                    // the exceptional action still draws its card
-      expect(card({ status: "draft" })).toContain("Submit for approval");                     // and so do the normal controls
+      expect(card({ needsRouting: true })).toContain("Send to Finance");                      // the exceptional action still draws its card
+      expect(card({ status: "draft" })).toContain("Submit to Finance");                       // and so do the normal controls
       expect(card({ status: "approved" })).toContain("Mark as sent");
+      // CHANGED (payroll roles): each side gets only its own buttons.
+      expect(card({ status: "draft", canPrepare: false })).toBe("");                          // Finance alone: nothing to prepare
+      expect(card({ status: "approved", canMarkSent: false })).toBe("");                      // HR alone: does not mark as sent
+      expect(card({ status: "rejected", canReplace: true, canPrepare: false })).toBe("");
     });
+  });
+});
+
+describe("payroll run page: who is on the run and why, and the reconciliation file (HR Batch 1)", () => {
+  const inc = (over: Record<string, unknown>) => ({ employee_id: "e2", employee_name: "Fictional Joiner", outcome: "needs_review", reason_codes: ["joined_during_period"], notes: [],
+    basis: { period_start: "2041-05-01", period_end: "2041-05-31", hire_date: "2041-05-10", pay: { effective_from: "2041-05-10", basic_salary: 3000, currency: "AED" } },
+    currency: "AED", decision: null, decision_amount: null, decision_reason: null, decision_line_id: null, decided_at: null, ...over });
+  const withReasons = (r: ReturnType<typeof run>, inclusions: unknown[], exportsMade: unknown[] = []) => {
+    setup(r, [salary]);
+    tables = { ...tables, companies: row({ default_currency: "AED", legal_name: "Fictional Alder LLC" }), payroll_run_inclusions: rows(inclusions as never), payroll_run_exports: rows(exportsMade as never) };
+  };
+
+  // CHANGED (payroll roles): an open review case no longer stops HR submitting. It goes to Finance with the run and stops the forward.
+  it("a draft lists each review case with its reason and basis, asks Finance for a decision, and says the open case goes to Finance with the run", async () => {
+    withReasons(run("draft", null), [inc({}), inc({ employee_id: "e3", employee_name: "Fictional Gone", outcome: "excluded", reason_codes: ["left_before_period"] }),
+      inc({ employee_id: "e4", employee_name: "Fictional Nopay", outcome: "excluded", reason_codes: ["no_pay_record"], notes: ["no_linked_account"] })]);
+    const html = await page();
+    expect(html).toContain("Payroll run: Fictional Alder LLC");
+    expect(html).toContain("Needs Finance review (1 open of 1)");
+    expect(html).toContain("Joined during this period");
+    expect(html).toContain("Joined 2041-05-10");
+    expect(html).toContain("Monthly pay in force for the period: AED 3000.00 (from 2041-05-10)");
+    expect(html).toContain("Nothing is calculated for you");
+    expect(html).toContain('data-testid="review-form-e2"');
+    expect(html).toContain("1 person needs a Finance decision (listed above). You can submit: the case goes to Finance with the run, and Finance cannot forward it until it is decided.");
+    expect(html).not.toMatch(/<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/);
+    expect(html).toContain("Not given a salary line on this run (2)");
+    expect(html).toContain("Left before this period");
+    expect(html).toContain("No pay record. No sign-in account is linked to this employee record");
+    // No file exists for a draft, and the page says so instead of promising one.
+    expect(html).not.toContain("Download reconciliation file");
+    expect(html).toContain("There is no file to download for this run.");
+  });
+
+  it("a decided case shows the decision and its reason, and the run can be submitted", async () => {
+    withReasons(run("draft", null), [inc({ decision: "pay_amount", decision_amount: "1900.00", decision_reason: "Fictional: agreed part month", decision_line_id: "l9", decided_at: "2041-06-01T08:00:00Z" })]);
+    const html = await page();
+    expect(html).toContain("Needs Finance review (0 open of 1)");
+    expect(html).toContain("Pay AED 1900.00 as salary on this run");
+    expect(html).toContain("Reason: Fictional: agreed part month");
+    expect(html).not.toMatch(/<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/);
+    // A decision whose line was removed is open again.
+    withReasons(run("draft", null), [inc({ decision: "pay_amount", decision_amount: "1900.00", decision_reason: "x", decision_line_id: null, decided_at: "2041-06-01T08:00:00Z" })]);
+    expect(await page()).toContain("Needs Finance review (1 open of 1)");
+  });
+
+  it("when the reasons cannot be read the page says so and does not offer Submit", async () => {
+    setup(run("draft", null), [salary]);
+    tables = { ...tables, payroll_run_inclusions: failing() };
+    const html = await page();
+    expect(html).toContain("Could not load who is on this run and why");
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/);
+    expect(html).toContain("could not be loaded, so this run cannot be submitted yet");
+  });
+
+  // Round 2 (QA section 2, Q24/Q25/Q27): records that changed after the lines were last checked.
+  describe("records changed since the last check", () => {
+    const leaver = { employee_id: "e5", employee_number: "F-5", employee_name: "Fictional Leaver", change_kind: "facts_changed", material: true,
+      recorded_outcome: "included", recorded_reasons: ["in_force_whole_period"], current_outcome: "needs_review", current_reasons: ["left_during_period"] };
+    const onLeave = { employee_id: "e6", employee_number: "F-6", employee_name: "Fictional Away", change_kind: "facts_changed", material: false,
+      recorded_outcome: "included", recorded_reasons: ["in_force_whole_period"], current_outcome: "needs_review", current_reasons: ["on_leave"] };
+    const included = [inc({ outcome: "included", reason_codes: ["in_force_whole_period"] })];
+    const SUBMIT_DISABLED = /<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/;
+
+    it("a draft names who changed and how, tells HR to re-check, and does not offer Submit until then", async () => {
+      withReasons(run("draft", null), included);
+      rpcs = { payroll_run_changes_since_check: rows([leaver, onLeave]) };
+      const html = await page();
+      expect(html).toContain("Changed since the last check (2)");
+      expect(html).toContain("Fictional Leaver");
+      expect(html).toContain("At the last check: Included (Employed and paid on one pay record for the whole period). Now: Finance review (Left during this period)");
+      expect(html).toContain("Now: Finance review (Status is On leave)");
+      expect(html).toContain("A decision already recorded for a case that did not change is kept. A case that changed is decided again.");
+      expect(html).toContain("Nothing is calculated for you.");
+      expect(html).toMatch(SUBMIT_DISABLED);
+      expect(html).toContain("The records for 2 people changed since the lines were last checked.");
+      expect(html).toMatch(/<button(?![^>]*\sdisabled="")[^>]*>Re-check for new lines/); // the way forward stays pressable
+    });
+
+    it("a draft with nothing changed shows no such card and offers Submit as before", async () => {
+      withReasons(run("draft", null), included);
+      rpcs = { payroll_run_changes_since_check: rows([]) };
+      const html = await page();
+      expect(html).not.toContain("Changed since");
+      expect(html).not.toMatch(SUBMIT_DISABLED);
+    });
+
+    it("when the check cannot be read the page says so, never 'nothing changed', and does not offer Submit", async () => {
+      withReasons(run("draft", null), included);
+      rpcs = { payroll_run_changes_since_check: failing() };
+      const html = await page();
+      expect(html).toContain("Could not load whether the records changed since this run was last checked");
+      expect(html).toContain("not a clean result");
+      expect(html).not.toContain("Changed since the last check");
+      expect(html).toMatch(SUBMIT_DISABLED);
+      expect(html).toContain("could not be loaded, so this run cannot be submitted yet");
+    });
+
+    it("a run with an approver shows only a change that affects its period, and says it cannot be approved or re-checked", async () => {
+      for (const status of ["submitted", "pending_approval"]) {
+        withReasons(run(status, null), included);
+        rpcs = { payroll_run_changes_since_check: rows([leaver, onLeave]), payroll_run_has_approval_step: row(true) };
+        const html = await page();
+        expect(html, status).toContain("Changed since this run was submitted (1)");
+        expect(html, status).toContain("Fictional Leaver");
+        expect(html, status).not.toContain("Fictional Away"); // today's status alone does not stop an approval
+        expect(html, status).toContain("It cannot be approved as it stands and it can no longer be re-checked. Whoever has it now returns it with a reason, and HR prepares the period again");
+        expect(html, status).not.toMatch(/Re-check for new lines<\/button>|Submit to Finance/);
+      }
+    });
+
+    it("an approved, rejected or never-checked run is not asked, and shows nothing about changes", async () => {
+      const asked = vi.fn(() => rows([leaver]));
+      rpcs = { payroll_run_changes_since_check: asked };
+      for (const status of ["approved", "rejected", "cancelled"]) {
+        withReasons(run(status, null), included);
+        rpcs = { payroll_run_changes_since_check: asked };
+        expect(await page(), status).not.toContain("Changed since");
+      }
+      setup(run("draft", null), [salary]); // no reasons recorded at all
+      tables = { ...tables, payroll_run_inclusions: rows([]), payroll_run_exports: rows([]) };
+      rpcs = { payroll_run_changes_since_check: asked };
+      const html = await page();
+      expect(html).not.toContain("Changed since");
+      expect(html).toContain("No inclusion reasons are recorded for this run yet.");
+      expect(asked).not.toHaveBeenCalled();
+    });
+
+    it("the new review reasons are said in plain words with their basis", async () => {
+      withReasons(run("draft", null), [
+        inc({ employee_id: "e7", employee_name: "Fictional Exitplanned", reason_codes: ["exit_scheduled_during_period"], basis: { period_start: "2041-05-01", period_end: "2041-05-31", scheduled_last_day: "2041-05-12", pay: { effective_from: "2040-01-01", basic_salary: 2700, currency: "AED" } } }),
+        inc({ employee_id: "e8", employee_name: "Fictional Risesoon", reason_codes: ["pay_change_scheduled_not_applied"], basis: { scheduled_pay_change_from: "2041-05-20", pay: { effective_from: "2040-01-01", basic_salary: 2600, currency: "AED" } } }),
+        inc({ employee_id: "e9", employee_name: "Fictional Handset", reason_codes: ["hand_entered_pay_before_pay_change"], basis: { pay: { effective_from: "2040-01-01", basic_salary: 5500, currency: "AED" }, pay_when_entered_by_hand: { basic_salary: 5000, currency: "AED" } } }),
+      ]);
+      const html = await page();
+      expect(html).toContain("An exit is recorded with a last day in this period (not yet in effect)");
+      expect(html).toContain("Recorded last day: 2041-05-12 (the exit has not taken effect yet)");
+      expect(html).toContain("A pay change dated in or before this period is recorded and not yet in force");
+      expect(html).toContain("A pay change dated 2041-05-20 is recorded and not in force yet");
+      expect(html).toContain("The pay record changed after a pay line was entered by hand");
+      expect(html).toContain("Monthly pay on record when the line was entered by hand: AED 5000.00");
+    });
+  });
+
+  it("an approved run offers the reconciliation file, says what it is not, and lists the versions taken; pending and submitted runs offer none", async () => {
+    withReasons(run("approved", null), [inc({ outcome: "included", reason_codes: ["in_force_whole_period"] })], [{ version: 2, exported_at: "2041-06-02T08:00:00Z", run_state: "approved" }, { version: 1, exported_at: "2041-06-01T08:00:00Z", run_state: "approved" }]);
+    let html = await page();
+    expect(html).toContain("Download reconciliation file (CSV)");
+    expect(html).toContain('action="/api/payroll/r1/reconciliation"');
+    expect(html).toContain('method="post"');
+    expect(html).toContain("It is not a bank file, and a file does not show that anyone was paid.");
+    expect(html).toContain("Version 2: downloaded");
+    expect(html).toContain("Version 1: downloaded");
+    for (const status of ["submitted", "pending_approval", "rejected"]) {
+      withReasons(run(status, null), []);
+      html = await page();
+      expect(html, status).not.toContain("Download reconciliation file");
+    }
+  });
+});
+
+// Payroll correction (Q25, PEOPLE-08/10): a rejected run no longer blocks its month, and a draft that was never checked is not submitted.
+describe("payroll run page: a rejected run and an unchecked draft (payroll correction)", () => {
+  /** The run read, then the replacement lookup, in the order the page asks. */
+  const rejected = (lookup: FakeResult) => {
+    let n = 0;
+    stateOver = { status: "rejected" };
+    tables = { payroll_export_runs: () => (n++ === 0 ? row(run("rejected", null)) : lookup), payroll_export_lines: rows([]), employees: rows([]), companies: row({ default_currency: "AED" }) };
+  };
+  // CHANGED (payroll roles): HR prepares the replacement; the page calls the run "returned" and keeps its reason.
+  it("a returned run with no replacement says so and offers HR 'Prepare a replacement run'", async () => {
+    rejected(row(null as never));
+    const html = await page();
+    expect(html).toContain("Returned.");
+    expect(html).toContain("This run stays on record with its decisions and its reason, and pays nothing.");
+    expect(html).toMatch(/<button[^>]*>Prepare a replacement run<\/button>/);
+    expect(html).not.toContain("Submit to Finance");
+  });
+  it("a rejected run that already has its replacement links to it and offers no second one", async () => {
+    rejected(row({ id: "r2" } as never));
+    const html = await page();
+    expect(html).toContain("Returned and replaced.");
+    expect(html).toContain('href="/payroll/r2"');
+    expect(html).not.toContain("Prepare a replacement run");
+  });
+  it("when the replacement lookup fails it says it could not load and offers nothing (never 'no replacement')", async () => {
+    rejected(failing());
+    const html = await page();
+    expect(html).toContain("whether this rejected run already has a replacement");
+    expect(html).not.toContain("Prepare a replacement run");
+    expect(html).not.toContain("Returned and replaced.");
+  });
+  it("a replacement draft says what it replaces and that nothing was copied", async () => {
+    setup(run("draft", null, { replaces_run_id: "r0" }), [salary]);
+    const html = await page();
+    expect(html).toContain("This run replaces a rejected run for the same period.");
+    expect(html).toContain('href="/payroll/r0"');
+  });
+  it("a draft that was never checked says so, keeps Re-check pressable and does not offer Submit", async () => {
+    setup(run("draft", null, { lines_checked_at: null }), []);
+    const html = await page();
+    expect(html).toContain("Not checked yet.");
+    expect(html).toContain("It cannot be submitted until a check completes.");
+    expect(html).toMatch(/<button[^>]*>Re-check for new lines<\/button>/);
+    expect(html).not.toMatch(/<button(?![^>]*\sdisabled="")[^>]*>Submit to Finance/);
+    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Submit to Finance/);
+  });
+});
+
+// Late leave payroll corrections (24 December 2026): a leave pay correction carried from an earlier month is a locked line with its
+// source and the route to correct it; a draft that misses one says so; a month Finance said differs is held with the way out.
+describe("payroll run page: carried leave pay corrections and held months", () => {
+  const inc = (o: Record<string, unknown>) => ({ employee_id: "e1", employee_number: "F-1", employee_name: "Fictional One", outcome: "included", reason_codes: [], basis: {}, review_decision: null, review_reason: null, review_amount: null, review_currency: null, notes: [], ...o });
+  const withReasons = (r: ReturnType<typeof run>, inclusions: unknown[]) => {
+    setup(r, [salary]);
+    tables.payroll_run_inclusions = rows(inclusions as never);
+    tables.payroll_run_exports = rows([]);
+  };
+  const recovery = { id: "l9", employee_id: "e1", component_code: "deduction", amount: "-300.00", currency: "AED", label: "Leave pay correction for 2041-04 (leave 2041-04-10 to 2041-04-10): Fictional: unpaid day paid", is_manual: false, source_reference_type: "leave_pay_adjustment" };
+  const owed = { ...recovery, id: "l8", component_code: "other_allowance", amount: "210.50" };
+
+  it("a carried recovery on a draft: the authorised amount, its source and the correction route; NO Edit and NO Delete on it; ordinary lines keep theirs", async () => {
+    setup(run("draft", null), [salary, bonus, recovery]);
+    const html = await page();
+    const line = html.slice(html.indexOf('data-testid="carried-correction-line"'));
+    expect(line).toContain("AED -300.00");
+    expect(line).toContain("Recovery from pay. Locked: verified by Finance.");
+    expect(line).toMatch(/<a[^>]*href="\/approvals#leave-pay-differences"[^>]*>Source and correction<\/a>/);
+    expect(html).toContain("Leave pay correction for 2041-04 (leave 2041-04-10 to 2041-04-10): Fictional: unpaid day paid");
+    expect(html.match(/>Delete</g)?.length ?? 0).toBe(2); // the salary and the bonus only
+    expect(html.match(/data-testid="carried-correction-line"/g)?.length).toBe(1);
+  });
+
+  it("money owed to the employee is locked the same way; a reader who is not Finance is told who corrects it and gets no link", async () => {
+    setup(run("draft", null), [salary, owed]);
+    viewerOver = { is_finance: false };
+    const html = await page();
+    expect(html).toContain("AED 210.50");
+    expect(html).toContain("Owed to the employee. Locked: verified by Finance.");
+    expect(html).toContain("Finance corrects it in Approvals.");
+    expect(html).not.toContain("Source and correction");
+  });
+
+  it("a draft generated before a correction became due names the person, says to re-check and does not offer Submit", async () => {
+    withReasons(run("draft", null), [inc({})]);
+    stateOver = { carried_issues: 1, changed_cases: 1, material_changes: 1 };
+    rpcs = { payroll_run_changes_since_check: rows([{ employee_id: "e1", employee_number: "F-1", employee_name: "Fictional One", change_kind: "carried_correction_due", material: true, recorded_outcome: null, recorded_reasons: null, current_outcome: null, current_reasons: null }]) };
+    const html = await page();
+    expect(html).toContain("Changed since the last check (1)");
+    expect(html).toContain("A leave pay correction for an earlier month became due after this draft was last checked. It is not on the run yet: re-check to add it.");
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Submit to Finance<\/button>/);
+    expect(html).toMatch(/<button(?![^>]*\sdisabled="")[^>]*>Re-check for new lines/);
+  });
+
+  it("a run with Finance whose carried line lost its source says the line is out of date and can only be returned", async () => {
+    withReasons(run("submitted", null), [inc({})]);
+    stateOver = { carried_issues: 1, changed_cases: 1, material_changes: 1 };
+    rpcs = { payroll_run_changes_since_check: rows([{ employee_id: "e1", employee_number: "F-1", employee_name: "Fictional One", change_kind: "carried_correction_changed", material: true, recorded_outcome: null, recorded_reasons: null, current_outcome: null, current_reasons: null }]) };
+    const html = await page();
+    expect(html).toContain("The leave pay correction carried on this run was withdrawn or no longer matches its source, so the line shown is out of date.");
+    expect(html).toContain("The records changed after this run was checked. It can only be returned.");
+  });
+
+  it("an approved, unsent month Finance said differs: no file to download, 'Mark as sent' disabled, the reason and the way out are said; a sent run keeps its file", async () => {
+    withReasons(run("approved", null), [inc({})]);
+    stateOver = { leave_pay_holds: 1 };
+    let html = await page();
+    expect(html).not.toContain("Download reconciliation file (CSV)");
+    expect(html).toContain('data-testid="file-held-by-leave-pay"');
+    expect(html).toContain("Finance recorded a leave pay difference for this month that is not settled.");
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Mark as sent<\/button>/);
+    expect(html).toContain("These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it or release the run as approved with a reason");
+    expect(html).toContain("The approved run itself is not changed.");
+    expect(html).toContain('href="/approvals#leave-pay-differences"');
+    // unchanged figures: nothing is held
+    stateOver = { leave_pay_holds: 0 };
+    html = await page();
+    expect(html).toContain("Download reconciliation file (CSV)");
+    expect(html).toMatch(/<button(?![^>]*\sdisabled="")[^>]*>Mark as sent<\/button>/);
+    expect(html).not.toContain("file-held-by-leave-pay");
+  });
+
+  it("a run with Finance in a held month: the check cannot be given, says why with the count, and returning stays possible", async () => {
+    withReasons(run("submitted", null), [inc({})]);
+    stateOver = { leave_pay_holds: 2 };
+    const html = await page();
+    expect(html).toContain("Finance recorded 2 leave pay differences for this month that are not settled.");
+    expect(html).toContain("On hold: a leave pay difference for this month is not settled. It can be returned.");
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Checked: forward to the CEO or CTO<\/button>/);
   });
 });

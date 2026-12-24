@@ -7,8 +7,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
+import { parseLeaveRequestImpact, sentLateLine, type LeaveRequestImpact } from "@/lib/leave/requestPreview";
+import { LeaveImpactLines } from "@/components/leave/leave-impact-lines";
 import { DecisionButtons } from "./decision-buttons";
 import { RecoveryCreditDecisionForm } from "./recovery-credit-decision-form";
+import { WorkOnLeaveConfirmations } from "./work-on-leave-confirmations";
+import { parseManagerLeaveDayWork } from "@/lib/attendance/leave-day-review";
 import { RecoveryWindowEvidence, type WindowEvidenceData } from "./recovery-window-evidence";
 import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
 import { CLASSIFICATION_LABELS, ROUTE_LABELS, formatHoursMinutes } from "@/lib/recovery/labels";
@@ -18,6 +22,17 @@ import { isQueueDecisionEligible, loadMyStaleApprovalIds, withoutStale } from "@
 import { Alert } from "@/components/ui/alert";
 import { logServerError } from "@/lib/log";
 import { waitingAgeText } from "@/lib/my-day/waiting";
+import { PersonalCorrectionsSection, loadPersonalCorrectionsToActOn } from "./personal-corrections-section";
+import { PayChangeApprovalsCard, loadPayChangeApprovals } from "../employees/[id]/pay-change-approvals";
+import { LeaveRequestsWaitingOnHr, loadLeaveRequestsWaitingOnHr } from "./leave-hr-section";
+import { LeaveSecondReviews, loadLeaveSecondReviews } from "./leave-second-review-section";
+import { LeavePayDifferences, loadLeavePayDifferences } from "./leave-pay-differences-section";
+import { ExecutiveLeaveNotices, loadExecutiveLeaveNotices } from "./executive-leave-notices";
+import { LeaveAdvanceRechecksForHr, loadLeaveAdvanceRechecksForHr } from "./leave-advance-recheck-section";
+import { RecoveryCreditsWaitingOnHr, loadRecoveryCreditsWaitingOnHr } from "./recovery-credits-waiting";
+import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from "./leave-change-section";
+import { leaveWaitingLines, parseLeaveWaitingState, type LeaveWaitingState } from "@/lib/leave/waiting";
+import { parsePayrollRunsToDecide, payrollTotalsText, type PayrollRunState } from "@/lib/payroll/run-state";
 
 export const metadata = { title: "Approvals" };
 
@@ -25,6 +40,21 @@ export const metadata = { title: "Approvals" };
 const UPDATED_NOTICE: Record<string, string> = {
   withdrawn: "That request was cancelled by the person who sent it, so there was nothing to decide. This list is up to date.",
   closed: "That request was already decided or closed, so nothing was changed. This list is up to date.",
+  // Leave QA: the outcome of a second review of a leave request (decideLeaveSecondReview).
+  review_agreed: "You agreed. The request can now be approved by its reviewer; you have approved nothing yourself.",
+  // Late leave payroll corrections: what the database recorded for the months Finance spoke about.
+  review_agreed_needs_hr: "You agreed, and your pay figure is recorded as a proposal. Nothing is carried to payroll yet: HR first confirms how this leave is recorded, then you verify the figure under \"Leave pay differences\" below.",
+  review_agreed_held: "You agreed. The leave request can go on. The payroll run of the month you said differs, or could not judge, is now on hold: see \"Leave pay differences\" below.",
+  review_agreed_carried: "You agreed. The pay difference is recorded and is carried once, as a locked line, to the next payroll run after the leave is approved.",
+  finding_settled: "Saved. That leave pay difference is settled.",
+  finding_carried: "Saved. The verified figure is carried once, as a locked line, to the next payroll run.",
+  finding_needs_hr: "Saved as your proposal. Nothing is carried yet: HR first confirms how this leave is recorded.",
+  finding_released: "Saved. The approved run is released as it was approved, with your reason. The difference stays open here until you reconcile it.",
+  finding_hr_confirmed: "You confirmed how this leave is recorded. Finance now verifies the figure; nothing is carried until then.",
+  finding_hr_disputed: "You disputed how this leave is recorded. Finance sees your note; nothing is carried.",
+  correction_withdrawn: "Withdrawn. That figure is no longer carried, and the difference is open again here so that the right figure can be recorded.",
+  correction_withdrawn_return: "Withdrawn. The payroll run it is on still shows the line and can no longer be forwarded or approved: return that run so that HR prepares it again.",
+  review_declined: "You declined. The request is kept and cannot be approved as it is: its reviewer can reject it, or the employee can cancel it. Tell the employee the reason yourself, in private.",
 };
 
 export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string }> } = {}) {
@@ -98,19 +128,25 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     );
   }
 
+  // Work recorded on an approved leave day of someone who reports to this person: the manager confirms how much was worked (HR restores at most that).
+  // A list that cannot be read is reported with the other failed reads; it is never shown as "nothing to confirm".
+  const { data: workOnLeaveData, error: workOnLeaveError } = await supabase.rpc("manager_leave_day_work_list");
+  const workOnLeave = workOnLeaveError ? null : parseManagerLeaveDayWork(workOnLeaveData);
+  track("work recorded on leave days", workOnLeaveError ?? (workOnLeave === null ? { message: "unexpected shape" } : null));
+  const workToConfirm = (workOnLeave ?? []).filter((r) => r.confirmed_days === null);
+
   const idsOf = (entityType: string) => (approvals ?? []).filter((a) => a.entity_type === entityType).map((a) => a.entity_id);
 
   const leaveRequestIds = idsOf("leave_request");
   const claimIds = idsOf("reimbursement_claim");
   const timesheetIds = idsOf("timesheet");
   const letterIds = idsOf("generated_letter");
-  const payrollRunIds = idsOf("payroll_export_run");
   const recoveryCreditIds = idsOf("recovery_credit");
 
-  const [{ data: requests, error: requestsError }, { data: claims, error: claimsError }, { data: timesheets, error: timesheetsError }, { data: letters, error: lettersError }, { data: payrollRuns, error: payrollError }, { data: directRecoveryRequests, error: recoveryError }] =
+  const [{ data: requests, error: requestsError }, { data: claims, error: claimsError }, { data: timesheets, error: timesheetsError }, { data: letters, error: lettersError }, { data: directRecoveryRequests, error: recoveryError }] =
     await Promise.all([
       leaveRequestIds.length > 0
-        ? supabase.from("leave_requests").select("id, employee_id, leave_type_code, start_date, end_date, total_days, reason").in("id", leaveRequestIds)
+        ? supabase.from("leave_requests").select("id, employee_id, leave_type_code, start_date, end_date, total_days, reason, created_at").in("id", leaveRequestIds)
         : Promise.resolve({ data: [] as never[], error: null }),
       claimIds.length > 0
         ? supabase.from("reimbursement_claims").select("id, employee_id, claim_date, currency, total_amount").in("id", claimIds)
@@ -120,9 +156,6 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
         : Promise.resolve({ data: [] as never[], error: null }),
       letterIds.length > 0
         ? supabase.from("generated_letters").select("id, employee_id, template_id").in("id", letterIds)
-        : Promise.resolve({ data: [] as never[], error: null }),
-      payrollRunIds.length > 0
-        ? supabase.from("payroll_export_runs").select("id, period_month, period_year").in("id", payrollRunIds)
         : Promise.resolve({ data: [] as never[], error: null }),
       recoveryCreditIds.length > 0
         ? supabase
@@ -138,7 +171,6 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   track("reimbursement claims", claimsError);
   track("timesheets", timesheetsError);
   track("letters", lettersError);
-  track("payroll runs", payrollError);
   track("Recovery Leave requests", recoveryError);
 
   // The requests this person can read themselves, plus the ones they decide but may not read (their applicant's name and company come with them).
@@ -354,11 +386,54 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     return Number(request.total_days) > available;
   }
 
+  // HR Batch 1 (Q28, LEAVE-07, LEAVE-12): what each waiting leave request does to the person's balance, from the database (leave_request_impact: available, waiting,
+  // booked, left if approved, confirmed or provisional, advance). Read with the approver's own session; a request whose figures cannot be read says so, never zero.
+  const impactById = new Map<string, LeaveRequestImpact | null>(
+    await Promise.all(
+      (requests ?? []).map(async (r): Promise<[string, LeaveRequestImpact | null]> => {
+        try {
+          const { data, error } = await supabase.rpc("leave_request_impact", { p_request_id: r.id });
+          return [r.id, error ? null : parseLeaveRequestImpact(data)];
+        } catch {
+          return [r.id, null];
+        }
+      }),
+    ),
+  );
+
+  // HR Batch 1 correction (Q01, Recovery limit): what else a waiting leave request needs before it can be approved (HR's agreement to an advance, HR's decision
+  // on a Recovery Leave exception), so the person deciding sees it before pressing Approve. `undefined` = not installed here (nothing is said); `null` = the read
+  // failed (said on the row).
+  const waitingById = new Map<string, LeaveWaitingState | null | undefined>(
+    await Promise.all(
+      (requests ?? []).map(async (r): Promise<[string, LeaveWaitingState | null | undefined]> => {
+        try {
+          const { data, error } = await supabase.rpc("leave_request_waiting_state", { p_request_id: r.id });
+          if (error && (error.code === "42883" || error.code === "PGRST202")) return [r.id, undefined];
+          return [r.id, error ? null : parseLeaveWaitingState(data)];
+        } catch {
+          return [r.id, null];
+        }
+      }),
+    ),
+  );
+  // Leave requests of the HR Admin's companies that cannot move until HR does something (name a reviewer, agree to an advance, decide an exception).
+  const leaveWaitingOnHr = await loadLeaveRequestsWaitingOnHr(supabase);
+  // Remaining corrections (Q11, Q12): second reviews this person may decide (HR Admin; Finance for a closed period).
+  const leaveSecondReviews = await loadLeaveSecondReviews(supabase);
+  const leavePayDifferences = await loadLeavePayDifferences(supabase);
+  // Round 2 (Q13): this person's unread notices that an all-companies CEO or CTO's own leave was processed when sent. For information only.
+  const executiveLeaveNotices = await loadExecutiveLeaveNotices(supabase, session.userId);
+  const leaveAdvanceRechecks = await loadLeaveAdvanceRechecksForHr(supabase);
+  // Round 2: Recovery Leave days of the HR Admin's companies that cannot be used or expire until HR has reviewed them (on hold, or with no date).
+  const recoveryCreditsWaiting = await loadRecoveryCreditsWaitingOnHr(supabase);
+  // HR Batch 1 round 2 (owner answer 14): changes to approved leave (cancel, new dates, unused days) that this person decides, or that wait on HR.
+  const leaveChanges = await loadLeaveChangesToActOn(supabase);
+
   const requestById = new Map((requests ?? []).map((r) => [r.id, r]));
   const claimById = new Map((claims ?? []).map((c) => [c.id, c]));
   const timesheetById = new Map((timesheets ?? []).map((t) => [t.id, t]));
   const letterById = new Map((letters ?? []).map((l) => [l.id, l]));
-  const payrollRunById = new Map((payrollRuns ?? []).map((p) => [p.id, p]));
   const recoveryRequestById = new Map((recoveryRequests ?? []).map((r) => [r.id, r]));
 
   // Legacy role_queue:% rows (still used by the manual/overnight family
@@ -389,7 +464,16 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   const claimApprovals = (approvals ?? []).filter((a) => a.entity_type === "reimbursement_claim" && claimById.has(a.entity_id));
   const timesheetApprovals = (approvals ?? []).filter((a) => a.entity_type === "timesheet" && timesheetById.has(a.entity_id));
   const letterApprovals = (approvals ?? []).filter((a) => a.entity_type === "generated_letter" && letterById.has(a.entity_id));
-  const payrollApprovals = (approvals ?? []).filter((a) => a.entity_type === "payroll_export_run" && payrollRunById.has(a.entity_id));
+  // Payroll runs waiting for this person's ROLE, from the database's own list (payroll_runs_to_decide, row 96 B10): a Finance person sees the
+  // runs waiting for the Finance check, and BOTH the CEO and the CTO see a run waiting for the final approval, whoever the step first named.
+  // They are decided on the run page, never from this list. Asked only for a Finance, CEO or CTO role holder. A failed read is reported with
+  // the other failed reads and is never shown as "nothing waiting".
+  let payrollToDecide: PayrollRunState[] | null = [];
+  if (session!.grants.some((g) => g.role === "finance" || g.role === "ceo" || g.role === "cto")) {
+    const { data: payrollData, error: payrollDecideError } = await supabase.rpc("payroll_runs_to_decide");
+    payrollToDecide = payrollDecideError ? null : parsePayrollRunsToDecide(payrollData);
+    track("payroll runs to decide", payrollDecideError ?? (payrollToDecide === null ? { message: "unexpected shape" } : null));
+  }
 
   // A queue row (approver_id null — RLS also shows it to its own
   // BENEFICIARY, purely for tracking) only belongs on THIS "waiting on your
@@ -480,13 +564,23 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     return isHrAdminFor(companyId);
   });
 
+  // Corrections an HR or Finance colleague asked for on their own record, where this person decides, names a reviewer or links the correction.
+  const personalCorrections = await loadPersonalCorrectionsToActOn(supabase);
+  // Pay changes waiting for a second authorised person, in the companies where this person holds HR Admin or Finance (HR Batch 1 round 2). Not read for anyone else.
+  const payChanges = session!.grants.some((g) => g.role === "hr_admin" || g.role === "finance") ? await loadPayChangeApprovals(supabase) : null;
   const nothingPending =
+    (personalCorrections.state === "absent" || (personalCorrections.state === "ok" && personalCorrections.mine.length === 0)) &&
+    (leaveWaitingOnHr.state === "absent" || (leaveWaitingOnHr.state === "ok" && leaveWaitingOnHr.rows.length === 0)) &&
+    executiveLeaveNotices.state === "ok" && // a failed read of the notices is said on the page, never beside "Nothing waiting"
+    (recoveryCreditsWaiting.state === "absent" || (recoveryCreditsWaiting.state === "ok" && recoveryCreditsWaiting.rows.length === 0)) &&
+    leaveChangesEmpty(leaveChanges) &&
     leaveApprovals.length === 0 &&
     claimApprovals.length === 0 &&
     timesheetApprovals.length === 0 &&
     letterApprovals.length === 0 &&
-    payrollApprovals.length === 0 &&
-    recoveryApprovals.length === 0;
+    payrollToDecide !== null && payrollToDecide.length === 0 &&
+    recoveryApprovals.length === 0 &&
+    workToConfirm.length === 0;
   // An empty queue for a DEACTIVATED account is not "nothing waiting": the database hides the queue from a session that survived deactivation. Only read the
   // caller's own status when the list is empty (one small read); a read that fails is reported as such, never shown as active.
   let accountInactive: "active" | "inactive" | "unknown" = "active";
@@ -544,6 +638,18 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
         </Card>
       ) : null}
 
+      {/* Corrections an HR or Finance colleague asked for on their own record: drawn only when this person has a part in one (or the read failed). */}
+      <PersonalCorrectionsSection load={personalCorrections} />
+      <LeaveChangesSection load={leaveChanges} />
+      {payChanges ? <PayChangeApprovalsCard load={payChanges.state === "ok" ? { state: "ok", approvals: payChanges.approvals.filter((a) => a.status === "waiting") } : payChanges} showEmployee retryHref="/approvals" /> : null}
+      <LeaveRequestsWaitingOnHr load={leaveWaitingOnHr} />
+      <LeaveSecondReviews load={leaveSecondReviews} />
+      <LeavePayDifferences load={leavePayDifferences} />
+      <ExecutiveLeaveNotices load={executiveLeaveNotices} />
+      <LeaveAdvanceRechecksForHr load={leaveAdvanceRechecks} />
+      <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} />
+      {(workOnLeave ?? []).length > 0 ? <WorkOnLeaveConfirmations rows={workOnLeave ?? []} /> : null}
+
       {leaveApprovals.length > 0 ? (
         <Card>
           <CardHeader>
@@ -587,8 +693,22 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                             </Badge>
                           ) : null}
                         </div>
+                        <LeaveImpactLines impact={impactById.get(request.id) ?? null} />
+                        {(() => {
+                          const w = waitingById.get(request.id);
+                          if (w === undefined) return null;
+                          if (w === null) return <p className="mt-1 text-xs text-destructive" data-testid="leave-waiting-failed">Could not load whether this request is waiting for HR. Reload the page before deciding.</p>;
+                          return leaveWaitingLines(w, "reviewer").map((l) => <p key={l.text} className={l.tone === "warning" ? "mt-1 text-xs font-medium text-warning" : "mt-1 text-xs font-medium text-foreground"} data-testid="leave-waiting-line">{l.text}</p>);
+                        })()}
                       </TableCell>
-                      <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{request.reason ?? "—"}</TableCell>
+                      <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">
+                        {request.reason ?? "—"}
+                        {(() => {
+                          // Q12: a request sent after its first day says so; more than seven days back it says HR handles it (the same rule puts it on HR's work list).
+                          const late = request.created_at ? sentLateLine(request.start_date, getBusinessDateString(resolveCountryTimeZone(employeeById.get(request.employee_id)?.country_code), new Date(request.created_at))) : null;
+                          return late ? <span className="mt-1 block text-xs font-medium text-warning" data-testid="leave-sent-late">{late}</span> : null;
+                        })()}
+                      </TableCell>
                       <TableCell>
                         <div className="space-y-0.5">
                           <StatusBadge status="pending_approval" />
@@ -743,41 +863,48 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
         </Card>
       ) : null}
 
-      {payrollApprovals.length > 0 ? (
-        <Card>
+      {payrollToDecide === null ? null : payrollToDecide.length > 0 ? (
+        <Card data-testid="payroll-to-decide">
           <CardHeader>
-            <CardTitle>Payroll exports</CardTitle>
+            <CardTitle>Payroll runs</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              A payroll run is decided on the run itself, where the figures being decided are shown. Finance checks and forwards; the CEO or the CTO
+              gives the one final approval, and both see the same run here until one of them decides.
+            </p>
           </CardHeader>
           <CardContent>
             <Table stack>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Period</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Run</TableHead>
+                  <TableHead>Waiting for</TableHead>
+                  <TableHead>Totals by currency</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {payrollApprovals.map((a) => {
-                  const run = payrollRunById.get(a.entity_id)!;
-                  return (
-                    <TableRow key={a.id}>
-                      <TableCell>
-                        {run.period_month}/{run.period_year}
-                      </TableCell>
-                      <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <DecisionButtons approvalId={a.id} />
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                {payrollToDecide.map((run) => (
+                  <TableRow key={run.run_id}>
+                    <TableCell>
+                      {run.company ?? "Company"}: {run.period_month}/{run.period_year}
+                    </TableCell>
+                    <TableCell>
+                      <div className="space-y-0.5">
+                        <p className="font-medium">{run.stage === "finance" ? "The Finance check" : "The final approval (CEO or CTO)"}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {run.viewer.can_approve
+                            ? run.stage === "finance" ? "You can check and forward it, or return it with a reason." : "You can approve it, or return it with a reason."
+                            : `You can return it, but not ${run.stage === "finance" ? "give its Finance check" : "approve it"}${run.viewer.approve_blocked_because ? `: ${run.viewer.approve_blocked_because}` : ""}.`}
+                        </p>
+                        {run.changed_since_finance_check ? <p className="text-sm text-destructive">Payroll changed after the Finance check. It can only be returned.</p> : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{payrollTotalsText(run.totals)}</TableCell>
+                    <TableCell>
+                      <Link className="font-medium underline" href={`/payroll/${run.run_id}`}>Open the run to decide</Link>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </CardContent>

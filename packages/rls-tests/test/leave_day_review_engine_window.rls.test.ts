@@ -36,7 +36,11 @@ describe("leave day review with engine-created Recovery windows", () => {
     return { p, rid };
   }
   const get = (rid: string) => db.asUser(hr.userId, async (q) => (await q("select hr_get_leave_day_review($1, $2) as v", [rid, DAY])).rows[0].v as Row);
-  const decide = (rid: string, dec: string, tok: string) => db.asUserCommit(hr.userId, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, 'Fixture reason', $4) as v", [rid, DAY, dec, tok])).rows[0].v as Row);
+  // HR Batch 1 (20270126000600): a restoration needs the manager's confirmation first. These suites test HR's decision, so the fixture records the confirmation (whole day) as the owner.
+  const decide = async (rid: string, dec: string, tok: string) => {
+    await db.seed(`insert into leave_day_work_confirmations (leave_request_id, local_date, employee_id, company_id, confirmed_days, note, confirmed_by) select lr.id, '${DAY}', lr.employee_id, e.company_id, 1, 'Fixture: the manager confirmed the work', '00000000-0000-0000-0000-0000000000aa' from leave_requests lr join employees e on e.id = lr.employee_id where lr.id = '${rid}' on conflict do nothing`);
+    return db.asUserCommit(hr.userId, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, 'Fixture reason', $4) as v", [rid, DAY, dec, tok])).rows[0].v as Row);
+  };
 
   it("engine window with zero entitlement (flagged leave_conflict, spanning the next date) does NOT block a clean Annual day", async () => {
     const { p, rid } = await onLeave("2027-01-12T05:00:00Z", "2027-01-12T09:00:00Z");

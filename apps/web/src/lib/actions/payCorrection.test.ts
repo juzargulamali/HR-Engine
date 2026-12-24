@@ -24,7 +24,8 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 let grants: { role: string; companyId: string | null; countryCode: string | null }[] = [];
 let signedIn = true;
-vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => (signedIn ? { userId: "u1", email: null, fullName: null, grants, employeeId: null } : null) }));
+let sessionEmployeeId: string | null = null;   // HR Batch 1: set to the employee id to test a person acting on their OWN record
+vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => (signedIn ? { userId: "u1", email: null, fullName: null, grants, employeeId: sessionEmployeeId } : null) }));
 
 import { correctPayRecord } from "./payCorrection";
 
@@ -40,6 +41,7 @@ const calls = () => rpc.mock.calls.filter((c) => c[0] === "correct_pay_record");
 const applied = { status: "applied", impact: { payroll_runs: [], final_settlement: null, pending_changes: [] } };
 
 beforeEach(() => {
+  sessionEmployeeId = null;
   rpc.mockReset().mockResolvedValue({ data: applied, error: null });
   revalidatePath.mockReset();
   recordRow = { id: REC, employee_id: EMP, effective_from: "2024-01-01", base_salary: "8000", allowances: { other: 500 } };
@@ -131,10 +133,37 @@ describe("correctPayRecord", () => {
     expect(r.saved!.affects[1]).toMatch(/final settlement/);
   });
 
+  // HR Batch 1 round 2 (Q24): the correction is saved as a proposal; a second authorised person approves it before the pay record changes.
+  it("a correction sent for approval says nothing has changed yet and who can approve it; with nobody able to, who can resolve that", async () => {
+    rpc.mockResolvedValue({ data: { ...applied, status: "awaiting_approval", approvers: ["Fictional Finance"], resolvers: ["Fictional Admin"] }, error: null });
+    const r = await correctPayRecord({ error: null }, form());
+    expect(r.error).toBeNull();
+    expect(r.saved).toMatchObject({ repeat: false, waiting: true });
+    expect(r.saved!.message).toMatch(/^Sent for approval\. Nothing has changed yet: the correction takes effect only after a second authorised person approves it \(Fictional Finance\)\.$/);
+    expect(r.saved!.message).not.toMatch(/is corrected/);
+    rpc.mockResolvedValue({ data: { ...applied, status: "awaiting_approval", approvers: [], resolvers: ["Fictional Admin"] }, error: null });
+    const lone = await correctPayRecord({ error: null }, form());
+    expect(lone.saved!.message).toMatch(/nobody else can approve it for this company yet.*A System Administrator \(Fictional Admin\).*People & Access, HR roles/);
+    rpc.mockResolvedValue({ data: { status: "already_declined" }, error: null });
+    const declined = await correctPayRecord({ error: null }, form());
+    expect(declined.saved).toMatchObject({ repeat: true, waiting: true });
+    expect(declined.saved!.message).toMatch(/already sent and was declined by the second person\. Nothing was sent a second time/);
+  });
+
   it("a repeat of the same request is reported as already saved, not as a new correction", async () => {
     rpc.mockResolvedValue({ data: { ...applied, status: "already_applied" }, error: null });
     const r = await correctPayRecord({ error: null }, form());
     expect(r.saved).toMatchObject({ repeat: true });
     expect(r.saved!.message).toMatch(/already saved/);
+  });
+});
+
+describe("a person's own pay record (HR Batch 1)", () => {
+  it("is refused before any database call, whatever roles the person holds", async () => {
+    sessionEmployeeId = EMP;
+    const r = await correctPayRecord({ error: null }, form());
+    expect(r.error).toMatch(/You cannot correct your own pay record/);
+    expect(r.saved ?? null).toBeNull();
+    expect(rpc.mock.calls.filter((c) => c[0] === "correct_pay_record")).toHaveLength(0);
   });
 });

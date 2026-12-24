@@ -26,10 +26,18 @@ describe("computeConfirmationBasis", () => {
 });
 
 describe("confirmedAnnualAccrualDelta", () => {
-  it("never tops up to lifetime entitlement and respects the cap using the net balance only for room", () => {
+  // HR Batch 1 (Q02, F8, LEAVE-06): this test used to assert that the policy maximum reduced the amount (10, then 0). That was the reported defect:
+  // carried days used up the room and suppressed new entitlement. The full entitlement due is now posted whatever the maximum.
+  it("never tops up to lifetime entitlement; the policy maximum does not reduce the entitlement that is due", () => {
     expect(confirmedAnnualAccrualDelta({ entitlementToDate: 60, entitlementCovered: 60, grantsAfterBoundary: 0, netBalance: 3, maxBalanceDays: null })).toBe(0);
-    expect(confirmedAnnualAccrualDelta({ entitlementToDate: 90, entitlementCovered: 60, grantsAfterBoundary: 0, netBalance: 40, maxBalanceDays: 50 })).toBe(10);
-    expect(confirmedAnnualAccrualDelta({ entitlementToDate: 90, entitlementCovered: 60, grantsAfterBoundary: 0, netBalance: 60, maxBalanceDays: 50 })).toBe(0);
+    expect(confirmedAnnualAccrualDelta({ entitlementToDate: 90, entitlementCovered: 60, grantsAfterBoundary: 0, netBalance: 40, maxBalanceDays: 50 })).toBe(30);
+    expect(confirmedAnnualAccrualDelta({ entitlementToDate: 90, entitlementCovered: 60, grantsAfterBoundary: 0, netBalance: 60, maxBalanceDays: 50 })).toBe(30);
+    // the owner's example: 7 days carried in, 26 newly due, a maximum of 26: 26 are posted and the balance becomes 33 (not 19 posted, 26 left)
+    const due = confirmedAnnualAccrualDelta({ entitlementToDate: 52, entitlementCovered: 26, grantsAfterBoundary: 0, netBalance: 7, maxBalanceDays: 26 });
+    expect(due).toBe(26);
+    expect(7 + due).toBe(33);
+    // already granted after the confirmation: nothing more, whatever the maximum
+    expect(confirmedAnnualAccrualDelta({ entitlementToDate: 52, entitlementCovered: 26, grantsAfterBoundary: 26, netBalance: 33, maxBalanceDays: 26 })).toBe(0);
     expect(confirmedAnnualAccrualDelta({ entitlementToDate: Number.NaN, entitlementCovered: 0, grantsAfterBoundary: 0, netBalance: 0, maxBalanceDays: null })).toBe(0);
   });
 });

@@ -34,7 +34,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ rpc: (...a: unknown[]) => { calls.push(`user.rpc:${String(a[0])}`); return userRpc(...a); }, from: () => ({}) }),
 }));
 
-import { finalizeCrmUpload, prepareCrmUpload } from "./crmFiles";
+import { finalizeCrmUpload, getEnquiryUploadRoute, prepareCrmUpload } from "./crmFiles";
 
 const bytes = (...parts: (number[] | string)[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "string" ? [...new TextEncoder().encode(p)] : p)));
 const PDF = bytes("%PDF-1.7 test");
@@ -90,6 +90,48 @@ describe("prepareCrmUpload (nothing is uploaded or recorded unless the declared 
     bucket("crm-quarantine").createSignedUploadUrl!.mockResolvedValue({ data: null, error: { message: "boom" } });
     expect((await prepareCrmUpload(ok)).error).toMatch(/could not be started/);
     expect(adminRpc).toHaveBeenCalledWith("crm_mark_upload_intent", expect.objectContaining({ p_intent_id: INTENT, p_status: "rejected" }));
+  });
+});
+
+describe("prepareCrmUpload routing guard (a Microsoft-managed enquiry never gets Supabase upload authority for an eligible file)", () => {
+  const base = { opportunityId: OPP, name: "brief.pdf", size: 1000, type: "application/pdf", label: "Brief" };
+  const route = (cloud: unknown) => userRpc.mockImplementation(async (fn: unknown) => (fn === "file_cloud_enabled" ? cloud : { data: [{ intent_id: INTENT, quarantine_path: QPATH }], error: null }));
+  const signed = () => bucket("crm-quarantine").createSignedUploadUrl!.mockResolvedValue({ data: { token: "tok", signedUrl: "https://x", path: QPATH }, error: null });
+  it.each(["brief", "other"])("a stale form for %s on a cloud-ON enquiry is refused BEFORE an intent exists or an upload URL is signed", async (purpose) => {
+    route({ data: true, error: null }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose });
+    expect(r.error).toMatch(/kept in Microsoft/);
+    expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it("cloud OFF or out of the pilot keeps the existing private path unchanged", async () => {
+    route({ data: false, error: null }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose: "brief" })).error).toBeNull();
+    expect(userRpc).toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+  });
+  it("an unreadable routing answer is a retry message, never a silent Supabase write and never 'off'", async () => {
+    route({ data: null, error: { message: "timeout" } }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose: "other" });
+    expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it.each([[null], [undefined], ["false"], ["true"], [1], [0], [[]], [{}]])("R3 #4: a no-error answer that is not an explicit boolean (%j) is a retry message and neither upload starts", async (data) => {
+    route({ data, error: null }); signed();
+    const r = await prepareCrmUpload({ ...base, purpose: "brief" });
+    expect(r.error).toMatch(/Try again/); expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(await getEnquiryUploadRoute(OPP)).toEqual({ route: "unknown" });
+  });
+  it("R3 #4: a thrown routing read is a retry message", async () => {
+    userRpc.mockImplementation(async () => { throw new Error("boom"); }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose: "brief" })).error).toMatch(/Try again/);
+    expect(bucket("crm-quarantine").createSignedUploadUrl).not.toHaveBeenCalled();
+  });
+  it.each(["proposal", "purchase_order", "authorised_email"])("commercial %s keeps the private path even on a cloud-ON enquiry (and the route is not even asked)", async (purpose) => {
+    route({ data: true, error: null }); signed();
+    expect((await prepareCrmUpload({ ...base, purpose })).error).toBeNull();
+    expect(userRpc).not.toHaveBeenCalledWith("file_cloud_enabled", expect.anything());
+    expect(userRpc).toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
   });
 });
 

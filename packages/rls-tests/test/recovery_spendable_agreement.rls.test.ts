@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
 import { COMPANY_AE, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
 import { computeCompDayExpiry, replayCompDayLedger, type CompDayLedgerEntryLike } from "../../domain/src/compDayExpiry";
 
@@ -58,7 +59,9 @@ describe.each([
     (await db.seed(`insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by, created_at)
       values ('${p.employeeId}', (now() - interval '${createdDaysAgo} days')::date, 'earned', ${days}, 'recovery_credit', ${expiryOffset === null ? "null" : `'${await dubaiToday(expiryOffset)}'`}, '${hr.userId}', now() - interval '${createdDaysAgo} days') returning id`)).rows[0].id as string;
   const decide = (approvalId: string) => asCommit(hr, "select decide_leave_approval($1, 'approved', null)", [approvalId]);
-  const cancel = (p: Person, requestId: string) => asCommit(p, "select cancel_leave_request($1)", [requestId]);
+  // HR Batch 1 round 2 (owner answer 14): approved leave is cancelled when the manager approves the employee's ask. On the database from BEFORE
+  // the fix under test the requester's own call still cancels it, and the helper reports that.
+  const cancel = (p: Person, requestId: string) => cancelLeaveWithApproval(db, p.userId, requestId, { fixtureManager: true });
   const status = async (requestId: string) => (await db.seed(`select status from leave_requests where id = '${requestId}'`)).rows[0].status as string;
   const redemptions = async (p: Person) => Number((await db.seed(`select count(*)::int as n from comp_day_ledger where employee_id = '${p.employeeId}' and entry_type = 'redeemed'`)).rows[0].n);
   // Simulate the clock moving forward n days: every stored date of this employee moves back n days (the leave request itself stays in the future).

@@ -141,6 +141,19 @@ describe("Check now", () => {
     const r = await checkNow(deps, w.workspace, classify); if (r.status !== "observed") throw new Error();
     expect(r.incomplete).toBe(true); expect(r.missing).toEqual([]);
   });
+  it("a prepared job-folder skeleton (eleven sections, activation folders) does not fit the ordinary page budget: the file in Work/<task>/<language> is only seen with a bigger one", async () => {
+    const mk = async (over: Partial<Deps>) => {
+      const { drive, store, deps } = setup(over);
+      const w = await ensureWorkspace(deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();
+      const root = w.workspace.rootItemId;
+      for (let i = 0; i < 12; i++) { const s = await drive.ensureFolder(root, `0${i} Section`); for (const c of ["A", "B"]) await drive.ensureFolder(s.id, c); }
+      const work = await drive.ensureFolder(root, "Work"); const task = await drive.ensureFolder(work.id, "task-1"); const en = await drive.ensureFolder(task.id, "en"); const f = drive.put(en.id, "a-en.mp4", enc("1"));
+      const r = await checkNow(deps, w.workspace, classify); if (r.status !== "observed") throw new Error();
+      return { r, seen: store.items.has(f.id) };
+    };
+    const small = await mk({}); expect(small.r.incomplete).toBe(true); expect(small.seen).toBe(false);          // the ordinary 20 pages are used up by empty section folders: the file is never observed
+    const big = await mk({ maxPages: 80 }); expect(big.r.incomplete).toBe(false); expect(big.seen).toBe(true);
+  });
   it("a timeout is a visible retry state, and the second try works; the request count of one check is recorded", async () => {
     const { drive, deps } = setup();
     const w = await ensureWorkspace(deps, "project", "p1", ["Projects", "P-1"]); if (w.status !== "ready") throw new Error();

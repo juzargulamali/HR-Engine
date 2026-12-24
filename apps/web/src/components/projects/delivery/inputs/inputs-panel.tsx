@@ -184,7 +184,7 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
         <p data-testid="input-next-action">{next.action}</p>
         {missing.length > 0 ? <p data-testid="input-missing"><span className="font-medium">Missing: </span>{missing.join("; ")}.</p> : null}
       </div>
-      {p.canAttach !== undefined ? <div><FileAttachments projectId={p.projectId} targetType="input" targetId={input.id} links={filesOf(p.extras, "input", input.id)} roles={["reference"]} canEdit={p.canAttach} readOnly={p.readOnly} files={p.files ?? null} /></div> : null}
+      {p.canAttach !== undefined ? <div><FileAttachments taskId={input.assigned_task_id} projectId={p.projectId} targetType="input" targetId={input.id} links={filesOf(p.extras, "input", input.id)} roles={["reference"]} canEdit={p.canAttach} readOnly={p.readOnly} files={p.files ?? null} /></div> : null}
       <div>
         <h5 className="mb-1 text-os-ui font-medium text-muted-foreground">Timeline</h5>
         {events.length === 0 ? <p className="text-os-ui text-muted-foreground">No events yet.</p> : (
@@ -197,7 +197,7 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
       </div>
       {edit ? (
         <div className="flex flex-wrap gap-2">
-          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files} /> : null}
+          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files?.filter((f) => f.kind !== "cloud")} /> : null}
           {staff ? <FormDialog label="Decide" ariaLabel={`Decide ${input.title}`} title="Decide this input" description={input.status === "received" ? `Version ${input.received_version} is waiting for a decision.` : undefined}>
             {(done) => <DecideForm projectId={p.projectId} input={input} done={done} />}
           </FormDialog> : null}
@@ -215,7 +215,7 @@ interface Props {
   /** When set, only that activation's inputs. */
   itemId?: string | null; today: string;
   /** Files the person may choose as "what arrived": null = could not be loaded (said so), undefined = none offered. */
-  files?: { id: string; name: string; kind: "link" | "file" }[] | null;
+  files?: { id: string; name: string; kind: "link" | "file" | "cloud" }[] | null;
   /** Whether this person may attach files to an input (the file control is drawn inside each input). */
   canAttach?: boolean;
 }

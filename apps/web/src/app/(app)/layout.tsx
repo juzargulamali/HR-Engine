@@ -2,6 +2,9 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import type { CrmCapability, CrmGrant } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
+import { checkEmploymentAccess } from "@/lib/auth/employment-check";
+import { blockSignIn } from "@/lib/auth/sign-in-block";
+import { AccessEnded } from "@/components/auth/access-ended";
 import { loadMyPendingApprovalCount } from "@/lib/approvals/pending";
 import { isNotInstalled } from "@/lib/projects/errors";
 import { logServerError } from "@/lib/log";
@@ -34,6 +37,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // see PUBLIC_PATHS there) already redirects a signed-out request to
   // /login before it reaches here. This only fires if that ever changes.
   if (!session) redirect("/login");
+
+  // The access cutoff of an ended (or ending) employment, applied on this person's own session: someone who simply stays signed in loses access on their next page load, without
+  // waiting for the daily run. When the database says the account is no longer active the shell and the page are not drawn at all; a failed check lets the page continue (see the helper).
+  const access = await checkEmploymentAccess(await createClient());
+  if (access.ended) {
+    // The sign-in block (so the session cannot be refreshed or started again). Best effort: the account is already inactive in the database whether or not this succeeds.
+    // Not placed while the account row is still active (access held by the employment record): that account was not deactivated, and nothing would lift the block again.
+    if (!access.held && !(await blockSignIn(session.userId))) logServerError({ route: "layout", operation: "block sign-in after the access cutoff" }, new Error("sign-in block not placed"));
+    return <AccessEnded />;
+  }
 
   // Drives the header's attendance status (clocked in since when, or not). A failure here must never break the whole authenticated
   // shell, but it is not "not clocked in" either: the header then says the status is unknown and offers a retry.

@@ -128,6 +128,12 @@ export async function updateJobDetails(_prev: ActionState, fd: FormData): Promis
   const { data: employee } = await supabase.from("employees").select("id, company_id, job_title, department_id, manager_id").eq("id", d.employeeId).is("deleted_at", null).maybeSingle();
   if (!employee) return { error: "You cannot see this employee record." };
   if (!canEditJobDetails(session.grants, employee.company_id)) return { error: "Only an HR Admin of this employee's company can change job details." };
+  // Your own record (HR Batch 1): nobody changes their own job title or reporting manager, whatever roles they hold. The database refuses it
+  // on every path; this says so before a round trip. The department is not part of that rule.
+  if (session.employeeId === employee.id) {
+    if ((d.jobTitle || null) !== employee.job_title) return { error: "You cannot change your own job title. Another HR Admin must make the change. You can ask for a correction from your own record." };
+    if ((d.managerId ?? null) !== employee.manager_id) return { error: "You cannot change your own reporting manager. Another HR Admin must make the change." };
+  }
 
   if (d.departmentId) {
     const { data: dep } = await supabase.from("departments").select("id").eq("id", d.departmentId).eq("company_id", employee.company_id).is("deleted_at", null).maybeSingle();
@@ -151,6 +157,8 @@ export async function updateJobDetails(_prev: ActionState, fd: FormData): Promis
   const { data: updated, error } = await supabase.from("employees").update(patch).eq("id", employee.id).select("id");
   // The database refuses a department of another company, or one that has been removed, whatever this action checked above.
   // (The trigger's sentence in the usual case; the composite foreign key's refusal when two changes raced.)
+  // The reporting-line and own-record refusals are written for people: shown as they are (they share the department check's error code).
+  if (error && /reporting circle|own manager|own reporting manager|contains a circle|your own job title/i.test(error.message ?? "")) return { error: error.message };
   if (error && (error.code === "23514" || /belongs to another company|has been removed|employees_department_company_fkey/i.test(error.message ?? ""))) return { error: "Choose a department of this employee's company." };
   if (error) return { error: error.message };
   if (!updated || updated.length === 0) return { error: "The change was not saved: you are not allowed to edit this employee record." };

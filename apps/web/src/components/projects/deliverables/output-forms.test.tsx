@@ -9,8 +9,9 @@ vi.mock("@/lib/actions/projectsPhase2", () => ({
   assignOutputReviewer: vi.fn(), decideTaskOutput: vi.fn(), linkFeedbackToOutput: vi.fn(), rerouteOutputReview: vi.fn(), saveTaskOutput: vi.fn(), submitTaskOutput: (...a: unknown[]) => submit(...a),
 }));
 const prepare = vi.fn();
+const route = vi.fn();
 const finalize = vi.fn();
-vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: (...a: unknown[]) => prepare(...a), finalizeProjectUpload: (...a: unknown[]) => finalize(...a), getProjectFileUrl: vi.fn() }));
+vi.mock("@/lib/actions/projectsFiles", () => ({ prepareProjectUpload: (...a: unknown[]) => prepare(...a), finalizeProjectUpload: (...a: unknown[]) => finalize(...a), getProjectFileUrl: vi.fn(), getProjectUploadRoute: (...a: unknown[]) => route(...a) }));
 const uploadToSignedUrl = vi.fn();
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl }) } }) }));
 import { SubmitVersionDialog } from "./output-forms";
@@ -22,7 +23,7 @@ const props = { projectId: "p1", taskId: "t1", label: "Storyboard", expected: 1,
 const open = (p: { files?: typeof props.files | null } = {}) => { render(<SubmitVersionDialog {...props} {...p} />); fireEvent.click(screen.getByTestId("output-submit-open")); };
 const sent = () => Object.fromEntries(submit.mock.calls[0]![1] as FormData);
 
-beforeEach(() => { refresh.mockReset(); submit.mockReset().mockResolvedValue({ error: null, notice: "Submitted." }); prepare.mockReset(); finalize.mockReset(); uploadToSignedUrl.mockReset(); });
+beforeEach(() => { route.mockReset().mockResolvedValue({ route: "legacy" }); refresh.mockReset(); submit.mockReset().mockResolvedValue({ error: null, notice: "Submitted." }); prepare.mockReset(); finalize.mockReset(); uploadToSignedUrl.mockReset(); });
 afterEach(cleanup);
 
 describe("SubmitVersionDialog (props and behaviour unchanged)", () => {
@@ -45,6 +46,31 @@ describe("SubmitVersionDialog (props and behaviour unchanged)", () => {
     expect(sent()).toMatchObject({ projectId: "p1", taskId: "t1", fileId: "fnew", expectedCurrent: "1", itemCount: "1" });
     expect(sent().clientKey).toBeTruthy();
     await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+  it("a Microsoft-managed project: the private file field is replaced by a pointer to the Microsoft upload; nothing can be uploaded or submitted from this tab; the other tabs are unchanged", async () => {
+    route.mockResolvedValue({ route: "cloud" });
+    open();
+    expect((await screen.findByTestId("output-upload-cloud")).textContent).toMatch(/kept in Microsoft/);
+    expect(screen.getByRole("link", { name: "Your files for this task" }).getAttribute("href")).toBe("#task-working-files");
+    expect(screen.queryByLabelText("File")).toBeNull();
+    expect((screen.getByTestId("output-submit-go") as HTMLButtonElement).disabled).toBe(true);
+    expect(prepare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "Add a link" }));
+    expect((screen.getByTestId("output-submit-go") as HTMLButtonElement).disabled).toBe(false);          // links keep working
+  });
+  it("an unreadable routing answer offers no upload and says it could not be checked (never the private field)", async () => {
+    route.mockResolvedValue({ route: "unknown" });
+    open();
+    expect((await screen.findByTestId("output-upload-unknown")).textContent).toMatch(/could not be checked/);
+    expect(screen.queryByLabelText("File")).toBeNull(); expect(prepare).not.toHaveBeenCalled();
+  });
+  it("a stale form still on screen when the project turned cloud-ON: the server refusal is shown, the version is not submitted, nothing else is called", async () => {
+    prepare.mockResolvedValue({ error: "This project's files are kept in Microsoft. Upload the file in the task's Microsoft folder. Nothing was uploaded here." });
+    open();
+    fireEvent.change(screen.getByLabelText("File"), { target: { files: [new File(["%PDF-1.7"], "v2.pdf", { type: "application/pdf" })] } });
+    fireEvent.click(screen.getByTestId("output-submit-go"));
+    expect((await screen.findByTestId("output-submit-error")).textContent).toMatch(/kept in Microsoft/);
+    expect(uploadToSignedUrl).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled();
   });
   it("refuses a file over 20 MB on the device and sends nothing", async () => {
     open();

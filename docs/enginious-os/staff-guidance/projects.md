@@ -79,6 +79,22 @@ Files from Sales (Project Files, Tracker and Work) lists the drawings and brief 
 4. If it says the file changed, select the latest version. Wait for Verified: a reviewer cannot approve a file whose protected copy cannot be checked.
 5. Approving an output approves only the submitted file named on the screen, never a finished video. Files over the size limit and video stay in Microsoft for now. If no folder is ready, ask the Project Manager to press Prepare working folder.
 
+## Upload, open and submit task files kept in Microsoft
+- id: projects-microsoft-files
+- area: projects
+- status: published
+- keywords: upload file; open file; download file; check again; copying; submit again; submit for approval; supported file types; large file phone onedrive; file stays in microsoft; file changed; name already exists; file from sales opens
+- links: My Work -> /projects/work; Handovers -> /projects/handovers
+- screens: /projects/[id]/work/tasks/[taskId]
+
+When your company keeps files in Microsoft, the task shows Upload file instead of the older steps; Submit an output points you to it. Files go straight to Microsoft and nothing is copied into the app. Video, audio, images, design, 3D, CAD, documents and archives are accepted; programs and macro files are not, and archives are not checked for harmful content. If a type is refused, ask the owner to add it. A file from Sales opens through Enginious OS, never a SharePoint link.
+
+1. Press Upload file under the language and choose one or more files. They upload one after another with progress and a Cancel button. A name already in the folder is never overwritten: upload it as "name (2)" or open the one there. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); if it is not, upload it again. The app only records an upload on its own when it can prove it was you, in this folder, and the file is unchanged since it finished; otherwise it never guesses, and you choose the file yourself with This is my file: the screen then lists the files found in the folder, nothing is recorded until you press This is my file, and Check again only looks at the folder (it does not upload again; if the folder could not be read completely it says so and does not say the file is missing). On a phone, for a very large file, use the OneDrive app to save it into the task's folder, then press Refresh.
+2. Press Open to look at a file or Download to save it. The address is made at that moment and is not kept; an address already opened may keep working until it expires, and a file that is no longer the recorded version is not opened.
+3. Press Submit for approval next to the file. The reviewer sees a protected copy, never your working file. While it is being made the row says Copying: wait, then press Check again (it only looks, and works after a reload). The row never says Submitted until the copy is finished. After about ten minutes the button becomes Submit again, which starts a fresh copy.
+4. If the file changes while it copies, or before approval, the screen says it changed: submit the latest version. If it says protected submission is not available yet, the owner has not confirmed the Protected folder or the check has expired: tell your Project Manager.
+5. Anyone with access to the SharePoint site can also add or see files in the working folder directly in Microsoft; the app controls only what it shows and what can be submitted. A Sales file you open from Files from Sales shows as changed if Sales edits it: ask Sales to clear the current version. On the delivery plan, a project kept in Microsoft does not offer Upload here: a note says so and links to Your files for this task, where you upload the file (it goes straight to the project's Microsoft folder); then press Choose an existing file to attach it; it appears there as "Microsoft: name" (not confirmed on the live system yet). A Microsoft file can be attached as a reference or as installation evidence only, not as a workshop photo, and only if you are in the Microsoft file pilot for this project; people on the project who are not in the pilot do not see Microsoft attachments on the plan. The plan opens the exact version recorded; if the file was edited in Microsoft since, it is not opened. Submitted outputs, protected copies and restricted files are never offered. A line that belongs to no task has no link: upload in a task's folder first. If the screen says it could not check where files are kept, no upload is offered; reload to try again; if the list of files could not be loaded it says so.
+
 ## Accept a Sales handover
 - id: projects-handover
 - area: projects
@@ -988,3 +1004,65 @@ Each language of a piece of content is its own requirement, so asking for an Ara
 3. Press Mark verified (device test) after the content was played on the real device. Verified is kept apart from approved; only the Project Manager withdraws it, and when a newer version replaces the approved one you verify the new version on a device again. For something you are waiting for (a logo, a script, an access letter), open Views, choose Client inputs and press Request input: say what is needed, who provides it (client, agency or internal), the format, the follow-up owner and the deadline. The card says what is missing and who acts next.
 4. When it arrives, press Record received (choose the file, or write a note), then Decide: accept it, reject it with a reason, ask a question, or Reopen: ask for it again. It stays one record with its whole history.
 5. To attach evidence such as a fabrication photo, use Choose an existing file or Upload here on the activation, the requirement or the input, and pick its role. Opening a file checks your access first; a file you may not open is never named to you. Only the Project Manager and the delegate of the section can change these; others on the project can read them, and a finished project is read-only.
+
+## The project's job folder
+- id: projects-job-folder
+- area: projects
+- status: published
+- keywords: job folder; project folder; microsoft folder; prepare job folder; project folder not ready; try again folder; prepare folders; activation folders; folder renamed; folder moved; folder missing; project section folders
+- links: Project Tracker -> /projects
+- screens: /projects/[id]/delivery; /projects/[id]/documents; /projects/[id]/work
+
+When job folders are on, accepting the handover adds a Project folder to the same Microsoft job folder the enquiry already has: sections 00 Brief to 10 Completion. Projects that already had a working folder keep it unchanged. The app cannot stop anyone changing things directly in Microsoft.
+
+1. Open the project's Tracker, Documents or Work page and find Job folder. Being prepared means Microsoft has not confirmed the folder yet: the handover is not undone. The Project Manager presses Try again after the time shown. If it says "This record has no job folder yet" (or the Project folder is not set up), the Project Manager presses Prepare job folder: it makes or completes the one job folder with separate Sales and Project folders, and pressing it twice makes nothing new.
+2. On the Tracker the Project Manager presses Prepare folders on a confirmed activation to make only its relevant folders (English and Arabic only where the language applies). Existing folders are never overwritten; one that no longer fits the plan is kept and listed. Uploads still go to the task's own folder.
+3. Needs a manager's review means the folder was renamed, moved, not found, refused or unreadable (a different sentence for each). File actions on this job pause; nothing was changed. The Project Manager or a founder presses Review this folder.
+4. Open folder appears only when who can open the folder has been confirmed (the owner approved the audience and the app has just read it). Otherwise the page says a direct address is not given, or that direct folder access has not been confirmed: nothing was changed or granted; use the files listed on the page.
+5. If the panel says the job folder could not load, or "could not be checked just now", the app could not tell whether this project uses a job folder: nothing was created or changed. Refresh and try again.
+
+## Who is responsible for each required project file
+- id: projects-required-files
+- area: projects
+- status: published
+- keywords: required project files; who is responsible for the file; file due date; files that need attention; my work files; not applicable file; confirmed missing; ask for exception; what this does; extension; marketing review; hand files to marketing
+- links: Project Tracker -> /projects; My Work -> /projects/work
+- screens: /projects/[id]/documents; /projects/[id]/delivery; /projects/work
+
+When file accountability is on, Required project files lists each file the project needs with a responsible person, a due date, a stage and a status. My Work shows Files that need attention for you. It sends no notification, and it does not read e-mail or WhatsApp.
+
+1. Open the project's Documents or Tracker page. The Project Manager presses Add the standard list, then Owner and date to choose an active project member and a due date, and Attach file to link a project file.
+2. Status is Pending, Waiting for the client, Received, Not applicable or Missing (only after a person confirms). What Microsoft shows is a separate File check: Changed, Not found or Not checked. Press Check files now to refresh it.
+3. The Project Manager (or a manager who is not responsible for it) uses Record outcome with a reason. The person responsible uses Ask for an exception instead; a manager who is neither the requester nor the person responsible decides it. Nothing approves itself. Before you ask or decide, "What this does" is shown: an exception to go ahead without a file leaves it shown as Missing and it still blocks completion until the owner decides otherwise. If that text cannot be shown the exception is not offered.
+4. The Project Manager can press Hand files to marketing review to give chosen cleared files to a named project member. No notice is sent.
+5. If the screen says the item was changed by someone else, it has refreshed: look again. The list says "Showing N of M, most urgent first"; press Show more for the next page. Files that need attention counts only project files and links each one to its Job folder when that is ready.
+
+## Moving a finished project's folder to Completed Projects
+- id: projects-complete-and-move-folder
+- area: projects
+- status: published
+- keywords: move to completed projects; completed projects folder; complete with open files; readiness to move; delivery documentation readiness; return after reopen; move folder back; open files before completing
+- links: Project Tracker -> /projects
+- screens: /projects/[id]/complete
+
+Completing a project and moving its folder are separate steps. After the project is completed, the Complete page shows Delivery, Documentation and Readiness to move as three separate answers. The move changes the Microsoft folder only: it is not a backup and not an archive.
+
+1. Open the project's Complete page. Read each answer. One that could not load says so; it is never shown as done.
+2. Anything still outstanding is listed in plain words (open file work, files still required). The Documentation line starts with Blocked, Not yet checked or Clear, and the move uses the same answer. Blocked means a required file is genuinely missing, not received, changed after it was received, or an exception is waiting for a manager. A required file marked Missing, even one accepted as missing by an exception, still blocks the move for now. Not yet checked means nothing is known to be missing but some received files were not checked in Microsoft, or could not be opened or read: it is not the same as Missing, and you then confirm the documents yourself after looking. An upload that has started and not finished, from any window, also holds the move back.
+3. Press Move to Completed Projects, tick each confirmation (nobody is editing a file from a synced computer, linked media was checked, who can open the folder) and press Confirm and move. It goes to Completed Projects under the year of completion.
+4. If it says the move is not confirmed, press Check and retry: it checks where the folder really is first and never moves twice. A folder that was moved or renamed outside the app needs a manager's review. A move is refused when who can open the folders could not be established ("Current access to the folders could not be established, so nothing was moved"), or when the audience is not the one the owner approved. Nothing is changed or granted and the folder is not moved: ask the owner to review who can see these folders.
+5. After a reopen, the same panel offers the move back to Projects in Progress with the same confirmations.
+
+## A newer working file exists while you review
+- id: projects-review-newer-working-file
+- area: projects
+- status: published
+- keywords: newer working file; reviewing submitted copy; working file changed after submission; review newer revision; approve submitted version; file changed after submit
+- links: Project Tracker -> /projects
+- screens: /projects/[id]/work/tasks/[taskId]; /projects/[id]/delivery
+
+While you review a submitted version of a Protected output, a note appears if a newer working file was seen after it was submitted. Ordinary submissions show no note. It is information only: you are reviewing the submitted copy, it has not changed, and your decision applies to that copy.
+
+1. Open the task or the Tracker and look at the version awaiting your decision. A note says Working has a newer observed revision and when it was seen, or that this could not be checked or is not known.
+2. Decide on the submitted version as usual (approve, reject or ask a question). The note changes nothing and does not block the decision.
+3. To see a fresher reading, press Check now on the files, then reload. If the newer file should be reviewed, ask for it to be submitted as a new version.

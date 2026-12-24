@@ -13,7 +13,12 @@ vi.mock("./resolve-project-lead-form", () => ({ ResolveProjectLeadForm: () => <d
 vi.mock("@/lib/attendance/lead-candidates", () => ({ loadLeadCandidates: async () => ({ leads: [], failed: false }) }));
 
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase(tables) }));
+let rpcs: Record<string, FakeResult | (() => FakeResult)> = {};
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase(tables, rpcs) }));
+vi.mock("../employees/[id]/personal-correction-request", () => ({
+  PersonalCorrectionRequestForm: ({ only }: { only?: string }) => <div data-correction-form={only ?? "any"} />,
+  MyPersonalCorrections: ({ requests }: { requests: { id: string }[] }) => <div data-my-corrections={requests.map((r) => r.id).join(",")} />,
+}));
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ userId: "u1", employeeId: "e1", email: null, fullName: "Eve", grants: [] }) }));
 
 import AttendanceClockPage from "./page";
@@ -26,6 +31,7 @@ const inTurn = (...answers: FakeResult[]) => { let i = 0; return () => answers[M
 const page = async () => renderToStaticMarkup((await AttendanceClockPage()) as React.ReactElement);
 
 beforeEach(() => {
+  rpcs = {};
   tables = {
     employees: row({ company_id: "c1", country_code: "AE" }),
     attendance_sessions: inTurn(row(OPEN), rows(RECENT)),                 // the open session, then the recent sessions
@@ -99,5 +105,37 @@ describe("My Attendance Clock: failed reads", () => {
     const html = await page();
     expect(html).toContain("Could not load recovery credit waiting for a project lead");
     expect(html).toContain('data-controls="in"');                          // clocking still works
+  });
+});
+
+// HR Batch 1 round 2 (owner answer Q19): an employee proposes a correction to their own attendance from the record they already know. Fictional data.
+describe("My Attendance Clock: asking for a correction (Q19)", () => {
+  const request = (o: Record<string, unknown>) => ({ id: "c1", status: "waiting", next_step: "Waiting for Fictional Manager to decide.", category: "attendance", my_part: "requester", ...o });
+  it("offers the attendance-only request, says who checks it and who corrects it, and lists the person's own attendance requests only", async () => {
+    rpcs = { list_personal_corrections: rows([request({ id: "mine" }), request({ id: "to-decide", my_part: "decide" }), request({ id: "pay", category: "pay_input" })]) };
+    const html = await page();
+    expect(html).toContain('data-testid="attendance-correction-card"');
+    expect(html).toContain("A clock time is wrong or missing?");
+    expect(html).toMatch(/You cannot change a recorded time yourself\..*your manager checks it, and an HR Admin then corrects the record\. The original times are kept in the history\./);
+    expect(html).toContain('data-correction-form="attendance"');
+    expect(html).toContain('data-my-corrections="mine"');
+  });
+  it("with no requests yet the form is offered and no list is drawn", async () => {
+    const html = await page();
+    expect(html).toContain('data-correction-form="attendance"');
+    expect(html).not.toContain("data-my-corrections");
+  });
+  it("a failed read of the requests says so (never 'none'), and the form and the clock stay", async () => {
+    rpcs = { list_personal_corrections: failing() };
+    const html = await page();
+    expect(html).toContain("Could not load your correction requests");
+    expect(html).toContain('data-correction-form="attendance"');
+    expect(html).toContain("Clocked in");
+  });
+  it("where correction requests are not installed the card stays away and nothing else changes", async () => {
+    rpcs = { list_personal_corrections: { data: null, error: { message: "not found", code: "PGRST202" }, count: null } };
+    const html = await page();
+    expect(html).not.toContain("attendance-correction-card");
+    expect(html).toContain("Clocked in");
   });
 });

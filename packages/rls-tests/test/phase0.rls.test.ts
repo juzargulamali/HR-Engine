@@ -271,7 +271,7 @@ describe("Phase 0 row-level security", () => {
     it("blocks a user from granting themselves a role", async () => {
       await expect(
         db.asUser(USER_REPORT, (query) => query("insert into user_roles (user_id, role) values ($1, 'sys_admin')", [USER_REPORT])),
-      ).rejects.toThrow(/row-level security/);
+      ).rejects.toThrow(/row-level security|cannot give yourself a role/);   // HR Batch 1: the self-grant guard answers before the policy does; refused either way
     });
 
     it("lets Sys Admin grant a role", async () => {

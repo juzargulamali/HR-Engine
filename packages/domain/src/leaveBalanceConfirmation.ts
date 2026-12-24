@@ -60,14 +60,18 @@ export function computeConfirmationBasis(input: ConfirmationBasisInput): Confirm
 
 /**
  * The Annual days a run may add for ONE confirmed employee: only the entitlement earned AFTER the confirmed date, less grants already credited after the
- * confirmation's ledger boundary, capped by the net balance (the net balance never decides how much is owed, only how much room is left under the cap).
- * Negative or zero results post nothing. Never tops up to lifetime entitlement.
+ * confirmation's ledger boundary. Negative or zero results post nothing. Never tops up to lifetime entitlement. Since HR Batch 1 the policy maximum
+ * no longer reduces this amount (see the note inside).
  */
 export function confirmedAnnualAccrualDelta(i: { entitlementToDate: number; entitlementCovered: number; grantsAfterBoundary: number; netBalance: number; maxBalanceDays: number | null }): number {
   const owed = i.entitlementToDate - i.entitlementCovered - i.grantsAfterBoundary;
   if (!Number.isFinite(owed) || owed <= 0) return 0;
-  const room = i.maxBalanceDays === null ? owed : Math.max(0, i.maxBalanceDays - i.netBalance);
-  return Math.max(0, Math.min(owed, room));
+  // HR Batch 1 (owner answer Q02, Session A F8, audit LEAVE-06): the policy maximum does NOT reduce the entitlement that is due. It used to limit the
+  // "room" left under the maximum by the net balance, so days carried in from an earlier year suppressed the same number of new days (7 carried with a
+  // maximum of 26 posted 19 instead of 26, leaving 26 instead of 33). The full entitlement due is posted; carry-over limits are applied by HR when the
+  // balance is confirmed, never by silently withholding entitlement. netBalance and maxBalanceDays stay in the input (callers and the wire row still
+  // carry them) and are deliberately not used here.
+  return owed;
 }
 
 /** Signed difference between the HR figure and the ledger figure through the date (what a confirmation posts). Rounded to the ledger's two decimals. */

@@ -15,9 +15,10 @@ export function CancelRequestButton({ requestId, restoresBalance = false }: { re
         variant="outline"
         disabled={pending}
         onClick={() => {
+          // Approved leave (only where the manager-approval rule is not installed in this environment): the database decides what happens.
           const confirmMessage = restoresBalance
-            ? "Cancel this approved leave request? Any leave balance it deducted will be restored."
-            : "Cancel this leave request?";
+            ? "Ask to cancel this approved leave? It stays booked and charged until your manager approves."
+            : "Withdraw this leave request? It has not been decided yet, so it is withdrawn at once.";
           if (!window.confirm(confirmMessage)) return;
           startTransition(async () => {
             const result = await cancelLeaveRequest(requestId);
