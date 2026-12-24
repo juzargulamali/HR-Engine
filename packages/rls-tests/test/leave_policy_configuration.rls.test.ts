@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // Phase 2b (leave-policy-configuration), correction round: Recovery Leave
 // earning is now approval-gated (Line Manager, then HR Admin) — neither
@@ -88,6 +89,7 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
       insert into deduction_priority_rules (country_code, leave_type_code, source_ledger, priority_order, effective_from)
         values ('ZZ', 'recovery', 'comp_day', 1, '2020-01-01');
     `);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 30_000);
 
   afterAll(async () => {
@@ -382,12 +384,16 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
       );
     }
 
-    async function seedSubmittedRecoveryRequest(employeeId: string, totalDays: number, startDate = "2026-09-01", endDate = "2026-09-10") {
+    // HR Batch 1 (20270126000600): the default dates now span two working days (they spanned eight, for requests of two days or fewer), because
+    // a break of more than three Recovery Leave days needs an exception and these tests are about the balance, not the limit.
+    async function seedSubmittedRecoveryRequest(employeeId: string, totalDays: number, startDate = "2026-09-01", endDate = "2026-09-02") {
       const requestId = randomUUID();
       const approvalId = randomUUID();
       await db.seed(`
-        insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status)
-          values ('${requestId}', '${employeeId}', 'recovery', '${startDate}', '${endDate}', ${totalDays}, 'pending_approval');
+        -- Leave QA: these fixed dates are in the past when the test runs. The request is recorded as sent before the leave started, so it is
+        -- an ordinary timely request; leave sent more than seven days late needs HR's agreement at approval (hr_leave_review_at_final_effect).
+        insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status, submitted_at)
+          values ('${requestId}', '${employeeId}', 'recovery', '${startDate}', '${endDate}', ${totalDays}, 'pending_approval', '2026-08-20T08:00:00Z');
         insert into approvals (id, entity_type, entity_id, workflow_id, step_order, approver_id)
           select '${approvalId}', 'leave_request', '${requestId}', aw.id, 1, '${USER_MANAGER}'
           from approval_workflows aw where aw.company_id = '${COMPANY_A}' and aw.entity_type = 'leave_request';
@@ -502,12 +508,16 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
       await db.seed(`
         insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, manager_id)
           values ('${employeeId}', null, 'P2B-AN-${employeeId.slice(0, 8)}', '${COMPANY_A}', 'ZZ', 'An', 'Nual', '2024-01-01', '${EMPLOYEE_MANAGER}');
-        insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status)
-          values ('${requestId}', '${employeeId}', 'annual', '2026-09-01', '2026-09-05', 5, 'pending_approval');
+        -- HR Batch 1 round 2 (Q01): an approval is held when the balance on record does not cover the days and HR has not confirmed it
+        insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
+          values ('${employeeId}', 'annual', '2026-01-01', 'accrual', 20, 'Fictional days on record', '${USER_MANAGER}', '2026-01-01T00:00:00Z');
+        insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status, submitted_at)
+          values ('${requestId}', '${employeeId}', 'annual', '2026-09-01', '2026-09-05', 5, 'pending_approval', '2026-08-20T08:00:00Z');
         insert into approvals (id, entity_type, entity_id, workflow_id, step_order, approver_id)
           select '${approvalId}', 'leave_request', '${requestId}', aw.id, 1, '${USER_MANAGER}'
           from approval_workflows aw where aw.company_id = '${COMPANY_A}' and aw.entity_type = 'leave_request';
       `);
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
 
       await db.asUser(USER_MANAGER, async (query) => {
         await query("select decide_leave_approval($1, 'approved', null)", [approvalId]);

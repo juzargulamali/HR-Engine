@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { canManagePayrollExport, canViewPayrollExport } from "@enginious-hr/domain";
+import { canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,12 +9,19 @@ import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-t
 import { ENCASHMENT_PENDING_NOTE, isAffectedRun, isAutoEncashmentLine } from "@/lib/actions/payroll-encashment-hold";
 import { Alert } from "@/components/ui/alert";
 import { RunActions } from "./run-actions";
+import { CARRIED_CORRECTIONS_HREF, carriedDirectionWords, isCarriedCorrectionLine, leavePayHoldWords } from "@/lib/payroll/carried-correction";
 import { EditPayrollLineForm } from "./edit-payroll-line-form";
 import { DeletePayrollLineButton } from "./delete-payroll-line-button";
 import { AddManualPayrollLineForm } from "./add-manual-payroll-line-form";
 import { BackLink } from "@/components/workspace/list-memory";
 import { AccessNotice } from "@/components/os/access-notice";
 import { LoadError } from "@/components/workspace/states";
+import { basisLines, changedCaseWords, noteWords, reasonWords, type ChangedCase, type InclusionBasis } from "@/lib/payroll/inclusion-reasons";
+import { ReviewDecisionForm } from "./review-decision-form";
+import { RunDecision } from "./run-decision";
+import { ReleaseExceptionCard } from "./release-exception-card";
+import { parseExceptionView } from "@/lib/payroll/release-exception";
+import { parsePayrollRunState, payrollStageWords, payrollTotalsText } from "@/lib/payroll/run-state";
 
 export const metadata = { title: "Payroll run" };
 
@@ -27,6 +34,9 @@ const COMPONENT_LABELS: Record<string, string> = {
   deduction: "Deduction",
 };
 
+/** Leave encashment recorded in days is not money and is left out of every total. */
+const onHoldNote = (affected: boolean) => (affected ? ". Leave encashment recorded in days is left out." : "");
+
 export default async function PayrollRunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const session = await getCurrentSession();
@@ -35,7 +45,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const supabase = await createClient();
   const { data: run, error: runError } = await supabase
     .from("payroll_export_runs")
-    .select("id, company_id, period_month, period_year, status, authorized_by, authorized_at, sent_at")
+    .select("id, company_id, period_month, period_year, status, authorized_by, authorized_at, sent_at, lines_checked_at, replaces_run_id")
     .eq("id", id)
     .maybeSingle();
   // "Not found" is only for a run that is absent or not visible; a failed read says it could not load.
@@ -48,21 +58,65 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   // would otherwise be the only thing standing between an unauthorized
   // signed-in user and this run's full salary line items.
   if (!canViewPayrollExport(session.grants, run.company_id)) {
-    return <AccessNotice title="Payroll">Payroll export is restricted to HR Admin, Finance, CEO, and CTO.</AccessNotice>;
+    return <AccessNotice title="Payroll">You do not have access to this payroll run. Payroll is for the HR Admin, Finance, CEO and CTO of the run&apos;s company.</AccessNotice>;
   }
 
-  const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }] = await Promise.all([
+  // Where the run stands and what THIS person may do on it, as the database says it (payroll_run_state, row 96 B10). A failed or
+  // unreadable answer offers no button and says it could not load; it is never read as "nothing to do".
+  const { data: stateData, error: stateError } = await supabase.rpc("payroll_run_state", { p_run_id: id });
+  const state = stateError ? null : parsePayrollRunState(stateData);
+  const stageWords = state ? payrollStageWords(state) : null;
+
+  // Sending an approved, unsent run that still has a known or uncertain leave pay difference (row 97). A database without it shows nothing.
+  type ExceptionLoad = { state: "none" } | { state: "failed" } | { state: "ok"; view: NonNullable<ReturnType<typeof parseExceptionView>> };
+  let exceptionLoad: ExceptionLoad = { state: "none" };
+  if (run.status === "approved" && !run.sent_at) {
+    const { data: exData, error: exError } = await supabase.rpc("payroll_release_exception_view", { p_run_id: id });
+    if (exError && (exError.code === "42883" || exError.code === "PGRST202")) exceptionLoad = { state: "none" };
+    else {
+      const view = exError ? null : parseExceptionView(exData);
+      exceptionLoad = !view ? { state: "failed" } : view.findings.length > 0 || view.exception ? { state: "ok", view } : { state: "none" };
+    }
+  }
+
+  const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }, { data: inclusions, error: inclusionsError }, { data: exportsMade, error: exportsError }] = await Promise.all([
     supabase
       .from("payroll_export_lines")
       .select("id, employee_id, component_code, amount, currency, label, is_manual, source_reference_type")
       .eq("run_id", id),
     supabase.from("employees").select("id, first_name, last_name").eq("company_id", run.company_id).is("deleted_at", null).order("first_name"),
-    supabase.from("companies").select("default_currency").eq("id", run.company_id).single(),
+    supabase.from("companies").select("default_currency, legal_name, country_code").eq("id", run.company_id).single(),
+    supabase
+      .from("payroll_run_inclusions")
+      .select("employee_id, employee_name, outcome, reason_codes, notes, basis, currency, decision, decision_amount, decision_reason, decision_line_id, decided_at")
+      .eq("run_id", id)
+      .order("employee_name"),
+    supabase.from("payroll_run_exports").select("version, exported_at, run_state").eq("run_id", id).order("version", { ascending: false }),
   ]);
 
+  // Who is on the run and why (written when the lines are generated). A review case is open until Finance has decided it.
+  const isDecided = (i: { decided_at: string | null; decision: string | null; decision_line_id: string | null }) =>
+    Boolean(i.decided_at) && (i.decision === "no_salary_line" || (i.decision === "pay_amount" && Boolean(i.decision_line_id)));
+  const reviewCases = (inclusions ?? []).filter((i) => i.outcome === "needs_review");
+  const openReviews = reviewCases.filter((i) => !isDecided(i)).length;
+  const excluded = (inclusions ?? []).filter((i) => i.outcome === "excluded");
+  const noted = (inclusions ?? []).filter((i) => i.outcome === "included" && (i.notes ?? []).length > 0);
+  const reasonsRecorded = !inclusionsError && (inclusions ?? []).length > 0;
+  const isApproved = run.status === "approved";
+  // Who may download the full file (row 97): Finance of the company, or a founder. HR alone sees no button. The database checks again.
+  // The stored download history is readable by the same people only (policy payroll_run_exports_select), so for anyone else an empty list would not prove nobody took the file.
+  const mayReadDownloads = canDownloadPayrollReconciliation(session.grants, run.company_id);
+  // A leave request still waiting for a Finance review holds an approved, unsent run (the database refuses the file and Mark as sent). This is the run state's own count;
+  // an unreadable state is never read as clear.
+  const reviewHold = isApproved && !run.sent_at && (state?.leave_reviews_waiting ?? 0) > 0;
+  const mayDownload = mayReadDownloads && state?.viewer.can_export === true;
+
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
+  // Finance writes hand-entered lines on a draft; HR prepares, re-checks, submits and replaces (payroll roles, row 96 B10).
   const canManage = canManagePayrollExport(session.grants, run.company_id);
+  const canPrepare = canPreparePayrollRun(session.grants, run.company_id);
   const isDraft = run.status === "draft";
+  const canRecordReview = state?.viewer.can_record_review === true;
 
   type PayrollLine = NonNullable<typeof lines>[number];
   const linesByEmployee = new Map<string, PayrollLine[]>();
@@ -81,14 +135,29 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const onHold = affected && !run.sent_at;
   const grandTotal = runTotalText(lines ?? [], historical);
 
-  // Exceptional recovery, this page only: a run marked "submitted" with NO approval history at all (left by a reply lost in the earlier
-  // two-request submit) can be sent to its first approver by Finance. Offered only on positive evidence: the signed-in helper (which
-  // answers only an active Finance person of this company) must say exactly `false`; an error or anything else offers nothing. The run must
-  // carry no authorisation and no sent date. The database rechecks all of it when the button is pressed (submit_payroll_run).
-  let needsRouting = false;
-  if (canManage && run.status === "submitted" && !run.authorized_by && !run.authorized_at && !run.sent_at && !linesError) {
-    const { data: hasStep, error: stepError } = await supabase.rpc("payroll_run_has_approval_step", { p_run_id: run.id });
-    needsRouting = !stepError && hasStep === false;
+  // Exceptional recovery, this page only: a run marked "submitted" that never reached Finance (no approval step at all). The database
+  // says so (stage "unrouted") and says whether this person may send it (an HR Admin of the company); it rechecks when the button is pressed.
+  const needsRouting = state?.stage === "unrouted" && state.viewer.can_submit && !run.authorized_by && !run.authorized_at && !run.sent_at && !linesError;
+
+  // Whose records changed since the lines were last checked (a leaver, a joiner, a pay change). Asked only while it matters: a draft
+  // (any change means "re-check first") and a run with an approver (only a change that affects this period stops the approval). The
+  // database refuses the submit and the approval itself; this shows why before anyone presses a button. A failed read is said, not hidden.
+  const isWaiting = run.status === "submitted" || run.status === "pending_approval";
+  let changed: ChangedCase[] | null = [];
+  if (reasonsRecorded && (isDraft || isWaiting)) {
+    const { data: changedRows, error: changedError } = await supabase.rpc("payroll_run_changes_since_check", { p_run_id: run.id });
+    changed = changedError || !Array.isArray(changedRows) ? null : (changedRows as ChangedCase[]).filter((c) => isDraft || c.material);
+  }
+
+  // Payroll correction (Q25). A draft with no completed check cannot be submitted (the database refuses it); a rejected run can be
+  // replaced once by a linked draft. Whether a replacement exists is read here; a failed read offers nothing and says so.
+  const unchecked = isDraft && !run.lines_checked_at;
+  let replacementId: string | null = null;
+  let replacementError = false;
+  if (run.status === "rejected") {
+    const { data: next, error: nextError } = await supabase.from("payroll_export_runs").select("id").eq("replaces_run_id", run.id).maybeSingle();
+    replacementError = Boolean(nextError);
+    replacementId = next?.id ?? null;
   }
 
   return (
@@ -97,14 +166,86 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">
-            Payroll export — {run.period_month}/{run.period_year}
+            Payroll run{company?.legal_name ? `: ${company.legal_name}` : ""} — {run.period_month}/{run.period_year}
           </h1>
           <p className="text-muted-foreground">
-            {run.authorized_at ? `Authorized ${new Date(run.authorized_at).toLocaleString()}` : "Awaiting authorization"}
+            {stageWords ? stageWords.owner : run.authorized_at ? `Approved ${new Date(run.authorized_at).toLocaleString()}` : "Not approved yet"}
           </p>
         </div>
-        <Badge>{run.status.replace(/_/g, " ")}</Badge>
+        <Badge>{run.status === "rejected" ? "returned" : run.status.replace(/_/g, " ")}</Badge>
       </div>
+
+      {!state ? (
+        <LoadError what="where this run stands and what you can do on it" retryHref={`/payroll/${id}`} note="The lines below are real. No action is offered until this loads; this is a problem loading the information, not a missing permission." />
+      ) : (
+        <Card data-testid="run-state">
+          <CardHeader>
+            <CardTitle>Where this run stands: {stageWords!.owner}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p data-testid="run-next">{stageWords!.next}</p>
+            <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
+              <dt className="text-muted-foreground">Prepared by</dt>
+              <dd>{state.prepared_by ?? "Not recorded"}{state.prepared_at ? `, ${new Date(state.prepared_at).toLocaleString()}` : ""}</dd>
+              <dt className="text-muted-foreground">Submitted to Finance by</dt>
+              <dd>{state.submitted_at ? `${state.submitted_by ?? "Not recorded"}, ${new Date(state.submitted_at).toLocaleString()}` : state.status === "draft" ? "Not submitted yet" : "Not recorded (submitted before this was kept)"}</dd>
+              <dt className="text-muted-foreground">Finance check by</dt>
+              <dd>{state.finance_checked_at ? `${state.finance_checked_by ?? "Not recorded"}, ${new Date(state.finance_checked_at).toLocaleString()}` : ["pending_approval", "approved"].includes(state.status) ? "Not recorded (checked before this was kept)" : "Not checked yet"}</dd>
+              <dt className="text-muted-foreground">Final approval by</dt>
+              <dd>{state.authorised_at ? `${state.authorised_by ?? "Not recorded"}, ${new Date(state.authorised_at).toLocaleString()}` : "Not approved"}</dd>
+              <dt className="text-muted-foreground">Marked as sent by</dt>
+              <dd>{state.sent_at ? `${state.sent_by ?? "Not recorded"}, ${new Date(state.sent_at).toLocaleString()} (sent is not paid)` : "Not sent"}</dd>
+              <dt className="text-muted-foreground">Totals by currency</dt>
+              <dd className="tabular-nums" data-testid="run-totals">{payrollTotalsText(state.totals)}{onHoldNote(affected)}</dd>
+            </dl>
+            {state.history.filter((h) => h.decision !== "pending").length > 0 ? (
+              <div className="space-y-1" data-testid="run-history">
+                <p className="font-medium">Decisions so far</p>
+                <ul className="list-disc space-y-0.5 pl-5">
+                  {state.history.filter((h) => h.decision !== "pending").map((h, n) => (
+                    <li key={n}>
+                      {h.step === "finance" ? "Finance check" : h.step === "executive" ? "Final approval" : h.step}: {h.decision === "approved" ? (h.step === "finance" ? "checked and forwarded" : "approved") : h.decision === "rejected" ? "returned" : h.decision} by {h.person ?? "a person not recorded"}
+                      {h.decided_at ? `, ${new Date(h.decided_at).toLocaleString()}` : ""}
+                      {h.reason ? <span className="block text-muted-foreground">Reason: {h.reason}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {state.changed_since_finance_check ? (
+              <Alert variant="destructive" data-testid="changed-after-check">
+                <strong>Payroll changed.</strong> The figures on this run are no longer the ones Finance checked, so it cannot be approved as it stands. A CEO or CTO returns it with a reason and HR prepares the period again.
+              </Alert>
+            ) : null}
+          </CardContent>
+        </Card>
+      )}
+
+      {run.replaces_run_id ? (
+        <Alert data-testid="replaces-run">
+          This run replaces a rejected run for the same period. <Link className="underline" href={`/payroll/${run.replaces_run_id}`}>Open the rejected run</Link> to see its decisions. Nothing was copied from it: this run is built from the records as they are now and needs its own review and approval.
+        </Alert>
+      ) : null}
+
+      {run.status === "rejected" ? (
+        replacementError ? (
+          <LoadError what="whether this rejected run already has a replacement" retryHref={`/payroll/${id}`} note="No replacement can be prepared until this loads." />
+        ) : replacementId ? (
+          <Alert data-testid="replaced-by">
+            <strong>Returned and replaced.</strong> This run stays on record with its decisions. <Link className="underline" href={`/payroll/${replacementId}`}>Open the replacement run</Link> for this period.
+          </Alert>
+        ) : (
+          <Alert data-testid="rejected-no-replacement">
+            <strong>Returned.</strong> This run stays on record with its decisions and its reason, and pays nothing. {canPrepare ? "Prepare the period again with \"Prepare a replacement run\" below." : "An HR Admin of this company prepares a replacement run for the period."}
+          </Alert>
+        )
+      ) : null}
+
+      {unchecked ? (
+        <Alert data-testid="unchecked-draft">
+          <strong>Not checked yet.</strong> The lines of this draft were never generated, or generating them did not finish. It cannot be submitted until a check completes.{canPrepare ? " Use \"Re-check for new lines\" below." : " An HR Admin of this company re-checks it."}
+        </Alert>
+      ) : null}
 
       {onHold ? (
         <Alert>
@@ -156,6 +297,17 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                             <span>{encashmentLineText(l.amount, historical, l.is_manual)}</span>
                             {isDraft && canManage ? <span className="text-sm text-muted-foreground">Kept while on hold</span> : null}
                           </>
+                        ) : isCarriedCorrectionLine(l) ? (
+                          // A carried leave pay correction: no Edit, no Delete, for anybody. The source and the route to correct it instead.
+                          <div className="flex flex-col items-end gap-0.5 text-right" data-testid="carried-correction-line">
+                            <span className="font-medium">{l.currency} {l.amount}</span>
+                            <span className="text-sm text-muted-foreground">{carriedDirectionWords(l.amount)}. Locked: verified by Finance.</span>
+                            {state?.viewer.is_finance ? (
+                              <Link className="text-sm underline" href={CARRIED_CORRECTIONS_HREF}>Source and correction</Link>
+                            ) : (
+                              <span className="text-sm text-muted-foreground">Finance corrects it in Approvals.</span>
+                            )}
+                          </div>
                         ) : isDraft && canManage ? (
                           <>
                             <EditPayrollLineForm lineId={l.id} runId={run.id} currentAmount={Number(l.amount)} />
@@ -181,6 +333,173 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </CardContent>
       </Card>
 
+      {inclusionsError ? <LoadError what="who is on this run and why" retryHref={`/payroll/${id}`} note="The lines above are real. The reasons, and any case waiting for a Finance decision, could not be read, so do not treat this run as complete." /> : null}
+
+      {!inclusionsError && !reasonsRecorded ? (
+        <Alert>
+          {isDraft
+            ? "No inclusion reasons are recorded for this run yet. Use \"Re-check for new lines\" to work out who is on it and why."
+            : "This run was generated before inclusion reasons were kept, so it has no list of who was left out and why."}
+        </Alert>
+      ) : null}
+
+      {changed === null ? <LoadError what="whether the records changed since this run was last checked" retryHref={`/payroll/${id}`} note={isDraft ? "This is a problem loading the check, not a clean result, so the run cannot be submitted until it loads." : "This is a problem loading the check, not a clean result. The database still refuses an approval if the records changed."} /> : null}
+
+      {changed !== null && changed.length > 0 ? (
+        <Card data-testid="changed-since-check">
+          <CardHeader>
+            <CardTitle>{isDraft ? `Changed since the last check (${changed.length})` : `Changed since this run was submitted (${changed.length})`}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="max-w-3xl text-sm text-muted-foreground">
+              {isDraft
+                ? "The records for these people changed after the lines on this run were last checked, so the lines and cases below may be out of date. Use \"Re-check for new lines\". A decision already recorded for a case that did not change is kept. A case that changed is decided again. The run cannot be submitted until then. Nothing is calculated for you."
+                : "The records for these people changed, in a way that affects this period, after this run was checked and submitted. It cannot be approved as it stands and it can no longer be re-checked. Whoever has it now returns it with a reason, and HR prepares the period again on the current records."}
+            </p>
+            <ul className="divide-y divide-border rounded-md border border-border">
+              {changed.map((c) => (
+                <li key={c.employee_id} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-sm">
+                  <span className="font-medium">{c.employee_name ?? "Name not recorded"}</span>
+                  <span className="text-muted-foreground">{changedCaseWords(c)}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {reviewCases.length > 0 ? (
+        <Card data-testid="review-cases">
+          <CardHeader>
+            <CardTitle>Needs Finance review ({openReviews} open of {reviewCases.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="max-w-3xl text-sm text-muted-foreground">
+              These people have no automatic salary line, because the amount depends on a rule that is not set up here (for example a
+              part month). Nothing is calculated for you. Finance records the amount for this run, or that there is no salary line, with
+              the reason, on the draft or once HR has submitted the run. Finance cannot forward the run until every case has a decision.
+              The figures shown are full monthly pay.
+            </p>
+            {reviewCases.map((i) => {
+              const decided = isDecided(i);
+              const own = i.employee_id === session.employeeId;
+              return (
+                <div key={i.employee_id} className="space-y-2 rounded-md border border-border p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-medium">{i.employee_name ?? employeeName.get(i.employee_id) ?? "Name not recorded"}</h3>
+                    <Badge variant={decided ? "default" : "secondary"}>{decided ? "Decided" : "Needs Finance review"}</Badge>
+                  </div>
+                  <p className="text-sm"><span className="font-medium">Why:</span> {reasonWords(i.reason_codes)}</p>
+                  <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+                    {basisLines(i.basis as InclusionBasis).map((b) => <li key={b}>{b}</li>)}
+                  </ul>
+                  {decided ? (
+                    <p className="text-sm">
+                      <span className="font-medium">Decision:</span>{" "}
+                      {i.decision === "pay_amount" ? `Pay ${i.currency ?? ""} ${i.decision_amount} as salary on this run` : "No salary line on this run"}. Reason: {i.decision_reason}
+                    </p>
+                  ) : null}
+                  {canRecordReview ? (
+                    own ? (
+                      <p className="text-sm text-muted-foreground">This is your own pay. Another Finance person for this company must record this decision.</p>
+                    ) : (
+                      <ReviewDecisionForm
+                        runId={run.id}
+                        employeeId={i.employee_id}
+                        currency={i.currency}
+                        decided={decided ? { decision: i.decision ?? "", amount: i.decision_amount, reason: i.decision_reason } : null}
+                      />
+                    )
+                  ) : null}
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {excluded.length > 0 || noted.length > 0 ? (
+        <Card data-testid="exclusions">
+          <CardHeader>
+            <CardTitle>Not given a salary line on this run ({excluded.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {excluded.length === 0 ? <p className="text-sm text-muted-foreground">Nobody was left out.</p> : (
+              <ul className="divide-y divide-border rounded-md border border-border">
+                {excluded.map((i) => (
+                  <li key={i.employee_id} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2 text-sm">
+                    <span className="font-medium">{i.employee_name ?? "Name not recorded"}</span>
+                    <span className="text-muted-foreground">{reasonWords(i.reason_codes)}{(i.notes ?? []).length > 0 ? `. ${noteWords(i.notes)}` : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {noted.length > 0 ? (
+              <div className="space-y-1">
+                <p className="text-sm font-medium">Included, with a note</p>
+                <ul className="list-disc pl-5 text-sm text-muted-foreground">
+                  {noted.map((i) => <li key={i.employee_id}>{i.employee_name ?? "Name not recorded"}: {noteWords(i.notes)}</li>)}
+                </ul>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {isApproved && !run.sent_at && exceptionLoad.state === "failed" ? (
+        <LoadError what="the exception to send this run as approved" retryHref={`/payroll/${id}`} note="This is a problem loading it, not a missing exception." />
+      ) : null}
+      {reviewHold ? (
+        <p className="max-w-3xl text-sm" data-testid="run-held-by-leave-review">
+          {state?.viewer.is_finance ? <><span className="font-medium">Payroll is on hold.</span> <Link className="underline" href="/approvals">Review the leave request in Approvals.</Link></> : <><span className="font-medium">Payroll is on hold</span> while Finance reviews a leave request.</>}
+        </p>
+      ) : null}
+      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} sendHeld={reviewHold || !state} /> : null}
+
+      {isApproved ? (
+        <Card className="max-w-3xl" data-testid="reconciliation-file">
+          <CardHeader>
+            <CardTitle>Reconciliation file</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              A CSV of this approved run for {company?.legal_name ?? "this company"} only: every line with its currency, who is included or
+              left out and why, the basis of each Finance review, and who prepared, submitted, checked, approved and sent the run. It is a reconciliation
+              file. It is not a bank file, and a file does not show that anyone was paid. Each download gets the next version number and is
+              recorded against your name.
+            </p>
+            {reviewHold ? (
+              <p className="text-sm text-muted-foreground" data-testid="file-held-by-leave-review">The file is not available while payroll is on hold.</p>
+            ) : !run.sent_at && (state?.leave_pay_holds ?? 0) > 0 ? (
+              <p className="text-sm" data-testid="file-held-by-leave-pay">
+                <span className="font-medium">On hold.</span> {leavePayHoldWords(state?.leave_pay_holds ?? 0)} The file of these figures cannot be downloaded until Finance settles it, or the CEO or CTO approves an exception to send it as approved, in <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>.
+              </p>
+            ) : !mayDownload ? (
+              <p className="text-sm" data-testid="file-not-for-you">The reconciliation file is downloaded by Finance, the CEO or the CTO.</p>
+            ) : (
+            <form method="post" action={`/api/payroll/${run.id}/reconciliation`}>
+              <button type="submit" className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-secondary/60">Download reconciliation file (CSV)</button>
+            </form>
+            )}
+            {!mayReadDownloads ? (
+              <p className="text-sm text-muted-foreground" data-testid="download-history-restricted">The download history is shown only to Finance, the CEO and the CTO. Not seeing it here does not mean nobody has downloaded the file.</p>
+            ) : exportsError ? <LoadError what="the download history" retryHref={`/payroll/${id}`} note="This is a problem loading the history, not an empty one." /> : (exportsMade ?? []).length === 0 ? (
+              <p className="text-sm text-muted-foreground">No file has been downloaded yet.</p>
+            ) : (
+              <ul className="text-sm text-muted-foreground">
+                {(exportsMade ?? []).map((x) => (
+                  <li key={x.version}>Version {x.version}: downloaded {new Date(x.exported_at).toLocaleString()} ({x.run_state === "sent" ? "run marked as sent" : "run approved"})</li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <p className="max-w-3xl text-sm text-muted-foreground" data-testid="no-file-yet">
+          There is no file to download for this run. A reconciliation file (CSV) becomes available once the run is approved.
+        </p>
+      )}
+
       {canManage && isDraft ? (
         <Card className="max-w-2xl">
           <CardHeader>
@@ -200,8 +519,29 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Card>
       ) : null}
 
-      {canManage ? (
-        <RunActions runId={run.id} companyId={run.company_id} status={run.status} sentAt={run.sent_at} onHold={onHold} needsRouting={needsRouting} />
+      {/* Kept mounted for a Finance person or an executive even when there is nothing (left) for them to decide: the page re-renders after
+          a decision or a refusal, and the message about what happened must still be there to read. With nothing to decide and no message
+          it draws nothing. */}
+      {state && (state.viewer.can_decide || state.viewer.is_finance || state.viewer.is_executive) ? (
+        <RunDecision
+          runId={run.id}
+          canDecide={state.viewer.can_decide && (state.stage === "finance" || state.stage === "executive")}
+          stage={state.stage === "finance" ? "finance" : "executive"}
+          version={state.version}
+          canApprove={state.viewer.can_approve}
+          blockedBecause={state.viewer.approve_blocked_because}
+          alternates={state.viewer.alternates}
+          openReviews={state.open_review_cases}
+          leaveReviewsWaiting={state.leave_reviews_waiting}
+          leavePayHolds={state.leave_pay_holds}
+          changedAfterCheck={state.changed_since_finance_check}
+          materialChanges={state.material_changes}
+          onHold={onHold}
+        />
+      ) : null}
+
+      {state ? (
+        <RunActions runId={run.id} canPrepare={state.viewer.is_hr} canMarkSent={state.viewer.can_mark_sent} status={run.status} sentAt={run.sent_at} onHold={onHold} leavePayHolds={state.leave_pay_holds} reviewHold={reviewHold} needsRouting={needsRouting} unchecked={unchecked} canReplace={state.viewer.can_replace && !replacementError && !replacementId} openReviews={inclusionsError ? null : openReviews} changedSinceCheck={changed === null ? null : isDraft ? changed.length : 0} />
       ) : null}
     </div>
   );

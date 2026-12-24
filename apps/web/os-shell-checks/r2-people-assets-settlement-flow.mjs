@@ -1,6 +1,6 @@
 // Round 2 People/Finance acceptance, part 2 (LOCAL stack only; fictional data; writes to the database it drives). Run after seed/r2-people-finance.sh.
 // Settlement with mixed currencies, employee assets (assign, outstanding for a leaver, return), deactivated caller, Audit Log profiles filter, HR Suggestions.
-import { chromium, newPage, login, psql, BASE } from "./lib.mjs";
+import { chromium, newPage, login, psql, BASE, PASSWORD } from "./lib.mjs";
 import { mkdirSync } from "node:fs";
 const SHOTS = process.env.SHOTS_DIR ?? "/tmp/r2-shots"; mkdirSync(SHOTS, { recursive: true });
 const U = "00000000-0000-4000-8000", POLA = "00000000-0000-4000-8000-0000000000f9", CO = `${U}-00000000a001`, LEO = `${U}-0000000000e7`, EVE = `${U}-0000000000e5`, HRU = `${U}-0000000000a2`;
@@ -10,6 +10,17 @@ const fixture = (what, sql) => { console.log("FIXTURE", what); return psql(sql);
 const q = (sql) => psql(sql);
 const body = (p) => p.locator("body").innerText();
 const browser = await chromium.launch();
+// Trace helper (correction round): a login attempt that reports where it ended instead of throwing, so the state of the account at each step is visible.
+const profileState = () => q(`select is_active || '/' || account_status from profiles where id='${HRU}'`);
+const attemptLogin = async (email) => {
+  const pg = await newPage(browser, { width: 1366, height: 900 }, "light");
+  await pg.goto(`${BASE}/login`); await pg.getByLabel(/email/i).fill(email); await pg.getByLabel(/password/i).first().fill(PASSWORD);
+  await pg.getByRole("button", { name: /sign in|log in/i }).click();
+  const left = await pg.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 15000 }).then(() => true, () => false);
+  const out = { left, url: new URL(pg.url()).pathname, text: (await pg.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 160) };
+  return { pg, ...out };
+};
+
 const shot = (p, n) => p.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: true });
 const alerts = (p) => p.locator("[role=alert], .text-destructive").allInnerTexts().then((a) => a.join(" | "));
 
@@ -32,8 +43,8 @@ await hr.goto(`${BASE}/employees/${LEO}?tab=compensation`); await hr.waitForLoad
 let t = await body(hr);
 ok(/USD 500/.test(t) && /Cash advance/i.test(t), "the USD cash advance is listed with its own currency");
 ok(/−\s?USD 500|-\s?USD 500|Deduct/i.test(t), "its deduction sign is kept");
-ok(/Total not available/i.test(t), "the combined total is withheld while unlike currencies are present");
-ok(!/Total settlement\s*:?\s*AED/i.test(t), "no misleading combined AED total");
+ok(/Total withheld/i.test(t), "the combined total is withheld while unlike currencies are present"); // HR Batch 1 (row 96): the card now says "Total withheld"
+ok(!/Total for the components above\s*:?\s*AED/i.test(t), "no misleading combined AED total");
 await shot(hr, "20-settlement-mixed-1366-light");
 fixture("a Saudi leaver with current SAR compensation: the statutory rate form applies to Saudi Arabia", `insert into companies (id, legal_name, country_code, default_currency) values ('${U}-00000000a003','Enginious Local SA','SA','SAR'); insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, termination_date) values ('${POLA}','S-1','${U}-00000000a003','SA','Sara','Saudi','2024-01-01','terminated','2041-08-31'); insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values ('${POLA}','2024-01-01',8000,'{}','SAR','${HRU}')`);
 await hr.goto(`${BASE}/employees/${POLA}?tab=compensation`); await hr.waitForLoadState("networkidle");
@@ -77,12 +88,15 @@ await sess.goto(`${BASE}/employees/${LEO}?tab=compensation`); await sess.waitFor
 ok(/Final settlement/.test(await body(sess)), "active HR sees the final settlement");
 fixture("deactivate the HR account while its session survives", `update profiles set is_active=false, account_status='deactivated' where id='${HRU}'`);
 await sess.reload(); await sess.waitForLoadState("networkidle"); t = await body(sess);
-ok(!/USD 500/.test(t) && !/Statutory leave-encashment daily rate/.test(t), "deactivated session no longer sees settlement figures");
+ok(!/USD 500/.test(t) && !/Daily rate entered for exit leave/.test(t), "deactivated session no longer sees settlement figures");
 await shot(sess, "26-deactivated-settlement-1366-light");
 await sess.goto(`${BASE}/employees/${LEO}?tab=insurance-loans`); await sess.waitForLoadState("networkidle");
 ok(!/cash_advance|Cash advance/i.test(await body(sess)) || /could not|not active|no access|sign/i.test(await body(sess)), "deactivated session sees no loan records (or is told it cannot)");
 ok(q(`select count(*) from employee_loans where employee_id='${LEO}'`) === "2", "the stored loan records are untouched");
-fixture("reactivate the HR account", `update profiles set is_active=true, account_status='active' where id='${HRU}'`);
+{ const d = await attemptLogin("hr@e2e.local"); console.log(`TRACE deactivated profile ${profileState()}: a NEW sign-in as hr@ ends at ${d.url} (left login page: ${d.left}); page: ${d.text}`); await d.pg.context().close();
+  ok(!d.left || /sign in|not active|deactivated|no access|disabled/i.test(d.text) === true, "a deactivated account cannot start a NEW session (the revoked access stays denied)"); }
+// The product's own reactivation (System Administrator, People & Access) sets the profile AND lifts the sign-in ban in Auth. The first deactivation above made the app ban the sign-in (local_auth.credentials), so a profile-only SQL update left the account refused at sign-in: this fixture now does both halves, in that order.
+fixture("reactivate the HR account (profile and the sign-in ban, as the product's reactivation does)", `update profiles set is_active=true, account_status='active' where id='${HRU}'; update local_auth.credentials set banned_until=null where user_id='${HRU}';`);
 
 console.log("== D. Audit Log profiles filter (System Administrator) ==");
 fixture("a profile status change to leave an audit row", `update profiles set full_name = full_name where id='${EVE}'`);
@@ -93,7 +107,10 @@ await shot(adm, "27-audit-profiles-1366-light");
 
 console.log("== E. HR Suggestions: employee-linked draft, truthful decision ==");
 fixture("an employee-linked suggestion", `insert into ai_drafts (id, entity_type, entity_id, proposed_action, proposed_payload, rationale, created_by_agent, status) values ('${U}-0000000000d9','leave_ledger',null,'adjust_balance',jsonb_build_object('employee_id','${EVE}','leave_type_code','annual','amount_days',1),'Fictional correction','fictional-agent','draft')`);
-const sug = await newPage(browser, { width: 1366, height: 900 }, "light"); sug.on("dialog", (d) => d.accept()); await login(sug, "hr@e2e.local");
+console.log(`TRACE before the HR Suggestions sign-in: profile ${profileState()}`);
+const la = await attemptLogin("hr@e2e.local"); console.log(`TRACE sign-in as hr@ after reactivation ends at ${la.url} (left login page: ${la.left}); page: ${la.text}`);
+const sug = la.pg; sug.on("dialog", (d) => d.accept());
+if (!la.left) { ok(false, "an eligible, reactivated HR session could not sign in: " + la.text); console.log(`RESULT pass=${pass} fail=${fail}`); await browser.close(); process.exit(1); }
 await sug.goto(`${BASE}/ai-suggestions`); await sug.waitForLoadState("networkidle"); t = await body(sug);
 ok(/Fictional correction/.test(t), "HR sees the employee-linked suggestion");
 await shot(sug, "28-hr-suggestions-1366-light");

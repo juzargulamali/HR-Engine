@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { fail, firstIssue, refreshProjects, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
+import { getCloudFileAddress } from "@/lib/actions/fileWorkspace";
 import { friendlyProjectError } from "@/lib/projects/errors";
 import { previewKind, type PreviewKind } from "@/lib/projects/media";
 
@@ -72,6 +73,15 @@ export async function getPlanFilePreview(fileId: string, projectId: string, opts
   if (file.kind === "link" || file.url) {
     // A link is a stored address the person already sees in the project's files; it is not a signed URL.
     return file.url ? { kind: "link", url: file.url, name, mime: null, error: null } : deny();
+  }
+  if ((file.kind as string) === "cloud") {
+    // A Microsoft file linked in the plan (the plan list above already applied the pilot/switch/visibility rule for THIS caller). The open is the same exact-revision open used for task files: the database re-checks
+    // the person, the item is read by id and must still be the recorded revision, and the temporary address goes to the browser only (never stored, never logged).
+    const a = await getCloudFileAddress(projectId, fileId).catch(() => null) as { ok?: boolean; address?: unknown; message?: unknown } | null;
+    if (!a) return deny("The file could not be opened. Nothing was changed. Try again.");
+    if (a.ok !== true) return deny(typeof a.message === "string" && a.message ? a.message : "The file could not be opened.");
+    if (typeof a.address !== "string" || !a.address) return deny("The file could not be opened.");
+    return { kind: "other", url: a.address, name, mime: null, error: null };
   }
   if (!file.storage_path) return deny();
   const { data, error } = await createAdminClient().storage.from(BUCKET).createSignedUrl(file.storage_path, 60, opts.download ? { download: file.original_name ?? true } : undefined);

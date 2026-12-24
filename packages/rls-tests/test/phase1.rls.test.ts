@@ -430,6 +430,8 @@ describe("Phase 1 row-level security: contracts, compensation, identity document
       });
     });
 
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the "ordinary column update" was Finance rewriting the salary directly, alone. Now a salary
+    // moves only through a prepared and separately approved change, so the ordinary one-person update shown here is a payment detail.
     it("blocks Finance from reassigning a compensation_details row to a different employee, while an ordinary column update still succeeds", async () => {
       const compId = randomUUID();
       await db.seed(`
@@ -445,10 +447,10 @@ describe("Phase 1 row-level security: contracts, compensation, identity document
 
       await db.asUser(USER_FINANCE, async (query) => {
         const { rows } = await query(
-          "update compensation_details set base_salary = 5500 where id = $1 returning base_salary, employee_id",
+          "update compensation_details set payment_method = 'bank_transfer' where id = $1 returning payment_method, employee_id",
           [compId],
         );
-        expect(rows).toEqual([{ base_salary: "5500.00", employee_id: EMPLOYEE_OTHER }]);
+        expect(rows).toEqual([{ payment_method: "bank_transfer", employee_id: EMPLOYEE_OTHER }]);
       });
     });
 

@@ -44,6 +44,7 @@ import { RestoreOrRemoveEmployeeButton } from "./restore-or-remove-employee-butt
 import { ProfileTabs, type ProfileTab } from "./profile-tabs";
 import type { PrivateFields } from "./edit-employee-form";
 import { OverviewSection } from "./overview-section";
+import { EmploymentExitSection, exitViewer } from "./employment-exit-section";
 import { EmploymentSection } from "./employment-section";
 import { CompensationTab } from "./compensation-tab";
 import { LeaveSection } from "./leave-section";
@@ -137,6 +138,7 @@ export default async function EmployeeDetailPage({
   const canRateGoals = canRateGoal(session.grants, employee.company_id, isManager);
   const canSeeLeave = canViewEmployeeLeave(session.grants, employee.company_id, { isSelf, isManager });
   // Who may open People & Access for this person, and who may invite (a System Administrator). The page there decides again; this only decides whether to offer the link.
+  const exitView = exitViewer(session.grants, employee.company_id, isSelf);
   const isSysAdminSomewhere = hasRoleAnyScope(session.grants, "sys_admin");
   const viewer: ProfileViewer = {
     canEditCore,
@@ -156,7 +158,8 @@ export default async function EmployeeDetailPage({
   const tabs: ProfileTab[] = [
     { value: "overview", label: "Overview" },
     ...(canSeeContracts || canSeeCareerEvents ? [{ value: "employment", label: "Employment" }] : []),
-    ...(canSeeComp ? [{ value: "compensation", label: "Compensation" }] : []),
+    // A CEO / CTO who approves a leaver's settlement statement reaches it here; they see only that card, not the pay record.
+    ...(canSeeComp || (canSeeSettlement && !isSelf && employee.employment_status === "terminated" && employee.termination_date) ? [{ value: "compensation", label: "Compensation" }] : []),
     ...(canSeeLeave ? [{ value: "leave", label: "Leave" }] : []),
     ...(canSeeAttendance ? [{ value: "attendance", label: "Attendance" }] : []),
     ...(canSeeDocuments || canSeeIdentity ? [{ value: "documents", label: "Documents" }] : []),
@@ -180,7 +183,7 @@ export default async function EmployeeDetailPage({
 
   // The same queue the Alerts page reads, narrowed to this person, for the viewers who may see it (HR Admin, CEO, CTO). Fixing a record here removes it from both on the next load.
   const queueData = activeTab === "overview" && canViewHrAlerts(session.grants)
-    ? await loadHrQueue({ grants: session.grants, today: getBusinessDateString(resolveCountryTimeZone(employee.country_code)), employeeId: employee.id })
+    ? await loadHrQueue({ grants: session.grants, today: getBusinessDateString(resolveCountryTimeZone(employee.country_code)), employeeId: employee.id, viewerEmployeeId: session.employeeId })
     : null;
 
   return (
@@ -240,6 +243,20 @@ export default async function EmployeeDetailPage({
           focusStep={focus.step}
           queue={queueData?.items ?? null}
           queueFailed={queueData?.failed ?? []}
+        />
+      ) : null}
+
+      {/* The end of employment (End employment, a scheduled exit, correction, rehire, leaver steps): HR Admin, CEO and CTO of this company only, never on a person's own profile. */}
+      {activeTab === "overview" && exitView.canSee ? (
+        <EmploymentExitSection
+          employee={employee}
+          viewer={exitView}
+          viewerUserId={session.userId}
+          today={getBusinessDateString(resolveCountryTimeZone(employee.country_code))}
+          canSeeSettlement={canSeeSettlement}
+          canSeeLeave={canSeeLeave}
+          canSeeAssets={canSeeAssets}
+          canOpenAccess={viewer.canOpenAccess}
         />
       ) : null}
 

@@ -1,3 +1,4 @@
+vi.mock("server-only", () => ({}));
 import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +38,7 @@ const canonRoot = async (w: ReturnType<typeof world>) => { let p = "root"; for (
 const rt = (w: ReturnType<typeof world>): Runtime => ({ deps: { enabled: true, port: w.drive, store: w.store as never, rootFolderId: "root", driveId: w.drive.driveId, protectedRootId: w.drive.protectedRootId }, label: "Test adapter (not Microsoft)", test: true, maxBytes: 1000, rootFolderId: "root" });
 const stubClient = (o: { outputLabel?: string | null; inputs?: { label: string; language: string; state?: string; replaced_by?: string | null }[]; projectId?: string; planned?: string | null } = {}) => ({
   from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: table === "proj_dp_lines" ? (o.planned !== undefined ? { id: "line-1" } : null) : table === "proj_trk_line_ext" ? { language: o.planned ?? null } : { id: T, project_id: o.projectId ?? P, output_label: o.outputLabel === undefined ? "Opening video" : o.outputLabel }, error: null }) }) }) }),
-  rpc: async (fn: string) => fn === "proj_project_handover_id" ? { data: o.inputs ? "h-1" : null, error: null } : fn === "proj_handover_inputs" ? { data: (o.inputs ?? []).map((i) => ({ state: "available", replaced_by: null, received_at: null, ...i })), error: null } : { data: null, error: { message: "unexpected" } },
+  rpc: async (fn: string) => fn === "fm1_container_state" ? { data: "legacy", error: null } : fn === "file_cloud_enabled" ? { data: false, error: null } : fn === "proj_project_handover_id" ? { data: o.inputs ? "h-1" : null, error: null } : fn === "proj_handover_inputs" ? { data: (o.inputs ?? []).map((i) => ({ state: "available", replaced_by: null, received_at: null, ...i })), error: null } : { data: null, error: { message: "unexpected" } },
 });
 const use = (w: ReturnType<typeof world>, c = stubClient()) => { state.runtime = rt(w); state.client = c; };
 beforeEach(() => { state.runtime = null; state.client = null; state.admin = null; });
@@ -174,13 +175,15 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     // the checklist row as the database holds it; a test changes it to play "someone else changed or removed it meanwhile"
     const req: { current: ReqRow } = { current: { id: REQ, opportunity_id: OPP, label: "Client brief", kind: "client_brief", state: "awaiting_client", file_id: null, revision: 1 } };
     const saves: Record<string, unknown>[] = [];
-    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false, intentOpen: true };   // intentOpen: the upload intent could still register the bytes (the database's ownership check refuses removal while it is)
+    const orphans: { path: string; state: string }[] = []; const hooks = { stalePath: null as string | null, checkFails: false, intentOpen: true, cloudOn: false, cloudReadFails: false };   // intentOpen: the upload intent could still register the bytes (the database's ownership check refuses removal while it is)
     const objects = new Set<string>(); const files = new Map<string, string>(); const bindings: string[] = []; const claims = new Map<string, { file?: string; token: string; path?: string }>(); let tokenSeq = 0; const newToken = () => `tok-${++tokenSeq}`;
     const client = {
       auth: { getUser: async () => ({ data: { user: { id: "u-1" } } }) },
       from: (_t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: req.current, error: null }) }) }) }),
       rpc: async (fn: string, a: Record<string, unknown>) => {
         log.push(fn);
+        if (fn === "fm1_container_state") return { data: "legacy", error: null };   // a genuine legacy workspace
+        if (fn === "file_cloud_enabled") return hooks.cloudReadFails ? { data: null, error: { message: "db" } } : { data: hooks.cloudOn, error: null };
         if (fn === "crm_create_upload_intent") return { data: [{ intent_id: "i1" }], error: null };
         if (fn === "crm_get_upload_intent") return { data: [{ id: "i1", final_path: "co/opp/brief.pdf" }], error: null };
         if (fn === "crm_register_uploaded_file") {
@@ -226,6 +229,15 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
     const t = await setup("ok");
     expect(await run(t.item)).toMatchObject({ ok: true });
     expect([t.objects.size, t.files.size, t.bindings.length]).toEqual([1, 1, 1]);
+  });
+  it("with Microsoft file management ON the old copy-into-Supabase attach refuses with a clear message and stores nothing; a failed switch read refuses too", async () => {
+    const t = await setup("ok");
+    t.hooks.cloudOn = true;
+    expect(await run(t.item)).toMatchObject({ ok: false, message: expect.stringMatching(/files stay in Microsoft and are not copied/) });
+    t.hooks.cloudOn = false; t.hooks.cloudReadFails = true;
+    expect(await run(t.item)).toMatchObject({ ok: false, message: expect.stringMatching(/could not be checked/) });
+    expect([t.objects.size, t.files.size, t.bindings.length, t.claims.size]).toEqual([0, 0, 0, 0]);
+    expect(t.log).not.toContain("crm_file_cloud_claim");
   });
   it("two simultaneous attaches: one succeeds, the other is told it is busy and stores nothing", async () => {
     const t = await setup("ok");

@@ -21,7 +21,7 @@ export const GRANT_TABLE: Record<AccessModule, PaModuleTable> = {
 
 export interface PaCompany { id: string; name: string }
 export interface PaManaged { module: AccessModule; companyId: string; isFounder: boolean; viewerCapabilities: string[] }
-export interface PaRole { id: string; role: AppRole; companyId: string | null }
+export interface PaRole { id: string; role: AppRole; companyId: string | null; /** A country with no company describes responsibility only: it gives no company access. */ countryCode: string | null }
 export interface PaGrant { module: AccessModule; companyId: string; userId: string; capabilities: string[]; grantedAt: string; grantedByName: string | null; note: string | null }
 
 export interface PaPerson {
@@ -179,16 +179,16 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
   // staff directory (names; addresses only to founders, exactly as the module screens did) and the people already holding access.
   type Src = { userId: string | null; employeeId: string | null; name?: string; email?: string | null; accountStatus?: AccountStatus | null };
   const sources: Src[] = [];
-  const roleRows: { id: string; user_id: string; role: AppRole; company_id: string | null }[] = [];
+  const roleRows: { id: string; user_id: string; role: AppRole; company_id: string | null; country_code: string | null }[] = [];
   const showEmail = new Set<string>();
 
   if (sysAdmin) {
     const [{ data: profiles }, { data: rr }] = await Promise.all([
       supabase.from("profiles").select("id, email, full_name, account_status").order("email"),
-      supabase.from("user_roles").select("id, user_id, role, company_id").is("revoked_at", null).order("granted_at"),
+      supabase.from("user_roles").select("id, user_id, role, company_id, country_code").is("revoked_at", null).order("granted_at"),
     ]);
     for (const p of profiles ?? []) { sources.push({ userId: p.id, employeeId: null, name: nameFromProfile(p), email: p.email, accountStatus: p.account_status as AccountStatus }); showEmail.add(p.id); }
-    for (const r of rr ?? []) roleRows.push({ id: r.id, user_id: r.user_id, role: r.role as AppRole, company_id: r.company_id });
+    for (const r of rr ?? []) roleRows.push({ id: r.id, user_id: r.user_id, role: r.role as AppRole, company_id: r.company_id, country_code: r.country_code ?? null });
   }
 
   const employees: PaEmployee[] = [];
@@ -251,7 +251,7 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
     if (!p.name) p.name = g.userId === session.userId ? (session.fullName ?? "You") : "Inactive or former colleague";
     p.grants.push(g);
   }
-  for (const r of roleRows) { const p = byKey.get(`u:${r.user_id}`); if (p) p.roles.push({ id: r.id, role: r.role, companyId: r.company_id }); }
+  for (const r of roleRows) { const p = byKey.get(`u:${r.user_id}`); if (p) p.roles.push({ id: r.id, role: r.role, companyId: r.company_id, countryCode: r.country_code ?? null }); }
   for (const p of byKey.values()) {
     const e = p.userId ? empByUser.get(p.userId) : employees.find((x) => x.id === p.employeeId);
     if (e) { p.employeeId = e.id; p.jobTitle = e.jobTitle; p.employeeCompanyId = e.companyId; if (!p.name) p.name = `${e.firstName} ${e.lastName}`.trim(); }

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
 
 // Payroll edge checks (fictional data): (1) a leave entry recorded AFTER a draft was generated; (2) a legacy edited quantity on an automatic encashment line.
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -24,7 +25,9 @@ describe("payroll edge checks", () => {
   };
   const run = async (company = CO, month?: number) => { const r = id(); n += 1; const m = month ?? 1 + (n % 12); const y = month === undefined ? 2050 + Math.floor(n / 12) : 2100 + n; await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r}', '${company}', ${m}, ${y}, '${U.fin}', 'draft')`); return { r, m, y }; };
   const gen = (uid: string, r: string) => attempt(uid, `select count(*) from generate_payroll_export_lines('${r}')`);
-  const hrEntry = (emp: string, y: number, m: number, days = 3, uid = U.hr) => attempt(uid, `insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${emp}', 'annual', '${y}-${String(m).padStart(2, "0")}-12', 'encashment', ${days}, '${uid}')`);
+  // HR Batch 1 (20270126000600, Session A F3): a signed-in HR Admin can no longer insert a leave ledger entry directly, so the encashment entry these payroll
+  // checks need is written the way a trusted writer writes it (table owner, created_by naming the HR person). What is tested here (payroll holds) is unchanged.
+  const hrEntry = async (emp: string, y: number, m: number, days = 3, uid = U.hr) => { await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${emp}', 'annual', '${y}-${String(m).padStart(2, "0")}-12', 'encashment', ${days}, '${uid}')`); return { ok: true as const, rowCount: 1 }; };
   const enc = (r: string) => admin(`select amount::float8 a, is_manual m, source_reference_type s from payroll_export_lines where run_id = '${r}' and component_code = 'leave_encashment'`);
   const status = async (r: string) => (await admin(`select status, sent_at::text from payroll_export_runs where id = '${r}'`))[0]!;
   const seedBase = `
@@ -32,6 +35,7 @@ describe("payroll edge checks", () => {
     insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO_B}', 'Fictional Birch LLC', 'AE', 'AED');
     insert into auth.users (id, email) values ${Object.values(U).map((u, i) => `('${u}', 'pe${i}@example.invalid')`).join(",")};
     insert into user_roles (user_id, role, company_id) values ('${U.fin}', 'finance', '${CO}'), ('${U.finB}', 'finance', '${CO_B}'), ('${U.hr}', 'hr_admin', '${CO}'), ('${U.hrB}', 'hr_admin', '${CO_B}'), ('${U.ceo}', 'ceo', '${CO}');
+    ${ALSO_HR_ADMIN(U.fin, CO)}   -- (payroll roles, row 96 B10) the person who submits is an HR Admin; this Finance person holds both roles so the direct status writes below reach the holds this file proves
     insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date, job_title) values
       ('${E.a}', 'PE-1', '${CO}', 'AE', 'Fictional', 'One', '2024-01-01', 'Technician'), ('${E.nocomp}', 'PE-2', '${CO}', 'AE', 'Fictional', 'Two', '2024-01-01', 'Technician'), ('${E.b}', 'PE-3', '${CO_B}', 'AE', 'Fictional', 'Three', '2024-01-01', 'Technician');
     insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values ('${E.a}', '2024-01-01', 6000, '{}', 'AED', '${U.fin}'), ('${E.b}', '2024-01-01', 5000, '{}', 'AED', '${U.finB}');`;
@@ -60,10 +64,10 @@ describe("payroll edge checks", () => {
       await gen(U.fin, r);
       const wf = (await admin(`select id from approval_workflows where company_id = '${CO}' and entity_type = 'payroll_export_run'`))[0]!.id;
       await admin(`update payroll_export_runs set status = 'pending_approval' where id = '${r}'`);
-      await admin(`insert into approvals (entity_type, entity_id, workflow_id, step_order, approver_id) values ('payroll_export_run', '${r}', '${wf}', 1, '${U.ceo}')`);
+      await admin(`insert into approvals (entity_type, entity_id, workflow_id, step_order, approver_id) values ('payroll_export_run', '${r}', '${wf}', 2, '${U.ceo}')`);   // the executive step (step 2 of the payroll route)
       await hrEntry(E.a, y, m);
       const ap = (await admin(`select id from approvals where entity_id = '${r}'`))[0]!.id;
-      expect(await attempt(U.ceo, `select decide_leave_approval('${ap}', 'approved', 'ok')`)).toMatchObject({ ok: false, code: "23514" });
+      expect(await attempt(U.ceo, await payrollDecideSql(db, ap, "approved", "ok"))).toMatchObject({ ok: false, code: "23514" });
       expect(await admin(`select decision from approvals where id = '${ap}'`)).toEqual([{ decision: "pending" }]);
       expect(await status(r)).toMatchObject({ status: "pending_approval" });
       const r2 = (await run()); await gen(U.fin, r2.r); await hrEntry(E.a, r2.y, r2.m);
@@ -71,7 +75,7 @@ describe("payroll edge checks", () => {
       expect(await attempt(U.fin, `update payroll_export_runs set sent_at = now() where id = '${r2.r}'`)).toMatchObject({ ok: false, code: "23514" });
       expect((await status(r2.r)).sent_at).toBeNull();
       // rejection still works
-      expect(await attempt(U.ceo, `select decide_leave_approval('${ap}', 'rejected', 'no')`)).toMatchObject({ ok: true });
+      expect(await attempt(U.ceo, await payrollDecideSql(db, ap, "rejected", "Fictional: the source is missing"))).toMatchObject({ ok: true });
     });
 
     it("normal runs are not blocked: other company, other month, source already represented, employee without current compensation, rejected run alone, no encashment at all", async () => {

@@ -13,6 +13,12 @@ import { isAuthorizedCronRequest } from "@/lib/cron/auth";
  *
  * A FAILED application is a failure of the job: the response is a 500 that lists each failed event, so the scheduler's history shows red. The events applied in the same run are kept and are counted in
  * the same body. Held events are reported (`conflicts`, `held`) but are not failures: they wait for HR. Authorised by the cron secret only. Registered with Vercel in apps/web/vercel.json (the project's Root Directory), once.
+ *
+ * HR Batch 1 (row 93): the SAME run (no new schedule) also processes due employment exits through hr_process_due_exits. Again the database decides what is due: an exit takes effect
+ * when the employee's own country calendar has passed the last day, and access is removed at the recorded cutoff instant. Each exit is processed on its own, exactly once however often
+ * this runs. The two halves are independent: a failure in one never stops the other, and either makes the run a 500. For every account the database has just deactivated this route
+ * places the sign-in block (the same block People & Access uses); a block that could not be placed is a failure of the run and is listed, and the account is inactive in the database
+ * regardless. An exit whose account could not be deactivated (it is the only active holder of something) is reported (`accessBlocked`) and waits for a person: it is listed under HR Alerts.
  */
 export const dynamic = "force-dynamic";
 
@@ -26,13 +32,54 @@ interface ApplyResult {
   failures?: { event_id: string; employee_id: string; sqlstate: string; message: string }[];
 }
 
+interface ExitResult {
+  ran_at?: string;
+  effects_applied?: number;
+  access_removed?: number;
+  deactivated_user_ids?: string[];
+  access_blocked?: { exit_id: string; employee_id: string; reason: string | null }[];
+  failed?: number;
+  failures?: { exit_id: string; employee_id: string; sqlstate: string; message: string }[];
+}
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/** Due employment exits: the effect and the access cutoff, then the sign-in block for each account the database deactivated. Never throws. */
+async function processExits(admin: Admin) {
+  const out = { ran: false, effectsApplied: 0, accessRemoved: 0, accessBlocked: [] as NonNullable<ExitResult["access_blocked"]>, failed: 0, failures: [] as NonNullable<ExitResult["failures"]>, signInBlockFailed: [] as string[], errors: [] as string[] };
+  try {
+    const { data, error } = await admin.rpc("hr_process_due_exits");
+    if (error) { out.errors.push(error.message); return out; }
+    const r = (data ?? {}) as ExitResult;
+    out.ran = true;
+    out.effectsApplied = r.effects_applied ?? 0;
+    out.accessRemoved = r.access_removed ?? 0;
+    out.accessBlocked = r.access_blocked ?? [];
+    out.failed = r.failed ?? 0;
+    out.failures = r.failures ?? [];
+    for (const userId of r.deactivated_user_ids ?? []) {
+      try {
+        const { error: banError } = await admin.auth.admin.updateUserById(userId, { ban_duration: "876600h" });
+        if (banError) out.signInBlockFailed.push(userId);
+      } catch {
+        out.signInBlockFailed.push(userId);
+      }
+    }
+  } catch (e) {
+    out.errors.push(e instanceof Error ? e.message : "The exit run did not complete.");
+  }
+  return out;
+}
+
 export async function GET(request: Request) {
   if (!isAuthorizedCronRequest(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("apply_due_employment_changes");
+  const exits = await processExits(admin);
+  const exitsFailed = !exits.ran || exits.failed > 0 || exits.signInBlockFailed.length > 0;
   // The whole call failed (the function is not installed, or the database could not be reached): nothing ran, and that is a failure too.
-  if (error) return NextResponse.json({ ranAt: new Date().toISOString(), applied: 0, skipped: 0, conflicts: 0, failed: 0, failures: [], held: [], errors: [error.message] }, { status: 500 });
+  if (error) return NextResponse.json({ ranAt: new Date().toISOString(), applied: 0, skipped: 0, conflicts: 0, failed: 0, failures: [], held: [], errors: [error.message], exits }, { status: 500 });
 
   const r = (data ?? {}) as ApplyResult;
   const body = {
@@ -44,6 +91,7 @@ export async function GET(request: Request) {
     held: r.held ?? [],
     failures: r.failures ?? [],
     errors: [] as string[],
+    exits,
   };
-  return NextResponse.json(body, { status: body.failed > 0 ? 500 : 200 });
+  return NextResponse.json(body, { status: body.failed > 0 || exitsFailed ? 500 : 200 });
 }

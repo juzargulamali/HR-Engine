@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -31,7 +32,7 @@ function suite(patched: boolean) {
     const newRun = async (status = "draft", withEncashment = false) => {
       const r = id(); period += 1;
       const month = 1 + (period % 12), year = 2040 + Math.floor(period / 12);
-      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r}', '${CO}', ${month}, ${year}, '${U.fin}', 'draft')`);
+      await admin(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status) values ('${r}', '${CO}', ${month}, ${year}, '${U.hr}', 'draft')`);   // (payroll roles, row 96 B10) HR prepares the run; Finance checks it
       if (withEncashment) await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${EMP}', 'annual', '${year}-${String(month).padStart(2, "0")}-10', 'encashment', 3, '${U.fin}')`);
       expect(await attempt(U.fin, `select count(*) from generate_payroll_export_lines('${r}')`)).toMatchObject({ ok: true });
       if (status !== "draft") await admin(`update payroll_export_runs set status = '${status}' where id = '${r}'`);   // trusted path
@@ -45,7 +46,7 @@ function suite(patched: boolean) {
       await admin(`insert into approvals (entity_type, entity_id, workflow_id, step_order, approver_id) values ('payroll_export_run', '${run}', '${wf}', 1, '${U.fin}')`);
       return (await admin(`select id from approvals where entity_id = '${run}' and step_order = 1`))[0]!.id as string;
     };
-    const decide = (uid: string, approval: string, d: string) => attempt(uid, `select decide_leave_approval('${approval}', '${d}', 'checked')`);
+    const decide = async (uid: string, approval: string, d: string) => attempt(uid, await payrollDecideSql(db, approval, d, "checked"));
 
     beforeAll(async () => {
       if (patched) await afterDb(db); else { await db.setupBefore(FUTURE_MIGRATION); await db.seed(GRANTS); await db.applyMigration(STAGE_C); }
@@ -54,6 +55,7 @@ function suite(patched: boolean) {
         insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO_B}', 'Fictional Birch LLC', 'AE', 'AED');
         insert into auth.users (id, email) values ${Object.values(U).map((u, i) => `('${u}', 'eh${i}@example.invalid')`).join(",")};
         insert into user_roles (user_id, role, company_id) values ('${U.fin}', 'finance', '${CO}'), ('${U.finB}', 'finance', '${CO_B}'), ('${U.ceo}', 'ceo', '${CO}'), ('${U.hr}', 'hr_admin', '${CO}');
+        ${ALSO_HR_ADMIN(U.fin, CO)}   -- (payroll roles, row 96 B10) submitting is HR's; this Finance person holds both roles so the direct status writes below reach the hold this file proves
         insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date, job_title) values
           ('${EMP}', 'EH-001', '${CO}', 'AE', 'Fictional', 'Enc', '2024-01-01', 'Technician');
         insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values ('${EMP}', '2024-01-01', 6000, '{}', 'AED', '${U.fin}');
@@ -271,12 +273,13 @@ function suite(patched: boolean) {
       it("fail closed: when the lines cannot be read (lock timeout) the positive decision fails as a whole", async () => {
         const r = await newRun("submitted");
         const s1 = await startApproval(r);
+        const decideSql = await payrollDecideSql(db, s1, "approved", "checked");   // read before the lock is taken
         const pool = (db as unknown as { requirePool(): { connect(): Promise<{ query(s: string): Promise<unknown>; release(): void }> } }).requirePool();
         const locker = await pool.connect();
         try {
           await locker.query("begin");
           await locker.query("lock table payroll_export_lines in access exclusive mode");
-          const res = await attempt(U.fin, `set local lock_timeout = '300ms'; select decide_leave_approval('${s1}', 'approved', 'checked')`);
+          const res = await attempt(U.fin, `set local lock_timeout = '300ms'; ${decideSql}`);
           expect(res.ok).toBe(false);
         } finally { await locker.query("rollback"); locker.release(); }
         expect(await approvalsOf(r)).toEqual([{ step_order: 1, decision: "pending", decided_at: null }]);

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { MARK_PAYROLL_RUN_CHECKED } from "../src/payrollFixtures";
 
 const COMPANY_A = "00000000-0000-0000-0000-0000000006a1";
 
@@ -15,6 +16,13 @@ const USER_CTO = "00000000-0000-0000-0000-0000000006b7";
 
 const EMPLOYEE_REPORT = "00000000-0000-0000-0000-0000000006c1";
 const EMPLOYEE_PEER = "00000000-0000-0000-0000-0000000006c2";
+
+// (payroll roles, row 96 B10) A payroll decision is prepared with the version on the person's screen and then made, as the app does. Both
+// calls run as the signed-in person inside the caller's transaction.
+async function decidePayroll(query: Client["query"], runId: string, stage: "finance" | "executive", decision: "approved" | "rejected", reason: string) {
+  const { rows } = await query("select payroll_decide_prepare($1, $2, $3, $4, payroll_run_state($1) ->> 'version') as r", [runId, stage, decision, reason]);
+  await query("select decide_leave_approval($1, $2::approval_decision, $3)", [rows[0]?.r.approval_id, decision, reason]);
+}
 
 async function actAs(query: Client["query"], userId: string) {
   await query("SET LOCAL ROLE authenticated");
@@ -163,12 +171,14 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
   });
 
   describe("payroll export authorization", () => {
-    async function seedDraftRun(month: number, year = 2026) {
+    // (payroll roles, row 96 B10) an HR Admin prepares a run; Finance checks it. The two routing-function cases below keep a Finance preparer.
+    async function seedDraftRun(month: number, year = 2026, preparer = USER_HR) {
       const runId = randomUUID();
       await db.seed(`
         insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by)
-        values ('${runId}', '${COMPANY_A}', ${month}, ${year}, '${USER_FINANCE}');
+        values ('${runId}', '${COMPANY_A}', ${month}, ${year}, '${preparer}');
       `);
+      await db.seed(MARK_PAYROLL_RUN_CHECKED(runId)); // set-up only (payroll correction): these tests are about authorisation, not the check
       return runId;
     }
 
@@ -184,12 +194,16 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       ).rejects.toThrow(/only happen through the approval workflow/);
     });
 
-    it("lets Finance submit a draft run (draft -> submitted) directly", async () => {
+    it("an HR Admin submits a draft run to Finance (draft -> submitted); Finance's own direct status write is refused", async () => {
       const runId = await seedDraftRun(2);
-      await db.asUser(USER_FINANCE, async (query) => {
-        await query("update payroll_export_runs set status = 'submitted' where id = $1", [runId]);
-        const after = await query("select status from payroll_export_runs where id = $1", [runId]);
-        expect(after.rows[0]?.status).toBe("submitted");
+      await expect(
+        db.asUser(USER_FINANCE, (query) => query("update payroll_export_runs set status = 'submitted' where id = $1", [runId])),
+      ).rejects.toThrow(/submitted to Finance by an HR Admin/);
+      await db.asUser(USER_HR, async (query) => {
+        const sent = await query("select submit_payroll_run($1) as r", [runId]);
+        expect(sent.rows[0]?.r).toBe("submitted");
+        const after = await query("select status, submitted_by from payroll_export_runs where id = $1", [runId]);
+        expect(after.rows[0]).toEqual({ status: "submitted", submitted_by: USER_HR });
       });
     });
 
@@ -203,7 +217,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       `);
 
       await db.asUser(USER_FINANCE, async (query) => {
-        await query("select decide_leave_approval($1, 'approved', 'figures reviewed')", [approvalId]);
+        await decidePayroll(query, runId, "finance", "approved", "figures reviewed");
 
         const afterStep1 = await query("select status, authorized_by from payroll_export_runs where id = $1", [runId]);
         expect(afterStep1.rows[0]?.status).toBe("pending_approval");
@@ -213,7 +227,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
         const step2 = await query("select id, decision from approvals where entity_id = $1 and step_order = 2", [runId]);
         expect(step2.rows[0]?.decision).toBe("pending");
 
-        await query("select decide_leave_approval($1, 'approved', 'signed off')", [step2.rows[0]?.id]);
+        await decidePayroll(query, runId, "executive", "approved", "signed off");
 
         const final = await query("select status, authorized_by, authorized_at from payroll_export_runs where id = $1", [runId]);
         expect(final.rows[0]?.status).toBe("approved");
@@ -253,19 +267,19 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       const approvalId = randomUUID();
       await db.seed(`
         insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by, status)
-          values ('${runId}', '${ctoOnlyCompanyId}', 1, 2026, '${USER_FINANCE}', 'submitted');
+          values ('${runId}', '${ctoOnlyCompanyId}', 1, 2026, '${USER_HR}', 'submitted');
         insert into approvals (id, entity_type, entity_id, workflow_id, step_order, approver_id)
           values ('${approvalId}', 'payroll_export_run', '${runId}', '${ctoOnlyPayrollWorkflowId}', 1, '${USER_FINANCE}');
       `);
 
       await db.asUser(USER_FINANCE, async (query) => {
-        await query("select decide_leave_approval($1, 'approved', 'figures reviewed')", [approvalId]);
+        await decidePayroll(query, runId, "finance", "approved", "figures reviewed");
 
         await actAs(query, USER_CTO);
         const step2 = await query("select id, decision from approvals where entity_id = $1 and step_order = 2", [runId]);
         expect(step2.rows[0]?.decision).toBe("pending");
 
-        await query("select decide_leave_approval($1, 'approved', 'signed off by CTO')", [step2.rows[0]?.id]);
+        await decidePayroll(query, runId, "executive", "approved", "signed off by CTO");
 
         const final = await query("select status, authorized_by from payroll_export_runs where id = $1", [runId]);
         expect(final.rows[0]?.status).toBe("approved");
@@ -315,7 +329,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       `);
 
       await db.asUser(USER_FINANCE, async (query) => {
-        await query("select decide_leave_approval($1, 'rejected', 'numbers look wrong')", [approvalId]);
+        await decidePayroll(query, runId, "finance", "rejected", "numbers look wrong");
         const after = await query("select status from payroll_export_runs where id = $1", [runId]);
         expect(after.rows[0]?.status).toBe("rejected");
 
@@ -337,20 +351,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       `);
       const runId = await seedDraftRun(9);
       const secondRunId = await seedDraftRun(10);
-      const approvalId = randomUUID();
-      // This test is about decide_leave_approval()'s release-on-reject fix,
-      // not about create_initial_approval()'s own authorization — the
-      // approval row is seeded via db.seed (trusted bypass) like the other
-      // fixtures in this describe block, rather than exercising the real
-      // RPC (which would hit its own, separately-tested self-approval
-      // block: USER_FINANCE is this fixture's only finance-role holder, so
-      // they can never resolve as anyone but themselves for a payroll run
-      // they generated).
-      await db.seed(`
-        insert into approvals (id, entity_type, entity_id, workflow_id, step_order, approver_id)
-          values ('${approvalId}', 'payroll_export_run', '${runId}', '${payrollWorkflowId}', 1, '${USER_FINANCE}');
-      `);
-
+      // (payroll roles, row 96 B10) HR prepared the run and submits it below; that opens the Finance step for USER_FINANCE, who returns it.
       // Everything below runs inside a single db.asUser transaction (which
       // always rolls back at the end) — separate asUser calls each get
       // their own transaction and can't see each other's writes, so the
@@ -359,8 +360,10 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
         const { rows: firstLines } = await query("select * from generate_payroll_export_lines($1)", [runId]);
         expect(firstLines.some((l) => l.source_reference_id === claimId)).toBe(true);
 
-        await query("update payroll_export_runs set status = 'submitted' where id = $1", [runId]);
-        await query("select decide_leave_approval($1, 'rejected', 'redo it')", [approvalId]);
+        await actAs(query, USER_HR);
+        await query("select submit_payroll_run($1)", [runId]);
+        await actAs(query, USER_FINANCE);
+        await decidePayroll(query, runId, "finance", "rejected", "redo it");
 
         const afterReject = await query("select id from payroll_export_lines where run_id = $1", [runId]);
         expect(afterReject.rows).toEqual([]);
@@ -375,7 +378,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       await db.seed(`delete from reimbursement_claims where id = '${claimId}';`);
     });
 
-    it("lets Finance delete a draft run, cascading to its lines and releasing their source rows", async () => {
+    it("lets the HR Admin delete a draft run (Finance cannot delete a draft HR prepared), cascading to its lines and releasing their source rows", async () => {
       const claimId = randomUUID();
       await db.seed(`
         insert into reimbursement_claims (id, employee_id, currency, status) values ('${claimId}', '${EMPLOYEE_REPORT}', 'ZZD', 'approved');
@@ -384,8 +387,14 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       const runId = await seedDraftRun(11);
       const secondRunId = await seedDraftRun(12);
 
-      await db.asUser(USER_FINANCE, async (query) => {
+      // (payroll roles, row 96 B10) the draft is HR's: a Finance person deletes only a draft they prepared themselves
+      await db.asUser(USER_HR, async (query) => {
         await query("select * from generate_payroll_export_lines($1)", [runId]);
+
+        await actAs(query, USER_FINANCE);
+        const refused = await query("delete from payroll_export_runs where id = $1", [runId]);
+        expect(refused.rowCount).toBe(0);
+        await actAs(query, USER_HR);
 
         await query("delete from payroll_export_runs where id = $1", [runId]);
         const runGone = await query("select id from payroll_export_runs where id = $1", [runId]);
@@ -433,7 +442,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
     // own self-approval block, since USER_FINANCE is both the run's
     // generator and (without this) the only finance-role holder.
     it("lets the generating Finance user create the first approval via create_initial_approval(), the same way submitPayrollExport() does", async () => {
-      const runId = await seedDraftRun(7);
+      const runId = await seedDraftRun(7, 2026, USER_FINANCE);
       await db.seed(`
         insert into auth.users (id, email) values ('${USER_FINANCE_2}', 'p6-finance2@enginious.ae') on conflict do nothing;
         insert into user_roles (user_id, role, company_id, granted_at) values ('${USER_FINANCE_2}', 'finance', '${COMPANY_A}', '2000-01-01') on conflict do nothing;
@@ -450,7 +459,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
     });
 
     it("blocks anyone other than the run's own generated_by from creating that first approval", async () => {
-      const runId = await seedDraftRun(8);
+      const runId = await seedDraftRun(8, 2026, USER_FINANCE);
       await db.seed(`update payroll_export_runs set status = 'submitted' where id = '${runId}';`);
 
       await expect(
@@ -932,8 +941,11 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
       // audit_log row is only visible to a query still inside this same
       // asUser() call (it rolls back at the end, same as every other test).
       await db.asUser(multiRoleUserId, async (query) => {
+        // HR Batch 1 (20270126000600): a signed-in person no longer inserts a leave request directly. The row is written here the way
+        // submit_leave_request() writes it: the person's own identity (auth.uid() unchanged) with the table owner's rights.
+        await query("reset role");
         await query(
-          "insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days) values ($1, $2, 'annual', '2026-08-01', '2026-08-01', 1)",
+          "insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, reason) values ($1, $2, 'annual', '2026-08-01', '2026-08-01', 1, 'Fixture reason')", // Q12: past fixture dates need a reason
           [requestId, multiRoleEmployeeId],
         );
 
@@ -965,13 +977,16 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
     // specifically, leaving the rest of the snapshot (base_salary,
     // currency, allowances) intact for HR Admin's legitimate compensation-
     // change review.
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the HR Admin inserted a FURTHER pay row for EMPLOYEE_REPORT (who already has one) directly,
+    // alone. Now a further pay row is a pay change and needs a second person, so the audited insert here is the FIRST pay row of an
+    // employee who has none (EMPLOYEE_PEER): still one person's routine set-up. What is asserted about the audit snapshot is unchanged.
     it("redacts banking fields from a compensation_details audit snapshot, while leaving salary intact", async () => {
       const compId = randomUUID();
       await db.asUser(USER_HR, async (query) => {
         await query(
           `insert into compensation_details (id, employee_id, effective_from, base_salary, currency, bank_name, bank_iban, bank_swift, created_by)
            values ($1, $2, '2026-08-01', 9000, 'AED', 'Emirates NBD', 'AE070331234567890123456', 'EBILAEAD', $3)`,
-          [compId, EMPLOYEE_REPORT, USER_HR],
+          [compId, EMPLOYEE_PEER, USER_HR],
         );
 
         const { rows } = await query("select after_data from audit_log where table_name = 'compensation_details' and record_id = $1", [
@@ -1037,7 +1052,8 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
             [EMPLOYEE_PEER, USER_PEER],
           ),
         ),
-      ).rejects.toThrow(/row-level security/);
+        // HR Batch 1 (20270126000600): the ledger guard now answers before row level security does; either way nothing is written
+      ).rejects.toThrow(/row-level security|cannot post a change to your own leave balance/);
 
       await expect(
         db.asUser(USER_PEER, (query) =>
@@ -1046,7 +1062,7 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
             [EMPLOYEE_PEER, USER_PEER],
           ),
         ),
-      ).rejects.toThrow(/row-level security/);
+      ).rejects.toThrow(/row-level security|Only an HR Admin of the employee's company may post to the Recovery Leave ledger/); // HR Batch 1 (20270126000600): the ledger guard answers before the policy does
 
       await expect(
         db.asUser(USER_PEER, (query) =>
@@ -1055,7 +1071,8 @@ describe("Phase 6 row-level security: letters, payroll export, audit log, AI dra
             [USER_PEER],
           ),
         ),
-      ).rejects.toThrow(/row-level security/);
+        // HR Batch 1 (20270126000600): the leave approval source guard now answers before row level security does; either way nothing is written
+      ).rejects.toThrow(/row-level security|This leave request no longer exists/);
 
       await expect(
         db.asUser(USER_PEER, (query) =>

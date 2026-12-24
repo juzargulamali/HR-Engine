@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // CEO/CTO requests need no approver (docs/08-decisions-log.md, decision 19):
 //   * their LEAVE is approved on submission (through decide_leave_approval(), so
-//     the ledger work is the normal one);
+//     the ledger work is the normal one). HR Batch 1 (owner answer Q13) narrowed
+//     this to a CEO or CTO for ALL companies: a CEO or CTO of one company is sent
+//     to an all-companies CEO or CTO who is not the requester. In this file the
+//     CEO holds the role for all companies and the CTO for one company;
 //   * their reimbursement CLAIMS go straight to Finance;
 //   * their Recovery Leave credit is approved automatically when nothing blocks
 //     it, and goes to the HR queue otherwise.
@@ -35,6 +39,7 @@ describe("CEO/CTO requests need no approver", () => {
     manager = await newPerson(COMPANY_AE, "AE", ["line_manager"]);
     report = await newPerson(COMPANY_AE, "AE");
     await db.seed(`
+      insert into user_roles (user_id, role, company_id) values ('${ceo.userId}', 'ceo', null);
       update employees set manager_id = '${manager.employeeId}' where id = '${report.employeeId}';
       insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
         values ('${randomUUID()}', 'AE', 'leave_rules', 97, '2020-01-01', 'active', '{}'::jsonb, '${hr.userId}', '${ceo.userId}', now());
@@ -48,6 +53,7 @@ describe("CEO/CTO requests need no approver", () => {
       await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by)
                      values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', 10, '${hr.userId}')`);
     }
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 60_000);
 
   afterAll(async () => {
@@ -71,7 +77,7 @@ describe("CEO/CTO requests need no approver", () => {
   }
 
   describe("leave", () => {
-    it("a CEO's leave is approved on submission and the balance is deducted exactly as for any approved leave", async () => {
+    it("an all-companies CEO's leave is approved on submission and the balance is deducted exactly as for any approved leave", async () => {
       const before = await annualBalance(ceo);
       const id = await submitLeave(ceo, "2027-03-03", "2027-03-04", 2);
       const s = await leaveState(id);
@@ -82,9 +88,20 @@ describe("CEO/CTO requests need no approver", () => {
       expect(await annualBalance(ceo)).toBe(before - 2);
     });
 
-    it("works for a CTO too, and needs no other executive to exist", async () => {
+    // Before HR Batch 1 this read "works for a CTO too, and needs no other executive to exist": a CTO of one company was approved on the
+    // spot. The owner's answer Q13 ended that, so the test now asserts the corrected routing.
+    it("a CTO of one company is not approved on the spot: the request waits with the all-companies CEO, who decides it", async () => {
+      const before = await annualBalance(cto);
       const id = await submitLeave(cto, "2027-03-09", "2027-03-09", 1);
+      const s = await leaveState(id);
+      expect(s.status).toBe("submitted");
+      expect(s.approvals).toHaveLength(1);
+      expect(s.approvals[0]).toMatchObject({ decision: "pending", approver_id: ceo.userId });
+      expect(await annualBalance(cto)).toBe(before);
+      const step = (await db.seed(`select id from approvals where entity_type = 'leave_request' and entity_id = '${id}'`)).rows[0].id as string;
+      await db.asUserCommit(ceo.userId, async (q) => { await q("select decide_leave_approval($1, 'approved', null)", [step]); });
       expect((await leaveState(id)).status).toBe("approved");
+      expect(await annualBalance(cto)).toBe(before - 1);
     });
 
     it("an employee's leave still goes to their manager and stays pending", async () => {

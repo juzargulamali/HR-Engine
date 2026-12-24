@@ -34,10 +34,17 @@ describe("ChangeEmploymentForm", () => {
     expect(html).toContain('value="2024-01-01"');
     expect(html).toMatch(/id="newBasicSalary"[^>]*required/);
   });
-  it("Finance sees pay only: no title field, no note, and no date after today", () => {
+  // CHANGED (HR Batch 1 round 2, Q24). Before: Finance had no note field at all. Now a pay change carries its reason for the second person
+  // who approves it, so Finance is asked for it too; still no title field and no date after today.
+  it("Finance sees pay only: no title field, the reason for the pay change, and no date after today", () => {
     const html = renderToStaticMarkup(<ChangeEmploymentForm {...base} canChangeTitle={false} canSchedule={false} leadWith="pay" />);
     expect(html).not.toContain('name="newJobTitle"');
-    expect(html).not.toContain('name="note"');
+    expect(html).toContain('name="note"');
+    expect(html).toContain("Reason for the pay change");
+    expect(html).not.toContain("Note (optional)");
     expect(html).toContain('max="2026-11-16"');
+    // The first salary of someone with none is set-up, recorded by one person: Finance is not asked for a reason there.
+    const first = renderToStaticMarkup(<ChangeEmploymentForm {...base} canChangeTitle={false} canSchedule={false} leadWith="pay" firstSalary currentBasic={null} currentOther={0} />);
+    expect(first).not.toContain('name="note"');
   });
 });

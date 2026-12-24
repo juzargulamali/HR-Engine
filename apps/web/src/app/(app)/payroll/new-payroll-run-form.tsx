@@ -32,8 +32,10 @@ export function NewPayrollRunForm({ companyId }: { companyId: string }) {
         {pending ? "Generating…" : "Generate lines"}
       </Button>
       <p className="text-sm text-muted-foreground">
-        Aggregates approved reimbursements and leave encashments for the period. You&apos;ll review the lines before
-        submitting for approval.
+        Builds the lines for this company and month: salary and the &quot;other&quot; allowance at the pay in force for that month, and
+        approved reimbursement claims not yet on a run. Anyone who is not given a salary line is listed with the reason. Joiners, leavers,
+        a pay change in the month and On leave or Suspended staff are not calculated: Finance decides each one on the run. You check
+        the run before submitting it to Finance.
       </p>
     </form>
   );

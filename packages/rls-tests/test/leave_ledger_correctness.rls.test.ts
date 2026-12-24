@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_PL, COMPANY_SA, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
 
@@ -28,6 +29,9 @@ describe.each([
     await db.seed(`
       insert into public_holidays (country_code, holiday_date, name) values ('AE', '2027-04-14', 'Fictional weekday holiday'), ('PL', '2027-04-14', 'Fictional weekday holiday') on conflict do nothing;
     `);
+    // HR Batch 1 round 2: a calendar counts for a day count only once HR has confirmed it (a no-op on the schema from before that rule).
+    await confirmFixtureCalendar(db, "AE", 2027);
+    await confirmFixtureCalendar(db, "PL", 2027);
     await newPerson(COMPANY_PL, "PL", ["ceo"]);
       await db.seed(`
         insert into policy_versions (id, country_code, policy_type, version_no, effective_from, status, payload, created_by, approved_by, approved_at)
@@ -98,7 +102,7 @@ describe.each([
       expect(await balance(tomorrow)).toBe(0);
     });
 
-    it.skipIf(before)("lapsed + valid credits: only the valid one can be spent; an opening without a date stays spendable", async () => {
+    it.skipIf(before)("lapsed + valid credits: only the valid one can be spent; an opening without a date is kept, but a booking cannot use it until HR records its dates", async () => {
       const p = await newPerson(COMPANY_AE, "AE");
       await earned(p, 1, await dubaiToday(-3));
       await earned(p, 1, await dubaiToday(90));
@@ -110,9 +114,11 @@ describe.each([
 
       const noDate = await newPerson(COMPANY_AE, "AE");
       await earned(noDate, 1, null);
-      const nd = await recoveryRequest(noDate, 1);
-      await decide(nd.approvalId);
-      expect(await status(nd.requestId)).toBe("approved");
+      // HR Batch 1 round 2 (Q07; QA R0D third bullet). OLD expectation: the booking was sent and approved against the undated credit. NEW: an undated credit is a
+      // separate visible balance that HR verifies before any automatic use, so the booking is refused with a sentence naming HR and the credit is untouched.
+      await expect(recoveryRequest(noDate, 1)).rejects.toThrow(/you can use 0 day\(s\) now\. 1 more day\(s\) are waiting for HR to review \(on hold, or with no date recorded\)/);
+      expect(await balance(noDate)).toBe(1);
+      expect(Number((await db.seed(`select comp_day_spendable('${noDate.employeeId}')::float8 as v`)).rows[0].v)).toBe(1); // still there, never expired, never dated by assumption
     });
 
     it.skipIf(before)("a credit the expiry job already swept is not subtracted twice", async () => {

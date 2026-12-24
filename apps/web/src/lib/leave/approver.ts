@@ -25,8 +25,9 @@ export async function loadLeaveApprover(supabase: Client, o: { companyId: string
   if (exec.data === true) return { kind: "self_approved" };
   const { data: approverId, error: resolveError } = await supabase.rpc("resolve_approver", { p_approver_type: step.approver_type, p_employee_id: o.employeeId });
   if (resolveError) throw new Error(resolveError.message);
-  if (!approverId) return { kind: "none", why: "Nobody can approve it yet (for example you have no manager recorded). HR can fix it." };
-  if (approverId === o.userId) return { kind: "none", why: "The first approver resolves to you, so HR needs to assign someone else." };
+  // Round 2 (Q13): a request sent now is KEPT, with nobody assigned, until an HR Admin of the company names a reviewer or records a manager.
+  if (!approverId) return { kind: "none", why: "Nobody can decide it yet (for example no manager is recorded for you, or your manager's account is not active). You can still send a request: it is kept, and an HR Admin of your company names a reviewer." };
+  if (approverId === o.userId) return { kind: "none", why: "The first approver would be you, and nobody decides their own leave. You can still send a request: it is kept, and an HR Admin of your company names a reviewer." };
   const { data: profile, error: profileError } = await supabase.from("profiles").select("full_name, email").eq("id", approverId).maybeSingle();
   if (profileError) throw new Error(profileError.message);
   return { kind: "person", name: profile?.full_name?.trim() || profile?.email?.split("@")[0] || "Your approver" };

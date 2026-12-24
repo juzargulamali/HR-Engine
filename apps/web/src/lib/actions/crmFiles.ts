@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import type { ActionState } from "./companies";
 import { friendlyCrmError } from "@/lib/crm/errors";
+import { CRM_CLOUD_PURPOSES, ENQUIRY_CLOUD_MESSAGE, ROUTE_UNKNOWN_MESSAGE, cloudUploadRoute } from "@/lib/m365/uploadRoute";
 
 const QUARANTINE = "crm-quarantine";
 const BUCKET = "crm-files";
@@ -27,6 +28,11 @@ const purposeSchema = z.enum(["proposal", "purchase_order", "authorised_email", 
  */
 export type PrepareUploadResult = { error: string } | { error: null; intentId: string; path: string; token: string };
 
+export async function getEnquiryUploadRoute(opportunityId: string): Promise<{ route: "cloud" | "legacy" | "unknown" }> {
+  if (!z.string().uuid().safeParse(opportunityId).success) return { route: "unknown" };
+  return { route: await cloudUploadRoute((await createClient()) as never, "enquiry", opportunityId) };
+}
+
 export async function prepareCrmUpload(input: { opportunityId: string; name: string; size: number; type: string; purpose?: string; label?: string }): Promise<PrepareUploadResult> {
   const opportunityId = z.string().uuid().safeParse(input.opportunityId);
   if (!opportunityId.success) return { error: "Missing opportunity." };
@@ -36,6 +42,13 @@ export async function prepareCrmUpload(input: { opportunityId: string; name: str
   if (metaError) return { error: metaError };
 
   const supabase = await createClient();
+  // Routing guard, BEFORE any storage upload authority exists: a record that is Microsoft-managed takes eligible files only through the Microsoft upload, so a stale form or an old client cannot write
+  // a Supabase object for it. Commercial purposes never take this check (they are never Microsoft-managed). An unreadable answer is a retry message, never a silent Supabase write.
+  if (CRM_CLOUD_PURPOSES.includes(purpose.data)) {
+    const route = await cloudUploadRoute(supabase as never, "enquiry", opportunityId.data);
+    if (route === "cloud") return { error: ENQUIRY_CLOUD_MESSAGE };
+    if (route === "unknown") return { error: ROUTE_UNKNOWN_MESSAGE };
+  }
   const { data, error } = await supabase.rpc("crm_create_upload_intent", {
     p_opportunity_id: opportunityId.data, p_original_name: input.name, p_mime_type: input.type, p_size_bytes: input.size,
     p_safe_name: sanitizeCrmFileName(input.name), p_purpose: purpose.data, p_label: input.label?.trim() || null,

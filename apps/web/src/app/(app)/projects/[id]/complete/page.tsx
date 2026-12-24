@@ -7,6 +7,7 @@ import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectView } from "@/lib/projects/data";
 import { todayIso } from "@/lib/projects/format";
 import { createClient } from "@/lib/supabase/server";
+import { Fm1CompletionSlot } from "@/components/fm1/readiness-slot";
 import { CompleteClient } from "./complete-client";
 import { completionReadState } from "./complete-helpers";
 
@@ -27,6 +28,8 @@ export default async function CompletePage({ params }: { params: Promise<{ id: s
       <div className="space-y-4">
         <PageHeader title="Complete project" />
         <Alert role="status">This {kindWord} is already {project.status}. Its completion record is on the <Link className="underline" href={`/projects/${id}/history`}>History</Link> tab. A founder can reopen it there if it was closed too early.</Alert>
+        {/* FM1: the finished project's job folder is moved from here too (to Completed Projects, or back after a reopen); the panel stays hidden when the feature is off */}
+        <div className="empty:hidden"><Fm1CompletionSlot projectId={id} /></div>
       </div>
     );
   }
@@ -74,6 +77,7 @@ export default async function CompletePage({ params }: { params: Promise<{ id: s
           today={todayIso()}
         />
       </Panel>
+      <div className="empty:hidden"><Fm1CompletionSlot projectId={id} /></div>
       <Muted>
         Preparing the internal closeout report is separate from completing the project and can be done before or after: <Link href={`/projects/${id}/closeout`} className="text-accent underline-offset-4 hover:underline" data-testid="closeout-entry">Generate closeout report</Link>.
       </Muted>

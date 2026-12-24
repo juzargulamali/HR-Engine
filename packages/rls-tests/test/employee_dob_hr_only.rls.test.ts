@@ -222,6 +222,15 @@ describe("a stored date of birth is changed or removed only by active HR (owner 
       });
       it("control: an UPDATE that does not touch date_of_birth (job title only) is never affected by the guard", async () => {
         try {
+          if (/their own record/.test(actor.who)) {
+            // HR Batch 1 (20270126000700): nobody changes their OWN job title, HR included. The date-of-birth guard still plays no part: the refusal is the own-record rule's.
+            const before = (await stored(T)).job_title;
+            const own = await run(actor.id, `update employees set job_title = 'Analyst' where id = '${T}'`);
+            expect(own).toMatchObject({ ok: false, code: "42501" });
+            expect((own as { message?: string }).message).toMatch(/your own job title/);
+            expect((await stored(T)).job_title).toBe(before);
+            return;
+          }
           expect(await run(actor.id, `update employees set job_title = 'Analyst' where id = '${T}'`)).toMatchObject({ ok: true, rowCount: 1 });
           expect((await stored(T)).job_title).toBe("Analyst");
         } finally { await restore(T); }

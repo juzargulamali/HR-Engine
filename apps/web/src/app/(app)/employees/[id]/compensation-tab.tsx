@@ -7,7 +7,9 @@ import { FinalSettlementSection } from "./final-settlement-section";
 /**
  * Final settlement only ever applied to a terminated employee with a
  * termination date — it nests under Compensation rather than being its own
- * top-level tab, since it's not one of the ten requested sections.
+ * top-level tab, since it's not one of the ten requested sections. It is
+ * shown to HR Admin, Finance and a CEO / CTO of the employee's company (the
+ * three who review the statement), never to the person concerned.
  */
 export function CompensationTab({
   employeeId,
@@ -48,7 +50,8 @@ export function CompensationTab({
 
       {canSeeComp ? <CompensationHistory employeeId={employeeId} companyName={companyName ?? ""} countryCode={countryCode} hireDate={hireDate} isSelf={isSelf} /> : null}
 
-      {canSeeSettlement && employmentStatus === "terminated" && terminationDate ? (
+      {/* Nobody opens their own settlement statement (the database refuses it too). */}
+      {canSeeSettlement && !isSelf && employmentStatus === "terminated" && terminationDate ? (
         <Card>
           <CardHeader>
             <CardTitle>Final settlement</CardTitle>

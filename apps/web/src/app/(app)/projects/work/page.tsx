@@ -34,6 +34,7 @@ import { createClient } from "@/lib/supabase/server";
 import { formatDateTime } from "@/components/sales/format";
 import { RememberList } from "@/components/workspace/list-memory";
 import { MarkAllRead } from "./mark-read-button";
+import { Fm2MyWorkFiles } from "@/components/fm2/my-work-files";
 
 export const metadata = { title: "My Work" };
 
@@ -151,6 +152,7 @@ export default async function MyWorkPage({ searchParams }: { searchParams: Promi
         <li><OsStatCard href={withParams(BASE, current, { show: "waiting" }, ["task", "version"])} label={MY_WORK_LABELS.waiting} value={counts.waiting} icon={Hourglass} edge="blue" active={show === "waiting"} testId="mywork-filter-waiting" /></li>
         <li><OsStatCard href={withParams(BASE, current, { show: "review" }, ["task", "version"])} label={MY_WORK_LABELS.review} value={counts.review} icon={ShieldAlert} edge="blue" active={show === "review"} testId="mywork-filter-review" /></li>
       </ul>
+      <div className="empty:hidden"><Fm2MyWorkFiles /></div>
       <nav aria-label="More views" className="flex flex-wrap items-center gap-2 text-sm">
         {([["mine", "All my open tasks"], ["blockers", "Blockers I can help clear"], ["overdue", "Overdue"], ...(work.canSeeTeam ? [["team", "My team's open tasks"] as const] : [])] as const).map(([key, label]) => (
           <Link key={key} href={withParams(BASE, current, { show: key === "mine" ? null : show === key ? null : key }, ["task", "version"])} scroll={false} aria-current={show === key ? "true" : undefined} data-testid={`mywork-view-${key}`}

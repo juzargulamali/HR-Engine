@@ -308,3 +308,55 @@ export async function checkAccountStatusConsistency(userId: string): Promise<Rec
     error: null,
   };
 }
+
+/** What stands between a deactivated account and reactivation because of the person's employment (HR Batch 1, row 93; migration 20270126000500). */
+export interface RehireReviewState {
+  /** The account belongs to an employee record at all. */
+  employee: boolean;
+  /** Employment has ended and the person has not been rehired: the database refuses reactivation. */
+  employmentEnded: boolean;
+  /** The person was rehired and a fresh access review has not been recorded yet: the database refuses reactivation until it is. */
+  reviewRequired: boolean;
+  rehireStartDate: string | null;
+  reviewedAt: string | null;
+}
+
+/**
+ * Read-only: whether this account's reactivation is held by its employment (ended and not rehired, or rehired with the access review still to record). System Administrator only;
+ * the database function checks the role as well. A failed read is an error here, never "nothing is needed": set_account_status decides again when reactivating.
+ */
+export async function getRehireReviewState(userId: string): Promise<{ state: RehireReviewState | null; error: string | null }> {
+  const session = await getCurrentSession();
+  if (!session || !canManageAccountStatus(session.grants)) return { state: null, error: "Only a System Administrator can reactivate an account." };
+  const parsed = targetUserSchema.safeParse({ userId });
+  if (!parsed.success) return { state: null, error: "Invalid account." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("account_rehire_review_state", { p_user_id: parsed.data.userId });
+  const d = (typeof data === "object" && data !== null && !Array.isArray(data) ? data : null) as { employee?: unknown; employment_ended?: unknown; review_required?: unknown; rehire_start_date?: unknown; reviewed_at?: unknown } | null;
+  if (error || !d || typeof d.employment_ended !== "boolean" || typeof d.review_required !== "boolean") {
+    return { state: null, error: "Couldn't check whether this person's employment allows reactivation. Try again." };
+  }
+  return {
+    state: {
+      employee: d.employee === true, employmentEnded: d.employment_ended, reviewRequired: d.review_required,
+      rehireStartDate: typeof d.rehire_start_date === "string" ? d.rehire_start_date : null, reviewedAt: typeof d.reviewed_at === "string" ? d.reviewed_at : null,
+    },
+    error: null,
+  };
+}
+
+/**
+ * A System Administrator records that the roles and module access of a rehired person were reviewed afresh. It changes no role and no access itself (those are changed on the Roles
+ * and Module access tabs); it stores who reviewed, when, their note and a snapshot of what the account held at that moment. Only after it does the database allow reactivation.
+ */
+export async function recordRehireAccessReview(userId: string, note: string): Promise<{ error: string | null }> {
+  const session = await getCurrentSession();
+  if (!session || !canManageAccountStatus(session.grants)) return { error: "Only a System Administrator can record an access review." };
+  const parsed = setAccountStatusSchema.safeParse({ userId, reason: note });
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("record_rehire_access_review", { p_user_id: parsed.data.userId, p_note: parsed.data.reason });
+  if (error) return { error: error.code === "42501" || error.code === "22023" ? error.message : "Couldn't record the access review. Nothing was saved. Try again." };
+  revalidatePath("/people-access");
+  return { error: null };
+}

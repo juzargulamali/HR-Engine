@@ -85,6 +85,7 @@ const ENTITY_TITLE: Record<string, string> = {
   generated_letter: "Letter",
   payroll_export_run: "Payroll export",
   recovery_credit: "Recovery Leave request",
+  leave_change: "Change to approved leave",
 };
 
 /**

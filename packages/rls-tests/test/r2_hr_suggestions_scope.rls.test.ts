@@ -182,11 +182,19 @@ function suite(patched: boolean) {
         }
       }
     });
-    it("authorize: the right company HR posts exactly ONE ledger entry, balance moves once, reference_id stored; a second authorize does nothing", async () => {
+    // HR Batch 1 (20270126000600, Session A F3): one HR Admin can no longer post a manual balance change alone. The direct insert this helper copies from the old app path is refused for everyone; the app now prepares the change for a second reviewer (hr_prepare_leave_adjustment, tested in hr_leave_balance_change_review.rls.test.ts).
+    it("authorize: the right company HR posts exactly ONE ledger entry before HR Batch 1; after it the direct insert is refused, the claim is undone and nothing moves", async () => {
       const d = await newDraft();
       const before = await balance(E.a);
       const rows0 = (await ledgerRows(E.a)).length;
       const out = await authorize(U.hrA, d, E.a);
+      if (patched) {
+        expect(out.stage).toBe("ledger-refused");
+        expect((await stored(d)).status).toBe("draft");
+        expect(await ledgerRows(E.a)).toHaveLength(rows0);
+        expect(await balance(E.a)).toBe(before);
+        return;
+      }
       expect(out.stage).toBe("done");
       const rows = await ledgerRows(E.a);
       expect(rows).toHaveLength(rows0 + 1);
@@ -202,10 +210,17 @@ function suite(patched: boolean) {
       expect(await ledgerRows(E.a)).toHaveLength(rows0 + 1);
       expect(await balance(E.a)).toBe(before + 2);
     });
-    it("authorize: global HR posts a ledger entry for a company-C employee (global reach kept)", async () => {
+    it("authorize: global HR posts a ledger entry for a company-C employee before HR Batch 1 (global reach kept); after it the direct insert is refused for global HR too", async () => {
       const d = await newDraft({ payload: { employee_id: E.c, leave_type_code: "annual", amount_days: 2 } });
       const before = await balance(E.c);
-      expect((await authorize(U.hrGlobal, d, E.c)).stage).toBe("done");
+      const out = await authorize(U.hrGlobal, d, E.c);
+      if (patched) {
+        expect(out.stage).toBe("ledger-refused");
+        expect(await balance(E.c)).toBe(before);
+        expect((await ledgerRows(E.c))).toHaveLength(0);
+        return;
+      }
+      expect(out.stage).toBe("done");
       expect(await balance(E.c)).toBe(before + 2);
       expect((await ledgerRows(E.c))).toHaveLength(1);
     });

@@ -65,7 +65,8 @@ export type ApprovableEntity =
   | "onboarding_task"
   | "offboarding_task"
   | "payroll_export_run"
-  | "recovery_credit";
+  | "recovery_credit"
+  | "leave_change"; // a cancellation, change of dates or return of unused days of approved leave (leave_change_requests)
 export type RecoveryCreditEventType = "standard" | "overnight" | "window" | "window_top_up" | "window_reduction";
 export type RecoveryDayClassification = "normal_day" | "rest_day" | "public_holiday";
 export type RecoveryWindowReviewFlag =
@@ -756,6 +757,22 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["public_holidays"]["Insert"]>;
         Relationships: [];
       };
+      leave_day_work_confirmations: {
+        Row: {
+          id: string;
+          leave_request_id: string;
+          local_date: string;
+          employee_id: string;
+          company_id: string;
+          confirmed_days: number;
+          note: string;
+          confirmed_by: string;
+          confirmed_at: string;
+        };
+        Insert: Record<string, never>; // written only by manager_confirm_leave_day_work
+        Update: Record<string, never>;
+        Relationships: [];
+      };
       leave_requests: {
         Row: {
           id: string;
@@ -835,6 +852,7 @@ export interface Database {
           created_by: string;
           created_at: string;
           idempotency_key: string | null;
+          note: string | null;
         };
         Insert: {
           id?: string;
@@ -849,6 +867,7 @@ export interface Database {
           reversal_of_id?: string | null;
           created_by: string;
           idempotency_key?: string | null;
+          note?: string | null;
         };
         Update: Record<string, never>; // append-only — no UPDATE policy exists
         Relationships: [];
@@ -1472,6 +1491,43 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["poland_termination_leave_reconciliations"]["Insert"]>;
         Relationships: [];
       };
+      // HR Batch 1, row 93 (migration 20270126000500). Read-only to the app: every write goes through the hr_* functions, so Insert and Update are never.
+      employment_exits: {
+        Row: {
+          id: string; employee_id: string; company_id: string; last_day: string; access_cutoff_at: string; time_zone: string; reason: string;
+          status: "scheduled" | "effective" | "cancelled"; origin: "end_employment" | "earlier_form"; scheduled_by: string; scheduled_at: string;
+          effect_applied_at: string | null; effect_applied_by: string | null; forfeited_recovery_days: number | null;
+          access_applied_at: string | null; access_applied_by: string | null; access_outcome: "deactivated" | "no_account" | "already_inactive" | null;
+          access_user_id: string | null; access_blocker: string | null; access_checked_at: string | null;
+          cancelled_at: string | null; cancelled_by: string | null; cancel_reason: string | null; closed_by_rehire_at: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      employment_exit_corrections: {
+        Row: {
+          id: string; employee_id: string; company_id: string; exit_id: string | null; original_last_day: string; proposed_last_day: string; reason: string;
+          status: "pending" | "approved" | "rejected" | "withdrawn"; prepared_by: string; prepared_at: string; decided_by: string | null; decided_at: string | null; decision_note: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      employment_periods: {
+        Row: {
+          id: string; employee_id: string; company_id: string; period_no: number; start_date: string; end_date: string; exit_id: string | null; exit_reason: string | null;
+          rehire_start_date: string; rehire_reason: string; rehired_by: string; rehired_at: string;
+          annual_balance_at_rehire: number; recovery_balance_at_rehire: number; recovery_forfeited_days: number | null;
+          annual_balance_status: "none" | "payment_not_tracked" | "reconciled"; annual_reconciled_at: string | null; annual_reconciled_by: string | null;
+          annual_reconciliation_note: string | null; annual_reconciliation_confirmation_id: string | null;
+          linked_user_id: string | null; access_review_required: boolean; access_reviewed_at: string | null; access_reviewed_by: string | null;
+          access_review_note: string | null; access_review_snapshot: unknown;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       performance_cycles: {
         Row: { id: string; company_id: string; name: string; period_start: string; period_end: string; status: string };
         Insert: { id?: string; company_id: string; name: string; period_start: string; period_end: string; status?: string };
@@ -1726,6 +1782,18 @@ export interface Database {
           authorized_at: string | null;
           sent_at: string | null;
           file_path: string | null;
+          /** When the lines were last successfully checked (20270126000800). Empty: never checked, so it cannot be submitted. Written by the re-check only. */
+          lines_checked_at: string | null;
+          lines_checked_by: string | null;
+          /** The rejected run of the same company and period that this run replaces (20270126000800). Written by payroll_replace_rejected_run only. */
+          replaces_run_id: string | null;
+          /** Payroll roles (20270126000800, B10): the people of each step, written by the database only. */
+          submitted_by: string | null;
+          submitted_at: string | null;
+          finance_checked_by: string | null;
+          finance_checked_at: string | null;
+          checked_version: string | null;
+          sent_by: string | null;
         };
         Insert: {
           id?: string;
@@ -1765,6 +1833,52 @@ export interface Database {
           created_by: string;
         };
         Update: { amount?: number; is_manual?: boolean };
+        Relationships: [];
+      };
+      payroll_run_inclusions: {
+        Row: {
+          run_id: string;
+          employee_id: string;
+          employee_number: string | null;
+          employee_name: string | null;
+          outcome: "included" | "excluded" | "needs_review";
+          reason_codes: string[];
+          notes: string[];
+          basis: Record<string, unknown>;
+          compensation_id: string | null;
+          salary_amount: string | null;
+          allowance_other: string | null;
+          currency: string | null;
+          computed_at: string;
+          computed_by: string | null;
+          decision: "pay_amount" | "no_salary_line" | null;
+          decision_amount: string | null;
+          decision_reason: string | null;
+          decision_line_id: string | null;
+          decided_by: string | null;
+          decided_at: string | null;
+          decision_history: unknown[];
+          period_facts: Record<string, unknown>;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
+        Relationships: [];
+      };
+      payroll_run_exports: {
+        Row: {
+          id: string;
+          run_id: string;
+          company_id: string;
+          version: number;
+          file_format: string;
+          run_state: "approved" | "sent";
+          line_count: number;
+          exclusion_count: number;
+          exported_by: string;
+          exported_at: string;
+        };
+        Insert: Record<string, never>;
+        Update: Record<string, never>;
         Relationships: [];
       };
       audit_log: {
@@ -2303,6 +2417,33 @@ export interface Database {
       correct_pay_record: { Args: { p_compensation_id: string; p_effective_from: string | null; p_basic: number | null; p_allowances: unknown; p_reason: string; p_request_key: string }; Returns: unknown };
       apply_due_employment_changes: { Args: { p_at?: string }; Returns: unknown };
       hr_business_today: { Args: { p_country_code: string }; Returns: string };
+      can_request_personal_correction: { Args: Record<string, never>; Returns: boolean };
+      decide_pay_change: { Args: { p_approval_id: string; p_decision: string; p_note: string | null }; Returns: unknown };
+      decide_personal_correction: { Args: { p_request_id: string; p_decision: string; p_note: string | null }; Returns: unknown };
+      list_pay_change_approvals: { Args: { p_employee_id?: string | null }; Returns: unknown };
+      list_personal_corrections: { Args: Record<string, never>; Returns: unknown };
+      list_personal_correction_links: { Args: { p_request_id: string }; Returns: unknown };
+      mark_personal_correction_applied: { Args: { p_request_id: string; p_change_kind: string; p_change_id: string }; Returns: unknown };
+      reassign_personal_correction: { Args: { p_request_id: string; p_reviewer_employee_id: string; p_note: string }; Returns: unknown };
+      request_personal_correction: { Args: { p_category: string; p_subject: string; p_current_value: string; p_proposed_value: string; p_difference: string | null; p_effective_date: string; p_reason: string; p_request_key: string }; Returns: unknown };
+      resolve_approver_for_company_excluding: { Args: { p_approver_type: string; p_company_id: string; p_exclude_user: string | null }; Returns: string | null };
+      withdraw_pay_change: { Args: { p_approval_id: string }; Returns: unknown };
+      withdraw_personal_correction: { Args: { p_request_id: string }; Returns: unknown };
+      // HR Batch 1, row 93 (migration 20270126000500): end of employment, access cutoff, correction of a recorded last day, rehire.
+      hr_exit_impact: { Args: { p_employee_id: string; p_last_day: string | null }; Returns: unknown };
+      hr_schedule_exit: { Args: { p_employee_id: string; p_last_day: string; p_access_cutoff_at: string | null; p_reason: string }; Returns: unknown };
+      hr_cancel_exit: { Args: { p_exit_id: string; p_reason: string }; Returns: unknown };
+      hr_apply_exit_now: { Args: { p_exit_id: string }; Returns: unknown };
+      hr_process_due_exits: { Args: { p_at?: string }; Returns: unknown };
+      session_employment_check: { Args: Record<string, never>; Returns: unknown };
+      hr_exit_correction_impact: { Args: { p_employee_id: string; p_new_last_day: string }; Returns: unknown };
+      hr_request_exit_correction: { Args: { p_employee_id: string; p_new_last_day: string; p_reason: string }; Returns: unknown };
+      hr_withdraw_exit_correction: { Args: { p_correction_id: string }; Returns: unknown };
+      hr_decide_exit_correction: { Args: { p_correction_id: string; p_approve: boolean; p_note: string | null }; Returns: unknown };
+      hr_rehire_employee: { Args: { p_employee_id: string; p_start_date: string; p_reason: string }; Returns: unknown };
+      hr_reconcile_period_balance: { Args: { p_period_id: string; p_note: string }; Returns: unknown };
+      account_rehire_review_state: { Args: { p_user_id: string }; Returns: unknown };
+      record_rehire_access_review: { Args: { p_user_id: string; p_note: string }; Returns: unknown };
       ops_tv_board: { Args: { p_company_id: string }; Returns: unknown };
       ops_tv_my_display: { Args: Record<string, never>; Returns: unknown };
       ops_tv_register_display: { Args: { p_user_id: string; p_company_id: string; p_label: string; p_office_tz?: string | null }; Returns: unknown };
@@ -2602,7 +2743,53 @@ export interface Database {
       };
       hr_get_leave_day_review: { Args: { p_request_id: string; p_local_date: string }; Returns: unknown };
       hr_decide_leave_day_review: { Args: { p_request_id: string; p_local_date: string; p_decision: string; p_reason: string; p_evidence_token?: string }; Returns: unknown };
+      confirm_leave_advance: { Args: { p_request_id: string; p_days: number }; Returns: unknown };
+      hr_confirm_leave_calendar: { Args: { p_country_code: string; p_year: number; p_note: string | null }; Returns: unknown };
+      hr_decide_leave_advance: { Args: { p_request_id: string; p_decision: string; p_note: string }; Returns: unknown };
+      /** Remaining corrections (Q11, Q12; 20270126000600): the second review of a leave request, decided by HR Admin (Finance for a closed period). */
+      /** (Q12; 20270126000600) The decision is bound to p_basis_key, the key of the months and payroll facts the reviewer was shown. */
+      leave_decide_request_review: { Args: { p_request_id: string; p_kind: string; p_decision: string; p_note: string; p_basis_key: string; p_reconciliation?: unknown }; Returns: unknown };
+      leave_payroll_adjustment_withdraw: { Args: { p_id: string; p_reason: string }; Returns: unknown };
+      /** (late leave payroll corrections; 20270126000600) Finance settles a leave pay finding; HR confirms the leave record; the work list of both. */
+      leave_pay_finding_resolve: { Args: { p_finding_id: string; p_resolution: unknown }; Returns: unknown };
+      leave_pay_finding_hr_confirm: { Args: { p_finding_id: string; p_decision: string; p_note?: string | null }; Returns: unknown };
+      leave_pay_findings_to_act: { Args: Record<string, never>; Returns: unknown }; // a JSON array of findings
+      leave_request_reviews_to_decide: { Args: Record<string, never>; Returns: unknown }; // a JSON array of reviews the caller may decide
+      /** (Q15; 20270126000600) Names of the active HR Admins of the signed-in person's own company and country. Names only. */
+      leave_my_hr_contacts: { Args: Record<string, never>; Returns: unknown }; // a JSON array of names
+      hr_leave_advance_rechecks: { Args: Record<string, never>; Returns: unknown }; // a JSON array of requests
+      leave_calendar_status: { Args: Record<string, never>; Returns: unknown }; // a JSON array, one entry per country and year
+      hr_decide_recovery_limit_exception: { Args: { p_request_id: string; p_decision: string; p_note: string }; Returns: unknown };
+      hr_extend_recovery_credit: { Args: { p_credit_id: string; p_new_expiry_date: string; p_reason: string; p_idempotency_key: string }; Returns: unknown };
+      hr_hold_recovery_credit: { Args: { p_credit_id: string; p_reason: string }; Returns: unknown };
+      hr_leave_requests_waiting_on_hr: { Args: Record<string, never>; Returns: unknown }; // a JSON array of requests
+      hr_reassign_leave_approval: { Args: { p_approval_id: string; p_reviewer_employee_id: string; p_reason: string }; Returns: unknown };
+      hr_release_recovery_credit_hold: { Args: { p_hold_id: string; p_resolution: string }; Returns: unknown };
+      hr_release_recovery_credit_hold_for_credit: { Args: { p_credit_id: string; p_resolution: string }; Returns: unknown };
+      manager_confirm_leave_day_work: { Args: { p_request_id: string; p_local_date: string; p_confirmed_days: number; p_note: string }; Returns: unknown };
+      manager_leave_day_work_list: { Args: Record<string, never>; Returns: unknown }; // a JSON array of rows
+      recovery_credit_lots: {
+        Args: { p_employee_id?: string | null };
+        Returns: { credit_id: string; earned_date: string; days_remaining: number; expiry_date: string | null; final_usable_date: string | null; state: string; source: string | null; hold_reason: string | null; extended_from: string | null; needs_review: boolean }[];
+      };
+      recovery_credit_summary: { Args: { p_employee_id?: string | null }; Returns: unknown };
+      hr_recovery_credits_waiting: {
+        Args: Record<string, never>;
+        Returns: { employee_id: string; employee_name: string; company_id: string; on_hold_days: number; undated_days: number; oldest_hold_at: string | null; hold_reasons: string | null }[];
+      };
+      recovery_limit_for_request: { Args: { p_request_id: string }; Returns: unknown };
+      recovery_limit_preview: { Args: { p_start_date: string; p_end_date: string; p_half_day_start?: boolean; p_half_day_end?: boolean; p_leave_type_code?: string }; Returns: unknown };
       hr_list_leave_work_overlaps: { Args: { p_company_id: string; p_from: string; p_to: string }; Returns: unknown };
+      final_settlement_approve: { Args: { p_statement_id: string }; Returns: unknown };
+      final_settlement_finance_check: { Args: { p_statement_id: string; p_note: string | null }; Returns: unknown };
+      final_settlement_reopen: { Args: { p_statement_id: string; p_reason: string }; Returns: unknown };
+      final_settlement_save: { Args: { p_employee_id: string; p_expected_fingerprint: string; p_note: string | null }; Returns: unknown };
+      final_settlement_view: { Args: { p_employee_id: string }; Returns: unknown };
+      settlement_method_validation_record: {
+        Args: { p_company_id: string; p_country_code: string; p_component: string; p_applies: boolean; p_rule_version: string; p_regime: string; p_pay_basis: string; p_daily_rate_divisor: number | null; p_effective_from: string; p_worked_example_ref: string; p_local_reviewer_name: string; p_validated_on: string };
+        Returns: unknown;
+      };
+      settlement_method_validation_withdraw: { Args: { p_id: string; p_reason: string }; Returns: unknown };
       hr_leave_balance_facts: { Args: { p_employee_id: string; p_confirmed_through?: string | null }; Returns: unknown };
       hr_confirm_leave_balances: {
         Args: { p_employee_id: string; p_confirmed_through: string; p_annual: LeaveBalanceConfirmAnnualInput | null; p_recovery: LeaveBalanceConfirmRecoveryInput | null; p_reason: string | null; p_evidence_token: string; p_idempotency_key: string };
@@ -2615,6 +2802,21 @@ export interface Database {
       hr_preview_recovery_classification: { Args: { p_employee_id: string; p_credit_id: string; p_breakdown: unknown }; Returns: unknown };
       hr_leave_balance_status: { Args: { p_company_id?: string | null }; Returns: LeaveBalanceStatusRow[] };
       hr_leave_automation_status: { Args: Record<string, never>; Returns: unknown };
+      hr_leave_balance_change_reviews: { Args: { p_employee_id: string }; Returns: unknown };
+      hr_prepare_leave_balance_change: { Args: { p_employee_id: string; p_confirmed_through: string; p_annual: unknown; p_recovery: unknown; p_reason: string; p_reference: string; p_evidence_token: string; p_idempotency_key: string }; Returns: unknown };
+      hr_prepare_leave_adjustment: { Args: { p_employee_id: string; p_leave_type_code: string; p_amount_days: number; p_reason: string; p_reference: string; p_leave_request_id: string | null; p_idempotency_key: string }; Returns: unknown };
+      hr_decide_leave_balance_change: { Args: { p_review_id: string; p_decision: string; p_note: string | null }; Returns: unknown };
+      leave_change_send_to_manager: { Args: { p_change_id: string }; Returns: unknown };
+      leave_changes_to_act_on: { Args: Record<string, never>; Returns: unknown };
+      leave_request_change_state: { Args: { p_request_id: string }; Returns: unknown };
+      leave_request_impact: { Args: { p_request_id: string }; Returns: unknown };
+      leave_request_waiting_state: { Args: { p_request_id: string }; Returns: unknown };
+      my_leave_change_states: { Args: Record<string, never>; Returns: unknown }; // a JSON array of states
+      my_leave_executive_route: { Args: Record<string, never>; Returns: unknown };
+      request_leave_change: { Args: { p_request_id: string; p_kind: string; p_reason?: string | null; p_new_start_date?: string | null; p_new_end_date?: string | null; p_new_half_day_start?: boolean | null; p_new_half_day_end?: boolean | null; p_unused_days?: number | null }; Returns: unknown };
+      withdraw_leave_change: { Args: { p_change_id: string }; Returns: unknown };
+      my_leave_waiting_states: { Args: Record<string, never>; Returns: unknown }; // a JSON array of states
+      leave_request_preview: { Args: { p_leave_type_code: string; p_start_date: string; p_end_date: string; p_half_day_start: boolean; p_half_day_end: boolean }; Returns: unknown };
       automation_job_enabled: { Args: { p_job: string }; Returns: boolean | null };
       automation_record_run: { Args: { p_job: string; p_outcome: string; p_reason: string | null; p_counts: unknown }; Returns: string };
       leave_accrual_post_batch: { Args: { p_run_id: string; p_rows: unknown }; Returns: unknown };
@@ -2702,6 +2904,46 @@ export interface Database {
         Args: { p_run_id: string };
         Returns: string;
       };
+      payroll_record_review_decision: {
+        Args: { p_run_id: string; p_employee_id: string; p_decision: string; p_amount: number | null; p_reason: string };
+        Returns: string;
+      };
+      payroll_reconciliation_export: {
+        Args: { p_run_id: string };
+        Returns: unknown;
+      };
+      /** One linked replacement draft for a REJECTED run (20270126000800). Answers { run_id, created }: the same draft on a retry, with created false. Finance of the run's company only. */
+      /** Payroll roles (20270126000800, block B10). The person states the step, the decision and the version of the figures on screen. */
+      payroll_decide_prepare: {
+        Args: { p_run_id: string; p_stage: string; p_decision: string; p_reason: string | null; p_version: string };
+        Returns: unknown;
+      };
+      /** Where a run stands and what the reader may do on it (parsed by lib/payroll/run-state.ts). */
+      payroll_run_state: { Args: { p_run_id: string }; Returns: unknown };
+      /** The runs waiting for the reader's role: Finance check, or the final approval shown to BOTH the CEO and the CTO. */
+      payroll_runs_to_decide: { Args: Record<string, never>; Returns: unknown };
+      /** Row 97: may the reader download the full reconciliation file of this company's runs (Finance of the company, or a founder). */
+      payroll_reconciliation_download_allowed: { Args: { p_company_id: string }; Returns: boolean };
+      /** Row 97: Finance asks for an exception to send an approved, unsent run with an open leave pay difference (parsed by lib/payroll/release-exception.ts). */
+      payroll_release_exception_request: { Args: { p_run_id: string; p_reason: string }; Returns: unknown };
+      /** Row 97: a founder approves or declines the exception, against the basis_key the screen showed. */
+      payroll_release_exception_decide: { Args: { p_exception_id: string; p_decision: string; p_note: string | null; p_basis_key: string }; Returns: unknown };
+      /** Row 97: what the run page shows about the exception (findings, approved figures, who acts next). */
+      payroll_release_exception_view: { Args: { p_run_id: string }; Returns: unknown };
+      /** Row 97: exception requests waiting on the reader (founders) or raised by the reader (Finance). */
+      payroll_release_exception_list: { Args: Record<string, never>; Returns: unknown };
+      payroll_replace_rejected_run: {
+        Args: { p_run_id: string };
+        Returns: { run_id: string; created: boolean };
+      };
+      payroll_run_changes_since_check: {
+        Args: { p_run_id: string };
+        Returns: { employee_id: string; employee_number: string | null; employee_name: string | null; change_kind: string; material: boolean; recorded_outcome: string | null; recorded_reasons: string[] | null; current_outcome: string | null; current_reasons: string[] | null }[];
+      };
+      claim_payroll_positions: {
+        Args: { p_claim_ids: string[] };
+        Returns: { claim_id: string; payroll_position: string; run_id: string | null; period_month: number | null; period_year: number | null; run_status: string | null; sent_at: string | null }[];
+      };
       submit_reimbursement_claim: {
         Args: { p_claim_id: string };
         Returns: string;
@@ -2733,6 +2975,10 @@ export interface Database {
         Args: { p_record_id: string };
         Returns: undefined;
       };
+      submit_leave_request_with_recovery_exception: {
+        Args: { p_leave_type_code: string; p_start_date: string; p_end_date: string; p_half_day_start: boolean; p_half_day_end: boolean; p_total_days: number; p_reason: string | null; p_exception_reason: string };
+        Returns: string;
+      };
       submit_leave_request: {
         Args: {
           p_leave_type_code: string;
@@ -2742,6 +2988,7 @@ export interface Database {
           p_half_day_end: boolean;
           p_total_days: number;
           p_reason: string | null;
+          p_confirm_advance?: boolean;
         };
         Returns: string;
       };

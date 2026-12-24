@@ -336,6 +336,22 @@ A proposal is made outside Enginious OS and kept on the enquiry as a file or lin
 3. Press Add version as a draft. If the file went up but the version did not, press Retry: the file is not uploaded again.
 4. After you send it to the client, press Record as sent on that version; record it as accepted when the client accepts it.
 
+## Upload and open files kept in Microsoft on an enquiry
+- id: sales-microsoft-files
+- area: sales
+- status: published
+- keywords: upload file; open file; download file; supported file types; large file phone onedrive; file stays in microsoft; name already exists; brief; drawing; purchase order upload
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.
+
+1. On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add a file or link form on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. The app records an upload on its own only when it can prove it was you, in this enquiry's folder, and the file is unchanged since it finished; otherwise it never guesses and you choose the file yourself with This is my file. A row holds one file: choosing or dropping several files at once is refused before anything is sent, and a row that already holds a file offers no upload (to replace it, see step 3). If the screen lists the files found in the folder after an upload that could not be proved (also on the Add a file or link form), nothing has been recorded yet and no row has been marked Received: press This is my file next to yours. Check again only looks at the folder (it never uploads again and never asks the same unprovable question twice); if the folder could not be read completely the screen says so and does not say the file is missing.
+2. A name already in the folder is never overwritten: upload it as "name (2)" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.
+3. Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft. If a file was edited in Microsoft after it was attached, press Check now: the row says Changed in Microsoft and Add latest file attaches the exact new version (the earlier version stays in the file list). Missing in Microsoft appears only after a check found the file gone. "Has not been checked in Microsoft yet" is neither a change nor a deletion: press Check now. If the status could not be loaded the screen says so. If someone else saved the row first, your file stays in the enquiry's file list (it is not deleted) but is not linked to the row; the screen says so.
+4. For the purchase order, proposal or authorising e-mail, use the normal Upload; it stays on the usual path, and the normal upload of a brief is refused for a Microsoft enquiry.
+5. If you choose a file that is already recorded on this enquiry as another technical file for the Client brief row, the screen refuses (the file was not changed and its type was not changed): attach it to a Technical drawing, Site photos or Other row, or upload a copy under a new name as the client brief. A file is never promoted to a client brief by choosing it. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft.
+
 ## Who can see an enquiry's value, files and quotations
 - id: sales-commercial-access
 - area: sales
@@ -366,3 +382,35 @@ On the enquiry's Proposals tab, Documents to collect shows what is missing and w
 3. If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.
 4. Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with "This document was changed by someone else" (or "removed from the list by someone else") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added.
 
+
+## The job folder of an enquiry
+- id: sales-job-folder
+- area: sales
+- status: published
+- keywords: job folder; enquiry folder; microsoft folder; where is the folder; prepare job folder; folder being prepared; folder needs review; folder was renamed; folder was moved; folder missing; move to projects in progress
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+When job folders are switched on for your company, a new enquiry gets one Microsoft job folder that stays with the job from enquiry to completion. The Job folder panel on the enquiry shows where it is and whether it is ready. Enquiries that already had a working folder keep it unchanged. The app cannot stop anyone from deleting or renaming things directly in Microsoft; it only notices and asks a manager to look.
+
+1. Open the enquiry and find Job folder under Documents to collect. Being prepared means the folder is saved in the app but Microsoft has not confirmed it yet: your enquiry is not affected; press Try again once the time shown has passed. If it says "This record has no job folder yet", a person who can set up job folders presses Prepare job folder (one folder for the whole job, with its own Sales and Project folders; pressing it twice makes nothing new; nothing is moved or shared).
+2. When it says Ready, press Open folder. If Open folder is not shown or says "A direct folder address is not given because who can open this folder could not be confirmed", use the files listed on the enquiry: nothing was changed or granted.
+3. Needs a manager's review means the folder was renamed, moved, not found, refused or could not be read (a different sentence for each). File actions on this job stay paused until a manager (the enquiry owner, a founder or the project manager) uses Review this folder.
+4. After the win is confirmed the panel offers the move to Projects in Progress as a separate step: read what is outstanding, tick the confirmations and press Confirm and move. It is refused, with nothing changed or granted, if who can open the folders could not be established ("Current access to the folders could not be established"), or while an upload is unfinished (try again when it finishes). If the move is not confirmed, press Check and retry; do not start it again.
+5. If the panel says the job folder could not load, or "could not be checked just now", the app could not tell whether this enquiry uses a job folder: nothing was created or changed. Refresh and try again; tell your manager if it stays.
+
+## Who is responsible for each required file on an enquiry
+- id: sales-required-files
+- area: sales
+- status: published
+- keywords: required files; who is responsible for the file; file owner; file due date; missing file; not applicable; ask for exception; what this does; extension; add the standard list; show more; files that need attention; waiting for the client
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities/[id]
+
+When file accountability is switched on, the enquiry shows Required files: each document to collect has a responsible person, a due date, a status and a separate line for what was seen in Microsoft. It adds no notification and does not read e-mail or WhatsApp.
+
+1. Open the enquiry. Add the standard list adds only the missing standard rows. Press Owner and date on a row to choose the responsible person (they must be active and have Sales access) and the due date. A manager does this.
+2. A row is Waiting for the client or Pending until a file is attached with Attach file; it is shown Missing only when a person confirmed it. Overdue, Nobody is responsible yet and Not checked in Microsoft are listed under Files that need attention. Press Check files now to refresh what Microsoft shows.
+3. A manager who is not responsible for the file uses Record outcome for Not applicable or Confirmed missing, with a reason. The person responsible cannot do this for their own file: use Ask for an exception (not needed, go ahead without it, or more time) with a reason.
+4. A manager who is neither the person asking nor the person responsible decides with Decide exception. With nobody to decide, the request stays waiting for review and nothing is approved by itself. Before you ask or decide, the box shows "What this does". An exception to go ahead without a file leaves the file shown as Missing and it still blocks completion until the owner decides otherwise. If that text cannot be shown, the exception is not offered and nothing is changed.
+5. If the screen says the item was changed by someone else, it has refreshed: look again and repeat. The list says "Showing N of M, most urgent first". Press Show more to load the next page; a long list is never cut off. If more could not load it says so and nothing was changed: try again.

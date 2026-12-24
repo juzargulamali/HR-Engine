@@ -16,8 +16,8 @@ export interface DocumentRow {
   /** The daily job's stored status (employee documents only). */
   trackedStatus: string | null;
   removed: boolean;
-  url: string | null;
-  urlFailed: boolean;
+  /** Whether a file is stored. No link is made when the page renders: it is issued on click, for that one document, by openDocumentLink(). */
+  hasFile: boolean;
   createdAt: string;
 }
 
@@ -27,7 +27,7 @@ const humanise = (t: string) => { const s = t.replace(/_/g, " "); return s.charA
 
 /**
  * Reads both document tables for one employee, each only when the viewer may see it (the same gates the two earlier sections used) and still through row level
- * security. Links are 5-minute signed URLs from the private buckets, exactly as before. A failed read is reported per source, never shown as "no documents".
+ * security. No file link is created here: a short-lived link is issued only when the person presses View / Download (lib/actions/documentLinks.ts). A failed read is reported per source, never shown as "no documents".
  */
 export async function loadDocuments(opts: { employeeId: string; canSeeDocuments: boolean; canSeeIdentity: boolean; today: string }): Promise<DocumentsData> {
   const supabase = await createClient();
@@ -39,22 +39,18 @@ export async function loadDocuments(opts: { employeeId: string; canSeeDocuments:
     const { data, error } = await supabase.from("employee_documents").select("id, document_type, expiry_date, status, file_path, deleted_at, created_at").eq("employee_id", opts.employeeId).order("created_at", { ascending: false });
     if (error) employeeDocumentsFailed = true;
     else {
-      rows.push(...(await Promise.all((data ?? []).map(async (d) => {
-        let url: string | null = null; let urlFailed = false;
-        if (d.file_path) { const r = await supabase.storage.from("employee-documents").createSignedUrl(d.file_path, 300); url = r.data?.signedUrl ?? null; urlFailed = !!r.error; }
-        return { id: d.id, store: "employee" as const, storedType: d.document_type, label: ruleFor("employee", d.document_type)?.label ?? humanise(d.document_type), number: null, expiryDate: d.expiry_date, state: expiryState(d.expiry_date, opts.today), trackedStatus: d.status, removed: Boolean(d.deleted_at), url, urlFailed, createdAt: d.created_at };
-      }))));
+      rows.push(...(data ?? []).map((d) => {
+        return { id: d.id, store: "employee" as const, storedType: d.document_type, label: ruleFor("employee", d.document_type)?.label ?? humanise(d.document_type), number: null, expiryDate: d.expiry_date, state: expiryState(d.expiry_date, opts.today), trackedStatus: d.status, removed: Boolean(d.deleted_at), hasFile: Boolean(d.file_path), createdAt: d.created_at };
+      }));
     }
   }
   if (opts.canSeeIdentity) {
     const { data, error } = await supabase.from("identity_documents").select("id, document_type, document_number, expiry_date, file_path, created_at").eq("employee_id", opts.employeeId).order("created_at", { ascending: false });
     if (error) identityDocumentsFailed = true;
     else {
-      rows.push(...(await Promise.all((data ?? []).map(async (d) => {
-        let url: string | null = null; let urlFailed = false;
-        if (d.file_path) { const r = await supabase.storage.from("identity-documents").createSignedUrl(d.file_path, 300); url = r.data?.signedUrl ?? null; urlFailed = !!r.error; }
-        return { id: d.id, store: "identity" as const, storedType: d.document_type, label: ruleFor("identity", d.document_type)?.label ?? humanise(d.document_type), number: d.document_number, expiryDate: d.expiry_date, state: expiryState(d.expiry_date, opts.today), trackedStatus: null, removed: false, url, urlFailed, createdAt: d.created_at };
-      }))));
+      rows.push(...(data ?? []).map((d) => {
+        return { id: d.id, store: "identity" as const, storedType: d.document_type, label: ruleFor("identity", d.document_type)?.label ?? humanise(d.document_type), number: d.document_number, expiryDate: d.expiry_date, state: expiryState(d.expiry_date, opts.today), trackedStatus: null, removed: false, hasFile: Boolean(d.file_path), createdAt: d.created_at };
+      }));
     }
   }
   // Newest first across both tables; the list groups by type afterwards.

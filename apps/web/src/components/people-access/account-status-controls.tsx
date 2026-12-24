@@ -8,6 +8,9 @@ import {
   getAccountHoldings,
   adminSendPasswordReset,
   checkAccountStatusConsistency,
+  getRehireReviewState,
+  recordRehireAccessReview,
+  type RehireReviewState,
 } from "@/lib/actions/account-status";
 import { describeHoldings, type AccountHoldings } from "@/lib/people-access/holdings";
 import { Alert } from "@/components/ui/alert";
@@ -34,6 +37,9 @@ export function AccountStatusBadge({ status }: { status: AccountStatus }) {
 
 const REASON_HINT = "Do not enter passwords, tokens, or other sensitive information. Maximum 500 characters.";
 const REASON_MAX_LENGTH = 500;
+
+/** Whether the person's employment holds the reactivation back (HR Batch 1, row 93): ended and not rehired, or rehired with the fresh access review still to record. */
+type ReviewState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; review: RehireReviewState };
 
 type HoldingsState = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; holdings: AccountHoldings };
 
@@ -63,6 +69,11 @@ export function AccountStatusControls({
   const [mode, setMode] = useState<"deactivate" | "reactivate" | null>(null);
   const [reason, setReason] = useState("");
   const [holdings, setHoldings] = useState<HoldingsState>({ state: "loading" });
+  const [review, setReview] = useState<ReviewState>({ state: "loading" });
+  const [, startReviewTransition] = useTransition();
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewPending, startRecordTransition] = useTransition();
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const reasonId = useId();
 
   if (isSelf) {
@@ -77,11 +88,30 @@ export function AccountStatusControls({
     });
   }
 
+  function loadReview() {
+    setReview({ state: "loading" });
+    startReviewTransition(async () => {
+      const result = await getRehireReviewState(userId);
+      setReview(result.state ? { state: "ready", review: result.state } : { state: "error", message: result.error ?? "Couldn't check whether this person's employment allows reactivation." });
+    });
+  }
+
+  function recordReview() {
+    const note = reviewNote.trim();
+    if (!note || reviewPending) return;
+    startRecordTransition(async () => {
+      const result = await recordRehireAccessReview(userId, note);
+      setReviewError(result.error);
+      if (!result.error) { setReviewNote(""); loadReview(); }
+    });
+  }
+
   function open(next: "deactivate" | "reactivate") {
     setMode(next);
     setReason("");
     setError(null);
-    if (next === "deactivate") loadHoldings();
+    setReviewError(null);
+    if (next === "deactivate") loadHoldings(); else loadReview();
   }
 
   function close() {
@@ -91,7 +121,10 @@ export function AccountStatusControls({
 
   const trimmed = reason.trim();
   const blockers = holdings.state === "ready" ? holdings.holdings.blockers : [];
-  const canConfirm = !pending && trimmed.length > 0 && trimmed.length <= REASON_MAX_LENGTH && (mode === "reactivate" || (holdings.state === "ready" && blockers.length === 0));
+  // Reactivation is withheld while the check is loading and while the person's employment holds it back. If the check itself failed the button stays available: the database refuses
+  // a reactivation that is not allowed and says why.
+  const heldByEmployment = review.state === "loading" || (review.state === "ready" && (review.review.employmentEnded || review.review.reviewRequired));
+  const canConfirm = !pending && trimmed.length > 0 && trimmed.length <= REASON_MAX_LENGTH && (mode === "reactivate" ? !heldByEmployment : holdings.state === "ready" && blockers.length === 0);
 
   function confirm() {
     if (!mode || !canConfirm) return;
@@ -120,6 +153,9 @@ export function AccountStatusControls({
         <div role="group" aria-label={mode === "deactivate" ? "Deactivate this account" : "Reactivate this account"} className="basis-full space-y-3 rounded-md border border-border p-3">
           <p className="text-sm font-semibold">{mode === "deactivate" ? "Deactivate this account" : "Reactivate this account"}</p>
           {mode === "deactivate" ? <HoldingsPanel holdings={holdings} onRetry={loadHoldings} /> : null}
+          {mode === "reactivate" ? (
+            <ReviewPanel review={review} onRetry={loadReview} note={reviewNote} onNote={setReviewNote} onRecord={recordReview} pending={reviewPending} error={reviewError} />
+          ) : null}
           <div className="space-y-1.5">
             <Label htmlFor={reasonId}>Reason (required)</Label>
             <Textarea id={reasonId} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={REASON_MAX_LENGTH} rows={3} aria-describedby={`${reasonId}-hint`} />
@@ -205,4 +241,44 @@ function HoldingsPanel({ holdings, onRetry }: { holdings: HoldingsState; onRetry
       <p className="text-sm text-muted-foreground">From now on new requests skip this person, and they can no longer be picked as a project manager, team head or approver.</p>
     </div>
   );
+}
+
+/**
+ * Shown when reactivating. An account whose owner's employment has ended cannot be reactivated until HR records a rehire; after a rehire nothing the person held before is restored
+ * automatically, so a System Administrator first reviews the roles and module access (on their own tabs) and records that review here. The database enforces both.
+ */
+function ReviewPanel({ review, onRetry, note, onNote, onRecord, pending, error }: {
+  review: ReviewState; onRetry: () => void; note: string; onNote: (v: string) => void; onRecord: () => void; pending: boolean; error: string | null;
+}) {
+  const noteId = useId();
+  if (review.state === "loading") return <p role="status" className="text-sm text-muted-foreground">Checking this person&apos;s employment…</p>;
+  if (review.state === "error") {
+    return (
+      <Alert variant="destructive">
+        {review.message} If you reactivate anyway, the database still refuses an account whose employment has ended or whose access review is missing.{" "}
+        <button type="button" className="font-medium underline underline-offset-2" onClick={onRetry}>Try again</button>
+      </Alert>
+    );
+  }
+  const r = review.review;
+  if (r.employmentEnded) {
+    return <Alert variant="destructive">This person&apos;s employment has ended and they have not been rehired, so the account cannot be reactivated. HR records a rehire on the employee&apos;s profile first.</Alert>;
+  }
+  if (r.reviewRequired) {
+    return (
+      <div className="space-y-2" data-testid="rehire-access-review">
+        <Alert variant="warning">
+          This person was rehired{r.rehireStartDate ? ` (new start date ${r.rehireStartDate})` : ""}. Nothing they held before was restored or removed automatically. Review their roles and module access on the Roles and Module access tabs, change what no longer applies, then record the review here. The account can be reactivated only after that.
+        </Alert>
+        <div className="space-y-1.5">
+          <Label htmlFor={noteId}>What you reviewed and decided (required)</Label>
+          <Textarea id={noteId} value={note} onChange={(e) => onNote(e.target.value)} maxLength={REASON_MAX_LENGTH} rows={2} />
+        </div>
+        {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
+        <Button type="button" size="sm" variant="outline" disabled={pending || note.trim().length === 0} onClick={onRecord}>{pending ? "Recording…" : "Record access review"}</Button>
+      </div>
+    );
+  }
+  if (r.reviewedAt) return <p className="text-sm text-muted-foreground">The access review for this person&apos;s rehire is recorded. The account can be reactivated.</p>;
+  return null;
 }

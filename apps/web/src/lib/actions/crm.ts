@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { companyTimeZone, isValidTimeZone, findLikelyDuplicates, validateCrmLink, type DuplicateCandidate, type DuplicateMatch, CRM_CAPABILITIES } from "@enginious-hr/domain";
-import { prepareWorkspaceQuietly } from "@/lib/m365/provision";
+import { fm1PlanWinQuietly, fm1PrepareContainerQuietly, prepareWorkspaceQuietly } from "@/lib/m365/provision";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
 import { friendlyCrmError } from "@/lib/crm/errors";
@@ -210,7 +210,7 @@ function parseCreateResult(raw: unknown): { id: string; created: boolean; existi
 
 /** What follows a NEW enquiry, whichever function created it: the optional event link, then where the person lands. Always redirects. */
 async function afterCreate(supabase: Awaited<ReturnType<typeof createClient>>, formData: FormData, d: CreateInput, id: string): Promise<never> {
-  await prepareWorkspaceQuietly("enquiry", id);
+  if (!(await fm1PrepareContainerQuietly(id))) await prepareWorkspaceQuietly("enquiry", id);   // FM1 job folder when it applies (no fallback to the old route once it does), else exactly as before
   // The optional Event / Exhibition: its own function (crm_set_opportunity_edition) links it. The enquiry exists either way; if the link is refused (for example the
   // person created it for a colleague, and only the owner or a founder may link) the person lands on the enquiry, which says so and where to link it.
   let linkFailed = false;
@@ -355,6 +355,7 @@ export async function markWon(_prev: ActionState, formData: FormData): Promise<A
   { const stale = await staleMessage(supabase, p.data.id, p.data.expectedVersion); if (stale) return { error: stale }; }
   const { error } = await supabase.rpc("crm_mark_won", { p_id: p.data.id, p_evidence_type: p.data.evidenceType, p_evidence_reference: p.data.evidenceReference, p_evidence_date: p.data.evidenceDate, p_note: p.data.note ?? null, p_expected_version: p.data.expectedVersion ?? null });
   if (error) return fail(error.message);
+  await fm1PlanWinQuietly(p.data.id);                                                        // the confirmed win: record the plan to Projects in Progress (database only; the person confirms any move later)
   refresh(p.data.id);
   // From a dialog (side panel, board) the person stays where they are; the page behind refreshes with the new stage.
   if (formData.get("after") === "stay") return { error: null };

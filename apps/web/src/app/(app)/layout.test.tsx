@@ -10,7 +10,11 @@ vi.mock("@/lib/log", () => ({ logServerError: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn(), useRouter: () => ({ refresh: () => undefined, replace: () => undefined }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: (n: string) => (n === "sidebar-collapsed" ? { value: "1" } : undefined) }) }));
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase(tables) }));
+let rpcs: Record<string, FakeResult | (() => FakeResult)> = {};
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => fakeSupabase(tables, rpcs) }));
+const blockSignIn = vi.fn(async (_userId: string) => true);
+vi.mock("@/lib/auth/sign-in-block", () => ({ blockSignIn: (userId: string) => blockSignIn(userId) }));
+vi.mock("@/lib/actions/auth", () => ({ signOut: async () => undefined }));
 let session: Record<string, unknown> = {};
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => session }));
 let probes = { projects: {}, inventory: {}, budget: {} } as Record<string, Record<string, unknown>>;
@@ -37,6 +41,8 @@ beforeEach(() => {
   probes = { projects: {}, inventory: {}, budget: {} };
   waitingResult = { state: "ok", count: 0 };
   waitingCalls.mockClear();
+  rpcs = {};
+  blockSignIn.mockClear();
   tables = {
     approvals: { data: [], error: null, count: 0 },
     crm_company_grants: rows([]),
@@ -135,5 +141,52 @@ describe("App layout", () => {
       expect(html).toContain('data-clock-failed="true"');
       expect(html).toContain("page body");
     });
+  });
+});
+
+// HR Batch 1, row 93: the access cutoff of an ended employment is applied on the person's own session, on every page load of the signed-in shell.
+describe("App layout: access cutoff in an existing session", () => {
+  it("an account the database says is no longer active gets the 'access has ended' page: no shell and no page content", async () => {
+    rpcs = { session_employment_check: { data: { active: false, cutoff_applied: true, user_id: "u1" }, error: null } };
+    const html = await render();
+    expect(html).toContain("Your access has ended");
+    expect(html).toContain("Sign out");
+    expect(html).not.toContain("page body");
+    expect(html).not.toContain("data-pending");
+    expect(blockSignIn).toHaveBeenCalledWith("u1");
+  });
+
+  it("access held by the employment record while the account row is still active (cutoff due but not applied or blocked; rehired and not yet reviewed): the same page, and NO sign-in block", async () => {
+    rpcs = { session_employment_check: { data: { active: false, cutoff_applied: false, user_id: "u1", account_active: true, access_held: true, continuity_admin: false }, error: null } };
+    const html = await render();
+    expect(html).toContain("Your access has ended");
+    expect(html).toContain("Sign out");
+    expect(html).not.toContain("page body");
+    expect(html).not.toContain("data-pending");
+    expect(blockSignIn).not.toHaveBeenCalled();
+  });
+
+  it("an active account is drawn as before and no sign-in block is attempted", async () => {
+    rpcs = { session_employment_check: { data: { active: true, cutoff_applied: false, user_id: "u1" }, error: null } };
+    const html = await render();
+    expect(html).toContain("page body");
+    expect(html).not.toContain("Your access has ended");
+    expect(blockSignIn).not.toHaveBeenCalled();
+  });
+
+  it("a failed check (or a database without the function) lets the page continue: it never locks everyone out", async () => {
+    rpcs = { session_employment_check: failing() };
+    expect(await render()).toContain("page body");
+    rpcs = { session_employment_check: { data: null, error: { message: "function does not exist", code: "PGRST202" } } };
+    expect(await render()).toContain("page body");
+    expect(blockSignIn).not.toHaveBeenCalled();
+  });
+
+  it("the page is still withheld when the sign-in block cannot be placed", async () => {
+    rpcs = { session_employment_check: { data: { active: false, cutoff_applied: false }, error: null } };
+    blockSignIn.mockResolvedValueOnce(false);
+    const html = await render();
+    expect(html).toContain("Your access has ended");
+    expect(html).not.toContain("page body");
   });
 });

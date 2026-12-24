@@ -102,7 +102,7 @@ describe("AttachIdentityFile", () => {
 });
 
 describe("DocumentsList: where Attach file appears", () => {
-  const row = (over: Partial<DocumentRow>): DocumentRow => ({ id: D, store: "identity", storedType: "emirates_id", label: "Emirates ID", number: "784-1", expiryDate: "2031-05-01", state: "valid", trackedStatus: null, removed: false, url: null, urlFailed: false, createdAt: "2026-11-16T15:49:00Z", ...over });
+  const row = (over: Partial<DocumentRow>): DocumentRow => ({ id: D, store: "identity", storedType: "emirates_id", label: "Emirates ID", number: "784-1", expiryDate: "2031-05-01", state: "valid", trackedStatus: null, removed: false, hasFile: false, createdAt: "2026-11-16T15:49:00Z", ...over });
   const list = (rows: DocumentRow[], canEditIdentity = true) => render(<DocumentsList employeeId="e1" rows={rows} canEditEmployeeDocuments canEditIdentity={canEditIdentity} />);
 
   it("is on an identity row that says 'No file attached', for an HR Admin", () => {
@@ -110,12 +110,12 @@ describe("DocumentsList: where Attach file appears", () => {
     expect(screen.getByText("No file attached")).toBeTruthy();
     expect(screen.getByTestId(`attach-file-open-${D}`)).toBeTruthy();
   });
-  it("is not on an identity row that has a file, one whose link failed, a removed row, an employee document, or for a viewer who cannot manage identity documents", () => {
-    list([row({ url: "https://example.test/f" })]);
+  it("is not on an identity row that has a file, a removed row, an employee document, or for a viewer who cannot manage identity documents", () => {
+    list([row({ hasFile: true })]);
     expect(screen.queryByTestId(`attach-file-open-${D}`)).toBeNull();
-    cleanup();
-    list([row({ urlFailed: true })]);
-    expect(screen.queryByTestId(`attach-file-open-${D}`)).toBeNull();
+    // The file link is not in the page: there is a button that asks for it, and no address to copy.
+    expect(screen.getByTestId(`open-document-${D}`).textContent).toBe("View / Download");
+    expect(document.querySelector("a[href^='http']")).toBeNull();
     cleanup();
     list([row({ removed: true })]);
     expect(screen.queryByTestId(`attach-file-open-${D}`)).toBeNull();

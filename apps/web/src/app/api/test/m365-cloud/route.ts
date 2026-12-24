@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   const allowed = process.env.M365_LOCAL_TEST_ADAPTER === "1" && !process.env.VERCEL && !!process.env.CRON_SECRET && req.headers.get("x-local-test") === process.env.CRON_SECRET;
   if (!allowed) return new NextResponse("Not found", { status: 404 });
   const cloud = localTestCloud(process.env.M365_DRIVE_ID);
-  const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number };
+  const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number; method?: string; address?: string; headers?: Record<string, string>; bodyBase64?: string | null; partId?: string; part?: number; parts?: number; materialise?: boolean; polls?: number; kind?: string; failOp?: string; status?: number; times?: number; lostReply?: boolean; lostSuccess?: boolean; readable?: boolean; complete?: boolean; entryKind?: string; entryId?: string };
   const walk = async (segs: string[]) => {
     let cur = cloud.rootId;
     if (segs[0] === "Protected") { cur = cloud.protectedRootId; segs = segs.slice(1); }   // the Protected root is a sibling of the working root inside the library
@@ -35,6 +35,32 @@ export async function POST(req: Request) {
       case "remove": cloud.remove(b.id!); return NextResponse.json({ ok: true });
       case "meta": { const parent = await walk(b.path ?? []); const it = cloud.putMeta(parent, b.name!, b.size ?? 0); return NextResponse.json({ id: it.id }); }
       case "pageSize": cloud.pageSize = b.pageSize ?? 200; return NextResponse.json({ ok: true });
+      // HARNESS BRIDGE (test only, same guard as above): the browser's PUT to the fictional upload address is handed to the stand-in, which answers exactly as Microsoft's upload address would (slice rules, conflict fail). The bytes pass through THIS test route only, never through an application route.
+      // A slice larger than the framework's 10 MB request limit for this route arrives in parts (partId, part, parts); the stand-in sees ONE request when the last part lands.
+      case "upload": {
+        let body: Uint8Array | null = b.bodyBase64 ? new Uint8Array(Buffer.from(b.bodyBase64, "base64")) : null;
+        if ((b.parts ?? 1) > 1) {
+          const held = (globalThis as unknown as { __m365Parts?: Map<string, Buffer[]> }); held.__m365Parts ??= new Map();
+          const arr = held.__m365Parts.get(b.partId ?? "") ?? []; arr[b.part ?? 0] = Buffer.from(body ?? []); held.__m365Parts.set(b.partId ?? "", arr);
+          if (arr.filter(Boolean).length < (b.parts ?? 1)) return NextResponse.json({ status: 0, json: null, partial: true });
+          held.__m365Parts.delete(b.partId ?? ""); body = new Uint8Array(Buffer.concat(arr));
+        }
+        const r = await cloud.handleUploadRequest(b.method ?? "PUT", b.address ?? "", b.headers ?? {}, body); return NextResponse.json({ status: r.status, json: r.json ?? null });
+      }
+      // the fictional download address answered as Microsoft's pre-authenticated address would (bytes go back to the browser harness for comparison)
+      case "download": { const r = cloud.handleDownloadRequest(b.address ?? ""); return NextResponse.json({ status: r.status, bytesBase64: r.bytes ? Buffer.from(r.bytes).toString("base64") : null }); }
+      // read-out of the stand-in counters: bytes the SERVER read from Microsoft (relayed), bytes the browser PUT or fetched directly, calls by kind
+      case "counters": { const calls: Record<string, number> = {}; for (const r of cloud.requests) calls[r] = (calls[r] ?? 0) + 1; return NextResponse.json({ bytesRelayedThroughServer: cloud.bytesRelayedThroughServer, directUploadBytes: cloud.directUploadBytes, directDownloadBytes: cloud.directDownloadBytes, calls, activeUploadSessions: cloud.activeUploadSessions }); }
+      // make the next server-side copies asynchronous (the copy appears only when it completes) and keep them pending for N status polls; "settle" lets pending copies land
+      case "copyMode": cloud.copyMaterialisesAtCompletion = !!b.materialise; cloud.copyPollsUntilDone = b.polls ?? 1; return NextResponse.json({ ok: true });
+      case "settle": cloud.settleCopies(); return NextResponse.json({ ok: true });
+      // inject a fault into the next upload-address requests of one method (a refused or dropped request, or a LOST REPLY: the request took effect, only the answer was lost)
+      case "failUpload": cloud.failNextUpload({ method: (b.method ?? "PUT") as "PUT" | "GET" | "DELETE", kind: (b.kind === "status" ? "status" : "network"), status: b.status, times: b.times ?? 1, lostReply: !!b.lostReply }); return NextResponse.json({ ok: true });
+      // inject a fault into the stand-in's own read operations (getItem, listChildren, ...): a temporary Microsoft read error, thrown N times (local test only, same guard)
+      case "failNext": cloud.failNext({ op: b.failOp ?? "getItem", kind: (b.kind === "throttled" || b.kind === "timeout" ? b.kind : "unavailable") as "timeout" | "throttled" | "unavailable", times: b.times ?? 1, ...(b.lostSuccess ? { lostSuccess: true } : {}) }); return NextResponse.json({ ok: true });
+      // FM proof (same guard): the identity of an item by id (name, parent) so a proof can show the SAME folder id before and after a move; a lost-success fault; a permission view the move guard must refuse to trust
+      case "item": { const it = await cloud.getItem(b.id!); return NextResponse.json({ item: it ? { id: it.id, name: it.name, parentId: it.parentId, isFolder: it.isFolder } : null }); }
+      case "permissions": cloud.setPermissions(b.id!, { readable: b.readable !== false, complete: b.complete !== false, entries: b.entryKind === "link" || b.entryKind === "unknown" ? [{ kind: b.entryKind, roles: ["read"] }] : b.entryKind === "group" ? [{ kind: "group", id: b.entryId ?? "g-extra", roles: ["read", "write"] }] : [] });   // "group": a named writer group (QA2: an extra writer on a child) return NextResponse.json({ ok: true });
       case "requests": return NextResponse.json({ requests: cloud.requests.length });
       default: return NextResponse.json({ error: "unknown op" }, { status: 400 });
     }

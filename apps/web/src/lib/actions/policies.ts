@@ -163,11 +163,39 @@ export async function addHoliday(_prevState: ActionState, formData: FormData): P
   return { error: null };
 }
 
+const confirmCalendarSchema = z.object({ countryCode: z.string().length(2), year: z.coerce.number().int().min(2000).max(2100) });
+
+/**
+ * HR Batch 1 round 2 (Q10, LEAVE-16): HR confirms that the public holiday calendar of one country and year is complete as it stands (hr_confirm_leave_calendar).
+ * Until then, and again after any later change to that year's holidays or to the working week, leave that is counted around public holidays cannot be counted for
+ * that year. The database decides who may confirm (the people who may enter the holidays) and refuses a year with nothing entered.
+ */
+export async function confirmHolidayCalendar(countryCode: string, year: number): Promise<{ error: string | null }> {
+  const parsed = confirmCalendarSchema.safeParse({ countryCode, year });
+  if (!parsed.success) return { error: "Choose the country and year to confirm. Nothing was saved." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("hr_confirm_leave_calendar", { p_country_code: parsed.data.countryCode, p_year: parsed.data.year, p_note: null });
+  revalidatePath("/holidays");
+  if (!error) return { error: null };
+  const m = error.message ?? "";
+  if (/^Only an HR Admin who manages public holidays/i.test(m) || /^No public holiday is entered for \d{4} yet/i.test(m)) return { error: m };
+  return { error: "The calendar could not be confirmed. Nothing was saved. Reload the page and try again." };
+}
+
+/**
+ * Removes one public holiday and reports what really happened (LEAVE-17). A delete that row-level security filters out, or one for a holiday
+ * that is already gone, removes nothing and returns no error from the database: it used to be reported as a success. The deleted row is asked
+ * back, so "removed" is said only when a row was actually removed.
+ */
 export async function deleteHoliday(holidayId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { error } = await supabase.from("public_holidays").delete().eq("id", holidayId);
+  const { data, error } = await supabase.from("public_holidays").delete().eq("id", holidayId).select("id");
   revalidatePath("/holidays");
-  return { error: error?.message ?? null };
+  if (error) return { error: "The holiday could not be removed. Nothing was changed. Try again." };
+  if (!data || data.length === 0) {
+    return { error: "Nothing was removed. The holiday is no longer in the list, or you are not permitted to remove it. Refresh the page to see the current list." };
+  }
+  return { error: null };
 }
 
 export interface Phase2bDraftResult {

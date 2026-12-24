@@ -144,7 +144,9 @@ describe("account security controls", () => {
     it("rejects an anonymous caller", async () => {
       await expect(
         db.asUser(null, (query) => query("select set_account_status($1, 'deactivated', 'reason')", [USER_PLAIN])),
-      ).rejects.toThrow("Only a System Administrator");
+      // Since HR Batch 1 row 93 (migration 20270126000500) anon holds no EXECUTE on set_account_status at all, so the refusal now comes from the access list, before the function's
+      // own "Only a System Administrator" check (which is unchanged and still refuses every signed-in person who is not one: the tests around this one).
+      ).rejects.toThrow("permission denied for function set_account_status");
     });
 
     it("rejects a blank reason", async () => {

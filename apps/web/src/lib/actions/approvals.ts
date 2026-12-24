@@ -47,8 +47,9 @@ export async function resolveInitialApprover(
     .single();
   if (!step) return { error: "This workflow has no first step configured. Contact HR Admin." };
 
-  // CEO/CTO applicants (decision 19): their leave needs no approver — the
-  // database approves it on submission — and their reimbursement claims go
+  // CEO/CTO applicants (decision 19; HR Batch 1 correction, Q13): the database routes their leave itself — processed on submission only for a CEO or CTO
+  // for all companies, otherwise sent to another all-companies CEO or CTO, or kept for HR to name a reviewer — so this pre-check never refuses them for
+  // "no manager". Their reimbursement claims go
   // straight to Finance. Mirrors create_initial_approval(); this pre-check just
   // has to agree with it so a CEO is never refused for "no manager".
   const isExecutive =
@@ -59,6 +60,24 @@ export async function resolveInitialApprover(
     return { workflowId: workflow.id, approverId: requesterUserId };
   }
   const approverType = isExecutive ? "role:finance" : step.approver_type;
+
+  // A payroll run's first step never goes to the person submitting it: the database picks the longest-standing OTHER eligible holder of the
+  // role (create_initial_approval, HR Batch 1). This pre-check agrees with it: with two Finance holders either can submit; with one, the
+  // message says what is needed and who arranges it, before anything is written.
+  if (entityType === "payroll_export_run") {
+    const other = await supabase.rpc("resolve_approver_for_company_excluding", { p_approver_type: approverType, p_company_id: companyId, p_exclude_user: requesterUserId });
+    const notInstalled = !!other.error && (other.error.code === "42883" || other.error.code === "PGRST202");
+    if (other.error && !notInstalled) return { error: "Couldn’t check who approves this payroll run. Nothing was changed. Try again." };
+    if (!notInstalled) {
+      if (other.data) return { workflowId: workflow.id, approverId: other.data };
+      const { data: anyHolder } = await supabase.rpc("resolve_approver_for_company", { p_approver_type: approverType, p_company_id: companyId });
+      if (anyHolder) {
+        const who = approverType === "role:finance" ? "Finance" : approverType === "role:ceo" ? "executive" : approverType === "role:hr_admin" ? "HR" : approverType.replace("role:", "").replace(/_/g, " ");
+        return { error: `This payroll run needs a second authorised ${who} person for this company to approve it, and you are the only one. Nothing was sent. A System Administrator can give that role for this company to an alternate in People & Access, HR roles.` };
+      }
+      return { error: "No approver could be resolved (e.g. no manager assigned, or no one holds the required role). Contact HR Admin." };
+    }
+  }
 
   const { data: approverId } =
     entityType === "payroll_export_run"
@@ -131,5 +150,10 @@ export async function decideApproval(input: { approvalId: string; decision: "app
   const closed = withdrawn || (approvalAfter && approvalAfter.decision !== "pending") || /already been decided|no longer waiting for a decision|no longer exists/.test(error.message);
   if (withdrawn) return { error: "This request was cancelled by the person who sent it, so there is nothing to decide. Your list has been updated.", stale: "withdrawn" as const };
   if (closed) return { error: "This request was already decided or closed, so nothing was changed. Your list has been updated.", stale: "closed" as const };
+  // Annual Leave whose balance on record covers the days but is not confirmed by HR: held, never a shortfall (hint advance_confirmation_needed).
+  if ((error as { hint?: string }).hint === "advance_confirmation_needed") return { error: LEAVE_CONFIRMATION_NEEDED };
   return { error: error.message };
 }
+
+/** Said on the approve button's refusal when HR's confirmation of the Annual Leave balance is missing. Nothing was approved or taken off. */
+const LEAVE_CONFIRMATION_NEEDED = "Next: HR confirms this Annual Leave balance, then you can approve. The balance on record is provisional. Nothing was approved or taken off.";

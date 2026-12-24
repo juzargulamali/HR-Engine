@@ -7,12 +7,27 @@
  * §2.4), never in this function — a Poland-only notice-pay rule and a
  * UAE-style tiered gratuity rule are both just a different `tiers` array.
  *
+ * The saved, reviewed statement is worked out by the database (migration
+ * 20270126000800, fss_evaluate), which applies the same tier arithmetic and
+ * shows a figure only when a reviewer has validated the method for the
+ * company and country. This function remains the reference for that
+ * arithmetic; it never returns zero for a missing policy.
+ *
  * Deliberately simple and country-agnostic: the tiered "N days of the daily
  * rate per year of service, up to a threshold, then a different rate after
  * it" shape covers UAE-style gratuity structurally, but is NOT a verified
  * implementation of any specific country's law — same disclaimer as the
  * seeded draft policies in supabase/seed.sql. Legal review before go-live.
  */
+
+import { addMonthsClamped } from "./addMonthsClamped";
+import {
+  completedMonthsBetween,
+  computeAnnualLeaveEntitlementToDate,
+  computePolandAnnualLeaveEntitlementAtTermination,
+  explainPolandTerminationEntitlementBlock,
+  type FteFractionPeriod,
+} from "./annualLeaveEntitlement";
 
 export interface EosbTier {
   /** Years of service this tier's rate applies up to, or null for the open-ended final tier. */
@@ -53,10 +68,12 @@ export interface FinalSettlementInput {
 export interface FinalSettlementResult {
   yearsOfService: number;
   leaveEncashmentAmount: number;
-  eosbAmount: number;
+  /** null = withheld: no end-of-service policy was supplied. A missing method is never shown as zero. */
+  eosbAmount: number | null;
   pendingReimbursementsAmount: number;
   loanDeductionsAmount: number;
-  totalAmount: number;
+  /** null whenever a component is withheld: a total that leaves a component out is not a total. */
+  totalAmount: number | null;
 }
 
 const DAYS_PER_YEAR = 365.25;
@@ -66,8 +83,8 @@ function computeYearsOfService(hireDate: string, terminationDate: string): numbe
   return Math.max(0, days / DAYS_PER_YEAR);
 }
 
-function computeEosbAmount(yearsOfService: number, dailyRate: number, policy: EosbPolicyPayload | null): number {
-  if (!policy || policy.tiers.length === 0) return 0;
+function computeEosbAmount(yearsOfService: number, dailyRate: number, policy: EosbPolicyPayload | null): number | null {
+  if (!policy || policy.tiers.length === 0) return null;
 
   let remainingYears = yearsOfService;
   let yearsConsumed = 0;
@@ -102,6 +119,149 @@ export function computeFinalSettlement(input: FinalSettlementInput): FinalSettle
     eosbAmount,
     pendingReimbursementsAmount,
     loanDeductionsAmount,
-    totalAmount: round2(leaveEncashmentAmount + eosbAmount + pendingReimbursementsAmount - loanDeductionsAmount),
+    totalAmount: eosbAmount === null ? null : round2(leaveEncashmentAmount + eosbAmount + pendingReimbursementsAmount - loanDeductionsAmount),
   };
 }
+
+// -----------------------------------------------------------------------------
+// Exit leave: what is due through the last employment date, against what was credited
+// -----------------------------------------------------------------------------
+
+/** Shown wherever the repository holds no validated rule for a figure. Never replaced by a number. */
+export const SETTLEMENT_METHOD_NOT_VALIDATED = "method not validated: local payroll reviewer and HR owner to confirm";
+
+export interface ExitLeaveLedgerRow {
+  id: string;
+  /** leave_ledger.txn_date ('YYYY-MM-DD'). */
+  txnDate: string;
+  entryType: string;
+  amountDays: number;
+  referenceType: string | null;
+  reversalOfId: string | null;
+}
+
+export interface ExitLeaveReconciliationInput {
+  countryCode: string;
+  /** First day of the CURRENT employment period. Entries dated before it belong to an earlier period and are never counted again. */
+  periodStart: string;
+  /** The effective last employment date; null when it is not recorded. */
+  lastEmploymentDate: string | null;
+  /** Poland only: contract history, as the entitlement calculator needs it. */
+  fteFractionHistory?: readonly FteFractionPeriod[];
+  /** Every Annual Leave ledger row for the person (all periods). */
+  ledgerRows: readonly ExitLeaveLedgerRow[];
+}
+
+export interface ExitLeaveReconciliation {
+  /** 'reconciled' = credits equal what is due; 'difference' = they differ (HR reconciles; nothing is posted automatically); 'needs_reconciliation' = it could not be compared. */
+  status: "reconciled" | "difference" | "needs_reconciliation";
+  /** Net ledger balance of the current employment period only. */
+  balanceDays: number;
+  /** Net days dated before the current period: reported apart, never added to the figure. */
+  earlierPeriodDays: number;
+  /** What the country's posting rule gives through the last day, or null when it cannot be derived. */
+  entitlementThroughExit: number | null;
+  /** Entitlement credits posted inside the current period, or null when the record cannot be classified. */
+  creditedDays: number | null;
+  /** entitlementThroughExit - creditedDays: positive = earned and not posted; negative = posted and not earned. */
+  differenceDays: number | null;
+  /** UAE and Saudi Arabia: the days after the last whole step the rule credits. The repository holds no validated rule for them, so there is no number. */
+  partPeriod: { from: string; to: string; note: string } | null;
+  reasons: string[];
+}
+
+const EXIT_LEAVE_GRANT_TYPES = new Set(["accrual", "carryover"]);
+const isExitLeaveGrant = (r: ExitLeaveLedgerRow) => EXIT_LEAVE_GRANT_TYPES.has(r.entryType) || (r.entryType === "adjustment" && r.referenceType === "termination_settlement");
+
+/**
+ * Compares the Annual Leave a leaver is due through the last employment date with what the ledger credited, for one employment period.
+ * It posts nothing and returns no money figure. The entitlement comes from the same calculators the monthly posting uses (UAE, Saudi Arabia) and
+ * from Poland's through-exit-date proportional calculation; any other country, a missing date, or a ledger that cannot be classified gives
+ * 'needs_reconciliation' with the reason, never zero. The database applies the same comparison when it builds the statement (fss_collect).
+ */
+export function reconcileExitLeave(input: ExitLeaveReconciliationInput): ExitLeaveReconciliation {
+  const { countryCode, periodStart, lastEmploymentDate } = input;
+  const inPeriod = input.ledgerRows.filter((r) => r.txnDate >= periodStart);
+  const earlier = input.ledgerRows.filter((r) => r.txnDate < periodStart);
+  const sum = (rows: readonly ExitLeaveLedgerRow[]) => Math.round(rows.reduce((t, r) => t + r.amountDays, 0) * 100) / 100;
+  const reasons: string[] = [];
+  const result: ExitLeaveReconciliation = {
+    status: "needs_reconciliation",
+    balanceDays: sum(inPeriod),
+    earlierPeriodDays: sum(earlier),
+    entitlementThroughExit: null,
+    creditedDays: null,
+    differenceDays: null,
+    partPeriod: null,
+    reasons,
+  };
+  if (earlier.length > 0) reasons.push(`${result.earlierPeriodDays} day(s) dated before this employment period are not included; payment is not tracked in OS, so HR and Finance must reconcile them`);
+
+  if (!lastEmploymentDate) {
+    reasons.push("the last employment date is not recorded");
+    return result;
+  }
+  if (lastEmploymentDate < periodStart) {
+    reasons.push("the last employment date is before the start of the employment period");
+    return result;
+  }
+
+  if (countryCode === "AE" || countryCode === "SA") {
+    result.entitlementThroughExit = computeAnnualLeaveEntitlementToDate({ countryCode, hireDate: periodStart, asOfDate: lastEmploymentDate });
+    const months = completedMonthsBetween(periodStart, lastEmploymentDate);
+    const lastStep = countryCode === "AE" && months < 12 ? addMonthsClamped(periodStart, months) : addMonthsClamped(periodStart, Math.floor(months / 12) * 12);
+    if (lastStep < lastEmploymentDate) result.partPeriod = { from: lastStep, to: lastEmploymentDate, note: SETTLEMENT_METHOD_NOT_VALIDATED };
+  } else if (countryCode === "PL") {
+    const plInput = { hireDate: periodStart, terminationDate: lastEmploymentDate, fteFractionHistory: input.fteFractionHistory };
+    result.entitlementThroughExit = computePolandAnnualLeaveEntitlementAtTermination(plInput);
+    if (result.entitlementThroughExit === null) reasons.push(explainPolandTerminationEntitlementBlock(plInput) ?? "the Poland entitlement could not be determined");
+  } else {
+    reasons.push(`leave entitlement for ${countryCode}: ${SETTLEMENT_METHOD_NOT_VALIDATED}`);
+  }
+
+  // Credits: the same classification the monthly posting uses. A manual adjustment or an opening balance is not a credit and makes the record unclassifiable.
+  const byId = new Map(input.ledgerRows.map((r) => [r.id, r]));
+  let credited = 0;
+  let classifiable = true;
+  for (const r of inPeriod) {
+    if (isExitLeaveGrant(r)) credited += r.amountDays;
+    else if (r.entryType === "adjustment") {
+      classifiable = false;
+      reasons.push("the leave record holds an opening balance or a manual adjustment that HR has not confirmed");
+    } else if (r.entryType === "reversal") {
+      const original = r.reversalOfId ? byId.get(r.reversalOfId) : undefined;
+      if (!original) {
+        classifiable = false;
+        reasons.push("the leave record holds a reversal whose original entry cannot be found");
+      } else if (isExitLeaveGrant(original)) credited += r.amountDays;
+    }
+  }
+  if (classifiable) result.creditedDays = Math.round(credited * 100) / 100;
+
+  if (result.entitlementThroughExit !== null && result.creditedDays !== null) {
+    result.differenceDays = Math.round((result.entitlementThroughExit - result.creditedDays) * 100) / 100;
+    result.status = result.differenceDays === 0 ? "reconciled" : "difference";
+  }
+  return result;
+}
+
+/** Plain names for the groups of inputs a saved statement version records (the database reports which groups changed since a version was saved). */
+export const SETTLEMENT_INPUT_LABELS: Record<string, string> = {
+  employee: "employment dates or status",
+  compensation: "pay",
+  compensation_records: "pay records",
+  leave: "the leave record or its confirmation",
+  rate_input: "the daily rate entered for exit leave",
+  claims: "claims or their payroll run",
+  loans: "loans or cash advances",
+  eosb_policy: "the end-of-service policy",
+  validations: "a validated method",
+};
+
+/** Plain status of a saved statement version. "Approved" is a liability decision only: nothing here says anything was paid. */
+export const SETTLEMENT_VERSION_STATUS_LABELS: Record<string, string> = {
+  hr_confirmed: "HR confirmed: waiting for the Finance check",
+  finance_checked: "Finance checked: waiting for executive approval",
+  approved: "Approved liability (payment not tracked in OS)",
+  reopened: "Reopened: kept for the record",
+};

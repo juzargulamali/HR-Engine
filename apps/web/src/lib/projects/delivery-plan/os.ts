@@ -27,7 +27,7 @@ export interface OsInput {
 }
 export type FileRole = "reference" | "workshop_photo" | "install_evidence";
 export const FILE_ROLE_LABELS: Record<FileRole, string> = { reference: "Reference", workshop_photo: "Workshop photo", install_evidence: "Installation evidence" };
-export interface OsFileLink { id: string; target_type: "item" | "line" | "input"; target_id: string; role: FileRole; file_id: string; label: string; mime_type: string | null; kind: "file" | "link"; size_bytes: number | null; linked_at: string; linked_by_name: string | null }
+export interface OsFileLink { id: string; target_type: "item" | "line" | "input"; target_id: string; role: FileRole; file_id: string; label: string; mime_type: string | null; kind: "file" | "link" | "cloud"; size_bytes: number | null; linked_at: string; linked_by_name: string | null }
 
 export interface OsExtras { rev: number; scope: OsScopeTech[]; item_langs: OsItemLang[]; line_ext: OsLineExt[]; inputs: OsInput[]; file_links: OsFileLink[] }
 export const EMPTY_EXTRAS: OsExtras = { rev: 0, scope: [], item_langs: [], line_ext: [], inputs: [], file_links: [] };

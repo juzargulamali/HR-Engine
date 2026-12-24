@@ -10,13 +10,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { InfoHint } from "@/components/ui/info-hint";
+import { prepareLeaveBalanceChange } from "@/lib/actions/leaveBalanceReview";
+import { leaveKindName, reviewNeed, typedChange, type BalanceChangeReview, type BalanceChangeReviews } from "@/lib/hr/leaveBalanceReview";
 import { BalanceStatusBadge } from "./balance-status-badge";
+import { BalanceChangeReviewPanel } from "./balance-change-review-panel";
 import { BreakdownEditor, draftsToRows, emptyRow, type BreakdownDraft } from "./balance-breakdown-editor";
 
 const fmtDate = (d: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }).format(new Date(`${d}T00:00:00Z`));
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-type Step = "edit" | "preview" | "done";
+type Step = "edit" | "preview" | "done" | "sent";
 
 /**
  * The one HR form for confirming an employee's leave balances ("Confirm leave balances"), on the Leave tab. Everything shown (hire date, country, the balances,
@@ -37,6 +40,8 @@ export function ConfirmLeaveBalancesCard({
   open,
   automationLines,
   automationError,
+  reviews,
+  reviewsError,
 }: {
   facts: LeaveBalanceFacts;
   employeeName: string;
@@ -44,6 +49,12 @@ export function ConfirmLeaveBalancesCard({
   open: boolean;
   automationLines?: string[] | null;
   automationError?: string | null;
+  /**
+   * HR Batch 1: balance changes waiting for a second reviewer, shown on this same card. `null` means the read failed (the card says so). Left out entirely, the card
+   * offers no second-reviewer step of its own; the database still refuses a changed figure that nobody else prepared.
+   */
+  reviews?: BalanceChangeReviews | null;
+  reviewsError?: string | null;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -65,6 +76,8 @@ export function ConfirmLeaveBalancesCard({
   /** The date whose facts could not be loaded (set by a failed load, cleared by a successful one). While it is set, nothing about the old date may be shown or saved. */
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [result, setResult] = useState<ConfirmResult | null>(null);
+  const [reference, setReference] = useState("");
+  const [sentFor, setSentFor] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
   // Bumped by every edit that changes what a preview would describe. A reply that was requested under an older value is discarded.
   const editVersion = useRef(0);
@@ -205,8 +218,62 @@ export function ConfirmLeaveBalancesCard({
     });
   };
 
+  /** HR Batch 1: a figure that changes a balance goes to a second reviewer. Sends exactly the frozen preview (its payload, evidence token and key); posts nothing. */
+  const sendForReview = () => {
+    if (submitting.current || !frozen) return;
+    if (!understood) return setError("Tick the box to confirm you have checked the figures.");
+    if (reason.trim().length < 3) return setError("A reason is required: say why the balance is being changed. The second reviewer reads it.");
+    if (reference.trim().length < 2) return setError("A reference is required: name the record this figure comes from (for example the leave card, payslip or case number).");
+    const pv = frozen.preview;
+    submitting.current = true;
+    setError(null);
+    startTransition(async () => {
+      let out: Awaited<ReturnType<typeof prepareLeaveBalanceChange>>;
+      try {
+        out = await prepareLeaveBalanceChange({
+          employeeId: pv.payload.employeeId,
+          confirmedThrough: pv.payload.confirmedThrough,
+          annual: pv.payload.annual ? { figure: pv.payload.annual.figure, mode: pv.payload.annual.mode } : null,
+          recovery: pv.payload.recovery ? { figure: pv.payload.recovery.figure, breakdown: pv.payload.recovery.breakdown.map((r) => ({ days: r.days, earned_date: r.earned_date ?? null, expiry_date: r.expiry_date ?? null, note: r.note ?? null })), acknowledgeUnclassified: pv.payload.recovery.acknowledgeUnclassified } : null,
+          reason: reason.trim(),
+          reference: reference.trim(),
+          evidenceToken: pv.evidenceToken,
+          idempotencyKey: frozen.key,
+        });
+      } catch {
+        // The reply was lost: it may have been sent. The same frozen preview and key are kept, so pressing again never makes a second one.
+        setError(connectionLostMessage("Send to a second reviewer"));
+        submitting.current = false;
+        return;
+      }
+      submitting.current = false;
+      if (out.error || !out.review) { setError(out.error ?? "Could not send this for review."); return; } // everything typed is kept
+      setSentFor((out.reviews ?? [out.review]).map((r) => leaveKindName(r.leaveTypeCode)));
+      setStep("sent");
+      router.refresh();
+    });
+  };
+
+  /** The second reviewer presses "Use these figures": the prepared figure, date and mode are filled in, ready to preview. Nothing is saved by this. */
+  const fillReviewFigures = (r: BalanceChangeReview) => {
+    edited();
+    setError(null);
+    setStep("edit");
+    if (r.leaveKind === "annual") { setAnnualFigure(String(r.proposedFigure)); if (r.mode) setMode(r.mode); }
+    if (r.leaveKind === "recovery") setRecoveryFigure(String(r.proposedFigure));
+    if (r.effectiveDate && r.effectiveDate !== date) {
+      setDate(r.effectiveDate);
+      reloadFacts(r.effectiveDate, `The figure ${r.preparedByName ?? "the preparer"} sent for review is filled in. Check it against the record named in the reference, then preview and confirm.`);
+    } else {
+      setNotice(`The figure ${r.preparedByName ?? "the preparer"} sent for review is filled in. Check it against the record named in the reference, then preview and confirm.`);
+    }
+  };
+
   const input = "h-11";
   const preview = frozen?.preview ?? null;
+  // Which button the preview step offers. Without the reviews (older callers) the card behaves as before and the database refuses a changed figure nobody else prepared.
+  const need = preview && reviews !== undefined ? reviewNeed(preview, reviews?.waiting ?? [], reviews?.secondReviewerRequired ?? true) : null;
+  const waitingCount = reviews?.waiting.length ?? 0;
   const asOf = fmtDate(facts.confirmed_through);
   const summary = (p: KindPreview) => (
     <section key={p.kind} className="space-y-2 rounded-md border border-border p-3" data-testid={`preview-${p.kind}`} aria-label={`${p.title} preview`}>
@@ -252,7 +319,7 @@ export function ConfirmLeaveBalancesCard({
   );
 
   return (
-    <details id="opening-balances" open={open || step !== "edit" || undefined} className="rounded-md border border-border p-3" data-testid="opening-balances-card">
+    <details id="opening-balances" open={open || step !== "edit" || waitingCount > 0 || reviews === null || undefined} className="rounded-md border border-border p-3" data-testid="opening-balances-card">
       <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
         Confirm leave balances{" "}
         <BalanceStatusBadge status={facts.annual.status === "needs_review" || facts.recovery.status === "needs_review" ? "needs_review" : facts.annual.status === "confirmed" && facts.recovery.status === "confirmed" ? "confirmed" : "pending"} testId="status-overall" />
@@ -260,12 +327,15 @@ export function ConfirmLeaveBalancesCard({
           <BalanceStatusBadge status={facts.annual.status} label="Annual" testId="summary-annual" />
           <BalanceStatusBadge status={facts.recovery.status} label="Recovery" testId="summary-recovery" />
           {nextKind ? <span data-testid="next-balance">Next: {BALANCE_KIND_LABEL[nextKind]}</span> : null}
+          {waitingCount > 0 ? <span className="font-medium text-warning" data-testid="summary-waiting-review">Waiting for a second reviewer</span> : null}
         </span>
       </summary>
       <div className="mt-3 space-y-4">
         <p className="text-sm text-muted-foreground" data-testid="opening-balances-context">
           For <span className="font-medium text-foreground">{employeeName}</span> · {companyName}
         </p>
+
+        {reviews !== undefined ? <BalanceChangeReviewPanel employeeId={facts.employee.id} reviews={reviews} loadError={reviewsError} onUseFigures={fillReviewFigures} /> : null}
 
         {blocked ? null : <>
         <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2" data-testid="balance-facts">
@@ -301,7 +371,14 @@ export function ConfirmLeaveBalancesCard({
           </div>
         ) : null}
 
-        {step === "done" && result ? (
+        {step === "sent" ? (
+          <div className="space-y-3" data-testid="confirm-sent-for-review">
+            <Alert variant="success">
+              Sent to a second reviewer{sentFor.length > 0 ? ` (${sentFor.join(" and ")})` : ""}. Nothing has been posted and the balance is unchanged. Another HR Admin of {companyName} must check it and confirm the same figure; you will see the result on this card.
+            </Alert>
+            <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" onClick={() => { edited(); setAnnualFigure(""); setRecoveryFigure(""); setMode(""); setRows([emptyRow()]); setUnclassified(false); setReason(""); setReference(""); setStep("edit"); reloadFacts(date); }}>Done</Button>
+          </div>
+        ) : step === "done" && result ? (
           <div className="space-y-3" data-testid="confirm-saved">
             <Alert variant="success">
               {result.replayed ? "Already saved: this exact confirmation was saved earlier, so nothing was posted again. " : "Saved. "}
@@ -312,7 +389,7 @@ export function ConfirmLeaveBalancesCard({
             <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" onClick={() => { edited(); setAnnualFigure(""); setRecoveryFigure(""); setMode(""); setRows([emptyRow()]); setUnclassified(false); setResult(null); reloadFacts(date); }}>Done</Button>
           </div>
         ) : step === "preview" && preview ? (
-          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }} data-testid="confirm-preview">
+          <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (need?.kind === "send") sendForReview(); else if (need?.kind !== "own" && need?.kind !== "different") submit(); }} data-testid="confirm-preview">
             <h3 className="text-sm font-semibold">Check before saving: {employeeName}, through {fmtDate(preview.confirmedThrough)}</h3>
             {[preview.annual, preview.recovery].filter((p): p is KindPreview => p !== null).map(summary)}
             {preview.exceptions.length > 0 ? (
@@ -321,13 +398,41 @@ export function ConfirmLeaveBalancesCard({
                 <ul className="list-disc pl-5">{preview.exceptions.map((x) => <li key={x}>{x}</li>)}</ul>
               </Alert>
             ) : null}
+            {[preview.annual, preview.recovery].filter((p): p is KindPreview => p !== null && p.kind === "annual" && (p.current < 0 || p.resultingBalance < 0)).map((p) => (
+              <Alert key="advance" variant="warning" data-testid="preview-advance">
+                {p.current < 0 ? `The Annual Leave balance through this date is ${days(-p.current)} of advance leave outstanding (leave taken before it was earned), not a zero balance. ` : ""}
+                {p.resultingBalance < 0 ? `After this confirmation ${days(-p.resultingBalance)} of advance Annual Leave stay outstanding. They are kept as a negative balance for reconciliation and are never turned into unpaid leave or a wage deduction automatically.` : "After this confirmation no advance leave is outstanding."}
+              </Alert>
+            ))}
+            {need?.kind === "send" ? (
+              <Alert variant="warning" data-testid="review-needed">
+                {need.changed.map((p) => `${p.title}: ${signed(typedChange(p))} days against the ledger.`).join(" ")} A change to a balance is prepared by one HR Admin and approved by another, so this is sent to a second reviewer. Sending posts nothing.
+              </Alert>
+            ) : need?.kind === "approve" ? (
+              <Alert variant="default" data-testid="review-approving">
+                {need.reviews.map((r) => `${r.preparedByName ?? "Another HR Admin"} prepared this ${leaveKindName(r.leaveTypeCode)} figure (reason: ${r.reason}; reference: ${r.reference}).`).join(" ")} You are the second reviewer: confirming approves it and posts the difference once.
+              </Alert>
+            ) : need?.kind === "own" ? (
+              <Alert variant="warning" data-testid="review-own">You prepared this change, so a different HR Admin must review and confirm it. It is waiting for a second reviewer; nothing has been posted.</Alert>
+            ) : need?.kind === "different" ? (
+              <Alert variant="warning" data-testid="review-different">
+                {need.reviews.map((r) => `${r.preparedByName ?? "Another HR Admin"} sent a different ${leaveKindName(r.leaveTypeCode)} figure for review (${days(r.proposedFigure)} through ${fmtDate(r.effectiveDate)}).`).join(" ")} Use those figures to approve them, or reject that change at the top of this card before entering another.
+              </Alert>
+            ) : null}
             <p className="text-sm" data-testid="deduction-statement">{preview.deductionStatement}</p>
             <p className="text-sm text-muted-foreground">{NO_TEST_APPROVAL_NOTE}</p>
             <div className="space-y-1.5">
-              <Label htmlFor={`${uid}-reason`}>Reason{preview.reasonRequired ? " (required, kept in the audit history)" : " (optional)"}</Label>
+              <Label htmlFor={`${uid}-reason`}>Reason{preview.reasonRequired || need?.kind === "send" ? " (required, kept in the audit history)" : " (optional)"}</Label>
               {preview.reasonWhy ? <p className="text-sm text-muted-foreground">{preview.reasonWhy}</p> : null}
               <Textarea id={`${uid}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required={preview.reasonRequired} className="min-h-20" data-testid="confirm-reason" />
             </div>
+            {need?.kind === "send" ? (
+              <div className="space-y-1.5">
+                <Label htmlFor={`${uid}-reference`}>Reference (required): the record this figure comes from</Label>
+                <p className="text-sm text-muted-foreground">For example the leave card, payslip or case number. The second reviewer checks the figure against it.</p>
+                <Input id={`${uid}-reference`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={200} className="h-11" data-testid="confirm-reference" />
+              </div>
+            ) : null}
             <label className="flex min-h-11 items-start gap-3 text-sm">
               <input type="checkbox" className="mt-1 size-5 shrink-0" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} data-testid="confirm-understood" />
               <span>I have checked these figures for {employeeName}. I understand leave already reserved is not subtracted again and that saving posts only the difference shown.</span>
@@ -340,7 +445,11 @@ export function ConfirmLeaveBalancesCard({
               </div>
             ) : (
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-submit">{pending ? "Saving…" : "Confirm leave balances"}</Button>
+                {need?.kind === "send" ? (
+                  <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-send-review">{pending ? "Sending…" : "Send to a second reviewer"}</Button>
+                ) : need?.kind === "own" || need?.kind === "different" ? null : (
+                  <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-submit">{pending ? "Saving…" : need?.kind === "approve" ? "Approve and confirm" : "Confirm leave balances"}</Button>
+                )}
                 <Button type="button" size="sm" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={pending} onClick={() => { edited(); setStep("edit"); setError(null); }}>Back to edit</Button>
               </div>
             )}

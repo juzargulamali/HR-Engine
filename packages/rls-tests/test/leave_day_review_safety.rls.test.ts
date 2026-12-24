@@ -53,8 +53,11 @@ describe("leave day review safety", () => {
     return w;
   }
   const get = (uid: string, rid: string, d: string) => db.asUser(uid, async (q) => (await q("select hr_get_leave_day_review($1, $2) as v", [rid, d])).rows[0].v as Row);
-  const decideTok = (uid: string, rid: string, d: string, dec: string, token: string | null, reason: string | null = "Fixture reason") =>
-    db.asUserCommit(uid, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, $4, $5) as v", [rid, d, dec, reason, token])).rows[0].v as Row);
+  // HR Batch 1 (20270126000600): a restoration needs the manager's confirmation first. These suites test HR's decision, so the fixture records the confirmation (whole day) as the owner.
+  const decideTok = async (uid: string, rid: string, d: string, dec: string, token: string | null, reason: string | null = "Fixture reason") => {
+    await db.seed(`insert into leave_day_work_confirmations (leave_request_id, local_date, employee_id, company_id, confirmed_days, note, confirmed_by) select lr.id, '${d}', lr.employee_id, e.company_id, 1, 'Fixture: the manager confirmed the work', '00000000-0000-0000-0000-0000000000aa' from leave_requests lr join employees e on e.id = lr.employee_id where lr.id = '${rid}' on conflict do nothing`);
+    return db.asUserCommit(uid, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, $4, $5) as v", [rid, d, dec, reason, token])).rows[0].v as Row);
+  };
   const decide = async (rid: string, d: string, dec: string) => decideTok(HR, rid, d, dec, (await get(HR, rid, d)).evidence_token as string);
   const balance = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id = '${emp}' and leave_type_code = 'annual'`))[0]!.v);
   const reversalCount = async (rid: string) => Number((await admin(`select count(*)::int as n from leave_ledger where entry_type = 'reversal' and reference_type = 'leave_day_review' and reversal_of_id in (select id from leave_ledger where reference_id = '${rid}')`))[0]!.n);

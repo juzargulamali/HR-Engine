@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { acknowledgeQueueItem } from "@/lib/actions/hrQueue";
-import type { QueueKind } from "@/lib/hr/queue";
+import type { AcknowledgeableKind } from "@/lib/hr/queue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
  * "Mark as seen". It records that HR looked at the item and nothing else: the issue is not resolved by it, and the item stays in the queue (as Acknowledged, with the same link) until the
  * record itself is fixed. The sentence under the button says so, so nobody mistakes it for a resolution.
  */
-export function AcknowledgeItemForm({ kind, sourceId, sourceDate, employeeId }: { kind: Exclude<QueueKind, "ai_suggestion">; sourceId: string; sourceDate: string; employeeId: string | null }) {
+export function AcknowledgeItemForm({ kind, sourceId, sourceDate, employeeId }: { kind: AcknowledgeableKind; sourceId: string; sourceDate: string; employeeId: string | null }) {
   const [note, setNote] = useState("");
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);

@@ -4,6 +4,7 @@ import path from "node:path";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { ALSO_HR_ADMIN, decidePayrollStep, MARK_PAYROLL_RUN_CHECKED } from "../src/payrollFixtures";
 
 // Session C1, audit finding S-02: 20270125000200_payroll_run_status_integrity.sql.
 // BEFORE = every migration before the fix (which includes 20270125000100, so this also proves the two are independent); AFTER = all migrations.
@@ -20,7 +21,7 @@ const E = { gen: randomUUID(), fin: randomUUID(), ceo: randomUUID(), emp: random
 
 const NOT_A_DRAFT = /no longer a draft \(status: [a-z ]+\), so it cannot be submitted again/;
 const WITH_APPROVER = /already with an approver, so it cannot go back to (draft|cancelled)/;
-const NOT_WAITING = /not waiting for a decision \(status: [a-z ]+\)/;
+const NOT_WAITING = /not waiting for (a decision|the Finance check|the final approval) \(status: [a-z ]+\)/; // (row 96 B10) the prepared route names the step
 
 async function build(db: RlsTestDatabase, before: boolean) {
   if (before) {
@@ -43,6 +44,9 @@ async function build(db: RlsTestDatabase, before: boolean) {
     -- The first step goes to the longest-standing Finance holder (resolve_approver_for_company orders by granted_at): make that the second person, not the generator.
     insert into user_roles (user_id, role, company_id, granted_at) values ('${U.fin}', 'finance', '${COMPANY}', now() - interval '30 days');
     update profiles set is_active = false where id = '${U.finGone}';
+    -- (payroll roles, row 96 B10) starting and submitting a run is an HR Admin's. The generator here holds both roles, so this suite's status
+    -- moves are exercised by a dual-role preparer and a different Finance person still checks the run.
+    ${ALSO_HR_ADMIN(U.gen, COMPANY)}
   `);
 }
 
@@ -61,6 +65,7 @@ describe.each([
     period++;
     await as(generator, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)`, [id, COMPANY, (period % 12) + 1, 2030 + Math.floor(period / 12), generator]);
     await as(generator, `insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency) values ($1, $2, 'bonus', 'Fictional bonus', 500, 'AED')`, [id, E.emp]);
+    await db.seed(MARK_PAYROLL_RUN_CHECKED(id)); // set-up only (payroll correction): this suite is about status moves, not the check
     return id;
   }
   /** What the app does on "Submit for approval": the status write, then the routing call (two requests). */
@@ -69,11 +74,14 @@ describe.each([
     await as(user, `select create_initial_approval('payroll_export_run', $1)`, [id]);
     return moved.rowCount;
   };
-  const decide = (user: string, approvalId: string, decision: "approved" | "rejected") => as(user, `select decide_leave_approval($1, $2::approval_decision, null)`, [approvalId, decision]);
+  const decide = (user: string, approvalId: string, decision: "approved" | "rejected") => decidePayrollStep(db, user, approvalId, decision, null);
   const steps = (id: string) => admin<{ id: string; step_order: number; decision: string; approver_id: string }>(`select id, step_order, decision, approver_id from approvals where entity_type = 'payroll_export_run' and entity_id = '${id}' order by step_order`);
   const run = async (id: string) => (await admin<{ status: string; authorized_by: string | null; authorized_at: string | null; sent_at: string | null; lines: number; total: number }>(
     `select status, authorized_by, authorized_at::text, sent_at::text, (select count(*)::int from payroll_export_lines l where l.run_id = r.id) as lines, (select coalesce(sum(amount), 0)::float8 from payroll_export_lines l where l.run_id = r.id) as total from payroll_export_runs r where id = '${id}'`))[0]!;
-  const history = async (id: string) => (await admin<{ m: string }>(`select coalesce(before_data->>'status', 'new') || '>' || (after_data->>'status') as m from audit_log where table_name = 'payroll_export_runs' and record_id = '${id}' order by occurred_at, id`)).map((r) => r.m);
+  // Set-up only (payroll correction): recording a completed check is audited as an update that changes no status; this trail is about status moves, so that entry is left out.
+  const history = async (id: string) => (await admin<{ m: string }>(`select coalesce(before_data->>'status', 'new') || '>' || (after_data->>'status') as m from audit_log where table_name = 'payroll_export_runs' and record_id = '${id}'
+      and not (before_data->>'status' = after_data->>'status' and (before_data->>'lines_checked_at') is distinct from (after_data->>'lines_checked_at'))
+      order by occurred_at, id`)).map((r) => r.m);
   /** submitted -> first step (the second Finance person) -> the chief: an approved run. */
   async function approvedRun() {
     const id = await draftRun();
@@ -362,7 +370,10 @@ describe.each([
 
   it.runIf(!before)("QA2-1: who may submit is unchanged, and a waiting run with no open step is refused rather than rerouted", async () => {
     const id = await draftRun();
-    for (const user of [U.finOther, U.emp, U.ceo]) await expect(rpc(user, id)).rejects.toThrow(/not found, or it is not yours/);
+    // (payroll roles, row 96 B10) a person outside the company's payroll roles is told nothing; an executive of the company, who can read the run, is told it is HR's to submit
+    for (const user of [U.finOther, U.emp]) await expect(rpc(user, id)).rejects.toThrow(/not found, or it is not yours/);
+    await expect(rpc(U.ceo, id)).rejects.toThrow(/submitted to Finance by an HR Admin/);
+    await expect(rpc(U.fin, id)).rejects.toThrow(/submitted to Finance by an HR Admin/);
     await expect(rpc(U.finGone, id)).rejects.toThrow();
     await expect(db.seed(`set role anon; select submit_payroll_run('${id}')`)).rejects.toThrow(/permission denied/);
     await db.seed("reset role");
@@ -433,7 +444,8 @@ describe.each([
       expect(await steps(id)).toEqual(stepsWere);
     }
     const other = await strand();
-    for (const user of [U.finOther, U.emp, U.ceo]) await expect(rpc(user, other)).rejects.toThrow(/not found, or it is not yours/);
+    for (const user of [U.finOther, U.emp]) await expect(rpc(user, other)).rejects.toThrow(/not found, or it is not yours/);
+    await expect(rpc(U.ceo, other)).rejects.toThrow(/submitted to Finance by an HR Admin/);
     await expect(rpc(U.finGone, other)).rejects.toThrow();
     expect(await steps(other)).toEqual([]);
     // A normal draft is unaffected by the new first-step checks.

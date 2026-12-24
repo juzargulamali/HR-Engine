@@ -3,14 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { canManageInsurance, getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
+import { canManageInsurance } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { discardHrUpload, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
 import { employeeNumberErrorMessage } from "@/lib/hr/employee-number";
 import type { ActionState } from "./companies";
 import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
-import { applyPolandTerminationLeaveTrueUp } from "./polandTermination";
 import { isRealCalendarDate } from "@/lib/calendar-date";
 
 /** createEmployee moved to employeeOnboarding.ts (company-first, retry-safe create). */
@@ -18,7 +17,8 @@ import { isRealCalendarDate } from "@/lib/calendar-date";
 const updateEmployeeSchema = z.object({
   employeeId: z.string().uuid(),
   jobTitle: z.string().optional(),
-  employmentStatus: z.enum(["active", "on_leave", "suspended", "terminated"]),
+  // Absent for a person who has already left (the form shows their status as text). "terminated" is accepted here only so the action can answer with the right next step.
+  employmentStatus: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["active", "on_leave", "suspended", "terminated"]).optional()),
   managerId: z.string().uuid().optional().or(z.literal("")),
   dateOfBirth: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Present only when the form really showed the birth date (an HR Admin whose scope covers the employee's company AND country). Without it the birth date is never written, so a form that could not load it cannot blank it.
@@ -27,7 +27,6 @@ const updateEmployeeSchema = z.object({
   dobExpected: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Explicit request to remove the stored birth date. A blank date alone never does (a form that could not load the value, or a stale form, submits a blank).
   dobClear: z.preprocess((v) => (v === "" ? undefined : v), z.literal("1").optional()),
-  terminationDate: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
   // Optional HR reference data only — NOT used by
   // computeAnnualLeaveEntitlementToDate. Enginious grants every Poland
   // employee a flat 26 working days of Annual Leave per calendar year as a
@@ -84,12 +83,11 @@ const DOB_SAVED_NOTE = "The date of birth was saved, but the rest of the edit wa
 /**
  * HR Admin editing an employee's core record — see employees_update_hr.
  *
- * The '-> terminated' transition specifically goes through terminate_employee()
- * instead of this plain table update: that RPC atomically forfeits any
- * unused internal Recovery Leave in the SAME transaction as the status
- * change, so forfeiture is never a separate step HR could forget to run.
- * Every other status transition is unaffected — still the direct update
- * employees_update_hr already allows.
+ * Ending employment is NOT part of this save (audit PEOPLE-01 and PEOPLE-04): it is the explicit "End employment" step (lib/actions/employmentExit.ts), which takes a last day,
+ * an access cutoff and a reason. This action therefore never calls terminate_employee and never writes a termination date:
+ *   - a person who has ALREADY left keeps the stored status and last day whatever the form posts; only the ordinary fields are saved, so saving twice changes nothing else;
+ *   - a posted status of "terminated" for someone still employed is refused with a sentence that names the right step.
+ * The database agrees (migration 20270126000500): a plain update cannot set or clear "terminated" or change the last day, and terminate_employee leaves a leaver untouched.
  */
 export async function updateEmployee(_prevState: ActionState, formData: FormData): Promise<ActionState> {
   const parsed = updateEmployeeSchema.safeParse(Object.fromEntries(formData));
@@ -101,8 +99,8 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
   const supabase = await createClient();
 
   // Validated before any side effect; then the birth date (if it really changes) is written FIRST through the database's compare-and-set operation, which also decides the permission
-  // (active HR with the edit right). A refusal therefore stops the whole save, including a termination, before anything else is written. The save is still TWO steps (birth date, then the
-  // rest): if a later step fails the error says the date was already saved. This is not a transaction.
+  // (active HR with the edit right). A refusal therefore stops the whole save before anything else is written. The save is still TWO steps (birth date, then the rest): if a later step
+  // fails the error says the date was already saved. This is not a transaction.
   const dob = dobRequest(d, formData.has("dobExpected"));
   if ("error" in dob) return { error: dob.error };
   let dobSaved = false;
@@ -113,74 +111,32 @@ export async function updateEmployee(_prevState: ActionState, formData: FormData
   }
   const later = (message: string) => (dobSaved ? DOB_SAVED_NOTE + message : message);
 
-  if (d.employmentStatus === "terminated") {
-    // Needed for the Poland leave true-up below, and to pin the exact same
-    // termination date into both terminate_employee() and this system's
-    // own entitlement calculation — never let the two drift apart by one
-    // resolving "today" a moment later than the other. Checked and stopped
-    // on BEFORE calling terminate_employee(): if this lookup fails, we
-    // cannot know whether the employee is in Poland, so proceeding would
-    // risk silently skipping the Annual Leave true-up for a Poland
-    // employee with no warning at all, rather than an explicit error.
-    const { data: employeeForTermination, error: employeeLookupError } = await supabase
-      .from("employees")
-      .select("country_code, hire_date")
-      .eq("id", d.employeeId)
-      .single();
-    if (employeeLookupError || !employeeForTermination) {
-      return { error: later(employeeLookupError?.message ?? "Could not look up this employee before termination.") };
-    }
-    // This employee's own business-local date when HR leaves the
-    // termination date blank — the recorded date (and everything the
-    // Poland true-up below derives from it) must reflect their own
-    // country's calendar day, not the server's UTC one.
-    const terminationDate = d.terminationDate || getBusinessDateString(resolveCountryTimeZone(employeeForTermination.country_code));
+  // Reporting line (HR Batch 1): a person cannot be their own manager. The database refuses this, a reporting circle and a change to your own
+  // manager on every path (employees_reporting_line_guard); its sentences are shown as they are by the error returns below.
+  if (d.managerId && d.managerId === d.employeeId) return { error: later("A person cannot be their own manager.") };
 
-    const { error } = await supabase.rpc("terminate_employee", {
-      p_employee_id: d.employeeId,
-      p_termination_date: terminationDate,
-    });
-    if (error) return { error: later(error.message) };
+  // The STORED status decides what this save may write. If it cannot be read, nothing more is saved (a guess here is how a leaver's record was overwritten before).
+  const { data: stored, error: storedError } = await supabase.from("employees").select("employment_status").eq("id", d.employeeId).single();
+  if (storedError || !stored) return { error: later("Could not read this person's current status, so the profile was not saved. Try again.") };
+  const hasLeft = stored.employment_status === "terminated";
 
-    // job_title/manager_id/date_of_birth aren't part of terminate_employee()
-    // (a termination shouldn't silently also change unrelated fields) — a
-    // second, ordinary update covers anything else this form submitted
-    // alongside the status change.
-    const { error: fieldsError } = await supabase
-      .from("employees")
-      .update({
-        job_title: d.jobTitle || null,
-        manager_id: d.managerId || null,
-        recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
-        is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
-      })
-      .eq("id", d.employeeId);
-    if (fieldsError) return { error: later(fieldsError.message) };
-
-    // Poland only — see polandTermination.ts's own header for why this runs
-    // as a separate, deliberately non-blocking step: it never fails the
-    // termination itself, only surfaces a warning when the Annual Leave
-    // true-up couldn't be posted automatically.
-    let warning: string | null = null;
-    if (employeeForTermination.country_code === "PL") {
-      warning = await applyPolandTerminationLeaveTrueUp(supabase, d.employeeId, employeeForTermination.hire_date, terminationDate);
-    }
-
-    revalidatePath(`/employees/${d.employeeId}`);
-    return { error: null, warning };
-  } else {
-    const { error } = await supabase
-      .from("employees")
-      .update({
-        job_title: d.jobTitle || null,
-        employment_status: d.employmentStatus,
-        manager_id: d.managerId || null,
-        recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
-        is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
-      })
-      .eq("id", d.employeeId);
-    if (error) return { error: later(error.message) };
+  if (!hasLeft && d.employmentStatus === "terminated") {
+    return { error: later("Ending employment is a separate step. Use End employment on this page: it asks for the last day, the access cutoff and a reason. The profile was not saved.") };
   }
+  if (!hasLeft && !d.employmentStatus) return { error: later("Choose a status.") };
+
+  const { error } = await supabase
+    .from("employees")
+    .update({
+      job_title: d.jobTitle || null,
+      // never written for a person who has left: their status and last day change only through the exit, correction and rehire steps
+      ...(hasLeft ? {} : { employment_status: d.employmentStatus as "active" | "on_leave" | "suspended" }),
+      manager_id: d.managerId || null,
+      recognised_prior_service_years: d.recognisedPriorServiceYears ?? null,
+      is_first_ever_employment: d.isFirstEverEmployment === undefined ? null : d.isFirstEverEmployment === "true",
+    })
+    .eq("id", d.employeeId);
+  if (error) return { error: later(error.message) };
 
   revalidatePath(`/employees/${d.employeeId}`);
   return { error: null };

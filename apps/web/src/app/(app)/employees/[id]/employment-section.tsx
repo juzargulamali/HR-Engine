@@ -9,6 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ContractHistory } from "./contract-history";
 import { ScheduledChanges, ChangeHistory } from "./career-history-section";
 import { ChangeEmploymentForm } from "./change-employment-form";
+import { parsePersonalCorrections } from "@/lib/hr/personal-corrections";
+import { MyPersonalCorrections, PersonalCorrectionRequestForm } from "./personal-correction-request";
+import { PayChangeApprovalsCard, loadPayChangeApprovals } from "./pay-change-approvals";
 
 const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
@@ -80,6 +83,18 @@ export async function EmploymentSection({
   const comp = compRes.data;
   const timeline = splitTimeline(((eventsRes.data ?? []) as unknown as (Omit<CareerEventRow, "previous_base_salary" | "new_base_salary"> & { previous_base_salary: string | number | null; new_base_salary: string | number | null })[]).map((e) => ({ ...e, previous_base_salary: e.previous_base_salary == null ? null : Number(e.previous_base_salary), new_base_salary: e.new_base_salary == null ? null : Number(e.new_base_salary) })));
 
+  // A person's OWN record: nobody posts a job, pay, allowance or bank change on it, whatever roles they hold (the database refuses). Someone who holds HR Admin or Finance for
+  // their own company would otherwise have nobody to ask, so they ask for a correction here; it goes to their current reporting manager. Read only on the person's own page.
+  const ownAuthority = isSelf && (canRecordCareer || canEditCompensation(grants, employee.company_id));
+  const ownRequestsRes = ownAuthority ? await supabase.rpc("list_personal_corrections") : null;
+  const ownRequestsMissing = !!ownRequestsRes?.error && (ownRequestsRes.error.code === "42883" || ownRequestsRes.error.code === "PGRST202");   // not installed in this environment yet
+  const ownRequestsAll = ownRequestsRes && !ownRequestsRes.error ? parsePersonalCorrections(ownRequestsRes.data) : null;
+  const ownRequests = ownRequestsAll?.filter((c) => c.my_part === "requester") ?? null;
+
+  // Pay changes for this employee that wait for, or had, a second authorised person (HR Batch 1 round 2). Read only by someone who may change this employee's job or pay, and never on
+  // the person's own page (the database returns nothing about one's own pay either).
+  const payChanges = !isSelf && (canChangeTitle || canChangePay) ? await loadPayChangeApprovals(supabase, employee.id) : null;
+
   const currentContract = resolveContractAsOf(
     (contracts ?? []).map((c) => ({ startDate: c.start_date, endDate: c.end_date, versionNo: c.version_no, ...c })),
     today,
@@ -126,10 +141,12 @@ export async function EmploymentSection({
         <Card>
           <CardHeader><CardTitle>Scheduled changes</CardTitle></CardHeader>
           <CardContent>
-            {eventsRes.error ? <LoadError what="the scheduled changes" retryHref={here} /> : <ScheduledChanges events={timeline.scheduled} employeeId={canChangeTitle && active ? employee.id : undefined} />}
+            {eventsRes.error ? <LoadError what="the scheduled changes" retryHref={here} /> : <ScheduledChanges events={timeline.scheduled} employeeId={canChangeTitle && active ? employee.id : undefined} today={today} />}
           </CardContent>
         </Card>
       ) : null}
+
+      {payChanges ? <PayChangeApprovalsCard load={payChanges} showEmployee={false} retryHref={here} /> : null}
 
       {formVisible ? (
         <Card id="change-employment">
@@ -138,6 +155,7 @@ export async function EmploymentSection({
               <CardTitle>{firstSalary && leadWith === "pay" ? "Add salary" : "Change job or pay"}</CardTitle>
               <InfoHint label="Change job or pay">
                 <p>One form for a promotion, a title change or a pay change, with the date it takes effect. Job title and pay save together or not at all.</p>
+                <p className="mt-1.5">A change to pay is sent to a second authorised person (another HR Admin or Finance holder for the company). Nothing changes until they approve it.</p>
                 <p className="mt-1.5">Leave blank anything that is not changing. The Compensation tab&apos;s Change salary opens this same form.</p>
               </InfoHint>
             </div>
@@ -163,6 +181,24 @@ export async function EmploymentSection({
                 startOpen={focus?.change !== undefined || focus?.step === "pay"}
               />
             )}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {ownAuthority && !ownRequestsMissing ? (
+        <Card id="own-correction" data-testid="own-correction-card">
+          <CardHeader>
+            <div className="flex items-center gap-1.5">
+              <CardTitle>A correction to your own record</CardTitle>
+              <InfoHint label="A correction to your own record">
+                <p>You cannot change your own job, pay, allowances, bank details, attendance or balances, whatever roles you hold.</p>
+                <p className="mt-1.5">Ask here instead. Your current reporting manager decides, and a different authorised person then makes the correction.</p>
+              </InfoHint>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {active ? <PersonalCorrectionRequestForm today={today} /> : null}
+            {ownRequests === null ? <LoadError what="your correction requests" retryHref={here} /> : <MyPersonalCorrections requests={ownRequests} />}
           </CardContent>
         </Card>
       ) : null}

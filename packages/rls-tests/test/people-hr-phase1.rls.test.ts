@@ -15,14 +15,18 @@ import { RlsTestDatabase } from "../src/harness";
 
 const id = () => randomUUID();
 const CO = { a: id(), b: id(), pl: id() };
-const U = { hrA: id(), finA: id(), hrB: id(), emp: id(), mgr: id(), ceoA: id(), hrPl: id() };
+const U = { hrA: id(), finA: id(), hrB: id(), emp: id(), mgr: id(), ceoA: id(), hrPl: id(), hrA2: id(), hrPl2: id() };
+// HR Batch 1 round 2 (Q24): a change that moves pay is prepared by one authorised person and approved by a second. The second person for
+// each preparer in this file (same company, a different person): the helper `call` below has them approve, so every test still reads the
+// state after the change is in force or scheduled.
+const SECOND: Record<string, string> = { [U.hrA]: U.hrA2, [U.finA]: U.hrA, [U.hrPl]: U.hrPl2 };
 const E = { emp: id(), mgr: id(), bare: id(), left: id(), other: id(), pl: id(), sched: id(), allow: id(), conf: id(), cascade: id(), f1: id(), f2: id(), f3: id(), race: id() };
 const SQL_USERS = Object.entries(U).map(([k, v]) => `('${v}', '${k}@hrp1.ae')`).join(", ");
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const manual = (f: string) => readFileSync(path.join(__dirname, "../../../supabase/manual-sql", f), "utf8");
 const day = (n: number) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const TODAY = day(0);
-const change = (emp: string, date: string, title: string | null, basic: number | null, other: number | null, note: string | null = null) =>
+const change = (emp: string, date: string, title: string | null, basic: number | null, other: number | null, note: string | null = "Fixture change, agreed") =>
   `record_employment_change('${emp}', '${date}', ${title === null ? "null" : `'${title}'`}, ${basic === null ? "null" : basic}, ${other === null ? "null" : other}, ${note === null ? "null" : `'${note}'`})`;
 /** An instant for the applier: 12:00 UTC is the same calendar day in Dubai, Riyadh and Warsaw. */
 const noon = (d: string) => `'${d} 12:00:00+00'::timestamptz`;
@@ -30,7 +34,16 @@ const applyAt = (instant: string) => `apply_due_employment_changes(${instant})`;
 
 describe("People & HR Phase 1: one effective-dated job-and-pay change, and one opening balance", () => {
   const db = new RlsTestDatabase();
-  const call = async <T = Row>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (query) => (await query(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  const once = async <T = Row>(user: string, expr: string): Promise<T> => (await db.asUserCommit(user, async (query) => (await query(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  /** One request; when it prepared a pay change that now waits for a second person, that second person approves it, and the answer is given in the earlier words (applied or scheduled). */
+  const call = async <T = Row>(user: string, expr: string): Promise<T> => {
+    const r = await once<Row>(user, expr);
+    if (r && typeof r === "object" && r.status === "awaiting_approval" && SECOND[user]) {
+      const d = await once<Row>(SECOND[user]!, `decide_pay_change('${r.approval_id}', 'approved', null)`);
+      return { status: d.result === "approved_in_force" ? "applied" : "scheduled", title_changed: r.title_changed, pay_changed: r.pay_changed, event_id: r.event_id, business_date: r.business_date, approval_id: r.approval_id } as T;
+    }
+    return r as T;
+  };
   const admin = async <T = Row>(sql: string) => (await db.seed(sql)).rows as T[];
   const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
   const message = async (p: Promise<unknown>) => { try { await p; return ""; } catch (e) { return (e as Error).message; } };
@@ -60,7 +73,8 @@ describe("People & HR Phase 1: one effective-dated job-and-pay change, and one o
         ('${E.f3}', null, 'HP-013', '${CO.a}', 'AE', 'Fictional', 'FailThree', '2024-01-01', 'Fitter'),
         ('${E.race}', null, 'HP-014', '${CO.a}', 'AE', 'Fictional', 'Race', '2024-01-01', 'Rigger');
       update employees set manager_id = '${E.mgr}' where id = '${E.emp}';
-      insert into user_roles (user_id, role, company_id) values ('${U.hrA}', 'hr_admin', '${CO.a}'), ('${U.finA}', 'finance', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.mgr}', 'line_manager', '${CO.a}'), ('${U.ceoA}', 'ceo', '${CO.a}'), ('${U.hrPl}', 'hr_admin', '${CO.pl}');
+      insert into user_roles (user_id, role, company_id) values ('${U.hrA}', 'hr_admin', '${CO.a}'), ('${U.finA}', 'finance', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.mgr}', 'line_manager', '${CO.a}'), ('${U.ceoA}', 'ceo', '${CO.a}'), ('${U.hrPl}', 'hr_admin', '${CO.pl}'), ('${U.hrA2}', 'hr_admin', '${CO.a}'), ('${U.hrPl2}', 'hr_admin', '${CO.pl}');
+      update profiles set is_active = true, account_status = 'active';
       insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, bank_iban, created_by) values
         ('${E.emp}', '2024-01-01', 5000, '{"other": 500}', 'AED', 'AE070331234567890123456', '${U.hrA}'),
         ('${E.left}', '2024-01-01', 4000, '{}', 'AED', null, '${U.hrA}'),
@@ -248,9 +262,15 @@ describe("People & HR Phase 1: one effective-dated job-and-pay change, and one o
 
   it("Finance can change pay dated today or earlier, with no career event; it cannot change the title or schedule a later date", async () => {
     const r = await call(U.finA, change(E.emp, TODAY, null, 6800, null));
-    expect(r).toMatchObject({ status: "applied", title_changed: false, pay_changed: true, event_id: null });
+    // CHANGED (HR Batch 1 round 2, Q24). Before: Finance's change was written at once and left no change row (event_id null). Now it is
+    // saved as a change prepared by Finance, a second person (here the HR Admin, through `call`) approves it, and that row is its record.
+    expect(r).toMatchObject({ status: "applied", title_changed: false, pay_changed: true });
+    expect(r.event_id).not.toBeNull();
     expect(Number((await current(E.emp))[0]!.base_salary)).toBe(6800);
-    expect((await events(E.emp)).filter((e) => e.new_base_salary !== null && Number(e.new_base_salary) === 6800)).toHaveLength(0);
+    const fin = (await events(E.emp)).filter((e) => e.new_base_salary !== null && Number(e.new_base_salary) === 6800);
+    expect(fin).toHaveLength(1);
+    expect(fin[0]).toMatchObject({ event_type: "salary_change", created_by: U.finA });
+    expect(fin[0]!.applied_at).not.toBeNull();
     expect(await message(call(U.finA, change(E.emp, TODAY, "Director", null, null)))).toMatch(/Only an HR Admin can change the job title/);
     expect(await message(call(U.finA, change(E.emp, day(10), null, 7000, null)))).toMatch(/Only an HR Admin can schedule/);
     expect(await title(E.emp)).toBe("Senior Technician");
@@ -293,10 +313,17 @@ describe("People & HR Phase 1: one effective-dated job-and-pay change, and one o
     await admin(`insert into compensation_details (employee_id, effective_from, base_salary, currency, created_by) values ('${E.mgr}', '2024-01-01', 8000, 'AED', '${U.hrA}');
                  create function _hrp1_block_pay() returns trigger language plpgsql as $$ begin raise exception 'pay blocked for the test'; end $$;
                  create trigger _hrp1_block_pay before insert on compensation_details for each row when (new.employee_id = '${E.mgr}') execute function _hrp1_block_pay();`);
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the one call wrote pay, so its failure removed the change row too. Now the pay write
+    // happens when the second person approves: that approval fails as a whole, the prepared change stays saved and NOT in force (still
+    // waiting), and neither the title nor the pay moved. Still together or not at all.
     expect(await message(call(U.hrA, change(E.mgr, TODAY, "Head of Operations", 9000, null)))).toMatch(/pay blocked for the test/);
     expect(await title(E.mgr)).toBe("Manager");
-    expect(await events(E.mgr)).toHaveLength(0);
+    const kept = await events(E.mgr);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.applied_at).toBeNull();
+    expect((await admin(`select status, decided_by from pay_change_approvals where employee_id = '${E.mgr}'`))[0]).toEqual({ status: "waiting", decided_by: null });
     expect(Number((await current(E.mgr))[0]!.base_salary)).toBe(8000);
+    await admin(`delete from pay_change_approvals where employee_id = '${E.mgr}'; delete from employee_career_events where employee_id = '${E.mgr}';`);   // fixture clean-up for the next case
     await admin(`drop trigger _hrp1_block_pay on compensation_details; drop function _hrp1_block_pay();`);
   });
 
@@ -334,8 +361,12 @@ describe("People & HR Phase 1: one effective-dated job-and-pay change, and one o
     const hold = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
     const aHasLock = new Promise<void>((r) => { locked = r; });
-    // Session A (Finance): changes pay dated today inside a transaction it has not committed yet. It holds the employee's lock and the new pay version.
-    const a = db.asUserCommit(U.finA, async (q) => { await q(`select ${change(E.race, TODAY, null, 5500, null)}`); locked(); await hold; });
+    // CHANGED (HR Batch 1 round 2, Q24). Before: Finance's own call wrote the pay. Now Finance prepares it and the pay is written when the
+    // second person approves, so the open transaction that holds the employee's lock and the new pay version is that approval.
+    const prepared = await once<Row>(U.finA, change(E.race, TODAY, null, 5500, null));
+    expect(prepared.status).toBe("awaiting_approval");
+    // Session A (the second person): approves inside a transaction it has not committed yet. It holds the employee's lock and the new pay version.
+    const a = db.asUserCommit(U.hrA, async (q) => { await q(`select decide_pay_change('${prepared.approval_id}', 'approved', null)`); locked(); await hold; });
     await aHasLock;
     // Session B (the daily job): starts while A is still open. It must WAIT for the employee, not read pay around A.
     const b = db.seed(`select ${applyAt(noon(day(10)))} as v`);

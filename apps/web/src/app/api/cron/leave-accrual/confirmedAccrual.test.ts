@@ -135,12 +135,23 @@ describe("confirmed Annual accrual, worked example (mock admin client)", () => {
     expect(body.postings[0]).toMatchObject({ amountDays: 18, grantsConsidered: 12 });
   });
 
-  it("caps: only the net balance limits ROOM (cap 40, net 18 => room 22), never the amount owed; a full balance posts nothing", async () => {
+  // HR Batch 1 (Q02, Session A F8, LEAVE-06): this test used to assert that a policy maximum of 40 cut the 30 days due to 22 (net 18) and to nothing (net 40).
+  // That was the reported defect: days carried in used up the room under the maximum and suppressed the new entitlement. The full entitlement due is planned
+  // whatever the balance; carry-over limits are applied by HR when the balance is confirmed.
+  it("the policy maximum never reduces the entitlement due (maximum 40: net 18, net 40 and net 5 all plan the 30 days owed)", async () => {
     at("2027-01-01T12:00:00Z");
     const mk = (net: number) => world({ employees: [E], ledger: oldRows, maxBalance: 40, balances: [{ employee_id: E.id, leave_type_code: "annual", balance_days: net }], confirmations: [confirmation(E.id, 60)] });
-    expect((await (await get(mk(18), "?mode=preview")).json()).postings[0].amountDays).toBe(22);
-    expect((await (await get(mk(40), "?mode=preview")).json()).wouldPost).toBe(0);
+    expect((await (await get(mk(18), "?mode=preview")).json()).postings[0].amountDays).toBe(30);
+    expect((await (await get(mk(40), "?mode=preview")).json()).postings[0].amountDays).toBe(30);
     expect((await (await get(mk(5), "?mode=preview")).json()).postings[0].amountDays).toBe(30);
+  });
+
+  it("the owner's carry-in example: 7 days carried in and a year's entitlement newly due under a maximum equal to that entitlement: all of it is planned (7 + 30 = 37 here; 7 + 26 = 33 for a 26-day year)", async () => {
+    at("2027-01-01T12:00:00Z");
+    const w = world({ employees: [E], ledger: oldRows, maxBalance: 30, balances: [{ employee_id: E.id, leave_type_code: "annual", balance_days: 7 }], confirmations: [confirmation(E.id, 60)] });
+    const body = await (await get(w, "?mode=preview")).json();
+    expect(body.postings[0].amountDays).toBe(30); // before the fix: 23, the 7 carried days suppressed 7 new days
+    expect(7 + body.postings[0].amountDays).toBe(37);
   });
 
   it("mid-month cutoff: owed is exactly the calculator's entitlement after the confirmed date, whatever the days remaining (AE, hired 15 Mar 2026, confirmed 20 Sep, run 15 Oct)", async () => {

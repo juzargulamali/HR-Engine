@@ -46,3 +46,39 @@ describe("scheduled changes and history", () => {
     expect(html).toContain("Cancelled, never applied");
   });
 });
+
+// HR Batch 1, row 93 (audit PEOPLE-13): a scheduled change the daily run missed is said to be overdue, not left reading as merely "not in force yet".
+// HR Batch 1 round 2 (Q24): a pay change that waits for its second authorised person is held, and says why in its own words.
+describe("a pay change waiting for approval", () => {
+  it("is marked as waiting for approval, not as a conflict to cancel and redo, and is not called overdue", () => {
+    const waiting = ev("s7", "2027-02-01", null, { conflict_reason: "Waiting for a second authorised person to approve this pay change. Nothing changes until then." });
+    const html = renderToStaticMarkup(<ScheduledChanges events={[waiting]} employeeId="11111111-1111-4111-8111-111111111111" today="2027-02-03" />);
+    expect(html).toContain("Waiting for approval");
+    expect(html).toContain("Waiting for a second authorised person to approve this pay change. Nothing changes until then. Who can approve it is shown under the pay changes on this tab.");
+    expect(html).not.toContain("Held for review");
+    expect(html).not.toContain("record the change again from today");
+    expect(html).not.toContain("Overdue");
+    expect(html).toContain("Cancel this held change");   // an HR Admin can still cancel it; that closes its approval
+  });
+});
+
+describe("an overdue scheduled change", () => {
+  it("says Overdue once the employee's own calendar day has reached its date, and not before", () => {
+    const late = renderToStaticMarkup(<ScheduledChanges events={[ev("s9", "2027-02-01", null)]} today="2027-02-03" />);
+    expect(late).toContain('data-testid="overdue-s9"');
+    expect(late).toContain("should have been in force since 1 Feb 2027");
+    expect(late).toContain("Nothing has changed yet");
+    const onTheDay = renderToStaticMarkup(<ScheduledChanges events={[ev("s9", "2027-02-01", null)]} today="2027-02-01" />);
+    expect(onTheDay).toContain('data-testid="overdue-s9"');
+    const before = renderToStaticMarkup(<ScheduledChanges events={[ev("s9", "2027-02-01", null)]} today="2027-01-31" />);
+    expect(before).not.toContain("Overdue");
+    expect(renderToStaticMarkup(<ScheduledChanges events={[ev("s9", "2027-02-01", null)]} />)).not.toContain("Overdue");
+  });
+
+  it("a held change keeps its own words (held for review) and is not also called overdue", () => {
+    const html = renderToStaticMarkup(<ScheduledChanges events={[ev("s8", "2027-02-01", null, { conflict_reason: "Pay changed after this was scheduled." })]} today="2027-02-03" />);
+    expect(html).toContain("Held for review");
+    expect(html).not.toContain('data-testid="overdue-s8"');
+  });
+});
+

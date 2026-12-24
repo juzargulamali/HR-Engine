@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { confirmFixtureCalendar } from "./calendarFixtures";
 import type { RlsTestDatabase } from "./harness";
 
 // Shared fixtures for the Recovery Leave windows test suites. Time is
@@ -150,6 +151,9 @@ export function createRecoveryFixtures(db: RlsTestDatabase) {
         ('AE', '2027-02-06', 'Saturday holiday'),
         ('SA', '2027-03-02', 'Saudi weekday holiday');
     `);
+    // HR Batch 1 round 2: a calendar counts for a leave day count only once confirmed. These are fictional fixture calendars.
+    await confirmFixtureCalendar(db, "AE", 2027);
+    await confirmFixtureCalendar(db, "SA", 2027);
     await setClock("2026-12-31T00:00:00Z");
     // One ACTIVE windows policy per country, inserted the way only the controlled
     // activation function otherwise may (the guard trigger needs this setting).

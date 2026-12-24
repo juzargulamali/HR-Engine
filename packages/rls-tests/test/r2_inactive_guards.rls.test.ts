@@ -190,8 +190,11 @@ describe(`deactivated sessions, sensitive tables (${after ? "AFTER: proposal app
     const e = await newEmp();
     const r3 = await attempt(U.hrD, `insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by, note) values ('${e}', 'annual', current_date, 'adjustment', 5, '${U.hrD}', 'dead-adj')`);
     verdict(r3, (await admin(`select count(*)::int n from leave_ledger where employee_id = '${e}'`))[0]!.n === 1);
-    expect(await attempt(U.hrA, `insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by, note) values ('${e}', 'annual', current_date, 'adjustment', 5, '${U.hrA}', 'live-adj')`)).toMatchObject({ ok: true });
-    expect((await admin(`select count(*)::int n from leave_ledger where employee_id = '${e}' and note = 'live-adj'`))[0]!.n).toBe(1);
+    // HR Batch 1 (20270126000600, Session A F3): the control used to be "an ACTIVE HR Admin's direct insert is stored". With the batch applied nobody posts a
+    // manual ledger entry alone any more (active or not), so the control holds only on the schema before it.
+    const live = await attempt(U.hrA, `insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by, note) values ('${e}', 'annual', current_date, 'adjustment', 5, '${U.hrA}', 'live-adj')`);
+    expect(live.ok).toBe(!after);
+    expect((await admin(`select count(*)::int n from leave_ledger where employee_id = '${e}' and note = 'live-adj'`))[0]!.n).toBe(after ? 0 : 1);
   });
   it("leave approval routing is untouched: a PENDING approval keeps its approver and decision while the approver is deactivated, and an active approver still decides", async () => {
     const e = await newEmp(CO.a, "manager_id|'" + E.mgrA + "'"); const lr = id(), ap = id();
@@ -301,7 +304,9 @@ describe(`deactivated sessions, sensitive tables (${after ? "AFTER: proposal app
     expect(p).toEqual([{ is_active: false, st: "deactivated" }]);
     expect(await count(U.sysD, "user_roles", `user_id = '${U.sysD}'`)).toBe(1);
     expect((await seen(U.sysD, `select has_role('sys_admin') h`))[0]!.h).toBe(true);        // has_role is unchanged by design
-    expect((await seen(U.empD, `select current_employee_id() c`))[0]!.c).toBe(E.empD);
+    // HR Batch 1 round 2 (QA R0B/R0C; owner answers Q21, Q22): current_employee_id() now needs an open session, so a suspended account that stayed signed in loses its
+    // own-record reads too (it kept "my attendance"). Before 20270126000500 it still answered with the employee id.
+    expect((await seen(U.empD, `select current_employee_id() c`))[0]!.c).toBe(after ? null : E.empD);
     expect(await count(U.sysD, "companies", `id = '${CO.a}'`)).toBe(1);
     // the wider user_roles read (a System Administrator reads everyone's grants) is the part that closes
     const others = await count(U.sysD, "user_roles", `user_id <> '${U.sysD}'`);

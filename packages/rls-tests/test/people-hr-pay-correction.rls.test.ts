@@ -15,7 +15,7 @@ import { RlsTestDatabase } from "../src/harness";
 
 const id = () => randomUUID();
 const CO = { a: id(), b: id() };
-const U = { hrA: id(), finA: id(), hrB: id(), emp: id(), mgr: id() };
+const U = { hrA: id(), finA: id(), hrB: id(), emp: id(), mgr: id(), finB: id() };
 const SQL_USERS = Object.entries(U).map(([k, v]) => `('${v}', '${k}@hrpc.ae')`).join(", ");
 const NAMES = ["amount", "date", "both", "fin", "chain", "hire", "pend", "held", "title", "pay", "settle", "settleOld", "idem", "race", "unauth", "multi", "removed", "allow", "lone", "other", "plain"] as const;
 const E = Object.fromEntries(NAMES.map((n) => [n, id()])) as Record<(typeof NAMES)[number], string>;
@@ -29,7 +29,21 @@ const correct = (rec: string, date: string | null, basic: number | null, allow: 
 
 describe("People & HR: correct a pay record", () => {
   const db = new RlsTestDatabase();
-  const call = async <T = Row>(user: string | null, expr: string): Promise<T> => (await db.asUserCommit(user, async (query) => (await query(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  const once = async <T = Row>(user: string | null, expr: string): Promise<T> => (await db.asUserCommit(user, async (query) => (await query(`select ${expr} as v`)).rows[0] as { v: T })).v;
+  // HR Batch 1 round 2 (Q24): a pay correction (and a pay change) is prepared by one authorised person and approved by a second. `call`
+  // sends the request; when it now waits for a second person, the other authorised person of the company approves it, and the answer
+  // is given in the earlier shape, so every case below still reads the state after the correction is in force.
+  const SECOND: Record<string, string> = { [U.hrA]: U.finA, [U.finA]: U.hrA, [U.hrB]: U.finB };
+  const call = async <T = Row>(user: string | null, expr: string): Promise<T> => {
+    const r = await once<Row>(user, expr);
+    if (user && r && typeof r === "object" && r.status === "awaiting_approval" && SECOND[user]) {
+      const d = await once<Row>(SECOND[user]!, `decide_pay_change('${r.approval_id}', 'approved', null)`);
+      if (r.event_id) return { status: d.result === "approved_in_force" ? "applied" : "scheduled", title_changed: r.title_changed, pay_changed: r.pay_changed, event_id: r.event_id, business_date: r.business_date } as T;
+      const [k] = await admin<Row>(`select impact from compensation_corrections where id = '${d.applied_correction_id}'`);
+      return { status: "applied", correction_id: d.applied_correction_id, compensation_id: r.compensation_id, employee_id: r.employee_id, previous: r.previous, new: r.new, impact: k!.impact, approval_id: r.approval_id } as T;
+    }
+    return r as T;
+  };
   const admin = async <T = Row>(sql: string) => (await db.seed(sql)).rows as T[];
   const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e) { return (e as { code?: string }).code ?? String(e); } };
   const message = async (p: Promise<unknown>) => { try { await p; return ""; } catch (e) { return (e as Error).message; } };
@@ -47,7 +61,8 @@ describe("People & HR: correct a pay record", () => {
       insert into auth.users (id, email) values ${SQL_USERS};
       insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, job_title) values
         ${NAMES.map((n, i) => `('${E[n]}', ${n === "plain" ? `'${U.emp}'` : "null"}, 'PC-${String(i + 1).padStart(3, "0")}', '${n === "other" ? CO.b : CO.a}', 'AE', 'Fictional', '${n}', '2024-01-01', 'Technician')`).join(",\n        ")};
-      insert into user_roles (user_id, role, company_id) values ('${U.hrA}', 'hr_admin', '${CO.a}'), ('${U.finA}', 'finance', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.mgr}', 'line_manager', '${CO.a}');
+      insert into user_roles (user_id, role, company_id) values ('${U.hrA}', 'hr_admin', '${CO.a}'), ('${U.finA}', 'finance', '${CO.a}'), ('${U.hrB}', 'hr_admin', '${CO.b}'), ('${U.mgr}', 'line_manager', '${CO.a}'), ('${U.finB}', 'finance', '${CO.b}');
+      update profiles set is_active = true, account_status = 'active';
     `);
   }, 60_000);
 
@@ -103,14 +118,19 @@ describe("People & HR: correct a pay record", () => {
     const rec = (await records(E.amount))[0]!.id as string;
     const a = await admin<Row>(`select action, actor_id, company_id, before_data, after_data from audit_log where table_name = 'compensation_details' and record_id = '${rec}' and action = 'update'`);
     expect(a).toHaveLength(1);
-    expect(a[0]).toMatchObject({ actor_id: U.hrA, company_id: CO.a });
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the one person who corrected was the actor of the write (U.hrA). Now U.hrA prepares and the
+    // second person (U.finA) approves, and the approval is the moment the pay record is written: the audit row names that real actor, the
+    // correction row still names who prepared it, and the approval names both.
+    expect(a[0]).toMatchObject({ actor_id: U.finA, company_id: CO.a });
     expect(Number(a[0]!.before_data.base_salary)).toBe(8000);
     expect(Number(a[0]!.after_data.base_salary)).toBe(9000);
     expect(a[0]!.before_data.bank_iban).toBe("[redacted]");   // the audit trigger's own redaction is unchanged
     const corr = (await corrections(E.amount))[0]!;
     const b = await admin<Row>(`select actor_id, company_id, after_data from audit_log where table_name = 'compensation_corrections' and record_id = '${corr.id}'`);
     expect(b).toHaveLength(1);
-    expect(b[0]).toMatchObject({ actor_id: U.hrA, company_id: CO.a });
+    expect(b[0]).toMatchObject({ actor_id: U.finA, company_id: CO.a });
+    expect(corr.corrected_by).toBe(U.hrA);
+    expect((await admin<Row>(`select prepared_by, decided_by, status, applied_compensation_id from pay_change_approvals where applied_correction_id = '${corr.id}'`))[0]).toEqual({ prepared_by: U.hrA, decided_by: U.finA, status: "applied", applied_compensation_id: rec });
     expect(b[0]!.after_data.reason).toBe(corr.reason);
   });
 
@@ -322,12 +342,23 @@ describe("People & HR: correct a pay record", () => {
   it("TWO SESSIONS: the same request sent twice at once applies once; and a correction waits for the employee's lock, then decides from what the first one committed", async () => {
     const rec = await addRecord(E.race, "2024-01-01", 5000, {}, true);
     const k = key();
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the double tap applied once and the other call answered already_applied. Now the double tap
+    // PREPARES once (both calls answer the same waiting approval, nothing is written to pay), and a double tap of the second person's
+    // approval applies once.
     const both = await Promise.all([
-      call(U.hrA, correct(rec, null, 5100, null, "Double tap, first", k)),
-      call(U.hrA, correct(rec, null, 5100, null, "Double tap, second", k)),
+      once<Row>(U.hrA, correct(rec, null, 5100, null, "Double tap, first", k)),
+      once<Row>(U.hrA, correct(rec, null, 5100, null, "Double tap, second", k)),
     ]);
-    expect(both.map((x) => x.status).sort()).toEqual(["already_applied", "applied"]);
+    expect(both.map((x) => x.status)).toEqual(["awaiting_approval", "awaiting_approval"]);
+    expect(both[0]!.approval_id).toBe(both[1]!.approval_id);
+    expect((await admin(`select count(*)::int n from pay_change_approvals where employee_id = '${E.race}'`))[0]!.n).toBe(1);
+    expect(await corrections(E.race)).toHaveLength(0);
+    expect((await records(E.race))[0]!.base_salary).toBe(5000);
+    const decided = await Promise.all([1, 2].map(() => once<Row>(U.finA, `decide_pay_change('${both[0]!.approval_id}', 'approved', null)`)));
+    expect(decided.map((x) => x.result).sort()).toEqual(["already_decided", "approved_in_force"]);
     expect(await corrections(E.race)).toHaveLength(1);
+    expect((await records(E.race))[0]!.base_salary).toBe(5100);
+    expect(await once<Row>(U.hrA, correct(rec, null, 5100, null, "Double tap, third", k))).toMatchObject({ status: "already_applied" });
 
     // Session A has corrected the record but not committed yet (it holds the employee's lock). Session B asks for the SAME figures with a different key: it must wait, then see A's result and refuse
     // "nothing changed" instead of writing a second correction from stale figures.
@@ -335,9 +366,11 @@ describe("People & HR: correct a pay record", () => {
     const hold = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
     const aHasLock = new Promise<void>((r) => { locked = r; });
-    const a = db.asUserCommit(U.finA, async (query) => { await query(`select ${correct(rec, null, 5300, null, "Session A correction", key())}`); locked(); await hold; });
+    // (Round 2: the write that holds the lock is now the second person's approval of the correction Finance prepared.)
+    const prep = await once<Row>(U.finA, correct(rec, null, 5300, null, "Session A correction", key()));
+    const a = db.asUserCommit(U.hrA, async (query) => { await query(`select decide_pay_change('${prep.approval_id}', 'approved', null)`); locked(); await hold; });
     await aHasLock;
-    const b = message(call(U.hrA, correct(rec, null, 5300, null, "Session B correction", key())));
+    const b = message(once(U.finA, correct(rec, null, 5300, null, "Session B correction", key())));
     let blocked = false;
     try {
       for (let i = 0; i < 60 && !blocked; i++) {

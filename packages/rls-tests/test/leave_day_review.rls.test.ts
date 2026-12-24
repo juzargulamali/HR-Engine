@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
 
 // 20270123000300_leave_day_work_review.sql: HR review of work recorded on approved leave days. Fictional data only. Country AE (Asia/Dubai, UTC+4, Mon-Fri week, calendar-day deduction).
 const id = () => randomUUID();
@@ -56,6 +57,8 @@ describe("HR review of work during approved leave", () => {
   const decide = async (uid: string | null, rid: string, d: string, dec: string, reason: string | null = "Fixture reason") => {
     let token = "unavailable";
     try { token = (await get(uid, rid, d)).evidence_token as string; } catch { /* denied or not found: the decision call reports it */ }
+    // HR Batch 1 (20270126000600): a restoration needs the manager's confirmation first. These suites test HR's decision, so the fixture records the confirmation (whole day) as the owner.
+    await db.seed(`insert into leave_day_work_confirmations (leave_request_id, local_date, employee_id, company_id, confirmed_days, note, confirmed_by) select lr.id, '${d}', lr.employee_id, e.company_id, 1, 'Fixture: the manager confirmed the work', '00000000-0000-0000-0000-0000000000aa' from leave_requests lr join employees e on e.id = lr.employee_id where lr.id = '${rid}' on conflict do nothing`);
     return db.asUserCommit(uid, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, $4, $5) as v", [rid, d, dec, reason, token])).rows[0].v as Row);
   };
   const balance = async (emp: string) => Number((await admin(`select coalesce(sum(amount_days),0)::float8 as v from leave_ledger where employee_id = '${emp}' and leave_type_code = 'annual'`))[0]!.v);
@@ -285,7 +288,10 @@ describe("HR review of work during approved leave", () => {
     const before = await balance(emp); // 28
     await decide(U.hr, rid, s, "restore_half");
     expect(await balance(emp)).toBe(before + 0.5);
+    // round 2 (Q14): the employee's own call returns nothing; the manager's approval returns the net remainder
     await db.asUserCommit(UID_EMP.cancel!, (q) => q("select cancel_leave_request($1)", [rid]));
+    expect(await balance(emp)).toBe(before + 0.5);
+    await cancelLeaveWithApproval(db, UID_EMP.cancel!, rid, { fixtureManager: true });
     expect(await balance(emp)).toBe(30); // 30 accrual, fully returned: 0.5 once + 1.5 net
     const revs = await reversals(rid);
     expect(revs.map((r) => r.amt)).toEqual([0.5, 1.5]);
@@ -300,7 +306,7 @@ describe("HR review of work during approved leave", () => {
   it("cancel with no restoration is unchanged: one full reversal", async () => {
     const future = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
     const { emp, rid } = await approvedRequest("cancel0", { start: future(40), end: future(41), total: 2 });
-    await db.asUserCommit(UID_EMP.cancel0!, (q) => q("select cancel_leave_request($1)", [rid]));
+    await cancelLeaveWithApproval(db, UID_EMP.cancel0!, rid, { fixtureManager: true }); // round 2 (Q14)
     expect((await reversals(rid)).map((r) => r.amt)).toEqual([2]);
     expect(await balance(emp)).toBe(30);
   });

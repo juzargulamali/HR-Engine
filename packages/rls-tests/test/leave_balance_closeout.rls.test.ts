@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 import { computeConfirmationBasis } from "../../domain/src/leaveBalanceConfirmation";
 import { computeAnnualLeaveEntitlementToDate } from "../../domain/src/annualLeaveEntitlement";
 
@@ -75,6 +76,7 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
   async function confirm(uid: string | null, emp: string, a: Args) {
     const f = await facts(uid, emp, a.through ?? null);
     const through = a.through ?? f.confirmed_through;
+    await stageSecondReview(db, emp, through, a.annual, a.recovery); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(uid, async (q) => (await q("select hr_confirm_leave_balances($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7) as v",
       [emp, through, a.annual ? JSON.stringify(a.annual) : null, a.recovery ? JSON.stringify(a.recovery) : null, a.reason ?? null, a.token ?? f.evidence_token, a.key ?? id()])).rows[0].v as Row);
   }
@@ -562,6 +564,8 @@ describe("PR 131 closeout: confirmation dates, verifier, Recovery dates, basis o
     const review = (rid: string, d: string) => db.asUser(U.hr, async (q) => (await q("select hr_get_leave_day_review($1, $2) as v", [rid, d])).rows[0].v as Row);
     const restore = async (rid: string, d: string, decision: "restore_one" | "restore_half") => {
       const token = (await review(rid, d)).evidence_token as string;
+      // HR Batch 1 (20270126000600): a restoration needs the manager's confirmation first. These suites test HR's decision, so the fixture records the confirmation (whole day) as the owner.
+      await db.seed(`insert into leave_day_work_confirmations (leave_request_id, local_date, employee_id, company_id, confirmed_days, note, confirmed_by) select lr.id, '${d}', lr.employee_id, e.company_id, 1, 'Fixture: the manager confirmed the work', '00000000-0000-0000-0000-0000000000aa' from leave_requests lr join employees e on e.id = lr.employee_id where lr.id = '${rid}' on conflict do nothing`);
       return db.asUserCommit(U.hr, async (q) => (await q("select hr_decide_leave_day_review($1, $2, $3, 'closeout fixture', $4) as v", [rid, d, decision, token])).rows[0].v as Row);
     };
     it("fixture: the policy counts Thu to Mon as five calendar days (and one day as one)", async () => {

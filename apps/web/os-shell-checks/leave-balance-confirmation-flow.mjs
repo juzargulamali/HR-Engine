@@ -11,7 +11,7 @@ const PHONE = { width: 390, height: 844 }; const DESK = { width: 1280, height: 9
 const browser = await chromium.launch();
 let page = null; let fails = 0; let passes = 0;
 const as = async (email, viewport) => { if (page) await page.context().close(); page = await newPage(browser, viewport, "dark", viewport.width < 600 ? { hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : {}); await login(page, `${email}@e2e.local`); };
-const step = async (name, fn) => { try { await fn(); passes++; console.log("PASS", name); } catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); } };
+const step = async (name, fn) => { try { await fn(); passes++; console.log("PASS", name); } catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n").slice(0, 3).join(" ").slice(0, 400)); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); } };
 const one = (q) => sql(q).split("\n")[0];
 const go = async (p) => { await page.goto(`${BASE}${p}`, { waitUntil: "networkidle" }); };
 const body = async () => (await page.locator("body").innerText()).replace(/\s+/g, " ");
@@ -19,6 +19,71 @@ const noHScroll = async (w) => { const o = await page.evaluate(() => ({ sw: docu
 const until = async (fn, ms = 15000) => { const t = Date.now(); for (;;) { if (await fn()) return; if (Date.now() - t > ms) throw new Error(`condition not met: ${String(fn).slice(0, 100)}`); await new Promise((r) => setTimeout(r, 300)); } };
 const smallTargets = async (scope) => scope.evaluate((root) => [...root.querySelectorAll("button, a[href], input[type=checkbox], input[type=radio]")].filter((e) => e.offsetParent !== null).map((e) => { const r = e.getBoundingClientRect(); return { t: (e.textContent || e.getAttribute("aria-label") || e.id || "").trim().slice(0, 30), h: Math.round(r.height), w: Math.round(r.width) }; }).filter((x) => x.h < 40 && x.w < 40));
 const TAG = `${Date.now()}`.slice(-6);
+
+
+// ---------- CORRECTION (combined integration): a changed figure is PREPARED by one HR Admin and APPROVED by a second one (HR Batch 1, row 94). The owner setting stays ON (checked below, never switched). ----------
+const SECOND = "hr";          // the second eligible HR Admin of the UAE company (hr@e2e.local); the preparer is hr1@e2e.local
+const ledgerRows = (emp) => one(`select count(*) from leave_ledger where employee_id='${emp}' and reference_type='balance_confirmation'`);
+const reviewCount = (emp, status) => one(`select count(*) from leave_balance_change_reviews where employee_id='${emp}' and status='${status}'`);
+const fillFigures = async (annual, recovery, unclassified) => {
+  await page.getByTestId("annual-figure").fill(String(annual));
+  if (recovery === true) { const spend = (await page.getByTestId("fact-recovery-spendable").innerText()).match(/-?\d+(\.\d+)?/)?.[0]; await page.getByTestId("recovery-figure").fill(spend); }
+  else if (recovery !== false && recovery !== undefined) await page.getByTestId("recovery-figure").fill(String(recovery));
+  if (unclassified) await page.getByTestId("recovery-unclassified").check();
+};
+/** hr1 prepares a changed figure: preview, reason required, a REPEATED send makes ONE waiting review, nothing is posted, the preparer cannot confirm it. */
+async function prepareChange(emp, viewport, annual, recoveryFromFacts, reason, unclassified = false) {
+  await as("hr1", viewport);
+  await go(`/employees/${emp}?tab=leave&step=opening-balances`); await page.getByTestId("opening-balances-card").waitFor();
+  await fillFigures(annual, recoveryFromFacts, unclassified);
+  await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+  if (!(await page.getByTestId("review-needed").count())) throw new Error("a changed figure did not say it goes to a second reviewer");
+  if (await page.getByTestId("confirm-submit").count()) throw new Error("a changed figure offers a direct confirm instead of sending to a second reviewer");
+  const before = { ledger: ledgerRows(emp), confs: one(`select count(*) from leave_balance_confirmations where employee_id='${emp}'`), cur: one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and status='current'`) };
+  await page.getByTestId("confirm-send-review").click(); await page.waitForTimeout(800);
+  if (reviewCount(emp, "waiting") !== "0") throw new Error("sent without the reason and the deliberate tick");
+  await page.getByTestId("confirm-reason").fill(reason); { const ref = page.getByTestId("confirm-reference"); if (await ref.count() && await ref.isVisible()) await ref.fill("Paper register page 14, fictional"); } await page.getByTestId("confirm-understood").check();
+  await page.getByTestId("confirm-send-review").dblclick();        // a real repeated send
+  await page.getByTestId("confirm-sent-for-review").waitFor();
+  await until(() => reviewCount(emp, "waiting") === "1"); await page.waitForTimeout(800);
+  if (reviewCount(emp, "waiting") !== "1") throw new Error("a repeated send made more than one waiting review");
+  if (ledgerRows(emp) !== before.ledger) throw new Error("an entry was posted before the second reviewer");
+  if (one(`select count(*) from leave_balance_confirmations where employee_id='${emp}'`) !== before.confs || one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and status='current'`) !== before.cur) throw new Error("a confirmation changed before the second reviewer");
+  // the same person cannot confirm it: the preview says so and offers neither button
+  await go(`/employees/${emp}?tab=leave&step=opening-balances`); await page.getByTestId("opening-balances-card").waitFor();
+  await fillFigures(annual, recoveryFromFacts, unclassified); await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+  if (!(await page.getByTestId("review-own").count())) throw new Error("the preparer is not told that a different HR Admin must confirm");
+  if (await page.getByTestId("confirm-submit").count() || await page.getByTestId("confirm-send-review").count()) throw new Error("the preparer is offered a confirm button for their own change");
+  if (ledgerRows(emp) !== before.ledger) throw new Error("an entry was posted by the preparer");
+  return before;
+}
+/** The second HR Admin enters the same figure, sees they are approving, confirms (double click): one linked entry. */
+async function approveChange(emp, viewport, annual, recoveryFromFacts, expectedDelta, before, unclassified = false) {
+  const approved0 = Number(reviewCount(emp, "approved"));
+  await as(SECOND, viewport);
+  await go(`/employees/${emp}?tab=leave&step=opening-balances`); await page.getByTestId("opening-balances-card").waitFor();
+  await fillFigures(annual, recoveryFromFacts, unclassified); await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+  if (!(await page.getByTestId("review-approving").count())) throw new Error("the second reviewer is not told they are approving");
+  const r = page.getByTestId("confirm-reason"); if (await r.count() && await r.isVisible()) await r.fill("Checked against the record named in the reference");
+  { const ref = page.getByTestId("confirm-reference"); if (await ref.count() && await ref.isVisible() && !(await ref.inputValue())) await ref.fill("Paper register page 14, fictional"); }
+  const u = page.getByTestId("confirm-understood"); if (await u.count()) await u.check();
+  await page.getByTestId("confirm-submit").dblclick();             // a real repeated confirm
+  await until(() => Number(reviewCount(emp, "approved")) === approved0 + 1); await page.waitForTimeout(800);
+  if (Number(reviewCount(emp, "approved")) !== approved0 + 1 || reviewCount(emp, "waiting") !== "0") throw new Error("the review is not approved exactly once");
+  if (expectedDelta !== null && Number(ledgerRows(emp)) !== Number(before.ledger) + 1) throw new Error(`expected exactly one new linked entry: before ${before.ledger}, now ${ledgerRows(emp)}`);
+  const last = expectedDelta === null ? null : sql(`select amount_days::text || ':' || (reference_id = (select id from leave_balance_confirmations where employee_id='${emp}' and leave_kind='annual' and status='current'))::text from leave_ledger where employee_id='${emp}' and reference_type='balance_confirmation' order by created_at desc, id desc limit 1`);
+  if (expectedDelta !== null && last !== `${Number(expectedDelta).toFixed(2)}:true`) throw new Error(`last linked ledger row "${last}" vs "${Number(expectedDelta).toFixed(2)}:true"`);
+  // approver and preparer are two different people
+  if (one(`select count(*) from leave_balance_change_reviews where employee_id='${emp}' and status='approved' and decided_by = prepared_by`) !== "0") throw new Error("the same person prepared and decided the review");
+  // a repeat of the same figure now changes nothing
+  await go(`/employees/${emp}?tab=leave&step=opening-balances`); await fillFigures(annual, recoveryFromFacts, false); await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
+  if (!/\b0\b/.test(await page.getByTestId("preview-annual-difference").innerText())) throw new Error("a repeat of the same figure still shows a difference");
+  if (expectedDelta !== null && Number(ledgerRows(emp)) !== Number(before.ledger) + 1) throw new Error("a repeat posted again");
+}
+await step("A0 the owner setting is in force: the second-reviewer rule for balance confirmations is ON and two eligible HR Admins exist (nothing is switched here)", async () => {
+  if (one(`select count(*) from pg_trigger t where t.tgrelid = 'public.leave_balance_confirmations'::regclass and t.tgname = 'lbc_independent_review_guard' and not t.tgisinternal and t.tgenabled <> 'D'`) !== "1") throw new Error("the second-reviewer trigger is not enabled");
+  if (Number(one(`select count(distinct ur.user_id) from user_roles ur join auth.users u on u.id = ur.user_id where ur.role = 'hr_admin' and ur.revoked_at is null and u.email in ('hr1@e2e.local','hr@e2e.local')`)) !== 2) throw new Error("hr1@ and hr@ are not both HR Admins");
+});
 
 // ---------- A. onboarding at 390px touch ----------
 await as("hr1", PHONE);
@@ -65,25 +130,19 @@ await step("A3 onboarding: Confirm 0 and 0 -> preview (difference 0, nothing to 
   if (one(`select count(*) from comp_day_ledger where employee_id='${NEW}'`) !== "0") throw new Error("a Recovery row was posted for 0/0");
   await page.screenshot({ path: `${SHOTS}/A-phone-confirmed.png`, fullPage: true });
 });
-await step("A4 reopen the Leave tab after a saved 0/0: no repeat shortcut is offered, the correction UI is, one real correction posts exactly one linked entry, and a real double submit makes one", async () => {
+await step("A4 reopen the Leave tab after a saved 0/0: no repeat shortcut is offered, the correction UI is, a changed figure goes to a SECOND HR Admin (nothing posted, the preparer cannot confirm, a repeated send makes one review), the second reviewer approves and exactly one linked +2 entry is posted even on a repeated confirm", async () => {
   await go(`/employees/${NEW}?tab=leave&step=opening-balances`);
   await page.getByTestId("opening-balances-card").waitFor();
   if (await page.getByTestId("fresh-start-shortcut").count()) throw new Error("the fresh 0/0 shortcut is offered again after a saved confirmation");
   await page.getByTestId("correct-heading").waitFor();
   if (one(`select count(*) from leave_balance_confirmations where employee_id='${NEW}'`) !== "2") throw new Error("more than one confirmation per kind before the correction");
-  await page.getByTestId("annual-figure").fill("2");
-  await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
-  if (!/\+2/.test(await page.getByTestId("preview-annual-difference").innerText())) throw new Error("difference not +2");
-  await page.getByTestId("confirm-reason").fill("Two days carried in from the previous employer, documented");
-  await page.getByTestId("confirm-understood").check();
-  await page.getByTestId("confirm-submit").dblclick();   // a real repeated submit
-  await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${NEW}' and leave_kind='annual' and status='superseded'`) === "1");
-  await page.waitForTimeout(800);
-  if (one(`select count(*) from leave_balance_confirmations where employee_id='${NEW}' and leave_kind='annual'`) !== "2") throw new Error("a repeated submit made more than one correction");
+  const before = await prepareChange(NEW, PHONE, 2, false, "Two days carried in from the previous employer, documented");
+  await page.screenshot({ path: `${SHOTS}/A-phone-own-change.png`, fullPage: true });
+  await approveChange(NEW, PHONE, 2, false, 2, before);
+  if (one(`select count(*) from leave_balance_confirmations where employee_id='${NEW}' and leave_kind='annual'`) !== "2") throw new Error("a repeated confirm made more than one annual confirmation");
   if (one(`select count(*) from leave_balance_confirmations where employee_id='${NEW}' and leave_kind='recovery' and status='current'`) !== "1") throw new Error("the untouched Recovery confirmation changed");
-  const rows = sql(`select amount_days::text || ':' || (reference_id = (select id from leave_balance_confirmations where employee_id='${NEW}' and leave_kind='annual' and status='current'))::text from leave_ledger where employee_id='${NEW}'`).split("\n");
-  if (rows.length !== 1 || rows[0] !== "2.00:true") throw new Error(`expected exactly one linked +2 row: ${rows.join("|")}`);
   if (one(`select count(*) from comp_day_ledger where employee_id='${NEW}'`) !== "0") throw new Error("a Recovery row appeared");
+  await page.screenshot({ path: `${SHOTS}/A-phone-approved.png`, fullPage: true });
 });
 
 // ---------- B. profile correction (existing employee with history) ----------
@@ -112,24 +171,18 @@ async function profileCorrection(label, viewport, who) {
     await page.screenshot({ path: `${SHOTS}/B-${label}-preview.png`, fullPage: true });
     if (viewport.width < 600) await noHScroll("the preview");
   });
-  await step(`B3 ${label}: a reason is required; saving posts ONLY the difference as one linked entry; old rows untouched; the Leave card shows 12`, async () => {
+  let REV = null; let NET0 = null;
+  await step(`B3 ${label}: a reason is required; HR 1 sends 12 to a second reviewer (nothing posted, same person refused); the second HR Admin approves; ONLY the difference is posted once as one linked entry; old rows untouched; the Leave card shows 12`, async () => {
     const before = one(`select md5(string_agg(id::text||amount_days::text||entry_type::text, '|' order by id)) from leave_ledger where employee_id='${emp}'`);
     const compBefore = one(`select count(*) from comp_day_ledger where employee_id='${emp}'`);
-    const netBefore = one(`select coalesce(sum(amount_days),0)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`);
-    await page.getByTestId("confirm-submit").click(); await page.waitForTimeout(800);
-    if (one(`select count(*) from leave_balance_confirmations where employee_id='${emp}'`) !== "0") throw new Error("saved without the deliberate confirmation / reason");
-    await page.getByTestId("confirm-reason").fill("HR checked the paper register");
-    await page.getByTestId("confirm-understood").check();
-    await page.getByTestId("confirm-submit").click();
-    await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and status='current'`) === "2");
+    NET0 = one(`select coalesce(sum(amount_days),0)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`);
+    REV = await prepareChange(emp, viewport, 12, true, "HR checked the paper register");
+    await approveChange(emp, viewport, 12, true, 12 - Number(NET0), REV);
     const after = one(`select md5(string_agg(id::text||amount_days::text||entry_type::text, '|' order by id)) from leave_ledger where employee_id='${emp}' and reference_type is distinct from 'balance_confirmation'`);
     if (before !== after) throw new Error("existing ledger rows changed");
     if (one(`select count(*) from leave_ledger where employee_id='${emp}' and reference_type='balance_confirmation'`) !== "1") throw new Error("expected exactly one linked posting");
     if (one(`select sum(amount_days)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`) !== "12") throw new Error("annual balance is not 12");
     if (one(`select count(*) from comp_day_ledger where employee_id='${emp}'`) !== compBefore) throw new Error("recovery rows changed on an exact match");
-    const linked = sql(`select amount_days::text || ':' || (reference_id = (select id from leave_balance_confirmations where employee_id='${emp}' and leave_kind='annual' and status='current'))::text from leave_ledger where employee_id='${emp}' and reference_type='balance_confirmation'`);
-    const expectedDelta = (12 - Number(netBefore)).toFixed(2);
-    if (linked !== `${expectedDelta}:true`) throw new Error(`linked ledger row "${linked}" vs "${expectedDelta}:true"`);
     await go(`/employees/${emp}?tab=leave`);
     const cardText = await page.getByTestId("annual-card-status").evaluate((el) => { let n = el; while (n && !/\d+(\.\d+)? days/.test(n.innerText ?? "")) n = n.parentElement; return n ? (n.innerText.match(/\d+(\.\d+)? days/) ?? [""])[0] : ""; });
     if (cardText !== "12 days") throw new Error(`the Annual card shows "${cardText}", not "12 days"`);
@@ -137,18 +190,13 @@ async function profileCorrection(label, viewport, who) {
     if (!/Confirmed/i.test(await page.getByTestId("status-overall").innerText())) throw new Error("status not Confirmed after refresh");
     await page.screenshot({ path: `${SHOTS}/B-${label}-after.png`, fullPage: true });
   });
-  await step(`B4 ${label}: a superseding correction (12 -> 11) posts -1 once, keeps the earlier confirmation as history, never grants twice`, async () => {
-    await go(`/employees/${emp}?tab=leave&step=opening-balances`);
-    await page.getByTestId("annual-figure").fill("11");
-    const spend = (await page.getByTestId("fact-recovery-spendable").innerText()).match(/-?\d+(\.\d+)?/)?.[0];
-    await page.getByTestId("recovery-figure").fill(spend);
-    await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
-    await page.getByTestId("confirm-reason").fill("Typing mistake in the first figure");
-    await page.getByTestId("confirm-understood").check(); await page.getByTestId("confirm-submit").click();
-    await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and leave_kind='annual' and status='superseded'`) === "1");
+  await step(`B4 ${label}: a superseding correction (12 -> 11) goes through the same two people, posts -1 once, keeps the earlier confirmation as history, never grants twice`, async () => {
+    const b4 = await prepareChange(emp, viewport, 11, true, "Typing mistake in the first figure");
+    await approveChange(emp, viewport, 11, true, -1, b4);
+    if (one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and leave_kind='annual' and status='superseded'`) !== "1") throw new Error("the earlier confirmation is not kept as history");
     if (one(`select sum(amount_days)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`) !== "11") throw new Error("annual balance is not 11");
     if (one(`select count(*) from leave_ledger where employee_id='${emp}' and reference_type='balance_confirmation'`) !== "2") throw new Error("expected two linked postings (12 then -1)");
-    await go(`/employees/${emp}?tab=leave`);
+    await as("hr1", viewport); await go(`/employees/${emp}?tab=leave`);
     if (!(await page.getByTestId("confirmation-history").count())) throw new Error("history is not shown");
     await page.screenshot({ path: `${SHOTS}/B-${label}-correction.png`, fullPage: true });
   });
@@ -198,9 +246,14 @@ async function delayedPreview(label, viewport, who) {
     await page.unroute("**/*");
     await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
     if (!/11/.test(await page.getByTestId("confirm-preview").innerText())) throw new Error("fresh preview does not show 11");
-    await page.getByTestId("confirm-reason").fill("Register says 11");
-    await page.getByTestId("confirm-understood").check(); await page.getByTestId("confirm-submit").click();
-    await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and status='current'`) === "2");
+    // the fresh preview is a changed figure: it goes to a second HR Admin, who approves exactly the edited figure (11)
+    const net0 = one(`select coalesce(sum(amount_days),0)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`);
+    await page.getByTestId("confirm-reason").fill("Register says 11"); { const ref = page.getByTestId("confirm-reference"); if (await ref.count() && await ref.isVisible()) await ref.fill("Paper register page 14, fictional"); }
+    await page.getByTestId("confirm-understood").check(); await page.getByTestId("confirm-send-review").click();
+    await page.getByTestId("confirm-sent-for-review").waitFor();
+    if (one(`select count(*) from leave_balance_confirmations where employee_id='${emp}'`) !== "0") throw new Error("a confirmation exists before the second reviewer");
+    if (one(`select proposed_figure::float8 from leave_balance_change_reviews where employee_id='${emp}' and status='waiting' and leave_type_code='annual'`) !== "11") throw new Error("the waiting review does not hold exactly 11");
+    await approveChange(emp, viewport, 11, true, 11 - Number(net0), { ledger: ledgerRows(emp) });
     if (one(`select sum(amount_days)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`) !== "11") throw new Error("annual balance is not 11");
   });
 }
@@ -213,13 +266,11 @@ async function lapsedClassification(label, viewport, who) {
   await step(`D1 ${label}: Recovery 30 on 25 undated keeps the shortfall as +5 undated, with its explicit acknowledgement`, async () => {
     await go(`/employees/${emp}?tab=leave&step=opening-balances`);
     await page.getByTestId("opening-balances-card").waitFor();
-    await page.getByTestId("annual-figure").fill(String(one(`select coalesce(sum(amount_days),0)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`)));
-    await page.getByTestId("recovery-figure").fill("30");
-    await page.getByTestId("recovery-unclassified").check();
-    await page.getByTestId("preview-submit").click(); await page.getByTestId("confirm-preview").waitFor();
-    await page.getByTestId("confirm-reason").fill("Register says 30, dates unknown");
-    await page.getByTestId("confirm-understood").check(); await page.getByTestId("confirm-submit").click();
-    await until(() => one(`select count(*) from leave_balance_confirmations where employee_id='${emp}' and leave_kind='recovery' and status='current'`) === "1");
+    const annualNow = one(`select coalesce(sum(amount_days),0)::float8 from leave_ledger where employee_id='${emp}' and leave_type_code='annual'`);
+    const b0 = { ledger: ledgerRows(emp) };
+    await prepareChange(emp, viewport, annualNow, 30, "Register says 30, dates unknown", true);
+    await approveChange(emp, viewport, annualNow, 30, null, b0, true);
+    await as("hr1", viewport);
     if (spendable() !== "30") throw new Error(`spendable is ${spendable()}, expected 30`);
   });
   await step(`D2 ${label}: classify the 5 imported days as 3 valid + 2 lapsed: the preview shows 30 -> 28, the lapsed part needs its own tick, and the result stays 28`, async () => {

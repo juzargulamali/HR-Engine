@@ -7,6 +7,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createEmailLinkClient } from "@/lib/supabase/email-link";
+import { ALL_COMPANIES_CHOICE } from "@/lib/people-access/role-scope";
 import type { ActionState } from "./companies";
 
 const inviteUserSchema = z.object({
@@ -106,30 +107,47 @@ export async function resendInvite(email: string): Promise<{ error: string | nul
 const assignRoleSchema = z.object({
   userId: z.string().uuid(),
   role: z.enum(ROLES),
-  companyId: z.string().uuid().optional().or(z.literal("")),
+  companyId: z.string().uuid().or(z.literal(ALL_COMPANIES_CHOICE)).or(z.literal("")),
+  confirmAllCompanies: z.string().optional(),
 });
 
 /**
- * Uses the normal user-scoped client — `user_roles_write_sysadmin` already
- * lets a Sys Admin do exactly this, so RLS is the enforcement, same
- * reasoning as lib/actions/companies.ts.
+ * Uses the normal user-scoped client: the row policies decide who may grant (a System Administrator any role; an HR Admin the Employee and
+ * Line Manager roles for their own company), and the database refuses a grant to yourself and records the real grantor (HR Batch 1,
+ * migration 20270126000700). What this action adds is about the SCOPE: a role for every company is granted only when the person chose
+ * "All companies" on purpose and ticked the confirmation; leaving the company blank grants nothing.
  */
 export async function assignRole(_prevState: ActionState, formData: FormData): Promise<ActionState> {
   const parsed = assignRoleSchema.safeParse({
     userId: formData.get("userId"),
     role: formData.get("role"),
-    companyId: formData.get("companyId"),
+    companyId: formData.get("companyId") ?? "",
+    confirmAllCompanies: formData.get("confirmAllCompanies") ?? undefined,
   });
 
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
   }
+  const d = parsed.data;
+  if (d.companyId === "") {
+    return { error: "Choose the company this role is for. To give it for every company, choose All companies and confirm. Nothing was granted." };
+  }
+  const allCompanies = d.companyId === ALL_COMPANIES_CHOICE;
+  if (allCompanies && d.confirmAllCompanies !== "yes") {
+    return { error: "Confirm that this role should apply to every company, including companies added later. Nothing was granted." };
+  }
+
+  const session = await getCurrentSession();
+  if (!session) return { error: "Sign in again to continue." };
+  if (d.userId === session.userId) {
+    return { error: "You cannot give yourself a role or widen your own access. Another System Administrator must do it." };
+  }
 
   const supabase = await createClient();
   const { error } = await supabase.from("user_roles").insert({
-    user_id: parsed.data.userId,
-    role: parsed.data.role,
-    company_id: parsed.data.companyId || null,
+    user_id: d.userId,
+    role: d.role,
+    company_id: allCompanies ? null : d.companyId,
   });
 
   if (error) {

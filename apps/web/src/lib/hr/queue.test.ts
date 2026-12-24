@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ackKey, aiSuggestionItems, attendanceHref, attendanceItems, contractItems, countByState, documentItems, makeViewer, recoveryAlertItems, sortItems, whenPhrase } from "./queue";
+import { KIND_LABEL, QUEUE_GROUPS, ackKey, aiSuggestionItems, attendanceHref, attendanceItems, contractItems, countByState, documentItems, exitItems, isAcknowledgeable, leaveReviewItems, makeViewer, recoveryAlertItems, scheduledChangeItems, sortItems, whenPhrase, type ExitQueueRow } from "./queue";
 
 const TODAY = "2026-11-16";
 const day = (n: number) => new Date(Date.parse(`${TODAY}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -135,5 +135,138 @@ describe("HR queue model", () => {
     ]);
     expect(items.map((i) => i.sourceId)).toEqual(["b", "a", "c"]);
     expect(countByState(items)).toEqual({ needs_action: 2, due_soon: 1, acknowledged: 0 });
+  });
+});
+
+// HR Batch 1, row 93 (audit PEOPLE-13): an overdue end of employment and an overdue scheduled job or pay change are in the queue, judged from their own dates.
+describe("HR queue: overdue ends of employment and scheduled changes", () => {
+  const NOW = `${TODAY}T10:00:00.000Z`;
+  const todayFor = (id: string) => (id === "e2" ? day(1) : TODAY); // e2's country is already on the next calendar day
+  const exit = (over: Partial<ExitQueueRow> = {}): ExitQueueRow => ({ id: "x1", employee_id: "e1", last_day: day(-1), access_cutoff_at: `${TODAY}T00:00:00.000Z`, status: "scheduled", access_applied_at: null, access_blocker: null, closed_by_rehire_at: null, ...over });
+
+  it("an exit whose last day has passed and that was not applied is overdue; so is its access cutoff", () => {
+    const items = exitItems([exit()], ctx(), todayFor, NOW);
+    expect(items.map((i) => [i.key, i.state, i.urgency, i.canAcknowledge])).toEqual([["employment_exit:x1:effect", "needs_action", "overdue", false], ["employment_exit:x1:access", "needs_action", "overdue", false]]);
+    expect(items[0]!.issue).toBe(`End of employment overdue: the last day was ${day(-1)} and it has not been applied`);
+    expect(items[0]!.href).toBe("/employees/e1");
+    expect(items[0]!.actsNext).toBe("You (HR Admin)");
+    expect(items[1]!.issue).toContain("Access cutoff overdue");
+  });
+
+  it("on the last day itself nothing is overdue: the person is still employed, and a cutoff still ahead is not due", () => {
+    expect(exitItems([exit({ last_day: TODAY, access_cutoff_at: `${day(1)}T00:00:00.000Z` })], ctx(), todayFor, NOW)).toEqual([]);
+  });
+
+  it("the employee's own calendar day decides: the same last day is overdue for the country already on the next day", () => {
+    const rows = [exit({ id: "a", employee_id: "e1", last_day: TODAY, access_cutoff_at: `${day(5)}T00:00:00.000Z` }), exit({ id: "b", employee_id: "e2", last_day: TODAY, access_cutoff_at: `${day(5)}T00:00:00.000Z` })];
+    expect(exitItems(rows, ctx({}, ["c1", "c2"]), todayFor, NOW).map((i) => i.key)).toEqual(["employment_exit:b:effect"]);
+  });
+
+  it("an exit in force with access already dealt with, a cancelled one and one closed by a rehire are not in the queue", () => {
+    const rows = [
+      exit({ id: "done", status: "effective", access_applied_at: NOW }),
+      exit({ id: "cancelled", status: "cancelled" }),
+      exit({ id: "rehired", status: "effective", closed_by_rehire_at: NOW }),
+    ];
+    expect(exitItems(rows, ctx(), todayFor, NOW)).toEqual([]);
+  });
+
+  it("a blocker the database recorded BEFORE the cutoff is shown as due soon, names the reason and the System Administrator, and cannot be acknowledged away", () => {
+    const items = exitItems([exit({ last_day: day(20), access_cutoff_at: `${day(3)}T00:00:00.000Z`, access_blocker: "they are the only active CEO of Aurora Trading" })], ctx(), todayFor, NOW);
+    expect(items.map((i) => [i.key, i.state, i.urgency, i.canAcknowledge, i.actsNext, i.dueDate])).toEqual([["employment_exit:x1:access_ahead", "due_soon", "due_soon", false, "System Administrator", day(3)]]);
+    expect(items[0]!.issue).toBe("Resolve before the access cutoff: they are the only active CEO of Aurora Trading");
+    // with no blocker recorded, a cutoff still ahead is not in the queue
+    expect(exitItems([exit({ last_day: day(20), access_cutoff_at: `${day(3)}T00:00:00.000Z` })], ctx(), todayFor, NOW)).toEqual([]);
+  });
+
+  it("access the database could not remove names the reason and that a System Administrator acts next", () => {
+    const [i] = exitItems([exit({ status: "effective", access_blocker: "they are the only active CEO of Aurora Trading" })], ctx(), todayFor, NOW);
+    expect(i!.issue).toBe("Access not removed at the cutoff: they are the only active CEO of Aurora Trading");
+    expect(i!.actsNext).toBe("System Administrator");
+  });
+
+  it("an exit for an employee the viewer cannot see is left out", () => {
+    expect(exitItems([exit({ employee_id: "nobody" })], ctx(), todayFor, NOW)).toEqual([]);
+  });
+
+  it("a scheduled change whose date has arrived and is not in force is overdue; a later one is not; a held one says it was held", () => {
+    const items = scheduledChangeItems([
+      { id: "late", employee_id: "e1", effective_date: day(-2), conflict_reason: null },
+      { id: "today", employee_id: "e1", effective_date: TODAY },
+      { id: "future", employee_id: "e1", effective_date: day(1) },
+      { id: "held", employee_id: "e1", effective_date: day(-1), conflict_reason: "Pay changed after this was scheduled." },
+      { id: "other-day", employee_id: "e2", effective_date: day(1) },
+    ], ctx({}, ["c1"]), todayFor);
+    expect(items.map((i) => i.sourceId)).toEqual(["late", "today", "held", "other-day"]);
+    expect(items[0]).toMatchObject({ kind: "scheduled_change", state: "needs_action", urgency: "overdue", days: -2, canAcknowledge: false, href: "/employees/e1?tab=employment", actsNext: "You (HR Admin)" });
+    expect(items[0]!.issue).toBe(`Scheduled job or pay change overdue: due ${day(-2)} and not applied`);
+    expect(items[2]!.issue).toContain("held for review");
+    expect(items[3]!.actsNext).toBe("HR Admin of Birch Works");
+  });
+
+  it("both kinds have a label and a filter group, so Alerts and My Day list them", () => {
+    expect(KIND_LABEL.employment_exit).toBe("End of employment");
+    expect(KIND_LABEL.scheduled_change).toBe("Job or pay change");
+    expect(QUEUE_GROUPS.filter((g) => g.kinds.includes("employment_exit") || g.kinds.includes("scheduled_change")).map((g) => g.value)).toEqual(["exits", "changes"]);
+  });
+});
+
+// HR Batch 1 round 2 (owner answers Q11, Q12). Waiting leave requests the app has no validated rule for are kept in front of HR on the existing work list.
+// Nothing is decided or blocked here: these tests prove what is listed, what is not, and what the row says. Fictional data.
+describe("leave requests listed for HR (Q11, Q12)", () => {
+  const lr = (id: string, start: string, sent: string, o: Partial<{ employee_id: string; end_date: string; half_day_start: boolean; half_day_end: boolean; leave_type_code: string }> = {}) =>
+    ({ id, employee_id: "e1", leave_type_code: "annual", start_date: start, end_date: start, half_day_start: false, half_day_end: false, created_at: `${sent}T09:00:00Z`, ...o });
+  const sentOn = (iso: string) => iso.slice(0, 10);
+  const nobody = () => ({ countryCode: "AE", probationEnd: null });
+
+  it("Q12: sent up to seven days after its first day is an ordinary correction and is NOT listed; eight days or more is listed for HR with the count", () => {
+    const items = leaveReviewItems([lr("same", day(-2), day(-2)), lr("seven", day(-10), day(-3)), lr("eight", day(-11), day(-3)), lr("future", day(5), day(-1))], ctx(), sentOn, nobody);
+    expect(items.map((i) => i.sourceId)).toEqual(["eight"]);
+    const i = items[0]!;
+    expect(i.kind).toBe("leave_review");
+    expect(i.issue).toBe(`Leave request waiting (annual, ${day(-11)}): sent 8 days after its first day, more than seven days back, so HR handles it (it needs HR's agreement on Approvals)`);
+    expect([i.state, i.urgency, i.canAcknowledge, i.actsNext]).toEqual(["needs_action", "attention", false, "You (HR Admin)"]);
+    expect(i.href).toBe("/employees/e1?tab=leave");
+    expect(isAcknowledgeable("leave_review")).toBe(false); // it cannot be marked as seen away: it goes when the request is decided or withdrawn
+  });
+
+  it("Q12: lateness is judged on the day it was SENT by the person's own calendar, so an old request that was sent in time never becomes late by waiting", () => {
+    expect(leaveReviewItems([lr("old", day(-40), day(-41))], ctx(), sentOn, nobody)).toEqual([]);
+    // 21:30 UTC is already the next day in Dubai: eight days back there, seven by UTC
+    const dubai = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+    const row = { ...lr("edge", "2026-11-01", "2026-11-08"), created_at: "2026-11-08T21:30:00Z" };
+    expect(leaveReviewItems([row], ctx(), dubai, nobody).map((i) => i.sourceId)).toEqual(["edge"]);
+    expect(leaveReviewItems([row], ctx(), sentOn, nobody)).toEqual([]);
+  });
+
+  it("Q11: dates inside the probation period are listed (the app checks no probation rule); dates after it are not; unknown probation raises nothing", () => {
+    const person = (id: string) => ({ countryCode: "AE", probationEnd: id === "e1" ? day(10) : null });
+    const items = leaveReviewItems([lr("in", day(10), day(0)), lr("after", day(11), day(0)), lr("other", day(3), day(0), { employee_id: "e2" })], ctx(), sentOn, person);
+    expect(items.map((i) => i.sourceId)).toEqual(["in"]);
+    expect(items[0]!.issue).toMatch(new RegExp(`inside the probation period \\(to ${day(10)}\\), so it needs HR's agreement on Approvals as well as its reviewer's decision`));
+  });
+
+  it("Q11: a half-day in Poland is listed (never approved or charged, hours not counted); a full day in Poland and a half-day elsewhere are not", () => {
+    const person = (id: string) => ({ countryCode: id === "e2" ? "PL" : "AE", probationEnd: null });
+    const items = leaveReviewItems([
+      lr("pl-half", day(3), day(0), { employee_id: "e2", half_day_end: true }), lr("pl-full", day(4), day(0), { employee_id: "e2" }), lr("ae-half", day(3), day(0), { half_day_start: true }),
+    ], ctx({}, ["c1"]), sentOn, person);
+    expect(items.map((i) => i.sourceId)).toEqual(["pl-half"]);
+    expect(items[0]!.issue).toMatch(/a half-day in Poland cannot be approved or charged, because the app does not count scheduled hours/);
+    expect(items[0]!.actsNext).toBe("HR Admin of Birch Works"); // the viewer is not HR Admin for that company
+  });
+
+  it("one row per request with every reason; a person the viewer cannot read and the viewer's own request are left out", () => {
+    const person = () => ({ countryCode: "PL", probationEnd: day(30) });
+    const rows = [lr("all", day(-20), day(-1), { end_date: day(-19), half_day_start: true }), lr("ghost", day(-20), day(-1), { employee_id: "e9" }), lr("mine", day(-20), day(-1), { employee_id: "e2" })];
+    const items = leaveReviewItems(rows, ctx(), sentOn, person, "e2");
+    expect(items.map((i) => i.sourceId)).toEqual(["all"]);
+    expect(items[0]!.issue.split("; ")).toHaveLength(3);
+    expect(items[0]!.issue).toContain(`${day(-20)} to ${day(-19)}`);
+  });
+
+  it("has its own group on Alerts and My Day", () => {
+    expect(KIND_LABEL.leave_review).toBe("Leave request for HR");
+    expect(QUEUE_GROUPS.find((g) => g.value === "leave")).toEqual({ value: "leave", label: "Leave requests for HR", kinds: ["leave_review"] });
   });
 });

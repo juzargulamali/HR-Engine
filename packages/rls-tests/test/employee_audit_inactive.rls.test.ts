@@ -58,7 +58,10 @@ describe("Stages B and B3: audit rows (every listed category), HR employee edits
     await db.seed(`insert into audit_log (table_name, record_id, action, company_id, before_data, after_data) values ('compensation_details', gen_random_uuid(), 'update', '${CO}', '{"ctrl":"before-ctrl-marker"}', '{"ctrl":"after-ctrl-marker"}')`);
     // REAL audited writes through the audit triggers, by the active HR Admin (not fixtures): a compensation row (insert, then update) and an employment contract
     await db.asUserCommit(HR, (q) => q(`insert into compensation_details (id, employee_id, effective_from, base_salary, currency, created_by, allowances) values ('${COMP_ID}', '${E_TARGET}', '2024-01-01', 4321.00, 'AED', '${HR}', '{"housing":"${COMP.before}"}'::jsonb)`));
-    await db.asUserCommit(HR, (q) => q(`update compensation_details set allowances = '{"housing":"${COMP.after}"}'::jsonb where id = '${COMP_ID}'`));
+    // CHANGED (HR Batch 1 round 2, Q24). Before: the second audited write was the HR Admin rewriting the allowances directly, alone. Now an
+    // allowance moves only through a prepared and separately approved change, so the one-person audited update here is a payment detail
+    // (not redacted by the audit trigger). Both markers still reach the audit trail through real writes by the active HR Admin.
+    await db.asUserCommit(HR, (q) => q(`update compensation_details set payment_method = '${COMP.after}' where id = '${COMP_ID}'`));
     await db.asUserCommit(HR, (q) => q(`insert into employment_contracts (id, employee_id, contract_type, start_date, version_no, created_by, document_file_path) values ('${CONTRACT_ID}', '${E_TARGET}', 'permanent', '2024-01-01', 1, '${HR}', '${CONTRACT_MARK}')`));
     // the other listed categories have no cheap audited writer here: one fixture audit row per category (the policy text test below proves the clause is the same single expression for all eleven)
     for (const t of LISTED.filter((x) => !["employees", "compensation_details", "employment_contracts"].includes(x))) {

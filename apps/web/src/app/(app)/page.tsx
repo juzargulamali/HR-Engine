@@ -192,7 +192,7 @@ export default async function DashboardPage() {
 
       const [snapshotResults, hrQueue] = await Promise.all([
         Promise.all(overviewCompanies.map((c) => getCompanySnapshot(supabase, c))),
-        loadHrQueue({ grants: session.grants, today }),
+        loadHrQueue({ grants: session.grants, today, viewerEmployeeId: session.employeeId }),
       ]);
       // A queue that could not be read is a failed HR section, never "nothing needs attention".
       if (hrQueue.failed.length > 0) throw new Error(`HR queue could not be read: ${hrQueue.failed.join(", ")}`);

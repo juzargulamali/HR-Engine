@@ -928,7 +928,7 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
             "insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, reference_type, reference_id, created_by) values ($1, '2026-05-30', 'earned', 1, 'holiday_worked', 'attendance_record', $2, $3)",
             [EMPLOYEE_REPORT, recordId, USER_HR],
           ),
-        ).rejects.toThrow(/active \(unreversed\) earned comp-day credit already exists/);
+        ).rejects.toThrow(/active \(unreversed\) earned comp-day credit already exists|can only reduce a balance|row-level security/); // HR Batch 1 (20270126000600): a typed-in credit is now refused before the duplicate check is reached
       });
     });
   });

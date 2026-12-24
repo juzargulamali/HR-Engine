@@ -65,6 +65,8 @@ export async function GET(request: Request) {
     heldForReview: plan.held,
     pendingConfirmation: plan.pendingConfirmation,
     outsideScope: plan.outsideScope,
+    // on leave and suspended apart from people who left or have not started: they wait for HR's service review, nothing is posted for any of them
+    outsideScopeByStatus: plan.outsideScopeByStatus ?? { onLeave: 0, suspended: 0, other: 0 },
     postings: plan.postings.map((p) => ({ employeeId: p.employeeId, companyId: p.companyId, creditId: p.earnedEntryId, days: p.days, expiryDate: p.expiryDate, creditSize: p.creditSize, partial: p.partial, txnDate: p.txnDate })),
   };
   if (isPreview) return NextResponse.json({ mode: modeParam, ...previewBody });

@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeAnnualLeaveEntitlementToDate } from "@enginious-hr/domain";
 import { RlsTestDatabase } from "../src/harness";
+import { stageSecondReview } from "../src/leaveReviewFixtures";
 
 /**
  * REAL PostgreSQL planner / posting test for the two automation routes (monthly Annual accrual, daily Recovery expiry). Nothing here is hosted, no real people.
@@ -551,7 +552,9 @@ describe("real PostgreSQL: a post can never use stale hire, FTE, cap, policy or 
     expect(next.status).toBe(200);
   }, 120_000);
 
-  it("the cap changes between the read and the post: stale, nothing posted; the next run applies the new cap (room = cap - net)", async () => {
+  // HR Batch 1 (20270126000600: Q02, Session A F8, LEAVE-06): the last step of this test used to assert that the next run posted only the room under the new
+  // maximum (18 + 2 = 20). The maximum no longer reduces the entitlement due, so the next run posts all 30 days owed (18 + 30 = 48). The stale check is unchanged.
+  it("the cap changes between the read and the post: stale, nothing posted; the next run plans against the new cap and posts the full entitlement due", async () => {
     const { E } = await confirmed();
     await setSwitch("leave_accrual", true);
     const pv = await aePolicy();
@@ -566,7 +569,7 @@ describe("real PostgreSQL: a post can never use stale hire, FTE, cap, policy or 
       expect(await accruals(E)).toBe(0);
       const next = await route("leave-accrual");
       expect(next.status).toBe(200);
-      expect(await balance(E)).toBe(20); // 18 + room 2 under the new cap of 20
+      expect(await balance(E)).toBe(48); // 18 + the 30 days due: the maximum of 20 does not withhold entitlement
       expect(await accruals(E)).toBe(1);
     } finally {
       beforeRpc = null;
@@ -664,6 +667,7 @@ describe("real PostgreSQL: a correction never restarts accrual that a confirmati
   async function confirmAs(emp: string, through: string, figure: number, key: string, reason: string | null) {
     const f = await db.asUser(hr, async (c) => (await c("select hr_leave_balance_facts($1, $2) as v", [emp, through])).rows[0].v as Record<string, any>);
     const b = (await db.seed(`select (lbc_issue_entitlement_basis('${hr}', '${emp}', '${through}', 'imported_balance', round(lbc_entitlement_to_date('${emp}', '${through}'), 2), 0, '{}'::jsonb, null))->>'basis_id' as id`)).rows[0]!.id as string;
+    await stageSecondReview(db, emp, through, { figure, mode: "imported_balance" }, null); // HR Batch 1: a changed figure needs a second reviewer (fixture stands in for the preparer)
     return db.asUserCommit(hr, async (c) => (await c("select hr_confirm_leave_balances($1, $2, $3::jsonb, null, $4, $5, $6) as v", [emp, through, JSON.stringify({ figure, mode: "imported_balance", basis_id: b }), reason, f.evidence_token, key])).rows[0].v as Record<string, any>);
   }
   it("confirmed today, then an EARLIER correction is refused and the next accrual preview owes nothing (before the fix the correction saved and the preview re-granted the entitlement already covered)", async () => {

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { LeaveRequestForm } from "./leave-request-form";
+import { parseRecoveryUsable, type RecoveryUsable } from "@/lib/leave/recoveryUsable";
 
 export const metadata = { title: "Request leave" };
 
@@ -88,6 +89,20 @@ export default async function NewLeaveRequestPage() {
 
   const hasAnyActivePolicy = resolvePolicyVersionAsOf(versions, today) !== null;
 
+  // HR Batch 1 round 2: how much Recovery Leave a new request can use now, and how much is waiting for HR (on hold, or with no date). undefined = not
+  // installed in this environment (nothing is said); null = the read failed (said on the form, never read as "nothing is waiting").
+  const usableRes = await supabase.rpc("recovery_credit_summary", { p_employee_id: session.employeeId });
+  const recoveryUsable: RecoveryUsable | null | undefined = usableRes.error && (usableRes.error.code === "42883" || usableRes.error.code === "PGRST202") ? undefined
+    : usableRes.error ? null : parseRecoveryUsable(usableRes.data);
+  if (recoveryUsable === null) console.error("[leave] the usable Recovery Leave could not be loaded", usableRes.error);
+
+  // Q15: who to speak to, in private, about a kind of leave this form does not list: the active HR Admins of the person's own company, by name
+  // (leave_my_hr_contacts). undefined = not installed here (the general sentence is shown); null = the read failed (said on the form, never "nobody").
+  const contactsRes = await supabase.rpc("leave_my_hr_contacts");
+  const hrContacts: string[] | null | undefined = contactsRes.error && (contactsRes.error.code === "42883" || contactsRes.error.code === "PGRST202") ? undefined
+    : !contactsRes.error && Array.isArray(contactsRes.data) && contactsRes.data.every((n) => typeof n === "string" && n.trim() !== "") ? (contactsRes.data as string[]) : null;
+  if (hrContacts === null) console.error("[leave] the HR contacts could not be loaded", contactsRes.error);
+
   return (
     <Card className="max-w-2xl">
       <CardHeader>
@@ -100,7 +115,15 @@ export default async function NewLeaveRequestPage() {
             one is active — ask HR Admin to activate one.
           </Alert>
         ) : (
-          <LeaveRequestForm versions={versions} leaveTypesByVersion={leaveTypesByVersion} today={today} />
+          <LeaveRequestForm
+            versions={versions}
+            leaveTypesByVersion={leaveTypesByVersion}
+            today={today}
+            recoveryUsable={recoveryUsable}
+            hrContacts={hrContacts}
+            // Q11: Poland counts leave by scheduled hours. The app has no validated hours method, so a half-day request is kept for HR and is never approved or charged (20270126000600); it is said, not hidden.
+            partDayNote={employee?.country_code === "PL" ? "In Poland leave is counted by scheduled hours. The app does not calculate hours yet, so a half-day request cannot be approved here: it is kept for HR and nothing is taken from your balance. Send whole days, or speak to HR about a part-day." : undefined}
+          />
         )}
       </CardContent>
     </Card>

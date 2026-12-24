@@ -107,3 +107,29 @@ export function computeLeaveDays(params: ComputeLeaveDaysParams): number {
 
   return total;
 }
+
+/**
+ * How the days of ONE leave request are charged (HR Batch 1, audit LEAVE-02). Annual and every other leave type follow the country's
+ * active leave policy (calendar days or working days, with or without the holiday extension). Recovery Leave is different: it is taken
+ * only on scheduled workdays, so rest days and public holidays inside the dates are never charged, whatever the policy says for Annual
+ * Leave. The database function leave_expected_total_days(…, leave_type_code) applies the same rule; the two must always agree.
+ */
+export function leaveChargeRule(
+  leaveTypeCode: string,
+  policyPayload: Record<string, unknown> | null | undefined,
+): { deductionMode: "workingDays" | "calendarDays"; extendForHolidays: boolean } {
+  if (leaveTypeCode === "recovery") return { deductionMode: "workingDays", extendForHolidays: false };
+  return {
+    deductionMode: policyPayload?.deduction_mode === "calendarDays" ? "calendarDays" : "workingDays",
+    extendForHolidays: policyPayload?.extend_for_holidays === true,
+  };
+}
+
+/**
+ * True when the day count depends on the public-holiday calendar: Recovery Leave, working-day counting, or calendar days with the
+ * holiday extension. For those, a year with no holidays entered at all cannot be counted reliably (the database refuses it and names
+ * the year); plain calendar-day counting needs no calendar.
+ */
+export function leaveChargeNeedsHolidayCalendar(rule: { deductionMode: "workingDays" | "calendarDays"; extendForHolidays: boolean }): boolean {
+  return rule.deductionMode === "workingDays" || rule.extendForHolidays;
+}

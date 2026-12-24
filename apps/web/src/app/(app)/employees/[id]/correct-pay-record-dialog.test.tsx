@@ -137,4 +137,20 @@ describe("Correct pay record", () => {
     const rows = within(screen.getByTestId("correct-pay-compare")).getAllByRole("row").slice(1).map((r) => r.getAttribute("data-changed"));
     expect(rows).toEqual(["false", "true", "true"]);                                // date, basic, total: no empty Others line
   });
+  // HR Batch 1 round 2 (Q24): the correction is sent to a second authorised person; the dialog says the pay record has not changed yet.
+  it("after sending it says the correction waits for a second person and that nothing has changed, and what it will affect once approved", async () => {
+    correctPayRecord.mockResolvedValue({
+      error: null,
+      saved: { message: "Sent for approval. Nothing has changed yet: the correction takes effect only after a second authorised person approves it (Fictional Finance).", repeat: false, waiting: true, affects: ["The approved payroll export for March 2024 includes this person’s salary for this pay record’s period."] },
+    });
+    open();
+    type("Basic salary", "8800");
+    type("Reason for the correction", "Typed the wrong figure");
+    fireEvent.click(screen.getByTestId("correct-pay-review"));
+    expect(screen.getByTestId("correct-pay-confirm").textContent).toBe("Send for approval");
+    fireEvent.click(screen.getByTestId("correct-pay-confirm"));
+    const waiting = await screen.findByTestId("correct-pay-waiting");
+    expect(waiting.textContent).toMatch(/^Sent for approval\. Nothing has changed yet/);
+    expect(screen.getByTestId("correct-pay-affects").textContent).toMatch(/Once approved, this correction affects:.*March 2024.*Nothing in payroll or in a settlement is changed/);
+  });
 });

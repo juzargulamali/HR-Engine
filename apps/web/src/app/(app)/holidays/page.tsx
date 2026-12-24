@@ -9,6 +9,8 @@ import { Alert } from "@/components/ui/alert";
 import { AddHolidayForm } from "./add-holiday-form";
 import { DeleteHolidayButton } from "./delete-holiday-button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { parseCalendarStatus } from "@/lib/leave/calendarStatus";
+import { CalendarStatusCard } from "./calendar-status-card";
 
 export const metadata = { title: "Holidays" };
 
@@ -34,6 +36,13 @@ export default async function HolidaysPage() {
   // A failed read is not "No holidays on the calendar yet".
   if (holidaysError || countriesError) return <LoadError what="the public holidays" retryHref="/holidays" />;
   const countryName = new Map((countries ?? []).map((c) => [c.code, c.name]));
+  // HR Batch 1 round 2 (Q10, LEAVE-16): which calendars HR has confirmed. A failed read is said on the card; it is never shown as confirmed. Where the function
+  // is not installed in this environment the card is left out.
+  const { data: calendarRaw, error: calendarError } = await supabase.rpc("leave_calendar_status");
+  const calendarInstalled = !(calendarError && (calendarError.code === "42883" || calendarError.code === "PGRST202"));
+  const calendarStatus = calendarError ? null : parseCalendarStatus(calendarRaw);
+  const thisYear = new Date().getUTCFullYear();
+  const nameOf = (code: string) => countryName.get(code) ?? code;
   const manageableCountries = (countries ?? []).filter((c) => canManageHolidays(session.grants, c.code));
 
   // Staff (nobody who manages holidays) read the calendar for their own country first, without the HR explanation or controls. If the person's country cannot be
@@ -41,8 +50,10 @@ export default async function HolidaysPage() {
   if (manageableCountries.length === 0) {
     const { data: me, error: meError } = session.employeeId ? await supabase.from("employees").select("country_code").eq("id", session.employeeId).maybeSingle() : { data: null, error: null };
     const own = meError ? null : (me?.country_code ?? null);
+    const ownStatus = calendarStatus === null ? null : calendarStatus.filter((s) => !own || s.countryCode === own);
     return (
       <StaffHolidays
+        footer={calendarInstalled ? <CalendarStatusCard status={ownStatus} countryName={nameOf} fromYear={thisYear} /> : null}
         ownCountry={own}
         ownCountryName={own ? countryName.get(own) ?? own : null}
         today={getBusinessDateString(resolveCountryTimeZone(own))}
@@ -87,6 +98,8 @@ export default async function HolidaysPage() {
           </CardContent>
         </Card>
       ) : null}
+
+      {calendarInstalled ? <CalendarStatusCard status={calendarStatus} countryName={nameOf} fromYear={thisYear} /> : null}
 
       <Card>
         <CardHeader>

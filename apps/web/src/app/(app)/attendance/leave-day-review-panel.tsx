@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { decideLeaveDayReview, getLeaveDayReview } from "@/lib/actions/leaveDayReview";
-import { DECISION_LABELS, DECISION_PAST, reviewOnlyReasonText, type LeaveDayDecision, type LeaveDayDecisionResult, type LeaveDayReview } from "@/lib/attendance/leave-day-review";
+import { DECISION_LABELS, DECISION_PAST, confirmedWorkLabel, reviewOnlyReasonText, type LeaveDayDecision, type LeaveDayDecisionResult, type LeaveDayReview, type LeaveDayWorkConfirmation } from "@/lib/attendance/leave-day-review";
 import { workModeLabel } from "@/lib/recovery/labels";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ const CHOICES: { value: LeaveDayDecision; days: number }[] = [
  * automatically: HR decides, gives a reason, confirms, and the database records one audited decision.
  */
 export function LeaveDayReviewPanel({ requestId, localDate, onDone }: { requestId: string; localDate: string; onDone: () => void }) {
-  const [state, setState] = useState<{ loading: boolean; error: string | null; review: LeaveDayReview | null }>({ loading: true, error: null, review: null });
+  const [state, setState] = useState<{ loading: boolean; error: string | null; review: LeaveDayReview | null; confirmation?: LeaveDayWorkConfirmation | null; confirmationFailed?: boolean; noManager?: boolean | null }>({ loading: true, error: null, review: null });
   const [attempt, setAttempt] = useState(0);
   const [choice, setChoice] = useState<LeaveDayDecision | null>(null);
   const [reason, setReason] = useState("");
@@ -41,7 +41,7 @@ export function LeaveDayReviewPanel({ requestId, localDate, onDone }: { requestI
   useEffect(() => {
     let cancelled = false;
     getLeaveDayReview({ requestId, localDate }).then((r) => {
-      if (!cancelled) setState({ loading: false, error: r.error, review: r.review });
+      if (!cancelled) setState({ loading: false, error: r.error, review: r.review, confirmation: r.confirmation ?? null, confirmationFailed: r.confirmationFailed ?? false, noManager: r.noManager === undefined ? false : r.noManager });
     });
     return () => {
       cancelled = true;
@@ -151,6 +151,21 @@ export function LeaveDayReviewPanel({ requestId, localDate, onDone }: { requestI
             </p>
           ))}
         </div>
+      ) : null}
+
+      {actionable && !saved ? (
+        <p className="text-sm" data-testid="leave-review-manager-confirmation">
+          <span className="font-medium">Manager&apos;s confirmation: </span>
+          {state.confirmationFailed
+            ? "Could not load. Reload this day before restoring leave."
+            : state.confirmation
+              ? `${confirmedWorkLabel(state.confirmation.confirmed_days)}, confirmed ${fmtTime(state.confirmation.confirmed_at, tz)}. Note: ${state.confirmation.note}. You can restore at most the confirmed part.`
+              : state.noManager === true
+                ? "Nobody can confirm it yet, because no manager is recorded for this person. A manager must be assigned first: an HR Admin of the company records it in the Manager field on the person's employee profile. That manager then confirms the work on Approvals; until then leave can be kept but not restored."
+                : state.noManager === null
+                  ? "Not confirmed yet. Whether this person has a manager on record could not be checked; open their employee profile to see. Until the manager confirms the work on Approvals, leave can be kept but not restored."
+                  : "Not confirmed yet. The employee's manager confirms the work on Approvals; until then leave can be kept but not restored."}
+        </p>
       ) : null}
 
       {saved ? (

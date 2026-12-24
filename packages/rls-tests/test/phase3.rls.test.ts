@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // One reference day for the whole file, taken once, so every future date below is measured from the same moment (a fixed calendar date here stopped being in the future on 2026-12-01).
 const REFERENCE_DAY = Date.now();
@@ -35,6 +37,15 @@ const LEAVE_RULES_POLICY_ID = "00000000-0000-0000-0000-0000000003d1";
 
 describe("Phase 3 row-level security: leave, ledgers, deduction priority, approvals", () => {
   const db = new RlsTestDatabase();
+  // HR Batch 1 (20270126000600): signed-in people no longer insert leave requests directly, so the table's own constraints (day floor,
+  // overlap exclusion) are exercised the way a trusted writer reaches them: the table owner, no signed-in person, rolled back afterwards.
+  type OwnerQuery = (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
+  const ownerTx = <T,>(fn: (query: OwnerQuery) => Promise<T>) =>
+    db.asUser(USER_REPORT, async (query) => {
+      await query("reset role");
+      await query("select set_config('request.jwt.claims', '', true)");
+      return fn(query as unknown as OwnerQuery);
+    });
   let defaultWorkflowId: string;
 
   // Seeds a leave_requests row plus its first approvals row directly
@@ -52,8 +63,10 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
     const requestId = randomUUID();
     const approvalId = randomUUID();
     await db.seed(`
-      insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days)
-        values ('${requestId}', '${opts.employeeId}', 'annual', '${opts.startDate}', '${opts.endDate}', ${opts.totalDays});
+      -- Leave QA: the fixed dates here are in the past when the test runs. The request is recorded as sent the day before the leave starts, so
+      -- it is an ordinary timely request; leave sent more than seven days late needs HR's agreement at approval (hr_leave_review_at_final_effect).
+      insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, submitted_at)
+        values ('${requestId}', '${opts.employeeId}', 'annual', '${opts.startDate}', '${opts.endDate}', ${opts.totalDays}, '${opts.startDate}'::date - 1);
       insert into approvals (id, entity_type, entity_id, workflow_id, step_order, approver_id)
         values ('${approvalId}', 'leave_request', '${requestId}', '${defaultWorkflowId}', 1, '${opts.approverId}');
     `);
@@ -98,11 +111,14 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
         values ('${LEAVE_RULES_POLICY_ID}', 'annual', 'Annual Leave', 'monthly_accrual');
     `);
+    // HR Batch 1 round 2: this policy counts working days, so the 2026 calendar the migrations seed must be HR-confirmed before a request is counted.
+    await confirmFixtureCalendar(db, "AE", 2026);
 
     const { rows } = await db.asUser(USER_HR, (query) =>
       query("select id from approval_workflows where company_id = $1 and entity_type = 'leave_request'", [COMPANY_A]),
     );
     defaultWorkflowId = rows[0]?.id;
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 30_000);
 
   afterAll(async () => {
@@ -118,15 +134,19 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
   });
 
   describe("submitting a leave request", () => {
-    it("lets an employee submit their own request, defaulting to 'submitted'", async () => {
-      const { rows } = await db.asUser(USER_REPORT, (query) =>
-        query(
-          `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days)
-           values ($1, 'annual', '2026-03-02', '2026-03-04', 3) returning status`,
-          [EMPLOYEE_REPORT],
+    // HR Batch 1 (20270126000600, audit LEAVE-01): this test used to prove that a raw insert by the employee SUCCEEDED. That was the defect:
+    // an employee could store any status or day total. A leave request is now written only through submit_leave_request().
+    it("refuses a raw insert of the employee's own request (the function is the only way in)", async () => {
+      await expect(
+        db.asUser(USER_REPORT, (query) =>
+          query(
+            // Round 2 (Q12): the dates of this fixture have passed, so it carries a reason; what is tested is still the refusal of a raw insert.
+            `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days, reason)
+             values ($1, 'annual', '2026-03-02', '2026-03-04', 3, 'Fixture reason') returning status`,
+            [EMPLOYEE_REPORT],
+          ),
         ),
-      );
-      expect(rows).toEqual([{ status: "submitted" }]);
+      ).rejects.toThrow(/row-level security/);
     });
 
     it("resolves the employee's direct manager as the approver", async () => {
@@ -185,7 +205,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
             [EMPLOYEE_PEER],
           ),
         ),
-      ).rejects.toThrow(/row-level security/);
+      ).rejects.toThrow(/row-level security|only be sent by the person taking the leave/);
     });
 
     // Regression test: total_days had no floor, reachable via a raw insert
@@ -196,7 +216,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
     // zero ledger entries posted — unaccounted, unlimited "free" leave.
     it("rejects a leave request with total_days <= 0, even via a raw insert bypassing computeLeaveDays()", async () => {
       await expect(
-        db.asUser(USER_REPORT, (query) =>
+        ownerTx((query) =>
           query(
             `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days)
              values ($1, 'annual', '2026-03-20', '2026-03-20', 0)`,
@@ -206,7 +226,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       ).rejects.toThrow(/violates check constraint/);
 
       await expect(
-        db.asUser(USER_REPORT, (query) =>
+        ownerTx((query) =>
           query(
             `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days)
              values ($1, 'annual', '2026-03-21', '2026-03-22', -1)`,
@@ -244,7 +264,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       `);
 
       await expect(
-        db.asUser(USER_REPORT, (query) =>
+        ownerTx((query) =>
           query(
             `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days)
              values ($1, 'annual', '2026-03-26', '2026-03-28', 3)`,
@@ -254,7 +274,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       ).rejects.toThrow(/conflicting key value violates exclusion constraint/);
 
       // A non-overlapping range for the same employee is unaffected.
-      const { rows } = await db.asUser(USER_REPORT, (query) =>
+      const { rows } = await ownerTx((query) =>
         query(
           `insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days)
            values ($1, 'annual', '2026-03-29', '2026-03-30', 2) returning id`,
@@ -336,7 +356,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
           false,
           false,
           1,
-          null,
+          "Fixture reason", // Round 2 (Q12): these fixture dates have passed, so a reason is needed
         ]);
         return query(
           `select lr.id is not null as has_request, a.decision, a.step_order from leave_requests lr
@@ -358,7 +378,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       try {
         await expect(
           db.asUser(USER_PEER, (query) =>
-            query("select submit_leave_request($1, $2, $3, $4, $5, $6, $7)", ["annual", "2026-07-13", "2026-07-13", false, false, 1, null]),
+            query("select submit_leave_request($1, $2, $3, $4, $5, $6, $7)", ["annual", "2026-07-13", "2026-07-13", false, false, 1, "Fixture reason"]), // Q12: past fixture dates need a reason
           ),
         ).rejects.toThrow(/No approval workflow is configured/);
       } finally {
@@ -419,7 +439,8 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
         insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
           values ('${FUTURE_POLICY_ID}', 'sabbatical', 'Sabbatical', 'monthly_accrual');
       `);
-    });
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  });
 
     // Seeded directly (admin connection) rather than via asUser(), since
     // EMPLOYEE_FUTURE has no linked auth user for leave_requests_insert's
@@ -728,8 +749,22 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
         );
         expect(Number(afterApproval.rows[0]?.balance_days)).toBe(8); // 10 accrued - 2 deducted
 
+        // CHANGED in HR Batch 1 round 2 (owner answer 14). OLD: the requester's own call cancelled approved future leave and reversed it.
+        // NEW: the call records the ask and nothing moves; the manager's approval cancels the leave and posts the linked reversal.
         await actAs(query, USER_REPORT);
         await query("select cancel_leave_request($1)", [requestId]);
+        const asked = await query("select status from leave_requests where id = $1", [requestId]);
+        expect(asked.rows[0]?.status).toBe("approved");
+        const stillCharged = await query("select balance_days from leave_balances where employee_id = $1 and leave_type_code = 'annual'", [EMPLOYEE_REPORT]);
+        expect(Number(stillCharged.rows[0]?.balance_days)).toBe(8);
+
+        await actAs(query, USER_MANAGER);
+        const step = await query(
+          "select a.id from leave_change_requests c join approvals a on a.id = c.approval_id where c.leave_request_id = $1 and c.status = 'waiting_manager' and a.decision = 'pending' and a.approver_id = $2",
+          [requestId, USER_MANAGER],
+        );
+        expect(step.rows).toHaveLength(1);
+        await query("select decide_leave_approval($1, 'approved', null)", [step.rows[0]?.id]);
 
         const request = await query("select status from leave_requests where id = $1", [requestId]);
         expect(request.rows[0]?.status).toBe("cancelled");
@@ -773,8 +808,8 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
   describe("comp-day deduction priority", () => {
     it("draws from comp-day before the leave ledger when configured to, capped at the available balance", async () => {
       await db.seed(`
-        insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, created_by)
-        values ('${EMPLOYEE_PEER}', '2026-01-01', 'earned', 2, 'holiday_worked', '${USER_HR}');
+        insert into comp_day_ledger (employee_id, txn_date, entry_type, days, source, expiry_date, created_by)
+        values ('${EMPLOYEE_PEER}', '2026-01-01', 'earned', 2, 'holiday_worked', '2099-01-01', '${USER_HR}'); -- dated: a credit with no date is not used by a booking (HR Batch 1 round 2, Q07)
         insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by)
         values ('${EMPLOYEE_PEER}', 'annual', '2026-01-01', 'accrual', 10, '${USER_HR}');
         insert into deduction_priority_rules (company_id, leave_type_code, source_ledger, priority_order, effective_from) values
@@ -791,6 +826,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
         endDate: "2026-08-05",
         totalDays: 3,
       });
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       await db.asUser(USER_HR, async (query) => {
         await query("select decide_leave_approval($1, 'approved', null)", [approvalId]);
 

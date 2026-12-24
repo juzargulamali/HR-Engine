@@ -16,6 +16,8 @@ interface EmployeeCore {
   id: string;
   job_title: string | null;
   employment_status: "active" | "on_leave" | "suspended" | "terminated";
+  /** The recorded last day of a person who has left; shown, never edited here. */
+  termination_date?: string | null;
   manager_id: string | null;
   recognised_prior_service_years: number | null;
   is_first_ever_employment: boolean | null;
@@ -91,30 +93,34 @@ export function EditEmployeeForm({
         <form action={coreAction} id="job" className={`space-y-3 border-t border-border pt-4 ${focusJob ? "rounded-md ring-2 ring-ring" : ""}`}>
           <input type="hidden" name="employeeId" value={employee.id} />
           <p className="text-sm font-medium">Edit profile (HR Admin)</p>
-          <p className="text-sm text-muted-foreground">Job title, manager and status take effect when you save. A job title or pay change with an effective date is recorded on the Employment tab.</p>
+          <p className="text-sm text-muted-foreground">Job title, manager and status take effect when you save. Ending employment is a separate step on this page. A job title or pay change with an effective date is recorded on the Employment tab.</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <Label htmlFor="jobTitle">Job title</Label>
               <Input id="jobTitle" name="jobTitle" defaultValue={employee.job_title ?? ""} />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="employmentStatus">Status</Label>
-              <Select id="employmentStatus" name="employmentStatus" defaultValue={employee.employment_status}>
-                <option value="active">Active</option>
-                <option value="on_leave">On leave</option>
-                <option value="suspended">Suspended</option>
-                <option value="terminated">Terminated</option>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="terminationDate">
-                Termination date
-                <InfoHint label="Termination date" className="ml-1">
-                  <p>Only used when setting status to Terminated. Terminating also forfeits unused internal Recovery Leave.</p>
-                </InfoHint>
-              </Label>
-              <Input id="terminationDate" name="terminationDate" type="date" />
-            </div>
+            {employee.employment_status === "terminated" ? (
+              // A person who has left: the status and last day are shown, never posted. They change only through Correct exit date or Rehire (employment-exit-section.tsx).
+              <div className="space-y-1.5" data-testid="status-readonly">
+                <p className="text-sm font-medium">Status</p>
+                <p className="text-sm">Employment ended{employee.termination_date ? ` (last day ${employee.termination_date})` : ""}</p>
+                <p className="text-sm text-muted-foreground">Saving this form does not change the status or the last day.</p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="employmentStatus">
+                  Status
+                  <InfoHint label="Status" className="ml-1">
+                    <p>To end someone&apos;s employment use End employment on this page. It asks for the last day, when access ends and a reason, and shows what will be affected first.</p>
+                  </InfoHint>
+                </Label>
+                <Select id="employmentStatus" name="employmentStatus" defaultValue={employee.employment_status}>
+                  <option value="active">Active</option>
+                  <option value="on_leave">On leave</option>
+                  <option value="suspended">Suspended</option>
+                </Select>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="managerId">Manager</Label>
               <Select id="managerId" name="managerId" defaultValue={employee.manager_id ?? ""}>

@@ -22,13 +22,15 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
+const cloudAddress = vi.fn<AnyFn>();
+vi.mock("@/lib/actions/fileWorkspace", () => ({ getCloudFileAddress: (...a: unknown[]) => { calls.push("cloud.address"); return cloudAddress(...a); } }));
 import { getPlanFilePreview, linkPlanFile, unlinkPlanFile } from "./projectsMedia";
 
 const fd = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
 const good = { projectId: P, targetType: "item", targetId: T, fileId: F, role: "reference" };
 const pdf = { id: F, kind: "file", label: "Layout", original_name: "layout.pdf", url: null, storage_path: "p/layout.pdf", mime_type: "application/pdf", deleted_at: null };
 
-beforeEach(() => { calls.length = 0; fileRow.mockReset(); userRpc.mockReset(); signed.mockReset(); });
+beforeEach(() => { cloudAddress.mockReset(); calls.length = 0; fileRow.mockReset(); userRpc.mockReset(); signed.mockReset(); });
 
 describe("linkPlanFile", () => {
   it("links through the database function with ids only and refreshes", async () => {
@@ -143,5 +145,41 @@ describe("getPlanFilePreview (access is checked BEFORE a URL is minted)", () => 
     userRpc.mockResolvedValue({ data: { id: LINK, created: true }, error: null });
     const r = await linkPlanFile({ error: null }, fd(good));
     expect(JSON.stringify(r)).not.toMatch(/https?:|token=/);
+  });
+});
+
+describe("R4: a Microsoft file linked in the plan opens through the exact-revision open (never Storage)", () => {
+  const cloudRow = { id: F, kind: "cloud", label: "Site layout", original_name: "layout.dwg", url: null, storage_path: null, mime_type: null, deleted_at: null };
+  const linked = { file_links: [{ file_id: F, kind: "cloud" }], inputs: [] };
+  it("a linked Microsoft file gets a temporary address from getCloudFileAddress; no Storage signing, no storage path needed", async () => {
+    fileRow.mockResolvedValue({ data: cloudRow, error: null });
+    userRpc.mockResolvedValue({ data: linked, error: null });
+    cloudAddress.mockResolvedValue({ ok: true, address: "https://t.sharepoint.com/download?x", expiresAt: null, name: "layout.dwg", sizeBytes: 5, notice: "n" });
+    const r = await getPlanFilePreview(F, P, { download: true });
+    expect(r).toMatchObject({ url: "https://t.sharepoint.com/download?x", name: "Site layout", error: null });
+    expect(cloudAddress).toHaveBeenCalledWith(P, F);
+    expect(signed).not.toHaveBeenCalled();
+    expect(calls).toEqual(["read:proj_files", "rpc:proj_dp_os_extras", "cloud.address"]);
+  });
+  it("a Microsoft file the plan does not list for this reader (not on the pilot, switch off, other link) is the plain refusal and Microsoft is never asked", async () => {
+    fileRow.mockResolvedValue({ data: cloudRow, error: null });
+    userRpc.mockResolvedValue({ data: { file_links: [], inputs: [] }, error: null });
+    expect(await getPlanFilePreview(F, P)).toEqual({ kind: null, url: null, name: null, mime: null, error: "This file is not available to you here." });
+    expect(cloudAddress).not.toHaveBeenCalled();
+  });
+  it("a changed or unavailable revision says so and returns no address", async () => {
+    fileRow.mockResolvedValue({ data: cloudRow, error: null });
+    userRpc.mockResolvedValue({ data: linked, error: null });
+    cloudAddress.mockResolvedValue({ ok: false, state: "changed", message: "This file was changed in Microsoft after it was attached." });
+    expect(await getPlanFilePreview(F, P)).toEqual({ kind: null, url: null, name: null, mime: null, error: "This file was changed in Microsoft after it was attached." });
+  });
+  it("a malformed open answer is a plain failure, never an address", async () => {
+    fileRow.mockResolvedValue({ data: cloudRow, error: null });
+    userRpc.mockResolvedValue({ data: linked, error: null });
+    for (const bad of [null, undefined, {}, { ok: true }, { ok: true, address: "" }]) {
+      cloudAddress.mockResolvedValueOnce(bad);
+      const r = await getPlanFilePreview(F, P);
+      expect(r.url).toBeNull(); expect(r.error).toBeTruthy();
+    }
   });
 });

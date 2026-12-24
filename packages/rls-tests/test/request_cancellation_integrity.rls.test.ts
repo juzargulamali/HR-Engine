@@ -4,6 +4,8 @@ import path from "node:path";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { cancelLeaveWithApproval } from "../src/leaveChange";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // Session C1, audit findings F-01 and F-02: 20270125000100_request_cancellation_integrity.sql.
 // BEFORE = every migration before the fix (the released main); AFTER = all migrations. Fictional people and amounts only.
@@ -107,6 +109,7 @@ describe.each([
 
   beforeAll(async () => {
     await build(db, before);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -200,14 +203,15 @@ describe.each([
     expect((await claim(valid)).status).toBe("approved");
 
     const run = randomUUID();
-    await as(U.fin, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 1, 2031, $3)`, [run, COMPANY, U.fin]);
+    const starter = before ? U.fin : U.hr; // (payroll roles, row 96 B10) on the current schema an HR Admin starts the draft
+    await as(starter, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 1, 2031, $3)`, [run, COMPANY, starter]);
     await as(U.fin, `select generate_payroll_export_lines($1)`, [run]);
     await as(U.fin, `select generate_payroll_export_lines($1)`, [run]); // a simulated rerun
     const lines = async (claimId: string) => admin<{ amount: number }>(`select amount::float8 as amount from payroll_export_lines where source_reference_type = 'reimbursement_claim' and source_reference_id = '${claimId}'`);
     expect(await lines(valid)).toEqual([{ amount: 87 }]);
     if (before) expect(await lines(cancelled)).toEqual([{ amount: 2011.99 }]); // the defect reaches the export
     else expect(await lines(cancelled)).toEqual([]);
-    await as(U.fin, `delete from payroll_export_runs where id = $1`, [run]); // a draft run: releases the valid claim for the other tests
+    await as(starter, `delete from payroll_export_runs where id = $1`, [run]); // a draft run: releases the valid claim for the other tests
   });
 
   // ------------------------------------------------------------------------------------------------ second QA round, item 3
@@ -271,10 +275,11 @@ describe.each([
 
     // Zero export lines: none of them reaches a payroll run.
     const run = randomUUID();
-    await as(U.fin, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 3, 2032, $3)`, [run, COMPANY, U.fin]);
+    const starter = before ? U.fin : U.hr; // (payroll roles, row 96 B10) on the current schema an HR Admin starts the draft
+    await as(starter, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 3, 2032, $3)`, [run, COMPANY, starter]);
     await as(U.fin, `select generate_payroll_export_lines($1)`, [run]);
     expect(await admin(`select 1 from payroll_export_lines where source_reference_type = 'reimbursement_claim' and source_reference_id in ('${a}', '${b}', '${c}', '${d}', '${e}')`)).toEqual([]);
-    await as(U.fin, `delete from payroll_export_runs where id = $1`, [run]);
+    await as(starter, `delete from payroll_export_runs where id = $1`, [run]);
 
     // The legitimate ways out are untouched: the approver may reject, the owner may cancel (every case, with or without a step).
     await decide(U.mgr, (await steps(d))[0]!.id, "rejected", "No expense on it");
@@ -588,13 +593,17 @@ describe.each([
       const day = new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
       await db.seed(`insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status) values ('${id}', '${E.emp}', 'annual', '${day}', '${day}', 1, 'submitted')`);
       await as(U.emp, `select create_initial_approval('leave_request', $1)`, [id]);
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       return id;
     };
     const balance = async () => Number((await admin<{ v: string }>(`select coalesce(sum(amount_days), 0) as v from leave_ledger where employee_id = '${E.emp}' and leave_type_code = 'annual'`))[0]!.v);
     const a = await request(40);
     await decide(U.mgr, (await steps(a))[0]!.id, "approved");
     expect(await balance()).toBe(9);
+    // HR Batch 1 round 2 (owner answer 14). OLD: the employee's own call returned the day. NEW: the call asks and returns nothing; the manager's approval returns it.
     await as(U.emp, `select cancel_leave_request($1)`, [a]);
+    expect(await balance()).toBe(9);
+    await cancelLeaveWithApproval(db, U.emp, a);
     expect(await balance()).toBe(10);
     const b = await request(50);
     await as(U.emp, `select cancel_leave_request($1)`, [b]);
@@ -671,6 +680,7 @@ describe("installing on a database that already holds mismatches (no silent repa
     await as(U.emp, `update timesheets set status = 'cancelled' where id = $1`, [ts]);
     await mk("other", 45);
     snapshot = await everything();
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 120_000);
   afterAll(async () => {
     await db.teardown();

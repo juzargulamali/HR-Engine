@@ -7,6 +7,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { readLeaveBalanceFacts, type RpcClient } from "@/lib/hr/leaveBalanceData";
+import { reviewRefusal } from "@/lib/hr/leaveBalanceReview";
 import {
   annualPreview,
   breakdownProblem,
@@ -454,6 +455,9 @@ export async function confirmLeaveBalances(input: z.input<typeof confirmSchema>)
     p_idempotency_key: d.idempotencyKey,
   });
   if (error || !data || typeof data !== "object") {
+    // HR Batch 1: the second-reviewer rules answer in their own plain words (a changed figure needs a different person; never one's own balance).
+    const review = reviewRefusal(error);
+    if (review) return { error: review, stale: /not what was sent for review/i.test(review), result: null };
     const m = mapConfirmError(error);
     // The database's own refusal of a Recovery reduction names an approval that exists only for window credits: say what really exists for these credits.
     if (/reduction approval|lower than the shared balance/i.test(error?.message ?? "") && d.recovery) {

@@ -99,21 +99,20 @@ describe("Employee profile tabs", () => {
     expect(html).toContain("Could not load the compensation");
     expect(html).not.toContain("No compensation on record yet");
   });
-  it("Final settlement: any unreadable input means no figure at all", async () => {
-    tables = { compensation_details: row({ base_salary: "3000", currency: "AED" }), leave_balances: row({ balance_days: 5 }), reimbursement_claims: rows([]), employee_loans: failing() };
-    rpcs = { resolve_policy: row(null) };
+  it("Final settlement: an unreadable statement means no figure at all", async () => {
+    // HR Batch 1 (row 96): the card reads one database function (final_settlement_view) instead of six tables; a failed read still shows no figure.
+    rpcs = { final_settlement_view: failing() };
     const { FinalSettlementSection } = await import("./employees/[id]/final-settlement-section");
     const html = await rendered(FinalSettlementSection({ employeeId: "e9", countryCode: "AE", hireDate: "2020-01-01", terminationDate: "2026-10-01" }));
-    expect(html).toContain("Could not load the final settlement inputs");
-    expect(html).not.toContain("Total settlement");
+    expect(html).toContain("Could not load the final settlement");
+    expect(html).not.toContain("Total");
   });
-  it("Final settlement: healthy inputs still compute", async () => {
-    tables = { compensation_details: row({ base_salary: "3000", currency: "AED" }), leave_balances: row({ balance_days: 5 }), reimbursement_claims: rows([]), employee_loans: rows([]) };
-    rpcs = { resolve_policy: row(null) };
+  it("Final settlement: an answer that is not a statement is a failed read, not an empty statement", async () => {
+    rpcs = { final_settlement_view: rows([]) };
     const { FinalSettlementSection } = await import("./employees/[id]/final-settlement-section");
     const html = await rendered(FinalSettlementSection({ employeeId: "e9", countryCode: "AE", hireDate: "2020-01-01", terminationDate: "2026-10-01" }));
-    expect(html).toContain("Total settlement");
-    expect(html).not.toContain("Could not load");
+    expect(html).toContain("Could not load the final settlement");
+    expect(html).not.toContain("Total");
   });
   it("Overview: unreadable linked login / managers is reported and the edit form is withheld (a blank would otherwise unlink or clear the manager)", async () => {
     tables = { __down__: down, profiles: failing(), employees: failing() };
@@ -182,31 +181,34 @@ describe("Employee profile tabs", () => {
 });
 
 describe("Payroll, performance and timesheets", () => {
-  it("Payroll: a failed employee read is not 'restricted to HR Admin...'", async () => {
+  // HR Batch 1: the company now comes from the person's roles, not from their employee record, so the read that can fail first is the
+  // companies read. The rule under test is unchanged: a failed read is never said as "no access".
+  it("Payroll: a failed companies read is not 'no access'", async () => {
     const { default: Page } = await import("./payroll/page");
     const html = await rendered(Page());
-    expect(html).toContain("Could not load your employee record");
-    expect(html).not.toContain("restricted to HR Admin");
+    expect(html).toContain("Could not load the companies");
+    expect(html).not.toContain("do not have access");
   });
-  it("Payroll: a failed account read is not 'restricted'", async () => {
+  it("Payroll: a failed account read is not 'no access'", async () => {
     session = { ...session, loadFailed: true, grants: [] };
     const { default: Page } = await import("./payroll/page");
     const html = await rendered(Page());
     expect(html).toContain("Could not load your account");
-    expect(html).not.toContain("restricted to HR Admin");
+    expect(html).not.toContain("do not have access");
   });
   it("Payroll: runs failing says so; genuinely none says none; a real refusal still refuses", async () => {
-    tables = { employees: row({ company_id: "c1" }), payroll_export_runs: failing() };
+    const companies = rows([{ id: "c1", legal_name: "Fictional Alder LLC" }]);
+    tables = { companies, payroll_export_runs: failing() };
     const { default: Page } = await import("./payroll/page");
     let html = await rendered(Page());
-    expect(html).toContain("Could not load the export runs");
-    expect(html).not.toContain("No export runs yet");
-    tables = { employees: row({ company_id: "c1" }), payroll_export_runs: rows([]) };
+    expect(html).toContain("Could not load the payroll runs");
+    expect(html).not.toContain("No payroll runs yet");
+    tables = { companies, payroll_export_runs: rows([]) };
     html = await rendered(Page());
-    expect(html).toContain("No export runs yet");
+    expect(html).toContain("No payroll runs yet");
     session = { ...session, grants: [] };
     html = await rendered(Page());
-    expect(html).toContain("restricted to HR Admin");
+    expect(html).toContain("You do not have access to payroll.");
   });
   it("Payroll run: a failed read is not a 404 and the lines are not 'No lines yet' / a zero total", async () => {
     const { default: Page } = await import("./payroll/[id]/page");

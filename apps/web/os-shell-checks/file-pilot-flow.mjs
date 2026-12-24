@@ -20,7 +20,7 @@ const expect = (c, m) => { if (!c) throw new Error(m); };
 // start from a clean local state so the flow can be re-run
 sql(`update file_integration_settings set microsoft_enabled = false where company_id = '${S.CO}'; delete from crm_file_requests; delete from file_item_refs; delete from file_workspaces; delete from file_pilot_scopes; delete from file_pilot_participants;`);
 // The fictional Microsoft host never leaves this machine: it resolves to the loopback address, bypasses any proxy, and every request to it is answered by the test route in `sess`.
-const browser = await chromium.launch({ args: ["--no-sandbox", "--host-resolver-rules=MAP fake-sharepoint.test 127.0.0.1", "--proxy-bypass-list=fake-sharepoint.test;127.0.0.1;localhost"] });
+const browser = await chromium.launch({ args: ["--no-sandbox", ...(process.env.FLOW_ALLOW_PROXY === "1" ? [] : ["--no-proxy-server"]), "--host-resolver-rules=MAP fake-sharepoint.test 127.0.0.1", "--proxy-bypass-list=fake-sharepoint.test;127.0.0.1;localhost"] });
 const counts = {};
 const track = (page, label) => { const c = { app: 0, data: 0, other: 0, otherHosts: new Set() }; page.on("request", (r) => { const u = new URL(r.url()); if (u.origin === BASE) c.app++; else if (u.port === new URL(API).port) c.data++; else if (!/^(data|blob):/.test(r.url())) { c.other++; c.otherHosts.add(u.host); } }); counts[label] = c; return c; };
 const shot = async (page, name) => { await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }); };
@@ -763,6 +763,7 @@ await step("H9b Checklist integrity with the normal Sales controls: a document n
   await a.getByLabel("Document name").fill("H9b Customer PO"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
   const li = a.locator("li", { hasText: "H9b Customer PO" }); await li.waitFor({ timeout: 15000 });
   await li.getByRole("button", { name: "Add file" }).click();
+  await li.getByLabel("File received for H9b Customer PO").waitFor({ timeout: 15000 });   // the row first asks the server where files are kept ("Checking where files are kept"), then shows the picker
   const names = await li.getByLabel("File received for H9b Customer PO").locator("option").allTextContents();
   const briefNames = sql(`select coalesce(label, original_name) from crm_files where opportunity_id = '${S.OPP}' and purpose = 'brief' and deleted_at is null and kind = 'file'`).split("\n").filter(Boolean);
   expect(briefNames.length > 0 && briefNames.every((n) => !names.includes(n)), `a brief is offered as the purchase order: ${names.join(", ")}`);

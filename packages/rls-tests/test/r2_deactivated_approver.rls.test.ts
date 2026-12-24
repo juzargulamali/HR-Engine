@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // PR #127 close-out, finding 1: an approver deactivated while their session survives. Fictional local data only.
 // The SAME fixtures run BEFORE (schema without 20270122000700) and AFTER (full schema). Fresh reads and each decision are observed; the BEFORE suite records the defect.
@@ -50,6 +51,8 @@ function suite(after: boolean) {
       await seed(`update employees set manager_id = '${mgr.employeeId}' where id in ('${rep.employeeId}','${repL.employeeId}')`);
       ts.id = (await seed(`insert into timesheets (employee_id, period_start, period_end, status, submitted_at) values ('${rep.employeeId}','2027-01-04','2027-01-10','submitted', now()) returning id`))[0]!.id;
       await db.asUserCommit(rep.userId, async (q) => q("select create_initial_approval('timesheet', $1)", [ts.id]));
+      // HR Batch 1 round 2 (Q01): an approval is held when the balance on record does not cover the days and HR has not confirmed it, so the person has fictional days on record.
+      await seed(`set local session_replication_role = replica; insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at) values ('${repL.employeeId}','annual','2026-01-01','accrual',20,'Fictional days on record','${mgr.userId}','2026-01-01T00:00:00Z')`);
       leave.id = (await seed(`set local session_replication_role = replica; insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days, status) values ('${repL.employeeId}','annual','2027-03-08','2027-03-09',2,'submitted') returning id`))[0]!.id;
       await db.asUserCommit(repL.userId, async (q) => q("select create_initial_approval('leave_request', $1)", [leave.id]));
       applicant = await newPerson(COMPANY_AE, "AE");
@@ -59,7 +62,8 @@ function suite(after: boolean) {
       rec.id = (await requests(applicant))[0]!.id;
       const pick = async (type: string, id: string) => (await seed(`select id from approvals where entity_type='${type}' and entity_id='${id}' and decision='pending' and approver_id='${mgr.userId}'`))[0]!.id as string;
       ts.approval = await pick("timesheet", ts.id); leave.approval = await pick("leave_request", leave.id); rec.approval = await pick("recovery_credit", rec.id);
-    }, 120_000);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  }, 120_000);
     afterAll(async () => { OBSERVED[`${key}_ledgerCheck`] = true; await db.teardown(); });
 
     it("active baseline: the manager sees all three decisions and the applicant card", async () => {

@@ -29,3 +29,32 @@ export function isInScope(e: ScopeFacts, now: Date): boolean {
   }
   return true;
 }
+
+/**
+ * People whose record says "on leave" or "suspended" (HR Batch 1, F9 / Q03). The status label alone does not decide what they are owed: whether a period of
+ * leave or suspension counts as service depends on its kind and dates, which HR reviews. So the automation neither accrues for them nor forgets them: nothing
+ * is posted, and they are counted SEPARATELY (on leave and suspended apart, as numbers, never names) as waiting for HR's service review. A deleted record or a
+ * person who has not started is not part of this count (they are simply out of scope).
+ */
+export type ServiceReviewStatus = "on_leave" | "suspended";
+export interface ServiceReviewCount {
+  onLeave: number;
+  suspended: number;
+}
+
+export function serviceReviewStatus(e: ScopeFacts, now: Date): ServiceReviewStatus | null {
+  if (e.deleted_at) return null;
+  if (e.employment_status !== "on_leave" && e.employment_status !== "suspended") return null;
+  if (e.hire_date !== undefined && (!e.hire_date || e.hire_date > localDateFor(e.country_code, now))) return null;
+  return e.employment_status;
+}
+
+export function countServiceReview(people: ReadonlyArray<ScopeFacts>, now: Date): ServiceReviewCount {
+  const out: ServiceReviewCount = { onLeave: 0, suspended: 0 };
+  for (const p of people) {
+    const s = serviceReviewStatus(p, now);
+    if (s === "on_leave") out.onLeave += 1;
+    else if (s === "suspended") out.suspended += 1;
+  }
+  return out;
+}

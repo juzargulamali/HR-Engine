@@ -5,13 +5,14 @@ import { documentFormHref } from "@/lib/hr/document-types";
 import { AttachIdentityFile } from "./attach-identity-file";
 import { DeleteEmployeeDocumentButton } from "./delete-employee-document-button";
 import { DeleteIdentityDocumentButton } from "./delete-identity-document-button";
+import { DocumentLinkButton } from "./document-link-button";
 import { groupByType, STATE_WORDS, type DocumentRow } from "./documents-data";
 
 const STATE_VARIANT = { valid: "default", expiring: "secondary", expired: "destructive", none: "outline" } as const;
 
 /**
- * One Documents list, both tables, grouped by type. Each row says its expiry state in words (and, for employee documents, the status the daily job stored), keeps the same
- * View / Download signed link as before, and offers Renew (HR Admin) on any document that has an expiry date. Renewing opens the shared Add document form with the type chosen;
+ * One Documents list, both tables, grouped by type. Each row says its expiry state in words (and, for employee documents, the status the daily job stored), has a
+ * View / Download button that asks for a short-lived link only when pressed, and offers Renew (HR Admin) on any document that has an expiry date. Renewing opens the shared Add document form with the type chosen;
  * it adds a new row and leaves this one in the history.
  */
 export function DocumentsList({ employeeId, rows, canEditEmployeeDocuments, canEditIdentity }: { employeeId: string; rows: readonly DocumentRow[]; canEditEmployeeDocuments: boolean; canEditIdentity: boolean }) {
@@ -34,14 +35,8 @@ export function DocumentsList({ employeeId, rows, canEditEmployeeDocuments, canE
                     {d.trackedStatus && !d.removed ? <span className="text-sm text-muted-foreground">Tracked status: {d.trackedStatus.replace(/_/g, " ")}</span> : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
-                    {d.url ? (
-                      <a href={d.url} target="_blank" rel="noopener noreferrer" className="text-sm text-accent hover:underline">View / Download</a>
-                    ) : d.urlFailed ? (
-                      <span className="text-sm text-destructive">File link could not be loaded; reload to try again</span>
-                    ) : (
-                      <span className="text-sm text-muted-foreground">No file attached</span>
-                    )}
-                    {d.store === "identity" && canEdit && !d.removed && !d.url && !d.urlFailed ? <AttachIdentityFile documentId={d.id} label={d.label} /> : null}
+                    {d.hasFile ? <DocumentLinkButton store={d.store} documentId={d.id} /> : <span className="text-sm text-muted-foreground">No file attached</span>}
+                    {d.store === "identity" && canEdit && !d.removed && !d.hasFile ? <AttachIdentityFile documentId={d.id} label={d.label} /> : null}
                     {canEdit && !d.removed && d.expiryDate ? (
                       <Link href={documentFormHref(employeeId, d.store, d.storedType, true, d.id)} className="text-sm font-medium text-accent hover:underline" data-testid={`renew-${d.id}`}>Renew</Link>
                     ) : null}
