@@ -1,7 +1,7 @@
 -- HR Batch 1, row 97: policy closeout (24 December 2026, Stage 6). ONE FILE, ONE TRANSACTION. Additive and repeatable (create or replace, if not exists,
 -- drop-then-create of the policies and triggers it owns). It follows row 96 (20270126000800) and changes nothing of rows 89 to 96 on disk.
 --   1. An approved, UNSENT payroll run with a known or uncertain leave pay difference is sent as approved only by a founder-approved EXCEPTION
---      (Finance requests with a reason, the CEO or the CTO, not tied to one company, approves once). A trigger makes this hold on EVERY path,
+--      (Finance requests with a reason, a CEO or CTO whose grant has NO company and NO country, approves once). A trigger makes this hold on EVERY path,
 --      the earlier leave_pay_finding_resolve 'release_as_approved' included (it is not changed: its update is refused unless an exception covers it).
 --   4. The FULL reconciliation file (payroll_reconciliation_export and the stored export rows) is taken by active Finance of the run's company and the
 --      founders only. An HR Admin grant alone, a manager title, or a CEO or CTO title for one company alone no longer is enough.
@@ -16,14 +16,26 @@ begin;
 -- it once. One approval is enough. The payroll approval of the run is not that authority.
 -- =====================================================================================================================================
 
--- The founders: a CEO or CTO grant that is not tied to one company (and, when it names a country, that is the run company's country).
--- A CEO or CTO title held for one company only is never a founder. Current active access is tested by the callers.
+-- The founders: the CEO and the CTO for ALL companies and ALL countries, the one definition row 95 already uses (leave_is_global_executive: a grant
+-- with no company AND no country). A CEO or CTO grant that names a company, or a country (even the run's own), is never a founder. The person is
+-- active, not revoked, and has not left (the same eligibility test as row 95's leave_other_global_executive). No name or ID is written here.
+create or replace function public.payroll_user_is_global_executive(p_user_id uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select p_user_id is not null
+     and exists (select 1 from public.user_roles ur
+                  where ur.user_id = p_user_id and ur.role in ('ceo'::app_role, 'cto'::app_role) and ur.revoked_at is null
+                    and ur.company_id is null and ur.country_code is null)
+     and not exists (select 1 from public.employees e2 where e2.user_id = p_user_id and (e2.employment_status = 'terminated' or e2.deleted_at is not null))
+     and exists (select 1 from public.profiles pr where pr.id = p_user_id and pr.is_active and pr.account_status <> 'deactivated');
+$$;
+revoke all on function public.payroll_user_is_global_executive(uuid) from public, anon, authenticated;
+
 create or replace function public.payroll_is_founder(p_company_id uuid)
+
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select auth.uid() is not null
-     and exists (select 1 from public.user_roles ur join public.companies c on c.id = p_company_id
-                  where ur.user_id = auth.uid() and ur.role in ('ceo'::app_role, 'cto'::app_role) and ur.revoked_at is null
-                    and ur.company_id is null and (ur.country_code is null or ur.country_code = c.country_code))
+     and exists (select 1 from public.companies c where c.id = p_company_id)
+     and public.payroll_user_is_global_executive(auth.uid())
      and public.pay_session_active();
 $$;
 -- Read by the row policies below, so the signed-in role needs to execute it; it answers about the caller only.
@@ -33,12 +45,19 @@ grant execute on function public.payroll_is_founder(uuid) to authenticated;
 -- The same test for a named person (to list who could decide). Internal.
 create or replace function public.payroll_is_founder_user(p_user_id uuid, p_company_id uuid)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
-  select exists (select 1 from public.user_roles ur join public.companies c on c.id = p_company_id
-                  where ur.user_id = p_user_id and ur.role in ('ceo'::app_role, 'cto'::app_role) and ur.revoked_at is null
-                    and ur.company_id is null and (ur.country_code is null or ur.country_code = c.country_code))
-     and exists (select 1 from public.profiles pr where pr.id = p_user_id and pr.is_active and pr.account_status <> 'deactivated');
+  select exists (select 1 from public.companies c where c.id = p_company_id) and public.payroll_user_is_global_executive(p_user_id);
 $$;
 revoke all on function public.payroll_is_founder_user(uuid, uuid) from public, anon, authenticated;
+
+-- Is the person who asked for an exception still someone who may ask (active, not left, Finance of the company)? Internal.
+create or replace function public.payroll_exception_requester_eligible(p_user_id uuid, p_company_id uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.user_roles ur where ur.user_id = p_user_id and ur.role = 'finance'::app_role and ur.revoked_at is null
+                  and (ur.company_id is null or ur.company_id = p_company_id) and ur.country_code is null)
+     and not exists (select 1 from public.employees e2 where e2.user_id = p_user_id and (e2.employment_status = 'terminated' or e2.deleted_at is not null))
+     and exists (select 1 from public.profiles pr where pr.id = p_user_id and pr.is_active and pr.account_status <> 'deactivated');
+$$;
+revoke all on function public.payroll_exception_requester_eligible(uuid, uuid) from public, anon, authenticated;
 
 create table if not exists public.payroll_release_exceptions (
   id            uuid primary key default gen_random_uuid(),
@@ -150,7 +169,7 @@ create or replace function public.payroll_release_exception_deciders(p_run_id uu
 returns integer language sql stable security definer set search_path = public, pg_temp as $$
   select count(distinct ur.user_id)::int
     from public.payroll_export_runs r
-    join public.user_roles ur on ur.role in ('ceo'::app_role, 'cto'::app_role) and ur.revoked_at is null and ur.company_id is null
+    join public.user_roles ur on ur.role in ('ceo'::app_role, 'cto'::app_role) and ur.revoked_at is null and ur.company_id is null and ur.country_code is null
     where r.id = p_run_id and ur.user_id is distinct from p_requester
       and public.payroll_is_founder_user(ur.user_id, r.company_id)
       and public.payroll_run_actor_block(r.id, 'executive', ur.user_id) is null
@@ -243,12 +262,17 @@ begin
   if auth.uid() is null or not public.pay_session_active() then raise exception '%', v_missing using errcode = '42501'; end if;
   select * into x from public.payroll_release_exceptions where id = p_exception_id;
   if not found or not public.payroll_is_founder(x.company_id) then raise exception '%', v_missing using errcode = '42501'; end if;
-  if p_decision not in ('approved', 'declined') then raise exception 'Say whether you approve or decline.' using errcode = '22023'; end if;
+  -- An explicit decision, before anything is read for update or written. A null, blank or unknown value is never an approval (a NOT IN test alone lets null through).
+  if p_decision is null or p_decision not in ('approved', 'declined') then
+    raise exception 'Say whether you approve or decline. Nothing was changed.' using errcode = '22023', hint = 'decision_required';
+  end if;
   perform pg_advisory_xact_lock(hashtextextended('payroll_period:' || x.company_id::text || ':' || x.period_year::text || ':' || x.period_month::text, 0));
   select * into r from public.payroll_export_runs where id = x.run_id for update;
   select * into x from public.payroll_release_exceptions where id = p_exception_id for update;
   if x.status in ('approved', 'declined') then
-    if x.decided_by = auth.uid() and x.status = p_decision then
+    -- A replay is the SAME decision with the SAME inputs (the basis shown and the note). Anything else is told what was decided and is never reported as a repeat.
+    if x.decided_by = auth.uid() and x.status = p_decision and p_basis_key is not distinct from x.basis_key
+       and coalesce(nullif(v_note, ''), '') = coalesce(nullif(btrim(x.decision_note), ''), '') then
       return jsonb_build_object('status', x.status, 'replayed', true);
     end if;
     select coalesce(nullif(btrim(p.full_name), ''), 'another person') into v_name from public.profiles p where p.id = x.decided_by;
@@ -260,6 +284,9 @@ begin
   end if;
   if x.requested_by = auth.uid() then
     raise exception 'You asked for this exception, so another person decides it. Nothing was changed.' using errcode = '42501', hint = 'same_person_request_and_decision';
+  end if;
+  if not public.payroll_exception_requester_eligible(x.requested_by, x.company_id) then
+    raise exception 'The person who asked for this exception can no longer ask for it. Another Finance person of the company asks again. Nothing was changed.' using errcode = 'P0001', hint = 'exception_requester_changed';
   end if;
   v_block := public.payroll_run_actor_block(r.id, 'executive', auth.uid());
   if v_block is not null then
@@ -301,11 +328,13 @@ declare
   b jsonb;
   x public.payroll_release_exceptions%rowtype;
   v_fin boolean; v_founder boolean; v_hr boolean;
+  v_have boolean;      -- an exception record exists (FOUND is reset by later SELECT INTO, so it is kept here)
   v_stale boolean := false;
   v_status text;
   v_can_request boolean := false; v_can_decide boolean := false;
   v_blocked text; v_next text; v_deciders integer;
   v_sent boolean;
+  v_outstanding boolean; v_after_approval boolean := false; v_earlier integer;
 begin
   if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in to continue.' using errcode = '42501'; end if;
   select * into r from public.payroll_export_runs where id = p_run_id;
@@ -317,16 +346,22 @@ begin
   end if;
   b := public.payroll_release_exception_basis(r.id);
   select * into x from public.payroll_release_exceptions where run_id = r.id order by requested_at desc limit 1;
-  if found and x.status = 'requested' then v_stale := md5((b ->> 'run_key') || '|' || x.reason) <> x.basis_key; end if;
-  v_status := case when not found then null when v_stale then 'superseded' else x.status end;
+  v_have := found;
+  -- A request is stale when the run or its findings changed, or when the person who asked can no longer ask (the founder is then not asked to decide it).
+  if v_have and x.status = 'requested' then v_stale := md5((b ->> 'run_key') || '|' || x.reason) <> x.basis_key or not public.payroll_exception_requester_eligible(x.requested_by, x.company_id); end if;
+  v_status := case when not v_have then null when v_stale then 'superseded' else x.status end;
   v_sent := r.sent_at is not null;
-  v_deciders := public.payroll_release_exception_deciders(r.id, case when found and x.status = 'requested' then x.requested_by else auth.uid() end);
+  v_outstanding := jsonb_array_length(b -> 'findings') > 0;
+  -- A new difference after an approved exception: the earlier approval stays as decided and covers only the findings it named (they are released and no longer outstanding).
+  v_after_approval := v_have and v_status = 'approved' and v_outstanding and not v_sent;
+  select count(*) into v_earlier from public.payroll_release_exceptions where run_id = r.id and status = 'approved';
+  v_deciders := public.payroll_release_exception_deciders(r.id, case when v_have and x.status = 'requested' then x.requested_by else auth.uid() end);
   if r.status::text = 'approved' and not v_sent and jsonb_array_length(b -> 'findings') > 0 then
     if v_fin then
       v_blocked := public.payroll_run_actor_block(r.id, 'finance', auth.uid());
       if v_blocked is null and exists (select 1 from jsonb_array_elements(b -> 'findings') j join public.employees e on e.id = (j ->> 'employee_id')::uuid where e.user_id = auth.uid()) then v_blocked := 'an open finding is about your own leave'; end if;
       if v_blocked is null and public.leave_payroll_open_finance_reviews(r.company_id, r.period_year, r.period_month) > 0 then v_blocked := 'a leave request for this month still waits for a Finance review'; end if;
-      v_can_request := v_blocked is null and v_deciders > 0 and (v_status is null or v_status in ('declined', 'superseded'));
+      v_can_request := v_blocked is null and v_deciders > 0 and (v_status is null or v_status in ('declined', 'superseded') or v_after_approval);
     end if;
     if v_founder and v_status = 'requested' and x.requested_by <> auth.uid() then
       v_blocked := public.payroll_run_actor_block(r.id, 'executive', auth.uid());
@@ -338,7 +373,7 @@ begin
                  when v_status = 'requested' then 'executive'
                  else 'hr_finance' end;
   return jsonb_build_object(
-    'exception', case when not found then null else jsonb_build_object(
+    'exception', case when not v_have then null else jsonb_build_object(
         'id', x.id, 'status', v_status, 'reason', x.reason, 'requested_at', x.requested_at, 'decided_at', x.decided_at, 'decision_note', x.decision_note, 'basis_key', x.basis_key,
         'requested_by_name', (select coalesce(nullif(btrim(p.full_name), ''), 'A person with no name on record') from public.profiles p where p.id = x.requested_by),
         'decided_by_name', (select coalesce(nullif(btrim(p.full_name), ''), 'A person with no name on record') from public.profiles p where p.id = x.decided_by)) end,
@@ -353,6 +388,8 @@ begin
                                        from (select l.currency, sum(l.amount) as total, count(*) as lines, count(distinct l.employee_id) as people
                                                from public.payroll_export_lines l where l.run_id = r.id group by l.currency) t), '[]'::jsonb),
         'approved_at', r.authorized_at, 'sent', v_sent),
+    'earlier_approved', v_earlier,
+    'new_hold_after_approval', v_after_approval,
     'can_request', v_can_request,
     'can_decide', v_can_decide,
     'next_actor', v_next,
@@ -371,10 +408,13 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
              'exception_id', x.id, 'run_id', x.run_id, 'company_name', c.legal_name, 'period', to_char(make_date(x.period_year, x.period_month, 1), 'YYYY-MM'),
-             'status', case when x.status = 'requested' and md5((public.payroll_release_exception_basis(x.run_id) ->> 'run_key') || '|' || x.reason) <> x.basis_key then 'superseded' else x.status end,
+             'status', case when x.status = 'requested' and (md5((public.payroll_release_exception_basis(x.run_id) ->> 'run_key') || '|' || x.reason) <> x.basis_key
+                                                              or not public.payroll_exception_requester_eligible(x.requested_by, x.company_id)) then 'superseded' else x.status end,
              'requested_by_name', (select coalesce(nullif(btrim(p.full_name), ''), 'A person with no name on record') from public.profiles p where p.id = x.requested_by),
              'requested_at', x.requested_at,
              'can_decide', x.status = 'requested' and public.payroll_is_founder(x.company_id) and x.requested_by <> auth.uid()
+                           and md5((public.payroll_release_exception_basis(x.run_id) ->> 'run_key') || '|' || x.reason) = x.basis_key
+                           and public.payroll_exception_requester_eligible(x.requested_by, x.company_id)
                            and public.payroll_run_actor_block(x.run_id, 'executive', auth.uid()) is null) order by x.requested_at desc)
       from public.payroll_release_exceptions x join public.companies c on c.id = x.company_id
      where (x.status = 'requested' or x.requested_at > now() - interval '30 days')
@@ -829,7 +869,7 @@ do $privileges$
 declare
   v_sig text;
   v_service boolean := exists (select 1 from pg_roles where rolname = 'service_role');
-  v_owner_only constant text[] := array['public.payroll_is_founder_user(uuid, uuid)', 'public.payroll_release_exception_basis(uuid)', 'public.payroll_release_exception_deciders(uuid, uuid)',
+  v_owner_only constant text[] := array['public.payroll_is_founder_user(uuid, uuid)', 'public.payroll_user_is_global_executive(uuid)', 'public.payroll_exception_requester_eligible(uuid, uuid)', 'public.payroll_release_exception_basis(uuid)', 'public.payroll_release_exception_deciders(uuid, uuid)',
                                         'public.payroll_release_exceptions_guard()', 'public.leave_pay_findings_release_guard()'];
   v_signed_in constant text[] := array['public.payroll_is_founder(uuid)', 'public.payroll_release_exception_request(uuid, text)', 'public.payroll_release_exception_decide(uuid, text, text, text)',
                                        'public.payroll_release_exception_view(uuid)', 'public.payroll_release_exception_list()', 'public.payroll_reconciliation_download_allowed(uuid)'];

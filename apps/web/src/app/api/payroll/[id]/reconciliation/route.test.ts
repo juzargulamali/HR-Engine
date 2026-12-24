@@ -39,7 +39,7 @@ describe("POST /api/payroll/[id]/reconciliation", () => {
   // CHANGED (row 97): the file is no longer given to everyone who may see the run. Only Finance of the company and the founders (a CEO or CTO not
   // tied to one company) download it; HR Admin alone and a company-scoped CEO or CTO read as not found, and nothing is recorded.
   it("gives Finance of the company and a founder a versioned CSV of an approved run, with formula cells neutralised and never cached", async () => {
-    for (const grants of [[fin("cA")], [{ role: "ceo", companyId: null, countryCode: null }], [{ role: "cto", companyId: null, countryCode: null }], [{ role: "hr_admin", companyId: "cA", countryCode: null }, { role: "ceo", companyId: null, countryCode: null }], [{ role: "cto", companyId: null, countryCode: "AE" }]]) {
+    for (const grants of [[fin("cA")], [{ role: "ceo", companyId: null, countryCode: null }], [{ role: "cto", companyId: null, countryCode: null }], [{ role: "hr_admin", companyId: "cA", countryCode: null }, { role: "ceo", companyId: null, countryCode: null }]]) {
       state.session = { grants };
       const res = await call();
       expect(res.status, JSON.stringify(grants)).toBe(200);
@@ -51,17 +51,11 @@ describe("POST /api/payroll/[id]/reconciliation", () => {
     }
   });
 
-  it("HR Admin alone, a company-scoped CEO or CTO, a manager, and a founder scoped to another country read as not found, and nothing is recorded", async () => {
-    for (const grants of [[{ role: "hr_admin", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: "cA", countryCode: null }], [{ role: "cto", companyId: "cA", countryCode: null }], [{ role: "line_manager", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: null, countryCode: "PL" }]]) {
+  it("HR Admin alone, a company-scoped CEO or CTO, a manager, and a CEO or CTO whose grant names a country (even the run company's own) read as not found, and nothing is recorded", async () => {
+    for (const grants of [[{ role: "hr_admin", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: "cA", countryCode: null }], [{ role: "cto", companyId: "cA", countryCode: null }], [{ role: "line_manager", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: null, countryCode: "PL" }], [{ role: "ceo", companyId: null, countryCode: "AE" }], [{ role: "cto", companyId: null, countryCode: "AE" }], [{ role: "hr_admin", companyId: "cA", countryCode: null }, { role: "cto", companyId: null, countryCode: "AE" }]]) {
       state.session = { grants };
       expect((await call()).status, JSON.stringify(grants)).toBe(404);
     }
-    expect(state.rpcCalls).toBe(0);
-  });
-
-  it("the company's country could not be read: it could not load (503), never not found", async () => {
-    state.companyError = true;
-    expect((await call()).status).toBe(503);
     expect(state.rpcCalls).toBe(0);
   });
 

@@ -12,6 +12,7 @@ const PLCO = randomUUID();
 const U = {
   hr: randomUUID(), fin: randomUUID(), finB: randomUUID(), coCeo: randomUUID(), gCeo: randomUUID(), gCto: randomUUID(), emp: randomUUID(), emp2: randomUUID(), mgr: randomUUID(),
   hrFin: randomUUID(), hrCeo: randomUUID(), finCeo: randomUUID(), plCeo: randomUUID(), sys: randomUUID(), oHr: randomUUID(), oFin: randomUUID(), offFin: randomUUID(), coCto: randomUUID(),
+  aeCeo: randomUUID(), aeCto: randomUUID(), aeCeoHr: randomUUID(), gCtoHr: randomUUID(),
 };
 const E = Object.fromEntries(Object.keys(U).map((k) => [k, randomUUID()])) as Record<keyof typeof U, string>;
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -112,6 +113,9 @@ beforeAll(async () => {
       ('${U.hrCeo}', 'hr_admin', '${CO}', null, now() - interval '30 days'), ('${U.hrCeo}', 'ceo', null, null, now() - interval '30 days'),
       ('${U.finCeo}', 'finance', '${CO}', null, now() - interval '30 days'), ('${U.finCeo}', 'cto', null, null, now() - interval '30 days'),
       ('${U.plCeo}', 'ceo', null, 'PL', now() - interval '30 days'),
+      ('${U.aeCeo}', 'ceo', null, 'AE', now() - interval '30 days'), ('${U.aeCto}', 'cto', null, 'AE', now() - interval '30 days'),
+      ('${U.aeCeoHr}', 'ceo', null, 'AE', now() - interval '30 days'), ('${U.aeCeoHr}', 'hr_admin', '${CO}', null, now() - interval '30 days'),
+      ('${U.gCtoHr}', 'cto', null, null, now() - interval '20 days'), ('${U.gCtoHr}', 'hr_admin', '${CO}', null, now() - interval '20 days'),
       ('${U.oHr}', 'hr_admin', '${OTHER}', null, now() - interval '90 days'), ('${U.oFin}', 'finance', '${OTHER}', null, now() - interval '95 days'),
       ('${U.offFin}', 'finance', '${CO}', null, now() - interval '95 days');
     update user_roles set revoked_at = now() where user_id = '${U.offFin}';          -- an inactive Finance grant
@@ -242,12 +246,12 @@ describe("1. an approved, unsent run with a known or uncertain pay difference is
 
   it("no eligible executive: the hold stays and the reason is said; the requester and the person the finding is about never decide", async () => {
     const { id, fid } = await heldRun();
-    await setRole(U.gCeo, "ceo", false, null); await setRole(U.gCto, "cto", false, null); await setRole(U.finCeo, "cto", false, null); await setRole(U.hrCeo, "ceo", false, null);
+    await setRole(U.gCeo, "ceo", false, null); await setRole(U.gCto, "cto", false, null); await setRole(U.finCeo, "cto", false, null); await setRole(U.hrCeo, "ceo", false, null); await setRole(U.gCtoHr, "cto", false, null);
     try {
       expect(await request(U.fin, id)).toMatchObject({ ok: false, code: "23514", hint: "release_exception_no_executive", message: expect.stringMatching(/Nobody can decide this exception/) });
       expect(await view(U.fin, id)).toMatchObject({ can_request: false, no_eligible_executive: true });
       expect(await exportFile(U.fin, id)).toMatchObject({ ok: false });
-    } finally { await setRole(U.gCeo, "ceo", true, null); await setRole(U.gCto, "cto", true, null); await setRole(U.finCeo, "cto", true, null); await setRole(U.hrCeo, "ceo", true, null); }
+    } finally { await setRole(U.gCeo, "ceo", true, null); await setRole(U.gCto, "cto", true, null); await setRole(U.finCeo, "cto", true, null); await setRole(U.hrCeo, "ceo", true, null); await setRole(U.gCtoHr, "cto", true, null); }
     expect((await findingsOf((await admin<{ l: string }>(`select leave_request_id as l from leave_pay_findings where id = '${fid}'`))[0]!.l))[0]).toMatchObject({ released: false });
   });
 
@@ -321,8 +325,8 @@ describe("4. who may take the full reconciliation file", () => {
 
   it("the rule: active Finance of the company and the founders; not HR alone, a manager, a company-only CEO or CTO, another company, a revoked grant, or a country founder of another country", async () => {
     expect(await Promise.all([U.fin, U.finB, U.gCeo, U.gCto, U.finCeo, U.hrCeo].map((u) => allowed(u)))).toEqual([true, true, true, true, true, true]);
-    expect(await Promise.all([U.hr, U.mgr, U.coCeo, U.coCto, U.emp, U.oFin, U.oHr, U.offFin, U.plCeo, U.sys].map((u) => allowed(u)))).toEqual(Array(10).fill(false));
-    expect(await allowed(U.plCeo, PLCO)).toBe(true);        // a founder whose grant names Poland: for Polish companies only
+    expect(await Promise.all([U.hr, U.mgr, U.coCeo, U.coCto, U.emp, U.oFin, U.oHr, U.offFin, U.plCeo, U.sys, U.aeCeo, U.aeCto, U.aeCeoHr].map((u) => allowed(u)))).toEqual(Array(13).fill(false));
+    expect(await allowed(U.plCeo, PLCO)).toBe(false);       // QA correction: a CEO grant that names a country is not a founder, even in that country
     expect(await allowed(U.gCeo, PLCO)).toBe(true);
     expect(await allowed(U.fin, PLCO)).toBe(false);
     await setRole(U.hrFin, "hr_admin", true);
@@ -335,7 +339,7 @@ describe("4. who may take the full reconciliation file", () => {
     const lines = await admin<{ n: string; total: string }>(`select count(*)::int as n, sum(amount) as total from payroll_export_lines where run_id = '${id}'`);
     const sentBefore = (await runRow(id)).sent;
     expect(await exportCount(id)).toBe(0);
-    for (const who of [U.hr, U.hrCeo === U.hrCeo ? U.mgr : U.mgr, U.coCeo, U.coCto, U.emp, U.oFin, U.oHr, U.offFin, U.plCeo]) {
+    for (const who of [U.hr, U.hrCeo === U.hrCeo ? U.mgr : U.mgr, U.coCeo, U.coCto, U.emp, U.oFin, U.oHr, U.offFin, U.plCeo, U.aeCeo, U.aeCto, U.aeCeoHr]) {
       const denied = await exportFile(who, id);
       expect(denied, who).toMatchObject({ ok: false, code: "42501", message: "Not allowed" });
     }
@@ -376,5 +380,164 @@ describe("4. who may take the full reconciliation file", () => {
       expect(await exportFile(U.hrFin, a)).toMatchObject({ ok: true });
     } finally { await setRole(U.hrFin, "hr_admin", false); await setRole(U.hrFin, "finance", false); }
     expect(await exportCount(id)).toBe(0);
+  });
+});
+
+// ===== QA corrections of 25 December 2026 (the three demonstrated failures; written before the fix and failing on the starting tree) =====
+const stateOf = async (id: string) => ({ run: await runRow(id), exports: await exportCount(id), exceptions: await exceptionsOf(id).then((r) => r.map((x) => `${x.status}:${x.decided_by ?? ""}`)),
+  released: await admin(`select f.id, f.released_at is not null as r, jsonb_array_length(f.history) as h from leave_pay_findings f join leave_requests lr on lr.id = f.leave_request_id
+    join payroll_export_runs r on r.company_id = f.company_id and r.period_year = f.period_year and r.period_month = f.period_month where r.id = '${id}' order by f.id`) });
+
+describe("QA 1. the founders are the two ALL-COMPANIES, ALL-COUNTRIES grants; a country-only or company-only executive is neither", () => {
+  it("the same-country CEO and CTO (and one who also holds HR) are refused the file, the decision and the list on every path; both global founders and scoped Finance still work", async () => {
+    const { id, leave } = await heldRun();
+    const req = await request(U.fin, id); const x = req.ok ? (req.rows[0]!.r as Row) : ({} as Row);
+    expect(req).toMatchObject({ ok: true });
+    const before = await stateOf(id);
+    for (const who of [U.aeCeo, U.aeCto, U.aeCeoHr, U.plCeo]) {
+      expect(await decide(who, x.exception_id, "approved", null, x.basis_key), who).toMatchObject({ ok: false, code: "42501" });
+      expect((await as(who, `select payroll_is_founder($1) as f`, [CO])).rows[0]!.f, who).toBe(false);
+      const v = await attempt(who, `select payroll_release_exception_view($1) as v`, [id]);
+      if (v.ok) { expect(v.rows[0]!.v.can_decide, who).toBe(false); expect(v.rows[0]!.v.can_request, who).toBe(false); }
+      expect((await as(who, `select count(*)::int as n from payroll_release_exceptions where run_id = $1`, [id])).rows, who).toEqual([{ n: 0 }]);
+      const list = await attempt(who, `select payroll_release_exception_list() as l`);
+      expect(list.ok ? list.rows[0]!.l : [], who).toEqual([]);
+      expect(await exportFile(who, id), who).toMatchObject({ ok: false, code: "42501" });
+    }
+    expect(await stateOf(id)).toEqual(before);                       // no decision, release, history, download or version
+    // and on an APPROVED run the file and the stored history are refused too, for every one of them
+    const clear = await approvedRun();
+    for (const who of [U.aeCeo, U.aeCto, U.aeCeoHr, U.plCeo]) {
+      expect(await exportFile(who, clear), who).toMatchObject({ ok: false, code: "42501", message: "Not allowed" });
+      const st = await attempt(who, `select payroll_run_state($1) as s`, [clear]);
+      if (st.ok) expect(st.rows[0]!.s.viewer.can_export, who).toBe(false);          // those who can read the run at all are told they cannot take the file
+      expect((await as(who, `select count(*)::int as n from payroll_run_exports where run_id = $1`, [clear])).rows, who).toEqual([{ n: 0 }]);
+    }
+    expect(await exportCount(clear)).toBe(0);
+    for (const who of [U.gCeo, U.gCto, U.gCtoHr, U.fin]) expect(await exportFile(who, clear), who).toMatchObject({ ok: true });
+    expect(await exportCount(clear)).toBe(4);
+    // a global founder who also holds HR keeps the founder right (nothing narrows it)
+    expect(await decide(U.gCtoHr, x.exception_id, "approved", null, x.basis_key)).toMatchObject({ ok: true });
+    expect(await findingsOf(leave)).toMatchObject([{ released: true, released_by: U.gCtoHr }]);
+  });
+
+  it("with only country-scoped executives left there is nobody eligible: the hold stays and the answer says so, nobody is told to grant global authority", async () => {
+    const { id } = await heldRun();
+    const off = [[U.gCeo, "ceo"], [U.gCto, "cto"], [U.hrCeo, "ceo"], [U.finCeo, "cto"], [U.gCtoHr, "cto"]] as const;
+    for (const [u, r] of off) await setRole(u, r, false, null);
+    try {
+      const r = await request(U.fin, id);
+      expect(r).toMatchObject({ ok: false, hint: "release_exception_no_executive" });
+      expect(r.ok ? "" : r.message).not.toMatch(/give the role to .*all companies|grant.*global|for all companies to/i);
+      const v = await view(U.fin, id);
+      expect(v).toMatchObject({ no_eligible_executive: true, can_request: false });
+      expect(await exceptionsOf(id)).toEqual([]);
+    } finally { for (const [u, r] of off) await setRole(u, r, true, null); }
+  });
+});
+
+describe("QA 2. a decision must be explicit before anything is written", () => {
+  it("null, blank and unknown decisions are refused with nothing written; only an explicit approval releases; a retry with other inputs is not a replay", async () => {
+    const { id, leave } = await heldRun();
+    const req = await request(U.fin, id); const x = req.ok ? (req.rows[0]!.r as Row) : ({} as Row);
+    const before = await stateOf(id);
+    for (const d of [null, "", "   ", "approve", "APPROVED", "maybe", "approved "])
+      expect(await decide(U.gCto, x.exception_id, d as string, null, x.basis_key), String(d)).toMatchObject({ ok: false, code: "22023", hint: "decision_required" });
+    expect(await decide(U.gCto, x.exception_id, null as unknown as string, "Fictional note", x.basis_key)).toMatchObject({ ok: false, hint: "decision_required" });
+    expect(await stateOf(id)).toEqual(before);
+    expect(await findingsOf(leave)).toMatchObject([{ released: false }]);
+    expect((await state(U.fin, id)).leave_pay_holds).toBe(1);
+    expect(await exportFile(U.fin, id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
+    expect(await decide(U.gCto, x.exception_id, "declined", "  ", x.basis_key)).toMatchObject({ ok: false, code: "22023" });     // a decline still needs its reason
+    expect(await stateOf(id)).toEqual(before);
+    // the ordinary explicit approval
+    expect(await decide(U.gCto, x.exception_id, "approved", null, x.basis_key)).toMatchObject({ ok: true, rows: [{ r: { status: "approved", replayed: false } }] });
+    // the same inputs replay; different inputs do NOT report an identical replay
+    expect(await decide(U.gCto, x.exception_id, "approved", null, x.basis_key)).toMatchObject({ ok: true, rows: [{ r: { replayed: true } }] });
+    expect(await decide(U.gCto, x.exception_id, "approved", "Fictional: another note", x.basis_key)).toMatchObject({ ok: false, hint: "exception_already_decided" });
+    expect(await decide(U.gCto, x.exception_id, "approved", null, "0".repeat(32))).toMatchObject({ ok: false, hint: "exception_already_decided" });
+    expect(await decide(U.gCto, x.exception_id, "declined", "Fictional: changed my mind", x.basis_key)).toMatchObject({ ok: false, hint: "exception_already_decided" });
+    expect(await findingsOf(leave)).toMatchObject([{ released: true, events: before.released[0]!.h + 1 }]);
+  });
+
+  it("deciding rechecks the person and conflicts: a founder who lost the role, or who is now conflicted, changes nothing; a requester who lost Finance makes it stale and another Finance person can ask again", async () => {
+    const { id, leave } = await heldRun();
+    const req = await request(U.fin, id); const x = req.ok ? (req.rows[0]!.r as Row) : ({} as Row);
+    await setRole(U.gCto, "cto", false, null);
+    try { expect(await decide(U.gCto, x.exception_id, "approved", null, x.basis_key)).toMatchObject({ ok: false, code: "42501" }); }
+    finally { await setRole(U.gCto, "cto", true, null); }
+    await setRole(U.fin, "finance", false);
+    try {
+      expect(await decide(U.gCeo, x.exception_id, "approved", null, x.basis_key)).toMatchObject({ ok: false, hint: "exception_requester_changed" });
+      expect(await findingsOf(leave)).toMatchObject([{ released: false }]);
+      expect((await view(U.finB, id)).exception).toMatchObject({ status: "superseded" });
+      expect((await view(U.finB, id)).can_request).toBe(true);
+      const again = await request(U.finB, id, "Fictional: asked again by a colleague");
+      expect(again).toMatchObject({ ok: true, rows: [{ r: { replayed: false } }] });
+      expect((await exceptionsOf(id)).map((e) => e.status)).toEqual(["superseded", "requested"]);
+    } finally { await setRole(U.fin, "finance", true); }
+  });
+});
+
+describe("QA 3. a new difference after a first exception has a working route", () => {
+  it("A approved, B appears: A stays as decided, B is a new hold Finance can ask for, the file and sending stay blocked until B is decided, the second decision covers only B, exactly one send", async () => {
+    const A = await heldRun();
+    expect((await view(U.fin, A.id)).exception).toBeNull();          // no request yet: a real null, not an empty record
+    const a = await request(U.fin, A.id); const xa = a.ok ? (a.rows[0]!.r as Row) : ({} as Row);
+    expect(await decide(U.gCeo, xa.exception_id, "approved", null, xa.basis_key)).toMatchObject({ ok: true });
+    const total = (await runRow(A.id)).figures;
+    // after A, with nothing else outstanding, sending is open
+    expect((await view(U.fin, A.id)).next_actor).toBeNull();
+    // B appears before Finance sends: an independent unresolved issue for another person
+    const leaveB = await leaveFor(E.emp2, A.id);
+    expect(await agree(leaveB, { [A.month]: { finding: "unresolved", reason: "Fictional: waiting for the attendance record" } })).toMatchObject({ ok: true });
+    const fidB = (await findingsOf(leaveB))[0]!.id as string;
+    expect((await state(U.fin, A.id)).leave_pay_holds).toBe(1);
+    expect(await exportFile(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
+    expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
+    const vB = await view(U.fin, A.id);
+    expect(vB.findings.map((f: Row) => f.finding_id)).toEqual([fidB]);                      // only B is outstanding
+    expect(vB).toMatchObject({ can_request: true, next_actor: "hr_finance" });
+    expect(vB.exception).toMatchObject({ status: "approved" });                              // A is kept, unchanged
+    expect(JSON.stringify(vB)).not.toMatch(/"can_send"|Finance can mark/);
+    expect(await findingsOf(A.leave)).toMatchObject([{ released: true, released_by: U.gCeo }]);
+    // Finance asks again, for B only; a previous approval never covers B
+    const b = await request(U.fin, A.id, "Fictional: B is also reconciled after payment");
+    expect(b).toMatchObject({ ok: true, rows: [{ r: { replayed: false } }] });
+    const xb = b.ok ? (b.rows[0]!.r as Row) : ({} as Row);
+    expect(xb.exception_id).not.toBe(xa.exception_id);
+    expect((await exceptionsOf(A.id)).map((e) => e.status)).toEqual(["approved", "requested"]);
+    expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });   // still blocked between the decisions
+    expect(await exportFile(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
+    // a stale action changes nothing: A's old key on the old record, and A's key on B's record
+    expect(await decide(U.gCeo, xa.exception_id, "declined", "Fictional: too late", xa.basis_key)).toMatchObject({ ok: false, hint: "exception_already_decided" });
+    expect(await decide(U.gCeo, xb.exception_id, "approved", null, xa.basis_key)).toMatchObject({ ok: false, hint: "exception_basis_changed" });
+    expect((await state(U.fin, A.id)).leave_pay_holds).toBe(1);
+    expect(await decide(U.gCto, xb.exception_id, "approved", null, xb.basis_key)).toMatchObject({ ok: true });
+    expect(await findingsOf(leaveB)).toMatchObject([{ released: true, released_by: U.gCto, status: "open" }]);
+    expect(await findingsOf(A.leave)).toMatchObject([{ released: true, released_by: U.gCeo, status: "open" }]);
+    expect((await admin(`select decided_by from payroll_release_exceptions where id = '${xa.exception_id}'`))[0]!.decided_by).toBe(U.gCeo);
+    expect((await state(U.fin, A.id)).leave_pay_holds).toBe(0);
+    expect((await view(U.fin, A.id)).next_actor).toBeNull();
+    // exactly one send succeeds; the approved figures are the same throughout
+    const sends = await Promise.all([markSent(U.fin, A.id), markSent(U.finB, A.id)]);
+    expect(sends.filter((r) => r.ok && r.rowCount === 1)).toHaveLength(1);
+    expect((await runRow(A.id)).figures).toBe(total);
+    expect((await runRow(A.id)).sent).toBe(true);
+  });
+
+  it("while B is waiting for a Finance review the request is refused with the reason, and when nobody is eligible the hold stays with guidance", async () => {
+    const A = await heldRun();
+    const a = await request(U.fin, A.id); const xa = a.ok ? (a.rows[0]!.r as Row) : ({} as Row);
+    expect(await decide(U.gCeo, xa.exception_id, "approved", null, xa.basis_key)).toMatchObject({ ok: true });
+    const leaveB = await leaveFor(E.emp2, A.id);          // not yet agreed: still waits for Finance's review
+    const waiting = await view(U.fin, A.id);
+    expect(waiting.can_request).toBe(false);
+    expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false });
+    expect(await agree(leaveB, { [A.month]: { finding: "difference", reason: "Fictional: B" } })).toMatchObject({ ok: true });
+    for (const u of [U.gCeo, U.gCto, U.hrCeo, U.finCeo, U.gCtoHr]) await setRole(u, u === U.gCeo || u === U.hrCeo ? "ceo" : "cto", false, null);
+    try { expect(await request(U.fin, A.id)).toMatchObject({ ok: false, hint: "release_exception_no_executive" }); expect(await view(U.fin, A.id)).toMatchObject({ no_eligible_executive: true }); }
+    finally { for (const u of [U.gCeo, U.gCto, U.hrCeo, U.finCeo, U.gCtoHr]) await setRole(u, u === U.gCeo || u === U.hrCeo ? "ceo" : "cto", true, null); }
+    expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
   });
 });

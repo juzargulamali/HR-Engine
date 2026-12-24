@@ -1,6 +1,6 @@
 /**
  * The exception to send an approved, unsent payroll run that still has a known or uncertain leave pay difference (row 97).
- * Finance asks with a reason; either founder (a CEO or CTO not tied to one company) approves or declines it once. The original payroll
+ * Finance asks with a reason; either founder (the CEO or CTO for all companies and all countries) approves or declines it once. The original payroll
  * approval does not authorise it, and approving does not settle, pay, deduct or correct the difference. Read only here: the database
  * (payroll_release_exception_view / _list) decides who may do what. Anything that does not have the expected shape is "could not load",
  * never an empty or permissive state. No private note text is read or shown.
@@ -37,6 +37,9 @@ export interface ExceptionView {
   nextActor: ExceptionNextActor | null;
   blockedBecause: string | null;
   noEligibleExecutive: boolean;
+  /** An earlier exception was approved and a NEW difference now holds the run: the earlier approval is kept as decided and covers only what it named. */
+  newHoldAfterApproval: boolean;
+  earlierApproved: number;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -73,7 +76,7 @@ export function parseExceptionView(value: unknown): ExceptionView | null {
   }
   return {
     exception, findings, approved: { currencyTotals, lineCount: finite(value.approved.line_count) ? value.approved.line_count : currencyTotals.reduce((n, t) => n + t.lines, 0) },
-    canRequest: value.can_request, canDecide: value.can_decide, nextActor, blockedBecause: text(value.blocked_because), noEligibleExecutive: value.no_eligible_executive,
+    newHoldAfterApproval: value.new_hold_after_approval === true, earlierApproved: finite(value.earlier_approved) ? value.earlier_approved : 0, canRequest: value.can_request, canDecide: value.can_decide, nextActor, blockedBecause: text(value.blocked_because), noEligibleExecutive: value.no_eligible_executive,
   };
 }
 
@@ -106,10 +109,15 @@ export const EXCEPTION_AUTHORISES =
 export const EXCEPTION_DECLINED_NEXT = "Settle the difference with HR first, or request again with a new reason.";
 export const EXCEPTION_ALREADY_DECIDED = "This exception was already decided. Nothing new was saved. Refresh to read the decision.";
 export const EXCEPTION_BASIS_CHANGED = "The run or its open differences changed since you read this. Nothing was saved. Refresh this page and read it again before you decide.";
-export const EXCEPTION_NO_EXECUTIVE = "No CEO or CTO who can approve this is available. A System Administrator can arrange cover in People & Access.";
+export const EXCEPTION_NO_EXECUTIVE = "The run stays on hold: no CEO or CTO for all companies and all countries is available to decide it (a CEO or CTO limited to one company or one country cannot). Ask the System Administrator to check who holds those roles, or settle the difference with HR first.";
 
 export function exceptionNextWords(view: ExceptionView): string | null {
   const e = view.exception;
+  // A later difference after an approval is a new hold: the earlier approval never covers it and nothing here says the run can be sent.
+  if (view.newHoldAfterApproval || view.findings.length > 0 && e?.status === "approved") {
+    if (view.canRequest) return "A new difference is holding this run. The earlier approval stays as decided and does not cover it. Finance asks again for the differences listed above.";
+    return view.nextActor === "hr_finance" ? "A new difference is holding this run. The earlier approval does not cover it. HR and Finance settle it first." : "A new difference is holding this run. The earlier approval does not cover it.";
+  }
   if (e?.status === "approved") return "Approved. Finance can mark the run as sent.";
   if (e?.status === "declined") return EXCEPTION_DECLINED_NEXT;
   if (e?.status === "requested") return "Next: the CEO or the CTO approves or declines. One of them is enough.";

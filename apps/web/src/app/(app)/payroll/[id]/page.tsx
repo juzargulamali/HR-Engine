@@ -104,7 +104,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const reasonsRecorded = !inclusionsError && (inclusions ?? []).length > 0;
   const isApproved = run.status === "approved";
   // Who may download the full file (row 97): Finance of the company, or a founder. HR alone sees no button. The database checks again.
-  const mayDownload = canDownloadPayrollReconciliation(session.grants, run.company_id, company?.country_code ?? null) && state?.viewer.can_export === true;
+  // The stored download history is readable by the same people only (policy payroll_run_exports_select), so for anyone else an empty list would not prove nobody took the file.
+  const mayReadDownloads = canDownloadPayrollReconciliation(session.grants, run.company_id);
+  const mayDownload = mayReadDownloads && state?.viewer.can_export === true;
 
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
   // Finance writes hand-entered lines on a draft; HR prepares, re-checks, submits and replaces (payroll roles, row 96 B10).
@@ -469,7 +471,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
               <button type="submit" className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-secondary/60">Download reconciliation file (CSV)</button>
             </form>
             )}
-            {exportsError ? <LoadError what="the download history" retryHref={`/payroll/${id}`} note="This is a problem loading the history, not an empty one." /> : (exportsMade ?? []).length === 0 ? (
+            {!mayReadDownloads ? (
+              <p className="text-sm text-muted-foreground" data-testid="download-history-restricted">The download history is shown only to Finance, the CEO and the CTO. Not seeing it here does not mean nobody has downloaded the file.</p>
+            ) : exportsError ? <LoadError what="the download history" retryHref={`/payroll/${id}`} note="This is a problem loading the history, not an empty one." /> : (exportsMade ?? []).length === 0 ? (
               <p className="text-sm text-muted-foreground">No file has been downloaded yet.</p>
             ) : (
               <ul className="text-sm text-muted-foreground">

@@ -502,12 +502,29 @@ describe("payroll run page: reconciliation file rights and the send exception (r
     exception: null, findings: [{ finding_id: "f1", period: "2041-05", employee_name: "Fictional One", leave_start: "2041-05-04", leave_end: "2041-05-06", kind: "difference", note_state: null }],
     approved: { currency_totals: [{ currency: "AED", total: 6000, lines: 1, people: 1 }], line_count: 1 }, can_request: false, can_decide: false, next_actor: "finance", blocked_because: null, no_eligible_executive: false, ...over });
 
-  it("HR alone (the rule says no) sees no download button and the short honest note; the history stays", async () => {
+  it("HR alone (the rule says no) sees no download button and the short honest note; the download history is not shown, and the page says why instead of an empty list", async () => {
     approved(); downloadAllowed = false;
     const html = await page();
     expect(html).not.toContain("Download reconciliation file (CSV)");
     expect(html).toContain("The reconciliation file is downloaded by Finance, the CEO or the CTO.");
-    expect(html).toContain("No file has been downloaded yet.");
+    expect(html).toContain('data-testid="download-history-restricted"');
+    expect(html).toContain("does not mean nobody has downloaded the file");
+    expect(html).not.toContain("No file has been downloaded yet.");
+  });
+  it("an eligible reader still sees the history (and an honest empty list)", async () => {
+    approved();
+    expect(await page()).toContain("No file has been downloaded yet.");
+  });
+  it("a new difference after an approved exception: the earlier approval is kept, the new hold is named, Finance can ask again, and nothing says the run can be sent", async () => {
+    approved();
+    const earlier = { id: "x1", status: "approved", reason: "Fictional: A", requested_by_name: "Fictional Finance", requested_at: "2041-06-01T08:00:00Z", decided_by_name: "Fictional Chief", decided_at: "2041-06-02T08:00:00Z", decision_note: null, basis_key: "k1" };
+    rpcs = { payroll_release_exception_view: row(view({ exception: earlier, can_request: true, next_actor: "hr_finance", new_hold_after_approval: true, earlier_approved: 1 })) };
+    const html = await page();
+    expect(html).toContain("Earlier exception (kept as decided): ");
+    expect(html).toContain('data-testid="exception-new-hold"');
+    expect(html).toContain('data-testid="exception-request-form"');
+    expect(html).toContain("A new difference is holding this run.");
+    expect(html).not.toContain("Finance can mark the run as sent");
   });
   it("the rule allows it but the database says the viewer cannot export: no button either", async () => {
     approved(); viewerOver = { can_export: false };

@@ -28,3 +28,19 @@ describe("parseExceptionList", () => {
     expect(parseExceptionList({})).toBeNull();
   });
 });
+
+describe("a new difference after an approved exception (row 97 QA correction)", () => {
+  const base = { exception: { id: "x", status: "approved", reason: "r", basis_key: "k" }, findings: [{ finding_id: "f", employee_name: "Fictional", period: "2041-05", kind: "difference" }], approved: { currency_totals: [] },
+    can_request: true, can_decide: false, no_eligible_executive: false, next_actor: "hr_finance", new_hold_after_approval: true, earlier_approved: 1 };
+  it("never says Finance can send while the new hold is open; says the earlier approval does not cover it", () => {
+    const v = parseExceptionView(base)!;
+    expect(v.newHoldAfterApproval).toBe(true);
+    const words = exceptionNextWords(v)!;
+    expect(words).not.toMatch(/can mark the run as sent/);
+    expect(words).toMatch(/earlier approval/);
+    expect(exceptionNextWords(parseExceptionView({ ...base, can_request: false })!)).toMatch(/HR and Finance settle it first/);
+  });
+  it("an approval with nothing outstanding still reads as approved", () => {
+    expect(exceptionNextWords(parseExceptionView({ ...base, findings: [], new_hold_after_approval: false, can_request: false, next_actor: null })!)).toBe("Approved. Finance can mark the run as sent.");
+  });
+});

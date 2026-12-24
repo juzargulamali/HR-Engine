@@ -24,20 +24,22 @@ export function canViewPayrollExport(grants: readonly RoleGrant[], companyId: st
 }
 
 /**
- * Who may download the full reconciliation file of a run (payroll_reconciliation_download_allowed, row 97): active Finance of the run's
- * company, and the founders, meaning a CEO or CTO grant that is NOT tied to one company (companyId null) and whose country is null or the
- * run company's country. HR Admin alone, a manager title, or a company-scoped CEO/CTO title alone do not. A person with several grants
- * keeps the rights of any one that qualifies. Grants passed in are the active ones (revoked grants are not loaded). Separate from
- * canViewPayrollExport, which stays the rule for viewing the run. The database decides; this only chooses what the screen offers.
+ * The founders (payroll_is_founder, row 97): a CEO or CTO grant held for ALL companies and ALL countries, the same definition as row 95's
+ * leave_is_global_executive. A grant that names a company, or a country (even the run company's own), is not a founder. The database decides;
+ * grants passed in are the active ones (revoked grants are not loaded).
  */
-export function canDownloadPayrollReconciliation(grants: readonly RoleGrant[], companyId: string, companyCountry?: string | null): boolean {
-  if (isFinance(grants, { companyId })) return true;
-  return grants.some(
-    (g) =>
-      (g.role === "ceo" || g.role === "cto") &&
-      g.companyId === null &&
-      (g.countryCode === null || (companyCountry != null && g.countryCode === companyCountry)),
-  );
+export function isPayrollFounder(grants: readonly RoleGrant[]): boolean {
+  return grants.some((g) => (g.role === "ceo" || g.role === "cto") && g.companyId === null && g.countryCode === null);
+}
+
+/**
+ * Who may download the full reconciliation file of a run (payroll_reconciliation_download_allowed, row 97): active Finance of the run's
+ * company, and the founders (isPayrollFounder). HR Admin alone, a manager title, or a CEO or CTO title for one company or one country alone
+ * do not. A person with several grants keeps the rights of any one that qualifies. Separate from canViewPayrollExport, which stays the rule
+ * for viewing the run. The database decides; this only chooses what the screen offers.
+ */
+export function canDownloadPayrollReconciliation(grants: readonly RoleGrant[], companyId: string): boolean {
+  return isFinance(grants, { companyId }) || isPayrollFounder(grants);
 }
 
 /** Mirrors letter_templates_write / generated_letters_insert. */

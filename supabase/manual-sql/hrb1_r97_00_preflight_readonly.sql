@@ -21,18 +21,20 @@ union all select 5, 'review', 'approved, UNSENT payroll runs held now by an open
        (select count(*)::text from payroll_export_runs r where r.status = 'approved' and r.sent_at is null and public.leave_pay_findings_holding(r.company_id, r.period_year, r.period_month) > 0)
 union all select 6, 'review', 'pay findings already RELEASED as approved before this file (kept exactly as they are: they stay released and open for reconciliation; no exception record exists for them)',
        (select count(*)::text from leave_pay_findings where released_at is not null)
-union all select 7, 'review', 'companies that could not get an exception decided today: no active founder (a CEO or CTO grant that is not tied to one company, active account). Their held runs stay held until a founder is in place',
-       (select coalesce(string_agg(c.legal_name, '; ' order by c.legal_name), 'none') from companies c
-         where not exists (select 1 from user_roles ur join profiles pr on pr.id = ur.user_id and pr.is_active and pr.account_status <> 'deactivated'
-                            where ur.role in ('ceo', 'cto') and ur.revoked_at is null and ur.company_id is null and (ur.country_code is null or ur.country_code = c.country_code)))
-union all select 8, 'review', 'active founders (distinct people holding a CEO or CTO grant with no company): with fewer than two, the founder who is also the requester, or whose own leave is the finding, leaves nobody to decide',
+union all select 7, 'review', 'companies that could not get an exception decided today: no active founder (a CEO or CTO grant for ALL companies and ALL countries, active account, not left). A CEO or CTO limited to one company or one country is not a founder. Their held runs stay held until the owner puts a founder in place; nothing here asks anyone to grant global authority to get past a hold',
+       (select case when n.k = 0 then (select coalesce(string_agg(c.legal_name, '; ' order by c.legal_name), 'none') from companies c) else 'none' end
+          from (select count(distinct ur.user_id) as k from user_roles ur join profiles pr on pr.id = ur.user_id and pr.is_active and pr.account_status <> 'deactivated'
+                 where ur.role in ('ceo', 'cto') and ur.revoked_at is null and ur.company_id is null and ur.country_code is null
+                   and not exists (select 1 from employees e where e.user_id = ur.user_id and (e.employment_status = 'terminated' or e.deleted_at is not null))) n)
+union all select 8, 'review', 'active founders (distinct people holding a CEO or CTO grant with no company AND no country, active, not left): with fewer than two, the founder who is also the requester, or whose own leave is the finding, leaves nobody to decide',
        (select count(distinct ur.user_id)::text from user_roles ur join profiles pr on pr.id = ur.user_id and pr.is_active and pr.account_status <> 'deactivated'
-         where ur.role in ('ceo', 'cto') and ur.revoked_at is null and ur.company_id is null)
-union all select 9, 'review', 'people who can take the full reconciliation file today only because of HR Admin, or a CEO or CTO title for one company (they lose the download; they keep viewing the run)',
+         where ur.role in ('ceo', 'cto') and ur.revoked_at is null and ur.company_id is null and ur.country_code is null
+           and not exists (select 1 from employees e where e.user_id = ur.user_id and (e.employment_status = 'terminated' or e.deleted_at is not null)))
+union all select 9, 'review', 'people who can take the full reconciliation file today only because of HR Admin, or a CEO or CTO grant for one company or one country (they lose the download; they keep viewing the run)',
        (select count(distinct ur.user_id)::text from user_roles ur
          where ur.revoked_at is null and ur.role in ('hr_admin', 'ceo', 'cto')
            and not exists (select 1 from user_roles f where f.user_id = ur.user_id and f.revoked_at is null
-                            and (f.role = 'finance' or (f.role in ('ceo', 'cto') and f.company_id is null))))
+                            and (f.role = 'finance' or (f.role in ('ceo', 'cto') and f.company_id is null and f.country_code is null))))
 union all select 10, 'review', 'companies with no active Finance holder (nobody of the company could then take the file except a founder)',
        (select coalesce(string_agg(c.legal_name, '; ' order by c.legal_name), 'none') from companies c
          where not exists (select 1 from user_roles ur join profiles pr on pr.id = ur.user_id and pr.is_active where ur.role = 'finance' and ur.revoked_at is null and (ur.company_id is null or ur.company_id = c.id)))

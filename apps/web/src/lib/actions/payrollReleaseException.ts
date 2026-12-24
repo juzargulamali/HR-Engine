@@ -8,7 +8,7 @@ import { EXCEPTION_ALREADY_DECIDED, EXCEPTION_BASIS_CHANGED } from "@/lib/payrol
 
 /**
  * The exception to send an approved, unsent run that still has a leave pay difference (row 97). Finance requests it with a reason; a
- * founder (CEO or CTO not tied to one company) approves or declines it once. Who may do each, the state and the basis are decided by
+ * founder (the CEO or CTO for all companies and all countries) approves or declines it once. Who may do each, the state and the basis are decided by
  * the database (payroll_release_exception_request / _decide); nothing here chooses eligibility. Each call is made once and never resent.
  * A refusal written for staff is passed on; any other failure says only that nothing was changed. Never a raw database text.
  */
@@ -83,6 +83,9 @@ export async function decidePayrollReleaseException(input: { runId: string; exce
       const e = error as CallError;
       if (e?.hint === "exception_basis_changed") return { error: EXCEPTION_BASIS_CHANGED, stale: true };
       if (e?.hint === "exception_superseded") return { error: "This exception was replaced by a newer request. Refresh to read it. Nothing was changed.", stale: true };
+      if (e?.hint === "exception_requester_changed") return { error: "The person who asked for this exception can no longer ask for it. Refresh: another Finance person of the company asks again. Nothing was changed.", stale: true };
+      if (e?.hint === "decision_required") return { error: "Choose approve or decline. Nothing was changed." };
+      if (e?.hint === "exception_already_decided") return { error: null, already: true, stale: true, notice: EXCEPTION_ALREADY_DECIDED };
       if (e?.code === "P0001") return { error: null, already: true, stale: true, notice: EXCEPTION_ALREADY_DECIDED };
       return { error: refuse(e, "The decision was not saved. Nothing was changed. Reload the page and try again."), stale: e?.code === "23514" };
     }

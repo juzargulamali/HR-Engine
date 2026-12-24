@@ -13,6 +13,8 @@ with objs(kind, sig, anon_ok, auth_ok, service_ok) as (values
   ('function', 'public.hr_leave_advance_rechecks()', false, true, null),
   ('function', 'public.payroll_is_founder(uuid)', false, true, false),
   ('function', 'public.payroll_is_founder_user(uuid, uuid)', false, false, false),
+  ('function', 'public.payroll_user_is_global_executive(uuid)', false, false, false),
+  ('function', 'public.payroll_exception_requester_eligible(uuid, uuid)', false, false, false),
   ('function', 'public.payroll_release_exception_basis(uuid)', false, false, false),
   ('function', 'public.payroll_release_exception_deciders(uuid, uuid)', false, false, false),
   ('function', 'public.payroll_release_exceptions_guard()', false, false, false),

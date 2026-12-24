@@ -45,7 +45,7 @@ export function ReleaseExceptionCard({ runId, view }: { runId: string; view: Exc
       if (r.error) { setError(r.error); return; }
       if (r.already) { setNotice(r.notice ?? null); router.refresh(); return; }
       setDeclining(false); setNote("");
-      setDone(decision === "approved" ? "Approved. Finance can now mark this run as sent. The difference stays open." : "Declined. Finance reads your reason.");
+      setDone(decision === "approved" ? "Approved. The difference stays open. The run page says whether anything else still holds it." : "Declined. Finance reads your reason.");
       router.refresh();
     });
 
@@ -74,12 +74,13 @@ export function ReleaseExceptionCard({ runId, view }: { runId: string; view: Exc
         </p>
         {e ? (
           <div className="space-y-0.5" data-testid="exception-record">
-            <p><span className="font-medium">Exception {e.status === "requested" ? "requested" : e.status}</span>{e.requestedBy ? ` by ${e.requestedBy}` : ""}{e.requestedAt ? `, ${new Date(e.requestedAt).toLocaleString()}` : ""}</p>
+            <p><span className="font-medium">{view.newHoldAfterApproval ? "Earlier exception (kept as decided): " : "Exception "}{e.status === "requested" ? "requested" : e.status}</span>{e.requestedBy ? ` by ${e.requestedBy}` : ""}{e.requestedAt ? `, ${new Date(e.requestedAt).toLocaleString()}` : ""}</p>
             <p className="text-muted-foreground">Reason: {e.reason}</p>
             {e.decidedBy ? <p className="text-muted-foreground">{e.status === "declined" ? "Declined" : "Decided"} by {e.decidedBy}{e.decidedAt ? `, ${new Date(e.decidedAt).toLocaleString()}` : ""}{e.decisionNote ? `. ${e.decisionNote}` : ""}</p> : null}
           </div>
         ) : null}
         <p data-testid="exception-authorises">{EXCEPTION_AUTHORISES}</p>
+        {view.newHoldAfterApproval ? <p data-testid="exception-new-hold">What is listed under &ldquo;What is not settled&rdquo; is a new hold. The earlier approval covers only the differences it named, and the run cannot be exported or sent while this one is open.</p> : null}
         {next ? <p data-testid="exception-next" className="font-medium">{next}</p> : null}
         {e?.status === "declined" && next !== EXCEPTION_DECLINED_NEXT ? <p>{EXCEPTION_DECLINED_NEXT}</p> : null}
         {view.noEligibleExecutive ? <Alert data-testid="exception-no-executive">{view.blockedBecause ?? EXCEPTION_NO_EXECUTIVE}</Alert> : view.blockedBecause && !view.canRequest && !view.canDecide ? <p className="text-muted-foreground" data-testid="exception-blocked">{view.blockedBecause}</p> : null}
@@ -89,7 +90,7 @@ export function ReleaseExceptionCard({ runId, view }: { runId: string; view: Exc
 
         {view.canRequest && !done ? (
           <div className="flex flex-col gap-2" data-testid="exception-request-form">
-            <label className="font-medium" htmlFor="exception-reason">Reason for sending this run as approved</label>
+            <label className="font-medium" htmlFor="exception-reason">{view.newHoldAfterApproval ? "Reason for sending this run as approved with the new difference" : "Reason for sending this run as approved"}</label>
             <textarea id="exception-reason" className="min-h-20 w-full rounded-md border border-border bg-background px-3 py-2 text-sm" value={reason} maxLength={500} onChange={(ev) => setReason(ev.target.value)} />
             <div>
               <Button disabled={pending || reason.trim().length < 3} onClick={request}>{pending ? "Requesting…" : "Request an exception to send as approved"}</Button>

@@ -615,7 +615,7 @@ Facts as in 03 (same heading). Reference: `modules/people-hr.md` 22.13; steps: `
 | Situation | What happens |
 |---|---|
 | Approved, unsent run with an open leave pay difference | The run page says it is on hold; the file and Mark as sent are blocked. Finance settles with HR first. If the difference must stay open, Finance requests an exception with a reason ("Request an exception to send as approved"); HR sees it read-only |
-| A founder (CEO or CTO for all companies) opens the run or Approvals, Payroll send exceptions | Sees the exact findings, the reason and what approving authorises; Approve (one decision) or Decline (a reason is required). The other founder's stale page says it is already decided; one set of effects |
+| A founder (CEO or CTO for all companies and all countries) opens the run or Approvals, Payroll send exceptions | Sees the exact findings, the reason and what approving authorises; Approve (one decision) or Decline (a reason is required). The other founder's stale page says it is already decided; one set of effects |
 | Declined | The hold stays; Finance sees the reason and either settles with HR or asks again with a new reason; both records are kept |
 | Approved | The finding is released and stays open to reconcile; the file and Mark as sent open; figures, lines and totals are unchanged; Finance marks the run sent once |
 | No founder is eligible (for instance the only one is the requester or the person concerned) | The hold stays and the screen says whom to ask |

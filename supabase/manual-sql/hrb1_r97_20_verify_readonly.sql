@@ -25,16 +25,18 @@ union all select 3, 'check', 'the four exception functions exist, are security d
             else 'FAIL' end
 union all select 4, 'check', 'the exception record cannot be edited or deleted (guard trigger) and the audit trigger is on',
        case when (select count(*) from pg_trigger t where t.tgrelid = 'public.payroll_release_exceptions'::regclass and t.tgname in ('payroll_release_exceptions_guard', 'audit_payroll_release_exceptions') and not t.tgisinternal and t.tgenabled <> 'D') = 2 then 'PASS' else 'FAIL' end
-union all select 5, 'check', 'the helper that decides who is a founder is internal-to-policies only: not anon, not PUBLIC; the user-named variant and the basis, decider-count helpers are owner-only',
+union all select 5, 'check', 'the helper that decides who is a founder is internal-to-policies only: not anon, not PUBLIC; the user-named variant, the global-executive test, the requester-eligibility test and the basis, decider-count helpers are owner-only; the founder test is the all-companies, all-countries grant (the function text names no country)',
        case when (select count(*) from fn where proname = 'payroll_is_founder' and auth_x and not anon_x and not to_public) = 1
-                 and (select count(*) from fn where proname in ('payroll_is_founder_user', 'payroll_release_exception_basis', 'payroll_release_exception_deciders', 'payroll_release_exceptions_guard', 'leave_pay_findings_release_guard')
-                       and not auth_x and not anon_x and not to_public) = 5 then 'PASS' else 'FAIL' end
+                 and (select count(*) from fn where proname in ('payroll_is_founder_user', 'payroll_user_is_global_executive', 'payroll_exception_requester_eligible', 'payroll_release_exception_basis', 'payroll_release_exception_deciders', 'payroll_release_exceptions_guard', 'leave_pay_findings_release_guard')
+                       and not auth_x and not anon_x and not to_public) = 7
+                 and (select prosrc like '%ur.country_code is null%' and prosrc not like '%c.country_code%' from pg_proc where oid = to_regprocedure('public.payroll_user_is_global_executive(uuid)'))
+                 and (select prosrc like '%payroll_user_is_global_executive%' and prosrc not like '%country_code%' from pg_proc where oid = to_regprocedure('public.payroll_is_founder(uuid)')) then 'PASS' else 'FAIL' end
 union all select 6, 'check', 'a released finding with no approved exception behind it can only be one released BEFORE this file (information row 7 counts them); none is released since without an exception',
        case when not exists (select 1 from leave_pay_findings f where f.released_at is not null and f.history::text like '%released as approved by exception%'
                               and not exists (select 1 from payroll_release_exceptions x where x.status = 'approved' and x.findings @> jsonb_build_array(jsonb_build_object('finding_id', f.id::text)))) then 'PASS' else 'FAIL' end
 union all select 7, 'information', 'exceptions by status (requested / approved / declined / superseded)',
        (select coalesce(string_agg(s.status || '=' || s.n, ' / ' order by s.status), 'none') from (select status, count(*)::text as n from payroll_release_exceptions group by status) s)
-union all select 8, 'check', 'the full reconciliation file function uses the download rule (Finance of the company, or a founder) and no longer lists HR Admin, CEO or CTO of the company',
+union all select 8, 'check', 'the full reconciliation file function uses the download rule (Finance of the company, or a founder: the all-companies, all-countries CEO or CTO) and no longer lists HR Admin, CEO or CTO of the company',
        case when (select prosrc like '%payroll_reconciliation_download_allowed%' and prosrc not like '%hr_admin%' from fn where proname = 'payroll_reconciliation_export')
             then 'PASS' else 'FAIL' end
 union all select 9, 'check', 'the stored export history is readable by the same rule (policy) and by nobody else',
@@ -63,7 +65,7 @@ union all select 18, 'information', 'waiting Annual Leave requests held now for 
        (select count(*)::text from leave_requests lr where lr.deleted_at is null and lr.leave_type_code = 'annual' and lr.status in ('submitted', 'pending_approval')
           and public.leave_advance_recheck(lr.id, null) ->> 'state' = 'confirmation_needed')
 union all select 19, 'check', 'every function of this file has a fixed search_path and none is open to anon or PUBLIC',
-       case when not exists (select 1 from fn where proname in ('payroll_is_founder', 'payroll_is_founder_user', 'payroll_release_exception_basis', 'payroll_release_exception_deciders', 'payroll_release_exceptions_guard',
+       case when not exists (select 1 from fn where proname in ('payroll_is_founder', 'payroll_is_founder_user', 'payroll_user_is_global_executive', 'payroll_exception_requester_eligible', 'payroll_release_exception_basis', 'payroll_release_exception_deciders', 'payroll_release_exceptions_guard',
                                   'leave_pay_findings_release_guard', 'payroll_release_exception_request', 'payroll_release_exception_decide', 'payroll_release_exception_view', 'payroll_release_exception_list',
                                   'payroll_reconciliation_download_allowed', 'payroll_reconciliation_export', 'payroll_run_state', 'leave_advance_recheck', 'leave_ledger_integrity_guard', 'hr_leave_advance_rechecks')
                                  and (cfg not like '%search_path%' or anon_x or to_public)) then 'PASS' else 'FAIL' end

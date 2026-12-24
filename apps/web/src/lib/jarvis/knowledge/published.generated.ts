@@ -2020,13 +2020,13 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "unchanged approved amounts",
       "payroll hold follow up"
     ],
-    "summary": "An approved payroll run that is not yet sent stays on hold while a leave pay difference for its month is known or unclear. HR and Finance settle it first. If it cannot be settled, Finance asks for an exception with a reason, and the CEO or the CTO (the two who hold the role for all companies) approves it once; the payroll approval alone is not enough. Approving only allows the unchanged figures to be sent: the difference stays open for HR and Finance to reconcile.",
+    "summary": "An approved payroll run that is not yet sent stays on hold while a leave pay difference for its month is known or unclear. HR and Finance settle it first. If it cannot be settled, Finance asks for an exception with a reason, and the CEO or the CTO (only the two who hold the role for all companies and all countries) approves it once; the payroll approval alone is not enough. Approving only allows the unchanged figures to be sent: the difference stays open for HR and Finance to reconcile.",
     "steps": [
       "Finance: on the run page, in Sending this run as approved, type the reason and press Request an exception to send as approved. The card shows the month, who and what is unresolved, and the approved figures. You cannot ask if the finding is about your own leave or you confirmed that leave as HR.",
       "CEO or CTO: open the run (Approvals lists it under Payroll send exceptions), read the card and press Approve the exception, or Decline with a reason. One approval is enough. If the other executive decided first, the page says so and changes nothing.",
-      "After a decline the page says to settle it with HR first, or ask again with a new reason. If the run or the findings changed after the request, the old request is replaced and the page asks you to read it again.",
-      "After approval, Download reconciliation file and Mark as sent open. Any underpayment follow-up stays due and a verified correction goes to the next payroll that is eligible. There is no automatic deduction.",
-      "If nobody can decide (no CEO or CTO holder who is free of a conflict), the hold stays and the page says so; a System Administrator arranges cover. Employees never start this."
+      "After a decline the page says to settle it with HR first, or ask again with a new reason. If the run or the findings changed after the request, or the person who asked can no longer ask, the old request is replaced and another Finance person asks again.",
+      "After approval, Download reconciliation file and Mark as sent open once nothing else holds the run. If a new difference appears first, the page lists it as a new hold: the earlier approval stays as decided and does not cover it, and Finance asks again for the new one. Any underpayment follow-up stays due and a verified correction goes to the next payroll that is eligible. There is no automatic deduction.",
+      "If nobody can decide (no CEO or CTO for all companies who is free of a conflict), the hold stays and the page says so; ask the System Administrator to check who holds those roles, or settle the difference with HR. Employees never start this."
     ],
     "links": [
       {
@@ -2170,10 +2170,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "proof of payment",
       "mark as sent"
     ],
-    "summary": "Once a payroll run is approved, its page offers Download reconciliation file (CSV) to Finance of that company, the CEO and the CTO (the two executives who hold the role for all companies). An HR Admin, a manager, or a CEO or CTO of one company only can open the run but not download it. It lists every line and every person left out, with the reasons and who prepared, approved and authorised the run. It is not a bank file and does not show that anyone was paid.",
+    "summary": "Once a payroll run is approved, its page offers Download reconciliation file (CSV) to Finance of that company, the CEO and the CTO (the two executives who hold the role for all companies and all countries). An HR Admin, a manager, or a CEO or CTO of one company or one country only can open the run but not download it or read the download history. It lists every line and every person left out, with the reasons. It is not a bank file and does not show that anyone was paid.",
     "steps": [
       "Open the approved or sent run and find Reconciliation file. If you see a note instead of a button, ask Finance or an executive for the file.",
-      "Press Download reconciliation file (CSV). Each download is a numbered version, and the page lists the versions already downloaded.",
+      "Press Download reconciliation file (CSV). Each download is a numbered version, and those who may download also see the versions already downloaded; for others the page says the history is not shown to them.",
       "Before a run is approved there is no file: the page says one becomes available once the run is approved.",
       "To correct something after approval, add a line with a reason on a later run; the approved run stays as it is. If the page says the file is on hold, Finance first settles the leave pay difference in Approvals."
     ],
