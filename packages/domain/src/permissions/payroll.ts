@@ -23,6 +23,23 @@ export function canViewPayrollExport(grants: readonly RoleGrant[], companyId: st
   return isHrAdmin(grants, { companyId }) || isFinance(grants, { companyId }) || isCLevel(grants, { companyId });
 }
 
+/**
+ * Who may download the full reconciliation file of a run (payroll_reconciliation_download_allowed, row 97): active Finance of the run's
+ * company, and the founders, meaning a CEO or CTO grant that is NOT tied to one company (companyId null) and whose country is null or the
+ * run company's country. HR Admin alone, a manager title, or a company-scoped CEO/CTO title alone do not. A person with several grants
+ * keeps the rights of any one that qualifies. Grants passed in are the active ones (revoked grants are not loaded). Separate from
+ * canViewPayrollExport, which stays the rule for viewing the run. The database decides; this only chooses what the screen offers.
+ */
+export function canDownloadPayrollReconciliation(grants: readonly RoleGrant[], companyId: string, companyCountry?: string | null): boolean {
+  if (isFinance(grants, { companyId })) return true;
+  return grants.some(
+    (g) =>
+      (g.role === "ceo" || g.role === "cto") &&
+      g.companyId === null &&
+      (g.countryCode === null || (companyCountry != null && g.countryCode === companyCountry)),
+  );
+}
+
 /** Mirrors letter_templates_write / generated_letters_insert. */
 export function canManageLetters(grants: readonly RoleGrant[], companyId: string): boolean {
   return isHrAdmin(grants, { companyId });

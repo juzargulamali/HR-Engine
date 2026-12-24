@@ -27,6 +27,7 @@ import { PayChangeApprovalsCard, loadPayChangeApprovals } from "../employees/[id
 import { LeaveRequestsWaitingOnHr, loadLeaveRequestsWaitingOnHr } from "./leave-hr-section";
 import { LeaveSecondReviews, loadLeaveSecondReviews } from "./leave-second-review-section";
 import { LeavePayDifferences, loadLeavePayDifferences } from "./leave-pay-differences-section";
+import { PayrollSendExceptions, loadPayrollSendExceptions, type PayrollSendExceptionsLoad } from "./payroll-send-exceptions-section";
 import { ExecutiveLeaveNotices, loadExecutiveLeaveNotices } from "./executive-leave-notices";
 import { LeaveAdvanceRechecksForHr, loadLeaveAdvanceRechecksForHr } from "./leave-advance-recheck-section";
 import { RecoveryCreditsWaitingOnHr, loadRecoveryCreditsWaitingOnHr } from "./recovery-credits-waiting";
@@ -475,6 +476,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     track("payroll runs to decide", payrollDecideError ?? (payrollToDecide === null ? { message: "unexpected shape" } : null));
   }
 
+  // Payroll send exceptions (row 97): asked only for a Finance, CEO or CTO role holder, from the database's own list. A failed read is said.
+  let payrollSendExceptions: PayrollSendExceptionsLoad = { state: "absent" };
+  if (session!.grants.some((g) => g.role === "finance" || g.role === "ceo" || g.role === "cto")) {
+    payrollSendExceptions = await loadPayrollSendExceptions(supabase);
+    if (payrollSendExceptions.state === "failed") track("payroll send exceptions", { message: "unexpected shape" });
+  }
+
   // A queue row (approver_id null — RLS also shows it to its own
   // BENEFICIARY, purely for tracking) only belongs on THIS "waiting on your
   // decision" page when the viewer actually holds one of its deciding
@@ -645,6 +653,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       <LeaveRequestsWaitingOnHr load={leaveWaitingOnHr} />
       <LeaveSecondReviews load={leaveSecondReviews} />
       <LeavePayDifferences load={leavePayDifferences} />
+      <PayrollSendExceptions load={payrollSendExceptions} />
       <ExecutiveLeaveNotices load={executiveLeaveNotices} />
       <LeaveAdvanceRechecksForHr load={leaveAdvanceRechecks} />
       <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} />

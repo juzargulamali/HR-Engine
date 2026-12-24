@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { cancelLeaveWithApproval } from "../src/leaveChange";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // Session C1, audit findings F-01 and F-02: 20270125000100_request_cancellation_integrity.sql.
 // BEFORE = every migration before the fix (the released main); AFTER = all migrations. Fictional people and amounts only.
@@ -108,6 +109,7 @@ describe.each([
 
   beforeAll(async () => {
     await build(db, before);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 120_000);
   afterAll(async () => {
     await db.teardown();
@@ -591,6 +593,7 @@ describe.each([
       const day = new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
       await db.seed(`insert into leave_requests (id, employee_id, leave_type_code, start_date, end_date, total_days, status) values ('${id}', '${E.emp}', 'annual', '${day}', '${day}', 1, 'submitted')`);
       await as(U.emp, `select create_initial_approval('leave_request', $1)`, [id]);
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       return id;
     };
     const balance = async () => Number((await admin<{ v: string }>(`select coalesce(sum(amount_days), 0) as v from leave_ledger where employee_id = '${E.emp}' and leave_type_code = 'annual'`))[0]!.v);
@@ -677,6 +680,7 @@ describe("installing on a database that already holds mismatches (no silent repa
     await as(U.emp, `update timesheets set status = 'cancelled' where id = $1`, [ts]);
     await mk("other", 45);
     snapshot = await everything();
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 120_000);
   afterAll(async () => {
     await db.teardown();

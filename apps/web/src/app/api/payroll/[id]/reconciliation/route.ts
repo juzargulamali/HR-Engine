@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { canViewPayrollExport } from "@enginious-hr/domain";
+import { canDownloadPayrollReconciliation } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { buildReconciliationCsv, isReconciliationExport, reconciliationFileName } from "@/lib/payroll/reconciliation-csv";
@@ -9,8 +9,8 @@ const plain = (message: string, status: number) => new NextResponse(message, { s
 
 /**
  * The reconciliation file of one approved (or sent) payroll run. POST, because every download is recorded as a new version against the
- * person who took it. The access checks are the screen's own: the run is read as the signed-in person (row level security), the page rule
- * (HR Admin, Finance, CEO or CTO of the run's company) is applied, and the database function checks the role, the company and the run's
+ * person who took it. The access checks are the screen's own: the run is read as the signed-in person (row level security), the download rule
+ * (Finance of the run's company, or the CEO or CTO who is not tied to one company, row 97) is applied, and the database function checks the role, the company and the run's
  * status again before it records the version and returns the rows. Another company's run reads as not found. No admin client.
  */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -23,7 +23,11 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   const supabase = await createClient();
   const { data: run, error: runError } = await supabase.from("payroll_export_runs").select("id, company_id, status").eq("id", id).maybeSingle();
   if (runError) return plain("The payroll run could not be loaded, so no file was made. Try again.", 503);
-  if (!run || !canViewPayrollExport(session.grants, run.company_id)) return plain("This payroll run was not found.", 404);
+  if (!run) return plain("This payroll run was not found.", 404);
+  // The company's country decides whether a country-scoped founder may download. A failed read is "could not load", never "not found".
+  const { data: company, error: companyError } = await supabase.from("companies").select("country_code").eq("id", run.company_id).maybeSingle();
+  if (companyError) return plain("The payroll run could not be loaded, so no file was made. Try again.", 503);
+  if (!canDownloadPayrollReconciliation(session.grants, run.company_id, company?.country_code ?? null)) return plain("This payroll run was not found.", 404);
   if (run.status !== "approved") return plain("A reconciliation file is available only once the run is approved.", 409);
 
   const { data, error } = await supabase.rpc("payroll_reconciliation_export", { p_run_id: id });

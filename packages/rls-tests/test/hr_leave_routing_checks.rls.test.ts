@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, COMPANY_SA, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // HR Batch 1: ROUTING for leave requests (owner answers Q13 and Q01, audit LEAVE-18).
 // The first block was written by row 94 part A to RECORD the routing as it was, with three cases marked as defects. The consolidated
@@ -67,6 +68,7 @@ async function confirmedAnnual(p: Person, figure: number) {
       select '${p.employeeId}', 'annual', '2026-06-01', 'adjustment', ${figure} - b.b, 'opening_balance', 'Fictional confirmed balance', '${hr.userId}'
       from (select coalesce(sum(amount_days), 0) as b from leave_ledger where employee_id = '${p.employeeId}' and leave_type_code = 'annual') b
       where ${figure} - b.b <> 0;
+    update leave_balance_confirmations set status = 'superseded' where employee_id = '${p.employeeId}' and leave_kind = 'annual' and status = 'current';
     insert into leave_balance_confirmations (id, employee_id, company_id, leave_kind, kind, status, outcome, confirmed_through, hr_figure, ledger_figure, posted_delta, resulting_balance,
         mode, entitlement_covered, boundary_at, evidence_token, request_hash, idempotency_key, created_by)
       values ('${id}', '${p.employeeId}', (select company_id from employees where id = '${p.employeeId}'), 'annual', 'confirmation', 'current', 'confirmed', '2026-06-01',
@@ -85,9 +87,11 @@ const withoutGlobals = async <T>(fn: () => Promise<T>) => {
  * HR Batch 1 round 2 (Q01): an approval is held when the balance on record does not cover the days and HR has not confirmed the balance. Routing
  * is what this file tests, so everyone has fictional Annual days on record (a past accrual row; confirmedAnnual() brings the ledger to its figure).
  */
-const recordDays = (p: Person) =>
-  db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
+const recordDays = async (p: Person) => {
+  await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
     values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', 20, 'Fictional days on record', '${p.userId}', '2026-01-01T00:00:00Z')`);
+  await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record (these tests are about routing, not about the confirmation)
+};
 async function staff(managerOf: Person | null, company = COMPANY_AE, country = "AE") {
   const p = await newPerson(company, country);
   await db.seed(`update employees set manager_id = ${managerOf ? `'${managerOf.employeeId}'` : "null"} where id = '${p.employeeId}'`);
@@ -116,7 +120,8 @@ beforeAll(async () => {
     insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
       select id, 'annual', 'Annual Leave', 'monthly_accrual' from policy_versions where policy_type = 'leave_rules' and version_no = 221;`);
   for (const p of [hr, hr2, otherHr, manager, countryCeo, countryCto, globalCeo, globalCto]) await recordDays(p);
-}, 120_000);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  }, 120_000);
 afterAll(async () => {
   await db.teardown();
 });

@@ -258,9 +258,17 @@ describe("A. Q01 / Q30 / F7 / LEAVE-12: the advance is worked out again before a
     expect(await agreement(id)).toMatchObject({ status: "agreed", days: 2, posted: 1 });
   });
 
-  it("an absent confirmation: days on record that cover the request are approved as before; a shortfall that cannot be known is kept for HR, never posted", async () => {
+  it("an absent confirmation: days on record that cover the request wait for HR's confirmation (row 97); a shortfall that cannot be known is kept for HR, never posted", async () => {
+    // CHANGED IN ROW 97 (was: "approved as before"): five days on record with NO confirmation are provisional. Approval of a three-day request is held
+    // until HR confirms; the confirmation is then enough, and the request, its step and the approver's earlier work are kept.
     const covered = await staff(5);
     const ok = await submit(covered, await span(3), 3);
+    const heldCover = await failure(decide(manager, await pendingStep(ok), "approved"));
+    expect(heldCover?.hint).toBe("advance_confirmation_needed");
+    expect(await balance(covered)).toBe(5);
+    expect(await ledgerRows(ok)).toEqual([]);
+    expect(await recheck(covered, ok)).toMatchObject({ state: "confirmation_needed", advance_needed: 0, next_actor: "hr", confirmation_state: "none" });
+    await confirmedAnnual(covered, 5);
     await decide(manager, await pendingStep(ok), "approved");
     expect(await balance(covered)).toBe(2);
 
@@ -406,12 +414,22 @@ describe("A. Q01 / Q30 / F7 / LEAVE-12: the advance is worked out again before a
   });
 
   it("automatic approval: an executive for all companies is processed at once only when the balance covers the days; otherwise the request is kept with a person and nothing is posted", async () => {
+    // CHANGED IN ROW 97: the first request is processed at once only when HR has CONFIRMED the balance. Before that, the same covered request waits.
     await record(globalCeo, 3);
+    const provisional = await submit(globalCeo, await span(1), 1);
+    expect(await status(provisional)).toBe("submitted");
+    expect(await ledgerRows(provisional)).toEqual([]);
+    await asCommit(globalCeo, "select cancel_leave_request($1)", [provisional]);
+    await confirmedAnnual(globalCeo, 3);
     const ok = await submit(globalCeo, await span(2), 2);
-    expect(await status(ok)).toBe("approved");                           // covered: processed at once, one deduction
+    expect(await status(ok)).toBe("approved");                           // covered and confirmed: processed at once, one deduction
     expect((await ledgerRows(ok)).map((r) => r.amount)).toEqual([-2]);
+    // an unreviewed entry (two rows that net to nothing) makes the confirmation stale, as before
+    await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
+      values ('${globalCeo.employeeId}', 'annual', '2026-07-01', 'adjustment', 1, 'Fictional unreviewed entry', '${hr.userId}', clock_timestamp()),
+             ('${globalCeo.employeeId}', 'annual', '2026-07-01', 'adjustment', -1, 'Fictional unreviewed entry', '${hr.userId}', clock_timestamp())`);
 
-    const kept = await submit(globalCeo, await span(2), 2);              // one day left on record, nothing confirmed: the shortfall is unknown
+    const kept = await submit(globalCeo, await span(2), 2);              // one day left on record, the confirmation stale: the shortfall is unknown
     expect(await status(kept)).toBe("submitted");
     expect(await ledgerRows(kept)).toEqual([]);
     const step = (await read(`select approver_id, decision::text as decision from approvals where entity_type = 'leave_request' and entity_id = '${kept}'`))[0]!;

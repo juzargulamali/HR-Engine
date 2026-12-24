@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // CEO/CTO requests need no approver (docs/08-decisions-log.md, decision 19):
 //   * their LEAVE is approved on submission (through decide_leave_approval(), so
@@ -52,6 +53,7 @@ describe("CEO/CTO requests need no approver", () => {
       await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by)
                      values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', 10, '${hr.userId}')`);
     }
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 60_000);
 
   afterAll(async () => {

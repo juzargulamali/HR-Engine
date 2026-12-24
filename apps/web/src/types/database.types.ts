@@ -2922,6 +2922,16 @@ export interface Database {
       payroll_run_state: { Args: { p_run_id: string }; Returns: unknown };
       /** The runs waiting for the reader's role: Finance check, or the final approval shown to BOTH the CEO and the CTO. */
       payroll_runs_to_decide: { Args: Record<string, never>; Returns: unknown };
+      /** Row 97: may the reader download the full reconciliation file of this company's runs (Finance of the company, or a founder). */
+      payroll_reconciliation_download_allowed: { Args: { p_company_id: string }; Returns: boolean };
+      /** Row 97: Finance asks for an exception to send an approved, unsent run with an open leave pay difference (parsed by lib/payroll/release-exception.ts). */
+      payroll_release_exception_request: { Args: { p_run_id: string; p_reason: string }; Returns: unknown };
+      /** Row 97: a founder approves or declines the exception, against the basis_key the screen showed. */
+      payroll_release_exception_decide: { Args: { p_exception_id: string; p_decision: string; p_note: string | null; p_basis_key: string }; Returns: unknown };
+      /** Row 97: what the run page shows about the exception (findings, approved figures, who acts next). */
+      payroll_release_exception_view: { Args: { p_run_id: string }; Returns: unknown };
+      /** Row 97: exception requests waiting on the reader (founders) or raised by the reader (Finance). */
+      payroll_release_exception_list: { Args: Record<string, never>; Returns: unknown };
       payroll_replace_rejected_run: {
         Args: { p_run_id: string };
         Returns: { run_id: string; created: boolean };

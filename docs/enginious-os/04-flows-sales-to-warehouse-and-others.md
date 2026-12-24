@@ -605,5 +605,20 @@ Steps: [`modules/people-hr-workflows.md`](./modules/people-hr-workflows.md) 21b;
 |---|---|
 | Sent and Finance has confirmed it was paid | Finance states its figure. It is carried only when an HR Admin has classified that leave (an existing HR agreement to the request as recorded, or HR's confirmation on the finding); otherwise it is kept as a proposal and HR is asked. One locked line on the next draft after the original month |
 | A figure became due after a draft was generated | The draft says a correction is due and cannot be submitted until HR re-checks it; after the Finance check the run is returned and replaced |
-| Finance knows of, or cannot yet rule out, a difference in a month not sent | That month is held at the forward, the approval, the file and "sent" until Finance settles the finding; an approved unsent run can be released as approved with a reason and the difference reconciled after payment |
+| Finance knows of, or cannot yet rule out, a difference in a month not sent | That month is held at the forward, the approval, the file and "sent" until Finance settles the finding; an approved unsent run can be released as approved with a reason (**superseded by row 97: it now needs an approved exception, see the last section of this file**) and the difference reconciled after payment |
 | A carried figure is wrong | Finance withdraws it with a reason (never on an approved run); the line is never edited |
+
+## HR policy closeout: the exception to send, who takes the file, provisional Annual Leave (24 December 2026; row 97; LOCAL ONLY; four facts kept apart)
+
+Facts as in 03 (same heading). Reference: `modules/people-hr.md` 22.13; steps: `modules/people-hr-workflows.md` 21 step 8a and 9 and 17 step 10a.
+
+| Situation | What happens |
+|---|---|
+| Approved, unsent run with an open leave pay difference | The run page says it is on hold; the file and Mark as sent are blocked. Finance settles with HR first. If the difference must stay open, Finance requests an exception with a reason ("Request an exception to send as approved"); HR sees it read-only |
+| A founder (CEO or CTO for all companies) opens the run or Approvals, Payroll send exceptions | Sees the exact findings, the reason and what approving authorises; Approve (one decision) or Decline (a reason is required). The other founder's stale page says it is already decided; one set of effects |
+| Declined | The hold stays; Finance sees the reason and either settles with HR or asks again with a new reason; both records are kept |
+| Approved | The finding is released and stays open to reconcile; the file and Mark as sent open; figures, lines and totals are unchanged; Finance marks the run sent once |
+| No founder is eligible (for instance the only one is the requester or the person concerned) | The hold stays and the screen says whom to ask |
+| Someone other than Finance of the company or a founder asks for the file | No button on the page, a plain note, 404 from the route, refusal from the function; no file, no record |
+| Employee asks for Annual Leave the unverified balance appears to cover | Submitted; the manager's approval is held with "HR has not confirmed this balance yet" and posts nothing; HR confirms in Confirm leave balances; the same approval then posts the deduction once |
+

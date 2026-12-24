@@ -108,7 +108,7 @@ export function conflictWords(f: FinancePayFinding): string | null {
 export function needsWords(f: FinancePayFinding): string {
   switch (f.needs) {
     case "hold": return f.runState === "approved_unsent"
-      ? "The approved run of this month is on hold: its file cannot be downloaded and it cannot be marked as sent. Settle it, or release the run as approved with a reason."
+      ? "The approved run of this month is on hold: its file cannot be downloaded and it cannot be marked as sent. Settle it with HR, or request an exception to send it as approved."
       : "The run of this month is on hold. Return it so that HR prepares it again, then say here that it is settled, or settle it as no difference.";
     case "hr_classification": return "Waiting for HR to confirm how this leave is recorded. Nothing is carried until then.";
     case "hr_disputed": return "HR disputed how this leave is recorded. Nothing is carried. Record the right outcome once the leave record is corrected.";

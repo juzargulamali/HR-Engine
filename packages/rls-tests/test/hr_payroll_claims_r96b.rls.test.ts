@@ -348,18 +348,19 @@ describe("PEOPLE-08 / Q25: locked runs and the reconciliation file", () => {
       run: { period_month: 2, period_year: 2030, state: "approved", prepared_by: "Fictional HR Alder", submitted_by: "Fictional HR Alder", finance_approver: "Fictional Finance Second", executive_authoriser: "Fictional Chief" } });
     const second = await exportRun(U.finA2, runA);
     expect(second.ok && (second.rows[0]!.f as Record<string, any>).version).toBe(2);
-    // The roles that can read the run's lines on screen (payroll_lines_select) can take the file; nobody else can.
-    expect(await exportRun(U.hrA, runA)).toMatchObject({ ok: true });
-    expect(await exportRun(U.ceoA, runA)).toMatchObject({ ok: true });
+    // Row 97 (20270126000900, closeout of 24 December 2026) narrowed the file: active Finance of the run's company and the founders (the CEO or CTO
+    // grants held for all companies). HR alone and a company-scoped CEO may read the lines on screen but cannot take the file (see hr_policy_closeout).
+    expect(await exportRun(U.hrA, runA)).toMatchObject({ ok: false, code: "42501" });
+    expect(await exportRun(U.ceoA, runA)).toMatchObject({ ok: false, code: "42501" });
     for (const user of [U.finB, U.emp, U.other]) expect(await exportRun(user, runA)).toMatchObject({ ok: false, code: "42501" });
     await expect(db.asUser(null, (q) => q(`select payroll_reconciliation_export($1)`, [runA]))).rejects.toThrow(/permission denied/);
     // Two at once: two different versions, never the same number twice.
     const both = await Promise.all([exportRun(U.finBoth, runA), exportRun(U.finA2, runA)]);
-    expect(both.map((r) => (r.ok ? (r.rows[0]!.f as Record<string, any>).version : -1)).sort()).toEqual([5, 6]);
+    expect(both.map((r) => (r.ok ? (r.rows[0]!.f as Record<string, any>).version : -1)).sort()).toEqual([3, 4]);
     expect(await admin(`select version, exported_by, run_state from payroll_run_exports where run_id = '${runA}' order by version`)).toMatchObject([
-      { version: 1, exported_by: U.finBoth, run_state: "approved" }, { version: 2, exported_by: U.finA2 }, { version: 3, exported_by: U.hrA }, { version: 4, exported_by: U.ceoA }, { version: 5 }, { version: 6 }]);
+      { version: 1, exported_by: U.finBoth, run_state: "approved" }, { version: 2, exported_by: U.finA2 }, { version: 3 }, { version: 4 }]);
     // The history is readable by the same roles of the same company only, and nobody edits it.
-    expect((await as(U.finA2, `select 1 from payroll_run_exports where run_id = $1`, [runA])).rowCount).toBe(6);
+    expect((await as(U.finA2, `select 1 from payroll_run_exports where run_id = $1`, [runA])).rowCount).toBe(4);
     expect((await as(U.finB, `select 1 from payroll_run_exports`)).rowCount).toBe(0);
     expect((await as(U.emp, `select 1 from payroll_run_exports`)).rowCount).toBe(0);
     expect((await as(U.finBoth, `delete from payroll_run_exports where run_id = $1`, [runA])).rowCount).toBe(0);

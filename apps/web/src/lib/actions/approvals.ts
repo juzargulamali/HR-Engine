@@ -150,5 +150,10 @@ export async function decideApproval(input: { approvalId: string; decision: "app
   const closed = withdrawn || (approvalAfter && approvalAfter.decision !== "pending") || /already been decided|no longer waiting for a decision|no longer exists/.test(error.message);
   if (withdrawn) return { error: "This request was cancelled by the person who sent it, so there is nothing to decide. Your list has been updated.", stale: "withdrawn" as const };
   if (closed) return { error: "This request was already decided or closed, so nothing was changed. Your list has been updated.", stale: "closed" as const };
+  // Annual Leave whose balance on record covers the days but is not confirmed by HR: held, never a shortfall (hint advance_confirmation_needed).
+  if ((error as { hint?: string }).hint === "advance_confirmation_needed") return { error: LEAVE_CONFIRMATION_NEEDED };
   return { error: error.message };
 }
+
+/** Said on the approve button's refusal when HR's confirmation of the Annual Leave balance is missing. Nothing was approved or taken off. */
+const LEAVE_CONFIRMATION_NEEDED = "Next: HR confirms this Annual Leave balance, then you can approve. The balance on record is provisional. Nothing was approved or taken off.";

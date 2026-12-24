@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { openLeaveChangeStep } from "../src/leaveChange";
 import { COMPANY_AE, COMPANY_OTHER, COMPANY_PL, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // HR Batch 1 round 2, row 94 part A, section E2 (20270126000600_hr_leave_ledger_integrity.sql): cancelling or changing APPROVED leave.
 // Owner answers Q14, Q20, Q27; Session A F2; audit LEAVE-01, 09, 10, 11.
@@ -47,6 +48,7 @@ async function staff(managerOf: Person = manager, company = COMPANY_AE, country 
   await db.seed(`update employees set manager_id = '${managerOf.employeeId}' where id = '${p.employeeId}';
     insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
       values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', 20, 'Fictional days on record', '${managerOf.userId}', '2026-01-01T00:00:00Z')`);
+  await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the 20 days (a recorded balance alone no longer lets an approval take days)
   return p;
 }
 
@@ -139,7 +141,8 @@ beforeAll(async () => {
     insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
       select id, 'annual', 'Annual Leave', 'monthly_accrual' from policy_versions where policy_type = 'leave_rules' and version_no = 201;
   `);
-}, 120_000);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  }, 120_000);
 afterAll(async () => {
   await db.teardown();
 });

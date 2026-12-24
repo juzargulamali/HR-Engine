@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // Phase 2b (leave-policy-configuration), correction round: Recovery Leave
 // earning is now approval-gated (Line Manager, then HR Admin) — neither
@@ -88,6 +89,7 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
       insert into deduction_priority_rules (country_code, leave_type_code, source_ledger, priority_order, effective_from)
         values ('ZZ', 'recovery', 'comp_day', 1, '2020-01-01');
     `);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 30_000);
 
   afterAll(async () => {
@@ -515,6 +517,7 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
           select '${approvalId}', 'leave_request', '${requestId}', aw.id, 1, '${USER_MANAGER}'
           from approval_workflows aw where aw.company_id = '${COMPANY_A}' and aw.entity_type = 'leave_request';
       `);
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
 
       await db.asUser(USER_MANAGER, async (query) => {
         await query("select decide_leave_approval($1, 'approved', null)", [approvalId]);

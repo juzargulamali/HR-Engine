@@ -3,6 +3,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // One reference day for the whole file, taken once, so every future date below is measured from the same moment (a fixed calendar date here stopped being in the future on 2026-12-01).
 const REFERENCE_DAY = Date.now();
@@ -117,6 +118,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       query("select id from approval_workflows where company_id = $1 and entity_type = 'leave_request'", [COMPANY_A]),
     );
     defaultWorkflowId = rows[0]?.id;
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 30_000);
 
   afterAll(async () => {
@@ -437,7 +439,8 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
         insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method)
           values ('${FUTURE_POLICY_ID}', 'sabbatical', 'Sabbatical', 'monthly_accrual');
       `);
-    });
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  });
 
     // Seeded directly (admin connection) rather than via asUser(), since
     // EMPLOYEE_FUTURE has no linked auth user for leave_requests_insert's
@@ -823,6 +826,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
         endDate: "2026-08-05",
         totalDays: 3,
       });
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       await db.asUser(USER_HR, async (query) => {
         await query("select decide_leave_approval($1, 'approved', null)", [approvalId]);
 

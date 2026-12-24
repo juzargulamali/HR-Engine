@@ -12,10 +12,11 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("notFound"); }, useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/payroll/r1", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => ({ grants: {} }) }));
-vi.mock("@enginious-hr/domain", async (orig) => ({ ...(await orig<object>()), canViewPayrollExport: () => true, canManagePayrollExport: () => true, canPreparePayrollRun: () => true }));
+vi.mock("@enginious-hr/domain", async (orig) => ({ ...(await orig<object>()), canViewPayrollExport: () => true, canDownloadPayrollReconciliation: () => downloadAllowed, canManagePayrollExport: () => true, canPreparePayrollRun: () => true }));
 vi.mock("@/lib/actions/payroll");
 vi.mock("@/components/workspace/list-memory", () => ({ BackLink: () => null }));
 
+let downloadAllowed = true;
 const down = failing();
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};
 let rpcs: Record<string, FakeResult | (() => FakeResult)> = {};
@@ -46,7 +47,7 @@ const stateAnswer = (): FakeResult => {
       can_mark_sent: status === "approved" && !r.sent_at, ...viewerOver },
   });
 };
-beforeEach(() => { tables = { __down__: down }; rpcs = {}; stateOver = {}; viewerOver = {}; });
+beforeEach(() => { tables = { __down__: down }; rpcs = {}; stateOver = {}; viewerOver = {}; downloadAllowed = true; });
 
 async function settle(node: unknown): Promise<unknown> {
   if (Array.isArray(node)) return Promise.all(node.map(settle));
@@ -474,7 +475,7 @@ describe("payroll run page: carried leave pay corrections and held months", () =
     expect(html).toContain('data-testid="file-held-by-leave-pay"');
     expect(html).toContain("Finance recorded a leave pay difference for this month that is not settled.");
     expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Mark as sent<\/button>/);
-    expect(html).toContain("These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it or release the run as approved with a reason");
+    expect(html).toContain("These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it, or the CEO or CTO approves an exception to send it as approved");
     expect(html).toContain("The approved run itself is not changed.");
     expect(html).toContain('href="/approvals#leave-pay-differences"');
     // unchanged figures: nothing is held
@@ -492,5 +493,63 @@ describe("payroll run page: carried leave pay corrections and held months", () =
     expect(html).toContain("Finance recorded 2 leave pay differences for this month that are not settled.");
     expect(html).toContain("On hold: a leave pay difference for this month is not settled. It can be returned.");
     expect(html).toMatch(/<button[^>]* disabled=""[^>]*>Checked: forward to the CEO or CTO<\/button>/);
+  });
+});
+
+describe("payroll run page: reconciliation file rights and the send exception (row 97)", () => {
+  const approved = () => { setup(run("approved", null), [salary]); tables = { ...tables, companies: row({ default_currency: "AED", legal_name: "Fictional Alder LLC", country_code: "AE" }), payroll_run_inclusions: rows([]), payroll_run_exports: rows([]) }; };
+  const view = (over: Record<string, unknown> = {}) => ({
+    exception: null, findings: [{ finding_id: "f1", period: "2041-05", employee_name: "Fictional One", leave_start: "2041-05-04", leave_end: "2041-05-06", kind: "difference", note_state: null }],
+    approved: { currency_totals: [{ currency: "AED", total: 6000, lines: 1, people: 1 }], line_count: 1 }, can_request: false, can_decide: false, next_actor: "finance", blocked_because: null, no_eligible_executive: false, ...over });
+
+  it("HR alone (the rule says no) sees no download button and the short honest note; the history stays", async () => {
+    approved(); downloadAllowed = false;
+    const html = await page();
+    expect(html).not.toContain("Download reconciliation file (CSV)");
+    expect(html).toContain("The reconciliation file is downloaded by Finance, the CEO or the CTO.");
+    expect(html).toContain("No file has been downloaded yet.");
+  });
+  it("the rule allows it but the database says the viewer cannot export: no button either", async () => {
+    approved(); viewerOver = { can_export: false };
+    expect(await page()).not.toContain("Download reconciliation file (CSV)");
+  });
+  it("Finance sees the request form with a required reason; the card states what approving does and does not do", async () => {
+    approved(); rpcs = { payroll_release_exception_view: row(view({ can_request: true })) };
+    const html = await page();
+    expect(html).toContain("Sending this run as approved");
+    expect(html).toContain("Fictional One, leave 2041-05-04 to 2041-05-06, payroll month 2041-05: pay difference recorded");
+    expect(html).toContain("AED 6,000.00 (1 person, 1 line)");
+    expect(html).toContain("Approving authorises sending the unchanged approved figures. The difference stays open and Finance and HR still reconcile it after payment; it is not paid, deducted or corrected by this approval.");
+    expect(html).toContain('data-testid="exception-request-form"');
+    expect(html).toContain("Request an exception to send as approved");
+    expect(html).not.toContain('data-testid="exception-decide"');
+  });
+  it("a founder sees Approve and Decline on an open request, with who asked and why; a decline says how to go on", async () => {
+    approved();
+    const open = { id: "x1", status: "requested", reason: "Fictional: payment date fixed", requested_by_name: "Fictional Finance", requested_at: "2041-06-01T08:00:00Z", decided_by_name: null, decided_at: null, decision_note: null, basis_key: "k1" };
+    rpcs = { payroll_release_exception_view: row(view({ exception: open, can_decide: true, next_actor: "executive" })) };
+    let html = await page();
+    expect(html).toContain('data-testid="exception-decide"');
+    expect(html).toContain("Approve the exception");
+    expect(html).toContain("Fictional: payment date fixed");
+    expect(html).not.toContain('data-testid="exception-request-form"');
+    rpcs = { payroll_release_exception_view: row(view({ exception: { ...open, status: "declined", decided_by_name: "Fictional Chief", decided_at: "2041-06-02T08:00:00Z", decision_note: "Settle first" }, next_actor: "hr_finance" })) };
+    html = await page();
+    expect(html).toContain("Settle the difference with HR first, or request again with a new reason.");
+    expect(html).not.toContain('data-testid="exception-decide"');
+  });
+  it("no eligible founder shows the guidance returned; a failed read says it could not load; an unsent run with no open difference shows no card; a sent run never asks", async () => {
+    approved(); rpcs = { payroll_release_exception_view: row(view({ no_eligible_executive: true, blocked_because: "Fictional: nobody can approve yet.", next_actor: "executive" })) };
+    expect(await page()).toContain("Fictional: nobody can approve yet.");
+    rpcs = { payroll_release_exception_view: failing() };
+    let html = await page();
+    expect(html).toContain("Could not load the exception to send this run as approved");
+    expect(html).not.toContain('data-testid="release-exception"');
+    rpcs = { payroll_release_exception_view: row(view({ findings: [] })) };
+    expect(await page()).not.toContain('data-testid="release-exception"');
+    setup(run("approved", "2041-06-03T00:00:00Z"), [salary]);
+    tables = { ...tables, companies: row({ default_currency: "AED", legal_name: "Fictional Alder LLC" }), payroll_run_inclusions: rows([]), payroll_run_exports: rows([]) };
+    rpcs = { payroll_release_exception_view: row(view({ can_request: true })) };
+    expect(await page()).not.toContain('data-testid="release-exception"');
   });
 });

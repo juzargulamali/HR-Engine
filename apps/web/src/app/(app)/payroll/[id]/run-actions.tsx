@@ -162,7 +162,7 @@ export function RunActions({
         ) : null}
         {leavePayHolds > 0 && canSend ? (
           <p className="text-sm" data-testid="sent-held-by-leave-pay">
-            <span className="font-medium">On hold.</span> {leavePayHoldWords(leavePayHolds)} These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it or release the run as approved with a reason: <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>. The approved run itself is not changed.
+            <span className="font-medium">On hold.</span> {leavePayHoldWords(leavePayHolds)} These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it, or the CEO or CTO approves an exception to send it as approved: <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>. The approved run itself is not changed.
           </p>
         ) : null}
         {canPrepareReplacement && !pending ? (

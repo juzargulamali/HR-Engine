@@ -183,7 +183,9 @@ describe("a change after the draft was generated: a leaver, and a rise with a ne
     // One download, one version: a second download is version 2, two at once are 3 and 4, and no number is ever used twice.
     const second = await attempt(U.fin2, `select payroll_reconciliation_export($1) as f`, [run]);
     expect(second.ok && (second.rows[0]!.f as Row).version).toBe(2);
-    await Promise.all([attempt(U.fin, `select payroll_reconciliation_export($1)`, [run]), attempt(U.ceo, `select payroll_reconciliation_export($1)`, [run])]);
+    await Promise.all([attempt(U.fin, `select payroll_reconciliation_export($1)`, [run]), attempt(U.fin2, `select payroll_reconciliation_export($1)`, [run])]);
+    // Row 97: a CEO of one company only no longer takes the file, and the refusal records nothing.
+    expect(await attempt(U.ceo, `select payroll_reconciliation_export($1)`, [run])).toMatchObject({ ok: false, code: "42501" });
     expect((await admin<{ version: number }>(`select version from payroll_run_exports where run_id = '${run}' order by version`)).map((r) => r.version)).toEqual([1, 2, 3, 4]);
     // A refused download records no version.
     expect(await attempt(U.finB, `select payroll_reconciliation_export($1)`, [run])).toMatchObject({ ok: false, code: "42501" });

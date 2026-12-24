@@ -1455,7 +1455,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "leave before it is earned",
       "notice before leave"
     ],
-    "summary": "When you choose the type and dates, the new request page shows What this request uses: the days charged, the day you are back at work, your balance now, what is waiting or already booked, what would be left, and who decides first. If HR has not confirmed your balance yet, the figures say Provisional. If you need more Annual Leave than you have, you can ask for the extra days as advance leave, up to 10 days outstanding at any one time. An HR Admin must agree to an advance as well as your approver.",
+    "summary": "When you choose the type and dates, the new request page shows What this request uses: the days charged, the day you are back at work, your balance now, what is waiting or booked, what would be left, and who decides first. If HR has not confirmed your balance, the figures say Provisional: you can still send the request and your approver can review it, but the final approval waits until HR confirms the balance.",
     "steps": [
       "Open New leave request and choose the leave type and the dates. The panel fills in by itself. If it says it could not load, press Try again: that is a loading problem, not a zero balance.",
       "If the page shows an advance leave notice, read the figures and tick the box that says you are asking for those days as advance leave. Advance leave stays as a negative balance until you earn it back. It is never turned into unpaid leave or a wage deduction automatically.",
@@ -1979,6 +1979,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "confirm recorded correctly",
       "payroll on hold leave",
       "release the approved run",
+      "request an exception",
       "cannot edit payroll line",
       "cannot delete payroll line"
     ],
@@ -1988,7 +1989,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Finance: in the same section choose What you found, confirm the month was paid, check your figure and press Save. If you confirmed or agreed to that leave as HR, the page says a Finance colleague does this instead.",
       "On the run the line reads Recovery from pay or Owed to the employee, with Source and correction. There is no Edit or Delete.",
       "Wrong figure: Finance presses Withdraw this figure and gives the reason, then records the right one. On an approved run this is refused: enter the correction by hand on the next payroll.",
-      "A month on hold: Finance settles the difference here, returns the run, or releases an approved run as approved with a reason and reconciles after payment."
+      "A month on hold: HR and Finance try to settle the difference first, here. If it cannot be settled and Finance still wants to send the unchanged approved amounts, Finance asks for an exception on the run (see Sending an approved payroll run that still has a pay difference). Finance cannot release the month by itself."
     ],
     "links": [
       {
@@ -2003,6 +2004,43 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "screens": [
       "/approvals",
       "/payroll/[id]"
+    ]
+  },
+  {
+    "id": "people-payroll-send-exception",
+    "area": "people",
+    "title": "Sending an approved payroll run that still has a pay difference",
+    "keywords": [
+      "send payroll with difference",
+      "exception to send payroll",
+      "send as approved",
+      "payroll on hold leave difference",
+      "request an exception",
+      "approve an exception",
+      "unchanged approved amounts",
+      "payroll hold follow up"
+    ],
+    "summary": "An approved payroll run that is not yet sent stays on hold while a leave pay difference for its month is known or unclear. HR and Finance settle it first. If it cannot be settled, Finance asks for an exception with a reason, and the CEO or the CTO (the two who hold the role for all companies) approves it once; the payroll approval alone is not enough. Approving only allows the unchanged figures to be sent: the difference stays open for HR and Finance to reconcile.",
+    "steps": [
+      "Finance: on the run page, in Sending this run as approved, type the reason and press Request an exception to send as approved. The card shows the month, who and what is unresolved, and the approved figures. You cannot ask if the finding is about your own leave or you confirmed that leave as HR.",
+      "CEO or CTO: open the run (Approvals lists it under Payroll send exceptions), read the card and press Approve the exception, or Decline with a reason. One approval is enough. If the other executive decided first, the page says so and changes nothing.",
+      "After a decline the page says to settle it with HR first, or ask again with a new reason. If the run or the findings changed after the request, the old request is replaced and the page asks you to read it again.",
+      "After approval, Download reconciliation file and Mark as sent open. Any underpayment follow-up stays due and a verified correction goes to the next payroll that is eligible. There is no automatic deduction.",
+      "If nobody can decide (no CEO or CTO holder who is free of a conflict), the hold stays and the page says so; a System Administrator arranges cover. Employees never start this."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      },
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]",
+      "/approvals"
     ]
   },
   {
@@ -2097,10 +2135,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "After HR submits a payroll run, one Finance person checks it and forwards it, and the CEO or the CTO approves it once. Both executives see the same run; the first decision is the decision. A run is decided on its own page, where the figures are. Nobody checks or approves a run they prepared, submitted or checked, or one that changes their own pay: the page says who else can.",
     "steps": [
       "Open Approvals, find Payroll runs and press Open the run to decide. Read Where this run stands and the totals by currency.",
-      "Finance: under Needs Finance review, choose Pay this amount as salary on this run or No salary line on this run for each person, give the reason and press Record the decision. Then press Checked: forward to the CEO or CTO. No second Finance signature is needed.",
+      "Finance: under Needs Finance review, choose Pay this amount as salary on this run or No salary line on this run for each person, give the reason and press Record the decision. Then press Checked: forward to the CEO or CTO. No second Finance signature is needed. For a person's first payroll after HR records their starting salary, a Finance person other than the one who entered it compares it by hand with the approved terms; the app does not do that comparison.",
       "CEO or CTO: press Approve this payroll run. If the figures changed after the Finance check, or Finance recorded a leave pay difference for the month that is not settled, the run cannot be forwarded or approved: return it, or Finance settles the difference in Approvals.",
       "To send it back, press Return with a reason and type the reason. HR reads it and prepares the run again.",
-      "After approval, Finance has the payment made outside the app and presses Mark as sent. Sent is not paid: the app holds no payment confirmation."
+      "After approval, Finance has the payment made outside the app and presses Mark as sent. This stays with Finance even when someone else independently approved a change to that Finance person's own pay; they still may not change or check their own adjustment. Sent is not paid: the app holds no payment confirmation."
     ],
     "links": [
       {
@@ -2132,9 +2170,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "proof of payment",
       "mark as sent"
     ],
-    "summary": "Once a payroll run is approved, its page offers Download reconciliation file (CSV). It lists every line and every person left out, with the reasons and who prepared, approved and authorised the run. It is for checking the run against your own records. It is not a bank file and it does not show that anyone was paid. Marking a run as sent records that the file was passed on, not a payment.",
+    "summary": "Once a payroll run is approved, its page offers Download reconciliation file (CSV) to Finance of that company, the CEO and the CTO (the two executives who hold the role for all companies). An HR Admin, a manager, or a CEO or CTO of one company only can open the run but not download it. It lists every line and every person left out, with the reasons and who prepared, approved and authorised the run. It is not a bank file and does not show that anyone was paid.",
     "steps": [
-      "Open the approved or sent run and find Reconciliation file.",
+      "Open the approved or sent run and find Reconciliation file. If you see a note instead of a button, ask Finance or an executive for the file.",
       "Press Download reconciliation file (CSV). Each download is a numbered version, and the page lists the versions already downloaded.",
       "Before a run is approved there is no file: the page says one becomes available once the run is approved.",
       "To correct something after approval, add a line with a reason on a later run; the approved run stays as it is. If the page says the file is on hold, Finance first settles the leave pay difference in Approvals."

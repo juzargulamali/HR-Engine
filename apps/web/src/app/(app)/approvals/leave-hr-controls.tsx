@@ -176,7 +176,7 @@ function UnsentMonthFinding({ id, month, state }: { id: string; month: string; s
           </div>
           <p className="text-xs text-muted-foreground" data-testid={`unsent-month-hold-${month}`}>
             The leave request can go on. The payroll run for {month} is held: it cannot be forwarded, approved, downloaded or marked as sent until {state === "approved_unsent"
-              ? "you settle this, or release the run as approved with a reason, under \"Leave pay differences\" on this page. The approved run itself is not changed."
+              ? "you settle this with HR, or the CEO or CTO approves an exception to send it as approved (you request it under \"Leave pay differences\" on this page). The approved run itself is not changed."
               : "it is returned and prepared again, or you settle this under \"Leave pay differences\" on this page."}
           </p>
         </>

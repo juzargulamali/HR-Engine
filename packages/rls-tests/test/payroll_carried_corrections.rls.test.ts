@@ -616,11 +616,17 @@ describe("3. changes after a draft or a Finance check", () => {
     const fid3 = (await findings(leave3))[0]!.id as string;
     expect(await resolve(U.fin, fid3, { finding: "no_difference", reason: "Fictional: attendance record checked, the day was worked" })).toMatchObject({ ok: true, rows: [{ r: expect.objectContaining({ status: "settled" }) }] });
     expect((await state(U.fin, id)).leave_pay_holds).toBe(1);
-    // released as approved, with the reason: the file and "sent" are open again; the difference stays open to reconcile
+    // Row 97 (20270126000900): Finance alone can no longer release it. The old route answers release_needs_exception and changes nothing; Finance
+    // asks for an exception and a founder (a CEO or CTO grant for all companies) approves it once. The difference stays open to reconcile.
     const release = { finding: "release_as_approved", reason: "Fictional: pay as approved; the unpaid day is recovered next month" };
-    expect(await resolve(U.fin, fid, release)).toMatchObject({ ok: true, rows: [{ r: expect.objectContaining({ status: "open", needs: "reconcile", replayed: false }) }] });
-    expect(await resolve(U.fin, fid, release)).toMatchObject({ ok: true, rows: [{ r: expect.objectContaining({ replayed: true }) }] });
-    expect(await resolve(U.fin, fid, { ...release, reason: "Fictional: another reason" })).toMatchObject({ ok: false, hint: "finding_already_settled" });
+    expect(await resolve(U.fin, fid, release)).toMatchObject({ ok: false, hint: "release_needs_exception" });
+    expect(await findings(leave)).toMatchObject([{ finding: "difference", status: "open", released: false }]);
+    expect((await state(U.fin, id)).leave_pay_holds).toBe(1);
+    await admin(`insert into user_roles (user_id, role, company_id, granted_at) values ('${U.cto}', 'cto', null, now())`); // a fictional founder: the CTO of all companies
+    const asked = await attempt(U.fin, `select payroll_release_exception_request($1, $2) as r`, [id, release.reason]);
+    expect(asked).toMatchObject({ ok: true });
+    const ex = (asked.ok ? asked.rows[0]!.r : {}) as Row;
+    expect(await attempt(U.cto, `select payroll_release_exception_decide($1, 'approved', null, $2) as r`, [ex.exception_id, ex.basis_key])).toMatchObject({ ok: true });
     expect((await state(U.fin, id)).leave_pay_holds).toBe(0);
     expect(await attempt(U.fin, `select payroll_reconciliation_export($1)`, [id])).toMatchObject({ ok: true });
     expect(await attempt(U.fin, `update payroll_export_runs set sent_at = now() where id = $1`, [id])).toMatchObject({ ok: true, rowCount: 1 });

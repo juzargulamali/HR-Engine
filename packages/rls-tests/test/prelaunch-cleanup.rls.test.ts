@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, COMPANY_SA, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
 import { attendanceItems, countByState, makeViewer, recoveryAlertItems, type QueueItem } from "../../../apps/web/src/lib/hr/queue";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // One-time, owner-run, PRODUCTION PRE-LAUNCH CLEANUP of requests and alerts (supabase/manual-sql/prelaunch_cleanup_*.sql). It cancels OUTSTANDING requests and clears their alerts; approved requests,
 // ledgers, attendance and payroll are never touched.
@@ -118,6 +119,7 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
   /** Approves a pending leave request through the real function, as its approver, so the real ledger rows are posted. */
   async function approveLeave(key: string, approver: Person) {
     const [step] = await approverOf(ids[key]!, "leave_request");
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
     await db.asUserCommit(approver.userId, async (query) => query("select decide_leave_approval($1::uuid, 'approved'::approval_decision, 'ok')", [step!.id]));
   }
 
@@ -327,6 +329,7 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
     await db.seed(`select sync_attendance_presence_for_day('${eAz.employeeId}', '${ids.AX4_date}')`);
     ids.AX4 = (await one(`select id from attendance_records where employee_id = '${eAz.employeeId}' and work_date = '${ids.AX4_date}'`)).id;
     expect((await one(`select presence_conflict is not null as c from attendance_records where id = '${ids.AX4}'`)).c).toBe(true);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 180_000);
 
   afterAll(async () => {
@@ -498,7 +501,8 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
         const detail = (r: Row | undefined) => JSON.parse(String(r?.detail ?? "{}")) as Row;
     beforeAll(async () => {
       rows = await runScript(withCutoff(IMPACT_SQL, CUTOFF), true);
-    });
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  });
 
     it("flags exactly the requests that moved a leave balance, a comp-off credit, an attendance record or a payroll export", async () => {
       expect(String(flagged(ids.L_appr!)?.summary)).toMatch(/^LEAVE-LEDGER;/);
@@ -544,7 +548,8 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
     beforeAll(async () => {
       fpBefore = await fingerprint();
       st0 = await states();
-    });
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  });
     const untouched = async () => {
       expect(await fingerprint()).toEqual(fpBefore);
       expect(await states()).toEqual(st0);
@@ -655,7 +660,8 @@ describe("Pre-launch cleanup of requests and alerts (owner-run SQL pack)", () =>
       approved0 = await approvedHash();
       expectedTotal = await auditTotal();
       result = await runCleanup({ expected: expectedTotal }); // the EXPECTED TOTAL matches: it proceeds
-    });
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  });
 
     it("prints the cutoff it used, then what it changed by company, type and status", async () => {
       expect(String(result[0]!.section)).toMatch(/^0\./);

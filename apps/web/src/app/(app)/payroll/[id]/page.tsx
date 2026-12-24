@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
+import { canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,6 +19,8 @@ import { LoadError } from "@/components/workspace/states";
 import { basisLines, changedCaseWords, noteWords, reasonWords, type ChangedCase, type InclusionBasis } from "@/lib/payroll/inclusion-reasons";
 import { ReviewDecisionForm } from "./review-decision-form";
 import { RunDecision } from "./run-decision";
+import { ReleaseExceptionCard } from "./release-exception-card";
+import { parseExceptionView } from "@/lib/payroll/release-exception";
 import { parsePayrollRunState, payrollStageWords, payrollTotalsText } from "@/lib/payroll/run-state";
 
 export const metadata = { title: "Payroll run" };
@@ -65,13 +67,25 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const state = stateError ? null : parsePayrollRunState(stateData);
   const stageWords = state ? payrollStageWords(state) : null;
 
+  // Sending an approved, unsent run that still has a known or uncertain leave pay difference (row 97). A database without it shows nothing.
+  type ExceptionLoad = { state: "none" } | { state: "failed" } | { state: "ok"; view: NonNullable<ReturnType<typeof parseExceptionView>> };
+  let exceptionLoad: ExceptionLoad = { state: "none" };
+  if (run.status === "approved" && !run.sent_at) {
+    const { data: exData, error: exError } = await supabase.rpc("payroll_release_exception_view", { p_run_id: id });
+    if (exError && (exError.code === "42883" || exError.code === "PGRST202")) exceptionLoad = { state: "none" };
+    else {
+      const view = exError ? null : parseExceptionView(exData);
+      exceptionLoad = !view ? { state: "failed" } : view.findings.length > 0 || view.exception ? { state: "ok", view } : { state: "none" };
+    }
+  }
+
   const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }, { data: inclusions, error: inclusionsError }, { data: exportsMade, error: exportsError }] = await Promise.all([
     supabase
       .from("payroll_export_lines")
       .select("id, employee_id, component_code, amount, currency, label, is_manual, source_reference_type")
       .eq("run_id", id),
     supabase.from("employees").select("id, first_name, last_name").eq("company_id", run.company_id).is("deleted_at", null).order("first_name"),
-    supabase.from("companies").select("default_currency, legal_name").eq("id", run.company_id).single(),
+    supabase.from("companies").select("default_currency, legal_name, country_code").eq("id", run.company_id).single(),
     supabase
       .from("payroll_run_inclusions")
       .select("employee_id, employee_name, outcome, reason_codes, notes, basis, currency, decision, decision_amount, decision_reason, decision_line_id, decided_at")
@@ -89,6 +103,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const noted = (inclusions ?? []).filter((i) => i.outcome === "included" && (i.notes ?? []).length > 0);
   const reasonsRecorded = !inclusionsError && (inclusions ?? []).length > 0;
   const isApproved = run.status === "approved";
+  // Who may download the full file (row 97): Finance of the company, or a founder. HR alone sees no button. The database checks again.
+  const mayDownload = canDownloadPayrollReconciliation(session.grants, run.company_id, company?.country_code ?? null) && state?.viewer.can_export === true;
 
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
   // Finance writes hand-entered lines on a draft; HR prepares, re-checks, submits and replaces (payroll roles, row 96 B10).
@@ -425,6 +441,11 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Card>
       ) : null}
 
+      {isApproved && !run.sent_at && exceptionLoad.state === "failed" ? (
+        <LoadError what="the exception to send this run as approved" retryHref={`/payroll/${id}`} note="This is a problem loading it, not a missing exception." />
+      ) : null}
+      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} /> : null}
+
       {isApproved ? (
         <Card className="max-w-3xl" data-testid="reconciliation-file">
           <CardHeader>
@@ -439,8 +460,10 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             </p>
             {!run.sent_at && (state?.leave_pay_holds ?? 0) > 0 ? (
               <p className="text-sm" data-testid="file-held-by-leave-pay">
-                <span className="font-medium">On hold.</span> {leavePayHoldWords(state?.leave_pay_holds ?? 0)} The file of these figures cannot be downloaded until Finance settles it, or releases the run as approved with a reason, in <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>.
+                <span className="font-medium">On hold.</span> {leavePayHoldWords(state?.leave_pay_holds ?? 0)} The file of these figures cannot be downloaded until Finance settles it, or the CEO or CTO approves an exception to send it as approved, in <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>.
               </p>
+            ) : !mayDownload ? (
+              <p className="text-sm" data-testid="file-not-for-you">The reconciliation file is downloaded by Finance, the CEO or the CTO.</p>
             ) : (
             <form method="post" action={`/api/payroll/${run.id}/reconciliation`}>
               <button type="submit" className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-secondary/60">Download reconciliation file (CSV)</button>

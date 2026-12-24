@@ -5,6 +5,8 @@ type Grant = { role: string; companyId: string | null; countryCode: string | nul
 const state = vi.hoisted(() => ({
   session: null as null | { grants: { role: string; companyId: string | null; countryCode: string | null }[]; loadFailed?: boolean },
   run: null as null | { id: string; company_id: string; status: string },
+  companyCountry: "AE" as string | null,
+  companyError: false,
   runError: false,
   rpc: { data: null as unknown, error: null as null | { code?: string; message: string } },
   rpcCalls: 0,
@@ -12,7 +14,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => state.session }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
-    from: () => { const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => (state.runError ? { data: null, error: { message: "down" } } : { data: state.run, error: null }) }; return chain; },
+    from: (table: string) => { const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => (table === "companies" ? (state.companyError ? { data: null, error: { message: "down" } } : { data: { country_code: state.companyCountry }, error: null }) : state.runError ? { data: null, error: { message: "down" } } : { data: state.run, error: null }) }; return chain; },
     rpc: async () => { state.rpcCalls += 1; return state.rpc; },
   }),
 }));
@@ -30,21 +32,37 @@ const exportAnswer = {
 beforeEach(() => {
   state.session = { grants: [fin("cA")] };
   state.run = { id: RUN, company_id: "cA", status: "approved" };
-  state.runError = false; state.rpc = { data: exportAnswer, error: null }; state.rpcCalls = 0;
+  state.runError = false; state.companyError = false; state.companyCountry = "AE"; state.rpc = { data: exportAnswer, error: null }; state.rpcCalls = 0;
 });
 
 describe("POST /api/payroll/[id]/reconciliation", () => {
-  it("gives the roles that see the run on screen a versioned CSV of an approved run, with formula cells neutralised and never cached", async () => {
-    for (const role of ["finance", "hr_admin", "ceo", "cto"]) {
-      state.session = { grants: [{ role, companyId: "cA", countryCode: null }] };
+  // CHANGED (row 97): the file is no longer given to everyone who may see the run. Only Finance of the company and the founders (a CEO or CTO not
+  // tied to one company) download it; HR Admin alone and a company-scoped CEO or CTO read as not found, and nothing is recorded.
+  it("gives Finance of the company and a founder a versioned CSV of an approved run, with formula cells neutralised and never cached", async () => {
+    for (const grants of [[fin("cA")], [{ role: "ceo", companyId: null, countryCode: null }], [{ role: "cto", companyId: null, countryCode: null }], [{ role: "hr_admin", companyId: "cA", countryCode: null }, { role: "ceo", companyId: null, countryCode: null }], [{ role: "cto", companyId: null, countryCode: "AE" }]]) {
+      state.session = { grants };
       const res = await call();
-      expect(res.status, role).toBe(200);
+      expect(res.status, JSON.stringify(grants)).toBe(200);
       expect(res.headers.get("Content-Disposition")).toBe('attachment; filename="payroll-reconciliation-2030-02-v4.csv"');
       expect(res.headers.get("Cache-Control")).toBe("no-store");
       const body = await res.text();
       expect(body).toContain(",'=Fictional Formula,");
       expect(body).not.toContain(",=Fictional Formula");
     }
+  });
+
+  it("HR Admin alone, a company-scoped CEO or CTO, a manager, and a founder scoped to another country read as not found, and nothing is recorded", async () => {
+    for (const grants of [[{ role: "hr_admin", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: "cA", countryCode: null }], [{ role: "cto", companyId: "cA", countryCode: null }], [{ role: "line_manager", companyId: "cA", countryCode: null }], [{ role: "ceo", companyId: null, countryCode: "PL" }]]) {
+      state.session = { grants };
+      expect((await call()).status, JSON.stringify(grants)).toBe(404);
+    }
+    expect(state.rpcCalls).toBe(0);
+  });
+
+  it("the company's country could not be read: it could not load (503), never not found", async () => {
+    state.companyError = true;
+    expect((await call()).status).toBe(503);
+    expect(state.rpcCalls).toBe(0);
   });
 
   it("another company's run, a run that is not visible, and a person with no payroll role all read as not found, and nothing is recorded", async () => {

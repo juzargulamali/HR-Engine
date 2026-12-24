@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "../src/permissions/payroll";
+import { canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "../src/permissions/payroll";
 import type { RoleGrant } from "../src/types";
 
 // Payroll roles: HR prepares and submits, Finance checks, the CEO or CTO approves. These choose what the screens offer; the database
@@ -31,5 +31,38 @@ describe("payroll roles", () => {
   it("one person holding both roles has both sides on screen; the database keeps them apart on a run", () => {
     const both = [grant("hr_admin"), grant("finance")];
     expect(canPreparePayrollRun(both, "co-a") && canManagePayrollExport(both, "co-a")).toBe(true);
+  });
+});
+
+// Row 97: who may download the full reconciliation file. Finance of the run's company and the founders (CEO or CTO not tied to one company).
+describe("canDownloadPayrollReconciliation", () => {
+  const g = (role: RoleGrant["role"], companyId: string | null = "co-a", countryCode: string | null = null): RoleGrant => ({ role, companyId, countryCode });
+  it("Finance of the company may; Finance of another company may not", () => {
+    expect(canDownloadPayrollReconciliation([g("finance")], "co-a", "AE")).toBe(true);
+    expect(canDownloadPayrollReconciliation([g("finance", "co-b")], "co-a", "AE")).toBe(false);
+  });
+  it("HR Admin alone, a manager and an employee may not", () => {
+    for (const role of ["hr_admin", "line_manager", "employee"] as const) expect(canDownloadPayrollReconciliation([g(role)], "co-a", "AE"), role).toBe(false);
+  });
+  it("a CEO or CTO tied to one company may not (a title is not the founder right)", () => {
+    for (const role of ["ceo", "cto"] as const) expect(canDownloadPayrollReconciliation([g(role)], "co-a", "AE"), role).toBe(false);
+  });
+  it("a CEO or CTO not tied to a company may", () => {
+    for (const role of ["ceo", "cto"] as const) expect(canDownloadPayrollReconciliation([g(role, null)], "co-a", "AE"), role).toBe(true);
+  });
+  it("a country-scoped founder may only for that country; an unknown company country is not a match", () => {
+    expect(canDownloadPayrollReconciliation([g("ceo", null, "AE")], "co-a", "AE")).toBe(true);
+    expect(canDownloadPayrollReconciliation([g("cto", null, "AE")], "co-a", "PL")).toBe(false);
+    expect(canDownloadPayrollReconciliation([g("ceo", null, "AE")], "co-a")).toBe(false);
+    expect(canDownloadPayrollReconciliation([g("ceo", null, "AE")], "co-a", null)).toBe(false);
+  });
+  it("one person with HR plus a qualifying grant keeps that grant's right; HR plus a company-scoped CEO does not gain it", () => {
+    expect(canDownloadPayrollReconciliation([g("hr_admin"), g("ceo", null)], "co-a", "AE")).toBe(true);
+    expect(canDownloadPayrollReconciliation([g("hr_admin"), g("finance")], "co-a", "AE")).toBe(true);
+    expect(canDownloadPayrollReconciliation([g("hr_admin"), g("ceo", "co-a")], "co-a", "AE")).toBe(false);
+  });
+  it("revoked grants are not loaded (the session reads user_roles where revoked_at is null), so no grants means no right; viewing stays as it was", () => {
+    expect(canDownloadPayrollReconciliation([], "co-a", "AE")).toBe(false);
+    expect(canViewPayrollExport([g("hr_admin")], "co-a")).toBe(true);
   });
 });

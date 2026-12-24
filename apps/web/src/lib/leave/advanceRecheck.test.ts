@@ -21,10 +21,14 @@ const impact = (o: Record<string, unknown> = {}) => ({ request_id: "r1", status:
 describe("the recheck is read defensively: an unknown state is null, never 'nothing holds this request' by accident", () => {
   it("reads every state and its figures", () => {
     expect(parseAdvanceRecheck(recheck())).toMatchObject({ state: "consent_needed", days: 4, balance: 2, advanceNeeded: 2, consentedDays: 0, advanceLimit: 10 });
-    for (const state of ["covered", "balance_unknown", "over_limit", "hr_declined", "hr_needed", "ready"]) expect(parseAdvanceRecheck(recheck({ state }))?.state).toBe(state);
+    for (const state of ["covered", "balance_unknown", "confirmation_needed", "over_limit", "hr_declined", "hr_needed", "ready"]) expect(parseAdvanceRecheck(recheck({ state }))?.state).toBe(state);
   });
-  it("not applicable, missing or not understood is null", () => {
-    for (const raw of [null, undefined, "x", {}, { state: "not_applicable" }, { state: "something_new" }]) expect(parseAdvanceRecheck(raw)).toBeNull();
+  // CHANGED (row 97): a state this page does not know used to read as null ("nothing holds the request"). It now reads as state "unknown", which is
+  // held and said as "could not tell", so a newer database state can never be mistaken for a covered request.
+  it("not applicable or missing is null; a state not understood is held as 'unknown', never covered", () => {
+    for (const raw of [null, undefined, "x", {}, { state: "not_applicable" }]) expect(parseAdvanceRecheck(raw)).toBeNull();
+    expect(parseAdvanceRecheck({ state: "something_new" })?.state).toBe("unknown");
+    for (const who of ["reviewer", "hr", "requester"] as const) expect(advanceRecheckLine(parseAdvanceRecheck({ state: "something_new" }), who)).toMatch(/could not tell/);
     expect(parseLeaveRequestImpact(impact({ recheck: null }))?.recheck).toBeNull();
     expect(parseLeaveRequestImpact(impact())?.recheck?.state).toBe("consent_needed");
   });

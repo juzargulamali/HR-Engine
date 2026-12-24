@@ -7,8 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 
 /**
  * Late leave payroll corrections: what Finance and HR do under "Leave pay differences" on the Approvals page.
- *   - Finance settles a finding (leave_pay_finding_resolve): no difference, settled on the run that was prepared again, an approved run
- *     released as approved with a reason, or its own verified figure for a month that was sent and paid;
+ *   - Finance settles a finding (leave_pay_finding_resolve): no difference, settled on the run that was prepared again, or its own verified figure for a month that was sent and paid;
  *   - HR confirms or disputes how the leave is recorded (leave_pay_finding_hr_confirm). HR sees and decides no figure;
  *   - Finance withdraws a carried figure whose source is wrong (leave_payroll_adjustment_withdraw), with a reason.
  * The database decides who may do each, checks every figure and refuses the rest. Nothing about eligibility or amounts is taken from
@@ -58,7 +57,7 @@ function done() {
 
 const resolveSchema = z.object({
   findingId: z.string().uuid(),
-  finding: z.enum(["no_difference", "settled_on_run", "release_as_approved", "underpaid", "recover"], { message: "Choose how this is settled." }),
+  finding: z.enum(["no_difference", "settled_on_run", "underpaid", "recover"], { message: "Choose how this is settled." }),
   reason: z.string().trim().min(3, "Give the reason (at least 3 characters).").max(500, "Keep the reason under 500 characters."),
   amount: z.string().trim().max(30),
   currency: z.string().trim().max(3),

@@ -487,6 +487,10 @@ Guidance changed in `staff-guidance/people.md` and `general.md` (published copy 
 * Matcher note: a title or keyword containing "overdue" or "reminder" is read as the follow-up concept and made "What is the purpose of follow-ups?" ambiguous (`help-answer.test.ts`); the new topics avoid both words in titles and keywords.
 * While the batch is unmerged and undeployed, the published copy on `main` and in Production does not contain these topics; on the branch, JARVIS would describe screens that exist only there.
 
+### 18.6 HR policy closeout (2026-12-24; row 97; LOCAL ONLY, not pushed, not merged, required CI not run, not applied hosted)
+
+Guidance only: one new topic (`people-payroll-send-exception`) and four updated topics (`people-leave-pay-differences`, the payroll check-and-approve topic, the reconciliation-file topic, the leave preview topic), regenerated into `apps/web/src/lib/jarvis/knowledge/published.generated.ts` (`npm run build:jarvis-knowledge`). **No capability, no read, no action, no send.** The exception to send an approved payroll run, the reconciliation file and a provisional Annual Leave balance are not JARVIS actions; see `jarvis-rulebook.md` (row "HR policy closeout").
+
 ## 19. JARVIS and the People & HR work queue (2026-11-16; People & HR Phase 2 on branch `feat/people-hr-phase2`: draft PR, not merged, hosted migration `20270116000100` not applied)
 
 Nothing in sections 0 to 18 changes. The HR queue adds **no capability, no read and no action** for JARVIS:

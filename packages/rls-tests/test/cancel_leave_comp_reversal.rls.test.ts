@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { cancelLeaveWithApproval } from "../src/leaveChange";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // Fix: 20270120000200_cancel_leave_comp_reversal_note.sql. cancel_leave_request() wrote a 'note' into comp_day_ledger, which has no such column, so an employee could not
 // cancel their own APPROVED future leave that had consumed comp days. BEFORE = every migration before the fix; AFTER = all migrations. Every call here COMMITS
@@ -91,6 +92,7 @@ describe.each([
     await build(db, before);
     const { rows } = await db.seed(`select id from approval_workflows where company_id = '${COMPANY}' and entity_type = 'leave_request'`);
     workflowId = rows[0]?.id;
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 60_000);
   afterAll(async () => {
     await db.teardown();

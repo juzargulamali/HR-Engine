@@ -67,8 +67,13 @@ export function LeaveAdvanceRechecksForHr({ load }: { load: LeaveAdvanceRecheckL
                 <span className="text-muted-foreground"> · Annual Leave · {r.startDate === r.endDate ? r.startDate : `${r.startDate} to ${r.endDate}`} · {dayCount(r.totalDays)}</span>
               </p>
               <p className="text-sm text-warning">{advanceRecheckLine(r.recheck, "hr")}</p>
-              {r.recheck.state === "balance_unknown" ? (
-                <p className="text-sm"><Link className="underline" href={`/employees/${r.employeeId}?tab=leave`}>Open the employee&apos;s Leave tab to confirm the balance</Link></p>
+              {r.recheck.state === "balance_unknown" || r.recheck.state === "confirmation_needed" ? (
+                <>
+                  <p className="text-sm"><Link className="underline" href={`/employees/${r.employeeId}?tab=leave`}>Open the employee&apos;s Leave tab to confirm the balance (Confirm leave balances)</Link></p>
+                  {r.recheck.state === "confirmation_needed" ? <p className="text-sm text-muted-foreground" data-testid="recheck-then-retry">Once the balance is confirmed, the reviewer approves again. The request and earlier reviews are kept.</p> : null}
+                </>
+              ) : r.recheck.state === "unknown" ? (
+                <p className="text-sm text-muted-foreground">Reload the page. If this stays, the app could not tell the state of this request and it remains held.</p>
               ) : r.recheck.state === "consent_needed" ? (
                 <p className="text-sm text-muted-foreground">Next: the employee confirms the figure on My Leave. The request then appears under &quot;Leave requests waiting for HR&quot; for your agreement.</p>
               ) : (

@@ -7,6 +7,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 // Late leave payroll corrections: the "Leave pay differences" section of Approvals. Fictional data only. What each role is shown, what
 // it is offered next, and that a read which failed or could not be understood is said as such (never an empty list).
 vi.mock("@/lib/actions/leavePayFindings", () => ({ resolveLeavePayFinding: vi.fn(), confirmLeavePayFindingAsHr: vi.fn(), withdrawCarriedCorrection: vi.fn() }));
+vi.mock("@/lib/actions/payrollReleaseException", () => ({ requestPayrollReleaseException: vi.fn() }));
 
 import { LeavePayDifferences, loadLeavePayDifferences } from "./leave-pay-differences-section";
 import { parseLeavePayFindings } from "@/lib/leave/payFindings";
@@ -72,14 +73,21 @@ describe("Leave pay differences", () => {
     expect(screen.getByText(/What you recorded about payroll while reviewing leave.*works out no amount, pays nothing and deducts nothing by itself.*Sent is not paid\./)).toBeTruthy();
   });
 
-  it("Finance, a held approved month: settle as no difference or release as approved; never 'prepared again'; the run is linked", async () => {
+  // CHANGED (row 97): "release as approved" is no longer a choice that releases anything by itself. The select offers only "no difference"; the way to
+  // send the unchanged approved figures is a separate request for an exception (reason required), which the CEO or CTO decides on the run.
+  it("Finance, a held approved month: settle as no difference or request an exception (releases nothing by itself); never 'prepared again'; the run is linked", async () => {
     await show([fin({ finding: "difference", needs: "hold", run_state: "approved_unsent", reason: "Fictional: one unpaid day is missing" })]);
-    expect(options("What you found")).toEqual(["", "no_difference", "release_as_approved"]);
-    expect(screen.getByTestId("finding-next").textContent).toMatch(/The approved run of this month is on hold: its file cannot be downloaded and it cannot be marked as sent\. Settle it, or release the run as approved with a reason\./);
+    expect(options("What you found")).toEqual(["", "no_difference"]);
+    expect(screen.getByTestId("finding-next").textContent).toMatch(/The approved run of this month is on hold: its file cannot be downloaded and it cannot be marked as sent\. Settle it with HR, or request an exception to send it as approved\./);
+    const request = within(screen.getByTestId("request-exception-r1"));
+    expect(request.getByLabelText(/your reason/)).toBeTruthy();
+    expect((request.getByRole("button", { name: "Request an exception to send as approved" }) as HTMLButtonElement).disabled).toBe(true); // a reason is required
+    expect(screen.getByTestId("request-exception-r1").textContent).toMatch(/sends nothing by itself.*CEO or the CTO.*stays open/);
     expect((screen.getByRole("link", { name: "Open the payroll run" }) as HTMLAnchorElement).getAttribute("href")).toBe("/payroll/r1");
     cleanup();
     await show([fin({ finding: "unresolved", needs: "hold", run_state: "with_approvers" })]);
     expect(options("What you found")).toEqual(["", "no_difference", "settled_on_run"]);
+    expect(screen.queryByTestId("request-exception-r1")).toBeNull(); // no exception while the run is not approved and unsent
   });
 
   it("Finance, a figure waiting for HR, confirmed by HR, or disputed: the proposal and HR's answer are shown; nothing claims it is carried", async () => {

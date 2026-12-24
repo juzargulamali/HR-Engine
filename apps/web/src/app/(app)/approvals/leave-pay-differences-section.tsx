@@ -3,7 +3,7 @@ import type { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
 import { conflictWords, findingWords, needsWords, parseLeavePayFindings, type FinancePayFinding, type HrPayFinding, type LeavePayFinding } from "@/lib/leave/payFindings";
-import { ClassifyLeaveForPay, SettleLeavePayFinding, WithdrawCarriedCorrection, type SettleChoice } from "./leave-pay-differences-controls";
+import { ClassifyLeaveForPay, RequestSendException, SettleLeavePayFinding, WithdrawCarriedCorrection, type SettleChoice } from "./leave-pay-differences-controls";
 
 export type LeavePayDifferencesLoad = { state: "absent" } | { state: "failed" } | { state: "ok"; rows: LeavePayFinding[] };
 
@@ -24,7 +24,7 @@ const leaveLine = (r: LeavePayFinding) => `${r.leaveTypeCode.replace(/_/g, " ")}
 
 /** Which settlements the database can accept for this row now (it checks again when the form is sent). */
 function choicesFor(f: FinancePayFinding): SettleChoice[] {
-  if (f.needs === "hold") return f.runState === "approved_unsent" ? ["no_difference", "release_as_approved"] : ["no_difference", "settled_on_run"];
+  if (f.needs === "hold") return f.runState === "approved_unsent" ? ["no_difference"] : ["no_difference", "settled_on_run"];
   if (f.runState === "sent") return ["underpaid", "recover", "no_difference"];
   return ["no_difference"];
 }
@@ -43,7 +43,7 @@ function FinanceRow({ f }: { f: FinancePayFinding }) {
       ) : (
         <p className="text-sm">
           <span className="text-muted-foreground">Recorded: </span>{findingWords(f.finding)}{hasProposal ? `, ${f.currency ?? ""} ${f.amount!.toFixed(2)}` : ""}{f.reason ? `. ${f.reason}` : ""}{f.authorisation ? ` Authorised by: ${f.authorisation}` : ""}
-          {f.released ? " The approved run was released as approved." : ""}
+          {f.released ? " An exception to send the approved run was approved." : ""}
         </p>
       )}
       {f.hrDecision ? (
@@ -57,6 +57,7 @@ function FinanceRow({ f }: { f: FinancePayFinding }) {
       ) : (
         <SettleLeavePayFinding findingId={f.findingId} month={f.month} choices={choicesFor(f)} proposed={{ finding: f.finding, amount: f.amount, currency: f.currency, reason: f.reason, authorisation: f.authorisation }} />
       )}
+      {!f.carried && !conflict && f.needs === "hold" && f.runState === "approved_unsent" && f.runId ? <RequestSendException runId={f.runId} /> : null}
       {f.canHrConfirm ? <HrBlock findingId={f.findingId} /> : null}
     </li>
   );

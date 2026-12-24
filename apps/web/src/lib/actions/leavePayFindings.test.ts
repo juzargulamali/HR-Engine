@@ -34,9 +34,13 @@ describe("resolveLeavePayFinding (Finance)", () => {
     expect(redirects).toEqual([]);
   });
 
-  it("no difference, settled on the run, released as approved: a reason only, no figure; a release says the difference stays open", async () => {
-    for (const [finding, data, notice] of [["no_difference", { status: "settled", needs: null, carried: false }, "finding_settled"], ["settled_on_run", { status: "settled", needs: null, carried: false }, "finding_settled"],
-      ["release_as_approved", { status: "open", needs: "reconcile", carried: false }, "finding_released"]] as const) {
+  // CHANGED (row 97): release_as_approved is no longer a choice of this action (it released a run on Finance's word alone). It is refused here, nothing sent;
+  // the way to send an approved run with an open difference is requestPayrollReleaseException, decided by a founder.
+  it("no difference, settled on the run: a reason only, no figure; release_as_approved is no longer accepted and sends nothing", async () => {
+    calls.length = 0;
+    expect((await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "release_as_approved", reason: "Fictional reason" }))).error).toBe("Choose how this is settled.");
+    expect(calls).toEqual([]);
+    for (const [finding, data, notice] of [["no_difference", { status: "settled", needs: null, carried: false }, "finding_settled"], ["settled_on_run", { status: "settled", needs: null, carried: false }, "finding_settled"]] as const) {
       calls.length = 0; answer = { data, error: null };
       await expect(resolveLeavePayFinding({ error: null }, form({ findingId: F, finding, reason: "Fictional reason", amount: "999", currency: "AED", authorisation: "x" }))).rejects.toThrow(`REDIRECT /approvals?updated=${notice}`);
       expect(calls[0]!.args.p_resolution).toEqual({ finding, reason: "Fictional reason" }); // a figure typed for another choice is not sent

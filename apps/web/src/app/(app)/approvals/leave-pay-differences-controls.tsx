@@ -2,6 +2,8 @@
 
 import { startTransition, useActionState, useState, type FormEvent } from "react";
 import { confirmLeavePayFindingAsHr, resolveLeavePayFinding, withdrawCarriedCorrection, type LeavePayFindingState } from "@/lib/actions/leavePayFindings";
+import { requestPayrollReleaseException } from "@/lib/actions/payrollReleaseException";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,11 +23,10 @@ function useKeptForm(formAction: (data: FormData) => void) {
   };
 }
 
-export type SettleChoice = "no_difference" | "settled_on_run" | "release_as_approved" | "underpaid" | "recover";
+export type SettleChoice = "no_difference" | "settled_on_run" | "underpaid" | "recover";
 const CHOICE_WORDS: Record<SettleChoice, string> = {
   no_difference: "No pay difference: the figures stand",
   settled_on_run: "The run was prepared again and now shows this leave",
-  release_as_approved: "Release the approved run as it was approved",
   underpaid: "The employee was underpaid: carry my figure to the next payroll",
   recover: "An amount is to be recovered from pay: carry my figure to the next payroll",
 };
@@ -76,12 +77,9 @@ export function SettleLeavePayFinding({ findingId, month, choices, proposed }: {
         </>
       ) : null}
       <div className="space-y-1.5">
-        <Label htmlFor={`${id}-reason`}>{choice === "release_as_approved" ? "Why the run is released as approved" : "Reason"}</Label>
+        <Label htmlFor={`${id}-reason`}>Reason</Label>
         <Input id={`${id}-reason`} name="reason" maxLength={500} defaultValue={figure ? proposed?.reason ?? "" : ""} key={figure ? "figure" : "plain"} required />
       </div>
-      {choice === "release_as_approved" ? (
-        <p className="text-xs text-muted-foreground">The approved run is not changed. Its file and &quot;Mark as sent&quot; open again, and this difference stays open here until you reconcile it after payment.</p>
-      ) : null}
       {figure ? (
         <p className="text-xs text-muted-foreground">The figure is carried only when HR has confirmed how this leave is recorded. It then appears once, as a locked line, on the next payroll run, and is checked and approved like any other line.</p>
       ) : null}
@@ -131,6 +129,40 @@ export function ClassifyLeaveForPay({ findingId }: { findingId: string }) {
         <Button type="submit" name="decision" value="confirmed" size="sm" disabled={pending}>Confirm: recorded correctly</Button>
         <Button type="submit" name="decision" value="disputed" size="sm" variant="outline" disabled={pending}>Dispute</Button>
       </div>
+    </form>
+  );
+}
+
+/**
+ * Finance asks for an exception to send the approved, unsent run as approved (row 97). It releases nothing by itself: the CEO or the CTO
+ * decides on the run page. HR and Finance settle first; this is for when Finance still wants to send the unchanged approved figures.
+ */
+export function RequestSendException({ runId }: { runId: string }) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const id = `exception-${runId}`;
+  const send = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setPending(true); setError(null);
+    const r = await requestPayrollReleaseException({ runId, reason });
+    setPending(false);
+    if (r.error) { setError(r.error); return; }
+    setDone(r.already ? "This request was already recorded. Nothing new was saved." : "Requested. The CEO or the CTO decides on the payroll run.");
+  };
+  return (
+    <form onSubmit={send} className="space-y-2" data-testid={`request-exception-${runId}`}>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${id}-reason`}>Request an exception to send as approved: your reason</Label>
+        <Input id={`${id}-reason`} name="reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} required />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        This sends nothing by itself. The CEO or the CTO approves or declines it on <Link className="underline" href={`/payroll/${runId}`}>the payroll run</Link>. The difference stays open and Finance and HR still reconcile it after payment.
+      </p>
+      {done ? <Alert data-testid="exception-requested">{done}</Alert> : null}
+      {error ? <Alert variant="destructive">{error}</Alert> : null}
+      <Button type="submit" size="sm" variant="outline" disabled={pending || done !== null || reason.trim().length < 3}>{pending ? "Requesting…" : "Request an exception to send as approved"}</Button>
     </form>
   );
 }

@@ -4,6 +4,7 @@ import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
 import { openLeaveChangeStep } from "../src/leaveChange";
 import { COMPANY_AE, COMPANY_OTHER, COMPANY_PL, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // HR Batch 1, row 94 part A (20270126000600_hr_leave_ledger_integrity.sql): leave requests at the trusted boundary.
 // Owner answers Q01, Q14, Q16/Q17 (day count only), Q27; Session A F1, F2, F7; audit LEAVE-01, 02, 10, 12.
@@ -44,6 +45,7 @@ async function staff(managerOf: Person = manager, company = COMPANY_AE, country 
   if (recorded !== 0) {
     await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, note, created_by, created_at)
       values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', ${recorded}, 'Fictional days on record', '${hr.userId}', '2026-01-01T00:00:00Z')`);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
   }
   return p;
 }
@@ -90,6 +92,7 @@ async function confirmedAnnual(p: Person, figure: number) {
       select '${p.employeeId}', 'annual', '2026-06-01', 'adjustment', ${figure} - b.b, 'opening_balance', 'Fictional confirmed balance', '${hr.userId}'
       from (select coalesce(sum(amount_days), 0) as b from leave_ledger where employee_id = '${p.employeeId}' and leave_type_code = 'annual') b
       where ${figure} - b.b <> 0;
+    update leave_balance_confirmations set status = 'superseded' where employee_id = '${p.employeeId}' and leave_kind = 'annual' and status = 'current';
     insert into leave_balance_confirmations (id, employee_id, company_id, leave_kind, kind, status, outcome, confirmed_through, hr_figure, ledger_figure, posted_delta, resulting_balance,
         mode, entitlement_covered, boundary_at, evidence_token, request_hash, idempotency_key, created_by)
       values ('${id}', '${p.employeeId}', (select company_id from employees where id = '${p.employeeId}'), 'annual', 'confirmation', 'current', 'confirmed', '2026-06-01',
@@ -119,7 +122,8 @@ beforeAll(async () => {
   `);
   // Round 2: a calendar counts only once HR has confirmed it. The fictional PL 2027 calendar is confirmed as a fixture (AE 2027 by recoveryFixtures).
   await confirmFixtureCalendar(db, "PL", 2027);
-}, 120_000);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
+  }, 120_000);
 afterAll(async () => {
   await db.teardown();
 });

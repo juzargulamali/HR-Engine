@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
 import { cancelLeaveWithApproval } from "../src/leaveChange";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // 20270126000600_hr_leave_ledger_integrity.sql, part B (HR Batch 1, R0D): Recovery ledger integrity, Recovery limits per break, credit holds and extensions,
 // the manager's confirmation before HR restores leave for work on a leave day, and no self-correction of attendance.
@@ -87,6 +88,7 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
       insert into public_holidays (country_code, holiday_date, name) values ('AE', '2027-03-10', 'Fictional midweek holiday'), ('AE', '2028-01-03', 'Fictional new year holiday'), ('AE', '2099-12-01', 'Fictional far-future holiday: the calendar for 2099 exists') on conflict do nothing`);
     // HR Batch 1 round 2: a calendar counts for a day count only once HR has confirmed it. These fictional calendars are confirmed as fixtures.
     for (const year of [2027, 2028, 2099]) await confirmFixtureCalendar(db, "AE", year);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 180_000);
   afterAll(async () => {
     await db.teardown();
@@ -294,6 +296,7 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
       const emp = await employee(key);
       await credit(emp, days, "2026-12-01", "2099-01-01");
       await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${emp}', 'annual', '2026-01-01', 'accrual', 30, '${U.hr}')`);
+      await admin(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       return emp;
     };
 
@@ -502,6 +505,7 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
     it("earliest valid expiry is used first; an expired credit cannot be spent; a cancellation returns the days with their ORIGINAL expiry", async () => {
       const emp = await employee("fifo");
       await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${emp}', 'annual', '2026-01-01', 'accrual', 5, '${U.hr}')`);
+      await admin(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       const expired = await credit(emp, 1, "2026-01-05", "2026-07-04"); // long past
       const soon = await credit(emp, 1, "2026-12-01", "2098-01-01");
       const late = await credit(emp, 1, "2026-12-02", "2099-01-01");
@@ -663,6 +667,7 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
     async function booking(key: string) {
       const emp = await employee(key);
       await admin(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${emp}', 'annual', '2026-01-01', 'accrual', 30, '${U.hr}')`);
+      await admin(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       const r = await call(UID[key]!, `select submit_leave_request('annual', '2099-03-02', '2099-03-04', false, false, 3, 'Fixture') as id`);
       const a = (await admin(`select id, approver_id from approvals where entity_id = '${r.id}' and decision = 'pending'`))[0]!;
       await call(a.approver_id, `select decide_leave_approval($1, 'approved', 'Fixture')`, [a.id]);

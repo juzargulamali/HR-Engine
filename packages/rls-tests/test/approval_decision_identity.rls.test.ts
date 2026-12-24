@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
 import { ALSO_HR_ADMIN, decidePayrollStep, MARK_PAYROLL_RUN_CHECKED } from "../src/payrollFixtures";
+import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
 
 // R0A approval integrity (audit FOUND-01 and NEW-V3): 20270126000200_approval_decision_identity.sql and the owner pack r0a_*.sql.
 // Everything here is fictional. Part 1 runs on a database with every migration applied. Part 2 builds the database as it stood BEFORE
@@ -367,6 +368,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
     await build();
     await t.roles.create("api");
     p = await people(db, fx);
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 240_000);
   afterAll(() => t.roles.cleanup());
 
@@ -505,6 +507,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
 
     it("a CEO's own leave is still approved on submission, in the CEO's own session and recorded as the CEO", async () => {
       await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${p.ceo.employeeId}', 'annual', '2026-01-01', 'accrual', 5, '${p.hr.userId}')`);
+      await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the days on record
       // HR Batch 1 (owner answer Q13; migration 20270126000700 section 6): only a CEO or CTO for ALL companies is processed at once. The
       // fixture CEO holds the role for one company, so for this one test the CEO is also given it for all companies; where that migration
       // is not applied (the before-R0A build of this file) the extra grant changes nothing. What this test guards is unchanged: the
@@ -881,6 +884,7 @@ describe("R0A: owner pack on the database as it stood before the migration (cont
     await t.roles.create("other");
     p = await people(db, fx);
     kept = await leaveRequest(db, p.emp); // a pending step that must survive every stage untouched
+    await db.seed(CONFIRM_ANNUAL_BALANCES_SQL); // row 97: HR has confirmed the Annual balances these fixtures seed
   }, 180_000);
   afterAll(() => t.roles.cleanup());
 

@@ -125,7 +125,7 @@ describe("Leave requests that also need your agreement", () => {
       expect([...march!.options].map((o) => o.textContent)).toEqual(["Select…", "The run's figures are unchanged by this leave", "The run's figures differ because of this leave", "I cannot tell yet"]);
       expect(screen.queryByTestId("unsent-month-hold-2031-03")).toBeNull();
       fireEvent.change(march!, { target: { value: "difference" } });
-      expect(screen.getByTestId("unsent-month-hold-2031-03").textContent).toMatch(/The leave request can go on\. The payroll run for 2031-03 is held: it cannot be forwarded, approved, downloaded or marked as sent until you settle this, or release the run as approved with a reason, under "Leave pay differences" on this page\. The approved run itself is not changed\./);
+      expect(screen.getByTestId("unsent-month-hold-2031-03").textContent).toMatch(/The leave request can go on\. The payroll run for 2031-03 is held: it cannot be forwarded, approved, downloaded or marked as sent until you settle this with HR, or the CEO or CTO approves an exception to send it as approved \(you request it under "Leave pay differences" on this page\)\. The approved run itself is not changed\./);
       fireEvent.change(screen.getByLabelText("What differs"), { target: { value: "Fictional: one unpaid day is missing" } });
       fireEvent.change(april!, { target: { value: "unresolved" } });
       expect(screen.getByTestId("unsent-month-hold-2031-04").textContent).toMatch(/until it is returned and prepared again, or you settle this/);

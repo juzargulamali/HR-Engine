@@ -109,13 +109,16 @@ export function parseLeaveRequestPreview(raw: unknown): LeaveRequestPreview | nu
  * Round 2 (Q01): what a decision made NOW would meet. The advance is worked out again from the balance as it is, before anything is taken off.
  *   covered          the balance on record covers the days
  *   balance_unknown  it does not, and HR's confirmation is absent or out of date: kept for HR, nothing is posted
+ *   confirmation_needed  it DOES cover the days (no shortfall, no advance), but HR's confirmation of the Annual balance is absent, out of date or held:
+ *                    approval and the day deduction are held until HR confirms; the request is kept and earlier reviews stay valid (row 97)
+ *   unknown          a state this page does not know (a newer database): held and said as "could not tell", never treated as covered
  *   over_limit       more than the limit would be outstanding
  *   hr_declined      HR declined the advance
  *   consent_needed   the advance is now more than the employee agreed to
  *   hr_needed        the employee agreed; HR has not agreed to that amount
  *   ready            the employee and HR have agreed to at least the amount needed
  */
-export type AdvanceRecheckState = "covered" | "balance_unknown" | "over_limit" | "hr_declined" | "consent_needed" | "hr_needed" | "ready";
+export type AdvanceRecheckState = "covered" | "balance_unknown" | "confirmation_needed" | "unknown" | "over_limit" | "hr_declined" | "consent_needed" | "hr_needed" | "ready";
 export interface AdvanceRecheck {
   state: AdvanceRecheckState;
   days: number | null;
@@ -127,14 +130,16 @@ export interface AdvanceRecheck {
   consentedDays: number | null;
   confirmationReason: string | null;
 }
-const RECHECK_STATES: AdvanceRecheckState[] = ["covered", "balance_unknown", "over_limit", "hr_declined", "consent_needed", "hr_needed", "ready"];
+const RECHECK_STATES: AdvanceRecheckState[] = ["covered", "balance_unknown", "confirmation_needed", "over_limit", "hr_declined", "consent_needed", "hr_needed", "ready"];
 
 /** Null when there is nothing to recheck (not Annual Leave, or no longer waiting) or the shape is not understood. */
 export function parseAdvanceRecheck(raw: unknown): AdvanceRecheck | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const state = RECHECK_STATES.find((s) => s === r.state);
-  if (!state) return null;
+  // A state this page does not know is kept as "unknown" (held), never read as "nothing holds this request".
+  const known = RECHECK_STATES.find((s) => s === r.state);
+  if (!known && (typeof r.state !== "string" || r.state.length === 0 || r.state === "not_applicable" || r.state === "none")) return null;
+  const state: AdvanceRecheckState = known ?? "unknown";
   return {
     state, days: num(r.days), balance: num(r.balance), existingAdvance: num(r.existing_advance), advanceNeeded: num(r.advance_needed), advanceAfter: num(r.advance_after),
     advanceLimit: num(r.advance_limit), consentedDays: num(r.consented_days),
@@ -248,6 +253,16 @@ export function advanceRecheckLine(c: AdvanceRecheck | null | undefined, audienc
   const why = c.confirmationReason ? c.confirmationReason.replace(/\.$/, "") : "HR has not confirmed this balance";
   const mine = audience === "requester";
   switch (c.state) {
+    case "confirmation_needed":
+      return mine
+        ? "Your request is waiting for HR to confirm your Annual Leave balance. The balance on record is provisional. Your request and what you typed are kept; you do not need to send it again."
+        : audience === "hr"
+          ? "Next: HR confirms this Annual Leave balance, then the reviewer can approve. The balance on record is provisional. Confirm it on the employee's Leave tab, then retry."
+          : "Next: HR confirms this Annual Leave balance, then you can approve. The balance on record is provisional.";
+    case "unknown":
+      return mine
+        ? "We could not tell whether your Annual Leave balance covers this request, so it is held. Your request is kept; you do not need to send it again."
+        : "Cannot be approved yet: we could not tell whether the balance covers this request, so it is held. Nothing is taken off and the request is kept. Reload the page, or ask HR.";
     case "balance_unknown":
       return mine
         ? `Your Annual Leave balance on record (${fig(c.balance)}) does not cover this request, and the shortfall cannot be worked out yet: ${why}. Your request is kept. HR Admin confirms your balance; you do not need to send it again.`
