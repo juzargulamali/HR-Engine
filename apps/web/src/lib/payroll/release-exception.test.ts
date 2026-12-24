@@ -44,3 +44,12 @@ describe("a new difference after an approved exception (row 97 QA correction)", 
     expect(exceptionNextWords(parseExceptionView({ ...base, findings: [], new_hold_after_approval: false, can_request: false, next_actor: null })!)).toBe("Approved. Finance can mark the run as sent.");
   });
 });
+
+describe("another hold blocks sending (second QA pass)", () => {
+  const approvedView = { exception: { id: "x", status: "approved", reason: "r", basis_key: "k" }, findings: [], approved: { currency_totals: [] }, can_request: false, can_decide: false, no_eligible_executive: false, next_actor: null };
+  it("never says Finance can send while a leave review waits or when the run state could not be read", () => {
+    const v = parseExceptionView(approvedView)!;
+    expect(exceptionNextWords(v)).toBe("Approved. Finance can mark the run as sent.");   // nothing else holds the run
+    expect(exceptionNextWords(v, true)).toBeNull();
+  });
+});

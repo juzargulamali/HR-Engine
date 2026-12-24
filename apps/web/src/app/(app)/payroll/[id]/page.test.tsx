@@ -570,3 +570,47 @@ describe("payroll run page: reconciliation file rights and the send exception (r
     expect(await page()).not.toContain('data-testid="release-exception"');
   });
 });
+
+describe("payroll run page: approved, unsent run held for a pending Finance leave review (second QA pass)", () => {
+  const approved = () => { setup(run("approved", null), [salary]); tables = { ...tables, companies: row({ default_currency: "AED", legal_name: "Fictional Alder LLC", country_code: "AE" }), payroll_run_inclusions: rows([]), payroll_run_exports: rows([]) }; };
+  const earlierA = { id: "x1", status: "approved", reason: "Fictional: A", requested_by_name: "Fictional Finance", requested_at: "2041-06-01T08:00:00Z", decided_by_name: "Fictional Chief", decided_at: "2041-06-02T08:00:00Z", decision_note: null, basis_key: "k1" };
+  const viewNoFindings = (over: Record<string, unknown> = {}) => ({ exception: earlierA, findings: [], approved: { currency_totals: [{ currency: "AED", total: 6000, lines: 1, people: 1 }], line_count: 1 },
+    can_request: false, can_decide: false, next_actor: null, blocked_because: null, no_eligible_executive: false, earlier_approved: 1, new_hold_after_approval: false, ...over });
+  const count = (html: string, needle: string) => html.replace(/<[^>]+>/g, "").split(needle).length - 1;
+  const sendDisabled = (html: string) => /<button[^>]*\sdisabled=""[^>]*>Mark as sent<\/button>/.test(html);
+
+  it("after exception A, with one Finance review waiting and no outstanding finding: one hold message with the Approvals link, no advice to send, no file button, Mark as sent off", async () => {
+    approved(); stateOver = { leave_reviews_waiting: 1 }; rpcs = { payroll_release_exception_view: row(viewNoFindings()) };
+    const html = await page();
+    expect(count(html, "Payroll is on hold. Review the leave request in Approvals.")).toBe(1);
+    expect(html).toContain('data-testid="run-held-by-leave-review"'); expect(html).toContain('href="/approvals"');
+    expect(html).not.toMatch(/Finance can (now )?mark/); expect(html).not.toContain("Download reconciliation file (CSV)");
+    expect(sendDisabled(html)).toBe(true);
+    expect(html).not.toContain("sent-held-by-leave-pay");
+  });
+  it("the exception card does not tell staff that Finance can send while a review waits (the misleading advice reproduced before the fix)", async () => {
+    approved(); stateOver = { leave_reviews_waiting: 1 }; rpcs = { payroll_release_exception_view: row(viewNoFindings()) };
+    const html = await page();
+    expect(html).not.toContain("Finance can mark the run as sent");
+  });
+  it("a hold with no earlier exception reads the same; a waiting review and a recorded difference give one sentence, not two", async () => {
+    approved(); stateOver = { leave_reviews_waiting: 1, leave_pay_holds: 1 }; rpcs = { payroll_release_exception_view: row(viewNoFindings({ exception: null })) };
+    const html = await page();
+    expect(count(html, "Payroll is on hold.")).toBe(1);
+    expect(html).not.toContain("sent-held-by-leave-pay"); expect(html).not.toContain("file-held-by-leave-pay");
+    expect(sendDisabled(html)).toBe(true);
+  });
+  it("others see who acts next, with no button they cannot use", async () => {
+    approved(); stateOver = { leave_reviews_waiting: 1 }; viewerOver = { is_finance: false, is_hr: true, can_mark_sent: false }; rpcs = { payroll_release_exception_view: row(viewNoFindings()) };
+    const html = await page();
+    expect(html.replace(/<[^>]+>/g, "")).toContain("Payroll is on hold while Finance reviews a leave request.");
+    expect(html).not.toContain("Review the leave request in Approvals."); expect(html).not.toContain("Mark as sent");
+    expect(html).not.toMatch(/Finance can (now )?mark/);
+  });
+  it("a clear run shows no hold message, and Mark as sent is available on the next normal load once the review is decided", async () => {
+    approved(); stateOver = { leave_reviews_waiting: 0 }; rpcs = { payroll_release_exception_view: row(viewNoFindings()) };
+    const html = await page();
+    expect(html).not.toContain("Payroll is on hold"); expect(html).toContain("Mark as sent"); expect(sendDisabled(html)).toBe(false);
+    expect(html).toContain("Download reconciliation file (CSV)");
+  });
+});

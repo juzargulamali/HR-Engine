@@ -106,6 +106,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   // Who may download the full file (row 97): Finance of the company, or a founder. HR alone sees no button. The database checks again.
   // The stored download history is readable by the same people only (policy payroll_run_exports_select), so for anyone else an empty list would not prove nobody took the file.
   const mayReadDownloads = canDownloadPayrollReconciliation(session.grants, run.company_id);
+  // A leave request still waiting for a Finance review holds an approved, unsent run (the database refuses the file and Mark as sent). This is the run state's own count;
+  // an unreadable state is never read as clear.
+  const reviewHold = isApproved && !run.sent_at && (state?.leave_reviews_waiting ?? 0) > 0;
   const mayDownload = mayReadDownloads && state?.viewer.can_export === true;
 
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
@@ -446,7 +449,12 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       {isApproved && !run.sent_at && exceptionLoad.state === "failed" ? (
         <LoadError what="the exception to send this run as approved" retryHref={`/payroll/${id}`} note="This is a problem loading it, not a missing exception." />
       ) : null}
-      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} /> : null}
+      {reviewHold ? (
+        <p className="max-w-3xl text-sm" data-testid="run-held-by-leave-review">
+          {state?.viewer.is_finance ? <><span className="font-medium">Payroll is on hold.</span> <Link className="underline" href="/approvals">Review the leave request in Approvals.</Link></> : <><span className="font-medium">Payroll is on hold</span> while Finance reviews a leave request.</>}
+        </p>
+      ) : null}
+      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} sendHeld={reviewHold || !state} /> : null}
 
       {isApproved ? (
         <Card className="max-w-3xl" data-testid="reconciliation-file">
@@ -460,7 +468,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
               file. It is not a bank file, and a file does not show that anyone was paid. Each download gets the next version number and is
               recorded against your name.
             </p>
-            {!run.sent_at && (state?.leave_pay_holds ?? 0) > 0 ? (
+            {reviewHold ? (
+              <p className="text-sm text-muted-foreground" data-testid="file-held-by-leave-review">The file is not available while payroll is on hold.</p>
+            ) : !run.sent_at && (state?.leave_pay_holds ?? 0) > 0 ? (
               <p className="text-sm" data-testid="file-held-by-leave-pay">
                 <span className="font-medium">On hold.</span> {leavePayHoldWords(state?.leave_pay_holds ?? 0)} The file of these figures cannot be downloaded until Finance settles it, or the CEO or CTO approves an exception to send it as approved, in <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>.
               </p>
@@ -531,7 +541,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
       ) : null}
 
       {state ? (
-        <RunActions runId={run.id} canPrepare={state.viewer.is_hr} canMarkSent={state.viewer.can_mark_sent} status={run.status} sentAt={run.sent_at} onHold={onHold} leavePayHolds={state.leave_pay_holds} needsRouting={needsRouting} unchecked={unchecked} canReplace={state.viewer.can_replace && !replacementError && !replacementId} openReviews={inclusionsError ? null : openReviews} changedSinceCheck={changed === null ? null : isDraft ? changed.length : 0} />
+        <RunActions runId={run.id} canPrepare={state.viewer.is_hr} canMarkSent={state.viewer.can_mark_sent} status={run.status} sentAt={run.sent_at} onHold={onHold} leavePayHolds={state.leave_pay_holds} reviewHold={reviewHold} needsRouting={needsRouting} unchecked={unchecked} canReplace={state.viewer.can_replace && !replacementError && !replacementId} openReviews={inclusionsError ? null : openReviews} changedSinceCheck={changed === null ? null : isDraft ? changed.length : 0} />
       ) : null}
     </div>
   );

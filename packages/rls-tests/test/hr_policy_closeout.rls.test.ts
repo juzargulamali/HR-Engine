@@ -541,3 +541,87 @@ describe("QA 3. a new difference after a first exception has a working route", (
     expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_pay_difference" });
   });
 });
+
+// ===== Payroll hold before Finance review (25 December 2026, second QA pass) =====
+const reviewState = async (user: string, run: string) => { const st = await state(user, run); return { waiting: st.leave_reviews_waiting as number, holds: st.leave_pay_holds as number }; };
+const decisionRow = (id: string) => admin(`select id, status, decided_by, decided_at, basis_key from payroll_release_exceptions where id = '${id}'`);
+
+describe("QA 4. a waiting Finance leave review holds an approved, unsent run, with or without an earlier exception", () => {
+  it("after exception A, one Finance review waiting and no outstanding finding: the database holds the run; A, the sent flag, the exports and the totals are untouched; no-impact recovery then sends once", async () => {
+    const A = await heldRun();
+    const a = await request(U.fin, A.id); const xa = a.ok ? (a.rows[0]!.r as Row) : ({} as Row);
+    expect(await decide(U.gCeo, xa.exception_id, "approved", null, xa.basis_key)).toMatchObject({ ok: true });
+    const decisionA = await decisionRow(xa.exception_id);
+    const leaveB = await leaveFor(E.emp2, A.id);                                         // the helper's moment just before it records finding B
+    expect(await reviewState(U.fin, A.id)).toEqual({ waiting: 1, holds: 0 });             // one review waiting, zero outstanding findings
+    const v = await view(U.fin, A.id);
+    expect(v.findings).toEqual([]); expect(v.exception).toMatchObject({ status: "approved" }); expect(v.can_request).toBe(false);
+    const before = await stateOf(A.id);
+    expect(await markSent(U.fin, A.id)).toMatchObject({ ok: false });
+    expect(await exportFile(U.fin, A.id)).toMatchObject({ ok: false, hint: "leave_review_waiting" });
+    expect(await exportFile(U.gCeo, A.id)).toMatchObject({ ok: false, hint: "leave_review_waiting" });
+    expect(await stateOf(A.id)).toEqual(before);                                           // sent flag, exports, totals (figures), findings, exceptions
+    expect(await decisionRow(xa.exception_id)).toEqual(decisionA);
+    // Finance confirms no impact: the usual actions return, with no second approval, and decision A is unchanged
+    expect(await agree(leaveB, { [A.month]: { finding: "unchanged", reason: "Fictional: no effect on pay" } })).toMatchObject({ ok: true });
+    expect(await reviewState(U.fin, A.id)).toEqual({ waiting: 0, holds: 0 });
+    expect(await exportFile(U.fin, A.id)).toMatchObject({ ok: true });
+    const sends = await Promise.all([markSent(U.fin, A.id), markSent(U.finB, A.id)]);
+    expect(sends.filter((r) => r.ok && r.rowCount === 1)).toHaveLength(1);
+    expect((await runRow(A.id)).figures).toBe(before.run.figures);
+    expect(await decisionRow(xa.exception_id)).toEqual(decisionA);
+    expect(await exceptionsOf(A.id)).toHaveLength(1);
+  });
+
+  it("a hold with no earlier exception reads the same, and a clear run has none", async () => {
+    const clear = await approvedRun();
+    expect(await reviewState(U.fin, clear)).toEqual({ waiting: 0, holds: 0 });
+    const run = await approvedRun();
+    const leave = await leaveFor(E.emp, run);
+    expect(await reviewState(U.fin, run)).toEqual({ waiting: 1, holds: 0 });
+    expect((await view(U.fin, run)).exception).toBeNull();
+    expect(await markSent(U.fin, run)).toMatchObject({ ok: false });
+    expect(await exportFile(U.fin, run)).toMatchObject({ ok: false, hint: "leave_review_waiting" });
+    expect(await agree(leave, { [await monthOf(run)]: { finding: "unchanged", reason: "Fictional: no effect on pay" } })).toMatchObject({ ok: true });
+    expect(await markSent(U.fin, run)).toMatchObject({ ok: true, rowCount: 1 });
+  });
+
+  it("no eligible founder: the refusal keeps the hold and points to HR or the existing eligibility, never to granting a role", async () => {
+    const { id } = await heldRun();
+    const off = [[U.gCeo, "ceo"], [U.gCto, "cto"], [U.hrCeo, "ceo"], [U.finCeo, "cto"], [U.gCtoHr, "cto"]] as const;
+    for (const [u, r] of off) await setRole(u, r, false, null);
+    try {
+      const r = await request(U.fin, id);
+      expect(r).toMatchObject({ ok: false, code: "23514", hint: "release_exception_no_executive" });
+      const m = r.ok ? "" : r.message;
+      expect(m).toMatch(/The hold stays/); expect(m).toMatch(/HR/);
+      expect(m).not.toMatch(/give the role|grant|alternate|People and Access|System Administrator/i);
+    } finally { for (const [u, r] of off) await setRole(u, r, true, null); }
+  });
+});
+
+describe("QA 5. a Finance person whose own pay is in the run (Q24/Q25)", () => {
+  it("a nonzero hand-entered line for them: they cannot give the Finance check; an independent Finance person checks, the CEO approves, and they record the one external sending", async () => {
+    const id = await newRun(U.hr);
+    expect(await generate(U.hr, id)).toMatchObject({ ok: true });
+    const add = await attempt(U.finB, `insert into payroll_export_lines (run_id, employee_id, component_code, label, amount, currency, is_manual) values ($1, $2, 'bonus', 'Fictional adjustment', 250, 'AED', true)`, [id, E.fin]);
+    expect(add, JSON.stringify(add)).toMatchObject({ ok: true });
+    const line = (await admin<{ id: string; amount: string; is_manual: boolean; created_by: string }>(`select id, amount, is_manual, created_by from payroll_export_lines where run_id = '${id}' and employee_id = '${E.fin}' and is_manual`))[0]!;
+    expect(Number(line.amount)).toBe(250); expect(line.created_by).toBe(U.finB);
+    expect(await submit(U.hr, id)).toMatchObject({ ok: true, rows: [{ r: "submitted" }] });
+    const refused = await go(U.fin, id, "finance");
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.ok ? "" : refused.message).toMatch(/your own pay/);
+    expect((await runRow(id)).status).not.toBe("approved");
+    expect(await go(U.finB, id, "finance")).toMatchObject({ ok: true });                  // the independent check
+    expect(await go(U.coCeo, id, "executive")).toMatchObject({ ok: true });               // the normal approval
+    expect((await runRow(id)).status).toBe("approved");
+    const figures = (await runRow(id)).figures;
+    const sends = await Promise.all([markSent(U.fin, id), markSent(U.fin, id)]);
+    expect(sends.filter((r) => r.ok && r.rowCount === 1), JSON.stringify(sends)).toHaveLength(1);
+    const row = (await admin<{ sent_by: string; sent: boolean }>(`select sent_by, sent_at is not null as sent from payroll_export_runs where id = '${id}'`))[0]!;
+    expect(row).toEqual({ sent_by: U.fin, sent: true });
+    expect((await runRow(id)).figures).toBe(figures);
+    expect(await admin(`select count(*)::int as n from payroll_export_lines where run_id = '${id}' and employee_id = '${E.fin}' and is_manual and amount = 250`)).toEqual([{ n: 1 }]);
+  });
+});

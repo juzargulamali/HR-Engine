@@ -15,7 +15,7 @@ const total = (n: number) => n.toLocaleString("en-GB", { minimumFractionDigits: 
  * requests an exception with a reason; either founder approves or declines it once. The decision carries the basis key this page showed,
  * so a changed run or difference saves nothing and asks for a refresh. The database decides who may act; this only shows the choice.
  */
-export function ReleaseExceptionCard({ runId, view }: { runId: string; view: ExceptionView }) {
+export function ReleaseExceptionCard({ runId, view, sendHeld = false }: { runId: string; view: ExceptionView; sendHeld?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +26,7 @@ export function ReleaseExceptionCard({ runId, view }: { runId: string; view: Exc
   const [note, setNote] = useState("");
   const e = view.exception;
   const open = e?.status === "requested";
-  const next = exceptionNextWords(view);
+  const next = exceptionNextWords(view, sendHeld);
 
   const request = () =>
     startTransition(async () => {

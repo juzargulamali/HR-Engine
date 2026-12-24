@@ -23,6 +23,7 @@ export function RunActions({
   sentAt,
   onHold = false,
   leavePayHolds = 0,
+  reviewHold = false,
   needsRouting = false,
   openReviews = 0,
   changedSinceCheck = 0,
@@ -39,6 +40,8 @@ export function RunActions({
   onHold?: boolean;
   /** Leave pay differences Finance recorded for this month that are not settled or released: the run is not marked as sent. */
   leavePayHolds?: number;
+  /** A leave request waits for a Finance review: the page says so once, above; Mark as sent stays off. */
+  reviewHold?: boolean;
   /** A submitted run with no approval history at all (decided on the server from positive evidence only). */
   needsRouting?: boolean;
   /** Review cases still waiting for a Finance decision. They go to Finance with the run and do not stop HR submitting; null when they could not be read (then submitting is not offered). */
@@ -136,8 +139,8 @@ export function RunActions({
           ) : null}
           {canSend ? (
             <Button
-              disabled={pending || onHold || leavePayHolds > 0}
-              title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : leavePayHolds > 0 ? "On hold: a leave pay difference for this month is not settled." : undefined}
+              disabled={pending || onHold || leavePayHolds > 0 || reviewHold}
+              title={onHold ? "On hold: an approved monetary basis for leave encashment is pending." : reviewHold ? "Payroll is on hold: a leave request is waiting for a Finance review." : leavePayHolds > 0 ? "On hold: a leave pay difference for this month is not settled." : undefined}
               onClick={() => {
                 if (!window.confirm("Mark this run as sent? Do this only after the figures have actually gone to whoever makes the payments. It records today's date and your name. It does not show that anyone was paid.")) return;
                 startTransition(async () => {
@@ -160,7 +163,7 @@ export function RunActions({
         {onHold && (isDraft || canSend) ? (
           <p className="text-sm text-muted-foreground">On hold: an approved monetary basis for leave encashment is pending, so this run cannot {isDraft ? "be submitted" : "be marked as sent"} yet.</p>
         ) : null}
-        {leavePayHolds > 0 && canSend ? (
+        {leavePayHolds > 0 && canSend && !reviewHold ? (
           <p className="text-sm" data-testid="sent-held-by-leave-pay">
             <span className="font-medium">On hold.</span> {leavePayHoldWords(leavePayHolds)} These approved figures cannot be marked as sent, and their file cannot be downloaded, until you settle it, or the CEO or CTO approves an exception to send it as approved: <Link className="underline" href={CARRIED_CORRECTIONS_HREF}>Approvals, Leave pay differences</Link>. The approved run itself is not changed.
           </p>

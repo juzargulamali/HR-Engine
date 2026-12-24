@@ -224,7 +224,7 @@ begin
     raise exception 'A leave request for this month still waits for a Finance review. Decide it in Approvals first. Nothing was saved.' using errcode = '23514', hint = 'release_exception_open_review';
   end if;
   if public.payroll_release_exception_deciders(r.id, auth.uid()) = 0 then
-    raise exception 'Nobody can decide this exception at the moment: it needs the CEO or the CTO (a founder), who is not the person asking and has no conflict on this run. The hold stays. Ask a System Administrator to give the role to an alternate in People and Access. Nothing was saved.'
+    raise exception 'Nobody can decide this exception at the moment: it needs the CEO or the CTO (a founder), who is not the person asking and has no conflict on this run. The hold stays. Settle the difference with HR, or check who currently holds the CEO and CTO roles and whether they are free of a conflict on this run. Nothing was saved.'
       using errcode = '23514', hint = 'release_exception_no_executive';
   end if;
   v_key := md5((b ->> 'run_key') || '|' || v_reason);
