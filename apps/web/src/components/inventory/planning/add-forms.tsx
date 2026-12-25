@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { newMovementKey } from "@/lib/inventory/idempotency";
 import { addRequestLine, expandTechnology } from "@/lib/actions/inventoryPlanning";
 import { expandChoices, formatQtyPlain, templateSlots } from "@/lib/inventory/planning";
 import type { TechnologyOption } from "@/lib/inventory/planning-data";
@@ -12,9 +13,12 @@ import { ItemPicker } from "./pickers";
 /** Add one catalogue item to the request. The item is chosen from the list (search by name or model), never typed free. */
 export function AddLineForm({ requestId, companyId, projectId }: { requestId: string; companyId: string; projectId?: string | null }) {
   const [round, setRound] = useState(0);
+  // One key per line being added: a double click or a retry after a lost response returns the same line instead of adding it twice. A new key after each success.
+  const [lineKey, setLineKey] = useState(() => newMovementKey("ln"));
   return (
-    <InvForm action={addRequestLine} submitLabel="Add line" pendingLabel="Adding…" onDone={() => setRound((n) => n + 1)} resetOnSuccess>
+    <InvForm action={addRequestLine} submitLabel="Add line" pendingLabel="Adding…" onDone={() => { setRound((n) => n + 1); setLineKey(newMovementKey("ln")); }} resetOnSuccess>
       <input type="hidden" name="requestId" value={requestId} />
+      <input type="hidden" name="clientKey" value={lineKey} />
       {projectId ? <input type="hidden" name="projectId" value={projectId} /> : null}
       <ItemPicker key={round} companyId={companyId} />
       <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">

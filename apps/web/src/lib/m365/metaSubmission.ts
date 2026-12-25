@@ -79,6 +79,7 @@ export async function permissionGate(ctx: MetaCtx, folderId: string): Promise<{ 
   const a = assessProtectedPermissions(pv, { ownerIds: ctx.protectedOwnerIds, appId: ctx.appId, protectedRootId: ctx.protectedRootId });
   if (a.state === "unreadable") return { ok: false, view: retryV("permissions_unreadable", "The Protected folder's permissions could not be read just now. Nothing was copied. Try again in a moment.") };
   if (a.state === "conflict") return { ok: false, view: refused("permissions_conflict", `The Protected folder is not closed to everyone but the owners (${a.reasons.join(" ")}). Nothing was copied. Ask the owner to fix it.`) };
+  if (a.state === "needs_evidence") return { ok: false, view: refused("owner_evidence_missing", `The Protected folder's permissions include something the app cannot recognise yet, so it is held. Nothing was copied. ${(a.missingEvidence ?? []).join(" ")} Ask the owner.`) };
   return { ok: true, incomplete: a.state === "visible_ok_incomplete" };
 }
 
@@ -346,6 +347,7 @@ export async function freshMetadataCheck(ctx: Pick<MetaCtx, "port" | "driveId" |
     const a = assessProtectedPermissions(await ctx.port.permissionsView(it.id), { ownerIds: ctx.protectedOwnerIds, appId: ctx.appId, protectedRootId: ctx.protectedRootId! });
     if (a.state === "unreadable") return { ok: false, retry: true, message: "The Protected folder's permissions could not be read just now. Try again in a moment." };
     if (a.state === "conflict") return { ok: false, retry: false, message: `The Protected folder is not closed to everyone but the owners (${a.reasons.join(" ")}). Ask the owner to fix it.` };
+    if (a.state === "needs_evidence") return { ok: false, retry: false, message: `The Protected folder's permissions include something the app cannot recognise yet, so this is held. ${(a.missingEvidence ?? []).join(" ")} Ask the owner.` };
     return { ok: true, incomplete: place.incomplete || a.state === "visible_ok_incomplete" };
   } catch (e) { return { ok: false, retry: true, message: `The protected copy could not be checked just now (${kindOf(e)}). Try again.` }; }
 }

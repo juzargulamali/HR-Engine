@@ -777,7 +777,7 @@ function FinaliseStep({ p, details, notes, patchNotes, calc, cur, pendingWork, r
   const router = useRouter();
   const [refreshing, startRefresh] = useTransition();
   const [phase, setPhase] = useState<"" | "waiting" | "checking" | "working">("");
-  const [problem, setProblem] = useState<{ message: string; blockers: string[] } | null>(null);
+  const [problem, setProblem] = useState<{ message: string; blockers: string[]; blockedBy?: string } | null>(null);
   const [editing, setEditing] = useState(false);
   const recipient = [...p.parties, ...p.others].find((o) => o.id === details.billToOrgId);
   const vatLabel = p.vatChoices.find((v) => v.id === details.vatChoiceId)?.label;
@@ -793,7 +793,7 @@ function FinaliseStep({ p, details, notes, patchNotes, calc, cur, pendingWork, r
   const done = () => startRefresh(() => router.refresh());
 
   /** Wait for every save and upload, then run `then`. Anything missing or failed is explained here and the estimate stays editable. */
-  async function afterSaves(then: () => Promise<{ error: string | null; blockers?: string[] }>) {
+  async function afterSaves(then: () => Promise<{ error: string | null; blockers?: string[]; blockedBy?: string }>) {
     setProblem(null);
     setPhase("waiting");
     try {
@@ -801,7 +801,7 @@ function FinaliseStep({ p, details, notes, patchNotes, calc, cur, pendingWork, r
       if (why) { setProblem({ message: why, blockers: [] }); return; }
       setPhase("checking");
       const r = await then();
-      if (r.error || (r.blockers && r.blockers.length)) setProblem({ message: r.error ?? "This estimate cannot be finalised yet.", blockers: r.blockers ?? [] });
+      if (r.error || (r.blockers && r.blockers.length)) setProblem({ message: r.error ?? "This estimate cannot be finalised yet.", blockers: r.blockers ?? [], blockedBy: r.blockedBy });
       done();
     } catch {
       setProblem({ message: "Something went wrong, so nothing was finalised. Your changes are saved; try again.", blockers: [] });
@@ -895,6 +895,7 @@ function FinaliseStep({ p, details, notes, patchNotes, calc, cur, pendingWork, r
           <Alert variant="destructive" role="alert" data-testid="finalise-problem">
             <p>{problem.message}</p>
             {problem.blockers.length ? <ul className="mt-1 list-disc space-y-0.5 pl-5">{problem.blockers.map((b) => <li key={b}>{b}</li>)}</ul> : null}
+            {problem.blockedBy ? <p className="mt-1"><Link className="underline" href={`/sales/opportunities/${p.ids.opportunityId}/quotations/${problem.blockedBy}`} data-testid="blocking-estimate-link">Open the estimate that is waiting</Link></p> : null}
             <p className="mt-1">The estimate is still a draft and can be edited.</p>
           </Alert>
         ) : null}

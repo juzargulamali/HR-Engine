@@ -54,7 +54,7 @@ export function AssignRoleForm({
           <option value="" disabled>
             Select…
           </option>
-          {ROLES.map((r) => (
+          {ROLES.filter((r) => r !== "ceo" && r !== "cto").map((r) => (
             <option key={r} value={r}>
               {ROLE_LABELS[r]}
             </option>

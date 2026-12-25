@@ -395,7 +395,7 @@ if (run("A3")) {
     const t = await H.text();
     check(/No transfer is on its way to you|no transfer/i.test(t) || !(await H.mv().getByRole("option", { name: new RegExp(transferCode()) }).count()), "the Riyadh transfer is not offered to a Dubai operator: " + t.slice(0, 260));
     const tr = s1("select id from inv_transfers where status='in_transit'");
-    const r = await rpc("hr1", "inv_transfer_receive", { p_company_id: AE, p_transfer_id: tr, p_key: "hr1-recv-" + Date.now(), p_lines: null, p_note: null });
+    const r = await rpc("hr1", "inv_transfer_receive", { p_company_id: AE, p_transfer_id: tr, p_key: "hr1-recv-" + Date.now(), p_lines: { all: true }, p_note: null });
     check(r.status >= 400, "refused: " + JSON.stringify(r.body).slice(0, 160)); console.log("   refused:", refusal(r));
     eq(s1(`select string_agg(distinct custody_kind, ',') from inv_units where code in ('${M1}','${M2}')`), "transit", "still in transit");
   });

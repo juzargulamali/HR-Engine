@@ -50,6 +50,7 @@ const createSchema = z.object({
   timezone: optionalText,
   destination: optionalText,
   note: optionalText,
+  clientKey: optionalText,
 });
 
 export async function createRequest(_prev: S, fd: FormData): Promise<S> {
@@ -62,10 +63,13 @@ export async function createRequest(_prev: S, fd: FormData): Promise<S> {
   const plan = parsePlanInput(fields(fd));
   if (plan.error) return { error: plan.error };
   const db = await createClient();
-  const { data, error } = await db.rpc("inv_create_request", {
+  const args = {
     p_kind: d.kind, p_project_id: d.kind === "project" ? d.projectId : null, p_employee_id: d.kind === "employee" ? d.employeeId : null,
     p_title: d.title ?? (d.kind === "employee" && d.employeeName ? `Equipment for ${d.employeeName}` : null), p_plan: plan.plan, p_timezone: d.timezone ?? null, p_destination: d.destination ?? null, p_pickup_location_id: d.locationId ?? null, p_note: d.note ?? null,
-  });
+  };
+  const { data, error } = d.clientKey
+    ? await db.rpc("inv_create_request_once", { p_client_key: d.clientKey, ...args })
+    : await db.rpc("inv_create_request", args);
   if (error) return fail(error.message);
   refresh(d.projectId);
   return ok({ id: data });
@@ -139,9 +143,15 @@ export async function cancelRequest(_prev: S, fd: FormData): Promise<S> {
 // Request lines
 // ---------------------------------------------------------------------------------------------------------------
 export async function addRequestLine(_prev: S, fd: FormData): Promise<S> {
-  const p = z.object({ requestId: uuid, itemId: z.string().uuid("Choose an item from the list"), qty: qtyField, note: optionalText, projectId: optionalUuid }).safeParse(fields(fd));
+  const p = z.object({ requestId: uuid, itemId: z.string().uuid("Choose an item from the list"), qty: qtyField, note: optionalText, projectId: optionalUuid, clientKey: optionalText }).safeParse(fields(fd));
   if (!p.success) return { error: firstIssue(p.error) };
   const db = await createClient();
+  if (p.data.clientKey) {
+    const once = await db.rpc("inv_add_request_line_once", { p_client_key: p.data.clientKey, p_request_id: p.data.requestId, p_item_id: p.data.itemId, p_qty: p.data.qty, p_note: p.data.note ?? null, p_expected_version: null });
+    if (once.error) return fail(once.error.message);
+    refresh(p.data.projectId);
+    return ok({ id: once.data });
+  }
   const { data, error } = await db.rpc("inv_add_request_line", { p_request_id: p.data.requestId, p_item_id: p.data.itemId, p_qty: p.data.qty, p_note: p.data.note ?? null, p_expected_version: null });
   if (error) return fail(error.message);
   refresh(p.data.projectId);

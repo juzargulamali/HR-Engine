@@ -86,10 +86,10 @@ describe("Inventory: physical location versus ownership across companies", () =>
   });
 
   it("receive: only someone who works at the DESTINATION can, naming the destination's company; the owner's staff cannot receive in Riyadh", async () => {
-    await expect(call(U.uaeOp, `inv_transfer_receive('${CO.uae}', '${transferId}', '${key()}')`)).rejects.toThrow(/Unknown location/);
-    await expect(call(U.uaeFounder, `inv_transfer_receive('${CO.uae}', '${transferId}', '${key()}')`)).rejects.toThrow(/Unknown location/);
-    await expect(call(U.ksaViewer, `inv_transfer_receive('${CO.ksa}', '${transferId}', '${key()}')`)).rejects.toThrow(/not set up to work at this location/);
-    const r = await call<Row>(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${transferId}', '${key()}')`);
+    await expect(call(U.uaeOp, `inv_transfer_receive('${CO.uae}', '${transferId}', '${key()}', '{\"all\": true}'::jsonb)`)).rejects.toThrow(/Unknown location/);
+    await expect(call(U.uaeFounder, `inv_transfer_receive('${CO.uae}', '${transferId}', '${key()}', '{\"all\": true}'::jsonb)`)).rejects.toThrow(/Unknown location/);
+    await expect(call(U.ksaViewer, `inv_transfer_receive('${CO.ksa}', '${transferId}', '${key()}', '{\"all\": true}'::jsonb)`)).rejects.toThrow(/not set up to work at this location/);
+    const r = await call<Row>(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${transferId}', '${key()}', '{\"all\": true}'::jsonb)`);
     receiveMovement = r.movement_id;
     expect(r).toMatchObject({ status: "received", still_on_the_way: 0 });
   });

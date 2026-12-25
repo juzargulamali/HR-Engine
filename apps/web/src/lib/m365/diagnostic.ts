@@ -83,6 +83,9 @@ export async function diagVerifyUpload(d: Deps, ws: Workspace): Promise<DiagRepo
 // (4a) The same name again: only creates a second session (the server never sees bytes). The browser's final PUT must be refused. Returns a BASELINE of the original item (id, revision, eTag, cTag, size, created time, parent)
 // taken before the attempt; the verification compares the actual item and revision with it, never a version count (the current revision is a synthetic entry, so a count of one proves nothing).
 export type DiagBaseline = { id: string; parentId: string | null; versionId: string | null; etag: string | null; contentTag: string | null; size: number; createdAt: string | null };
+/** Everything the unchanged-original comparison needs. A comparison with anything missing on either side never passes (an absent value equal to an absent value proves nothing). */
+const missingOriginalEvidence = (b: Pick<DiagBaseline, "id" | "parentId" | "versionId" | "etag" | "contentTag" | "createdAt" | "size">): string[] =>
+  [!b.id && "item id", !b.parentId && "folder", !b.versionId && "revision", !b.etag && "eTag", !b.contentTag && "cTag", !b.createdAt && "creation time", typeof b.size !== "number" && "size"].filter((x): x is string => !!x);
 const baselineOf = (i: CloudItem): DiagBaseline => ({ id: i.id, parentId: i.parentId, versionId: i.versionId, etag: i.etag, contentTag: i.contentTag, size: i.size, createdAt: i.createdAt ?? null });
 export async function diagDuplicateStart(d: Deps, ws: Workspace): Promise<{ report: DiagReport; session?: UploadSession; baseline?: string }> {
   try {
@@ -90,10 +93,20 @@ export async function diagDuplicateStart(d: Deps, ws: Workspace): Promise<{ repo
     if (await hasUnrelated(d, src, DIAG_FILE)) return { report: bad("duplicate", UNRELATED) };
     const f = await onlyFile(d, src, DIAG_FILE);
     if ("problem" in f) return { report: bad("duplicate", "The original test file must be uploaded and verified first.") };
-    if (!f.item.versionId || !f.item.etag || !f.item.contentTag) return { report: unclear("duplicate", "Microsoft did not report the original's revision, so the duplicate test would be inconclusive. Nothing was created.") };
-    const baseline = JSON.stringify(baselineOf(f.item));
-    const session = await d.port.createUploadSession(src.id, DIAG_FILE);
-    return { report: ok("duplicate", "A second upload address was created for the same name."), session, baseline };
+    if (missingOriginalEvidence(baselineOf(f.item)).length > 0) return { report: unclear("duplicate", `Microsoft did not report the original's ${missingOriginalEvidence(baselineOf(f.item)).join(", ")}, so the duplicate test would be inconclusive. Nothing was created.`) };
+    const baselineText = JSON.stringify(baselineOf(f.item));                                   // captured BEFORE either path
+    let session: UploadSession;
+    try { session = await d.port.createUploadSession(src.id, DIAG_FILE); }
+    catch (e) {
+      if (e instanceof CloudError && e.kind === "conflict" && e.detail === "name_exists") {
+        // Path A: Microsoft refused at the START and said the name exists. No address was created, so there is no browser step; the original is checked here, against the baseline.
+        const checked = await diagDuplicateVerify(d, ws, true, baselineText);
+        return { report: checked.pass ? ok("duplicate", "The duplicate name was refused when the upload was started; the original item and revision are exactly as before and no duplicate exists.", checked.sizes) : checked };
+      }
+      if (e instanceof CloudError && e.kind === "conflict") return { report: bad("duplicate", "Microsoft refused the second upload address with a conflict that is not a name collision, so this step cannot pass. Nothing was changed. Try again, or ask the owner to check the folder.") };
+      throw e;
+    }
+    return { report: ok("duplicate", "A second upload address was created for the same name."), session, baseline: baselineText };   // Path B: the browser's final PUT must be refused
   } catch (e) { return { report: failure("duplicate", e) }; }
 }
 // (4b) After the browser's refused final PUT: the SAME item (id, parent, revision, eTag, cTag, size, created time) is still there, alone, and there is no duplicate or leftover.
@@ -107,6 +120,10 @@ export async function diagDuplicateVerify(d: Deps, ws: Workspace, browserRefused
     const f = await onlyFile(d, src, DIAG_FILE);
     if ("problem" in f) return bad("duplicate", "The original test file is not intact.");
     if (f.item.id !== base.id) return bad("duplicate", "The file in the folder is not the same file as before the duplicate attempt (it was replaced).", { expected: DIAG_SIZE, actual: f.item.size });
+    const incompleteBefore = missingOriginalEvidence(base), incompleteNow = missingOriginalEvidence(baselineOf(f.item));
+    if (incompleteBefore.length > 0 || incompleteNow.length > 0) {
+      return unclear("duplicate", `The original cannot be compared because Microsoft did not report its ${[...new Set([...incompleteBefore, ...incompleteNow])].join(", ")}. This step cannot pass on an incomplete comparison. Nothing was changed. Try again, or ask the owner to check the folder.`);
+    }
     const same = f.item.parentId === base.parentId && f.item.versionId === base.versionId && f.item.etag === base.etag && f.item.contentTag === base.contentTag && f.item.size === base.size && (f.item.createdAt ?? null) === base.createdAt;
     if (!same || all.length !== 1 || f.item.size !== DIAG_SIZE) return bad("duplicate", "The folder changed: the original's revision, a duplicate, a leftover or a new version differs from before the attempt.", { expected: DIAG_SIZE, actual: f.item.size });
     if (!browserRefused) return bad("duplicate", "The final upload of the duplicate name was not refused by Microsoft (the original is still unchanged).");
@@ -188,19 +205,20 @@ export async function diagPermissions(d: Deps, ws: Workspace): Promise<DiagRepor
     const c = await onlyFile(d, prot, DIAG_COPY); if ("problem" in c) return bad("permissions", "The copy is not there.");
     const owners = (d.protectedOwnerIds ?? []).map((x) => x.trim()).filter(Boolean);
     if (!owners.length || !d.appId) return bad("permissions", "The expected Owners or the application id are not configured, so the permissions cannot be judged.");
-    const parts: string[] = []; let pass = true; let unseen = false;
+    const parts: string[] = []; const evidence: string[] = []; let pass = true; let unseen = false;
     for (const [label, id] of [["folder", prot.id], ["copy", c.item.id]] as const) {
       const view: PermissionsView = await d.port.permissionsView(id);
       const a = assessProtectedPermissions(view, { ownerIds: owners, appId: d.appId, protectedRootId: d.protectedRootId });
       const kinds: Record<string, number> = {}; for (const e of view.entries) kinds[e.kind] = (kinds[e.kind] ?? 0) + 1;
-      const ownerSeen = view.entries.some((e) => (e.kind === "user" || e.kind === "group" || e.kind === "siteGroup") && !!e.id && owners.includes(e.id));
+      const ownerSeen = a.ownerRecognised === true;                                  // only an entry proven by the owner evidence counts; a number or a name that merely looks like an owner does not
       const kindText = Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
       parts.push(`${label}: ${view.readable ? "readable" : "unreadable"}, ${view.complete ? "complete" : "incomplete"}, entries ${kindText}, owner principals ${ownerSeen ? "appear" : "do not appear"}, judgement ${a.state}${a.reasons.length && a.state === "conflict" ? ` (${a.reasons.length} concern(s))` : ""}`);
       if (a.state === "conflict" || a.state === "unreadable") pass = false;
+      else if (a.state === "needs_evidence") { unseen = true; evidence.push(...(a.missingEvidence ?? [])); }
       else if (!ownerSeen) unseen = true;
     }
     if (!pass) return { step: "permissions", pass: false, reason: parts.join(" | ") + ". Visible permissions never prove protection." };
-    if (unseen) return { step: "permissions", pass: false, inconclusive: true, reason: parts.join(" | ") + ". Inconclusive: the expected owner principals are not visible to the app, so it cannot tell whether the folder is closed to everyone else. The owner checks this in SharePoint." };
+    if (unseen) return { step: "permissions", pass: false, inconclusive: true, reason: parts.join(" | ") + ". Inconclusive: the expected owner principals are not visible to the app, so it cannot tell whether the folder is closed to everyone else. " + [...new Set(evidence)].join(" ") + " The owner checks this in SharePoint." };
     return { step: "permissions", pass: true, reason: parts.join(" | ") + ". Visible permissions never prove protection." };
   } catch (e) { return failure("permissions", e); }
 }

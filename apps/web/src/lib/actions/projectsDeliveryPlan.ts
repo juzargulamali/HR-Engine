@@ -218,6 +218,8 @@ function releaseFailure(e: RpcError): string {
   const proven = (/^[0-9A-Z]{5}$/.test(code) && !/^(08|53|57|58|XX)/.test(code)) || /^PGRST20[25]$/.test(code);
   if (timedOut || !proven) return UNKNOWN_RELEASE;
   const retry = "It is safe to release again after you fix or remove the line: lines already released are never repeated.";
+  // The database names the exact plan line and says nothing was released: show that sentence as written.
+  if (/^Line \S+ \(.*\): the stock item ".*" is retired, so nothing was released\./.test(message)) return message;
   if (/is retired and cannot be requested/i.test(message)) return `Nothing was released. An equipment line uses an item that is retired and cannot be requested. ${retry}`;
   const safe = friendlyProjectError(message);
   if (safe !== message) return `${safe} Nothing was released.`;
@@ -231,15 +233,39 @@ export async function releaseDeliveryPlan(_prev: S, fd: FormData): Promise<S> {
   const { data, error } = await (await createClient()).rpc("proj_dp_release", { p_project_id: p.data.projectId, p_item_ids: p.data.itemId ? [p.data.itemId] : null });
   if (error) return { error: releaseFailure(error) };
   refreshProjects(p.data.projectId);
-  const r = (data ?? {}) as { tasks?: number; equipment?: number; external?: number; skipped?: { line: string; reason: string }[] };
-  const tasks = r.tasks ?? 0, equipment = r.equipment ?? 0, external = r.external ?? 0, skipped = r.skipped ?? [];
+  const r = (data ?? {}) as { tasks?: number; equipment?: number; linked?: number; external?: number; skipped?: { line: string; reason: string }[] };
+  const tasks = r.tasks ?? 0, equipment = r.equipment ?? 0, linked = r.linked ?? 0, external = r.external ?? 0, skipped = r.skipped ?? [];
   const parts = [
-    tasks + equipment === 0 ? "Nothing new to release." : `Released: ${tasks} task${tasks === 1 ? "" : "s"} created${equipment ? `, ${equipment} line${equipment === 1 ? "" : "s"} added to the draft equipment request` : ""}.`,
+    tasks + equipment === 0 && linked === 0 ? "Nothing new to release." : tasks + equipment === 0 ? "Released: nothing new was added to the equipment request." : `Released: ${tasks} task${tasks === 1 ? "" : "s"} created${equipment ? `, ${equipment} line${equipment === 1 ? "" : "s"} added to the draft equipment request` : ""}.`,
+    linked > 0 ? `${linked} hardware line${linked === 1 ? " matches" : "s match"} equipment the accepted handover already requested, so ${linked === 1 ? "it was" : "they were"} linked to that request line and not requested again.` : "",
     equipment > 0 ? "The equipment request is still a draft: review it on the Equipment tab and submit it to the warehouse there." : "",
     external > 0 ? `${external} hardware line${external === 1 ? " is" : "s are"} bought, rented or client supplied: followed in the plan, not sent to the warehouse.` : "",
     skipped.length > 0 ? `${skipped.length} line${skipped.length === 1 ? " was" : "s were"} not released: ${skipped.map((s) => `${s.line} (${s.reason})`).join("; ")}.` : "",
   ].filter(Boolean);
   return { error: null, notice: parts.join(" ") };
+}
+
+/**
+ * When a plan hardware line and a request line are the same requirement but nothing in the data proves it, the Project Manager says so here, for that one pair.
+ * Nothing is merged unless this is called; the duplicate request line (if the plan line already made one) is cancelled, never deleted.
+ */
+export async function declarePlanLineSame(_prev: S, fd: FormData): Promise<S> {
+  const p = z.object({ projectId: uuid, lineId: uuid, requestLineId: uuid, seen: z.string().min(2).max(2000) }).safeParse(Object.fromEntries(fd));
+  if (!p.success) return { error: "Choose the plan line and the request line, then review them again. Nothing was changed." };
+  let seen: unknown;
+  try { seen = JSON.parse(p.data.seen); } catch { return { error: "Review the two lines again before confirming. Nothing was changed." }; }
+  const { data, error } = await (await createClient()).rpc("proj_dp_declare_same", { p_line_id: p.data.lineId, p_request_line_id: p.data.requestLineId, p_expect: seen as Record<string, unknown> });
+  if (error) {
+    if (error.code === "55000" || /changed after you opened this|Review the two lines again/.test(error.message)) {
+      refreshProjects(p.data.projectId);
+      return { error: "The plan or the request changed after you opened this, so nothing was changed. Refresh the page and look at the two lines again before confirming." };
+    }
+    return fail(error.message);
+  }
+  refreshProjects(p.data.projectId);
+  const r = (data ?? {}) as { changed?: boolean; duplicate_cancelled?: boolean; qty?: number | string | null };
+  const q = r.qty === null || r.qty === undefined ? "" : ` of ${Number(r.qty)}`;
+  return { error: null, notice: r.changed === false ? `They were already linked as one requirement${q}. Nothing changed.` : r.duplicate_cancelled ? `Linked as one requirement${q}. The duplicate request line was cancelled and stays in the history.` : `Linked: this plan line now stands for that request line, one requirement${q}.` };
 }
 
 export async function raisePlanCorrection(_prev: S, fd: FormData): Promise<S> {

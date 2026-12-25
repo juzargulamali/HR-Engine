@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import {
-  addPlanSequence, decidePlanChange, decidePlanCorrection, delegatePlanSection, raisePlanCorrection, reconcilePlanTask, releaseDeliveryPlan, removeDeliverable, removePlanLine, saveDeliverable,
+  addPlanSequence, declarePlanLineSame, decidePlanChange, decidePlanCorrection, delegatePlanSection, raisePlanCorrection, reconcilePlanTask, releaseDeliveryPlan, removeDeliverable, removePlanLine, saveDeliverable,
   savePlanLine, seedPlanScope,
 } from "@/lib/actions/projectsDeliveryPlan";
 import { ActionForm, Field } from "@/components/sales/action-form";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { lineEditSource } from "@/lib/projects/delivery-plan/insights";
+import { sameEffect, type SameCandidate } from "@/lib/projects/delivery-plan/same-requirement";
 import { DP_SECTION_LABELS, SUPPLY_ROUTE_LABELS, SUPPLY_ROUTES, type DpDetail, type DpSection, type DpTask, type SupplyRoute } from "@/lib/projects/delivery-plan/model";
 
 /**
@@ -366,6 +367,35 @@ export function RemoveDialog({ projectId, kind, id, name }: { projectId: string;
         <ActionForm action={kind === "deliverable" ? removeDeliverable : removePlanLine} submitLabel="Remove" variant="destructive" onDone={(s) => done(s as Done)}>
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name={kind === "deliverable" ? "itemId" : "lineId"} value={id} />
+        </ActionForm>
+      )}
+    </FormDialog>
+  );
+}
+
+/** Two lines that may be one requirement: shown side by side with the result before anything changes. Offered only where the choice is real (see sameCandidates). */
+export function SameRequirementDialog({ projectId, line, candidates }: { projectId: string; line: { id: string; key: string; description: string; qty: number | null; hasOwnRequestLine: boolean }; candidates: SameCandidate[] }) {
+  const [pick, setPick] = useState(candidates[0]!.requestLineId);
+  const c = candidates.find((x) => x.requestLineId === pick) ?? candidates[0]!;
+  const eff = sameEffect(line, c);
+  return (
+    <FormDialog label="Same requirement" variant="ghost" title="Are these the same requirement?" testId={`dp-same-${line.key}`}
+      description="Only say yes if they are one need counted twice. If they are two separate needs, close this and leave both as they are.">
+      {(done) => (
+        <ActionForm action={declarePlanLineSame} submitLabel="Yes, same requirement" pendingLabel="Linking…" onDone={(s) => done(s as Done)} disabled={!!eff.blocked}>
+          <input type="hidden" name="projectId" value={projectId} />
+          <input type="hidden" name="lineId" value={line.id} />
+          <input type="hidden" name="requestLineId" value={c.requestLineId} />
+          <input type="hidden" name="seen" value={JSON.stringify({ plan_version: c.reviewed.planVersion, plan_qty: c.reviewed.planQty, link: c.reviewed.link, request_qty: c.reviewed.requestQty, own_qty: c.reviewed.ownQty })} />
+          {candidates.length > 1 ? (
+            <Field label="Other line" htmlFor="dp-same-pick"><Select id="dp-same-pick" value={pick} onChange={(e) => setPick(e.target.value)}>{candidates.map((x) => <option key={x.requestLineId} value={x.requestLineId}>{x.label}, {x.qty}</option>)}</Select></Field>
+          ) : null}
+          <dl className="grid gap-2 text-sm sm:grid-cols-2" data-testid="dp-same-compare">
+            <div className="rounded-md border p-2"><dt className="text-os-fine text-muted-foreground">In the plan</dt><dd><span className="font-mono text-os-fine">{line.key}</span> {line.description}{line.qty !== null ? ` × ${line.qty}` : ""}</dd></div>
+            <div className="rounded-md border p-2"><dt className="text-os-fine text-muted-foreground">{c.label}</dt><dd>{c.qty} requested{c.booked ? " (the warehouse has it)" : " (draft)"}</dd></div>
+          </dl>
+          <p className="text-sm" data-testid="dp-same-effect">{eff.text}</p>
+          {eff.blocked ? <Alert variant="destructive" data-testid="dp-same-blocked">{eff.blocked}</Alert> : null}
         </ActionForm>
       )}
     </FormDialog>

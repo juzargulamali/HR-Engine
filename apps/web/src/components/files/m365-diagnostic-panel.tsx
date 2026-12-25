@@ -56,7 +56,7 @@ export function M365DiagnosticPanel({ opportunityId }: { opportunityId: string }
     if (!r.ok || !r.session || !r.report.pass) return;
     const baseline = r.baseline;
     let refused = false;
-    try { await uploadFileToSession(file(), r.session, { sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict"; if (!refused) await cancelUploadSession(r.session).catch(() => undefined); }
+    try { await uploadFileToSession(file(), r.session, { sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict" && e.confirmed === true; if (!refused) await cancelUploadSession(r.session).catch(() => undefined); }
     await server(await diagnosticVerifyDuplicate(opportunityId, refused, baseline));
   });
   // (6) download address, then every byte compared in the browser (and a SHA-256 of both, computed here). Only pass/fail and sizes are reported.

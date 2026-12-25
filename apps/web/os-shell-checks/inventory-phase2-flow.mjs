@@ -90,7 +90,7 @@ await step("(i) phone, sender: Today says the transfer waits on the receiving wa
 });
 
 await step("(i) the receiving warehouse belongs to another company: the sender cannot receive there, and someone without Inventory access cannot read the transfer", async () => {
-  const asSender = await rpc("hr1", "inv_transfer_receive", { p_company_id: PL, p_transfer_id: TR, p_key: "inv2-refused-0001" });
+  const asSender = await rpc("hr1", "inv_transfer_receive", { p_company_id: PL, p_transfer_id: TR, p_key: "inv2-refused-0001", p_lines: { all: true } });
   check(asSender.status >= 400, "the sender received at another company's warehouse: " + JSON.stringify(asSender.body).slice(0, 200));
   const outsider = await rpc("admin", "inv_xshare_transfer_trace", { p_transfer_id: TR });
   check(outsider.status >= 400 && /not found/i.test(refusal(outsider)), "a person without access read the transfer: " + JSON.stringify(outsider.body).slice(0, 200));

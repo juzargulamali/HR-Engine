@@ -79,6 +79,8 @@ describe("Projects & Tasks", () => {
         ('${CO.uae}', 'Enginious UAE', 'AE', 'AED'), ('${CO.ksa}', 'Enginious KSA', 'SA', 'SAR');
       insert into auth.users (id, email) values ${SQL_USERS};
       insert into user_roles (user_id, role) values ('${U.hr}', 'hr_admin');
+      with c as (insert into auth.users (id, email) values (gen_random_uuid(), 'founder-ceo@fixture.test') returning id), t as (insert into auth.users (id, email) values (gen_random_uuid(), 'founder-cto@fixture.test') returning id)
+        insert into user_roles (user_id, role) select id, 'ceo'::app_role from c union all select id, 'cto'::app_role from t;   -- the global CEO and CTO a populated database has (row 98 binds them at install and stops without them)
     `);
     // What a real Supabase project does for every new object in public: broad default grants. The migrations must undo them themselves.
     await db.seed(`

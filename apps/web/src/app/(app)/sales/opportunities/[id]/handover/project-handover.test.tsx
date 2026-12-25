@@ -85,6 +85,13 @@ describe("the project handover panel", () => {
     expect(html).toContain("Withdraw this handover");
   });
 
+  it("with a Project Manager assigned, Withdraw is still offered (reason required, to anyone who can edit) and never after acceptance or to a reader without edit rights", () => {
+    const assigned = { installed: true as const, status: status("pm_assigned", { pm_name: "Pat Manager" }), row: saved({ status: "pm_assigned", pm_user_id: "u9" }) };
+    const html = withFacts(assigned);
+    expect(html).toContain("Withdraw this handover");
+    expect(withFacts(assigned, false)).not.toContain("Withdraw this handover");
+  });
+
   it("a missing scope stays visible as the blocker and the state is 'Not ready for handover' (before any brief is saved too)", () => {
     for (const html of [withFacts({ installed: true, status: status("draft"), row: saved({ scope: null }) }), withFacts({ installed: true, status: null, row: null })]) {
       expect(html).toContain('data-ready="false"');

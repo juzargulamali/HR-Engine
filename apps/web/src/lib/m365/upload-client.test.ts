@@ -135,6 +135,17 @@ describe("upload-client", () => {
     expect((await d.listChildren(folder.id, null)).items.filter((i) => i.name === "clip.mp4")).toHaveLength(1);
     expect((await d.getItem(original.id))!.size).toBe(5);
   });
+  it("closeout: a final 409 that Microsoft did not call a name collision gets neutral words, not a duplicate-name instruction", async () => {
+    const { d, session } = await setup();
+    const { fetchImpl } = wire(d);
+    const odd: typeof fetch = async (url, init) => ((init as RequestInit | undefined)?.method === "PUT" && /bytes \d+-(\d+)\/(\d+)/.test(String((init!.headers as Record<string, string>)["Content-Range"])) && (() => { const m = /bytes \d+-(\d+)\/(\d+)/.exec(String((init!.headers as Record<string, string>)["Content-Range"]))!; return Number(m[1]) + 1 === Number(m[2]); })())
+      ? new Response(JSON.stringify({ error: { code: "activityLimitReached" } }), { status: 409, headers: { "content-type": "application/json" } })
+      : fetchImpl(url, init);
+    const e = await uploadFileToSession(fileOf(gen(SLICE_UNIT * 2 + 1)), session, { fetchImpl: odd, sleep: noSleep, sliceBytes: SLICE_UNIT }).catch((x) => x);
+    expect(e.kind).toBe("name_conflict"); expect(e.confirmed).toBe(false);
+    expect(e.message).toMatch(/did not explain.*may not be a duplicate name.*Check the folder/);
+    expect(e.message).not.toMatch(/new name|already exists/);
+  });
   it("an expired session is reported as expired, before and during the upload", async () => {
     const { d, session } = await setup(); const { fetchImpl } = wire(d);
     d.expireSession(session.address);

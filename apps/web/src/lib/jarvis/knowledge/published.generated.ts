@@ -272,7 +272,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "held for checking",
       "sales check"
     ],
-    "summary": "Today shows the company and the warehouse you are working in, then three lists. Do now is work this warehouse can act on today. Coming up is the same work with a date that has not come. Waiting on someone else is work the warehouse cannot move on by itself: each row says how many are missing and who has to act. Each row is one job, and its button opens the next step.",
+    "summary": "Today shows the company and the warehouse you are working in, then three lists. Do now is work this warehouse can act on today. Coming up is the same work with a date that has not come. Waiting on someone else is work the warehouse cannot move on by itself: each row says how many are missing and who has to act. Each row is one job, and its button opens the next step. Equipment that is out with no return date is listed under No return date; it is never counted as late.",
     "steps": [
       "Check the company and the warehouse at the top. With more than one company, choose the company first, then its warehouse. All companies only changes what you see.",
       "Under Do now press the button on a job: Prepare equipment, Pick items, Send equipment, Receive return, Receive transfer, Check availability or Inspect.",
@@ -368,6 +368,42 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "inventory-return-elsewhere",
+    "area": "inventory",
+    "title": "Return equipment to a different warehouse, or with no return date",
+    "keywords": [
+      "return to another warehouse",
+      "received at a different warehouse",
+      "home warehouse",
+      "no return date",
+      "undated return",
+      "equipment with no date",
+      "missing unit",
+      "retire a unit",
+      "unit has no warehouse"
+    ],
+    "summary": "Equipment that is out with no return date is not lost and is never counted as late: Today lists it under No return date, and you receive it the same way as any return. A project's return is received at the warehouse where it physically arrives, even if it left from another one.",
+    "steps": [
+      "Open the return from Today or from Stock and receive it at the warehouse where it arrived.",
+      "It is counted once, at that warehouse. A single unit keeps its original warehouse as its home until someone sends it back with a transfer; counted items are counted where they were received.",
+      "A unit marked missing at its home warehouse and then found at another warehouse is recorded as Found there: it is counted once at the warehouse where it is found, its home stays the original warehouse, and the outstanding missing record is cleared once.",
+      "A unit that has no warehouse recorded can be marked missing or retired only by a founder. Ask one if you see \"has no warehouse recorded\"."
+    ],
+    "links": [
+      {
+        "label": "Today",
+        "href": "/inventory"
+      },
+      {
+        "label": "Stock",
+        "href": "/inventory/stock"
+      }
+    ],
+    "screens": [
+      "/inventory/stock"
+    ]
+  },
+  {
     "id": "inventory-transfer-send",
     "area": "inventory",
     "title": "Send a transfer to another place",
@@ -426,8 +462,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "You receive against the transfer that was sent, so nothing is typed again. The form shows where it came from, where it is received, how many lines were sent, how many were already received and what is still in transit. Nothing is assumed to have arrived: you say whether everything came or only some of it. What you do not receive stays in transit and the transfer stays open.",
     "steps": [
       "On Today press Receive transfer on the row, or open the transfer and press Receive this transfer.",
-      "Choose Everything still in transit arrived, or Only some of it arrived.",
-      "For only some, add each line that came, type the quantity of counted items and choose the condition. Damaged is held for inspection.",
+      "Choose Everything still in transit arrived, or Only some of it arrived. Leaving the list empty is never read as everything: if you choose Only some, list what arrived, and the rest stays in transit on the same transfer until you receive it.",
+      "For only some, add each line that came, type the quantity of counted items and choose the condition. The same item, quantity and condition listed twice is refused as a double entry and nothing is received; a different batch or condition is a separate line. Damaged is held for inspection.",
       "Press Review, then Confirm arrival. Read the result, for example 3 received, 1 held for inspection, 2 lines still in transit.",
       "Open the transfer to see what was sent, received and is still in transit, and who acts next."
     ],
@@ -824,6 +860,40 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/people-access"
+    ]
+  },
+  {
+    "id": "people-country-appointments",
+    "area": "people",
+    "title": "Appoint or end a country CEO or CTO",
+    "keywords": [
+      "country ceo",
+      "country cto",
+      "appoint a ceo",
+      "appoint a cto",
+      "end an appointment",
+      "scoped ceo",
+      "ceo of one company",
+      "who can appoint",
+      "global ceo",
+      "global cto",
+      "fixed posts"
+    ],
+    "summary": "The global CEO and global CTO are two fixed posts that nobody can change from Enginious OS. Only the global CEO or CTO can appoint, change or end a country CEO or CTO for one company, and either can do it alone. A System Administrator who is not the CEO or CTO cannot. If the CEO or CTO also holds System Administrator, they can still do it alone.",
+    "steps": [
+      "Open Country CEO and CTO appointments from People & Access. If the page says only the CEO and CTO can appoint, ask one of them. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.",
+      "Choose the person, choose CEO or CTO of one company, choose the company and press Appoint.",
+      "To end one, press End appointment beside it and confirm. The record is kept in the history, and deactivating the person does not remove it. A country appointment gives no global rights and no access to another company.",
+      "If a page or an account deletion says a post is fixed, nothing was changed. The owner has a separate, recorded procedure for the rare case where a global post must move."
+    ],
+    "links": [
+      {
+        "label": "Country CEO and CTO appointments",
+        "href": "/people-access/appointments"
+      }
+    ],
+    "screens": [
+      "/people-access/appointments"
     ]
   },
   {
@@ -2468,7 +2538,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open the handover from My Day, or open Handovers.",
       "Read the brief.",
       "Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.",
-      "Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.",
+      "Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit. While you hold the brief you can also press Withdraw and say why; an accepted handover cannot be withdrawn.",
       "Accepting twice opens the same project: a second one is never created. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot."
     ],
     "links": [
@@ -3357,6 +3427,37 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Project Manager: press Release plan. Read what it will create first, then confirm.",
       "Press Review and send to Warehouse on a hardware line to open the draft request, and submit it on the Equipment tab.",
       "Later, press Match to stock on that line, choose the stock item and release again: it is added once, and its description and quantity are not typed again."
+    ],
+    "links": [
+      {
+        "label": "Projects",
+        "href": "/projects"
+      }
+    ],
+    "screens": [
+      "/projects/[id]/delivery"
+    ]
+  },
+  {
+    "id": "projects-plan-same-requirement",
+    "area": "projects",
+    "title": "Two plan lines for one handover requirement: Same requirement",
+    "keywords": [
+      "same requirement",
+      "doubled equipment",
+      "duplicate equipment line",
+      "twelve instead of six",
+      "ambiguous hardware",
+      "could not pair",
+      "handover and plan both list it",
+      "release did not guess"
+    ],
+    "summary": "When the handover already asked for an item and the plan has more than one hardware line that could be the same requirement, the release does not guess. It keeps every line, says which lines it could not pair, and releases each as its own requirement, so nothing is lost and nothing is merged by itself.",
+    "steps": [
+      "Open the project's Delivery plan as the Project Manager or a founder and read which hardware lines were not paired.",
+      "On the plan line that really is the handover's requirement, press Same requirement.",
+      "Read both lines and the quantity you will end up with, then confirm. If someone changed the plan or the request after you opened the page, nothing is changed and the page asks you to refresh and read both lines again. Pressing Same requirement twice for the same pair is harmless.",
+      "The duplicate request line is cancelled and kept in the history, never deleted. If the warehouse already has the request, this step cannot change its quantity."
     ],
     "links": [
       {

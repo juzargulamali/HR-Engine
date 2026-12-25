@@ -166,10 +166,25 @@ export function validateMilestones(milestones: readonly PaymentMilestone[], gros
   return sum === total ? null : `Milestone amounts add up to ${formatMinor(sum, minorUnits)}, not the total including VAT (${grossTotal}).`;
 }
 
-/** Amount of each milestone in minor-unit text (percent of the total incl. VAT, rounded half up; amounts as entered). */
+/**
+ * Amount of each milestone in minor-unit text. A fixed amount is as entered. A percentage is that share of the total incl. VAT, rounded half up.
+ * SALES-08 (owner decision): when EVERY milestone is a percentage and they total exactly 100, the last instalment takes the remainder so the instalments add up to the total
+ * (an earlier one never exceeds what is still unpaid, so none is negative). Any other schedule is unchanged. Matches crm_quote_build_content, which issues the amounts.
+ */
 export function milestoneAmounts(milestones: readonly PaymentMilestone[], grossTotal: string, minorUnits = 2): string[] {
   const total = parseMinor(grossTotal, minorUnits);
-  return milestones.map((m) => (m.kind === "percent" ? formatMinor(divRound(total * parseMinor(m.value, 2), 10000n), minorUnits) : formatMinor(parseMinor(m.value, minorUnits), minorUnits)));
+  const balanced = milestones.length > 0 && milestones.every((m) => m.kind === "percent") && milestones.reduce((s, m) => s + parseMinor(m.value, 2), 0n) === 10000n;
+  let paid = 0n;
+  return milestones.map((m, i) => {
+    if (m.kind !== "percent") return formatMinor(parseMinor(m.value, minorUnits), minorUnits);
+    let amount = divRound(total * parseMinor(m.value, 2), 10000n);
+    if (balanced) {
+      amount = i === milestones.length - 1 ? total - paid : amount < total - paid ? amount : total - paid;
+      if (amount < 0n) amount = 0n;
+      paid += amount;
+    }
+    return formatMinor(amount, minorUnits);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

@@ -344,7 +344,7 @@ export function differenceRows(views: readonly NoteView[], ctx: BuildContext): Q
 
 export interface HeldEntry {
   holderKind: "project" | "employee"; holderId: string;
-  /** The recorded `expected_return_at`. An entry without one is never listed. */
+  /** The recorded `expected_return_at`. An entry without one is listed as "No return date": no date is invented, no one is called late. */
   dueAt: string | null;
   zone: string;
   /** Identifies one thing so it is counted once: a unit's id, or the item of a counted line. */
@@ -356,13 +356,31 @@ export interface ProjectRequestLink { requestId: string; code: string }
 /** One row per project and one per employee, with the earliest due date. Only equipment due within the next 7 days (or already late) is listed. */
 export function returnRows(entries: readonly HeldEntry[], names: ReturnNames, projectRequests: ReadonlyMap<string, ProjectRequestLink>, ctx: BuildContext): QueueRow[] {
   const groups = new Map<string, HeldEntry[]>();
+  const undated = new Map<string, HeldEntry[]>();
   for (const e of entries) {
-    if (!e.dueAt || Number.isNaN(Date.parse(e.dueAt))) continue;
-    if (bucketOf(e.dueAt, e.zone, ctx.now) === "later") continue;
     const k = `${e.holderKind}:${e.holderId}`;
+    // No date (or one that cannot be read): still outstanding, still findable, shown as "No return date". Never overdue, never a guessed holder, never written off.
+    if (!e.dueAt || Number.isNaN(Date.parse(e.dueAt))) { undated.set(k, [...(undated.get(k) ?? []), e]); continue; }
+    if (bucketOf(e.dueAt, e.zone, ctx.now) === "later") continue;
     groups.set(k, [...(groups.get(k) ?? []), e]);
   }
   const rows: QueueRow[] = [];
+  for (const [k, list] of undated) {
+    const first = list[0]!;
+    const n = new Set(list.map((e) => e.key)).size;
+    const isEmployee = first.holderKind === "employee";
+    const project = isEmployee ? null : (names.project.get(first.holderId) ?? "A project");
+    const who = isEmployee ? (names.employee.get(first.holderId) ?? "An employee") : null;
+    const link = isEmployee ? undefined : projectRequests.get(first.holderId);
+    rows.push({
+      id: `returns:${k}:undated`, kind: "returns",
+      title: isEmployee ? `${who} has ${plural(n, "item")} out with no return date` : `${plural(n, "item")} ${n === 1 ? "is" : "are"} out with ${project} and ${n === 1 ? "has" : "have"} no return date`,
+      forWhom: isEmployee ? `Employee ${who}` : `Project ${project}${link ? ` · request ${link.code}` : ""}`,
+      when: null, zone: first.zone, whenLabel: "No return date", late: false, facts: [],
+      href: isEmployee ? `/inventory/stock?action=return&employee=${first.holderId}` : link ? `/inventory/requests/${link.requestId}?step=back` : `/inventory/stock?action=return&project=${first.holderId}`,
+      actionLabel: "Receive return", operates: true,
+    });
+  }
   for (const [k, list] of groups) {
     const first = list[0]!;
     const earliest = [...list].sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))[0]!;

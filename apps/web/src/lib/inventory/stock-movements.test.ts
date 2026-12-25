@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   KIND_CONFIG, emptyDraft, formatInZone, lineBecomesAvailable, localToUtcIso, nowLocalInput, parseLines, parseQty, parseSerials, sanitizeLines, statusMessage, successMessage,
-  summaryRows, toRpcCall, validateInput, type LineDraft, type MovementInput, type MovementKind,
+  receiptLinesFromReviewed, summaryRows, toRpcCall, validateInput, type LineDraft, type MovementInput, type MovementKind,
 } from "./stock-movements";
 
 const KEY = "mv-12345678-abcd";
@@ -211,8 +211,11 @@ describe("toRpcCall", () => {
     expect(toRpcCall({ kind: "transfer", companyId: "c", locationId: "l1", toLocationId: "l2", key: KEY, lines, carrier: "DHL" }).args).toMatchObject({ p_from_location_id: "l1", p_to_location_id: "l2", p_carrier: "DHL", p_expected_at: null });
     expect(toRpcCall({ kind: "return", companyId: "c", locationId: "l", key: KEY, lines, returnFrom: "project", projectId: "p" }).args).toMatchObject({ p_project_id: "p" });
   });
-  it("an empty list means 'everything' for receiving a transfer, unpacking and returning a rental", () => {
-    expect(toRpcCall({ kind: "receive_transfer", companyId: "c", locationId: "l", key: KEY, lines: [], transferId: "t" }).args.p_lines).toBeNull();
+  it("an empty list means 'everything' for unpacking and returning a rental, but never for receiving a transfer (NEW-V4: everything is asked for with receiveAll)", () => {
+    expect(toRpcCall({ kind: "receive_transfer", companyId: "c", locationId: "l", key: KEY, lines: [], transferId: "t", receiveAll: true }).args.p_lines).toEqual({ all: true });
+    expect(toRpcCall({ kind: "receive_transfer", companyId: "c", locationId: "l", key: KEY, lines: [], transferId: "t" }).args.p_lines).toEqual([]);   // the database refuses this
+    expect(validateInput({ kind: "receive_transfer", companyId: "c", locationId: "l", key: KEY, lines: [], transferId: "t" })).toMatch(/Say what arrived/);
+    expect(validateInput({ kind: "receive_transfer", companyId: "c", locationId: "l", key: KEY, lines: [], transferId: "t", receiveAll: true })).toBeNull();
     expect(toRpcCall({ kind: "unpack_kit", companyId: "c", locationId: "l", key: KEY, lines: [], kitUnitId: "k" }).args.p_lines).toBeNull();
     expect(toRpcCall({ kind: "return_rental", companyId: "c", locationId: "l", key: KEY, lines: [], rentalId: "r" }).args.p_lines).toBeNull();
   });
@@ -313,5 +316,16 @@ describe("results in words", () => {
     expect(statusMessage({ found: true, status: "recorded", movement_code: "MV-9" })).toEqual({ state: "recorded", text: "Yes, it went through: recorded as MV-9. Do not send it again." });
     expect(statusMessage({ found: true, status: "in_progress" }).state).toBe("in_progress");
     expect(statusMessage(null).state).toBe("not_recorded");
+  });
+});
+
+describe("receiptLinesFromReviewed: 'everything arrived' is the reviewed remainder, never 'all'", () => {
+  const c = (o: Record<string, unknown>) => ({ type: "counted", unitId: null, itemId: "i1", qty: 2, ...o }) as Parameters<typeof receiptLinesFromReviewed>[0][number];
+  it("lists each unit and the counted total per item", () => {
+    expect(receiptLinesFromReviewed([c({ type: "unit", unitId: "u1", qty: null }), c({}), c({ qty: 3 }), c({ itemId: "i2", qty: 1 })])).toEqual([{ unit_id: "u1" }, { item_id: "i1", qty: 5 }, { item_id: "i2", qty: 1 }]);
+  });
+  it("is null (so the screen says nothing is left) when nothing is in transit, and ignores blank or zero quantities", () => {
+    expect(receiptLinesFromReviewed([])).toBeNull();
+    expect(receiptLinesFromReviewed([c({ qty: 0 }), c({ qty: null })])).toBeNull();
   });
 });

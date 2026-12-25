@@ -60,6 +60,21 @@ Access to a module (Sales, Projects, Inventory and so on) is given by the people
 
 1. Open People & Access if you manage access, or ask the person who does.
 
+## Appoint or end a country CEO or CTO
+- id: people-country-appointments
+- area: people
+- status: published
+- keywords: country ceo; country cto; appoint a ceo; appoint a cto; end an appointment; scoped ceo; ceo of one company; who can appoint; global ceo; global cto; fixed posts
+- links: Country CEO and CTO appointments -> /people-access/appointments
+- screens: /people-access/appointments
+
+The global CEO and global CTO are two fixed posts that nobody can change from Enginious OS. Only the global CEO or CTO can appoint, change or end a country CEO or CTO for one company, and either can do it alone. A System Administrator who is not the CEO or CTO cannot. If the CEO or CTO also holds System Administrator, they can still do it alone.
+
+1. Open Country CEO and CTO appointments from People & Access. If the page says only the CEO and CTO can appoint, ask one of them. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.
+2. Choose the person, choose CEO or CTO of one company, choose the company and press Appoint.
+3. To end one, press End appointment beside it and confirm. The record is kept in the history, and deactivating the person does not remove it. A country appointment gives no global rights and no access to another company.
+4. If a page or an account deletion says a post is fixed, nothing was changed. The owner has a separate, recorded procedure for the rare case where a global post must move.
+
 ## Add a department and give it to someone
 - id: people-add-department
 - area: people

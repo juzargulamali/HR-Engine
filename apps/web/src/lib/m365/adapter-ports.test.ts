@@ -66,8 +66,8 @@ describe("graph permissionsView", () => {
     const v = await adapter.permissionsView("F");
     expect(v.readable).toBe(true); expect(v.complete).toBe(false);
     expect(v.entries).toEqual([
-      { kind: "application", id: "app", roles: ["write"] }, { kind: "user", id: "u1", roles: ["owner"], inheritedFromId: "PROOT" }, { kind: "group", id: "g1", roles: ["read"] },
-      { kind: "siteGroup", id: "sg", roles: ["read"] }, { kind: "link", roles: ["read"] }, { kind: "unknown", roles: ["read"] }]);
+      { kind: "application", id: "app", roles: ["write"], source: "v2" }, { kind: "user", id: "u1", roles: ["owner"], inheritedFromId: "PROOT", source: "v2" }, { kind: "group", id: "g1", roles: ["read"], source: "v2" },
+      { kind: "siteGroup", id: "sg", roles: ["read"], source: "v2" }, { kind: "link", roles: ["read"], source: "v2", linkType: "view" }, { kind: "unknown", roles: ["read"], source: "v2" }]);
   });
   it("an empty successful list is readable with no entries (not unreadable)", async () => {
     expect(await mk(() => json({ value: [] })).adapter.permissionsView("F")).toEqual({ readable: true, complete: false, entries: [] });

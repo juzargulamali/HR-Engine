@@ -9,7 +9,8 @@ export type UploadSessionRef = { address: string; expiresAt?: string | null };
 export type UploadableFile = Blob & { name: string; size: number };
 export type UploadErrorKind = "name_conflict" | "expired" | "cancelled" | "network" | "refused" | "unconfirmed";
 export class UploadError extends Error {
-  constructor(public kind: UploadErrorKind, message: string) { super(message); this.name = "UploadError"; }
+  /** `confirmed` (name_conflict only): Microsoft's reply itself said nameAlreadyExists. Ordinary recovery treats any 409 as a name clash; a diagnostic pass needs the confirmation. */
+  constructor(public kind: UploadErrorKind, message: string, public confirmed = false) { super(message); this.name = "UploadError"; }
 }
 /** The completion receipt. `ctag`/`etag` are the content/entity tags Microsoft reported for the revision that finished; the server compares a fresh read with them (null = not reported, which proves nothing). */
 export type UploadedItem = { id: string; name: string; size: number; etag?: string | null; ctag?: string | null };
@@ -28,6 +29,7 @@ export type UploadOptions = {
 
 const MSG = {
   conflict: "A file with this name already exists in the folder. Upload it as a new name, or open the existing file.",
+  conflictUnconfirmed: "Microsoft refused the upload because of a conflict it did not explain, so this may not be a duplicate name. Nothing was replaced. Check the folder, then try again.",
   expired: "The upload expired before it finished. Start the upload again.",
   cancelled: "The upload was cancelled.",
   network: "The upload was interrupted and could not be continued. Check the connection and try again.",
@@ -51,7 +53,7 @@ export function parseExpectedStart(json: unknown): number | null {
   return m ? Number(m[1]) : null;
 }
 
-type Outcome = { kind: "done"; item: UploadedItem } | { kind: "next"; start: number | null } | { kind: "conflict" } | { kind: "gone" } | { kind: "resync" } | { kind: "retry" } | { kind: "refused" };
+type Outcome = { kind: "done"; item: UploadedItem } | { kind: "next"; start: number | null } | { kind: "conflict"; confirmed: boolean } | { kind: "gone" } | { kind: "resync" } | { kind: "retry" } | { kind: "refused" };
 
 export async function uploadFileToSession(file: UploadableFile, session: UploadSessionRef, opts: UploadOptions = {}): Promise<UploadedItem> {
   const f = opts.fetchImpl ?? fetch;
@@ -105,7 +107,7 @@ export async function uploadFileToSession(file: UploadableFile, session: UploadS
         out = final && j && typeof j.id === "string" ? { kind: "done", item: { id: j.id, name: String(j.name ?? file.name), size: Number(j.size ?? total), etag: typeof j.eTag === "string" ? j.eTag : null, ctag: typeof j.cTag === "string" ? j.cTag : null } } : { kind: "refused" };
       }
       else if (res.status === 202) out = { kind: "next", start: parseExpectedStart(await asJson(res)) };
-      else if (res.status === 409) out = { kind: "conflict" };
+      else if (res.status === 409) { const j = (await asJson(res)) as { error?: { code?: unknown; innerError?: { code?: unknown } } } | null; out = { kind: "conflict", confirmed: /^nameAlreadyExists$/i.test(String(j?.error?.innerError?.code ?? j?.error?.code ?? "")) }; }
       else if (res.status === 404 || res.status === 410) out = { kind: "gone" };
       else if (res.status === 416) out = { kind: "resync" };
       else if (res.status === 429 || res.status >= 500) out = { kind: "retry" };
@@ -120,7 +122,7 @@ export async function uploadFileToSession(file: UploadableFile, session: UploadS
     }
     switch (out.kind) {
       case "done": opts.onProgress?.(total, total); return out.item;
-      case "conflict": throw new UploadError("name_conflict", MSG.conflict);
+      case "conflict": throw new UploadError("name_conflict", out.confirmed ? MSG.conflict : MSG.conflictUnconfirmed, out.confirmed);
       case "gone": throw new UploadError(lostFinal ? "unconfirmed" : "expired", lostFinal ? MSG.unconfirmed : MSG.expired);
       case "refused": throw new UploadError("refused", MSG.refused);
       case "next": {

@@ -107,7 +107,7 @@ export async function startEnquiryUpload(input: { opportunityId: string; name: s
     await trackTransfer(startClient, tr.ticket, s.expiresAt);                              // QA3: the session exists now: its own expiry (or "none given", which stays unresolved) replaces the reservation
     const attempt = issueUploadAttempt(enquiryAttempt(who.user?.id ?? "", g.rt.deps.driveId, p.data.opportunityId, g.ws.rootItemId, p.data.name, p.data.sizeBytes), now);
     return { ok: true, message: "", session: { address: s.address, expiresAt: s.expiresAt }, name: p.data.name, startedAt: new Date(now).toISOString(), attempt };
-  } catch (e) { return e instanceof CloudError && e.kind === "conflict" ? { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict" } : { ok: false, message: `The upload could not be started (${kindOf(e)}). Nothing was changed. Try again.` }; }
+  } catch (e) { return e instanceof CloudError && e.kind === "conflict" && e.detail === "name_exists" ? { ok: false, message: `A file called ${p.data.name} is already in this folder. Nothing was overwritten.`, code: "name_conflict" } : { ok: false, message: `The upload could not be started (${kindOf(e)}). Nothing was changed. Try again.` }; }
 }
 
 /**

@@ -58,7 +58,7 @@ describe("diagnostic steps (FakeDrive)", () => {
     // duplicate name: browser final PUT refused, original unchanged
     const dup = await diagDuplicateStart(w.deps, w.ws); expect(dup.report.pass).toBe(true);
     let refused = false;
-    try { await uploadFileToSession(file(), dup.session!, { fetchImpl: wire(w.d), sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict"; }
+    try { await uploadFileToSession(file(), dup.session!, { fetchImpl: wire(w.d), sliceBytes: DIAG_SLICE }); } catch (e) { refused = e instanceof UploadError && e.kind === "name_conflict" && e.confirmed; }
     expect(refused).toBe(true);
     expect((await diagDuplicateVerify(w.deps, w.ws, refused, dup.baseline)).pass).toBe(true);
     expect((await diagDuplicateVerify(w.deps, w.ws, false, dup.baseline)).pass).toBe(false);
@@ -142,5 +142,88 @@ describe("R2: diagnostic safety corrections", () => {
     const r = await diagPermissions(w.deps, w.ws); expect(r.pass).toBe(false); expect(r.inconclusive).toBe(true); expect(r.reason).toMatch(/inconclusive/i);
     w.d.setPermissions(w.d.protectedRootId, { readable: true, complete: false, entries: [{ kind: "link", roles: ["read"] }] });
     const c = await diagPermissions(w.deps, w.ws); expect(c.pass).toBe(false); expect(c.inconclusive).toBeFalsy();
+  });
+});
+
+describe("closeout: an incomplete comparison of the original never passes (creation time absent in both reads)", () => {
+  it("start refused at Microsoft's own name collision, creation time absent before AND after: inconclusive, not a pass, no address", async () => {
+    const w = await world(); await uploaded(w); w.d.withholdCreatedTime = true; w.d.startConflict = "name";
+    const r = await diagDuplicateStart(w.deps, w.ws);
+    expect(r.report.pass).toBe(false); expect(r.report.inconclusive).toBe(true); expect(r.report.reason).toMatch(/creation time/); expect(r.session).toBeUndefined(); expect(w.d.activeUploadSessions).toBe(0);
+  });
+  it("final refusal path: creation time absent in the baseline and in the later read is inconclusive too, even when the browser was refused", async () => {
+    const w = await world(); await uploaded(w);
+    const dup = await diagDuplicateStart(w.deps, w.ws); expect(dup.report.pass).toBe(true);
+    const base = JSON.parse(dup.baseline!); base.createdAt = null;                                            // the baseline never had it
+    w.d.withholdCreatedTime = true;                                                                           // and the later read does not either
+    const r = await diagDuplicateVerify(w.deps, w.ws, true, JSON.stringify(base));
+    expect(r.pass).toBe(false); expect(r.inconclusive).toBe(true); expect(r.reason).toMatch(/incomplete comparison/);
+    // the complete comparison still passes, so the rule is not simply refusing everything
+    w.d.withholdCreatedTime = false;
+    expect((await diagDuplicateVerify(w.deps, w.ws, true, dup.baseline)).pass).toBe(true);
+  });
+  it("a missing eTag, cTag, revision or folder in either read is held in the same way", async () => {
+    const w = await world(); await uploaded(w);
+    const dup = await diagDuplicateStart(w.deps, w.ws);
+    for (const field of ["etag", "contentTag", "versionId", "parentId"] as const) {
+      const base = JSON.parse(dup.baseline!); base[field] = null;
+      const r = await diagDuplicateVerify(w.deps, w.ws, true, JSON.stringify(base));
+      expect([field, r.pass, r.inconclusive]).toEqual([field, false, true]);
+    }
+  });
+});
+
+describe("duplicate filename: refused at the start, refused at the final PUT, or an unrelated conflict", () => {
+  it("refused when the upload is STARTED with nameAlreadyExists: the original is checked in the same step against the baseline, no address exists", async () => {
+    const w = await world(); await uploaded(w); w.d.startConflict = "name";
+    const r = await diagDuplicateStart(w.deps, w.ws);
+    expect(r.session).toBeUndefined(); expect(r.report.pass).toBe(true); expect(r.report.reason).toMatch(/refused when the upload was started/);
+    expect(w.d.activeUploadSessions).toBe(0);
+  });
+  it("refused at the start but the original is changed meanwhile (overwritten): never a pass", async () => {
+    const w = await world(); await uploaded(w);
+    const orig = (await w.d.listChildren((await w.d.ensureFolder(w.ws.rootItemId, DIAG_FOLDER)).id, null)).items[0]!;
+    const real = w.d.createUploadSession.bind(w.d);
+    w.d.startConflict = "name";
+    w.d.createUploadSession = async (p: string, n: string) => { w.d.edit(orig.id, diagnosticBytes()); return real(p, n); };   // a new revision lands while the start is refused
+    const r = await diagDuplicateStart(w.deps, w.ws);
+    expect(r.report.pass).toBe(false);
+  });
+  it("an UNRELATED 409 at the start is not a filename collision and cannot pass; the original is untouched", async () => {
+    const w = await world(); await uploaded(w); w.d.startConflict = "other";
+    const r = await diagDuplicateStart(w.deps, w.ws);
+    expect(r.report.pass).toBe(false); expect(r.report.reason).toMatch(/not a name collision/); expect(r.session).toBeUndefined();
+  });
+  it("at the final PUT only Microsoft's nameAlreadyExists counts: an unconfirmed or different 409 is not accepted by the diagnostic, while ordinary upload recovery still reads it as a name clash", async () => {
+    const w = await world(); await uploaded(w);
+    const dup = await diagDuplicateStart(w.deps, w.ws);
+    const reply = (json: Record<string, unknown> | undefined): typeof fetch => (async () => new Response(json ? JSON.stringify(json) : "", { status: 409 })) as typeof fetch;
+    for (const [json, confirmed] of [[{ error: { code: "nameAlreadyExists" } }, true], [{ error: { code: "resourceLocked" } }, false], [undefined, false]] as const) {
+      let err: UploadError | null = null;
+      try { await uploadFileToSession(file(), dup.session!, { fetchImpl: reply(json as Record<string, unknown> | undefined), sliceBytes: DIAG_SLICE }); } catch (e) { err = e as UploadError; }
+      expect(err).toBeInstanceOf(UploadError); expect(err!.kind).toBe("name_conflict"); expect(err!.confirmed).toBe(confirmed);
+    }
+  });
+});
+
+describe("Protected permissions in the diagnostic: the same decision as every real Protected operation", () => {
+  const PERM = (id: string, roles: string[]) => ({ permissionId: id, roles });
+  const fixture = [
+    { kind: "siteGroup" as const, id: "3", source: "v2" as const, ...PERM("p1", ["owner"]) }, { kind: "user" as const, source: "legacy" as const, ...PERM("p1", ["owner"]) },
+    { kind: "group" as const, id: OWNER, source: "v2" as const, ...PERM("p2", ["owner"]) }, { kind: "siteUser" as const, id: "6", source: "v2" as const, ...PERM("p2", ["owner"]) }, { kind: "user" as const, id: OWNER, source: "legacy" as const, ...PERM("p2", ["owner"]) },
+    { kind: "link" as const, source: "v2" as const, linkScope: "existingAccess", linkType: "unknown", ...PERM("p3", ["read"]) },
+  ];
+  it("held as inconclusive (naming the missing owner evidence, no ids) until the owner records the site group and principal; then it passes, and an extra reader still fails", async () => {
+    const w = await world(); await uploaded(w); await diagCopy(w.deps, w.ws);
+    w.d.setPermissions(w.d.protectedRootId, { readable: true, complete: false, entries: fixture });
+    w.d.setPermissions((await w.d.listChildren(w.d.protectedRootId, null)).items[0]!.id, { readable: true, complete: false, entries: fixture });
+    const held = await diagPermissions(w.deps, w.ws);
+    expect(held.pass).toBe(false); expect(held.inconclusive).toBe(true); expect(held.reason).toMatch(/Owner evidence missing/); expect(held.reason).not.toContain(OWNER);
+    const evidence = { ...w.deps, protectedOwnerIds: [OWNER, "sitegroup:3", `siteprincipal:6=${OWNER}`] };
+    const ok = await diagPermissions(evidence, w.ws);
+    expect(ok.pass, ok.reason).toBe(true); expect(ok.reason).toMatch(/owner principals appear/); expect(ok.reason).not.toContain(OWNER);
+    const prot = (await w.d.listChildren(w.d.protectedRootId, null)).items[0]!.id;
+    w.d.setPermissions(prot, { readable: true, complete: false, entries: [...fixture, { kind: "group", id: "staff-group", source: "v2", permissionId: "p9", roles: ["read"] }] });
+    expect((await diagPermissions(evidence, w.ws)).pass).toBe(false);
   });
 });

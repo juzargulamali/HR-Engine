@@ -12,7 +12,7 @@ import { SHARING_REVOKED_TEXT } from "@/lib/inventory/xshare";
 import { receiptResultWords } from "@/lib/inventory/transfer-view";
 import { returnResultLine } from "@/lib/inventory/workspace";
 import {
-  ADJUST_WORDS, KIND_CONFIG, formatInZone, localToUtcIso, nowLocalInput, parseLines, sourceFor, summaryRows, validateInput,
+  ADJUST_WORDS, KIND_CONFIG, formatInZone, localToUtcIso, nowLocalInput, notInTheFuture, parseLines, receiptLinesFromReviewed, sourceFor, summaryRows, validateInput,
   type AdjustAction, type LineDraft, type MovementInput, type MovementKind, type ReturnFrom, type SummaryInput,
 } from "@/lib/inventory/stock-movements";
 import { LinesEditor, type HeldSource } from "./lines-editor";
@@ -205,11 +205,13 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
     if (expectedArrival && !toIso(expectedArrival)) return { error: "The expected arrival is not a valid date and time" };
     if (isRental && rentalDeadline && !toIso(rentalDeadline)) return { error: "The rental return deadline is not a valid date and time" };
     const expIso = toIso(expectedReturn);
-    if (expIso && new Date(expIso).getTime() <= Date.now()) return { error: "The expected return must be in the future" };
+    if (expIso && notInTheFuture(expIso)) return { error: "The expected return must be in the future" };
     const arrIso = toIso(expectedArrival);
-    if (arrIso && new Date(arrIso).getTime() <= Date.now()) return { error: "The expected arrival must be in the future" };
+    if (arrIso && notInTheFuture(arrIso)) return { error: "The expected arrival must be in the future" };
+    const reviewed = kind === "receive_transfer" && receiveAll && transfer ? receiptLinesFromReviewed(transfer.held) : null;
+    if (kind === "receive_transfer" && receiveAll && transfer && !reviewed) return { error: "Nothing is in transit for this transfer any more. Reload to see what is left." };
     const input: MovementInput = {
-      kind, companyId, key, locationId: kind === "project_transfer" ? null : effectiveLocationId || null, lines: parsed.lines, note: note.trim() || undefined,
+      kind, companyId, key, locationId: kind === "project_transfer" ? null : effectiveLocationId || null, lines: reviewed ?? parsed.lines, note: note.trim() || undefined,
       employeeId: (kind === "issue" || (kind === "return" && returnFrom === "employee") || ((kind === "consume" || kind === "return_unused") && usedBy === "employee")) ? employee?.id : undefined,
       projectId: (kind === "dispatch" || kind === "project_transfer" || (kind === "return" && returnFrom === "project") || ((kind === "consume" || kind === "return_unused") && usedBy === "project")) ? (projectId || undefined) : undefined,
       toProjectId: kind === "project_transfer" ? (toProjectId || undefined) : undefined,
@@ -217,6 +219,7 @@ export function MovementForm({ kind, services, context, initial, onClose, onReco
       expectedReturnAt: expIso,
       toLocationId: kind === "transfer" ? (toLocationId || undefined) : undefined,
       transferId: kind === "receive_transfer" ? (transferId || undefined) : undefined,
+      receiveAll: undefined,
       carrier: kind === "transfer" ? carrier.trim() || undefined : undefined,
       reference: kind === "transfer" ? reference.trim() || undefined : undefined,
       expectedAt: kind === "transfer" ? arrIso : undefined,

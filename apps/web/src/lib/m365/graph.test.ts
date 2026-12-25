@@ -190,3 +190,22 @@ describe("graph adapter: address bound to metadata (Round 2)", () => {
     await expect(adapter.issueBoundAddress("i1", "current:C1")).rejects.toThrow(/does not point at Microsoft/);
   });
 });
+
+describe("graph adapter: a 409 on upload start or copy is a filename collision only when Microsoft says so", () => {
+  it("nameAlreadyExists is a confirmed name collision; any other 409 (a lock, a limit, no body) is a different conflict, and the body is never echoed", async () => {
+    for (const [body, detail] of [[{ error: { code: "nameAlreadyExists", message: "SECRET-TOKEN" } }, "name_exists"], [{ error: { innerError: { code: "nameAlreadyExists" } } }, "name_exists"], [{ error: { code: "resourceLocked" } }, "other_conflict"], [{}, "other_conflict"]] as const) {
+      const e = await mk(() => json(body, 409)).adapter.createUploadSession("p", "a.mp4").catch((x) => x as CloudError);
+      expect(e).toBeInstanceOf(CloudError); expect((e as CloudError).kind).toBe("conflict"); expect((e as CloudError).detail).toBe(detail); expect((e as Error).message).not.toMatch(/SECRET/);
+    }
+    const unreadable = await mk(() => new Response("<html>", { status: 409 })).adapter.createUploadSession("p", "a.mp4").catch((x) => x as CloudError);
+    expect((unreadable as CloudError).detail).toBe("other_conflict");
+  });
+  it("the protected copy distinguishes them the same way", async () => {
+    const item = { id: "i1", name: "a.mp4", file: {}, cTag: "c-new", parentReference: { id: "p", driveId: "drive-1" } };
+    for (const [code, detail] of [["nameAlreadyExists", "name_exists"], ["activityLimitReached", "other_conflict"]] as const) {
+      const { adapter } = mk((c) => c.method === "POST" ? json({ error: { code } }, 409) : json(item));
+      const e = await adapter.startCopy("i1", "current:c-new", "dest", "n.mp4").catch((x) => x as CloudError);
+      expect((e as CloudError).detail, JSON.stringify(e)).toBe(detail);
+    }
+  });
+});

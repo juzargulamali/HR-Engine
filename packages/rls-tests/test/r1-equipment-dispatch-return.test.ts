@@ -93,31 +93,29 @@ describe("R1 equipment: release with an invalid line, partial dispatch and compl
       await completeProject(r.project);
       expect(await movements()).toBe(before);                                       // completion posts no movement: nothing returned, nothing written off
       expect(await held(a)).toMatchObject({ onproj: "4.000" });                      // the 4 dispatched units are still on the project
-      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["open qty=10 reserved=4 out=4 back=0"] });   // unused 6 released, 4 outstanding
+      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["cancelled qty=10 reserved=4 out=4 back=0"] });   // Batch 2 (row 100): the unused 6 is closed with the project (line cancelled, nothing returned or lost); the request stays in progress while the 4 are out
     });
 
-    it("DEFECT: after the 4 come back, a line of 10 that was partly dispatched and trimmed keeps the request in_progress for ever (nothing in the data says it is finished)", async () => {
+    it("FIXED in Batch 2 (row 100): after the 4 come back, a line of 10 that was partly dispatched and closed with the project settles the request as closed", async () => {
       const a = await newItem(); await stock(a, 20);
       const r = await submitted(U.pm, [{ item: a, qty: 10 }]);
       await dispatch(r.project, r.req, a, 4);
       await completeProject(r.project);
       await giveBack(U.wh, r.project, a, 4);
       expect(await held(a)).toMatchObject({ onproj: "0.000" });                      // everything that went out is back
-      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["open qty=10 reserved=4 out=4 back=4"] });
+      expect(await state(r.req)).toEqual({ request: "closed", lines: ["cancelled qty=10 reserved=4 out=4 back=4"] });
       expect(await num(`select count(*) n from inv_reservations where request_line_id = '${r.lines[0]}' and status = 'active'`)).toBe(0);   // no live reservation, no outstanding unit
-      // the refresh function (stock functions, inv_refresh_request_status) counts the line as unfilled because dispatched 4 < qty 10
-      expect((await admin<Row>(`select inv_refresh_request_status('${r.req}') v`))[0]!.v).toBe("in_progress");   // (run as the database owner: the function is closed to clients)
+      expect((await admin<Row>(`select inv_refresh_request_status('${r.req}') v`))[0]!.v).toBe("closed");   // the refresh settles after cancelled lines (run as the database owner: the function is closed to clients)
     });
 
-    it("OK: reducing the line to what was sent (an existing authorised step, allowed even after project completion) lets the request close", async () => {
+    it("OK: after project completion no manual step is needed: the request closes when the sent equipment is back (reducing a closed line is refused)", async () => {
       const a = await newItem(); await stock(a, 20);
       const r = await submitted(U.pm, [{ item: a, qty: 10 }]);
       await dispatch(r.project, r.req, a, 4);
       await completeProject(r.project);
-      await call(U.pm, `inv_update_request_line('${r.lines[0]}', 4)`);
-      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["open qty=4 reserved=4 out=4 back=0"] });   // updating alone does not refresh the status
+      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["cancelled qty=10 reserved=4 out=4 back=0"] });
       await giveBack(U.wh, r.project, a, 4);
-      expect(await state(r.req)).toEqual({ request: "closed", lines: ["open qty=4 reserved=4 out=4 back=4"] });
+      expect(await state(r.req)).toEqual({ request: "closed", lines: ["cancelled qty=10 reserved=4 out=4 back=4"] });
     });
 
     it("OK: releasing the unused reservation then reducing the line works before completion too; the request closes on the return", async () => {
@@ -139,22 +137,17 @@ describe("R1 equipment: release with an invalid line, partial dispatch and compl
       await dispatch(r.project, r.req, c, 4);
       await completeProject(r.project);
       await giveBack(U.wh, r.project, a, 5); await giveBack(U.wh, r.project, c, 4);
-      expect((await state(r.req)).request).toBe("in_progress");                      // stuck until the remainder is resolved
-      await call(U.pm, `inv_cancel_request_line('${r.lines[1]}', 'rest not needed')`);
+      // Batch 2 (row 100): completion already closed the unsent remainder of the partial line, so the request settles on the last return without a manual cancel
       expect(await state(r.req)).toEqual({ request: "closed", lines: ["open qty=5 reserved=5 out=5 back=5", "cancelled qty=10 reserved=4 out=4 back=4"] });
     });
 
-    it("DEFECT: cancelling the ONLY (partly dispatched, fully returned) line leaves the request in_progress with every line cancelled (the refresh returns early when no live line is left)", async () => {
+    it("FIXED in Batch 2 (row 100): the ONLY (partly dispatched, fully returned) line closed with the project leaves the request closed, not in_progress with every line cancelled", async () => {
       const a = await newItem(); await stock(a, 20);
       const r = await submitted(U.pm, [{ item: a, qty: 10 }]);
       await dispatch(r.project, r.req, a, 4);
       await completeProject(r.project);
       await giveBack(U.wh, r.project, a, 4);
-      await call(U.pm, `inv_cancel_request_line('${r.lines[0]}', 'rest not needed')`);
-      expect(await state(r.req)).toEqual({ request: "in_progress", lines: ["cancelled qty=10 reserved=4 out=4 back=4"] });
-      // the only way out left is cancelling the whole request: it ends 'cancelled', never 'closed', although everything came back
-      await call(U.pm, `inv_cancel_request('${r.req}', 'finished')`);
-      expect((await state(r.req)).request).toBe("cancelled");
+      expect(await state(r.req)).toEqual({ request: "closed", lines: ["cancelled qty=10 reserved=4 out=4 back=4"] });
     });
 
     it("OK: no function named inv_complete_request exists; the closing paths are the return, the line cancel / qty change, and the request cancel", async () => {
@@ -163,7 +156,7 @@ describe("R1 equipment: release with an invalid line, partial dispatch and compl
   });
 
   describe("C: a Tracker hardware line the request cannot take (retired stock item)", () => {
-    it("DEFECT: the whole release fails and rolls back (no request, no line released); the error names the item but not the plan line; removing the bad line and retrying adds no duplicate", async () => {
+    it("OK (Batch 2, row 100): the whole release fails and rolls back (no request, no line released); the error names the plan line AND the item; removing the bad line and retrying adds no duplicate", async () => {
       const p = await proj(U.pm2);
       const x = await newItem(), y = await newItem(), z = await newItem();
       const it = await saveItem(U.pm2, p, "Wall");
@@ -173,8 +166,9 @@ describe("R1 equipment: release with an invalid line, partial dispatch and compl
       await admin(`update inv_items set status = 'retired' where id = '${y}'`);
       const yName = (await admin<Row>(`select name from inv_items where id = '${y}'`))[0]!.name;
       const msg = await fails(release(U.pm2, p));
-      expect(msg).toBe(`${yName} is retired and cannot be requested`);            // names the stock item, not "L0002" or the deliverable; it is an error, not an entry in "skipped"
-      expect(msg).not.toMatch(/L000\d/);
+      expect(msg).toContain(yName);                                                   // names the stock item and (Batch 2) the exact plan line; it is an error, not an entry in "skipped"
+      expect(msg).toMatch(/Line L0002 \(line y retired\)/);
+      expect(msg).toMatch(/nothing was released/);
       expect(await reqCount(p)).toBe(0);                                              // all-or-nothing: even the draft request and the good line x are rolled back
       expect(await reqLines(p)).toHaveLength(0);
       expect(await admin(`select 1 from proj_dp_lines where project_id = '${p}' and (released_at is not null or request_line_id is not null)`)).toHaveLength(0);

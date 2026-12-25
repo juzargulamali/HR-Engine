@@ -270,13 +270,17 @@ export async function reorderQuotation(opportunityId: string, proposalId: string
 }
 
 /** Requests approval of THIS version (crm_quote_request_approval). A waiting request for an older version is withdrawn first. */
-export async function requestQuotationApproval(opportunityId: string, proposalId: string): Promise<ActionState> {
+export async function requestQuotationApproval(opportunityId: string, proposalId: string): Promise<ActionState & { blockedBy?: string }> {
   if (![opportunityId, proposalId].every((x) => uuid.safeParse(x).success)) return { error: "Missing estimate." };
   // Inherited terms must have been replaced by a person first (refused otherwise), so the approval is bound to what will actually be finalised.
   const formatError = await ensureEstimateFormat(proposalId);
   if (formatError) return { error: formatError };
   const { error } = await (await db()).rpc("crm_quote_request_approval", { p_proposal: proposalId });
-  if (error) return fail(error.message);
+  if (error) {
+    // Another request on this enquiry is waiting: the message already names it; its estimate is on the same enquiry, so the person who asked can open it.
+    const blocking = /(?:^|;)proposal=([0-9a-f-]{36})/.exec(error.hint ?? "");
+    return { ...fail(error.message), ...(blocking && blocking[1] !== proposalId ? { blockedBy: blocking[1] } : {}) };
+  }
   refresh(opportunityId, proposalId);
   return { error: null };
 }

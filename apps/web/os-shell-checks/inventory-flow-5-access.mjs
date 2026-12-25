@@ -325,9 +325,13 @@ if (run("B5")) {
     await R.as("hr1");
     await R.go("/inventory/stock?action=receive");
     await R.panel().waitFor();
-    const opts = await R.panel().getByLabel("Receive into", { exact: true }).locator("option").allTextContents();
-    console.log("   locations offered:", opts.join(" | "));
+    // One place this person may work at is SHOWN as a fixed output, not asked for; a picker appears only when there are several options.
+    const fixed = R.panel().locator('output[data-testid="fixed-location"]');
+    const picker = R.panel().getByLabel("Receive into", { exact: true });
+    const opts = (await fixed.count()) === 1 ? [await fixed.innerText()] : await picker.locator("option").allTextContents();
+    console.log("   locations offered:", (await fixed.count()) === 1 ? "fixed display" : "picker", "|", opts.join(" | "));
     check(opts.some((o) => /Dubai/.test(o)) && !opts.some((o) => /Riyadh|Poznan/.test(o)), "only Dubai is offered");
+    check((await fixed.count()) === 1 || (await picker.locator("option").count()) > 1, "a fixed display for one warehouse, the picker only for several");
     const ruh = await rpc("hr1", "inv_receive_stock", { p_company_id: AE, p_location_id: RUH, p_key: `b5-${Date.now()}`, p_lines: [{ item_id: HDMI, qty: 1 }] });
     check(ruh.status >= 400 && /not set up to work at this location|work at/i.test(refusal(ruh)), "Riyadh refused in words: " + refusal(ruh)); console.log("   Riyadh:", refusal(ruh));
     const out = await rpc("hr1", "inv_transfer_dispatch", { p_company_id: AE, p_from_location_id: RUH, p_to_location_id: DXB, p_key: `b5t-${Date.now()}`, p_lines: [{ item_id: HDMI, qty: 1 }] });
@@ -418,7 +422,8 @@ if (run("B7")) {
     try {
       await hr1.goto(`${BASE}/inventory/stock?action=receive`, { waitUntil: "networkidle" });
       const panel = hr1.locator("aside[role=dialog]"); await panel.waitFor();
-      await panel.getByLabel("Receive into", { exact: true }).selectOption({ label: "Dubai" });
+      if ((await panel.locator('output[data-testid="fixed-location"]').count()) === 0) await panel.getByLabel("Receive into", { exact: true }).selectOption({ label: "Dubai" });
+      else check(/Dubai/.test(await panel.locator('output[data-testid="fixed-location"]').innerText()), "the fixed location is Dubai");
       const box = panel.getByLabel("Search for an item or unit to add");
       await box.fill("HDMI");
       const results = panel.getByRole("list", { name: "Search results" }); await results.waitFor();
