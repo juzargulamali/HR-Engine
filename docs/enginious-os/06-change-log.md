@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-26 Dubai (Microsoft 365 live Open and Download correction) | no pull request (LOCAL candidate on main `2cce1000`) | no migration, no SQL change
+* **Facts kept apart.** Merged: nothing of this change. Required CI: none on this head. Hosted database: not touched. Production: not verified. Live Graph: not contacted; the live cause is Unverified. Tracker link not reachable from the container.
+* **What changed.** `graph.ts` `issueBoundAddress` keeps address and revision evidence in ONE response and tries two supported request shapes (select with the annotation, plain item response), refusing an inconsistent id, incomplete metadata or an untrusted address; `boundOpen.ts` shows only an allowlisted reason code. A first attempt that used a bracketed `/content` redirect was withdrawn after independent QA. Details, retest steps and limits: `modules/m365-owner-deployment-and-rollback.md` section 4.7. Tests: `graph.test.ts` (7 failed first), new `boundOpen.test.ts`.
+
 ### 2026-12-29 (FOUND-07 recovery: a refused deletion reports roles and links truthfully) | no pull request (LOCAL, continues from `55cddec7`) | no migration, no SQL change
 * **Facts kept apart.** Merged: nothing. Required CI: none on this head. Hosted database: not touched. Production: not verified. Tracker link not reachable from the container; the handoff `Session-B-FOUND-07-Recovery.md` was used.
 * **Defect (reproduced offline with the actual action, `users.test.ts`).** After a refused deletion (historical foreign key) whose restore of the roles was itself refused, the readback returned the same instants spelled `+00:00`; a strict string comparison missed both, so two roles stayed ended while the page said "Nothing was changed". Also, an employee link another administrator re-pointed after our unlink was only inferred from an empty relink answer, and an unlink that threw before commit with no other writer was reported as another administrator's change.

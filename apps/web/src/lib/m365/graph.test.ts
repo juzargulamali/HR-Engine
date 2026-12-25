@@ -191,6 +191,107 @@ describe("graph adapter: address bound to metadata (Round 2)", () => {
   });
 });
 
+describe("graph adapter: Open and Download keep the address and the revision evidence in ONE Microsoft answer", () => {
+  const full = (cTag: string, extra: Record<string, unknown> = {}) => ({ id: "i1", name: "brief.pdf", file: {}, cTag, eTag: "E1", parentReference: { id: "p", driveId: "drive-1" }, size: 27000, ...extra });
+  const DL = "https://contoso.sharepoint.com/sites/x/_layouts/15/download.aspx?UniqueId=u&tempauth=SECRET-TEMP";
+  const shape = (u: string) => (u.includes("downloadUrl") ? "A" : "B");
+  const both = (a: () => Response, b: () => Response) => mk((c) => (shape(c.url) === "A" ? a() : b()));
+  const reasonOf = async (adapter: ReturnType<typeof mk>["adapter"]) => ((await adapter.issueBoundAddress("i1", "current:C1").catch((e) => e)) as CloudError);
+  it("shape A (select naming the annotation) is one call; the plain item response (shape B) is the second supported shape and is again ONE answer; the /content redirect is never used for a current revision", async () => {
+    const a = mk(() => json(full("C1", { "@microsoft.graph.downloadUrl": DL })));
+    expect((await a.adapter.issueBoundAddress("i1", "current:C1")).address).toContain("contoso.sharepoint.com"); expect(a.calls).toHaveLength(1);
+    for (const [label, annotated] of [["no annotation in A", () => json(full("C1"))], ["A refused (400)", () => new Response("{}", { status: 400 })], ["A server error", () => new Response("", { status: 500 })], ["A unreadable", () => new Response("<html>", { status: 200 })]] as const) {
+      const w = both(annotated, () => json(full("C1", { "@microsoft.graph.downloadUrl": DL })));
+      const b = await w.adapter.issueBoundAddress("i1", "current:C1");
+      expect(b.item.versionId, label).toBe("current:C1");
+      expect(w.calls.map((c) => shape(c.url)), label).toEqual(["A", "B"]); expect(w.calls.some((c) => c.url.includes("/content")), label).toBe(false);
+      expect(w.calls.every((c) => c.auth === "Bearer SECRET-TOKEN")).toBe(true);
+    }
+    const legacy = mk(() => json(full("C1", { "@content.downloadUrl": DL })));
+    expect((await legacy.adapter.issueBoundAddress("i1", "current:C1")).address).toContain("contoso.sharepoint.com");
+  });
+  it("QA scenario: metadata that agrees before and after a redirect proves nothing, so an address is NEVER taken from a separate request: with no address in either answer nothing is issued and no /content request is made", async () => {
+    const w = mk(() => json(full("C1")));
+    const e = await reasonOf(w.adapter);
+    expect(e.kind).toBe("unavailable"); expect(e.detail).toBe("no_address"); expect(w.calls.some((c) => c.url.includes("/content"))).toBe(false);
+  });
+  it("an answer for a different item, or with incomplete evidence, is refused: wrong id never retried; missing cTag, size, eTag, parent or file facet gives metadata_incomplete", async () => {
+    const wrong = mk(() => json(full("C1", { id: "other", "@microsoft.graph.downloadUrl": DL })));
+    expect((await reasonOf(wrong.adapter)).detail).toBe("metadata_mismatch"); expect(wrong.calls).toHaveLength(1);
+    const otherDrive = mk(() => json(full("C1", { parentReference: { id: "p", driveId: "drive-9" }, "@microsoft.graph.downloadUrl": DL })));
+    expect((await reasonOf(otherDrive.adapter)).detail).toBe("metadata_mismatch");
+    for (const drop of ["cTag", "size", "eTag", "parentReference", "file"]) {
+      const o = full("C1", { "@microsoft.graph.downloadUrl": DL }) as Record<string, unknown>; delete o[drop];
+      const w = mk(() => json(o)); const e = await reasonOf(w.adapter);
+      expect(e.detail, drop).toBe("metadata_incomplete"); expect(w.calls.some((c) => c.url.includes("/content"))).toBe(false);
+    }
+    const noId = mk(() => json({ name: "x", "@microsoft.graph.downloadUrl": DL })); expect((await reasonOf(noId.adapter)).detail).toBe("metadata_incomplete");
+  });
+  it("a changed revision is a conflict and no second request is made; folder or shortcut is not_found; not found, throttled and refused keep their kinds", async () => {
+    const changed = mk(() => json(full("C2", { "@microsoft.graph.downloadUrl": DL })));
+    expect((await reasonOf(changed.adapter)).kind).toBe("conflict"); expect(changed.calls).toHaveLength(1);
+    expect((await reasonOf(mk(() => json(full("C1", { file: undefined, folder: {}, "@microsoft.graph.downloadUrl": DL }))).adapter)).kind).toBe("not_found");
+    for (const [status, kind] of [[404, "not_found"], [429, "throttled"], [403, "forbidden"]] as const) {
+      const r = mk(() => new Response("", { status })); expect((await reasonOf(r.adapter)).kind).toBe(kind); expect(r.calls).toHaveLength(1);
+    }
+  });
+  it("an address that does not point at Microsoft is refused outright in either shape and never worked around", async () => {
+    for (const w of [mk(() => json(full("C1", { "@microsoft.graph.downloadUrl": "https://evil.example/dl" }))), both(() => json(full("C1")), () => json(full("C1", { "@content.downloadUrl": "http://contoso.sharepoint.com/dl" })))]) {
+      const e = await reasonOf(w.adapter); expect(e.detail).toBe("address_untrusted"); expect(e.message).toMatch(/does not point at Microsoft/);
+    }
+  });
+  it("explicit contradictions in answer A are judged BEFORE missing evidence and are never retried, even when A also lacks eTag or size and answer B looks valid", async () => {
+    const good = () => json(full("C1", { "@microsoft.graph.downloadUrl": DL }));
+    const contradictions: [string, Record<string, unknown>, string, string][] = [
+      ["changed revision", { cTag: "C2" }, "kind", "conflict"],
+      ["different drive", { parentReference: { id: "p", driveId: "drive-9" } }, "detail", "metadata_mismatch"],
+      ["unsafe address", { "@microsoft.graph.downloadUrl": "https://evil.example/dl" }, "detail", "address_untrusted"],
+      ["folder", { folder: {}, file: undefined }, "kind", "not_found"],
+      ["shortcut", { remoteItem: {}, file: undefined }, "kind", "not_found"],
+      ["different item id", { id: "other" }, "detail", "metadata_mismatch"],
+    ];
+    for (const [label, bad, field, want] of contradictions) {
+      for (const missing of ["eTag", "size"]) {
+        const a = { ...full("C1", { "@microsoft.graph.downloadUrl": DL }), ...bad } as Record<string, unknown>; delete a[missing];
+        const w = both(() => json(a), good);
+        const e = await reasonOf(w.adapter);
+        expect((e as unknown as Record<string, unknown>)[field], `${label} without ${missing}`).toBe(want);
+        expect(w.calls, `${label} without ${missing}: no second request`).toHaveLength(1);
+      }
+    }
+  });
+  it("the drive must be stated by the answer that issues the address: missing drive identity is incomplete (never filled in from configuration), and a genuinely incomplete answer A still recovers through a complete answer B", async () => {
+    const noDrive = (): Response => { const o = full("C1", { "@microsoft.graph.downloadUrl": DL }) as Record<string, any>; o.parentReference = { id: "p" }; return json(o); };
+    const w = mk(() => noDrive()); const e = await reasonOf(w.adapter);
+    expect(e.detail).toBe("metadata_incomplete"); expect(w.calls).toHaveLength(2);
+    for (const drop of ["eTag", "size", "cTag"]) {
+      const a = full("C1", { "@microsoft.graph.downloadUrl": DL }) as Record<string, unknown>; delete a[drop];
+      const r = both(() => json(a), () => json(full("C1", { "@microsoft.graph.downloadUrl": DL })));
+      expect((await r.adapter.issueBoundAddress("i1", "current:C1")).item.versionId, drop).toBe("current:C1"); expect(r.calls).toHaveLength(2);
+    }
+    expect((await mk(() => noDrive()).adapter.issueBoundAddress("i1", "current:C1").catch(() => "refused"))).toBe("refused");
+  });
+  it("a network failure is a fixed reason: on the first request address_request_failed; on the SECOND request the ORIGINAL safe diagnostic is kept; refusal and throttling keep their kinds", async () => {
+    const down = mk(() => { throw new TypeError("fetch failed https://x/y?tempauth=SECRET"); });
+    const e1 = await reasonOf(down.adapter); expect(e1.kind).toBe("unavailable"); expect(e1.detail).toBe("address_request_failed"); expect(e1.message).not.toMatch(/SECRET|tempauth/);
+    const timeout = mk(() => { const x = new Error("t"); x.name = "TimeoutError"; throw x; });
+    const e2 = await reasonOf(timeout.adapter); expect(e2.kind).toBe("timeout"); expect(e2.detail).toBe("address_request_failed");
+    let n = 0;
+    for (const original of [() => json(full("C1")), () => new Response("{}", { status: 400 })]) {
+      n = 0; const w = mk((c) => { if (++n === 1) return original(); throw new TypeError("fetch failed"); });
+      const e = await reasonOf(w.adapter); expect(e.detail, "original kept").toBe(original().status === 400 ? "metadata_refused_4xx" : "no_address");
+    }
+    n = 0; const thr = mk(() => (++n === 1 ? json(full("C1")) : new Response("", { status: 429 })));
+    expect((await reasonOf(thr.adapter)).kind).toBe("throttled");
+  });
+  it("when the second attempt also fails, the ORIGINAL failure and its code are the ones reported", async () => {
+    const w = both(() => new Response("{}", { status: 400 }), () => new Response("", { status: 500 }));
+    expect((await reasonOf(w.adapter)).detail).toBe("metadata_refused_4xx");
+    const v = both(() => json(full("C1")), () => new Response("", { status: 500 }));
+    expect((await reasonOf(v.adapter)).detail).toBe("no_address");
+  });
+});
+
 describe("graph adapter: a 409 on upload start or copy is a filename collision only when Microsoft says so", () => {
   it("nameAlreadyExists is a confirmed name collision; any other 409 (a lock, a limit, no body) is a different conflict, and the body is never echoed", async () => {
     for (const [body, detail] of [[{ error: { code: "nameAlreadyExists", message: "SECRET-TOKEN" } }, "name_exists"], [{ error: { innerError: { code: "nameAlreadyExists" } } }, "name_exists"], [{ error: { code: "resourceLocked" } }, "other_conflict"], [{}, "other_conflict"]] as const) {
