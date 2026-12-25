@@ -892,7 +892,7 @@ describe("Inventory stock core", () => {
     const dispatchT = (user: string, from: string, to: string, lines: unknown[], expected: string | null = fut(2), company = CO.uae) =>
       call<Row>(user, `inv_transfer_dispatch('${company}', '${from}', '${to}', '${key()}', ${j(lines)}, ${expected ? `'${expected}'` : "null"}, 'DHL', 'WB-1')`);
     const receiveT = (user: string, transfer: string, lines: unknown[] | null = null, company = CO.uae) =>
-      call<Row>(user, `inv_transfer_receive('${company}', '${transfer}', '${key()}', ${lines ? j(lines) : "null"})`);
+      call<Row>(user, `inv_transfer_receive('${company}', '${transfer}', '${key()}', ${lines ? j(lines) : `'{"all": true}'::jsonb`})`);
 
     it("sets up adapters, kits and substitutes as stock", async () => {
       const r = await receive(U.opDubai, CO.uae, L.dubai!, [{ item_id: IT.adapter, qty: 4, serials: ["AD-1", "AD-2", "AD-3", "AD-4"], bin_id: L.binA1 },
@@ -987,7 +987,7 @@ describe("Inventory stock core", () => {
       await fails(U.ksaFounder, `select inv_set_company_sharing('${CO.ksa}', '${CO.ksa}', true)`, /does not need to authorise itself/);
       await commit(U.ksaFounder, `select inv_set_company_sharing('${CO.ksa}', '${CO.uae}', true, 'Truss for the UAE show')`);
       const r = await send();
-      await call(U.opDubai, `inv_transfer_receive('${CO.uae}', '${r.transfer_id}', '${key()}')`);
+      await call(U.opDubai, `inv_transfer_receive('${CO.uae}', '${r.transfer_id}', '${key()}', '{\"all\": true}'::jsonb)`);
       expect(await unit(truss)).toMatchObject({ company_id: CO.ksa, location_id: L.dubai, custody_kind: "warehouse" });     // moving never changes the owner
     });
     it("shows the sharing record to founders and access managers of the two companies only", async () => {

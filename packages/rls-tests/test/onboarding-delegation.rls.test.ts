@@ -81,7 +81,7 @@ describe("Onboarding: which account can do which action (isolated accounts)", ()
   it("ASSIGN A ROLE, what stays refused: privileged roles (hr_admin, finance, ceo, cto, sys_admin) for HR Admin, scoped System Administrator, access manager and founder; 'all companies', a country scope, an already-revoked row; the unscoped System Administrator keeps every role", async () => {
     for (const who of ["hrOnly", "scopedSys", "accessMgr", "founder"] as const) {
       for (const role of ["hr_admin", "finance", "ceo", "cto", "sys_admin"]) {
-        expect(await addRole(U[who], U.t1, role, A), `${who} must not give ${role}`).toMatch(/row-level security/);
+        expect(await addRole(U[who], U.t1, role, A), `${who} must not give ${role}`).toMatch(/row-level security|Only the CEO or CTO can appoint/);
       }
       expect(await addRole(U[who], U.t1, "employee", null), `${who}: not for all companies`).toMatch(/row-level security/);
     }

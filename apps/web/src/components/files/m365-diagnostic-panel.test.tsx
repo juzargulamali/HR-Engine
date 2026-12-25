@@ -22,11 +22,20 @@ describe("M365DiagnosticPanel", () => {
   it("the duplicate step stores the server's baseline and hands it back to the check (never invents one)", async () => {
     a.avail.mockResolvedValue(true);
     a.startDup.mockResolvedValue({ ok: true, report: { step: "duplicate", pass: true, reason: "A second upload address was created." }, session: { address: "https://up.example/s", expiresAt: null }, baseline: "BASELINE-JSON" });
-    a.up.mockRejectedValue(new UploadError("name_conflict", "exists"));
+    a.up.mockRejectedValue(new UploadError("name_conflict", "exists", true));
     a.verifyDup.mockResolvedValue({ ok: true, report: { step: "duplicate", pass: true, reason: "Unchanged." } });
     render(<M365DiagnosticPanel opportunityId="o" />);
     fireEvent.click(await screen.findByRole("button", { name: "4. Duplicate-name test" }));
     await waitFor(() => expect(a.verifyDup).toHaveBeenCalledWith("o", true, "BASELINE-JSON"));
+  });
+  it("a 409 that Microsoft did not confirm as nameAlreadyExists is not reported to the check as a refused duplicate", async () => {
+    a.avail.mockResolvedValue(true);
+    a.startDup.mockResolvedValue({ ok: true, report: { step: "duplicate", pass: true, reason: "A second upload address was created." }, session: { address: "https://up.example/s", expiresAt: null }, baseline: "BASELINE-JSON" });
+    a.up.mockRejectedValue(new UploadError("name_conflict", "exists", false));
+    a.verifyDup.mockResolvedValue({ ok: true, report: { step: "duplicate", pass: false, reason: "not refused" } });
+    render(<M365DiagnosticPanel opportunityId="o" />);
+    fireEvent.click(await screen.findByRole("button", { name: "4. Duplicate-name test" }));
+    await waitFor(() => expect(a.verifyDup).toHaveBeenCalledWith("o", false, "BASELINE-JSON"));
   });
   it("an inconclusive report is shown as INCONCLUSIVE, not PASS or FAIL", async () => {
     a.avail.mockResolvedValue(true);

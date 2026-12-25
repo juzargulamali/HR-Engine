@@ -49,7 +49,7 @@ await step("set-up (through the real functions): a PL-owned truss is counted in 
   asDb(8, `select inv_confirm_count('${PL}', '${count}', '${key("cnt")}')`);
   asDb(8, `select inv_set_company_sharing('${PL}', '${AE}', true, 'local flow: truss for the Dubai show')`);
   const tr = asDb(8, `select (inv_transfer_dispatch('${PL}', '${POZ}', '${DXB}', '${key("send")}', '[{"unit_id":"${UNIT}"}]'::jsonb, '${new Date(Date.now() + 3 * 86400000).toISOString()}'))->>'transfer_id'`);
-  asDb(1, `select inv_transfer_receive('${AE}', '${tr}', '${key("recv")}')`);   // hr1@: Dubai operator of AE
+  asDb(1, `select inv_transfer_receive('${AE}', '${tr}', '${key("recv")}', '{"all": true}'::jsonb)`);   // hr1@: Dubai operator of AE
   sql(`insert into inv_company_grants (user_id, company_id, capabilities, note) values ('${U(3)}', '${PL}', '{founder}', 'local flow: works for both companies')`);
   CODE = s1(`select code from inv_units where id='${UNIT}'`);
   eq(s1(`select company_id||'/'||location_id||'/'||custody_kind from inv_units where id='${UNIT}'`), `${PL}/${DXB}/warehouse`, "owned by PL, on the shelf at AE's Dubai");

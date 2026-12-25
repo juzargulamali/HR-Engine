@@ -36,8 +36,13 @@ export type UploadSession = { address: string; expiresAt: string | null };
 export type DownloadAddress = { address: string; expiresAt: string | null };
 /** A temporary address issued TOGETHER with the item metadata it belongs to (one service answer), so the caller can compare the metadata to the recorded revision and know the address opens exactly that. Never stored or logged. */
 export type BoundAddress = DownloadAddress & { item: CloudItem };
-export type PermissionEntryKind = "link" | "user" | "group" | "siteGroup" | "application" | "unknown";
-export type PermissionEntry = { kind: PermissionEntryKind; id?: string; roles: string[]; inheritedFromId?: string };
+export type PermissionEntryKind = "link" | "user" | "group" | "siteGroup" | "siteUser" | "application" | "unknown";
+/**
+ * One identity named by ONE permission. `permissionId` ties the entries of the same permission together (the same grant can be shown in several representations); `source` says whether the identity came from the
+ * current (V2) shape or the legacy one. `user`/`group` ids are Entra directory object ids; `siteUser`/`siteGroup` ids are numbers local to one SharePoint site: they are different namespaces and are never compared with each other.
+ * A link carries its `linkScope` and `linkType` as Microsoft reports them. No display name, email or login name is kept or used.
+ */
+export type PermissionEntry = { kind: PermissionEntryKind; id?: string; roles: string[]; inheritedFromId?: string; permissionId?: string; source?: "v2" | "legacy"; linkScope?: string; linkType?: string };
 /** What the service showed about one item's permissions. `readable:false` = the request failed or the body could not be read (retryable, says nothing). `complete` is true only when the listing is known to show every grant; the live adapter always reports false because it sees only what the app is shown. */
 export type PermissionsView = { readable: boolean; complete: boolean; entries: PermissionEntry[] };
 export type CopyStatus = { state: "pending" | "completed" | "failed"; resultItemId?: string };
@@ -74,7 +79,8 @@ export interface CloudFilePort {
 }
 
 export class CloudError extends Error {
-  constructor(public kind: "timeout" | "throttled" | "not_found" | "forbidden" | "conflict" | "too_large" | "unavailable" | "switched_off", message: string) { super(message); }
+  /** `detail` separates a CONFIRMED name collision ("name_exists": Microsoft said nameAlreadyExists) from any other conflict ("other_conflict"), which is never reported as a duplicate name. */
+  constructor(public kind: "timeout" | "throttled" | "not_found" | "forbidden" | "conflict" | "too_large" | "unavailable" | "switched_off", message: string, public detail?: "name_exists" | "other_conflict") { super(message); }
 }
 
 /** The one sentence shown (and returned by the server action) while real protected submission is unavailable on the live adapter. */

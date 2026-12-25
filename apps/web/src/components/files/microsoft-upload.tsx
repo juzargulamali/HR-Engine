@@ -89,6 +89,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
       const kind = e instanceof UploadError ? e.kind : "network";
       if (kind === "cancelled" || kind === "refused" || kind === "expired" || kind === "name_conflict") void Promise.resolve(adapter.abandon?.(name, file.size, attempt)).catch(() => undefined);
       if (kind === "cancelled") patch(key, { status: "cancelled", message: "Upload cancelled. Nothing was added." });
+      else if (kind === "name_conflict" && e instanceof UploadError && !e.confirmed) patch(key, { status: "failed", message: e.message });          // a conflict Microsoft did not call a duplicate name: neutral words, no rename offer
       else if (kind === "name_conflict") patch(key, { status: "clash", message: "A file with this name is already in the folder. Nothing was replaced.", suggested: suggestAlternativeName(name, []) });
       else if (kind === "refused" || kind === "expired") patch(key, { status: "failed", message: e instanceof UploadError ? e.message : "The upload did not complete." });
       else await lookAfterLoss("We could not confirm that this file arrived, so nothing was recorded and nothing was sent again. Check the files below.");

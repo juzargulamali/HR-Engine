@@ -247,6 +247,29 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(e.inputs[0]).toMatchObject({ status: "accepted", received_version: 2, outstanding_question: null });
       expect(e.inputs[0].events.map((x: Row) => x.kind)).toEqual(["requested", "received", "question", "received", "decision"]);
     });
+    it("simultaneous receipt and decision from the same reading of the input: exactly one wins, the other is told it changed (stale page), and the record stays consistent (PROJ-14)", async () => {
+      const a = await call<Row>(U.pm, `proj_dp_save_input('${P}', null, ${j({ ...fields, title: "Concurrent pack", item_id: SCREEN })}, null, 'client-key-conc1')`);
+      const v0 = (await admin<{ version: number }>(`select version from proj_trk_inputs where id = '${a.id}'`))[0]!.version;
+      // two people record the same arrival from the same page (same expected version, different keys): one version only
+      const recv = await Promise.allSettled([
+        call(U.design, `proj_dp_receive_input('${a.id}', '${F_OPEN}', 'Pack A', ${v0}, 'conc-recv-001')`),
+        call(U.pm, `proj_dp_receive_input('${a.id}', '${F_OPEN}', 'Pack A', ${v0}, 'conc-recv-002')`),
+      ]);
+      expect(recv.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(recv.find((r) => r.status === "rejected")).toMatchObject({ reason: expect.objectContaining({ message: expect.stringMatching(/changed|version|someone else|reload/i) }) });
+      expect(await count(`select 1 from proj_trk_input_events where input_id = '${a.id}' and kind = 'received'`)).toBe(1);
+      // a decision and a second receipt from the page that saw "received": only one lands
+      const v1 = (await admin<{ version: number }>(`select version from proj_trk_inputs where id = '${a.id}'`))[0]!.version;
+      const mix = await Promise.allSettled([
+        call(U.pm, `proj_dp_decide_input('${a.id}', 'accepted', 'Fine', ${v1})`),
+        call(U.design, `proj_dp_receive_input('${a.id}', '${F_OPEN}', 'Pack B', ${v1}, 'conc-recv-003')`),
+      ]);
+      expect(mix.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const st = (await admin<{ status: string; received_version: number }>(`select status, received_version from proj_trk_inputs where id = '${a.id}'`))[0]!;
+      expect(["accepted", "received"]).toContain(st.status);
+      expect(st.received_version).toBe(st.status === "accepted" ? 1 : 2);
+      await admin(`delete from proj_trk_input_events where input_id = '${a.id}'; delete from proj_trk_inputs where id = '${a.id}'`);   // leave the shared fixture as the later tests expect it
+    });
     it("records dated feedback and the resulting task on the same record", async () => {
       const t = (await admin<{ id: string }>(`select id from proj_tasks where project_id = '${P}' limit 1`))[0]!.id;
       await call(U.pm, `proj_dp_add_input_feedback('${N}', 'Client wants the red variant', null, 'fb-key-00001')`);

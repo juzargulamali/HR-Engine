@@ -79,13 +79,13 @@ export function PersonDetail({ data, tab, params }: { data: PeopleAccessData; ta
           ) : null}
 
           {active === "roles" && p.userId ? (
-            <Panel title="HR roles" description="Roles for HR, payroll, leave and approvals. Only a System Administrator can give or take them away.">
+            <Panel title="HR roles" description="Roles for HR, payroll, leave and approvals. Only a System Administrator can give or take them away. CEO and CTO posts are set only by the CEO or CTO, under Country appointments.">
               <Alert role="status" className="mb-4">HR roles give <strong>no</strong> access to Sales, Projects, Inventory or project budgets, and module access gives no HR role. Those are set under Module access.</Alert>
               <div className="flex flex-wrap gap-1.5">
                 {p.roles.map((r) => (
                   <span key={r.id} className="inline-flex items-center gap-1">
                     <Badge variant="secondary">{ROLE_LABELS[r.role]} · {roleScopeText(r, r.companyId ? companyName.get(r.companyId) : null)}</Badge>
-                    <RevokeRoleButton roleGrantId={r.id} />
+                    {r.role === "ceo" || r.role === "cto" ? <span className="text-sm text-muted-foreground">Set by the CEO or CTO</span> : <RevokeRoleButton roleGrantId={r.id} />}
                   </span>
                 ))}
                 {p.roles.length === 0 ? <span className="text-sm text-muted-foreground">No HR role yet.</span> : null}

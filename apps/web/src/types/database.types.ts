@@ -2468,6 +2468,16 @@ export interface Database {
       proj_dp_remove_line: { Args: { p_line_id: string }; Returns: undefined };
       proj_dp_delegate: { Args: { p_project_id: string; p_section: string; p_user: string | null }; Returns: undefined };
       proj_dp_release: { Args: { p_project_id: string; p_item_ids?: string[] | null }; Returns: unknown };
+      proj_dp_declare_same: { Args: { p_line_id: string; p_request_line_id: string; p_expect: Record<string, unknown> }; Returns: unknown };
+      inv_add_request_line_once: { Args: { p_client_key: string; p_request_id: string; p_item_id: string; p_qty: number; p_note?: string | null; p_expected_version?: number | null }; Returns: string };
+      is_global_founder: { Args: Record<string, never>; Returns: boolean };
+      is_protected_founder: { Args: { p_user: string }; Returns: boolean };
+      account_deactivation_blockers: { Args: { p_user_id: string }; Returns: string[] };
+      account_unlink_employees: { Args: { p_user: string; p_ids: string[]; p_token: string }; Returns: string[] };
+      account_unlinked_by: { Args: { p_token: string }; Returns: string[] };
+      account_relink_employees: { Args: { p_user: string; p_token: string }; Returns: string[] };
+      account_unlink_forget: { Args: { p_token: string }; Returns: undefined };
+      inv_create_request_once: { Args: { p_client_key: string; p_kind: string; p_project_id?: string | null; p_employee_id?: string | null; p_title?: string | null; p_plan?: unknown; p_timezone?: string | null; p_destination?: string | null; p_pickup_location_id?: string | null; p_note?: string | null }; Returns: string };
       proj_dp_raise_correction: { Args: { p_project_id: string; p_target_type: string; p_target_id: string | null; p_body: string }; Returns: string };
       proj_dp_decide_correction: { Args: { p_correction_id: string; p_decision: string; p_note?: string | null }; Returns: undefined };
       proj_dp_decide_change: { Args: { p_change_id: string; p_decision: string; p_note?: string | null }; Returns: undefined };

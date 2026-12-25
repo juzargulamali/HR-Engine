@@ -26,6 +26,8 @@ Inventory is where equipment is requested, sent out and received back. On Today 
 
 Today shows the company and the warehouse you are working in, then three lists. Do now is work this warehouse can act on today. Coming up is the same work with a date that has not come. Waiting on someone else is work the warehouse cannot move on by itself: each row says how many are missing and who has to act. Each row is one job, and its button opens the next step.
 
+Equipment that is out with no return date is listed under No return date; it is never counted as late.
+
 1. Check the company and the warehouse at the top. With more than one company, choose the company first, then its warehouse. All companies only changes what you see.
 2. Under Do now press the button on a job: Prepare equipment, Pick items, Send equipment, Receive return, Receive transfer, Check availability or Inspect.
 3. Read Waiting on someone else: a shortage says how many are missing and who acts; a transfer you sent says which warehouse has to receive it.
@@ -63,6 +65,21 @@ Receive starts from what was sent and is still out, so nothing is typed again. Y
 4. Press Receive return, check the list and confirm.
 5. To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition.
 
+## Return equipment to a different warehouse, or with no return date
+- id: inventory-return-elsewhere
+- area: inventory
+- status: published
+- keywords: return to another warehouse; received at a different warehouse; home warehouse; no return date; undated return; equipment with no date; missing unit; retire a unit; unit has no warehouse
+- links: Today -> /inventory; Stock -> /inventory/stock
+- screens: /inventory/stock
+
+Equipment that is out with no return date is not lost and is never counted as late: Today lists it under No return date, and you receive it the same way as any return. A project's return is received at the warehouse where it physically arrives, even if it left from another one.
+
+1. Open the return from Today or from Stock and receive it at the warehouse where it arrived.
+2. It is counted once, at that warehouse. A single unit keeps its original warehouse as its home until someone sends it back with a transfer; counted items are counted where they were received.
+3. A unit marked missing at its home warehouse and then found at another warehouse is recorded as Found there: it is counted once at the warehouse where it is found, its home stays the original warehouse, and the outstanding missing record is cleared once.
+4. A unit that has no warehouse recorded can be marked missing or retired only by a founder. Ask one if you see "has no warehouse recorded".
+
 ## Send a transfer to another place
 - id: inventory-transfer-send
 - area: inventory
@@ -90,8 +107,8 @@ A transfer moves stock from one warehouse to another. It is in transit, and avai
 You receive against the transfer that was sent, so nothing is typed again. The form shows where it came from, where it is received, how many lines were sent, how many were already received and what is still in transit. Nothing is assumed to have arrived: you say whether everything came or only some of it. What you do not receive stays in transit and the transfer stays open.
 
 1. On Today press Receive transfer on the row, or open the transfer and press Receive this transfer.
-2. Choose Everything still in transit arrived, or Only some of it arrived.
-3. For only some, add each line that came, type the quantity of counted items and choose the condition. Damaged is held for inspection.
+2. Choose Everything still in transit arrived, or Only some of it arrived. Leaving the list empty is never read as everything: if you choose Only some, list what arrived, and the rest stays in transit on the same transfer until you receive it.
+3. For only some, add each line that came, type the quantity of counted items and choose the condition. The same item, quantity and condition listed twice is refused as a double entry and nothing is received; a different batch or condition is a separate line. Damaged is held for inspection.
 4. Press Review, then Confirm arrival. Read the result, for example 3 received, 1 held for inspection, 2 lines still in transit.
 5. Open the transfer to see what was sent, received and is still in transit, and who acts next.
 

@@ -9,6 +9,7 @@ import { getProjectsContext } from "@/lib/projects/context";
 import { loadProjectView, memberOptions } from "@/lib/projects/data";
 import { loadDeliveryPlan } from "@/lib/projects/delivery-plan/data";
 import { canEditSection, DP_SECTIONS } from "@/lib/projects/delivery-plan/model";
+import { sameCandidates, type PlanLineRef, type RequestLineRow } from "@/lib/projects/delivery-plan/same-requirement";
 import { parseTrackerFilter } from "@/lib/projects/delivery-plan/tracker";
 import { todayIso } from "@/lib/projects/format";
 import { createClient } from "@/lib/supabase/server";
@@ -55,6 +56,21 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
     mySections.includes("hardware") ? db.from("inv_items").select("id, name, status").eq("company_id", view.project.company_id).neq("status", "retired").order("name").limit(2000) : Promise.resolve({ data: [], error: null }),
     db.from("proj_files").select("id, label, original_name, mime_type").eq("project_id", id).eq("kind", "file").is("deleted_at", null).like("mime_type", "image/%").order("created_at", { ascending: false }).limit(200),
   ]);
+  // Lines that could be the same requirement (PROJ-01). Read with the person's own session, only for people who manage the plan; a failed read shows no control, never a wrong one.
+  let same: Record<string, ReturnType<typeof sameCandidates>[string]> = {};
+  if (plan.can_manage && !readOnly) {
+    const [pl, rl] = await Promise.all([
+      db.from("proj_dp_lines").select("*").eq("project_id", id).eq("section", "hardware"),
+      db.from("inv_request_lines").select("id, item_id, qty, status, note, sort_order, created_at, request_id, inv_requests!inner(code, status, source, project_id)").eq("inv_requests.project_id", id),
+    ]);
+    if (!pl.error && !rl.error) {
+      const reqRows: RequestLineRow[] = (rl.data ?? []).map((r) => {
+        const q = (Array.isArray(r.inv_requests) ? r.inv_requests[0] : r.inv_requests) as { code: string | null; status: string; source: string | null } | null;
+        return { id: r.id, item_id: r.item_id, qty: Number(r.qty), status: r.status, request_code: q?.code ?? null, request_status: q?.status ?? "draft", source: q?.source ?? null, request_id: r.request_id, note: r.note, sort_order: r.sort_order, created_at: r.created_at };
+      });
+      same = sameCandidates(((pl.data ?? []) as unknown as PlanLineRef[]).map((p) => ({ id: p.id, inv_item_id: p.inv_item_id, request_line_id: p.request_line_id, section: p.section, removed_at: p.removed_at, version: p.version, qty: p.qty === null ? null : Number(p.qty) })), reqRows);
+    }
+  }
   const stock: Option[] = (stockRes.data ?? []).map((s) => ({ id: s.id, name: s.name }));
   const images: Option[] = (fileRes.data ?? []).map((f) => ({ id: f.id, name: f.label || f.original_name || "Image" }));
 
@@ -100,7 +116,7 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
     <SalesInputsPanel projectId={id} isPm={view.project.pm_user_id === ctx.userId} retryHref={`/projects/${id}/delivery`} />
     <div className="space-y-4 empty:hidden"><Fm1JobFolderSlot kind="project" scopeId={id} /><Fm2ProjectFiles projectId={id} people={members} /></div>
     <DeliveryPlanView projectId={id} plan={shownPlan} userId={ctx.userId} readOnly={readOnly} statusWord={view.project.status} members={members} stock={stock} stockFailed={!!stockRes.error}
-      images={images} imagesFailed={!!fileRes.error} nameOfUser={view.nameOf}
+      images={images} imagesFailed={!!fileRes.error} sameCandidates={same} nameOfUser={view.nameOf}
       view={trackerView}
       extras={extras} extrasFailed={osRes.state === "error" || osRes.state === "denied"} register={trackRegister && trackRegister.state === "ok" ? trackRegister.data.rows : null} fileChoices={fileChoices} deliverablesSlot={deliverablesSlot} initialFilter={parseTrackerFilter(sp.show)} initialQuery={typeof sp.q === "string" ? sp.q.slice(0, 100) : ""} openKey={typeof sp.open === "string" && /^D\d{3,}$/.test(sp.open) ? sp.open : null} today={todayIso()} />
     </div>

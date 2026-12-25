@@ -18,14 +18,16 @@ describe("assessProtectedPermissions", () => {
     expect(assessProtectedPermissions(view([]), exp).state).toBe("visible_ok_incomplete");
   });
   it("a clean complete listing is visible_ok_complete", () => {
-    expect(assessProtectedPermissions(view([app, owner], { complete: true }), exp)).toEqual({ state: "visible_ok_complete", reasons: [] });
+    expect(assessProtectedPermissions(view([app, owner], { complete: true }), exp)).toMatchObject({ state: "visible_ok_complete", reasons: [] });
   });
   it("refuses a sharing link", () => {
     expect(assessProtectedPermissions(view([app, { kind: "link", roles: ["read"] }]), exp).state).toBe("conflict");
   });
   it("refuses any visible principal that is not an expected owner, including siteGroup and groups, and one with no id", () => {
-    for (const e of [{ kind: "user", id: "staff", roles: ["read"] }, { kind: "group", id: "all", roles: ["read"] }, { kind: "siteGroup", id: "members", roles: ["write"] }, { kind: "user", roles: ["read"] }] as PermissionEntry[])
+    for (const e of [{ kind: "user", id: "staff", roles: ["read"] }, { kind: "group", id: "all", roles: ["read"] }, { kind: "user", roles: ["read"] }] as PermissionEntry[])
       expect(assessProtectedPermissions(view([app, owner, e]), exp).state).toBe("conflict");
+    // a site-local group the owner has not recorded cannot be judged either way: held, never accepted
+    expect(assessProtectedPermissions(view([app, owner, { kind: "siteGroup", id: "7", roles: ["write"] }]), exp).state).toBe("needs_evidence");
   });
   it("refuses a foreign or unidentified application but accepts our own", () => {
     expect(assessProtectedPermissions(view([{ kind: "application", id: "other", roles: ["read"] }]), exp).state).toBe("conflict");

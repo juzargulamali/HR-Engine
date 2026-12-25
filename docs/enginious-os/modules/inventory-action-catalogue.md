@@ -99,3 +99,7 @@ Total: 54 actions (15 + 9 + 4 + 10 + 13 + 3; one of them, `inventory.note.switch
 3. Nothing is deleted. A correction, a replacement, a write-off and a cancellation are new records that name the old one.
 4. Custody, owner and place are three facts. A transfer changes the place, a dispatch or an issue changes custody, and nothing in Inventory changes the owner.
 5. A condition is never assumed, and a quantity of counted stock is always typed.
+
+## Batch 2 notes (2026-12-25, local only)
+* `inventory.stock.adjust` (missing, found, retire): units are marked missing or retired only in their own warehouse; a missing project unit that is found closes its reservation once (`inv_adjust_stock`, rows 100 and 101). `inventory.transfer.receive` (`inv_transfer_receive`): the list is required; "everything" is `{"all": true}`; a blank or empty receipt is refused. Counts are unchanged.
+* **Round 2.** `inventory.project.return` (`inv_return_from_project`): may be received at another warehouse of the same company; units counted once at the receiving warehouse, original warehouse kept as `home_location_id`; counted stock counted where received. `inventory.transfer.receive`: the web form sends the reviewed remainder as explicit lines; a blank, null, invalid, duplicate or excess list creates no movement. `inventory.stock.adjust`: a unit with no warehouse recorded needs a founder.

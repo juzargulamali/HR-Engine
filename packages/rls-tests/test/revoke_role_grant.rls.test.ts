@@ -73,7 +73,7 @@ describe("revoke_role_grant()", () => {
 
     it("rejects an anonymous caller", async () => {
       await expect(db.asUser(null, (query) => query("select revoke_role_grant($1)", [GRANT_HR]))).rejects.toThrow(
-        "Only a System Administrator",
+        /Only a System Administrator|permission denied/,   // Batch 2 round 2: anonymous no longer holds EXECUTE at all (revoked in row 98); the function still refuses it by name if it were ever granted again
       );
     });
 

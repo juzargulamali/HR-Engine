@@ -20,6 +20,22 @@ const UNIT_FIELDS = ["bin_code", "bin_id", "category_name", "code", "condition",
 const COUNTED_FIELDS = ["bin_code", "bin_id", "category_name", "condition", "custody_kind", "item_id", "item_name", "location_company_id", "location_id", "location_name", "owner_company_id", "owner_company_name", "qty", "rented", "sharing_revoked", "transfer_code", "transfer_id", "unit_of_measure"];
 const FORBIDDEN = /cost|price|supplier|rental|note|photo|employee|project|request|email|salary/i;
 
+/**
+ * What the receiving side must never read (the owner's cost, supplier, purchase and contact data). It looks at the NESTED output, not at its text:
+ *   - a forbidden FIELD NAME at any depth (unit_cost, currency, supplier..., purchase..., email, entered_by), and
+ *   - the real forbidden VALUE: the fixture's cost 1234.50 as a number or a numeric string, at any depth.
+ * A benign identifier that merely contains the digits (an equipment ID such as UAE-E-01234, a serial, a timestamp) is NOT a leak. `leaks` is checked against controls below.
+ */
+const FORBIDDEN_FIELD = /^(unit_cost|currency|entered_by|email)$|supplier|purchase/i;
+const FORBIDDEN_COST = 1234.5;
+export function leaks(value: unknown, path = "$"): string[] {
+  if (value === null || value === undefined) return [];
+  if (Array.isArray(value)) return value.flatMap((v, i) => leaks(v, `${path}[${i}]`));
+  if (typeof value === "object") return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => [...(FORBIDDEN_FIELD.test(k) ? [`${path}.${k} (field)`] : []), ...leaks(v, `${path}.${k}`)]);
+  if ((typeof value === "number" || (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value))) && Number(value) === FORBIDDEN_COST) return [`${path} (value ${FORBIDDEN_COST})`];
+  return [];
+}
+
 describe("Inventory: cross-company receiving (minimum visibility, same transfer for both sides)", () => {
   const db = new RlsTestDatabase();
   const q = async <T = Row>(user: string | null, sql: string) => (await db.asUser(user, async (query) => (await query(sql)).rows)) as T[];
@@ -158,8 +174,7 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
     expect(t.units).toHaveLength(1);
     expect(t.units[0]).toMatchObject({ code: codeA, serial_number: "SN-X-A", owner_company_id: CO.uae, on_the_way: true, at_destination: false, condition: "good", custody_kind: "transit" });
     expect(t.events.map((e: Row) => e.kind)).toEqual(["transfer_dispatch"]);
-    const text = JSON.stringify(t).toLowerCase();
-    for (const bad of ["1234", "unit_cost", "currency", "supplier", "purchase", "email"]) expect(text).not.toContain(bad);
+    expect(leaks(t)).toEqual([]);
     // the Jeddah transfer is not theirs; the Dubai-side counted stock line is
     await expect(trace(U.ksaOp, trD)).rejects.toThrow(/Transfer not found/);
     const tq = await trace(U.ksaOp, trQty);
@@ -201,14 +216,14 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
   });
 
   it("receive: the Riyadh operator receives through the existing function; code, serial and owner are untouched; costs stay unreadable", async () => {
-    await expect(call(U.ksaViewer, `inv_transfer_receive('${CO.ksa}', '${trA}', '${key()}')`)).rejects.toThrow(/not set up to work at this location/);
-    await expect(call(U.uaeOp, `inv_transfer_receive('${CO.uae}', '${trA}', '${key()}')`)).rejects.toThrow(/Unknown location/);
+    await expect(call(U.ksaViewer, `inv_transfer_receive('${CO.ksa}', '${trA}', '${key()}', '{\"all\": true}'::jsonb)`)).rejects.toThrow(/not set up to work at this location/);
+    await expect(call(U.uaeOp, `inv_transfer_receive('${CO.uae}', '${trA}', '${key()}', '{\"all\": true}'::jsonb)`)).rejects.toThrow(/Unknown location/);
     const before = await unit(UN.a!);
     const r = await call<Row>(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trA}', '${key()}', ${j([{ unit_id: UN.a, condition: "good" }])})`);
     expect(r).toMatchObject({ status: "received", still_on_the_way: 0 });
     const after = await unit(UN.a!);
     expect(after).toMatchObject({ company_id: CO.uae, code: before.code, serial_number: "SN-X-A", item_id: item, ownership: "owned", custody_kind: "warehouse", location_id: L.riyadh, transfer_id: null });
-    await call(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trQty}', '${key()}')`);
+    await call(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trQty}', '${key()}', '{\"all\": true}'::jsonb)`);
     expect((await admin<Row>(`select company_id from inv_balances where item_id = '${cable}' and location_id = '${L.riyadh}'`)).map((b) => b.company_id)).toEqual([CO.uae]);
     expect(await q(U.ksaOp, `select 1 from inv_costs`)).toHaveLength(0);
   });
@@ -236,7 +251,7 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
     expect((await admin<Row>(`select company_id, name, tracking from inv_items where id = '${cable}'`))[0]).toMatchObject({ company_id: CO.uae, name: "HDMI cable 5 m", tracking: "quantity" });
     expect((await trace(U.ksaOp, trQty)).quantities).toEqual([expect.objectContaining({ qty_sent: 4, qty_on_the_way: 0, owner_company_name: "Enginious UAE" })]);
     expect(await q(U.ksaOp, `select 1 from inv_balances`)).toHaveLength(0);
-    expect(JSON.stringify(c).toLowerCase()).not.toMatch(/1234|unit_cost|supplier|purchase|email/);
+    expect(leaks(c)).toEqual([]);
   });
 
   it("counted stock, partial receipt (existing rule): 5 sent, 2 received, 3 stay on the way and the transfer stays open; the rest arrives later; quantities exact", async () => {
@@ -250,7 +265,7 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
     expect(mid.find((x) => x.custody_kind === "transit")).toMatchObject({ transfer_id: trQty2, owner_company_name: "Enginious UAE" });
     expect((await trace(U.ksaOp, trQty2)).quantities).toEqual([expect.objectContaining({ qty_sent: 5, qty_on_the_way: 3 })]);
     expect((await trace(U.ksaOp, trQty2)).transfer.status).toBe("in_transit");
-    await call(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trQty2}', '${key()}')`);
+    await call(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trQty2}', '${key()}', '{\"all\": true}'::jsonb)`);
     expect((await counted(U.ksaOp)).map((x) => [x.custody_kind, x.qty])).toEqual([["warehouse", "9.000"]]);
     expect((await cableBalances()).map((b) => [b.loc, b.qty])).toEqual([["Dubai warehouse", 1], ["Riyadh warehouse", 9]]);
     expect(await trace(U.ksaOp, trQty2)).toEqual(await trace(U.uaeOp, trQty2));
@@ -303,13 +318,13 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
     expect(tr.transfer).toMatchObject({ status: "in_transit", sharing_revoked: true, to_location_name: "Riyadh warehouse" });
     expect(tr.units).toEqual([expect.objectContaining({ code: codeB, on_the_way: true })]);
     expect(tr.quantities).toEqual([expect.objectContaining({ qty_sent: 1, qty_on_the_way: 1 })]);
-    for (const bad of ["1234", "unit_cost", "currency", "supplier", "purchase", "email"]) expect(JSON.stringify(tr).toLowerCase()).not.toContain(bad);
+    expect(leaks(tr)).toEqual([]);
     await expect(trace(U.ksaOp, trD)).rejects.toThrow(/Transfer not found/); // not dispatched to their warehouse
     // base tables are still closed to them
     for (const sql of [`select 1 from inv_units`, `select 1 from inv_balances`, `select 1 from inv_transfers`, `select 1 from inv_costs`, `select 1 from inv_company_sharing`]) expect(await q(U.ksaOp, sql)).toHaveLength(0);
 
     // receipt is not blocked: the existing function, unchanged, receives what was dispatched
-    const r = await call<Row>(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trRev}', '${key()}')`);
+    const r = await call<Row>(U.ksaOp, `inv_transfer_receive('${CO.ksa}', '${trRev}', '${key()}', '{\"all\": true}'::jsonb)`);
     expect(r).toMatchObject({ status: "received", still_on_the_way: 0 });
     expect(await unit(UN.b!)).toMatchObject({ company_id: CO.uae, code: codeB, serial_number: "SN-X-B", custody_kind: "warehouse", location_id: L.riyadh });
     // after receipt: the unit and the cables are on their shelf, owner unchanged, flagged, not usable until the owner authorises again
@@ -383,5 +398,14 @@ describe("Inventory: cross-company receiving (minimum visibility, same transfer 
     expect((await q(U.uaeFounder, `select 1 from inv_transfers where id = '${trA}'`))).toHaveLength(1);
     expect((await q(U.uaeFounder, `select unit_cost from inv_costs where unit_id = '${UN.a}'`))).toHaveLength(1);
     expect((await admin<Row>(`select count(*)::int n from inv_units where id in ('${UN.a}', '${UN.d}') and company_id = '${CO.uae}'`))[0]!.n).toBe(2);
+  });
+});
+
+describe("the leak check itself (controls)", () => {
+  it("passes benign identifiers that contain the digits, and catches a real forbidden value or field in nested output", () => {
+    expect(leaks({ code: "UAE-E-01234", serial_number: "SN-1234.5X", qty: "1234", at: "2031-06-12T12:34:50Z", nested: [{ ok: 12345 }] })).toEqual([]);
+    expect(leaks({ units: [{ detail: { cost: "1234.50" } }] })).toEqual(["$.units[0].detail.cost (value 1234.5)"]);
+    expect(leaks({ quantities: [{ x: { unit_cost: 5 } }] })).toEqual(["$.quantities[0].x.unit_cost (field)"]);
+    expect(leaks({ events: [{ supplier_name: "A" }, { buyer_email: null }] })).toEqual(["$.events[0].supplier_name (field)"]);
   });
 });

@@ -138,12 +138,15 @@ export class FakeDrive implements CloudFilePort {
     this.maybeFail("ensureFolder", () => { made = create(); });
     return made ?? create();
   }
-  async getItem(itemId: string): Promise<CloudItem | null> { this.count("getItem"); this.maybeFail("getItem", () => undefined); return this.items.get(itemId)?.item ?? null; }
+  /** A service that does not report an item's creation time (the field is absent in every read). Default off. */
+  withholdCreatedTime = false;
+  private view(i: CloudItem): CloudItem { return this.withholdCreatedTime ? { ...i, createdAt: null } : i; }
+  async getItem(itemId: string): Promise<CloudItem | null> { this.count("getItem"); this.maybeFail("getItem", () => undefined); const i = this.items.get(itemId)?.item ?? null; return i ? this.view(i) : null; }
   async listChildren(folderId: string, cursor: string | null): Promise<Page<CloudItem>> {
     this.count("listChildren"); this.maybeFail("listChildren", () => undefined);
     const all = [...this.items.values()].filter((s) => s.item.parentId === folderId).map((s) => s.item).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
     const from = cursor ? Number(cursor) : 0;
-    const items = all.slice(from, from + this.pageSize);
+    const items = all.slice(from, from + this.pageSize).map((i) => this.view(i));
     return { items, nextCursor: from + this.pageSize < all.length ? String(from + this.pageSize) : null };
   }
   async listVersions(itemId: string): Promise<CloudVersion[]> {
@@ -197,11 +200,16 @@ export class FakeDrive implements CloudFilePort {
   async createUploadSession(parentId: string, name: string): Promise<UploadSession> {
     this.count("createUploadSession"); this.maybeFail("createUploadSession", () => undefined);
     if (!this.items.get(parentId)?.item.isFolder) throw new CloudError("not_found", "folder");
+    // Microsoft may refuse at the START when the name exists (conflictBehavior fail), or only at the final PUT; a refusal for another reason is a different conflict.
+    if (this.startConflict === "other") throw new CloudError("conflict", "the service refused the request with a conflict that is not a name collision", "other_conflict");
+    if (this.startConflict === "name" && [...this.items.values()].some((x) => x.item.parentId === parentId && x.item.name === name)) throw new CloudError("conflict", "an item with that name already exists", "name_exists");
     const id = this.id("us");
     const expiresAt = this.nowMs() + this.sessionTtlMs;
     this.sessions.set(id, { id, parentId, name, chunks: [], next: 0, total: null, expiresAt, done: false });
     return { address: `https://fake-upload.sharepoint.com/session/${id}`, expiresAt: new Date(expiresAt).toISOString() };
   }
+  /** Test control: how the upload START answers a duplicate name. `name`: refuses it at once (confirmed collision). `other`: always refuses with a conflict that is not a name collision. null: only the final PUT refuses. */
+  startConflict: null | "name" | "other" = null;
   get activeUploadSessions(): number { return [...this.sessions.values()].filter((x) => !x.done).length; }
   expireSession(address: string) { const s = this.sessions.get(address.split("/").pop()!); if (s) s.expiresAt = this.nowMs() - 1; }
   failNextUpload(f: UploadFault) { this.uploadFaults.push({ ...f }); }

@@ -168,12 +168,18 @@ describe("returns", () => {
     expect(row!.title).toBe("1 item is overdue from Dubai Expo Pavilion");
   });
 
-  it("never lists equipment without a recorded date, or due more than 7 days ahead", () => {
+  it("never lists equipment due more than 7 days ahead, and shows equipment with no recorded date as No return date (not overdue, no invented date)", () => {
     const rows = returnRows([held({ dueAt: null }), held({ holderId: "p2", dueAt: "2026-10-27T10:00:00+04:00", key: "unit:3" })], names, links, ctx);
-    expect(rows).toEqual([]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ whenLabel: "No return date", late: false, when: null, actionLabel: "Receive return" });
+    expect(rows[0]!.title).toMatch(/no return date/);
     const kept = returnRows([held({ holderId: "p2", dueAt: "2026-10-26T10:00:00+04:00", key: "unit:3" })], names, links, ctx);
     expect(kept).toHaveLength(1);
     expect(kept[0]!.title).toBe("1 item is due back from Marina Gala Dinner");
+    // dated and undated equipment of one project are two honest rows, and the undated one never counts as late
+    const both = returnRows([held({ dueAt: null, key: "unit:8" }), held({ dueAt: "2026-10-10T10:00:00+04:00", key: "unit:9" })], names, links, ctx);
+    expect(both.map((r) => r.whenLabel === "No return date")).toEqual([true, false]);
+    expect(both.find((r) => r.whenLabel === "No return date")!.late).toBe(false);
   });
 
   it("falls back to the Stock return panel when no request has equipment out for the project", () => {

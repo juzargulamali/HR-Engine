@@ -113,12 +113,12 @@ async function loadReturnRows(locationId: string | null, build: { now: Date }, z
   const db = await createClient();
   const horizon = new Date(build.now.getTime() + RETURN_HORIZON_DAYS * 86_400_000).toISOString();
   let uq = db.from("inv_units").select("id, custody_kind, employee_id, project_id, location_id, expected_return_at")
-    .in("custody_kind", ["project", "employee"]).eq("lifecycle", "active").not("expected_return_at", "is", null).lte("expected_return_at", horizon);
+    .in("custody_kind", ["project", "employee"]).eq("lifecycle", "active").or(`expected_return_at.is.null,expected_return_at.lte.${horizon}`);
   if (locationId) uq = uq.eq("location_id", locationId);
   // Counted stock that is out is held by a project or an employee with no location (the database does not split it by warehouse), so it can
   // only be listed when every warehouse is shown: attributing it to one warehouse would be a guess.
   const bq = locationId ? null : db.from("inv_balances").select("id, item_id, holder_kind, employee_id, project_id, expected_return_at")
-    .in("holder_kind", ["project", "employee"]).gt("qty", 0).not("expected_return_at", "is", null).lte("expected_return_at", horizon);
+    .in("holder_kind", ["project", "employee"]).gt("qty", 0).or(`expected_return_at.is.null,expected_return_at.lte.${horizon}`);
   const [units, balances] = await Promise.all([
     selectAll((a, b) => uq.order("id").range(a, b)),
     bq ? selectAll((a, b) => bq.order("id").range(a, b)) : Promise.resolve([]),

@@ -1,3 +1,4 @@
+import type { SameCandidate } from "@/lib/projects/delivery-plan/same-requirement";
 import { SCHEDULE_PURPOSES } from "@/lib/projects/plan-view";
 import Link from "next/link";
 import { ArrowLeft, Download, FileSpreadsheet, Rows3, Upload } from "lucide-react";
@@ -9,7 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { OsBadge } from "@/components/os/pills";
 import { Muted, Panel } from "@/components/projects/parts";
 import {
-  CorrectionDialog, DecideChange, DecideCorrection, DelegateForm, DeliverableDialog, LineDialog, ReconcileDialog, ReleaseDialog, RemoveDialog, SeedScopeDialog, SequenceDialog,
+  CorrectionDialog, DecideChange, DecideCorrection, DelegateForm, DeliverableDialog, LineDialog, ReconcileDialog, ReleaseDialog, RemoveDialog, SameRequirementDialog, SeedScopeDialog, SequenceDialog,
   type LineChoice, type Option,
 } from "@/components/projects/delivery/delivery-forms";
 import { MilestonePanel, PlanSummaryStrip } from "@/components/projects/delivery/plan-summary";
@@ -40,6 +41,8 @@ export interface DeliveryPlanViewProps {
   /** The project is completed or archived: everything is read-only. */
   readOnly: boolean; statusWord: string;
   members: Option[]; stock: Option[]; stockFailed: boolean; images: Option[]; imagesFailed: boolean;
+  /** Hardware plan lines that could be the same requirement as an existing request line (loaded for people who manage the plan only). */
+  sameCandidates?: Record<string, SameCandidate[]>;
   nameOfUser: (id: string) => string;
   /** Breakdown (the working view, the default) or the Work schedule (`timeline` in the address, `work-schedule` accepted too). Both draw the same plan records. */
   view?: "breakdown" | "timeline" | "deliverables" | "sheet" | "inputs";
@@ -70,7 +73,7 @@ const WORK_SECTIONS: DpSection[] = ["content", "apps", "engineering", "site"];
  * summary, milestones, and the Work schedule / Deliverables views of the same records. It receives the plan already read for this person; which controls it draws follows `plan.can_manage` and
  * `plan.my_sections`, and the database decides again on every action.
  */
-export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, nameOfUser, view = "breakdown", deliverablesSlot = null, extras = null, extrasFailed = false, register = null, fileChoices = null, openKey = null, today = todayIso(), initialFilter = "all", initialQuery = "" }: DeliveryPlanViewProps) {
+export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, statusWord, members, stock, stockFailed, images, imagesFailed, sameCandidates = {}, nameOfUser, view = "breakdown", deliverablesSlot = null, extras = null, extrasFailed = false, register = null, fileChoices = null, openKey = null, today = todayIso(), initialFilter = "all", initialQuery = "" }: DeliveryPlanViewProps) {
   const manage = plan.can_manage && !readOnly;
   const editable = (s: DpSection) => !readOnly && canEditSection(plan, s);
   const mySections = DP_CURRENT_SECTIONS.filter(editable);
@@ -148,6 +151,7 @@ export function DeliveryPlanView({ projectId: id, plan, userId, readOnly, status
               line={{ id: l.id, version: l.version, section: l.section, description: l.description, qty: l.qty, inv_item_id: l.inv_item_id, assignee_id: l.assignee_id, needed_by: l.needed_by, notes: l.notes, released: !!l.released_at, booked,
                 start_date: l.start_date ?? null, supply_route: l.supply_route ?? null, detail: l.detail, milestone_id: l.milestone_id ?? null, depends_on: (l.plan_depends_on ?? []).map((d) => d.line_id), task: l.task ?? null }} />
           ) : null}
+          {manage && sameCandidates[l.id]?.length ? <SameRequirementDialog projectId={id} line={{ id: l.id, key: l.key, description: l.description, qty: l.qty, hasOwnRequestLine: !!l.equipment?.request_id }} candidates={sameCandidates[l.id]!} /> : null}
           {editable(l.section) && !l.released_at ? <RemoveDialog projectId={id} kind="line" id={l.id} name={l.description} /> : null}
           {!readOnly ? <CorrectionDialog projectId={id} targetType="line" targetId={l.id} about={`${l.key} ${l.description}`} label="Correction" /> : null}
         </div>

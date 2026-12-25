@@ -51,6 +51,7 @@ export async function verifyProtectedPlacement(i: ProtectedPlacementInput, dest:
     const a = assessProtectedPermissions(await i.port.permissionsView(folder.id), { ownerIds: i.permissions.ownerIds, appId: i.permissions.appId, protectedRootId: i.protectedRootId });
     if (a.state === "unreadable") return no("The Protected folder's permissions could not be read just now. Try again in a moment.", true);
     if (a.state === "conflict") return no(`The Protected folder is not closed to everyone but the owners (${a.reasons.join(" ")}). Ask the owner to fix it.`);
+    if (a.state === "needs_evidence") return no(`The Protected folder's permissions include something the app cannot recognise yet, so the copy was not used. ${(a.missingEvidence ?? []).join(" ")} Ask the owner.`);
     return { ok: true, incomplete: a.state === "visible_ok_incomplete" };
   } catch (e) { return no(`The protected copy's place could not be checked just now (${e instanceof CloudError ? e.kind : "unavailable"}). Try again.`, true); }
 }

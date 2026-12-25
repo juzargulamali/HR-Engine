@@ -25,7 +25,7 @@ export default async function PeopleAccessPage({ searchParams }: { searchParams:
   const result = await loadPeopleAccess({ q: params.q, company: params.company, person: params.person, showDeactivated: params.inactive === "1" });
   if (result.kind === "signed-out") return null;
   if (result.kind === "denied") {
-    return <AccessNotice title="People & Access">You cannot manage people or access. This page is for System Administrators, HR Admins and people who manage access to Sales, Projects, Inventory or project budgets.</AccessNotice>;
+    return <AccessNotice title="People & Access">You cannot manage people or access. This page is for System Administrators, HR Admins and people who manage access to Sales, Projects, Inventory or project budgets. The CEO and CTO appoint country CEOs and CTOs under <Link href="/people-access/appointments" className="underline">Country CEO and CTO appointments</Link>.</AccessNotice>;
   }
   const data = result.data;
   const hasCompanySettings = data.companySettings.projects.length > 0 || data.companySettings.inventory.length > 0;

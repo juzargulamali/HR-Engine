@@ -662,7 +662,7 @@ export async function startTaskFileUpload(input: { projectId: string; taskId: st
     const attempt = issueUploadAttempt(taskAttempt(who.user?.id ?? "", rt.deps.driveId, p.data, lf.id), now);
     return { ok: true, state: "ready", message: "", address: s.address, expiresAt: s.expiresAt, fileName: p.data.fileName, startedAt: new Date(now).toISOString(), attempt };
   } catch (e) {
-    if (e instanceof CloudError && e.kind === "conflict") return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Nothing was replaced." };
+    if (e instanceof CloudError && e.kind === "conflict" && e.detail === "name_exists") return { ok: false, state: "exists", code: "exists", message: "A file with this name is already in the folder. Nothing was replaced." };
     return { ok: false, state: "retry", code: "retry", message: `The upload could not be started (${e instanceof CloudError ? e.kind : "unavailable"}). Nothing was uploaded. Try again.` };
   }
 }

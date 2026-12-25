@@ -218,6 +218,18 @@ describe("finalising and approval", () => {
   });
 });
 
+describe("a request blocked by another waiting request", () => {
+  it("returns the blocking estimate so the page can offer it, but never links the estimate being requested itself", async () => {
+    const OTHER = "77777777-7777-4777-8777-777777777777";
+    rpc.mockResolvedValue({ data: null, error: { message: "An approval request is already waiting for a decision: EST-1 revision 1, asked for by Sara on 25 Dec 2026", hint: `blocking_approval=${S};proposal=${OTHER}` } });
+    const r = await requestQuotationApproval(OPP, P);
+    expect(r.error).toMatch(/already waiting for a decision: EST-1 revision 1/);
+    expect(r.blockedBy).toBe(OTHER);
+    rpc.mockResolvedValue({ data: null, error: { message: "An approval request is already waiting for a decision", hint: `blocking_approval=${S};proposal=${P}` } });
+    expect((await requestQuotationApproval(OPP, P)).blockedBy).toBeUndefined();
+  });
+});
+
 describe("picture of an item saved a moment ago (no section known on screen)", () => {
   const FILE = "66666666-6666-4666-8666-666666666666";
   it("with a section id it attaches directly, as before", async () => {

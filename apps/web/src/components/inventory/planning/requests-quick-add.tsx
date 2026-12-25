@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createRequest } from "@/lib/actions/inventoryPlanning";
+import { newMovementKey } from "@/lib/inventory/idempotency";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,6 +42,8 @@ function Form({ scope, close }: { scope: QuickAddScope; close: () => void }) {
   const employeeCompanies = scope.companies.filter((c) => c.canEmployee);
   const canEmployee = !fixed && employeeCompanies.length > 0;
   const [kind, setKind] = useState<"project" | "employee">(canProject || fixed ? "project" : "employee");
+  // One key for this form: a double click or a retry after a lost response returns the same request instead of creating a second one.
+  const [requestKey] = useState(() => newMovementKey("rq"));
   const [projectId, setProjectId] = useState(fixed?.id ?? "");
   const [employeeCompany, setEmployeeCompany] = useState(employeeCompanies[0]?.id ?? "");
   const project = scope.projects.find((p) => p.id === projectId);
@@ -57,6 +60,7 @@ function Form({ scope, close }: { scope: QuickAddScope; close: () => void }) {
         if (s.id) router.push(fixed ? `/projects/${fixed.id}/equipment?request=${s.id}` : `${base}?open=${s.id}`);
       }}
     >
+      <input type="hidden" name="clientKey" value={requestKey} />
       <input type="hidden" name="kind" value={kind} />
       {canProject && canEmployee && !fixed ? (
         <fieldset className="flex flex-wrap gap-4">

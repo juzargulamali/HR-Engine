@@ -108,7 +108,7 @@ When Sales wins a job, the handover comes to Projects. Handovers waiting on you 
 1. Open the handover from My Day, or open Handovers.
 2. Read the brief.
 3. Press Accept handover to create the project with you as Project Manager; it opens on the project's Tracker, and Sales is told in the app.
-4. Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit.
+4. Or press Ask Sales a question; the handover goes back to Sales and you are told when they resubmit. While you hold the brief you can also press Withdraw and say why; an accepted handover cannot be withdrawn.
 5. Accepting twice opens the same project: a second one is never created. Under Files from Sales, open the drawings and brief Sales chose for the project and press Mark received for each one you have. Receipt is separate from accepting. If a file is missing or out of date, ask Sales a question. After you accept, everyone assigned to the project can open these files, in any department; someone only booked on a site shift cannot.
 
 ## The Projects page: every project you can open
@@ -478,6 +478,21 @@ Release gives the work to the teams: each work requirement becomes one task for 
 3. Project Manager: press Release plan. Read what it will create first, then confirm.
 4. Press Review and send to Warehouse on a hardware line to open the draft request, and submit it on the Equipment tab.
 5. Later, press Match to stock on that line, choose the stock item and release again: it is added once, and its description and quantity are not typed again.
+
+## Two plan lines for one handover requirement: Same requirement
+- id: projects-plan-same-requirement
+- area: projects
+- status: published
+- keywords: same requirement; doubled equipment; duplicate equipment line; twelve instead of six; ambiguous hardware; could not pair; handover and plan both list it; release did not guess
+- links: Projects -> /projects
+- screens: /projects/[id]/delivery
+
+When the handover already asked for an item and the plan has more than one hardware line that could be the same requirement, the release does not guess. It keeps every line, says which lines it could not pair, and releases each as its own requirement, so nothing is lost and nothing is merged by itself.
+
+1. Open the project's Delivery plan as the Project Manager or a founder and read which hardware lines were not paired.
+2. On the plan line that really is the handover's requirement, press Same requirement.
+3. Read both lines and the quantity you will end up with, then confirm. If someone changed the plan or the request after you opened the page, nothing is changed and the page asks you to refresh and read both lines again. Pressing Same requirement twice for the same pair is harmless.
+4. The duplicate request line is cancelled and kept in the history, never deleted. If the warehouse already has the request, this step cannot change its quantity.
 
 ## Follow the Project Plan after release
 - id: projects-plan-after-release

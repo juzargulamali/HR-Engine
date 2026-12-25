@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { calculateQuotation } from "../../domain/src/quotations";
 
@@ -22,7 +22,7 @@ const MIGRATIONS = [
 const __dirname = path.dirname(new URL(import.meta.url).pathname);
 const id = () => randomUUID();
 const CO = { uae: id(), ksa: id() };
-const U = { founder: id(), sara: id(), omar: id(), stranger: id(), ksaOnly: id(), sysadmin: id() };
+const U = { founder: id(), founder2: id(), sara: id(), omar: id(), stranger: id(), ksaOnly: id(), sysadmin: id() };
 const SQL_USERS = Object.entries(U).map(([k, v]) => `('${v}', '${k}@quotes-test.ae')`).join(", ");
 
 describe("Estimates & Quotations (part 1)", () => {
@@ -88,12 +88,13 @@ describe("Estimates & Quotations (part 1)", () => {
     preflight = pre;
     preserved = JSON.stringify((await db.seed(pack("crm_quotes_05_preservation_check_readonly.sql"))).rows);
     await db.applyMigration(MIGRATIONS[MIGRATIONS.length - 1]!);
+    await db.applyMigration("20270126001100_commercial_decision_guard.sql");   // Batch 2 row 99: one recorded outcome per approval request
     // Verify pack right after the migration (before this suite's broad test grants, which would hide a missing REVOKE).
     verifyRows = (await db.seed(pack("crm_quotes_20_verify_readonly.sql"))).rows as { item: string; result: string }[];
     await db.seed(`
       grant select, insert, update, delete on all tables in schema public to authenticated;
       insert into crm_company_grants (user_id, company_id, capabilities) values
-        ('${U.founder}', '${CO.uae}', '{founder}'), ('${U.sara}', '${CO.uae}', '{}'), ('${U.omar}', '${CO.uae}', '{}'), ('${U.ksaOnly}', '${CO.ksa}', '{}');
+        ('${U.founder}', '${CO.uae}', '{founder}'), ('${U.founder2}', '${CO.uae}', '{founder}'), ('${U.sara}', '${CO.uae}', '{}'), ('${U.omar}', '${CO.uae}', '{}'), ('${U.ksaOnly}', '${CO.ksa}', '{}');
       insert into crm_company_settings (company_id, reference_code, default_quote_currency) values ('${CO.ksa}', 'KSA', 'SAR') on conflict do nothing;
     `);
     const mk = async (name: string, roles: string) => (await commit<{ id: string }>(U.founder, `select crm_create_organisation_profile(p_name => '${name}', p_roles => '${roles}', p_country_code => 'AE', p_place => 'Fictional Quay 1, Dubai', p_vat_trn => '000123', p_trade_licence_no => '  0045  ') as id`))[0].id;
@@ -227,6 +228,35 @@ describe("Estimates & Quotations (part 1)", () => {
     });
   });
 
+  describe("SALES-08: the final instalment of a new all-percentage schedule takes the remainder (the actual issue path)", () => {
+    const priced = async (price: string, milestones: unknown[]) => {
+      const p = await newQuote(oppDirect);
+      await header(p, { currency: "EUR", vat_choice_id: vat["Out of scope"], bill_to_org_id: clientId, validity_date: "2099-01-01", milestones });
+      const s = await section(p, "Fictional works");
+      await line(p, s, { description: "Single item", quantity: "1", unit_price: price, vat_choice_id: vat["Out of scope"] });
+      await commit(U.sara, `select crm_quote_issue('${p}')`);
+      const c = (await snap(p)).content;
+      return { amounts: c.milestones.map((m: any) => m.amount) as string[], gross: c.totals.gross as string };
+    };
+    const pct = (...v: string[]) => v.map((value, i) => ({ label: `Instalment ${i + 1}`, kind: "percent", value }));
+    it("100.01 at 33.33 / 33.33 / 33.34 issues 33.33 + 33.33 + 33.35 and 0.03 at 50 / 50 issues 0.02 + 0.01; instalments always add up to the total", async () => {
+      const a = await priced("100.01", pct("33.33", "33.33", "33.34"));
+      expect(a.amounts).toEqual(["33.33", "33.33", "33.35"]);
+      const b = await priced("0.03", pct("50", "50"));
+      expect(b.amounts).toEqual(["0.02", "0.01"]);
+      for (const x of [a, b]) expect(x.amounts.reduce((s, v) => s + Math.round(Number(v) * 100), 0)).toBe(Math.round(Number(x.gross) * 100));
+    });
+    it("never issues a negative instalment: four quarters of 0.02 give 0.01, 0.01, 0.00, 0.00", async () => {
+      const r = await priced("0.02", pct("25", "25", "25", "25"));
+      expect(r.amounts).toEqual(["0.01", "0.01", "0.00", "0.00"]);
+      expect(r.amounts.every((v) => Number(v) >= 0)).toBe(true);
+    });
+    it("fixed amounts are as entered, and the rule never touches a schedule that is not all percentages", async () => {
+      const f = await priced("100.01", [{ label: "Deposit", kind: "amount", value: "40.00" }, { label: "Balance", kind: "amount", value: "60.01" }]);
+      expect(f.amounts).toEqual(["40.00", "60.01"]);
+    });
+  });
+
   describe("bill-to, issuer and internal notes", () => {
     it("pulls the bill-to organisation (identifiers with leading zeros) at issue, for a direct and an agency-billed enquiry, and another organisation", async () => {
       const a = await readyQuote(oppAgency, agencyId);
@@ -331,6 +361,73 @@ describe("Estimates & Quotations (part 1)", () => {
         await expect(decide(ap, "approved", await hashOf(p, U.sara), U.sara)).rejects.toThrow(/Only a founder/);
         await decide(ap, "changes_requested", "stale-hash-is-fine-for-a-refusal");
         await expect(issue(p)).rejects.toThrow(/founder's approval/);
+      });
+    });
+    describe("Batch 2: competing decisions", () => {
+      const approvalState = async (ap: string) => (await admin<any>(`select state, decided_by, instruction from crm_approvals where id = '${ap}'`))[0];
+      const decisionEvents = async (opp: string) => (await admin<any>(`select count(*)::int as n from crm_opportunity_events where opportunity_id = '${opp}' and kind = 'approval' and from_value = 'pending'`))[0].n as number;
+      beforeEach(async () => { await admin(`update crm_approvals set state = 'changes_requested', decided_by = '${U.founder}', decided_at = now() where state = 'pending'`); });
+      const settle = (p: Promise<unknown>) => p.then(() => ({ ok: true as const }), (e: Error) => ({ ok: false as const, message: String(e.message) }));
+      it("generic path: two founders deciding opposite ways at once leave exactly ONE outcome, one event and the actor who won; the loser is told what was recorded", async () => {
+        await required(async () => {
+          const { p } = await readyQuote(oppDirect, clientId);
+          for (let i = 0; i < 10; i++) {
+            const [{ id: ap }] = await commit<{ id: string }>(U.sara, `select crm_request_approval('${oppDirect}', '${p}') as id`);
+            const before = await decisionEvents(oppDirect);
+            const [a, b] = await Promise.all([
+              settle(commit(U.founder, `select crm_decide_approval('${ap}', 'approved')`)),
+              settle(commit(U.founder2, `select crm_decide_approval('${ap}', 'changes_requested', 'Lower the price')`)),
+            ]);
+            const row = await approvalState(ap);
+            expect([a.ok, b.ok].filter(Boolean).length, `round ${i}: both succeeded, one overwrote the other (${JSON.stringify(row)})`).toBe(1);
+            const winner = a.ok ? U.founder : U.founder2;
+            expect(row.decided_by).toBe(winner);
+            expect(row.state).toBe(a.ok ? "approved" : "changes_requested");
+            expect(row.instruction).toBe(a.ok ? null : "Lower the price");
+            expect(await decisionEvents(oppDirect)).toBe(before + 1);
+            const loser = (a.ok ? b : a) as { message: string };
+            expect(loser.message).toMatch(/already (been )?decided|already (approved|sent back)/i);
+          }
+        });
+      });
+      it("a repeated or lost-response decision by the same person is a quiet no-op (no second event); the same choice by another founder says who already decided", async () => {
+        await required(async () => {
+          const { p } = await readyQuote(oppDirect, clientId);
+          const [{ id: ap }] = await commit<{ id: string }>(U.sara, `select crm_request_approval('${oppDirect}', '${p}') as id`);
+          await commit(U.founder, `select crm_decide_approval('${ap}', 'approved')`);
+          const events1 = await decisionEvents(oppDirect);
+          await commit(U.founder, `select crm_decide_approval('${ap}', 'approved')`);                       // lost response, retried
+          expect(await decisionEvents(oppDirect)).toBe(events1);
+          await expect(commit(U.founder, `select crm_decide_approval('${ap}', 'changes_requested', 'Changed my mind')`)).rejects.toThrow(/already been decided|already approved/i);
+          const other = await settle(commit(U.founder2, `select crm_decide_approval('${ap}', 'approved')`));
+          expect(other.ok).toBe(false);
+          expect((other as { message: string }).message).toMatch(/Approved by/i);
+          expect((await approvalState(ap)).decided_by).toBe(U.founder);
+        });
+      });
+      it("estimate path: opposite decisions at once from separate sessions record one outcome; a stale approve cannot slip in after a request for changes", async () => {
+        await required(async () => {
+          const { p } = await readyQuote(oppDirect, clientId);
+          for (let i = 0; i < 6; i++) {
+            const ap = await request(p);
+            const h = await hashOf(p);
+            const [a, b] = await Promise.all([settle(decide(ap, "approved", h, U.founder)), settle(decide(ap, "changes_requested", h, U.founder2))]);
+            const row = await approvalState(ap);
+            expect([a.ok, b.ok].filter(Boolean).length, `round ${i}: ${JSON.stringify(row)}`).toBe(1);
+            expect(row.decided_by).toBe(a.ok ? U.founder : U.founder2);
+            expect(row.state).toBe(a.ok ? "approved" : "changes_requested");
+          }
+        });
+      });
+      it("a request blocked by another pending request names it (reference, revision, who asked) and carries its id so a page can link it", async () => {
+        await required(async () => {
+          const { p } = await readyQuote(oppDirect, clientId);
+          const first = await request(p);
+          const r = await commit(U.sara, `select crm_request_approval('${oppDirect}', null)`).then(() => null, (e: { message: string; hint?: string }) => e);
+          expect(r).not.toBeNull();
+          expect(r!.message).toMatch(/already waiting for a decision: .+ revision \d+, asked for by/);
+          expect(r!.hint).toBe(`blocking_approval=${first};proposal=${p}`);
+        });
       });
     });
     it("the hash ignores internal notes and the day, and covers client-facing content", async () => {

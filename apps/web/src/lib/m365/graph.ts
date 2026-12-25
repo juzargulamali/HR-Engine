@@ -47,6 +47,14 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     if (res.status === 401 || res.status === 403) throw new CloudError("forbidden", "the app is not allowed to do this");
     return res;
   }
+  /** A 409 from an upload start or a copy: only Microsoft's own `nameAlreadyExists` code is a filename collision. Anything else (a lock, an activity limit, an unreadable body) is a different conflict and is never reported as a duplicate name. The body is read for its code only and never kept or logged. */
+  async function conflictOf(res: Response): Promise<CloudError> {
+    let code = "";
+    try { const j = (await res.json()) as { error?: { code?: unknown; innerError?: { code?: unknown } } }; code = String(j?.error?.innerError?.code ?? j?.error?.code ?? ""); } catch { code = ""; }
+    return /^nameAlreadyExists$/i.test(code)
+      ? new CloudError("conflict", "an item with that name already exists", "name_exists")
+      : new CloudError("conflict", "the service refused the request with a conflict that is not a name collision", "other_conflict");
+  }
   const webUrlOf = (u: unknown): string | null => { try { const x = new URL(String(u)); return x.protocol === "https:" && SAFE_HOST.test(x.hostname) ? x.toString() : null; } catch { return null; } };
   const toItem = (j: Record<string, any>): CloudItem => ({
     id: String(j.id), name: String(j.name ?? ""), parentId: j.parentReference?.id ?? null, isFolder: !!j.folder, isShortcut: !!j.remoteItem,
@@ -123,7 +131,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
       if (!cur) throw new CloudError("not_found", "item");
       if (cur.versionId !== versionId) throw new CloudError("conflict", "the chosen version is no longer the current one, so it cannot be copied exactly");
       const res = await call("POST", `${drive}/items/${encodeURIComponent(itemId)}/copy?@microsoft.graph.conflictBehavior=fail`, { body: { parentReference: { driveId: deps.driveId, id: destFolderId }, name: newName } });
-      if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
+      if (res.status === 409) throw await conflictOf(res);
       const monitor = res.headers.get("Location");
       if (res.status !== 202 || !monitor) throw new CloudError("unavailable", `the copy was not accepted (${res.status})`);
       return { monitor: guardUrl(monitor) };
@@ -131,7 +139,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     async createUploadSession(parentId, name): Promise<UploadSession> {
       // Documented shape: POST /items/{parent}:/{name}:/createUploadSession. The browser sends the bytes to the returned address; this server only makes this small call.
       const res = await call("POST", `${drive}/items/${encodeURIComponent(parentId)}:/${encodeURIComponent(name)}:/createUploadSession`, { body: { item: { "@microsoft.graph.conflictBehavior": "fail", name } } });
-      if (res.status === 409) throw new CloudError("conflict", "an item with that name already exists");
+      if (res.status === 409) throw await conflictOf(res);
       if (res.status === 404) throw new CloudError("not_found", "folder");
       if (!res.ok) throw new CloudError("unavailable", `could not start the upload (${res.status})`);
       const j = (await res.json().catch(() => ({}))) as Record<string, any>;
@@ -232,7 +240,7 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
         let appWrites = false;
         for (const g of grants) {
           const roles: string[] = Array.isArray(g.roles) ? g.roles : [];
-          if (g.link) return "inherited";                                                   // a sharing link is a way in the OS did not create
+          if (g.link) { if (g.link.scope === "existingAccess") continue; return "inherited"; }       // a sharing link is a way in the OS did not create; an existingAccess link only repeats access that already exists (no new reader), so it is neither a way in nor proof
           const apps = [g.grantedToV2?.application, g.grantedTo?.application, ...(g.grantedToIdentitiesV2 ?? []).map((x: any) => x?.application)].filter(Boolean);
           const people = [g.grantedToV2?.user, g.grantedToV2?.group, g.grantedToV2?.siteUser, g.grantedToV2?.siteGroup, g.grantedTo?.user, ...(g.grantedToIdentitiesV2 ?? []).flatMap((x: any) => [x?.user, x?.group, x?.siteUser, x?.siteGroup])].filter(Boolean);
           if (apps.length === 0 && people.length === 0) return "unknown";                   // an entry that does not say who it is for cannot be judged
@@ -256,18 +264,45 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
   function permissionEntries(g: Record<string, any>): PermissionEntry[] {
     const roles: string[] = Array.isArray(g.roles) ? g.roles.map(String) : [];
     const inheritedFromId = typeof g.inheritedFrom?.id === "string" ? g.inheritedFrom.id : undefined;
-    const mk = (kind: PermissionEntry["kind"], id?: unknown): PermissionEntry => ({ kind, ...(typeof id === "string" ? { id } : {}), roles, ...(inheritedFromId ? { inheritedFromId } : {}) });
-    if (g.link) return [mk("link")];
+    const permissionId = typeof g.id === "string" ? g.id : undefined;
+    const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    const mk = (kind: PermissionEntry["kind"], id: unknown, source: "v2" | "legacy", extra: Partial<PermissionEntry> = {}): PermissionEntry =>
+      ({ kind, ...(typeof id === "string" && id ? { id } : {}), roles, source, ...(permissionId ? { permissionId } : {}), ...(inheritedFromId ? { inheritedFromId } : {}), ...extra });
     const out: PermissionEntry[] = [];
-    const sources = [g.grantedToV2, g.grantedTo, ...(Array.isArray(g.grantedToIdentitiesV2) ? g.grantedToIdentitiesV2 : []), ...(Array.isArray(g.grantedToIdentities) ? g.grantedToIdentities : [])].filter(Boolean);
-    for (const x of sources as Record<string, any>[]) {
-      if (x.application) out.push(mk("application", x.application.id));
-      if (x.user) out.push(mk("user", x.user.id));
-      if (x.siteUser) out.push(mk("user", x.siteUser.id ?? x.siteUser.loginName));
-      if (x.group) out.push(mk("group", x.group.id));
-      if (x.siteGroup) out.push(mk("siteGroup", x.siteGroup.id));
+    if (g.link) {
+      // A sharing link is one entry. Whoever a link is addressed to (grantedToIdentities*: users, groups, site users) is a RECIPIENT of the link, never a new independent grant, so those are
+      // not counted. But a grant that sits in the same permission on its own account (grantedToV2 / grantedTo) or an application anywhere in it is an independent grant: it is read and
+      // judged exactly like any other, so a harmless existing-access link can never hide a contradictory one beside it.
+      out.push(mk("link", undefined, "v2", { ...(str(g.link.scope) ? { linkScope: str(g.link.scope) } : {}), ...(str(g.link.type) ? { linkType: str(g.link.type) } : {}) }));
+      const own = [g.grantedToV2, g.grantedTo].filter(Boolean) as Record<string, any>[];
+      const apps = [...(Array.isArray(g.grantedToIdentitiesV2) ? g.grantedToIdentitiesV2 : []), ...(Array.isArray(g.grantedToIdentities) ? g.grantedToIdentities : [])].filter((x: any) => x?.application) as Record<string, any>[];
+      for (const x of [...own, ...apps]) {
+        const legacyOnly = x === g.grantedTo;
+        const src = legacyOnly ? "legacy" : "v2";
+        if (x.application) out.push(mk("application", x.application.id, src));
+        if (x.user) out.push(mk("user", x.user.id, src));
+        if (x.siteUser && !legacyOnly) out.push(mk("siteUser", x.siteUser.id, src));
+        if (x.group) out.push(mk("group", x.group.id, src));
+        if (x.siteGroup && !legacyOnly) out.push(mk("siteGroup", x.siteGroup.id, src));
+      }
+      return out;
     }
-    return out.length ? out : [mk("unknown")];
+    const v2 = [g.grantedToV2, ...(Array.isArray(g.grantedToIdentitiesV2) ? g.grantedToIdentitiesV2 : [])].filter(Boolean) as Record<string, any>[];
+    const legacy = [g.grantedTo, ...(Array.isArray(g.grantedToIdentities) ? g.grantedToIdentities : [])].filter(Boolean) as Record<string, any>[];
+    // Only identifiers are read (never a display name, email or login name), and the two namespaces stay apart: directory ids (user, group) and site-local ids (siteUser, siteGroup).
+    for (const x of v2) {
+      if (x.application) out.push(mk("application", x.application.id, "v2"));
+      if (x.user) out.push(mk("user", x.user.id, "v2"));
+      if (x.siteUser) out.push(mk("siteUser", x.siteUser.id, "v2"));
+      if (x.group) out.push(mk("group", x.group.id, "v2"));
+      if (x.siteGroup) out.push(mk("siteGroup", x.siteGroup.id, "v2"));
+    }
+    for (const x of legacy) {
+      if (x.application) out.push(mk("application", x.application.id, "legacy"));
+      if (x.user) out.push(mk("user", x.user.id, "legacy"));
+      if (x.group) out.push(mk("group", x.group.id, "legacy"));
+    }
+    return out.length ? out : [mk("unknown", undefined, "v2")];
   }
   async function follow(route: string): Promise<Response> {
     let res = await call("GET", route);

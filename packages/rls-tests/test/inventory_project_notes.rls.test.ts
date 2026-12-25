@@ -133,7 +133,11 @@ describe("Dispatch notes and return checklists (C1, C2, C7)", () => {
         const stripped = installed
           .replace(" v_note jsonb;", "")
           .replace(/\n  -- (Dispatch note|Return checklist) \(launch package 3\)[^\n]*\n  if inv_project_notes_enabled\(p_company_id\) then v_note := inv_make_project_note\(v_mid\); end if;/, "")
-          .replace(/\n           \|\| case when v_note is null then '\{\}'::jsonb else jsonb_build_object\('note_id', v_note->'note_id', 'note_no', v_note->'note_no'\) end\)/, ")");
+          .replace(/\n           \|\| case when v_note is null then '\{\}'::jsonb else jsonb_build_object\('note_id', v_note->'note_id', 'note_no', v_note->'note_no'\) end\)/, ")")
+          // Batch 2 round 2 (row 101) adds ONE thing to the return function: a unit received at another warehouse records its home (inv_units.home_location_id). Taking exactly that out gives the earlier body.
+          .replace(" v_was uuid;", "")
+          .replace("\n      v_was := u.location_id;", "")
+          .replace(/\n      -- Received at a warehouse other than the unit's own:[^\n]*\n      if v_was is not null and v_was <> l\.id then\n        update inv_units set home_location_id = coalesce\(home_location_id, v_was\) where id = u\.id;\n      end if;/, "");
         expect(stripped.trimEnd()).toBe(bodyOf(original, name).trimEnd());
       });
     }

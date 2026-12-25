@@ -183,6 +183,7 @@ export function ProjectHandoverPanel({
             {row ? <WithdrawProjectHandoverForm handoverId={row.id} opportunityId={opportunityId} /> : null}
           </>
         ) : row ? (
+          <>
           <details open data-testid="handover-brief-preview">
             <summary className="cursor-pointer text-sm font-medium">{st === "accepted" ? "The accepted brief (kept as agreed, read-only)" : "The brief, as the Project Manager sees it"}</summary>
             <div className="mt-3 space-y-2">
@@ -190,6 +191,9 @@ export function ProjectHandoverPanel({
               <HandoverBrief h={row} parties={withParties ? (partiesFailed ? "error" : saved ?? undefined) : undefined} />
             </div>
           </details>
+          {/* Withdrawal stays possible after a Project Manager is assigned, until they accept (the database refuses it once accepted). */}
+          {canEdit && st === "pm_assigned" ? <WithdrawProjectHandoverForm handoverId={row.id} opportunityId={opportunityId} /> : null}
+          </>
         ) : st ? (
           <Muted>The brief itself is visible to the person who prepared it and to founders.</Muted>
         ) : !canEdit ? (

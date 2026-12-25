@@ -179,6 +179,21 @@ export function nowLocalInput(tz: string, now = new Date()): string {
 // Lines: from what was typed to what the database takes
 // ---------------------------------------------------------------------------------------------------------------
 
+/**
+ * "Everything arrived" is sent as the exact remainder the person reviewed (each unit, and the counted total per item), never as "all". If someone else received part of it in the
+ * meantime the database refuses the excess and nothing moves; the screen reloads the remainder. Null when there is nothing in transit to receive.
+ */
+export function receiptLinesFromReviewed(held: readonly { type: string; unitId: string | null; itemId: string; qty: number | null }[]): RpcLine[] | null {
+  const lines: RpcLine[] = [];
+  const counted = new Map<string, number>();
+  for (const c of held) {
+    if (c.unitId) lines.push({ unit_id: c.unitId });
+    else if (c.qty !== null && c.qty > 0) counted.set(c.itemId, (counted.get(c.itemId) ?? 0) + c.qty);
+  }
+  for (const [item_id, qty] of counted) lines.push({ item_id, qty });
+  return lines.length > 0 ? lines : null;
+}
+
 export type ParsedLines = { ok: true; lines: RpcLine[]; units: number; quantities: number } | { ok: false; error: string; lineId?: string };
 
 const label = (d: LineDraft) => (d.code ? `${d.itemName} (${d.code})` : d.itemName);
@@ -319,6 +334,8 @@ export interface MovementInput {
   expectedReturnAt?: string;
   toLocationId?: string;
   transferId?: string;
+  /** Receive transfer only: true when the person chose "everything still in transit arrived". Without it, an empty list is refused, never read as everything. */
+  receiveAll?: boolean;
   carrier?: string;
   reference?: string;
   expectedAt?: string;
@@ -340,6 +357,7 @@ export function validateInput(i: MovementInput): string | null {
   if (!i.companyId) return "Choose where this happens";
   if (i.kind !== "project_transfer" && i.kind !== "receive_transfer" && !i.locationId) return "Choose the location";
   if (!cfg.linesOptional && i.lines.length === 0) return "Add at least one item to the list";
+  if (i.kind === "receive_transfer" && !i.receiveAll && i.lines.length === 0) return "Say what arrived: list the items received, or choose that everything arrived";
   if (i.kind === "issue" && !i.employeeId) return "Choose the employee who receives it";
   if (i.kind === "dispatch" && !i.projectId) return "Choose the project";
   if (i.kind === "return") {
@@ -398,7 +416,7 @@ export function toRpcCall(i: MovementInput): RpcCall {
     case "transfer":
       return { fn: "inv_transfer_dispatch", args: { ...base, p_from_location_id: i.locationId, p_to_location_id: i.toLocationId, p_lines: i.lines, p_expected_at: orNull(i.expectedAt), p_carrier: orNull(i.carrier?.trim()), p_reference: orNull(i.reference?.trim()), ...note } };
     case "receive_transfer":
-      return { fn: "inv_transfer_receive", args: { ...base, p_transfer_id: i.transferId, p_lines: i.lines.length > 0 ? i.lines : null, ...note } };
+      return { fn: "inv_transfer_receive", args: { ...base, p_transfer_id: i.transferId, p_lines: i.receiveAll ? { all: true } : i.lines, ...note } };
     case "project_transfer":
       return { fn: "inv_transfer_between_projects", args: { ...base, p_from_project_id: i.projectId, p_to_project_id: i.toProjectId, p_lines: i.lines, p_request_id: i.requestId, p_expected_return_at: orNull(i.expectedReturnAt), ...note } };
     case "repair_out":
@@ -626,3 +644,6 @@ export function statusMessage(res: unknown): { state: "recorded" | "not_recorded
 
 /** Is this error one where we do not know whether the movement was saved? */
 export const isUncertainFailure = (message: string | null | undefined): boolean => !!message && /did not finish in time|could not confirm|connection/i.test(message);
+
+/** True when the moment (an ISO time) is not in the future. Kept here so the form's handlers read the clock through one named helper. */
+export function notInTheFuture(iso: string): boolean { return new Date(iso).getTime() <= Date.now(); }
