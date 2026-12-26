@@ -8,6 +8,7 @@ import type { Runtime } from "@/lib/m365/runtime";
 // Microsoft-managed Projects files: the metadata-evidence Protected submission, direct uploads and on-demand addresses, against the in-memory drive and an in-memory model of the database functions of
 // migration 20270126000100. SIMULATED: no Microsoft service and no database is contacted. The Supabase Storage mock counts every call: it must stay at zero.
 const state = vi.hoisted(() => ({ runtime: null as unknown, client: null as unknown, admin: null as unknown, storageCalls: 0 }));
+vi.mock("@/lib/m365/storage-mode", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/storage-mode")>()), readStorageMode: async () => "legacy" as const }));   // the mode switch (row 102) is its own tested unit
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 vi.mock("@/lib/m365/context", () => ({
   db: async () => state.client, adminClient: () => state.admin,
@@ -158,6 +159,7 @@ function fakeDb(actor: () => string) {
     proj_cloud_file_open: (a) => { const f = t.files.find((x) => x.id === a.p_file); return f ? ok({ project_id: P, drive_ref: "drive-test", item_id: f.cloud_item_id, revision: f.cloud_revision, name: f.original_name, size: f.size_bytes }) : err("Not allowed"); },
   };
   const table = (name: string): Row[] => name === "proj_files" ? t.files : name === "proj_task_output_versions" ? t.versions : name === "proj_tasks" ? t.tasks
+    : name === "proj_output_protected_copies" ? t.copies.map((c) => ({ version_id: c.version_id, state: c.state ?? "verified" }))
     : name === "proj_output_copy_attempts" ? t.attempts.map((x) => ({ version_id: x.version_id, attempt_no: x.attempt_no, state: x.state, dest_folder_item_id: x.folder_item ?? null, dest_folder_parent_id: x.parent ?? null, dest_folder_name: x.folder })) : [];
   const from = (name: string) => {
     let rows = table(name); const b: any = {
@@ -493,15 +495,49 @@ describe("the whole flow moves no bytes through the server and touches no Supaba
 // ROUND 2 (QA section 3): an address opens EXACTLY the recorded revision, bound to the metadata that was compared.
 describe("R2: temporary addresses are bound to the recorded revision", () => {
   const record = (w: W) => w.db.call("proj_cloud_file_record", { p_item: w.src.id, p_revision: w.src.versionId, p_etag: w.src.etag, p_name: "opening.mp4", p_size: 2000, p_origin: "selected" }).data as string;
-  it("a file edited between listing and opening is refused (it is not the recorded revision), and no address is issued", async () => {
+  // Owner decision, 26 December (INT-4): an ordinary working file opens the LATEST saved content of the same authorised item; a file used formally keeps the exact recorded revision.
+  const usedFormally = (table: string) => { const adm = state.admin as { from: (t: string) => unknown }; const orig = adm.from; adm.from = (t: string) => (t === table ? { select: () => ({ eq: () => ({ is: async () => ({ data: [{ id: "x" }], error: null }), then: (r: (v: unknown) => unknown) => r({ data: [{ id: "x" }], error: null }) }) }) } : orig(t)); };
+  it("INT-4. an ordinary working file edited after it was recorded opens the LATEST saved content (same item, no relink), and says so", async () => {
     const w = await world(); const fileId = record(w);
     w.drive.edit(w.src.id, bytes(2100, 9));
-    const a = await getCloudFileAddress(P, fileId);
-    expect(a).toMatchObject({ ok: false, state: "changed" }); expect(w.drive.stop("issueBoundAddress")).toBe(0);
+    const a = await getCloudFileAddress(P, fileId) as { ok: boolean; address: string; notice: string; sizeBytes: number };
+    expect(a.ok).toBe(true); expect(a.notice).toMatch(/latest saved version/); expect(a.sizeBytes).toBe(2100);
+    expect(w.drive.handleDownloadRequest(a.address).bytes).toEqual(bytes(2100, 9));
+    expect(w.db.t.files.filter((x: { cloud_item_id?: string }) => x.cloud_item_id === w.src.id)).toHaveLength(1);               // nothing was relinked or duplicated
   });
-  it("a file edited DURING the issuance is refused: the metadata that came with the address is compared", async () => {
+  it.each(["proj_completions", "proj_dp_items", "proj_trk_inputs", "proj_trk_file_links", "proj_task_output_versions"])("INT-4. a file used formally (%s) keeps the exact recorded revision: edited = refused, no address", async (table) => {
+    const w = await world(); const fileId = record(w); usedFormally(table);
+    w.drive.edit(w.src.id, bytes(2100, 9));
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "changed" }); expect(w.drive.stop("issueBoundAddress")).toBe(0);
+  });
+  it("INT-4. an unreadable classification keeps the strict rule (an unknown file never gains latest-content access)", async () => {
+    const w = await world(); const fileId = record(w); (state.admin as { from: unknown }).from = () => { throw new Error("down"); };
+    w.drive.edit(w.src.id, bytes(2100, 9));
+    expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "changed" });
+  });
+  it("INT-4. an ordinary file edited DURING the issuance is looked at again and opens the newest content; edited every time it is refused as busy", async () => {
     const w = await world(); const fileId = record(w);
     w.drive.duringIssue = (id) => { w.drive.duringIssue = null; w.drive.edit(id, bytes(2000, 77)); };
+    const a = await getCloudFileAddress(P, fileId) as { ok: boolean; address: string };
+    expect(a.ok).toBe(true); expect(w.drive.handleDownloadRequest(a.address).bytes).toEqual(bytes(2000, 77));
+    const w2 = await world(); const f2 = record(w2); let n = 0;
+    w2.drive.duringIssue = (id) => { w2.drive.edit(id, bytes(2000, 100 + n++)); };
+    expect(await getCloudFileAddress(P, f2)).toMatchObject({ ok: false, state: "retry", message: expect.stringMatching(/kept changing/) });
+  });
+  it("INT-4. SIDE BY SIDE: the working source is edited to v2 after it was submitted. Ordinary Open returns v2; the submitted (formal) copy still retrieves v1; nothing is approved, relinked or duplicated", async () => {
+    const w = await world(); const v1 = bytes(2000, 1); const r = await submit(w); expect(r.ok).toBe(true);
+    const vid = r.cloud!.outputVersionId!; const fileId = record(w); const copiesBefore = w.db.t.copies.length;
+    const v2 = bytes(2300, 2); w.drive.edit(w.src.id, v2);
+    const working = await getCloudFileAddress(P, fileId) as { ok: boolean; address: string };
+    const formal = await getSubmittedCopyAddress(P, vid) as { ok: boolean; address: string };
+    expect(working, JSON.stringify(working)).toMatchObject({ ok: true }); expect(w.drive.handleDownloadRequest(working.address).bytes).toEqual(v2);
+    expect(formal.ok).toBe(true); expect(w.drive.handleDownloadRequest(formal.address).bytes).toEqual(v1);
+    expect(w.db.t.copies).toHaveLength(copiesBefore);                                                    // no new copy, no approval carried forward
+    expect(w.db.t.copies[0]).toMatchObject({ protected_version_id: expect.any(String) });
+  });
+  it("INT-4. a submission whose Protected copy is not verified (withdrawn) leaves its source on the strict rule: the recorded revision is the formal record", async () => {
+    const w = await world(); const r = await submit(w); const fileId = record(w); w.db.t.copies[0]!.state = "withdrawn"; void r;
+    w.drive.edit(w.src.id, bytes(2300, 2));
     expect(await getCloudFileAddress(P, fileId)).toMatchObject({ ok: false, state: "changed" });
   });
   it("a service that gives no address together with the metadata cannot be bound: refused, never an unbound address", async () => {

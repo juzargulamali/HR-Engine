@@ -1,3 +1,4 @@
+import { leaveTypeLabel } from "./type-label";
 /**
  * The team leave table on the Leave page: one row per person the viewer can already read, from the viewer's OWN session (employees, balances and requests
  * are all row-level secured, so a manager sees the people the database lets them see, HR and Finance their company, an ordinary employee nobody). Nothing here
@@ -54,10 +55,10 @@ export function buildTeamRows(src: TeamSources, today: string): TeamRow[] {
   return rows.sort((a, b) => (b.pending.status === "ok" ? b.pending.value : 0) - (a.pending.status === "ok" ? a.pending.value : 0) || a.name.localeCompare(b.name));
 }
 
-/** "Annual 12 · Sick 5" from the balances the viewer can read, "—" when there are none to read. */
+/** "Annual Leave 12 · Sick Leave 5" from the balances the viewer can read, "—" when there are none to read. */
 export function balancesText(rows: readonly { code: string; days: number }[]): string {
   if (rows.length === 0) return "—";
-  return rows.map((b) => `${b.code.charAt(0).toUpperCase()}${b.code.slice(1).replace(/_/g, " ")} ${b.days}`).join(" · ");
+  return rows.map((b) => `${leaveTypeLabel(b.code)} ${b.days}`).join(" · ");
 }
 
 /**

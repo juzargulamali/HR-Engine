@@ -63,7 +63,7 @@ describe("insurance documents", () => {
   it("links the 2 MB document after checking it, with the policy saved against the employee", async () => {
     arrives("insurance-documents", path(), pdfBytes(MB2));
     expect(await addInsurancePolicy(idle, withFile())).toEqual({ error: null });
-    expect(world.inserted).toEqual([{ table: "employee_insurance_policies", row: { employee_id: E, insurance_name: "Fictional Health", policy_number: "FH-1", expiry_date: "2030-01-01", file_path: path(), created_by: "me" } }]);
+    expect(world.inserted).toEqual([{ table: "employee_insurance_policies", row: { id: expect.stringMatching(/^[0-9a-f-]{36}$/), employee_id: E, insurance_name: "Fictional Health", policy_number: "FH-1", expiry_date: "2030-01-01", file_path: path(), created_by: "me" } }]);
   });
   it("a retry creates no second policy and leaves the stored file", async () => {
     arrives("insurance-documents", path(), pdfBytes(MB2));

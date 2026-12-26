@@ -78,7 +78,7 @@ export function handoverReadiness(a: {
   if (blocked) attention.push({ key: "scope", kind: "blocker", text: "The scope of work is empty. Write what was agreed to deliver: the handover cannot be submitted without it." });
   if (!has(b.installStart) && !has(b.eventStart)) attention.push({ key: "dates", kind: "check", text: "No installation or show date is in the brief, so the project starts without dates." });
   if (!has(b.location)) attention.push({ key: "location", kind: "check", text: "No location is in the brief." });
-  if (techs.length === 0) attention.push({ key: "technologies", kind: "check", text: "No technologies are listed, so the Project Manager has nothing to bring into the Project Plan." });
+  if (techs.length === 0) attention.push({ key: "technologies", kind: "check", text: "No technologies are listed, so the Project Manager has nothing to bring into the Tracker." });
   for (const [i, g] of (a.salesGaps ?? []).entries()) attention.push({ key: `gap-${i}`, kind: "check", text: `On the enquiry: ${g}` });
 
   if (p) {
@@ -103,7 +103,7 @@ export function handoverReadiness(a: {
   attention.push({ key: "notes", kind: "not_copied", text: "Notes for the Project Manager stay on this brief. The Project Manager reads them under Projects, Handovers; they are not copied onto the project itself." });
   }
   attention.push({ key: "commercial", kind: "not_copied", text: "The value, payment terms, purchase order or authorised email, proposals, estimates and files stay in Sales & CRM. The project never shows them." });
-  if (techs.length > 0) attention.push({ key: "plan", kind: "not_copied", text: "Technologies are copied as a list. They become Project Plan rows only when the Project Manager brings them in after accepting." });
+  if (techs.length > 0) attention.push({ key: "plan", kind: "not_copied", text: "Technologies are copied as a list. They become Tracker rows only when the Project Manager brings them in after accepting." });
 
   return { ready: !blocked, transfers, attention };
 }

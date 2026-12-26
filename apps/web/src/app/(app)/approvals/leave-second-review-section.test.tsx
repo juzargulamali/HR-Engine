@@ -45,7 +45,7 @@ describe("Leave requests that also need your agreement", () => {
     action.mockResolvedValue({ error: null, saved: "You agreed. The request still needs its reviewer's decision." });
     render(<LeaveSecondReviews load={await load(row([item()]))} />);
     expect(screen.getByText("Fictional Person")).toBeTruthy();
-    expect(screen.getByText(/You do not approve or reject these requests here/)).toBeTruthy();
+    expect(screen.getByText(/you do not approve or reject/)).toBeTruthy();
     expect(screen.getByText(/The leave starts inside the probation period\. Probation ends on 2027-02-01\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Agree" }));
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));

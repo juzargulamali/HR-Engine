@@ -59,7 +59,7 @@ export function LeaveChangesSection({ load }: { load: LeaveChangeLoad }) {
       <CardContent className="space-y-4">
         {toDecide.length > 0 ? (
           <>
-            <p className="text-sm text-muted-foreground">Each of these is approved leave that the employee asks to cancel, move or partly return. The leave stays booked and charged until you decide. If you reject, nothing changes.</p>
+            <p className="text-sm text-muted-foreground">Approved leave the employee asks to cancel, move or partly return. It stays booked and charged until you decide; rejecting changes nothing.</p>
             <ul className="space-y-4">
               {toDecide.map((row) => (
                 <li key={row.change.id} id={`leave-change-${row.change.id}`} className="scroll-mt-16 space-y-3 rounded-md border p-3">

@@ -1,5 +1,7 @@
 "use server";
 
+import { legacyWriteRefusal, readStorageMode } from "@/lib/m365/storage-mode";
+import { msCopyIn, submissionFromClaim } from "@/lib/m365/commercial-private";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -9,7 +11,9 @@ import type { Runtime } from "@/lib/m365/runtime";
 import { IncompatibleScope, PermissionUnreadable } from "@/lib/m365/store";
 import { checkNow, ensureWorkspace, failureOf, isUnderRoot, isValidChild, protectExport, rootProblem, verifyEvidence, verifyRoots, verifyWorkspaceRoot, type CheckFailure, type Classify, type Workspace } from "@/lib/m365/service";
 import { sha256Hex } from "@/lib/m365/hash";
-import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { attentionFiles, type AttentionClient } from "@/lib/crm/working-file-attention";
+import { openLatestSavedContent, openRecordedRevision } from "@/lib/m365/boundOpen";
+import { projectFilePolicy, type PolicyReader } from "@/lib/m365/workingPolicy";
 import { ATTEMPT_UNPROVEN_MESSAGE, checkUploadAttempt, issueUploadAttempt, type AttemptBinding } from "@/lib/m365/uploadAttempt";
 import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
 import { CloudError, MICROSOFT_MAX_UPLOAD_BYTES, SUBMIT_UNAVAILABLE, TEMP_ADDRESS_NOTICE, type CloudItem, type CloudSubmitView } from "@/lib/m365/types";
@@ -93,7 +97,7 @@ export async function openWorkspace(kind: "enquiry" | "project", scopeId: string
   return { ok: true, message: r.created ? "The working folder is ready." : "The working folder was already there.", path: r.workspace.pathKey };
 }
 
-export type CheckView = { ok: boolean; message: string; observedAt?: string; matched?: string[]; unmatched?: string[]; missing?: string[]; incomplete?: boolean; /** QA3: why the folder could not be read (refused, temporary or other), kept apart. */ failure?: CheckFailure };
+export type CheckView = { ok: boolean; message: string; /** INT-4 (Sales): the recorded files this check found changed or missing, each with its next step; `attentionFailed` = which files changed could not be loaded (their last known status is kept). */ attention?: { name: string; what: string }[]; attentionFailed?: boolean; observedAt?: string; matched?: string[]; unmatched?: string[]; missing?: string[]; incomplete?: boolean; /** QA3: why the folder could not be read (refused, temporary or other), kept apart. */ failure?: CheckFailure };
 const FAILURE_TEXT: Record<CheckFailure, string> = {
   denied: "The folder could not be checked: Microsoft refused access to it. Nothing was changed. A manager asks the owner to check the app's access.",
   transient: "The folder could not be checked just now (a temporary problem). Nothing was changed. Try again.",
@@ -129,7 +133,8 @@ export async function checkWorkspaceNow(kind: "enquiry" | "project", scopeId: st
       if (!ok) { revalidatePath(path); return { ok: false, incomplete: true, failure: "failed_read", message: `Part of the folder could not be read, and the documentation status could not be updated, so files that were not reached may still show an earlier result. Try Check files now again.` }; }
     }
     revalidatePath(path);
-    return { ok: true, message: r.incomplete ? "Checked part of the folder; it is large, so the rest was not read. Files that were not reached show as not checked." : "Checked.", observedAt: r.observedAt, matched: r.matched, unmatched: r.unmatched, missing: r.missing, incomplete: r.incomplete };
+    const att = kind === "enquiry" ? await attentionFiles((await db()) as unknown as AttentionClient, scopeId) : null;
+    return { ok: true, ...(att ? (att === "failed" ? { attentionFailed: true } : { attention: att }) : {}), message: r.incomplete ? "Checked part of the folder; it is large, so the rest was not read. Files that were not reached show as not checked." : "Checked.", observedAt: r.observedAt, matched: r.matched, unmatched: r.unmatched, missing: r.missing, incomplete: r.incomplete };
   } catch (e) { const failure = failureOf(e); const ok = await record(failure); return { ok: false, message: `${FAILURE_TEXT[failure]}${ok ? "" : NOT_RECORDED}`, failure }; }
 }
 
@@ -227,6 +232,18 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
     const metaError = validateCrmFileMeta({ name: item.name, size: bytes.length, type: mime }) ?? inspectCrmFileBytes(bytes, fileExtension(item.name));
     if (metaError) { await release(); return { ok: false, message: metaError }; }
     const purpose = req.kind === "client_brief" ? "brief" : req.kind === "purchase_order" ? "purchase_order" : "other";
+    // Microsoft-only mode (row 102): the copy goes server-side into the restricted commercial library (never Supabase Storage). The exact source revision was read above; the database re-checks this person's
+    // permission for the enquiry; the destination is verified (size, content, revision, hash); ONE record is made. A retry after a lost reply reuses the same copy. Briefs and other working files are not
+    // commercial originals: they stay in the enquiry's own Microsoft folder, where this file already is, and are attached by reference (Microsoft file management on), never copied.
+    if ((await readStorageMode(adm as never)) === "microsoft_only") {
+      if (purpose !== "purchase_order") { await release(); return { ok: false, message: "Briefs and other working files stay in this enquiry's Microsoft folder, where this file already is, and are attached there by reference. Nothing was copied." }; }
+      const copied = await msCopyIn({ kind: "crm", scopeId: p.data.opportunityId, purpose, label: req.label, name: item.name, mime, bytes, submission: submissionFromClaim(`${ws.id}:${item.id}:${p.data.versionId}`) });
+      if (copied.error !== null) { await release(); return { ok: false, message: copied.error }; }
+      if (!copied.fileId) { await release(); return { ok: false, message: "The file was copied but its record could not be confirmed. Try again; nothing is duplicated." }; }
+      fileId = copied.fileId;
+    } else {
+    const ms = await legacyWriteRefusal(adm as never);        // an unreadable mode refuses: never a silent Supabase write
+    if (ms) { await release(); return { ok: false, message: ms }; }
     const intentRes = await client.rpc("crm_create_upload_intent", { p_opportunity_id: p.data.opportunityId, p_original_name: item.name, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(item.name), p_purpose: purpose, p_label: req.label });
     const intent = (intentRes.data as { intent_id: string }[] | null)?.[0];
     if (intentRes.error || !intent) { await release(); return { ok: false, message: (intentRes.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") }; }
@@ -249,6 +266,7 @@ export async function attachCloudFile(input: { opportunityId: string; requestId:
       else if (!committed.error) { await release(); await sweepOrphanObjects(adm, me, p.data.opportunityId); return { ok: false, message: (reg.error?.message ?? "The file could not be registered.").replace(/^.*?:\s*/, "") }; }   // a negative live lookup is not proof (a delayed transaction may still commit): the durable check decides
       else return { ok: false, message: "The file may have been added. Check the row, then try again if it is missing." };   // unknown: nothing is deleted
     } else fileId = String(reg.data);
+    }
   }
   const made = await adm.rpc("crm_file_attach_cloud", { p_actor: me, p_opportunity: p.data.opportunityId, p_workspace: ws.id, p_item: item.id, p_version: p.data.versionId, p_file: fileId, p_name: item.name, p_size: item.size, p_token: token });
   if (made.error || !made.data) return { ok: false, message: (made.error?.message ?? "The file could not be attached.").replace(/^.*?:\s*/, "") };
@@ -392,6 +410,9 @@ export async function submitCloudExport(input: { projectId: string; taskId: stri
     revalidatePath(`/projects/${p.data.projectId}`); revalidatePath("/projects/work");
     return toSubmitView(r);
   }
+  // Microsoft-only mode (row 102): the review snapshot of the older path is a COPY of the file into Supabase Storage, which is not allowed, and it must never be moved into a Microsoft library as unrestricted
+  // evidence to get around the Project Manager rule. A Microsoft-managed company submits by the metadata path above (the exact revision, no copy, no new visibility). Anything else is refused here, before a byte is read.
+  if ((await readStorageMode(admin() as never)) !== "legacy") return { ok: false, state: "unavailable", message: "Submitting for review needs Microsoft file management to be switched on for this company while files are kept in Microsoft 365. Nothing was submitted. Ask an administrator." };
   // The live adapter cannot prove the Protected folder is restricted, so a protected submission is refused HERE, before any folder, byte, claim, file or version exists.
   if (rt.deps.port.provesProtection !== true) return { ok: false, state: "unavailable", message: SUBMIT_UNAVAILABLE };
   const clientKey = stable(ws.id, p.data.taskId, p.data.language, p.data.itemId, p.data.versionId);
@@ -467,7 +488,7 @@ async function discardStored(client: SupabaseClient, fileId: string): Promise<vo
   try {
     const { data: path } = await client.rpc("proj_remove_file", { p_file_id: fileId });
     const adm = admin();
-    if (adm && typeof path === "string" && path) await adm.storage.from(BUCKET).remove([path]);
+    if (adm && typeof path === "string" && path && !(await legacyWriteRefusal(adm as never))) await adm.storage.from(BUCKET).remove([path]);   // Microsoft-only: left in place, never a Storage write
   } catch { /* best effort: the file is unreferenced and hidden once removed */ }
 }
 
@@ -492,6 +513,8 @@ async function storeProjectBytes(client: SupabaseClient, projectId: string, rawN
   if (metaError) return { error: metaError };
   const contentError = inspectCrmFileBytes(bytes, fileExtension(rawName));
   if (contentError) return { error: contentError };
+  const msRefusal = await legacyWriteRefusal(admin() as never);       // Microsoft-only mode (row 102): refused before any intent or Storage write (never reached: see submitCloudExport)
+  if (msRefusal) return { error: msRefusal };
   const { data, error } = await client.rpc("proj_create_upload_intent", { p_project_id: projectId, p_original_name: rawName, p_mime_type: mime, p_size_bytes: bytes.length, p_safe_name: sanitizeCrmFileName(rawName), p_purpose: "document", p_label: `Submitted export: ${rawName}`, p_restricted: false });
   const intent = (data as { intent_id: string }[] | null)?.[0];
   if (error || !intent) return { error: error?.message ?? "The submission could not be started." };
@@ -881,12 +904,20 @@ export async function getCloudFileAddress(projectId: string, fileId: string): Pr
   if (f.project_id !== projectId || !f.item_id || !f.revision) return { ok: false, state: "refused", message: "This file does not belong to this project." };
   const g = await projectRuntime(client, projectId); if ("stop" in g) return g.stop;
   if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, state: "refused", message: "This file belongs to a different Microsoft library than the one configured, so it is not opened." };
-  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision, etag: null, ctag: null, size: f.size ?? null },
-    async (it) => {
-      const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws);                                // the workspace is still where it was prepared, inside Working and apart from Protected
-      if (moved) return moved;
-      return (await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened.";
-    });
+  const inFolder = async (it: CloudItem) => {
+    const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws);                                // the workspace is still where it was prepared, inside Working and apart from Protected
+    if (moved) return moved;
+    return (await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "The file is no longer in the project's working folder, so it was not opened.";
+  };
+  // WHICH version opens is decided here, on the server, from how the file is used (workingPolicy.ts). An ordinary working file opens the latest saved content of the same authorised item. A submission source without a
+  // snapshot, a snapshot, a Protected copy, completion evidence, a received client input, a Tracker attachment or a plan picture keeps its exact recorded revision, and so does anything that could not be classified.
+  const policy = await projectFilePolicy(admin() as unknown as PolicyReader | null, fileId);
+  if (policy.use === "latest") {
+    const l = await openLatestSavedContent(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision }, inFolder);
+    if (!l.ok) return { ok: false, state: l.state === "missing" || l.state === "denied" ? "refused" : l.state, message: l.message };
+    return { ok: true, address: l.address, expiresAt: l.expiresAt, name: l.item.name, sizeBytes: l.item.size, notice: l.newerThanRecorded ? `${TEMP_ADDRESS_NOTICE} This is the latest saved version of the file in Microsoft.` : TEMP_ADDRESS_NOTICE };
+  }
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision, etag: null, ctag: null, size: f.size ?? null }, inFolder);
   if (!o2.ok) return { ok: false, state: o2.state === "refused" ? "refused" : o2.state, message: o2.message };
   return { ok: true, address: o2.address, expiresAt: o2.expiresAt, name: o2.item.name, sizeBytes: o2.item.size, notice: TEMP_ADDRESS_NOTICE };
 }

@@ -1,5 +1,7 @@
 "use server";
 
+import { legacyWriteRefusal, readStorageMode } from "@/lib/m365/storage-mode";
+import { crmMsFinalise, crmMsPrepare, storedEnd, storedLookup, storedOpen } from "@/lib/m365/commercial-private";
 import { z } from "zod";
 import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFileMeta, CRM_MAX_FILE_BYTES } from "@enginious-hr/domain";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -26,7 +28,15 @@ const purposeSchema = z.enum(["proposal", "purchase_order", "authorised_email", 
  *      registered, using the intent's own stored values. A file that fails is deleted and never becomes available.
  * The table CHECKs and both buckets repeat the type and size rules a further time.
  */
-export type PrepareUploadResult = { error: string } | { error: null; intentId: string; path: string; token: string };
+export type PrepareUploadResult =
+  | { error: string }
+  | { error: null; intentId: string; path: string; token: string }
+  /** Microsoft-only mode: the browser sends the file straight to this Microsoft upload session (null = already there). `intentId` is the one-time submission id the finalise step needs. */
+  | { error: null; provider: "microsoft"; intentId: string; session: { address: string; expiresAt?: string | null } | null };
+/** What the browser hands back at the finalise step in Microsoft-only mode (the server re-checks every one of these against the real file). */
+export type MicrosoftFinalise = { opportunityId: string; name: string; size: number; type: string; purpose: string; label?: string };
+const COMMERCIAL_PURPOSES = ["proposal", "purchase_order", "authorised_email"];
+const MS_WORKING_FOLDER_MESSAGE = "This kind of file is kept in the enquiry's Microsoft folder, and this enquiry has no folder set up yet. Ask an administrator to set it up. Nothing was uploaded.";
 
 export async function getEnquiryUploadRoute(opportunityId: string): Promise<{ route: "cloud" | "legacy" | "unknown" }> {
   if (!z.string().uuid().safeParse(opportunityId).success) return { route: "unknown" };
@@ -49,6 +59,15 @@ export async function prepareCrmUpload(input: { opportunityId: string; name: str
     if (route === "cloud") return { error: ENQUIRY_CLOUD_MESSAGE };
     if (route === "unknown") return { error: ROUTE_UNKNOWN_MESSAGE };
   }
+  // Microsoft-only mode (row 102): commercial originals go to the restricted commercial library through the shared private-record service; working files have no old-store path to take. The
+  // old private path writes to Supabase Storage, so it refuses BEFORE an intent or an upload address exists. An unreadable mode refuses too: never a silent Supabase write.
+  const mode = await readStorageMode(createAdminClient() as never);
+  if (mode === "microsoft_only") {
+    if (!COMMERCIAL_PURPOSES.includes(purpose.data)) return { error: MS_WORKING_FOLDER_MESSAGE };
+    return crmMsPrepare({ opportunityId: opportunityId.data, purpose: purpose.data, declared: { name: input.name, size: input.size, type: input.type } });
+  }
+  const refused = await legacyWriteRefusal(createAdminClient() as never);
+  if (refused) return { error: refused };
   const { data, error } = await supabase.rpc("crm_create_upload_intent", {
     p_opportunity_id: opportunityId.data, p_original_name: input.name, p_mime_type: input.type, p_size_bytes: input.size,
     p_safe_name: sanitizeCrmFileName(input.name), p_purpose: purpose.data, p_label: input.label?.trim() || null,
@@ -72,8 +91,18 @@ async function rejectUpload(intentId: string, quarantinePath: string, reason: st
   return { error: reason };
 }
 
-export async function finalizeCrmUpload(intentId: string): Promise<ActionState & { fileId?: string }> {
+export async function finalizeCrmUpload(intentId: string, microsoft?: MicrosoftFinalise): Promise<ActionState & { fileId?: string }> {
   if (!z.string().uuid().safeParse(intentId).success) return { error: "Missing upload." };
+  if (microsoft && (await readStorageMode(createAdminClient() as never)) === "microsoft_only") {
+    const m = z.object({ opportunityId: z.string().uuid(), name: z.string().min(1).max(200), size: z.number().int().positive(), type: z.string().min(1).max(120), purpose: purposeSchema, label: z.string().max(200).optional() }).safeParse(microsoft);
+    if (!m.success) return { error: "The file details were not complete. Start the upload again." };
+    const done = await crmMsFinalise(intentId, { opportunityId: m.data.opportunityId, purpose: m.data.purpose, label: m.data.label, declared: { name: m.data.name, size: m.data.size, type: m.data.type } });
+    if (done.error !== null) return { error: done.error };
+    revalidatePath(`/sales/opportunities/${m.data.opportunityId}`); revalidatePath("/sales", "layout");
+    return { error: null, ...(done.fileId ? { fileId: done.fileId } : {}) };
+  }
+  const refusedNow = await legacyWriteRefusal(createAdminClient() as never);        // finalisation re-checks: an intent started before the switch cannot finish into Supabase Storage
+  if (refusedNow) return { error: refusedNow };
   const supabase = await createClient();
   const { data: rows } = await supabase.rpc("crm_get_upload_intent", { p_intent_id: intentId });
   const intent = rows?.[0];
@@ -121,7 +150,12 @@ export async function removeCrmFile(fileId: string): Promise<ActionState> {
   const { data: file } = await supabase.from("crm_files").select("opportunity_id").eq("id", fileId).maybeSingle();
   const { data: path, error } = await supabase.rpc("crm_remove_file", { p_file_id: fileId });
   if (error) return { error: friendlyCrmError(error.message) };
-  if (path) await createAdminClient().storage.from(BUCKET).remove([path]);
+  if (path) {
+    // The record is gone (the database decided). A Microsoft reference then stops being current; an old object is removed only while the mode is legacy, and is otherwise left in place.
+    const inMs = await storedLookup("crm-files", path);
+    if (inMs !== "none" && inMs !== "unreadable") { if (!(await storedEnd(inMs, path))) return { error: "The file was removed from the enquiry, but its stored copy could not be closed out just now. Tell an administrator so it is tidied up." }; }
+    else if (inMs === "none" && !(await legacyWriteRefusal(createAdminClient() as never))) await createAdminClient().storage.from(BUCKET).remove([path]);
+  }
   if (file) revalidatePath(`/sales/opportunities/${file.opportunity_id}`);
   revalidatePath("/sales", "layout");
   return { error: null };
@@ -133,6 +167,10 @@ export async function getCrmFileUrl(fileId: string): Promise<{ url: string | nul
   const supabase = await createClient();
   const { data: file } = await supabase.from("crm_files").select("storage_path, original_name, deleted_at").eq("id", fileId).maybeSingle();
   if (!file || file.deleted_at || !file.storage_path) return { url: null, error: "File not found." };
+  // A Microsoft copy first (the row was read as this person: row security decided), bound to the exact recorded revision. An unreadable answer refuses; only a file with NO reference is read from the old store.
+  const inMs = await storedLookup("crm-files", file.storage_path);
+  if (inMs === "unreadable") return { url: null, error: "The file could not be opened just now. Try again." };
+  if (inMs !== "none") return storedOpen(inMs, file.storage_path);
   const { data, error } = await createAdminClient().storage.from(BUCKET).createSignedUrl(file.storage_path, 60, { download: file.original_name ?? true });
   if (error || !data) return { url: null, error: "The file could not be opened." };
   return { url: data.signedUrl, error: null };

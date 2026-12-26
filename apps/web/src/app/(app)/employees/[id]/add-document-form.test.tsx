@@ -100,7 +100,7 @@ describe("AddDocumentForm: the file goes straight to private storage, never thro
     fireEvent.change(screen.getByTestId("add-document-expiry"), { target: { value: "2031-01-01" } });
     if (file) fireEvent.change(screen.getByTestId("add-document-file"), { target: { files: [file] } });
   }
-  const submit = async () => { await act(async () => { fireEvent.submit(screen.getByTestId("add-document-submit").closest("form")!); }); };
+  const submit = async () => { await act(async () => { fireEvent.submit(screen.getByTestId("add-document-submit").closest("form")!); await new Promise((r) => setTimeout(r, 60)); }); };
 
   it("says the limit in the same words the server enforces", () => {
     fill(null);
@@ -158,6 +158,33 @@ describe("AddDocumentForm: the file goes straight to private storage, never thro
     expect(second).toBe(first);
     expect((mocks.addDocument.mock.calls[0]![1] as FormData).get("submissionId")).toBe(first);
   });
+  it("QA1-A: when this submission cannot take the chosen file the next step is shown beside the file, the other inputs stay, and pressing the button named in the message starts a NEW submission", async () => {
+    mocks.prepareDocumentUpload.mockResolvedValueOnce({ error: "A different file is already waiting for this upload.", startAgain: true });
+    fill(pdf());
+    await submit();
+    expect(screen.getByRole("alert").textContent).toMatch(/A different file is already waiting.*Your other details are still here\. Press Add document to try again\./);
+    expect(mocks.addDocument).not.toHaveBeenCalled();
+    await submit();
+    await waitFor(() => expect(mocks.addDocument).toHaveBeenCalledTimes(1));
+    const [first, second] = mocks.prepareDocumentUpload.mock.calls.map((c) => (c[0] as { submissionId: string }).submissionId);
+    expect(second).not.toBe(first);                                                              // a fresh submission, so the earlier waiting file cannot be inherited
+    expect((mocks.addDocument.mock.calls[0]![1] as FormData).get("submissionId")).toBe(second);
+    expect(mocks.prepareDocumentUpload.mock.calls[1]![0]).toMatchObject({ sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  });
+  it("QA2-A: the final form carries the id of the selection it was prepared with and the digest of its file; a server answer that needs a new upload starts a NEW submission with the other inputs kept", async () => {
+    mocks.prepareDocumentUpload.mockResolvedValue({ error: null, provider: "microsoft", session: null, attemptId: "c".repeat(32) });
+    mocks.addDocument.mockResolvedValueOnce({ error: "A different file was already saved for this entry, so this one was not saved.", startAgain: true });
+    fill(pdf());
+    await submit();
+    await waitFor(() => expect(mocks.addDocument).toHaveBeenCalledTimes(1));
+    const form = mocks.addDocument.mock.calls[0]![1] as FormData;
+    expect(form.get("attemptId")).toBe("c".repeat(32)); expect(String(form.get("fileSha256"))).toMatch(/^[0-9a-f]{64}$/); expect(form.get("fileName")).toBe("eid.pdf");
+    const firstSubmission = String(form.get("submissionId"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Your other details are still here\. Press Add document to try again\./));
+    await submit();
+    await waitFor(() => expect(mocks.addDocument).toHaveBeenCalledTimes(2));
+    expect(String((mocks.addDocument.mock.calls[1]![1] as FormData).get("submissionId"))).not.toBe(firstSubmission);   // a new submission; the typed values stayed (the form was not reset)
+  });
   it("skips the upload when the server says the file is already stored (a retry after a lost answer)", async () => {
     mocks.prepareDocumentUpload.mockResolvedValue({ error: null, bucket: "identity-documents", path: "c/e/emirates_id/s-eid.pdf", token: null });
     fill(pdf());
@@ -171,5 +198,27 @@ describe("AddDocumentForm: the file goes straight to private storage, never thro
     await waitFor(() => expect(mocks.addDocument).toHaveBeenCalled());
     expect(mocks.prepareDocumentUpload).not.toHaveBeenCalled();
     expect((mocks.addDocument.mock.calls[0]![1] as FormData).get("fileName")).toBeNull();
+  });
+ 
+  it("INT-2: the message names the visible button (Add document); the alert sits with the file and is the only one", async () => {
+    mocks.prepareDocumentUpload.mockResolvedValue({ error: null, provider: "microsoft", session: null, attemptId: "d".repeat(32) });
+    mocks.addDocument.mockResolvedValue({ error: "This file wasn't saved.", startAgain: true });
+    fill(pdf()); await submit();
+    const msg = await screen.findByTestId("add-document-file-error");
+    expect(msg.textContent).toBe("This file wasn't saved. Your other details are still here. Press Add document to try again.");
+    expect(screen.getByRole("button", { name: "Add document" })).toBe(screen.getByTestId("add-document-submit"));
+    expect(screen.queryByTestId("add-document-error")).toBeNull();
+  });
+  it("INT-2: on a renewal the message and the button both say Save renewed document", async () => {
+    mocks.prepareDocumentUpload.mockResolvedValue({ error: null, provider: "microsoft", session: null, attemptId: "d".repeat(32) });
+    mocks.addDocument.mockResolvedValue({ error: "This file wasn't saved.", startAgain: true });
+    render(<AddDocumentForm {...base} renew initialTypeKey="identity:emirates_id" />);
+    fireEvent.change(screen.getByTestId("add-document-number"), { target: { value: "784-1111-1111111-1" } });
+    fireEvent.change(screen.getByTestId("add-document-expiry"), { target: { value: "2031-01-01" } });
+    fireEvent.change(screen.getByTestId("add-document-file"), { target: { files: [pdf()] } });
+    await submit();
+    const msg = await screen.findByTestId("add-document-file-error");
+    expect(msg.textContent).toBe("This file wasn't saved. Your other details are still here. Press Save renewed document to try again.");
+    expect(screen.getByRole("button", { name: "Save renewed document" })).toBe(screen.getByTestId("add-document-submit"));
   });
 });

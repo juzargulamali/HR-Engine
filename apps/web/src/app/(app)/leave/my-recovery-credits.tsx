@@ -3,6 +3,7 @@ import { LoadError } from "@/components/workspace/states";
 import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
 import { creditReminder } from "@/lib/leave/creditReminder";
 import { waitingParts } from "@/lib/leave/recoveryUsable";
+import { InfoHint } from "@/components/ui/info-hint";
 
 const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const days = (n: number) => `${Number(n)} day${Number(n) === 1 ? "" : "s"}`;
@@ -54,7 +55,7 @@ export function MyRecoveryCredits({ lots, today }: { lots: RecoveryCreditLot[] |
                 </li>
               ))}
             </ul>
-            <p className="text-muted-foreground">No date has been set for these, so none is shown. They cannot be used for a leave request until HR has recorded their dates, and they do not expire while they wait. Ask HR to review them.</p>
+            <p className="text-muted-foreground">No date is set for these yet, so they cannot be used for leave until HR records one. Ask HR to review them.<InfoHint label="days with no date" className="ml-1">They do not expire while they wait.</InfoHint></p>
           </div>
         ) : null}
       </CardContent>

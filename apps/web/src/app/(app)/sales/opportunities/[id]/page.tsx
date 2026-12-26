@@ -11,6 +11,7 @@ import { buildContactPicker } from "./contact-helpers";
 import { CommercialPanel } from "./commercial-panel";
 import { DetailTabs, type DetailTab } from "./detail-tabs";
 import { FilesPanel } from "./files-panel";
+import { loadFilesCloudStatus } from "./files-cloud-status";
 import { M365DiagnosticPanel } from "@/components/files/m365-diagnostic-panel";
 import { FileChecklistPanel } from "./file-checklist-panel";
 import { OverviewPanel } from "./overview-panel";
@@ -69,11 +70,12 @@ export default async function OpportunityPage({ params, searchParams }: { params
     : null;
   const handoverKeptAfterReopen = !failed.has("handover") && !!detail.handover && opp.stage !== "won";
 
+  const filesStatus = await loadFilesCloudStatus(view);
   const tabs: DetailTab[] = [
     { id: "overview", label: "Overview", content: <OverviewPanel view={view} picker={picker} /> },
     { id: "scope", label: "Scope & dates", content: <ScopePanel view={view} /> },
     { id: "activity", label: "Activity & history", content: <ActivityPanel view={view} /> },
-    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FileChecklistPanel view={view} /><FilesPanel view={view} /><M365DiagnosticPanel opportunityId={opp.id} /></div> },
+    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FileChecklistPanel view={view} /><FilesPanel view={view} cloudStatus={filesStatus} /><M365DiagnosticPanel opportunityId={opp.id} /></div> },
     { id: "quotations", label: "Estimates", content: <QuotationsPanel view={view} /> },
     { id: "commercial", label: "Commercial", content: <CommercialPanel view={view} /> },
   ];

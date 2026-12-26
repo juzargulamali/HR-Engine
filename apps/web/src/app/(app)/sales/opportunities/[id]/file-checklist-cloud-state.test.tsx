@@ -18,6 +18,7 @@ vi.mock("@/lib/actions/crmCloudFiles", () => ({
 }));
 const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "plan.pdf", size: 4, etag: "E1", ctag: "C1" }));
 vi.mock("@/lib/m365/upload-client", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/upload-client")>()), uploadFileToSession: (f: unknown, s: unknown, o: unknown) => direct(f, s, o) }));
+vi.mock("./quick-actions", () => ({ OpenFileButton: ({ name }: { name: string }) => <button type="button">{`Open ${name}`}</button> }));
 import { FileChecklistList } from "./file-checklist-list";
 
 const received = { id: "r1", label: "Client brief", kind: "client_brief", state: "received", ownerId: "u1", nextAction: null, fileId: "f1", revision: 7 } as never;
@@ -62,9 +63,17 @@ describe("D5b checklist cloud state", () => {
     regUp.mockResolvedValue({ ok: false, code: "changed", message: "The file in the folder is not the revision that finished uploading." });
     const open = { id: "r2", label: "Client brief", kind: "client_brief", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null, revision: 2 } as never;
     render(<FileChecklistList {...base} requests={[open]} files={[]} canEdit cloud={{}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
     fireEvent.change(await screen.findByTestId("upload-input"), { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
     expect(await screen.findByRole("button", { name: "See the files in the folder" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+  it("version guidance, inline note on the checklist row: the label only where the person can act on a Received row; a reader is told whom to ask; a row that is not Received and a closed enquiry name no control", () => {
+    const note = () => screen.getByText(/Changed in Microsoft since it was attached/).textContent ?? "";
+    const { unmount: u1 } = render(<FileChecklistList {...base} canEdit cloud={{ f1: "changed" }} />); expect(note()).toBe("Changed in Microsoft since it was attached. Add the latest file again to use it."); expect(screen.getByRole("button", { name: "Add latest file" })).toBeTruthy(); u1();
+    const { unmount: u2 } = render(<FileChecklistList {...base} canEdit={false} cloud={{ f1: "changed" }} />); expect(note()).toBe("Changed in Microsoft since it was attached. It opens only as recorded. Ask the enquiry owner or a founder to review the change."); expect(screen.queryByRole("button", { name: "Add latest file" })).toBeNull(); u2();
+    const { unmount: u3 } = render(<FileChecklistList {...base} canEdit={false} closed cloud={{ f1: "changed" }} />); expect(note()).toBe("Changed in Microsoft since it was attached. It opens only as recorded."); u3();
+    const notReceived = { ...(received as object), state: "needs_revision" } as never;
+    render(<FileChecklistList {...base} requests={[notReceived]} canEdit cloud={{ f1: "changed" }} />); expect(note()).toBe("Changed in Microsoft since it was attached. It opens only as recorded."); expect(note()).not.toMatch(/Add latest file/);
   });
 });

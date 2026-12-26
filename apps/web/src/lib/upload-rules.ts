@@ -17,15 +17,30 @@ export const UPLOAD_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/j
 export type UploadBucket = "employee-documents" | "identity-documents" | "insurance-documents" | "receipts";
 
 /** What a "prepare" step answers. `token` is null when the file is already in storage (a retry): the browser then skips the upload and goes straight to the check. */
-export type PrepareUploadResult = { error: string } | { error: null; bucket: UploadBucket; path: string; token: string | null };
+export type PrepareUploadResult =
+  /** `startAgain`: this submission cannot take the file that was chosen (an earlier, different file is waiting or already recorded). The form starts a NEW submission and shows the reason with the form's own button label (`recoveryMessage`); nothing else is lost. */
+  | { error: string; startAgain?: true }
+  | { error: null; bucket: UploadBucket; path: string; token: string | null }
+  /** Microsoft-only mode: the browser sends the file straight to this one Microsoft upload session (null = already there, send nothing). The server keeps the attempt proof itself. */
+  | { error: null; provider: "microsoft"; session: { address: string; expiresAt: string | null } | null; /** the public name of THIS prepared selection: the final form carries it back so the server finds this selection's own proof */ attemptId: string };
 
+/** A repeat whose saved file is not the file this form chose (another selection was saved first). */
+export const UPLOAD_STALE_FILE = "A different file was already saved for this entry, so this one was not saved.";
+/** The accessible name of each HR form's submit button. The button and its recovery message read it from here, so they can never disagree. */
+export const HR_SUBMIT_LABEL = { document: "Add document", renewal: "Save renewed document", insurance: "Add policy", identity: "Attach file", receipt: "Add line" } as const;
+export type HrSubmitLabel = (typeof HR_SUBMIT_LABEL)[keyof typeof HR_SUBMIT_LABEL];
+/** Used only when the outcome and the retained state are KNOWN (the file was not saved, the other fields are still on the screen, the next press starts a clean upload). The specific reason comes first. */
+export const recoveryMessage = (reason: string, label: string): string => `${reason.trim()} Your other details are still here. Press ${label} to try again.`;
+/** A read-back refusal as an action answer: when it needs a NEW submission it says so beside the file and flags it, so the form starts one. */
+export const refusalOf = (r: { error: string; startAgain?: true }): { error: string; startAgain?: true } =>
+  r.startAgain ? { error: r.error, startAgain: true } : { error: r.error };
 export const UPLOAD_SEND_FAILED = "The file could not be uploaded. Check your connection and try again.";
 export const UPLOAD_NOT_ARRIVED = "The file did not arrive. Try uploading it again.";
 export const UPLOAD_PAGE_OUT_OF_DATE = "This page is out of date. Reload it and try again.";
 
 const EXT_FOR_TYPE: Record<string, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 
-export interface DeclaredFile { name: string; size: number; type: string }
+export interface DeclaredFile { name: string; size: number; type: string; /** SHA-256 of the chosen file, from the browser (see lib/file-evidence.ts) */ sha256?: string }
 
 /** Name, declared type and size only (no bytes). Returns the sentence to show, or null when the file may be sent. */
 export function validateUploadMeta(file: DeclaredFile): string | null {

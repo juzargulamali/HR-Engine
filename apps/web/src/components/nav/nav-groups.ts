@@ -230,6 +230,14 @@ export function buildNavModules(grants: readonly RoleGrant[], options: NavOption
   if (canUsePeopleAccess(grants, accessRefs)) {
     peopleSections.push({ label: "Access", links: [{ href: "/people-access", label: "People & Access", iconKey: "users" }] });
   }
+  // A founder without wider People access still needs a way to the country appointments. This is a display hint for an unscoped CEO/CTO
+  // grant only; the page and the database (is_global_founder) decide who may actually appoint.
+  if (grants.some((g) => (g.role === "ceo" || g.role === "cto") && !g.companyId && !g.countryCode)) {
+    const link = { href: "/people-access/appointments", label: "Country appointments", iconKey: "users" as const };
+    const accessSection = peopleSections.find((s) => s.label === "Access");
+    if (accessSection) accessSection.links.push(link);
+    else peopleSections.push({ label: "Access", links: [link] });
+  }
   const peopleFirst = peopleSections[0]?.links[0];
   if (peopleFirst) modules.push({ id: "people", label: "People & HR", iconKey: "people", href: peopleFirst.href, sections: peopleSections });
 

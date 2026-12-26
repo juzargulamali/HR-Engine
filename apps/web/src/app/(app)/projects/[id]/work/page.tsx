@@ -541,7 +541,7 @@ export default async function WorkPage({ params, searchParams }: { params: Promi
           <Panel
             id="deliverables"
             title="Work packages"
-            hint="Pieces of work the PM gives to a project team (the older team-level deliverables). The team lead distributes the tasks and accepts the work package. Task outputs, the files and links people hand in, are in Project Plan > Deliverables."
+            hint="Pieces of work the PM gives to a project team (the older team-level deliverables). The team lead distributes the tasks and accepts the work package. Task outputs, the files and links people hand in, are in Tracker > Deliverables."
             actions={canManage ? <AddDeliverableButton projectId={id} teams={teamOptions} milestones={milestoneOptions} /> : undefined}
           >
             {dls.length === 0 ? (

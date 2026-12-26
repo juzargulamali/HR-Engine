@@ -3,7 +3,7 @@
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { addInsurancePolicy, prepareInsuranceUpload } from "@/lib/actions/employees";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
-import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
+import { HR_SUBMIT_LABEL, recoveryMessage, UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import type { ActionState } from "@/lib/actions/companies";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,8 @@ export function AddInsuranceForm({ employeeId, employeeName, companyName }: { em
   const [seen, setSeen] = useState(state);
   if (state !== seen) {
     setSeen(state);
-    if (!state.error) { setSubmissionId(crypto.randomUUID()); setFileError(null); }
+    if (!state.error || state.startAgain) setSubmissionId(crypto.randomUUID());
+    if (!state.error) setFileError(null);
   }
 
   // The form is cleared only after the policy was saved. On an error the typed values stay so nothing has to be retyped.
@@ -50,12 +51,15 @@ export function AddInsuranceForm({ employeeId, employeeName, companyName }: { em
         const file = (event.currentTarget.elements.namedItem("file") as HTMLInputElement | null)?.files?.[0] ?? null;
         if (file) {
           setUploading(true);
-          const problem = await uploadChosenFile(file, (declared) => prepareInsuranceUpload({ employeeId, submissionId, ...declared }));
+          let evidence: { attemptId: string | null; sha256: string } = { attemptId: null, sha256: "" };
+          const problem = await uploadChosenFile(file, (declared) => prepareInsuranceUpload({ employeeId, submissionId, ...declared }), () => setSubmissionId(crypto.randomUUID()), (e) => { evidence = e; }, HR_SUBMIT_LABEL.insurance);
           setUploading(false);
           if (problem) { setFileError(problem); return; }
           data.set("fileName", file.name);
           data.set("fileType", file.type);
           data.set("fileSize", String(file.size));
+          data.set("attemptId", evidence.attemptId ?? "");
+          data.set("fileSha256", evidence.sha256);
         }
         startTransition(() => formAction(data));
       }}
@@ -90,11 +94,11 @@ export function AddInsuranceForm({ employeeId, employeeName, companyName }: { em
           className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-sm"
         />
         <p className="text-sm text-muted-foreground">{UPLOAD_LIMIT_TEXT}</p>
-        {fileError ? <p className="text-sm text-destructive" role="alert" data-testid="insurance-file-error">{fileError}</p> : null}
+        {fileError ? <p className="text-sm text-destructive" role="alert" data-testid="insurance-file-error">{fileError}</p> : state.error && state.startAgain ? <p className="text-sm text-destructive" role="alert" data-testid="insurance-file-error">{recoveryMessage(state.error, HR_SUBMIT_LABEL.insurance)}</p> : null}
       </div>
-      {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
+      {state.error && !state.startAgain ? <Alert variant="destructive">{state.error}</Alert> : null}
       <Button type="submit" size="sm" disabled={busy}>
-        {uploading ? "Uploading file…" : pending ? "Saving…" : "Add policy"}
+        {uploading ? "Uploading file…" : pending ? "Saving…" : HR_SUBMIT_LABEL.insurance}
       </Button>
     </form>
   );

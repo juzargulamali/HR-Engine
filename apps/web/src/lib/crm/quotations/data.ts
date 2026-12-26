@@ -1,4 +1,5 @@
 import "server-only";
+import { storedPictureAddress } from "@/lib/m365/commercial-private";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { QuotationSnapshot } from "@enginious-hr/domain";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -108,14 +109,22 @@ export async function loadQuotation(proposalId: string): Promise<QuotationBundle
   const wanted = fileRows.filter((f) => lines.some((l) => l.image_file_id === f.id) && f.storage_path);
   if (wanted.length > 0) {
     try {
-      const { data } = await createAdminClient().storage.from("crm-files").createSignedUrls(wanted.map((f) => f.storage_path!), 600);
-      (data ?? []).forEach((r, i) => { if (r.signedUrl) imageUrls[wanted[i]!.id] = r.signedUrl; });
+      // A picture kept in Microsoft gets a short-lived address for its exact recorded revision; an older one (no reference) a signed address from the old store.
+      const older: typeof wanted = [];
+      for (const f of wanted) { const a = await storedPictureAddress("crm-files", f.storage_path!); if (a.state === "ok") imageUrls[f.id] = a.url!; else if (a.state === "none") older.push(f); }
+      if (older.length > 0) {
+        const { data } = await createAdminClient().storage.from("crm-files").createSignedUrls(older.map((f) => f.storage_path!), 600);
+        (data ?? []).forEach((r, i) => { if (r.signedUrl) imageUrls[older[i]!.id] = r.signedUrl; });
+      }
     } catch { /* thumbnails are optional */ }
   }
   let logoUrl: string | null = null;
   const logoPath = (co.data as IssuerLite | null)?.logo_path;
   if (logoPath) {
-    try { logoUrl = (await createAdminClient().storage.from("company-logos").createSignedUrl(logoPath, 600)).data?.signedUrl ?? null; } catch { /* the logo thumbnail is optional */ }
+    try {
+      const a = await storedPictureAddress("company-logos", logoPath);
+      logoUrl = a.state === "ok" ? a.url! : a.state === "none" ? ((await createAdminClient().storage.from("company-logos").createSignedUrl(logoPath, 600)).data?.signedUrl ?? null) : null;
+    } catch { /* the logo thumbnail is optional */ }
   }
   return {
     header, proposal: p.data as CrmProposalRow, sections: (sec.data ?? []) as QuotationSectionRow[], lines, vatChoices: (vat.data ?? []) as VatChoiceRow[],

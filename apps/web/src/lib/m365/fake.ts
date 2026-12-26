@@ -64,6 +64,8 @@ export class FakeDrive implements CloudFilePort {
   }
   private hashOf(bytes: Uint8Array): string | null { if (!this.reportHashes) return null; let h = 0; for (const b of bytes) h = (h * 31 + b) >>> 0; return `fakeqx-${bytes.length}-${h}`; }
   private id(p: string) { return `${p}-${++this.seq}`; }
+  /** Upload-session and download tokens name their drive (except the default test drive), so several stand-in drives behind one bridge never answer for each other's addresses. */
+  private token(p: string) { return this.driveId === "drive-test" ? this.id(p) : `${p}-${this.driveId}-${++this.seq}`; }
   /** Optional external clock (epoch ms) so a test can keep the drive and its model of the database on ONE timeline. Default: a fixed 2027 date. Every item gets a distinct second. */
   clock: (() => number) | null = null;
   /** Report item times on the real wall clock (the browser proof, where the application compares creation times with its own clock). The default fixed 2027 date is a LATER time than "now", which the copy check correctly refuses as "created in the future". */
@@ -203,7 +205,7 @@ export class FakeDrive implements CloudFilePort {
     // Microsoft may refuse at the START when the name exists (conflictBehavior fail), or only at the final PUT; a refusal for another reason is a different conflict.
     if (this.startConflict === "other") throw new CloudError("conflict", "the service refused the request with a conflict that is not a name collision", "other_conflict");
     if (this.startConflict === "name" && [...this.items.values()].some((x) => x.item.parentId === parentId && x.item.name === name)) throw new CloudError("conflict", "an item with that name already exists", "name_exists");
-    const id = this.id("us");
+    const id = this.token("us");
     const expiresAt = this.nowMs() + this.sessionTtlMs;
     this.sessions.set(id, { id, parentId, name, chunks: [], next: 0, total: null, expiresAt, done: false });
     return { address: `https://fake-upload.sharepoint.com/session/${id}`, expiresAt: new Date(expiresAt).toISOString() };
@@ -213,6 +215,10 @@ export class FakeDrive implements CloudFilePort {
   get activeUploadSessions(): number { return [...this.sessions.values()].filter((x) => !x.done).length; }
   expireSession(address: string) { const s = this.sessions.get(address.split("/").pop()!); if (s) s.expiresAt = this.nowMs() - 1; }
   failNextUpload(f: UploadFault) { this.uploadFaults.push({ ...f }); }
+  /** Local test only: does this stand-in drive own the upload session at this address? */
+  hasUploadSession(address: string) { return this.sessions.has(address.split("/").pop() ?? ""); }
+  /** Local test only: drop every armed upload fault that was not consumed. */
+  clearUploadFaults() { this.uploadFaults.length = 0; }
   /** What Microsoft's upload address would answer. The adapter never sees this: only the browser client, through a fetch wired to this method. */
   async handleUploadRequest(method: string, address: string, headers: Record<string, string>, body: Uint8Array | null): Promise<UploadReply> {
     const m = method.toUpperCase();
@@ -252,7 +258,7 @@ export class FakeDrive implements CloudFilePort {
     const s = this.items.get(itemId); if (!s || s.item.isFolder) throw new CloudError("not_found", "item");
     const vid = versionId ?? s.item.versionId!;
     if (!s.versions.some((x) => x.v.id === vid)) throw new CloudError("not_found", "version");
-    const token = this.id("dl"); const expiresAt = this.nowMs() + 5 * 60 * 1000;
+    const token = this.token("dl"); const expiresAt = this.nowMs() + 5 * 60 * 1000;
     this.downloads.set(token, { itemId, versionId: vid, expiresAt });
     return { address: `https://fake-download.sharepoint.com/dl/${token}`, expiresAt: new Date(expiresAt).toISOString() };
   }
@@ -275,7 +281,7 @@ export class FakeDrive implements CloudFilePort {
     const s = this.items.get(itemId); if (!s || s.item.isFolder || s.item.isShortcut) throw new CloudError("not_found", "item");
     if (this.omitAddressWithMetadata) throw new CloudError("unavailable", "no address with the metadata");
     if (!s.versions.some((x) => x.v.id === versionId)) throw new CloudError("not_found", "version");
-    const token = this.id("dl"); const expiresAt = this.nowMs() + 5 * 60 * 1000;
+    const token = this.token("dl"); const expiresAt = this.nowMs() + 5 * 60 * 1000;
     this.downloads.set(token, { itemId, versionId, expiresAt });
     return { address: `https://fake-download.sharepoint.com/dl/${token}`, expiresAt: new Date(expiresAt).toISOString(), item: { ...s.item } };
   }

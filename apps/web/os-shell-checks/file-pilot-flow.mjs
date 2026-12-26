@@ -44,39 +44,62 @@ await step("A1 Disabled mode: the enquiry shows no cloud controls and the cloud 
 
 // ---------------------------------------------------------------- B. Sales: checklist, small uploads kept, working folder
 let omar = await sess("omar");
-await step("B1 Sales: the checklist shows what is Missing; Add file attaches an existing brief (2 clicks) or an upload (2 clicks); no second upload, no separate mark-received", "real-local", async () => {
+await step("B1 Sales: the checklist shows what is Missing; Attach file attaches an existing brief (2 clicks) or an upload (2 clicks); no second upload, no separate mark-received", "real-local", async () => {
   await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
-  const add = async (name, type) => { await omar.getByLabel("Document name").fill(name); await omar.getByLabel("Document type").selectOption({ label: type }); await omar.getByRole("button", { name: "Add to the list" }).click(); await omar.locator("li", { hasText: name }).first().waitFor(); await omar.waitForLoadState("networkidle"); };
+  // Scoped to the Documents to collect region (data-testid file-checklist); the Files and links panel has its own, different controls (B2, C4). Labels are the current ones: Add to checklist (new row), Attach file (a row), Add latest file (a received row that changed).
+  const cl = omar.getByTestId("file-checklist"); const rowOf = (t) => cl.locator("li", { hasText: t }).first();
+  const add = async (name, type) => { await omar.getByLabel("Document name").fill(name); await omar.getByLabel("Document type").selectOption({ label: type }); await omar.getByRole("button", { name: "Add to checklist" }).click(); await rowOf(name).waitFor(); await omar.waitForLoadState("networkidle"); };
   await add("Client brief", "Client brief"); await add("Final drawing (Arabic)", "Technical drawing"); await add("Site photos", "Site photos");
-  expect((await omar.locator("li", { hasText: "Client brief" }).getByText("Missing").count()) > 0, "a missing item does not say Missing");
-  expect((await omar.getByText(/Mark received|Waiting for the client/).count()) === 0, "old mark-received controls are still shown");
+  expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and label in ('Client brief', 'Final drawing (Arabic)', 'Site photos') and state = 'awaiting_client'`) === "3", "the three rows were not saved as waiting");
+  expect((await rowOf("Client brief").getByText("Missing").count()) > 0, "a missing item does not say Missing");
+  expect((await cl.getByText(/Mark received|Waiting for the client/).count()) === 0, "old mark-received controls are still shown");
   await shot(omar, "B1a-checklist-missing");
   const filesBefore = sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`);
-  // existing file: Add file, choose it
-  const brief = omar.locator("li", { hasText: "Client brief" });
-  await brief.getByRole("button", { name: "Add file" }).click(); clk("Sales attaches an existing brief", "Add file");
-  await shot(omar, "B1b-add-file-open");
+  // existing file: Attach file, choose it
+  const brief = rowOf("Client brief");
+  await brief.getByRole("button", { name: "Attach file" }).click(); clk("Sales attaches an existing brief", "Attach file");
+  await shot(omar, "B1b-attach-file-open");
   await omar.getByLabel("File received for Client brief").selectOption({ label: "Client brief (English and Arabic)" }); clk("Sales attaches an existing brief", "choose the brief already on the enquiry");
   await brief.getByText("Received").first().waitFor();
   expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`) === filesBefore, "a second upload appeared for an existing file");
   expect(sql(`select state || ':' || (file_id is not null) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Client brief'`) === "received:true", "the checklist did not update itself");
   // upload: the row already knows the type; the person picks nothing twice
-  const photos = omar.locator("li", { hasText: "Site photos" });
-  await photos.getByRole("button", { name: "Add file" }).click(); clk("Sales uploads a file for a row", "Add file");
+  const photos = rowOf("Site photos");
+  await photos.getByRole("button", { name: "Attach file" }).click(); clk("Sales uploads a file for a row", "Attach file");
   await omar.getByLabel("Upload file for Site photos").setInputFiles({ name: "site-photos-contact-sheet.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("site photos contact sheet")) }); clk("Sales uploads a file for a row", "choose the file");
   await photos.getByText("Received").first().waitFor({ timeout: 30000 });
   expect(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`) === String(Number(filesBefore) + 1), "upload did not add exactly one file");
-  await omar.locator("li", { hasText: "Final drawing" }).getByRole("button", { name: "Add file" }).click();
-  await omar.locator("li", { hasText: "Final drawing" }).getByRole("button", { name: "Needs revision" }).click();
+  await rowOf("Final drawing").getByRole("button", { name: "Needs revision" }).click();
   await omar.waitForTimeout(800);
-  const txt = await omar.getByTestId("file-checklist").innerText();
+  expect(sql(`select state from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'Final drawing (Arabic)'`) === "needs_revision", "Needs revision was not saved");
+  const txt = await cl.innerText();
   expect(/Received/.test(txt) && /Needs a revision/.test(txt) && /Missing/.test(txt), "states not all shown: " + txt.slice(0, 240));
   expect(/Owner: You/.test(txt), "owner not shown"); expect(/Next:/.test(txt), "next action not shown");
   await shot(omar, "B1c-checklist-owner");
   return `files ${filesBefore} -> ${Number(filesBefore) + 1}`;
 });
-await step("B2 Small uploads are still offered on the same screen", "real-local", async () => { expect((await omar.getByText("Add a file or link").count()) > 0, "upload form missing"); });
-
+await step("B2 Small uploads and links are still offered on Files and links (any Sales person), apart from the checklist: the screen offers Add file, a small upload is recorded as an ordinary Other file, a link is recorded, and no checklist row changes", "real-local", async () => {
+  await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  expect((await omar.getByText(/Upload a file or add a link/).count()) > 0, "the Files and links entry text is missing");
+  const mode = sql(`select 'microsoft_enabled=' || microsoft_enabled || ' cloud_files_enabled=' || cloud_files_enabled from file_integration_settings where company_id = '${S.CO}'`);
+  const rowsBefore = sql(`select count(*) || ':' || coalesce(md5(string_agg(id::text || state || revision || coalesce(file_id::text, ''), ',' order by id)), '') from crm_file_requests where opportunity_id = '${S.OPP}'`);
+  const filesBefore = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`));
+  await omar.getByRole("button", { name: "Add file", exact: true }).click(); await omar.waitForTimeout(300);     // the Files and links entry (not the row's Attach file)
+  await omar.locator('main input[type="file"]').last().setInputFiles({ name: "small-note-b2.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("small note b2")) });
+  const upload = omar.getByRole("button", { name: "Upload file" }); expect((await upload.count()) > 0 && (await upload.first().isEnabled()), "the small upload control is not usable");
+  await upload.first().click();
+  for (let i = 0; i < 40 && sql(`select count(*) from crm_files where original_name = 'small-note-b2.pdf' and opportunity_id = '${S.OPP}'`) === "0"; i++) await omar.waitForTimeout(500);
+  const rec = sql(`select kind || ',' || purpose || ',' || (uploaded_by = '${uid("omar")}')::text from crm_files where original_name = 'small-note-b2.pdf' and opportunity_id = '${S.OPP}'`);
+  expect(/^file,other,true$/.test(rec), "the small upload was not recorded as an ordinary Other file by the person: " + rec);
+  await omar.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+  await omar.getByRole("button", { name: "Add file", exact: true }).click(); await omar.getByLabel("Add a link").check();
+  await omar.getByLabel(/^Link$/).fill("https://www.example.com/b2-fictional-link"); await omar.getByRole("button", { name: "Add link" }).click();
+  for (let i = 0; i < 30 && sql(`select count(*) from crm_files where kind = 'link' and opportunity_id = '${S.OPP}' and url like '%b2-fictional-link'`) === "0"; i++) await omar.waitForTimeout(500);
+  expect(sql(`select count(*) from crm_files where kind = 'link' and purpose = 'other' and opportunity_id = '${S.OPP}' and url like '%b2-fictional-link'`) === "1", "the link was not recorded");
+  expect(Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`)) === filesBefore + 2, "exactly one file and one link were expected");
+  expect(sql(`select count(*) || ':' || coalesce(md5(string_agg(id::text || state || revision || coalesce(file_id::text, ''), ',' order by id)), '') from crm_file_requests where opportunity_id = '${S.OPP}'`) === rowsBefore, "a checklist row changed");
+  return `mode: ${mode} (Supabase upload route: the record is kind file, not cloud); record ${rec}; link recorded; checklist rows unchanged`;
+});
 // switch ON for the Expo company (the owner's own statement, here only in the throwaway local database)
 sql(`update file_integration_settings set microsoft_enabled = true where company_id = '${S.CO}'`);
 await step("B3 Switch on: working folder is offered, opens once (second click reuses it), and Check now reports what the cloud shows", "simulated", async () => {
@@ -139,32 +162,75 @@ await step("C3 Dual-use: a priced file tagged 'brief' that is linked to a propos
   expect(bad.length === 0, bad.join("; "));
 });
 const screenOf = async (who, url) => { const page = await sess(who); const resp = await page.goto(url, { waitUntil: "networkidle" }); const text = await page.locator("main").innerText().catch(() => page.innerText("body")); return { page, text, status: resp?.status() }; };
-await step("C4 Screens: the peer SEES the enquiry, quote and files; the peer's real abilities are shown (upload, add a link) and every owner-only control is hidden; others see nothing", "real-local", async () => {
+await step("C4 Screens and refusals: the owner and a founder see the checklist editing controls (Documents to collect) and the Files and links entry; a same-company Sales peer sees the Files and links entry only; seven outsiders see nothing; the peers are refused every checklist change with the database's reason and nothing changes", "real-local", async () => {
   const bad = [];
+  // FIXTURE (independent of B1): known saved rows made by the owner through the real function; any missing prerequisite fails here, loudly.
+  const mk = async (label) => { const r = await rpc("omar", "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: label, p_kind: "other", p_owner: null }); expect(r.ok, `fixture: the owner could not add the row '${label}': ${r.error}`); const t = sql(`select id || '|' || revision || '|' || state from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`); expect(!!t, `fixture: the row '${label}' was not saved`); const [id, revision, state] = t.split("|"); return { id, revision: Number(revision), state }; };
+  const curRow = (label) => { const [id, revision, state, fid] = sql(`select id || '|' || revision || '|' || state || '|' || coalesce(file_id::text, '-') from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`).split("|"); return { id, revision: Number(revision), state, fid }; };
+  const rowA = await mk("C4 fixture row A (missing)"); const rowB = await mk("C4 fixture row B (received)");
+  const evidenceFile = sql(`select id from crm_files where opportunity_id = '${S.OPP}' and purpose = 'brief' and kind = 'file' and deleted_at is null order by created_at limit 1`); expect(!!evidenceFile, "fixture: no existing file on the enquiry to use as evidence");
+  const okB = await rpc("omar", "crm_file_request_save", { p_request_id: rowB.id, p_expected_revision: rowB.revision, p_state: "received", p_next_action: null, p_file_id: evidenceFile }); expect(okB.ok, "fixture: the owner could not mark row B received: " + okB.error);
+  expect(curRow("C4 fixture row A (missing)").revision >= 1 && curRow("C4 fixture row B (received)").state === "received", "fixture: rows are not in the expected saved state");
   for (const [who, label, can] of viewers) {
     const { page, text } = await screenOf(who, `${BASE}/sales/opportunities/${S.OPP}?tab=proposals`);
     const sees = /OPP-FP-0001|Bilingual exhibition stand/.test(text);
-    const ownerControls = (await page.getByRole("button", { name: "Add to the list" }).count()) + (await page.getByRole("button", { name: "Add file" }).count());
-    const canUpload = (await page.getByText("Add a file or link").count()) > 0;
+    const cl = page.getByTestId("file-checklist");
+    // Documents to collect: every control that changes the list (by accessible name, inside the region only)
+    const rowControls = (await cl.getByRole("button", { name: /^(Add to checklist|Attach file|Add latest file|Needs revision|Not needed|Remove)/ }).count()) + (await cl.getByLabel(/^Who chases /).count()) + (await cl.getByLabel("Document name").count());
+    // Files and links: the one Add file entry (outside the checklist), open to any Sales person of the company
+    const filesEntry = (await page.getByRole("button", { name: "Add file", exact: true }).count()) + (await page.getByText(/Upload a file or add a link/).count());
+    const ownerSide = ["omar", "jz"].includes(who);
     if (who === "sara") await shot(page, "C4-peer-enquiry");
     if (can && !sees) bad.push(`${who} (${label}) cannot see the enquiry`);
     if (!can && sees) bad.push(`${who} (${label}) can see the enquiry`);
-    if (ownerControls > 0 && !["omar", "jz"].includes(who)) bad.push(`${who} sees owner-only checklist controls`);
-    if (can && !canUpload) bad.push(`${who} (${label}) is allowed to upload on main but the control is hidden`);
-    if (!can && canUpload) bad.push(`${who} sees upload controls`);
+    if (ownerSide && rowControls < 6) bad.push(`${who} (${label}) is missing checklist editing controls (${rowControls})`);
+    if (can && !ownerSide && rowControls > 0) bad.push(`${who} sees ${rowControls} checklist editing controls`);
+    if (can && filesEntry !== 2) bad.push(`${who} (${label}) is allowed to add a file or link but the Files and links entry shows ${filesEntry}/2 parts`);
+    if (!can && (filesEntry > 0 || rowControls > 0)) bad.push(`${who} sees controls (${filesEntry}/${rowControls})`);
     await page.context().close();
   }
-  // the database agrees with the screen: an active same-company Sales peer may upload and add a link; checklist changes stay with the owner or a founder
+  // The Microsoft upload route is owner or founder only (crm-gate.ts, need "provision"). What a same-company peer actually gets from the Files and links entry while Microsoft is on for this enquiry (recorded, and no Microsoft file may be recorded by the peer):
+  let peerRoute = "";
+  { const cloudBefore = sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and kind = 'cloud' and uploaded_by = '${uid("sara")}'`); const plainBefore = sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and kind = 'file' and uploaded_by = '${uid("sara")}'`);
+    const p = await sess("sara"); await p.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
+    await p.getByRole("button", { name: "Add file", exact: true }).click(); await p.waitForTimeout(500);
+    const inputs = await p.locator('main input[type="file"]').count(); let msg = "";
+    if (inputs) { await p.locator('main input[type="file"]').last().setInputFiles({ name: "peer-small-c4.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("peer small c4")) }); const u = p.getByRole("button", { name: "Upload file" }); if (await u.count()) await u.first().click(); await p.waitForTimeout(6000); msg = (await p.locator("[role=alert], [role=status]").allInnerTexts()).join(" | ").replace(/\s+/g, " ").slice(0, 200); }
+    const cloudAfter = sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and kind = 'cloud' and uploaded_by = '${uid("sara")}'`); const plainAfter = sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}' and kind = 'file' and uploaded_by = '${uid("sara")}'`);
+    if (cloudAfter !== cloudBefore) bad.push("a same-company peer recorded a Microsoft file through Files and links (access discrepancy)");
+    peerRoute = `peer Add file while Microsoft is on: ${inputs ? "upload form shown" : "no upload form"}; Microsoft files recorded by the peer ${Number(cloudAfter) - Number(cloudBefore)}; plain files recorded ${Number(plainAfter) - Number(plainBefore)}; screen said: "${msg}"`;
+    await p.context().close(); }
+  // the database agrees with the screen. POSITIVE CONTROLS first (the owner and a founder succeed with the same kind of valid input), then both peers, then the state must be unchanged.
+  const snap = () => sql(`select count(*) || ':' || coalesce(md5(string_agg(id::text || label || state || revision || coalesce(file_id::text, '') || coalesce(owner_id::text, ''), ',' order by id)), '') from crm_file_requests where opportunity_id = '${S.OPP}'`) + "/" + sql(`select count(*) || ':' || md5(coalesce(string_agg(id::text || coalesce(deleted_at::text, ''), ',' order by id), '')) from crm_files where opportunity_id = '${S.OPP}'`);
+  const pos = []; const addP = await rpc("omar", "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: "C4 positive control", p_kind: "other", p_owner: null }); pos.push(["owner add", addP.ok]);
+  let pc = curRow("C4 positive control"); const savP = await rpc("omar", "crm_file_request_save", { p_request_id: pc.id, p_expected_revision: pc.revision, p_state: "needs_revision", p_next_action: "ask client", p_file_id: null }); pos.push(["owner change state", savP.ok]);
+  const ownP = await rpc("omar", "crm_file_request_set_owner", { p_request_id: pc.id, p_owner: uid("sara") }); pos.push(["owner reassign", ownP.ok]);
+  pc = curRow("C4 positive control"); const fnd = await rpc("jz", "crm_file_request_save", { p_request_id: pc.id, p_expected_revision: pc.revision, p_state: "not_needed", p_next_action: null, p_file_id: null }); pos.push(["founder change state", fnd.ok]);
+  const rb = curRow("C4 fixture row B (received)"); const repl = await rpc("omar", "crm_file_request_save", { p_request_id: rb.id, p_expected_revision: rb.revision, p_state: "received", p_next_action: null, p_file_id: evidenceFile }); pos.push(["owner re-save evidence", repl.ok]);
+  pc = curRow("C4 positive control"); const rem = await rpc("omar", "crm_file_request_remove", { p_request_id: pc.id, p_expected_revision: pc.revision }); pos.push(["owner remove", rem.ok]);
+  for (const [n, ok] of pos) if (!ok) bad.push(`positive control failed: ${n}`);
+  const before = snap(); const REASON = /Only the owner of the enquiry or a founder can change the document checklist/; const reasons = new Set(); let attempts = 0;
+  for (const who of ["sara", "lina"]) {
+    const a = curRow("C4 fixture row A (missing)"), b = curRow("C4 fixture row B (received)");
+    const tries = [
+      ["add a row", () => rpc(who, "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: `peer row ${who}`, p_kind: "other", p_owner: null })],
+      ["change state (current revision)", () => rpc(who, "crm_file_request_save", { p_request_id: a.id, p_expected_revision: a.revision, p_state: "needs_revision", p_next_action: "x", p_file_id: null })],
+      ["attach a valid file to a missing row", () => rpc(who, "crm_file_request_save", { p_request_id: a.id, p_expected_revision: a.revision, p_state: "received", p_next_action: null, p_file_id: evidenceFile })],
+      ["replace the evidence of a received row", () => rpc(who, "crm_file_request_save", { p_request_id: b.id, p_expected_revision: b.revision, p_state: "received", p_next_action: null, p_file_id: evidenceFile })],
+      ["reassign who chases", () => rpc(who, "crm_file_request_set_owner", { p_request_id: a.id, p_owner: uid(who) })],
+      ["remove a row (current revision)", () => rpc(who, "crm_file_request_remove", { p_request_id: a.id, p_expected_revision: a.revision })],
+    ];
+    for (const [n, f] of tries) { attempts++; const r = await f(); if (r.ok) bad.push(`${who} could ${n}`); else { reasons.add(String(r.error)); if (!REASON.test(String(r.error))) bad.push(`${who} was refused '${n}' for another reason: ${r.error}`); } }
+  }
+  const after = snap(); if (before !== after) bad.push(`state changed by refused peer attempts: ${before} -> ${after}`);
+  // what a peer MAY do (Files and links): add a file entry and a link; this is the boundary the screen shows
   const intent = await rpc("sara", "crm_create_upload_intent", { p_opportunity_id: S.OPP, p_original_name: "peer-note.pdf", p_mime_type: "application/pdf", p_size_bytes: 10, p_safe_name: "peer-note.pdf", p_purpose: "other", p_label: "peer" });
   if (!intent.ok) bad.push("peer upload refused by the database: " + intent.error);
   const link = await rpc("sara", "crm_register_file", { p_opportunity_id: S.OPP, p_kind: "link", p_purpose: "other", p_label: "Peer link", p_url: "https://www.example.com/peer" });
   if (!link.ok) bad.push("peer link refused by the database: " + link.error);
-  const save = await rpc("sara", "crm_file_request_add", { p_opportunity_id: S.OPP, p_label: "x", p_kind: "other", p_owner: null }); if (save.ok) bad.push("peer added a checklist item");
-  const anyRow = sql(`select id || '|' || revision from crm_file_requests where opportunity_id = '${S.OPP}' limit 1`).split("|");
-  if (anyRow[0]) { const e1 = await rpc("sara", "crm_file_request_save", { p_request_id: anyRow[0], p_expected_revision: Number(anyRow[1]), p_state: "not_needed", p_next_action: null, p_file_id: null }); if (e1.ok) bad.push("peer changed a checklist item");
-    const e2 = await rpc("sara", "crm_file_request_set_owner", { p_request_id: anyRow[0], p_owner: uid("sara") }); if (e2.ok) bad.push("peer changed who chases");
-    const e3 = await rpc("sara", "crm_file_request_remove", { p_request_id: anyRow[0], p_expected_revision: Number(anyRow[1]) }); if (e3.ok) bad.push("peer removed a checklist item"); }
+  for (const l of ["C4 fixture row A (missing)", "C4 fixture row B (received)"]) { const r = curRow(l); const x = await rpc("omar", "crm_file_request_remove", { p_request_id: r.id, p_expected_revision: r.revision }); if (!x.ok) bad.push(`cleanup of '${l}' failed: ${x.error}`); }     // the fixture rows are removed again so later sections see the same list as before
   expect(bad.length === 0, bad.join("; "));
+  return `${viewers.length} people on screen (owner and founder edit the checklist; both peers keep only Files and links; 7 outsiders see nothing); positive controls ${pos.length}/${pos.length}; ${attempts} valid peer attempts refused with: ${[...reasons].join(" | ")}; rows and files unchanged (${before}); ${peerRoute}`;
 });
 
 // ---------------------------------------------------------------- D. Sales hands over to Projects: selected cleared revisions only; clarification, receipt and acceptance are separate steps
@@ -558,8 +624,10 @@ const taskCounts = (t) => ({ files: Number(sql(`select count(*) from proj_files 
 const protectedNames = async () => (await cloud({ op: "list", path: ["Protected"] })).body.items.length;
 // Sales puts one file in the enquiry checklist through the ordinary controls (a file saved in the Microsoft folder, or an ordinary upload). Returns the stored file's id.
 const salesAttach = async (sales, tag, how, row, name, text, tap) => {
-  await sales.getByLabel("Document name").fill(row); await tap(sales.getByRole("button", { name: "Add to the list" })); stp(tag, "Add to the list"); await sales.getByText(row, { exact: false }).first().waitFor();
-  const li = sales.locator("li", { hasText: row }); await tap(li.getByRole("button", { name: "Add file" })); stp(tag, "Add file");
+  // Current controls, scoped to the Documents to collect region (the Files and links panel has its own, different "Add file" entry): Add to checklist makes the row, Attach file opens that row's chooser.
+  const cl = sales.getByTestId("file-checklist");
+  await cl.getByLabel("Document name").fill(row); await tap(cl.getByRole("button", { name: "Add to checklist" })); stp(tag, "Add to checklist"); await cl.getByText(row, { exact: false }).first().waitFor();
+  const li = cl.locator("li", { hasText: row }); await tap(li.getByRole("button", { name: "Attach file", exact: true })); stp(tag, "Attach file");
   if (how === "cloud") {
     await tap(li.getByRole("button", { name: /Microsoft folder/ })); stp(tag, "Choose a file saved in the Microsoft folder");
     await li.getByLabel(`Microsoft folder file for ${row}`).waitFor(); await li.getByLabel(`Microsoft folder file for ${row}`).selectOption({ label: name }); stp(tag, "choose the file");
@@ -714,9 +782,9 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
   const name = "h9-simultaneous.pdf"; await cloud({ op: "put", path: ["Sales", YR, "OPP-FP-0001"], name, text: pdf("h9 once") });
   const a = await sess("omar"), b = await sess("omar");
   for (const pg of [a, b]) { await pg.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); }
-  await a.getByLabel("Document name").fill("H9 simultaneous"); await a.getByRole("button", { name: "Add to the list" }).click(); await a.getByText("H9 simultaneous").first().waitFor();
+  await a.getByTestId("file-checklist").getByLabel("Document name").fill("H9 simultaneous"); await a.getByTestId("file-checklist").getByRole("button", { name: "Add to checklist" }).click(); await a.getByTestId("file-checklist").getByText("H9 simultaneous").first().waitFor();
   await b.reload({ waitUntil: "networkidle" });
-  for (const pg of [a, b]) { const li = pg.locator("li", { hasText: "H9 simultaneous" }); await li.getByRole("button", { name: "Add file" }).click(); await li.getByRole("button", { name: /Microsoft folder/ }).click(); await li.getByLabel("Microsoft folder file for H9 simultaneous").waitFor(); }
+  for (const pg of [a, b]) { const li = pg.getByTestId("file-checklist").locator("li", { hasText: "H9 simultaneous" }); await li.getByRole("button", { name: "Attach file", exact: true }).click(); await li.getByRole("button", { name: /Microsoft folder/ }).click(); await li.getByLabel("Microsoft folder file for H9 simultaneous").waitFor(); }
   const o0 = crmObjects(), f0 = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`));
   await Promise.all([a, b].map((pg) => pg.locator("li", { hasText: "H9 simultaneous" }).getByLabel("Microsoft folder file for H9 simultaneous").selectOption({ label: name })));
   await a.waitForTimeout(5000);
@@ -727,8 +795,8 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
   await shot(b, "H9-second-screen"); await a.context().close(); await b.context().close();
   // the explicit repeat the person would make afterwards (a second row for the same revision, e.g. after a failed screen): the stored file is reused, nothing is stored or bound again
   const c = await sess("omar"); await c.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
-  await c.getByLabel("Document name").fill("H9 repeat"); await c.getByRole("button", { name: "Add to the list" }).click(); const rl = c.locator("li", { hasText: "H9 repeat" }); await rl.waitFor();
-  await rl.getByRole("button", { name: "Add file" }).click(); await rl.getByRole("button", { name: /Microsoft folder/ }).click(); await rl.getByLabel("Microsoft folder file for H9 repeat").waitFor();
+  await c.getByTestId("file-checklist").getByLabel("Document name").fill("H9 repeat"); await c.getByTestId("file-checklist").getByRole("button", { name: "Add to checklist" }).click(); const rl = c.getByTestId("file-checklist").locator("li", { hasText: "H9 repeat" }); await rl.waitFor();
+  await rl.getByRole("button", { name: "Attach file", exact: true }).click(); await rl.getByRole("button", { name: /Microsoft folder/ }).click(); await rl.getByLabel("Microsoft folder file for H9 repeat").waitFor();
   const o1 = crmObjects(), f1 = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`));
   await rl.getByLabel("Microsoft folder file for H9 repeat").selectOption({ label: name }); await rl.getByText("Received").waitFor({ timeout: 20000 });
   expect(crmObjects() === o1 && Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP}'`)) === f1, "the repeat stored the file again");
@@ -742,27 +810,29 @@ await step("H9 Two screens attach the SAME Microsoft revision at the same moment
 });
 await step("H9b Checklist integrity with the normal Sales controls: a document name already on the list is refused and the Received row keeps its file, owner and type (also from two screens at once); a client brief is never offered, nor accepted, as the purchase order", "real-local", async () => {
   const snap = (label) => sql(`select kind || '|' || state || '|' || coalesce(file_id::text, '') || '|' || coalesce(owner_id::text, '') from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`);
-  const kindSel = (pg) => pg.getByLabel("Document type");
-  // 1. duplicate creation from the Add to the list form
+  const kindSel = (pg) => pg.getByTestId("file-checklist").getByLabel("Document type");
+  // 1. duplicate creation from the Add to checklist form
   const a = await sess("omar"); await a.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
-  const before = snap("H9 repeat"); expect(/^client_brief\|received\|[0-9a-f-]{36}\|[0-9a-f-]{36}$/.test(before) || /\|received\|[0-9a-f-]{36}\|/.test(before), `unexpected starting row ${before}`);
-  await a.getByLabel("Document name").fill("H9 repeat"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
+  const before = snap("H9 repeat"); expect(!!before, "SETUP (not a product result): the saved 'H9 repeat' Received row that H9 leaves behind does not exist, so this step cannot be assessed");
+  expect(/\|received\|[0-9a-f-]{36}\|/.test(before), `SETUP (not a product result): the 'H9 repeat' row is not a Received row with a file: ${before}`);
+  const cla = a.getByTestId("file-checklist");
+  await cla.getByLabel("Document name").fill("H9 repeat"); await kindSel(a).selectOption("purchase_order"); await cla.getByRole("button", { name: "Add to checklist" }).click();
   await a.getByText("This document is already on the list").waitFor({ timeout: 15000 });
   expect(snap("H9 repeat") === before, `the existing Received row changed: ${before} -> ${snap("H9 repeat")}`);
   await shot(a, "H9b-duplicate-refused");
   // 2. two screens add the same NEW name at the same moment
   const b = await sess("omar"); await b.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
-  for (const pg of [a, b]) { await pg.getByLabel("Document name").fill("H9b Two screens"); await kindSel(pg).selectOption("technical_drawing"); }
-  await Promise.all([a, b].map((pg) => pg.getByRole("button", { name: "Add to the list" }).click()));
+  for (const pg of [a, b]) { await pg.getByTestId("file-checklist").getByLabel("Document name").fill("H9b Two screens"); await kindSel(pg).selectOption("technical_drawing"); }
+  await Promise.all([a, b].map((pg) => pg.getByTestId("file-checklist").getByRole("button", { name: "Add to checklist" }).click()));
   await a.waitForTimeout(4000);
   expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and label = 'H9b Two screens'`) === "1", "two screens made more than one row");
   const told = (await a.getByText("This document is already on the list").count()) + (await b.getByText("This document is already on the list").count());
   expect(told === 1 || told === 2, `the second screen was not told (messages shown: ${told})`);
   // 3. a purchase-order row: the picker never offers a file added as the client brief, and the database refuses it if asked directly
   await a.reload({ waitUntil: "networkidle" });
-  await a.getByLabel("Document name").fill("H9b Customer PO"); await kindSel(a).selectOption("purchase_order"); await a.getByRole("button", { name: "Add to the list" }).click();
-  const li = a.locator("li", { hasText: "H9b Customer PO" }); await li.waitFor({ timeout: 15000 });
-  await li.getByRole("button", { name: "Add file" }).click();
+  await a.getByTestId("file-checklist").getByLabel("Document name").fill("H9b Customer PO"); await kindSel(a).selectOption("purchase_order"); await a.getByTestId("file-checklist").getByRole("button", { name: "Add to checklist" }).click();
+  const li = a.getByTestId("file-checklist").locator("li", { hasText: "H9b Customer PO" }); await li.waitFor({ timeout: 15000 });
+  await li.getByRole("button", { name: "Attach file", exact: true }).click();
   await li.getByLabel("File received for H9b Customer PO").waitFor({ timeout: 15000 });   // the row first asks the server where files are kept ("Checking where files are kept"), then shows the picker
   const names = await li.getByLabel("File received for H9b Customer PO").locator("option").allTextContents();
   const briefNames = sql(`select coalesce(label, original_name) from crm_files where opportunity_id = '${S.OPP}' and purpose = 'brief' and deleted_at is null and kind = 'file'`).split("\n").filter(Boolean);
@@ -785,9 +855,9 @@ await step("H9b Checklist integrity with the normal Sales controls: a document n
 await step("H9c Checklist integrity, stale screens and simultaneous names, with the normal Sales controls: a stale owner change keeps a newly attached file; a stale state change is refused with a plain message and the latest shown; a removed row is not recreated and a replacement is not overwritten; names that differ only by capitals make one row; ordinary changes still work", "real-local", async () => {
   const R = (label) => sql(`select id || '|' || revision || '|' || kind || '|' || state || '|' || coalesce(file_id::text, '') || '|' || coalesce(owner_id::text, '') from crm_file_requests where opportunity_id = '${S.OPP}' and label = '${label}'`);
   const parts = (label) => { const r = R(label); if (!r) return null; const [id, revision, kind, state, file, owner] = r.split("|"); return { id, revision: Number(revision), kind, state, file, owner }; };
-  const addRow = async (pg, name, type) => { await pg.getByLabel("Document name").fill(name); await pg.getByLabel("Document type").selectOption({ label: type }); await pg.getByRole("button", { name: "Add to the list" }).click(); await pg.locator("li", { hasText: name }).first().waitFor({ timeout: 15000 }); };
+  const addRow = async (pg, name, type) => { const cl = pg.getByTestId("file-checklist"); await cl.getByLabel("Document name").fill(name); await cl.getByLabel("Document type").selectOption({ label: type }); await cl.getByRole("button", { name: "Add to checklist" }).click(); await cl.locator("li", { hasText: name }).first().waitFor({ timeout: 15000 }); };
   const open = async (who) => { const pg = await sess(who); await pg.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" }); return pg; };
-  const attachExisting = async (pg, name) => { const li = pg.locator("li", { hasText: name }); await li.getByRole("button", { name: "Add file" }).click(); await li.getByLabel(`File received for ${name}`).selectOption({ index: 1 }); await li.getByText("Received").first().waitFor({ timeout: 15000 }); };
+  const attachExisting = async (pg, name) => { const li = pg.getByTestId("file-checklist").locator("li", { hasText: name }); await li.getByRole("button", { name: "Attach file", exact: true }).click(); await li.getByLabel(`File received for ${name}`).selectOption({ index: 1 }); await li.getByText("Received").first().waitFor({ timeout: 15000 }); };
   const A = await open("omar");
   for (const [n, t] of [["H9c Stale owner", "Technical drawing"], ["H9c Stale state", "Technical drawing"], ["H9c Removed", "Site photos"], ["H9c Replaced", "Technical drawing"]]) await addRow(A, n, t);
   // two more authorised screens (the founder), loaded NOW, while every row is still Missing: they become stale as soon as the owner changes anything
@@ -836,8 +906,8 @@ await step("H9c Checklist integrity, stale screens and simultaneous names, with 
   await shot(B4, "H9c-replacement-not-overwritten");
   // 6. three screens add the same document in different capitals at the same moment: exactly one requirement, the others are told
   const C = await open("omar"), D = await open("jz"), names = ["H9c Client Brief", "h9c client brief", "H9C CLIENT BRIEF"];
-  for (const [pg, nm] of [[A, names[0]], [C, names[1]], [D, names[2]]]) await pg.getByLabel("Document name").fill(nm);
-  await Promise.all([A, C, D].map((pg) => pg.getByRole("button", { name: "Add to the list" }).click()));
+  for (const [pg, nm] of [[A, names[0]], [C, names[1]], [D, names[2]]]) await pg.getByTestId("file-checklist").getByLabel("Document name").fill(nm);
+  await Promise.all([A, C, D].map((pg) => pg.getByTestId("file-checklist").getByRole("button", { name: "Add to checklist" }).click()));
   await A.waitForTimeout(4500);
   expect(sql(`select count(*) from crm_file_requests where opportunity_id = '${S.OPP}' and lower(label) = 'h9c client brief'`) === "1", "differently capitalised names made more than one requirement");
   const told = (await A.getByText("This document is already on the list").count()) + (await C.getByText("This document is already on the list").count()) + (await D.getByText("This document is already on the list").count());
@@ -856,7 +926,7 @@ await step("H9c Checklist integrity, stale screens and simultaneous names, with 
 await step("H10 A Microsoft file that changed or went missing: Received row offers Add latest file directly; the old copy is kept and nothing is replaced until the person chooses", "simulated", async () => {
   const bindings = (row) => sql(`select drive_item_id from crm_file_cloud_items c join crm_files f on f.id = c.file_id where f.original_name = '${row}'`);
   const changedItem = bindings("h-desktop-brief-b.pdf"), goneItem = bindings("h-phone-brief-b.pdf");
-  expect(!!changedItem && !!goneItem, "setup: attached rows not found");
+  expect(!!changedItem && !!goneItem, "SETUP (not a product result): H1 and H2 did not leave both attached files (h-desktop-brief-b.pdf and h-phone-brief-b.pdf), so this step cannot be assessed");
   await cloud({ op: "edit", id: changedItem, text: pdf("brief B edited in the folder") }); await cloud({ op: "remove", id: goneItem });
   const sales = await sess("omar"); await sales.goto(`${BASE}/sales/opportunities/${S.OPP}?tab=proposals`, { waitUntil: "networkidle" });
   await sales.getByRole("button", { name: "Check now" }).click(); clk("Sales sees a changed file", "Check now (optional)"); await sales.getByTestId("workspace-check").waitFor(); await sales.reload({ waitUntil: "networkidle" });
@@ -911,7 +981,17 @@ await step("I2 NEGATIVE CONTROL: a listed person on the UNRELATED enquiry sees n
   const before = await cloudCalls(); const page = await sess("omar");
   await page.goto(`${BASE}/sales/opportunities/${S.OPP_HW}?tab=proposals`, { waitUntil: "networkidle" });
   expect((await ctl(page)) === 0, "Microsoft controls shown on the unrelated enquiry");
-  expect((await page.getByText("Add a file or link").count()) > 0, "ordinary upload gone from the unrelated enquiry");
+  // The current Files and links entry, then its RESULT: the plain upload form opens (a file chooser and Upload file), no Microsoft chooser is offered, a small file is stored in Supabase for this enquiry and the stand-in is not called.
+  expect((await page.getByText(/Upload a file or add a link/).count()) > 0, "the Files and links entry text is missing on the unrelated enquiry");
+  const addBtn = page.getByRole("button", { name: "Add file", exact: true }); expect((await addBtn.count()) === 1, "the Add file entry is not offered on the unrelated enquiry");
+  const hwFiles0 = Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP_HW}'`));
+  await addBtn.click(); await page.waitForTimeout(400);
+  expect((await page.getByRole("button", { name: /Microsoft folder/ }).count()) === 0, "a Microsoft chooser is offered on the unrelated enquiry");
+  await page.locator('main input[type="file"]').last().setInputFiles({ name: "i2-unrelated-note.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf("i2 unrelated note")) });
+  const up = page.getByRole("button", { name: "Upload file" }); expect((await up.count()) > 0 && (await up.first().isEnabled()), "the plain upload control is not usable on the unrelated enquiry"); await up.first().click();
+  for (let i = 0; i < 40 && sql(`select count(*) from crm_files where opportunity_id = '${S.OPP_HW}' and original_name = 'i2-unrelated-note.pdf'`) === "0"; i++) await page.waitForTimeout(500);
+  expect(sql(`select kind || ',' || purpose from crm_files where opportunity_id = '${S.OPP_HW}' and original_name = 'i2-unrelated-note.pdf'`) === "file,other", "the plain upload was not stored as an ordinary file on the unrelated enquiry");
+  expect(Number(sql(`select count(*) from crm_files where opportunity_id = '${S.OPP_HW}'`)) === hwFiles0 + 1, "exactly one file was expected to be added to the unrelated enquiry");
   const a = await rpc("omar", "file_folder_authority", { p_kind: "enquiry", p_scope: S.OPP_HW }); expect(a.ok && a.data === null, "authority on the unrelated job: " + JSON.stringify(a));
   const b = await rpc("omar", "file_folder_authority", { p_kind: "enquiry", p_scope: S.OPP }); expect(b.ok && b.data === "provision", "authority on the pilot job: " + JSON.stringify(b));
   await shot(page, "I2-unrelated-enquiry-no-controls"); await page.context().close();

@@ -233,10 +233,15 @@ export const MAX_HELD_UNITS = 100;
 
 async function loadHeldRows(ctx: InventoryContext, locationId: string | null, notes: string[]): Promise<QueueRow[]> {
   const db = await createClient();
-  let q = db.from("inv_units").select("id, code, item_id, condition, location_id")
-    .eq("custody_kind", "warehouse").eq("lifecycle", "active").in("condition", ["needs_inspection", "damaged"]);
-  if (locationId) q = q.eq("location_id", locationId);
-  const { data, error } = await q.order("code").order("id").limit(MAX_HELD_UNITS + 1);
+  // home_location_id (null when the unit is at its home) comes in the SAME read, so no per-unit query is made. A database without that column (42703) answers the older read once, and no home is shown.
+  type HeldRead = { id: string; code: string; item_id: string; condition: string; location_id: string | null; home_location_id?: string | null };
+  const held = (cols: string) => {
+    let q = db.from("inv_units").select(cols as "id").eq("custody_kind", "warehouse").eq("lifecycle", "active").in("condition", ["needs_inspection", "damaged"]);
+    if (locationId) q = q.eq("location_id", locationId);
+    return q.order("code").order("id").limit(MAX_HELD_UNITS + 1) as unknown as PromiseLike<{ data: HeldRead[] | null; error: { message: string; code?: string } | null }>;
+  };
+  let { data, error } = await held("id, code, item_id, condition, location_id, home_location_id");
+  if (error?.code === "42703") ({ data, error } = await held("id, code, item_id, condition, location_id"));
   if (error) throw new Error(error.message);
   const all = data ?? [];
   if (all.length > MAX_HELD_UNITS) notes.push(`Only the first ${MAX_HELD_UNITS} held units are listed. Open Stock to see the rest.`);
@@ -260,7 +265,7 @@ async function loadHeldRows(ctx: InventoryContext, locationId: string | null, no
   }
   const inputs: HeldUnitInput[] = units.map((u) => ({
     id: u.id, code: u.code, itemName: names.get(u.item_id) ?? "Equipment", condition: u.condition,
-    locationName: u.location_id ? ctx.locationName(u.location_id) : null, reservedFor: reservedBy === null ? null : (reservedBy.get(u.id) ?? []),
+    locationName: u.location_id ? ctx.locationName(u.location_id) : null, homeName: u.home_location_id && u.home_location_id !== u.location_id && ctx.locationName(u.home_location_id) !== "Unknown" ? ctx.locationName(u.home_location_id) : null, reservedFor: reservedBy === null ? null : (reservedBy.get(u.id) ?? []),
   }));
   return heldRows(inputs);
 }

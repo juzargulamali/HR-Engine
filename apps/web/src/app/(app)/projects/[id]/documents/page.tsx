@@ -7,6 +7,7 @@ import { InfoHint } from "@/components/ui/info-hint";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LoadError } from "@/components/workspace/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Fact, Muted, Panel } from "@/components/projects/parts";
 import { SalesInputsPanel } from "@/components/projects/sales-inputs-panel";
@@ -76,6 +77,9 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
       when: planItemWhen(i as unknown as Parameters<typeof planItemWhen>[0], view.details?.site_timezone ?? "UTC").source, clientFacing: i.client_facing, version: i.version,
     })),
   ];
+  // A failed read is never an empty list: files and issued versions each say so, and what depends on them is not offered.
+  const filesFailed = Boolean(filesRes.error);
+  const plansFailed = isClient && Boolean((plansRes as { error?: unknown }).error);
   const files = filesRes.data ?? [];
   const plans = plansRes.data ?? [];
   const outdated = outdatedRes.data === true;
@@ -92,7 +96,9 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
       <div className="space-y-4 empty:hidden"><Fm1JobFolderSlot kind="project" scopeId={id} /><Fm2ProjectFiles projectId={id} people={view.people.map((p) => ({ id: p.user_id, name: p.full_name ?? "Unnamed" }))} files={files.filter((f) => f.id).map((f) => ({ id: f.id, name: f.label || f.original_name || "File" }))} /></div>
       <Panel title="Project files" description="Private to this project's members and founders. Not part of the client timeline."
         hint={<>Files are checked before they become available, and every download re-checks that you still have access. Restricted files are visible to the Project Manager only. Commercial documents belong in Sales &amp; CRM, not here.</>}>
-        {files.length === 0 ? (
+        {filesFailed ? (
+          <LoadError what="the project files" retryHref={`/projects/${id}/documents`} note="This is not an empty list. Nothing can be added or removed here until it loads." />
+        ) : files.length === 0 ? (
           <EmptyState dense title="No files or links yet" description="Briefs, drawings and confirmations the team needs go here." />
         ) : (
           <Table stack>
@@ -126,7 +132,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
             </TableBody>
           </Table>
         )}
-        {!finished && !(view.standing.isMember || view.isFounder) ? (
+        {filesFailed ? null : !finished && !(view.standing.isMember || view.isFounder) ? (
           <Muted className="mt-3">You are reading this project as Operations Manager. Files and links are added by the people on the project.</Muted>
         ) : !finished ? (
           <div className="mt-5 border-t border-border pt-4">
@@ -140,7 +146,7 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
         title="Client timeline"
         description="Issued versions are frozen."
         hint={<>The timeline the client sees: only the milestones, activities, dependencies and individual tasks the Project Manager chose. Nothing is client-facing by default. Of a chosen task the client sees a title, its dates and its status in plain words. It never contains task notes, files or outputs, who a task is assigned to, why something is blocked, discussions, staff notes, commercial figures or confidential attachments.</>}
-        actions={isClient && view.canManage && !finished && previewHash && !previewFailed ? <IssueTimelineForm projectId={id} reference={project.reference} hasIssued={plans.length > 0} previewHash={previewHash} /> : null}
+        actions={isClient && view.canManage && !finished && previewHash && !previewFailed && !plansFailed ? <IssueTimelineForm projectId={id} reference={project.reference} hasIssued={plans.length > 0} previewHash={previewHash} /> : null}
       >
         {!isClient ? (
           <Muted>Client timelines are for client projects. This is an internal project, so there is nothing to issue.</Muted>
@@ -182,7 +188,9 @@ export default async function DocumentsPage({ params }: { params: Promise<{ id: 
 
             <div id="issued-versions" data-testid="ct-issued">
               <h3 className="mb-2 text-sm font-semibold">{view.canManage ? "3. " : ""}Issued versions (frozen)</h3>
-              {plans.length === 0 ? (
+              {plansFailed ? (
+                <LoadError what="the issued versions" retryHref={`/projects/${id}/documents#issued-versions`} note="This does not mean no version was issued. Do not issue another version until this loads." />
+              ) : plans.length === 0 ? (
                 <EmptyState dense title="No version has been issued" description={view.canManage ? "Issuing freezes the timeline as version 1." : "The Project Manager issues the client timeline when it is ready."} />
               ) : (
                 <ul className="space-y-4">

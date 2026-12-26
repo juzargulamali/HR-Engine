@@ -181,3 +181,13 @@ export function countStillOutstanding(held: readonly Candidate[], drafts: readon
     return Number.isFinite(typed) && typed < c.qty;
   }).length;
 }
+
+/**
+ * " · home: Dubai warehouse" for a unit that sits in a warehouse other than its home (home_location_id is null at home, and is set only by receiving a project return at a different
+ * warehouse). Nothing when it is at home, not in a warehouse, or the viewer cannot read the home warehouse (never a guess, never an id). Read from the row already loaded: no extra query.
+ */
+export function homeNote(u: { custody_kind: string; location_id: string | null; home_location_id?: string | null }, locName: ReadonlyMap<string, string>): string | null {
+  if (u.custody_kind !== "warehouse" || !u.home_location_id || u.home_location_id === u.location_id) return null;
+  const name = locName.get(u.home_location_id);
+  return name ? `home: ${name}` : null;
+}

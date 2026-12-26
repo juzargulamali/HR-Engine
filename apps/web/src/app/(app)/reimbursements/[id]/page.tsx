@@ -1,3 +1,4 @@
+import { DocumentLinkButton } from "../../employees/[id]/document-link-button";
 import Link from "next/link";
 import { claimAmount } from "@/lib/format/claim-amount";
 import { notFound } from "next/navigation";
@@ -38,13 +39,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
     .eq("claim_id", id)
     .order("line_no");
 
-  const linesWithReceiptUrl = await Promise.all(
-    (lines ?? []).map(async (line) => {
-      if (!line.receipt_file_path) return { ...line, receiptUrl: null as string | null };
-      const { data: signed } = await supabase.storage.from("receipts").createSignedUrl(line.receipt_file_path, 300);
-      return { ...line, receiptUrl: signed?.signedUrl ?? null };
-    }),
-  );
+  // No receipt address is put in this page (M365AI-07): View asks the server when pressed (see DocumentLinkButton).
+  const linesWithReceiptUrl = (lines ?? []).map((line) => ({ ...line, hasReceipt: Boolean(line.receipt_file_path) }));
 
   const isOwner = claim.employee_id === session.employeeId;
   const isDraft = claim.status === "draft";
@@ -99,10 +95,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
                   <TableCell>{line.amount}</TableCell>
                   <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{line.description ?? "—"}</TableCell>
                   <TableCell>
-                    {line.receiptUrl ? (
-                      <a href={line.receiptUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                        View
-                      </a>
+                    {line.hasReceipt ? (
+                      <DocumentLinkButton store="receipt" documentId={line.id} label="View" />
                     ) : (
                       "—"
                     )}

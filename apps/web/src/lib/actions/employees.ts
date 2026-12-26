@@ -6,10 +6,10 @@ import { z } from "zod";
 import { canManageInsurance } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-import { discardHrUpload, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
+import { discardHrUpload, evidenceOf, readBackHrUpload, deleteRecordWithFile, repeatIsThisFile, rowIdFor, signHrUpload } from "@/lib/hr-upload-server";
 import { employeeNumberErrorMessage } from "@/lib/hr/employee-number";
 import type { ActionState } from "./companies";
-import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
+import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 import { isRealCalendarDate } from "@/lib/calendar-date";
 
 /** createEmployee moved to employeeOnboarding.ts (company-first, retry-safe create). */
@@ -407,13 +407,12 @@ export async function addContractVersion(_prevState: ActionState, formData: Form
 export async function deleteIdentityDocument(documentId: string, employeeId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { data: doc } = await supabase.from("identity_documents").select("file_path").eq("id", documentId).maybeSingle();
-  if (doc?.file_path) {
-    await supabase.storage.from("identity-documents").remove([doc.file_path]);
-  }
-
-  const { error } = await supabase.from("identity_documents").delete().eq("id", documentId);
+  const done = await deleteRecordWithFile("identity-documents", doc?.file_path, () => supabase.storage.from("identity-documents"), async () => {
+    const { data, error } = await supabase.from("identity_documents").delete().eq("id", documentId).select("id");
+    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+  });
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return done;
 }
 
 /**
@@ -464,7 +463,7 @@ async function authoriseInsurance(employeeId: string) {
  * Step 1 of adding a policy WITH a document (see addInsurancePolicy). Authorises the HR Admin for this employee from the database, checks the declared file against the
  * displayed limits (PDF, JPEG, PNG or WebP, up to 10 MB) and returns the one-time upload link for the private insurance bucket. Nothing is recorded.
  */
-export async function prepareInsuranceUpload(input: { employeeId: string; submissionId: string; name: string; size: number; type: string }): Promise<PrepareUploadResult> {
+export async function prepareInsuranceUpload(input: { employeeId: string; submissionId: string; name: string; size: number; type: string; sha256?: string }): Promise<PrepareUploadResult> {
   const employeeId = z.string().uuid().safeParse(input.employeeId);
   const submission = z.string().uuid().safeParse(input.submissionId);
   if (!employeeId.success) return { error: "That employee could not be identified. Reload the page and try again." };
@@ -473,7 +472,7 @@ export async function prepareInsuranceUpload(input: { employeeId: string; submis
   if (metaError) return { error: metaError };
   const auth = await authoriseInsurance(employeeId.data);
   if (auth.error) return { error: auth.error };
-  return signHrUpload("insurance-documents", insurancePath(auth.companyId, employeeId.data, submission.data, input.name));
+  return signHrUpload("insurance-documents", insurancePath(auth.companyId, employeeId.data, submission.data, input.name), input);
 }
 
 /**
@@ -514,10 +513,11 @@ export async function addInsurancePolicy(_prevState: ActionState, formData: Form
     filePath = insurancePath(auth.companyId, d.employeeId, submission.data, fileName);
 
     // A repeat of a submission that was already saved returns that policy instead of adding a second one.
+    const evidence = evidenceOf((k) => formData.get(k));
     const { data: again } = await supabase.from("employee_insurance_policies").select("id").eq("employee_id", d.employeeId).eq("file_path", filePath).maybeSingle();
-    if (again) return { error: null };
-    const checked = await readBackHrUpload("insurance-documents", filePath, declared);
-    if (checked.error) return { error: checked.error };
+    if (again && (await repeatIsThisFile("insurance-documents", filePath, declared, evidence))) return { error: null };
+    const checked = await readBackHrUpload("insurance-documents", filePath, declared, evidence);
+    if (checked.error) return refusalOf(checked);
   } else {
     const since = new Date(Date.now() - INSURANCE_RETRY_WINDOW_MS).toISOString();
     let q = supabase.from("employee_insurance_policies").select("id").eq("employee_id", d.employeeId).eq("insurance_name", d.insuranceName).eq("policy_number", d.policyNumber).eq("created_by", session.userId).is("file_path", null).gte("created_at", since);
@@ -527,6 +527,7 @@ export async function addInsurancePolicy(_prevState: ActionState, formData: Form
   }
 
   const { error } = await supabase.from("employee_insurance_policies").insert({
+    ...(filePath ? { id: rowIdFor("employee_insurance_policies", d.employeeId, filePath) } : {}),     // the stored key's own id: the primary key is the atomic one-row-per-file rule
     employee_id: d.employeeId,
     insurance_name: d.insuranceName,
     policy_number: d.policyNumber,
@@ -558,13 +559,12 @@ export async function addInsurancePolicy(_prevState: ActionState, formData: Form
 export async function deleteInsurancePolicy(policyId: string, employeeId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { data: policy } = await supabase.from("employee_insurance_policies").select("file_path").eq("id", policyId).maybeSingle();
-  if (policy?.file_path) {
-    await supabase.storage.from("insurance-documents").remove([policy.file_path]);
-  }
-
-  const { error } = await supabase.from("employee_insurance_policies").delete().eq("id", policyId);
+  const done = await deleteRecordWithFile("insurance-documents", policy?.file_path, () => supabase.storage.from("insurance-documents"), async () => {
+    const { data, error } = await supabase.from("employee_insurance_policies").delete().eq("id", policyId).select("id");
+    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+  });
   revalidatePath(`/employees/${employeeId}`);
-  return { error: error?.message ?? null };
+  return done;
 }
 
 const addLoanSchema = z.object({

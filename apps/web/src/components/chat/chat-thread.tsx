@@ -98,19 +98,22 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
     else if (fromOthers > 0) setNewBelow((n) => n + fromOthers);
   }, [group.id, lost, markRead, meId]);
 
-  // first page
+  // first page; `attempt` re-runs this read only when the person presses Try again (a read, never a send)
+  const [attempt, setAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     let live = true;
     (async () => {
-      const r = await chatMessages(group.id);
+      const r = await chatMessages(group.id).catch(() => ({ ok: false as const, error: "Couldn't load messages. Try again." }));
       if (!live) return;
-      if (!r.ok) { if (!lost(r.error)) setError(r.error); setLoaded(true); return; }
+      if (!r.ok) { if (!lost(r.error)) { setError(r.error); setLoadFailed(true); } setLoaded(true); return; }
+      setError(null); setLoadFailed(false);
       lastSeq.current = r.messages.reduce((a, m) => Math.max(a, m.seq), 0);
       setMessages(r.messages); setHasMore(r.hasMore); setLastRead(r.lastRead); setLoaded(true);
       void markRead(lastSeq.current);
     })();
     return () => { live = false; };
-  }, [group.id, lost, markRead]);
+  }, [group.id, lost, markRead, attempt]);
 
   // the first time messages show: go to the "New messages" line, or the bottom
   const firstScroll = useRef(true);
@@ -231,7 +234,7 @@ export function ChatThread({ group, meId, onBack, onChanged }: { group: ChatGrou
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="h-full space-y-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-relevant="additions" data-testid="chat-messages">
           {!loaded ? <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p> : null}
-          {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
+          {error ? <Alert variant="destructive" role="alert">{error}{loadFailed && messages.length === 0 ? <> <button type="button" className="underline" onClick={() => { setError(null); setLoaded(false); setLoadFailed(false); setAttempt((n) => n + 1); }}>Try again</button></> : null}</Alert> : null}
           {hasMore ? <div className="text-center"><Button type="button" size="sm" variant="ghost" onClick={() => void loadEarlier()}>Load earlier messages</Button></div> : null}
           {loaded && messages.length === 0 && pending.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground" data-testid="chat-empty">No messages yet. Say hello to the team 👋</p> : null}
           {messages.map((m, idx) => {

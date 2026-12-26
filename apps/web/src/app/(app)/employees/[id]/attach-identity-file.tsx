@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { attachIdentityFile, prepareIdentityFileUpload } from "@/lib/actions/employeeDocuments";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
-import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
+import { HR_SUBMIT_LABEL, recoveryMessage, UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -32,13 +32,14 @@ export function AttachIdentityFile({ documentId, label }: { documentId: string; 
     if (!file) { setError("Choose the file to attach."); return; }
     setError(null);
     setBusy("uploading");
-    const problem = await uploadChosenFile(file, (declared) => prepareIdentityFileUpload({ documentId, submissionId, ...declared }));
+    let evidence: { attemptId: string | null; sha256: string } = { attemptId: null, sha256: "" };
+    const problem = await uploadChosenFile(file, (declared) => prepareIdentityFileUpload({ documentId, submissionId, ...declared }), () => setSubmissionId(crypto.randomUUID()), (e) => { evidence = e; }, HR_SUBMIT_LABEL.identity);
     if (problem) { setBusy(null); setError(problem); return; }
     setBusy("saving");
     try {
-      const result = await attachIdentityFile({ documentId, submissionId, name: file.name, size: file.size, type: file.type });
+      const result = await attachIdentityFile({ documentId, submissionId, name: file.name, size: file.size, type: file.type, attemptId: evidence.attemptId ?? undefined, fileSha256: evidence.sha256 });
       setBusy(null);
-      if (result.error) { setError(result.error); return; }
+      if (result.error) { if (result.startAgain) setSubmissionId(crypto.randomUUID()); setError(result.startAgain ? recoveryMessage(result.error, HR_SUBMIT_LABEL.identity) : result.error); return; }
       setOpen(false);
       setSubmissionId(crypto.randomUUID());
       router.refresh();
@@ -67,7 +68,7 @@ export function AttachIdentityFile({ documentId, label }: { documentId: string; 
       {error ? <Alert variant="destructive" role="alert" data-testid={`attach-file-error-${documentId}`}>{error}</Alert> : null}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" disabled={busy !== null} onClick={attach} data-testid={`attach-file-submit-${documentId}`}>
-          {busy === "uploading" ? "Uploading file…" : busy === "saving" ? "Attaching…" : "Attach file"}
+          {busy === "uploading" ? "Uploading file…" : busy === "saving" ? "Attaching…" : HR_SUBMIT_LABEL.identity}
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => { setOpen(false); setError(null); }}>Cancel</Button>
       </div>

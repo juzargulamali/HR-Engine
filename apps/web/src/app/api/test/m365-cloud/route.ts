@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { localTestCloud } from "@/lib/m365/runtime";
+import type { FakeDrive } from "@/lib/m365/fake";
 
 // LOCAL TEST CONTROL for the in-memory cloud stand-in. It exists only so a browser proof can do what a person does in Explorer or the browser (add, edit, rename, move or delete a file).
 // It answers 404 unless the local test adapter is on, the app is NOT on Vercel, and the caller sends the cron secret. It never contacts Microsoft.
@@ -8,8 +9,12 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const allowed = process.env.M365_LOCAL_TEST_ADAPTER === "1" && !process.env.VERCEL && !!process.env.CRON_SECRET && req.headers.get("x-local-test") === process.env.CRON_SECRET;
   if (!allowed) return new NextResponse("Not found", { status: 404 });
-  const cloud = localTestCloud(process.env.M365_DRIVE_ID);
-  const b = (await req.json()) as { op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number; method?: string; address?: string; headers?: Record<string, string>; bodyBase64?: string | null; partId?: string; part?: number; parts?: number; materialise?: boolean; polls?: number; kind?: string; failOp?: string; status?: number; times?: number; lostReply?: boolean; lostSuccess?: boolean; readable?: boolean; complete?: boolean; entryKind?: string; entryId?: string };
+  const b = (await req.json()) as { drive?: string; op: string; path?: string[]; name?: string; text?: string; id?: string; state?: string; parentId?: string; size?: number; pageSize?: number; method?: string; address?: string; headers?: Record<string, string>; bodyBase64?: string | null; partId?: string; part?: number; parts?: number; materialise?: boolean; polls?: number; kind?: string; failOp?: string; status?: number; times?: number; lostReply?: boolean; lostSuccess?: boolean; readable?: boolean; complete?: boolean; entryKind?: string; entryId?: string };
+  // Microsoft-only mode keeps one stand-in drive per owner-approved library (globalThis.__localPrivateDrives, created on first use). `drive` names one by its drive_ref; without it the pilot drive is used, as before.
+  const privateDrives = (globalThis as { __localPrivateDrives?: Map<string, FakeDrive> }).__localPrivateDrives;
+  if (b.op === "drives") return NextResponse.json({ drives: [...(privateDrives?.keys() ?? [])] });
+  const cloud = b.drive ? privateDrives?.get(b.drive) : localTestCloud(process.env.M365_DRIVE_ID);
+  if (!cloud) return NextResponse.json({ error: "no such drive" }, { status: 400 });
   const walk = async (segs: string[]) => {
     let cur = cloud.rootId;
     if (segs[0] === "Protected") { cur = cloud.protectedRootId; segs = segs.slice(1); }   // the Protected root is a sibling of the working root inside the library
@@ -55,6 +60,7 @@ export async function POST(req: Request) {
       case "copyMode": cloud.copyMaterialisesAtCompletion = !!b.materialise; cloud.copyPollsUntilDone = b.polls ?? 1; return NextResponse.json({ ok: true });
       case "settle": cloud.settleCopies(); return NextResponse.json({ ok: true });
       // inject a fault into the next upload-address requests of one method (a refused or dropped request, or a LOST REPLY: the request took effect, only the answer was lost)
+      case "clearUploadFaults": cloud.clearUploadFaults(); return NextResponse.json({ ok: true });
       case "failUpload": cloud.failNextUpload({ method: (b.method ?? "PUT") as "PUT" | "GET" | "DELETE", kind: (b.kind === "status" ? "status" : "network"), status: b.status, times: b.times ?? 1, lostReply: !!b.lostReply }); return NextResponse.json({ ok: true });
       // inject a fault into the stand-in's own read operations (getItem, listChildren, ...): a temporary Microsoft read error, thrown N times (local test only, same guard)
       case "failNext": cloud.failNext({ op: b.failOp ?? "getItem", kind: (b.kind === "throttled" || b.kind === "timeout" ? b.kind : "unavailable") as "timeout" | "throttled" | "unavailable", times: b.times ?? 1, ...(b.lostSuccess ? { lostSuccess: true } : {}) }); return NextResponse.json({ ok: true });

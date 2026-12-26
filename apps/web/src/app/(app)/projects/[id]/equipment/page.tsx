@@ -306,7 +306,7 @@ export default async function ProjectEquipmentPage({ params, searchParams }: { p
                   <span className="font-mono font-medium">{r.code}</span>
                   <RequestStatusBadge status={r.status} />
                   {r.source === "sales_handover" ? <Badge variant="outline">Imported from the Sales handover</Badge> : null}
-                  {fromPlan(m) ? <Badge variant="outline" data-testid={`request-origin-plan-${r.id}`}>Lines from the Project Plan</Badge> : null}
+                  {fromPlan(m) ? <Badge variant="outline" data-testid={`request-origin-plan-${r.id}`}>Lines from the Tracker</Badge> : null}
                   <span className="min-w-0 break-words font-medium">{r.title ?? ""}</span>
                   <span className="text-muted-foreground">{windowLabel(r)}</span>
                   <span className="text-muted-foreground">{total === 0 ? "No lines" : `${total} ${total === 1 ? "line" : "lines"}`}{stillOutSummary(returnsByRequest.get(r.id) ?? [])}</span>

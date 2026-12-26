@@ -206,6 +206,7 @@ describe("the task's main button and next-step sentence", () => {
     expect(nextStep({ ...base, status: "todo" })).toEqual({ text: "Yours to start.", forViewer: true });
     expect(nextStep(base).text).toMatch(/send it for review/);
     expect(nextStep({ ...base, requiresReview: false }).text).toMatch(/mark it done/);
+    expect(nextStep({ ...base, status: "ready_for_review", role: "manager" }).text).toMatch(/cannot accept your own work.*team lead, the acting Project Manager or a founder.*withdraw/);
     expect(nextStep({ ...base, status: "ready_for_review" })).toMatchObject({ forViewer: false, text: expect.stringMatching(/You sent this for review/) });
     expect(nextStep({ ...base, status: "ready_for_review", role: "head", viewerIsAssignee: false })).toEqual({ text: "Waiting for your review: accept it or request changes.", forViewer: true });
     expect(nextStep({ ...base, role: null, viewerIsAssignee: false }).forViewer).toBe(false);

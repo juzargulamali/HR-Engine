@@ -6,7 +6,7 @@ import { Muted, Panel } from "@/components/projects/parts";
 import type { PaTab, PeopleAccessData } from "@/lib/people-access/data";
 import { AccountStatusBadge, AccountStatusControls } from "./account-status-controls";
 import { AssignRoleForm } from "./assign-role-form";
-import { roleScopeText } from "@/lib/people-access/role-scope";
+import { GLOBAL_UNCONFIRMED_NOTE, roleBadgeLabel, roleScopeText } from "@/lib/people-access/role-scope";
 import { DeleteUserButton } from "./delete-user-button";
 import { JobPanel } from "./job-panel";
 import { ModuleAccessPanel } from "./module-access-panel";
@@ -79,13 +79,13 @@ export function PersonDetail({ data, tab, params }: { data: PeopleAccessData; ta
           ) : null}
 
           {active === "roles" && p.userId ? (
-            <Panel title="HR roles" description="Roles for HR, payroll, leave and approvals. Only a System Administrator can give or take them away. CEO and CTO posts are set only by the CEO or CTO, under Country appointments.">
+            <Panel title="HR roles" description="Roles for HR, payroll, leave and approvals. Only a System Administrator gives or ends them.">
               <Alert role="status" className="mb-4">HR roles give <strong>no</strong> access to Sales, Projects, Inventory or project budgets, and module access gives no HR role. Those are set under Module access.</Alert>
               <div className="flex flex-wrap gap-1.5">
                 {p.roles.map((r) => (
                   <span key={r.id} className="inline-flex items-center gap-1">
-                    <Badge variant="secondary">{ROLE_LABELS[r.role]} · {roleScopeText(r, r.companyId ? companyName.get(r.companyId) : null)}</Badge>
-                    {r.role === "ceo" || r.role === "cto" ? <span className="text-sm text-muted-foreground">Set by the CEO or CTO</span> : <RevokeRoleButton roleGrantId={r.id} />}
+                    <Badge variant="secondary">{roleBadgeLabel(r, ROLE_LABELS[r.role], r.companyId ? companyName.get(r.companyId) : null)}{r.role === "ceo" || r.role === "cto" ? "" : ` · ${roleScopeText(r, r.companyId ? companyName.get(r.companyId) : null)}`}</Badge>
+                    {r.role === "ceo" || r.role === "cto" ? <span className="text-sm text-muted-foreground">Set by the CEO or CTO{r.globalUnconfirmed ? `. ${GLOBAL_UNCONFIRMED_NOTE}` : ""}</span> : <RevokeRoleButton roleGrantId={r.id} />}
                   </span>
                 ))}
                 {p.roles.length === 0 ? <span className="text-sm text-muted-foreground">No HR role yet.</span> : null}
@@ -99,7 +99,7 @@ export function PersonDetail({ data, tab, params }: { data: PeopleAccessData; ta
 
           {active === "modules" && p.userId ? (
             <div className="space-y-4">
-              <Alert role="status">Module access is separate from HR roles and job titles. Nobody gets it automatically: it is given to a named person, for one company, by someone allowed to give it. Every change is recorded.</Alert>
+              <Alert role="status">Module access is separate from HR roles and job titles. It is given to a named person, for one company. Every change is recorded.</Alert>
               <ModuleAccessPanel
                 person={{ userId: p.userId as string, name: p.name, isSelf, employeeCompanyId: p.employeeCompanyId }}
                 contexts={data.moduleContexts} grants={p.grants} operatorLocations={data.operatorLocations} retryHref={paHref({ ...params, person: p.key, tab: "modules" })}

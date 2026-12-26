@@ -104,7 +104,7 @@ describe("addDocument", () => {
 
   it("stores identity documents in identity_documents with the number and creator, a scan optional", async () => {
     const r = await addDocument(idle, fd({ employeeId: E, typeKey: "identity:passport", number: " P123 ", expiryDate: "2030-01-01" }));
-    expect(r).toEqual({ error: null, saved: { id: "new-1", label: "Passport", existing: false } });
+    expect(r).toEqual({ error: null, saved: { id: "00000000-0000-4000-8000-000000000001", label: "Passport", existing: false } });
     expect(world.inserted).toEqual([{ table: "identity_documents", row: { employee_id: E, document_type: "passport", document_number: "P123", expiry_date: "2030-01-01", file_path: null, created_by: "me" } }]);
     expect(world.storageLog).toEqual([]);
   });
@@ -123,7 +123,7 @@ describe("addDocument", () => {
     arrives("employee-documents", visaPath("my_visa.pdf"), pdfBytes(2 * 1024 * 1024));
     const r = await addDocument(idle, fd({ employeeId: E, typeKey: "employee:visa", expiryDate: "2030-01-01", ...declared("my visa.pdf", 2 * 1024 * 1024), submissionId: S, companyId: "44444444-4444-4444-8444-444444444444" }));
     expect(r.saved?.existing).toBe(false);
-    expect(world.inserted).toEqual([{ table: "employee_documents", row: { employee_id: E, document_type: "visa", file_path: visaPath("my_visa.pdf"), expiry_date: "2030-01-01" } }]);
+    expect(world.inserted).toEqual([{ table: "employee_documents", row: { id: expect.stringMatching(/^[0-9a-f-]{36}$/), employee_id: E, document_type: "visa", file_path: visaPath("my_visa.pdf"), expiry_date: "2030-01-01" } }]);   // the row id is derived from the stored file: one row per stored file
     expect(world.objects.has(`employee-documents/${visaPath("my_visa.pdf")}`)).toBe(true);
   });
 

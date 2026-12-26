@@ -1,5 +1,7 @@
 "use server";
 
+import { legacyWriteRefusal, readStorageMode } from "@/lib/m365/storage-mode";
+import { msPutLogo } from "@/lib/m365/commercial-private";
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -15,6 +17,8 @@ const createCompanySchema = z.object({
 
 export interface ActionState {
   error: string | null;
+  /** An upload refusal that needs a NEW submission: the form starts one (its other inputs stay) and the person presses Save again. */
+  startAgain?: true;
   /**
    * Non-blocking, HR-facing follow-up (e.g. updateEmployee()'s Poland
    * termination true-up couldn't be posted automatically) — the action
@@ -143,7 +147,20 @@ export async function uploadCompanyLogo(_prev: ActionState, formData: FormData):
   const supabase = (await createClient()) as unknown as SupabaseClient;
   const { data: admin } = await supabase.rpc("has_role", { p_role: "sys_admin" });
   if (admin !== true) return { error: "Only a System Administrator can change company details." };
-  const path = `${companyId.data}/${crypto.randomUUID()}-logo.${ext}`;
+  const record = crypto.randomUUID();
+  const path = `${companyId.data}/${record}-logo.${ext}`;
+  if ((await readStorageMode(createAdminClient() as never)) === "microsoft_only") {
+    // Microsoft-only mode (row 102): the logo goes to the shared Microsoft library under an opaque name; the company row keeps the same logical path (a NEW one each time, so an issued quotation
+    // that pinned the previous logo is untouched). Nothing is written to Supabase Storage.
+    const put = await msPutLogo(companyId.data, record, bytes, file.type);
+    if (put.error) return { error: put.error };
+    const { error: setError } = await supabase.rpc("crm_set_company_logo", { p_company: companyId.data, p_path: path });
+    if (setError) return { error: setError.message };
+    revalidatePath("/admin/companies");
+    return { error: null };
+  }
+  const logoRefusal = await legacyWriteRefusal(createAdminClient() as never);   // unreadable mode refuses: never a silent Supabase write
+  if (logoRefusal) return { error: logoRefusal };
   const storage = createAdminClient().storage.from("company-logos");
   const { error: upErr } = await storage.upload(path, bytes, { contentType: file.type, upsert: false });
   if (upErr) return { error: "The logo could not be stored. Try again." };

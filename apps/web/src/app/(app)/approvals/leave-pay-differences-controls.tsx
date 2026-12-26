@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
+import { InfoHint } from "@/components/ui/info-hint";
 
 const initialState: LeavePayFindingState = { error: null };
 
@@ -81,7 +82,7 @@ export function SettleLeavePayFinding({ findingId, month, choices, proposed }: {
         <Input id={`${id}-reason`} name="reason" maxLength={500} defaultValue={figure ? proposed?.reason ?? "" : ""} key={figure ? "figure" : "plain"} required />
       </div>
       {figure ? (
-        <p className="text-xs text-muted-foreground">The figure is carried only when HR has confirmed how this leave is recorded. It then appears once, as a locked line, on the next payroll run, and is checked and approved like any other line.</p>
+        <p className="text-xs text-muted-foreground">Carried to the next payroll only once HR has confirmed how this leave is recorded.<InfoHint label="how a carried figure appears" className="ml-1">It appears once, as a locked line, on the next payroll run, and is checked and approved like any other line.</InfoHint></p>
       ) : null}
       {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
       <Button type="submit" size="sm" disabled={pending}>{pending ? "Saving…" : "Save"}</Button>

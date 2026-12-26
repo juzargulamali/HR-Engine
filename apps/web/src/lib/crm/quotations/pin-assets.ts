@@ -1,4 +1,6 @@
 import "server-only";
+import { legacyWriteRefusal, readStorageMode } from "@/lib/m365/storage-mode";
+import { msPutPin, readStoredBytes, type PrivateBucket } from "@/lib/m365/commercial-private";
 import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { detectImage } from "./export/images";
@@ -13,22 +15,28 @@ export interface PinnedAsset { path: string; sha256: string; mime_type: string }
 export interface PinnedAssets { logo: PinnedAsset | null; lines: Record<string, PinnedAsset> }
 export interface PinRequest {
   proposalId: string;
+  /** The enquiry the quotation belongs to (Microsoft-only mode asks the database whether this person may pin for it). */
+  opportunityId?: string;
   logo: { bucket: "company-logos"; path: string } | null;
   lines: { lineId: string; position: string; bucket: "crm-files"; path: string }[];
 }
 export interface PinStorage {
   read(bucket: string, path: string): Promise<Uint8Array | null>;
   /** Stores the bytes at the path; an object that already exists there (same content: the path carries the hash) counts as stored. */
-  put(path: string, bytes: Uint8Array, mime: string): Promise<boolean>;
+  put(path: string, bytes: Uint8Array, mime: string, ctx?: { opportunityId?: string }): Promise<boolean>;
 }
 const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" } as const;
 
 export const adminPinStorage: PinStorage = {
   async read(bucket, path) {
-    const { data, error } = await createAdminClient().storage.from(bucket).download(path);
-    return error || !data ? null : new Uint8Array(await data.arrayBuffer());
+    // A Microsoft copy is read at its exact recorded revision and SHA-256; an older file (no reference) from the old store; an unreadable answer is "could not read", never "read the other copy".
+    const legacy = async () => { const { data, error } = await createAdminClient().storage.from(bucket).download(path); return error || !data ? null : new Uint8Array(await data.arrayBuffer()); };
+    return readStoredBytes(bucket as PrivateBucket, path, legacy);
   },
-  async put(path, bytes, mime) {
+  async put(path, bytes, mime, ctx) {
+    // Microsoft-only mode (row 102): the pinned copy goes to the restricted commercial library under an opaque name, with a reference the database checks at issue (same path, same hash). Never a Storage write.
+    if ((await readStorageMode(createAdminClient() as never)) === "microsoft_only") return ctx?.opportunityId ? msPutPin({ opportunityId: ctx.opportunityId, path, bytes, mime }) : false;
+    if (await legacyWriteRefusal(createAdminClient() as never)) return false;   // unreadable mode refuses too
     const { error } = await createAdminClient().storage.from("quotation-assets").upload(path, bytes, { contentType: mime, upsert: false });
     return !error || /already exists|duplicate/i.test(error.message);
   },
@@ -42,7 +50,7 @@ export async function pinAssets(req: PinRequest, storage: PinStorage = adminPinS
     if (!raw || !kind) return null;
     const sha256 = createHash("sha256").update(raw).digest("hex");
     const target = `${req.proposalId}/${name}-${sha256}.${kind}`;
-    return (await storage.put(target, raw, MIME[kind])) ? { path: target, sha256, mime_type: MIME[kind] } : null;
+    return (await storage.put(target, raw, MIME[kind], { opportunityId: req.opportunityId })) ? { path: target, sha256, mime_type: MIME[kind] } : null;
   };
   let logo: PinnedAsset | null = null;
   if (req.logo) {

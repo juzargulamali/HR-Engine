@@ -284,3 +284,89 @@ describe("company settings that used to sit on the Access screens", () => {
     expect(d.companySettings.projects).toEqual([]);
   });
 });
+
+describe("Country appointments route and verified founder labels (FOUND-06 / PEOPLE-11 / NEW-V5)", () => {
+  const founderCheck = (isFounder: boolean) => { rpcs.is_global_founder = isFounder; };
+
+  it("a global CEO or CTO with no wider People access is denied the directory but is offered Country appointments", async () => {
+    for (const r of ["ceo", "cto"]) {
+      session!.grants = [role(r)];
+      founderCheck(true);
+      const res = await loadPeopleAccess({});
+      expect(res).toEqual({ kind: "denied", isGlobalFounder: true });
+    }
+    expect(calls).not.toContain("from:profiles");
+    expect(calls).not.toContain("from:employees");
+  });
+
+  it("an unscoped CEO the database does not confirm as the founder is not offered the route", async () => {
+    session!.grants = [role("ceo")];
+    founderCheck(false);
+    expect(await loadPeopleAccess({})).toEqual({ kind: "denied", isGlobalFounder: false });
+  });
+
+  it("a failed founder check offers nothing and never claims founder status", async () => {
+    session!.grants = [role("cto")];
+    rpcErrors.is_global_founder = true;
+    expect(await loadPeopleAccess({})).toEqual({ kind: "denied", isGlobalFounder: false });
+  });
+
+  it("System Administrator alone, a country executive and ordinary staff are never asked and never founders", async () => {
+    for (const grants of [[role("sys_admin")], [{ role: "ceo", companyId: CA, countryCode: null }], [{ role: "cto", companyId: null, countryCode: "AE" }], [role("employee")]]) {
+      session!.grants = grants;
+      founderCheck(true); // even if a stub said yes, no unscoped CEO/CTO grant means the question is not asked
+      calls = [];
+      const res = await loadPeopleAccess({});
+      expect(calls).not.toContain("rpc:is_global_founder");
+      if (res.kind === "ok") expect(res.data.isGlobalFounder).toBe(false); else expect(res).toEqual({ kind: "denied", isGlobalFounder: false });
+    }
+  });
+
+  it("a global CEO who is also System Administrator sees the directory and the link", async () => {
+    session!.grants = [role("ceo"), role("sys_admin")];
+    founderCheck(true);
+    const res = await loadPeopleAccess({});
+    expect(res.kind).toBe("ok");
+    if (res.kind === "ok") expect(res.data.isGlobalFounder).toBe(true);
+  });
+
+  it("labels Global only for the bound founder post, scoped posts by scope, and ignores names and job titles", async () => {
+    session!.grants = [role("sys_admin")];
+    tables.profiles!.find((x) => x.id === OMAR)!.full_name = "Global CEO"; // a name never grants the label
+    tables.employees!.push({ id: "e3", user_id: AMINA, company_id: CA, first_name: "A", last_name: "B", job_title: "Global CTO", department_id: null, manager_id: null, employment_status: "active", deleted_at: null });
+    tables.user_roles = [
+      { id: "g1", user_id: ME, role: "ceo", company_id: null, country_code: null, revoked_at: null },
+      { id: "g2", user_id: OMAR, role: "cto", company_id: null, country_code: null, revoked_at: null },
+      { id: "g3", user_id: AMINA, role: "ceo", company_id: CA, country_code: null, revoked_at: null },
+    ];
+    rpcs.is_protected_founder = true;
+    const d = await ok();
+    const byUser = (u: string) => d.people.find((p) => p.userId === u)!.roles;
+    expect(byUser(ME)[0]!.verifiedFounder).toBe(true);
+    expect(byUser(OMAR)[0]!.verifiedFounder).toBe(true);
+    // a scoped CEO is never asked and never Global, whatever their job title says
+    expect(byUser(AMINA)[0]!.verifiedFounder).toBeUndefined();
+  });
+
+  it("a failed founder confirmation shows no Global label and marks the post unconfirmed; a clear 'no' marks nothing", async () => {
+    session!.grants = [role("sys_admin")];
+    tables.user_roles = [{ id: "g1", user_id: ME, role: "ceo", company_id: null, country_code: null, revoked_at: null }];
+    rpcErrors.is_protected_founder = true;
+    let d = await ok();
+    const mine = () => d.people.find((p) => p.userId === ME)!.roles[0]!;
+    expect(mine().verifiedFounder).toBeUndefined(); expect(mine().globalUnconfirmed).toBe(true);
+    rpcErrors.is_protected_founder = false; rpcs.is_protected_founder = false;
+    d = await ok();
+    expect(mine().verifiedFounder).toBeUndefined(); expect(mine().globalUnconfirmed).toBeUndefined();
+  });
+
+  it("a failed directory read is flagged, so the list never shows false emptiness", async () => {
+    session!.grants = [role("sys_admin")];
+    for (const t of ["profiles", "employees", "user_roles"]) {
+      failingTables = new Set([t]);
+      expect((await ok()).peopleReadFailed, t).toBe(true);
+    }
+    failingTables = new Set();
+    expect((await ok()).peopleReadFailed).toBe(false);
+  });
+});

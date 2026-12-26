@@ -61,7 +61,9 @@ export function ClockChip({ openSince, serverNowIso, unknown = false, className 
       )}
     >
       <Clock className="h-3.5 w-3.5 flex-none" aria-hidden />
-      <span className="whitespace-nowrap">{clockedIn ? `Clocked in · ${d.short}` : "Not clocked in"}</span>
+      {/* Below 360 px the label is shortened (the link's accessible name above always carries the full words) so the header row fits at 320 px without hiding overflow or shrinking a tap target. */}
+      <span className="whitespace-nowrap max-[359px]:hidden">{clockedIn ? `Clocked in · ${d.short}` : "Not clocked in"}</span>
+      <span className="hidden whitespace-nowrap max-[359px]:inline" aria-hidden data-testid="clock-chip-short">{clockedIn ? `In · ${d.short}` : "Not in"}</span>
     </Link>
   );
 }

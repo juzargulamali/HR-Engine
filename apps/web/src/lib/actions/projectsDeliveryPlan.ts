@@ -258,7 +258,7 @@ export async function declarePlanLineSame(_prev: S, fd: FormData): Promise<S> {
   if (error) {
     if (error.code === "55000" || /changed after you opened this|Review the two lines again/.test(error.message)) {
       refreshProjects(p.data.projectId);
-      return { error: "The plan or the request changed after you opened this, so nothing was changed. Refresh the page and look at the two lines again before confirming." };
+      return { error: "The plan or the request changed after you opened this, so nothing was changed. Close this, reload the page, then open Same requirement again to see the current lines before confirming. The two lines are still separate." };
     }
     return fail(error.message);
   }

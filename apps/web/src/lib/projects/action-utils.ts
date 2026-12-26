@@ -56,5 +56,5 @@ const STALE: Record<VersionedKind, string> = {
 export async function staleMessage(supabase: Awaited<ReturnType<typeof createClient>>, kind: VersionedKind, id: string | null | undefined, expected: number | null | undefined): Promise<string | null> {
   if (!id || expected == null || !Number.isFinite(expected)) return null;
   const { data } = await supabase.from(VERSIONED[kind]).select("version").eq("id", id).maybeSingle();
-  return data && data.version !== expected ? `${STALE[kind]} Reload the page to see the latest version, then make your change again.` : null;
+  return data && data.version !== expected ? `${STALE[kind]} Nothing was saved. Reload the page to see the latest version, then make your change again.` : null;
 }

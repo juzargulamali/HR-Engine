@@ -101,3 +101,16 @@ describe("countStillOutstanding (what a partial return leaves with the holder)",
     expect(countStillOutstanding(held, [...units, line({ qty: "" })])).toBe(1); // nothing typed yet: nothing is coming back
   });
 });
+
+import { homeNote } from "./stock-candidates";
+describe("homeNote (returns received at another warehouse)", () => {
+  const names = new Map([["l-dxb", "Dubai warehouse"], ["l-auh", "Abu Dhabi warehouse"]]);
+  it("names the home only when it differs, in a warehouse, and the viewer can read it", () => {
+    expect(homeNote({ custody_kind: "warehouse", location_id: "l-auh", home_location_id: "l-dxb" }, names)).toBe("home: Dubai warehouse");
+    expect(homeNote({ custody_kind: "warehouse", location_id: "l-dxb", home_location_id: null }, names)).toBeNull();
+    expect(homeNote({ custody_kind: "warehouse", location_id: "l-dxb", home_location_id: "l-dxb" }, names)).toBeNull();
+    expect(homeNote({ custody_kind: "project", location_id: null, home_location_id: "l-dxb" }, names)).toBeNull();
+    expect(homeNote({ custody_kind: "warehouse", location_id: "l-auh", home_location_id: "l-other-company" }, names)).toBeNull();
+    expect(homeNote({ custody_kind: "warehouse", location_id: "l-auh" }, names)).toBeNull();
+  });
+});

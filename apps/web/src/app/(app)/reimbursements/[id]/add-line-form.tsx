@@ -3,7 +3,7 @@
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { addClaimLine, prepareReceiptUpload } from "@/lib/actions/reimbursements";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
-import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
+import { HR_SUBMIT_LABEL, recoveryMessage, UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import type { ActionState } from "@/lib/actions/companies";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,8 @@ export function AddLineForm({ claimId }: { claimId: string }) {
   const [seen, setSeen] = useState(state);
   if (state !== seen) {
     setSeen(state);
-    if (!state.error) { setSubmissionId(crypto.randomUUID()); setReceiptError(null); }
+    if (!state.error || state.startAgain) setSubmissionId(crypto.randomUUID());
+    if (!state.error) setReceiptError(null);
   }
 
   // The form is cleared only after the line was saved. On an error the typed values stay so nothing has to be retyped.
@@ -51,12 +52,15 @@ export function AddLineForm({ claimId }: { claimId: string }) {
         const file = (event.currentTarget.elements.namedItem("receipt") as HTMLInputElement | null)?.files?.[0] ?? null;
         if (file) {
           setUploading(true);
-          const problem = await uploadChosenFile(file, (declared) => prepareReceiptUpload({ claimId, submissionId, ...declared }));
+          let evidence: { attemptId: string | null; sha256: string } = { attemptId: null, sha256: "" };
+          const problem = await uploadChosenFile(file, (declared) => prepareReceiptUpload({ claimId, submissionId, ...declared }), () => setSubmissionId(crypto.randomUUID()), (e) => { evidence = e; }, HR_SUBMIT_LABEL.receipt);
           setUploading(false);
           if (problem) { setReceiptError(problem); return; }
           formData.set("receiptName", file.name);
           formData.set("receiptType", file.type);
           formData.set("receiptSize", String(file.size));
+          formData.set("attemptId", evidence.attemptId ?? "");
+          formData.set("fileSha256", evidence.sha256);
         }
         startTransition(() => formAction(formData));
       }}
@@ -85,7 +89,7 @@ export function AddLineForm({ claimId }: { claimId: string }) {
           <Label htmlFor="receipt">Receipt (optional)</Label>
           <Input id="receipt" name="receipt" type="file" accept={UPLOAD_ACCEPT} aria-invalid={receiptError !== null} />
           <p className="text-sm text-muted-foreground">{UPLOAD_LIMIT_TEXT}</p>
-          {receiptError ? <p className="text-sm text-destructive" role="alert" data-testid="receipt-error">{receiptError}</p> : null}
+          {receiptError ? <p className="text-sm text-destructive" role="alert" data-testid="receipt-error">{receiptError}</p> : state.error && state.startAgain ? <p className="text-sm text-destructive" role="alert" data-testid="receipt-error">{recoveryMessage(state.error, HR_SUBMIT_LABEL.receipt)}</p> : null}
         </div>
       </div>
 
@@ -94,9 +98,9 @@ export function AddLineForm({ claimId }: { claimId: string }) {
         <Input id="description" name="description" />
       </div>
 
-      {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
+      {state.error && !state.startAgain ? <Alert variant="destructive">{state.error}</Alert> : null}
       <Button type="submit" disabled={busy}>
-        {uploading ? "Uploading receipt…" : pending ? "Adding…" : "Add line"}
+        {uploading ? "Uploading receipt…" : pending ? "Adding…" : HR_SUBMIT_LABEL.receipt}
       </Button>
     </form>
   );

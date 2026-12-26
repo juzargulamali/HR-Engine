@@ -43,7 +43,7 @@ export function LeaveSecondReviews({ load }: { load: LeaveSecondReviewLoad }) {
     <Card data-testid="leave-second-reviews">
       <CardHeader><CardTitle>Leave requests that also need your agreement</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">You do not approve or reject these requests here. Each one needs your agreement as well as its reviewer&apos;s decision before it can be approved. Declining does not reject the request: its reviewer rejects it, or the employee cancels it.</p>
+        <p className="text-sm text-muted-foreground">You agree or decline here; you do not approve or reject. Each request needs your agreement as well as its reviewer&apos;s decision. Declining does not reject it: its reviewer rejects it, or the employee cancels it.</p>
         <ul className="space-y-4">
           {load.rows.map((r) => (
             <li key={`${r.requestId}-${r.kind}`} id={`second-review-${r.requestId}-${r.kind}`} className="scroll-mt-16 space-y-2 rounded-md border p-3">

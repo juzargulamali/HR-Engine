@@ -1,4 +1,5 @@
 vi.mock("server-only", () => ({}));
+import { attentionLine, fileUseOf, workingFileStatus } from "@/lib/crm/working-file-status";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeDrive } from "@/lib/m365/fake";
 import { CloudError } from "@/lib/m365/types";
@@ -18,7 +19,7 @@ import { getEnquiryCloudMode, listEnquiryMicrosoftFiles, openEnquiryMicrosoftFil
 
 const OPP = "00000000-0000-4000-8000-000000000011", REQ = "00000000-0000-4000-8000-000000000012", FILE = "00000000-0000-4000-8000-000000000013", INP = "00000000-0000-4000-8000-000000000014";
 type W = Awaited<ReturnType<typeof world>>;
-async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number; reqFileId?: string | null; recordPurpose?: string | "error"; reqState?: string; configOk?: boolean } = {}) {
+async function world(o: { /** INT-4: the purpose crm_cloud_file_open reports; the checklist rows linking the file; false = the trusted classifier connection cannot read */ filePurpose?: string; linkedRows?: number | "unreadable"; classify?: boolean; enabled?: boolean; cloudOn?: boolean | "error"; authority?: "provision" | "read" | null; wsThrows?: boolean; reqKind?: string; reqRevision?: number; reqFileId?: string | null; recordPurpose?: string | "error"; reqState?: string; configOk?: boolean } = {}) {
   const drive = new FakeDrive();
   let p = "root"; for (const seg of ["Sales", "2027", "UAE-1"]) p = (await drive.ensureFolder(p, seg)).id;
   drive.requests.length = 0;
@@ -43,7 +44,7 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
       if (fn === "file_cloud_enabled") return o.cloudOn === "error" ? { data: null, error: { message: "x" } } : { data: o.cloudOn ?? true, error: null };
       if (fn === "file_integration_config_ok") return { data: o.configOk ?? true, error: null };
       if (fn === "crm_file_request_save") { if (Number(args.p_expected_revision) !== rev) return { data: null, error: { message: "23514: This document was changed by someone else. The latest version is shown; check it and try again." } }; rev += 1; slot = String(args.p_file_id ?? "") || null; saves.push(args); return { data: REQ, error: null }; }
-      if (fn === "crm_cloud_file_open") { const it = pinned.item; return { data: { opportunity_id: OPP, name: it?.name, drive_ref: drive.driveId, item_id: it?.id, revision: it?.versionId }, error: null }; }
+      if (fn === "crm_cloud_file_open") { const it = pinned.item; return { data: { opportunity_id: OPP, name: it?.name, drive_ref: drive.driveId, item_id: it?.id, revision: it?.versionId, purpose: o.filePurpose }, error: null }; }
       return { data: null, error: null };
     },
   };
@@ -53,6 +54,7 @@ async function world(o: { enabled?: boolean; cloudOn?: boolean | "error"; author
       if (fn === "crm_cloud_file_record") { const k = `${args.p_item}/${args.p_revision}`; if (!records.has(k)) { origins.set(k, String(args.p_origin)); purposes.set(k, String(args.p_purpose)); labels.set(k, (args.p_label as string | null) ?? null); } records.set(k, String(args.p_name)); return { data: k, error: null }; }
       return { data: null, error: null };
     },
+    ...(o.classify ? { from: (t: string) => ({ select: () => ({ eq: async () => (t === "crm_file_requests" ? (o.linkedRows === "unreadable" ? { data: null, error: { message: "x" } } : { data: Array.from({ length: Number(o.linkedRows ?? 0) }, () => ({ id: "r" })), error: null }) : { data: [], error: null }) }) }) } : {}),
     storage: { from: () => { storageCalls.push("storage.from"); return { upload: async () => { storageCalls.push("upload"); return { error: null }; } }; } },
   };
   const rt: Runtime = { deps: { enabled: true, port: drive, store: store as never, rootFolderId: "root", driveId: drive.driveId, protectedRootId: drive.protectedRootId }, label: "Test", test: true, maxBytes: 1000, rootFolderId: "root", refs: { tenant: "t-1", site: "s-1", drive: drive.driveId, workingRoot: "root", protectedRoot: drive.protectedRootId } };
@@ -172,6 +174,89 @@ describe("select by reference: checklist integrity, no copy", () => {
     const r = await listEnquiryMicrosoftFiles(OPP) as { ok: boolean; available: { name: string }[] };
     expect(r.ok).toBe(true); expect(r.available.map((a) => a.name)).toEqual(["a.pdf"]); expect(w.drive.stop("createUploadSession")).toBe(0);
   });
+});
+
+describe("INT-4: standalone working files open the latest saved content; recorded documents keep their exact revision", () => {
+  const bytes2 = new Uint8Array([9, 9, 9, 9, 9, 9]);
+  const setup = async (o: Parameters<typeof world>[0] = {}) => { const w = await world({ classify: true, filePurpose: "other", ...o }); const it = w.drive.put(w.ws.rootItemId, "site plan.pdf", BYTES); w.pinned.item = { ...it }; return { w, it }; };
+  const get = async (w: W, r: { address?: string }) => w.drive.handleDownloadRequest(r.address!).bytes;
+  it("same-item edit: opens the NEW content, same item id, nothing relinked, nothing written, no bytes relayed; Download is the same rule", async () => {
+    const { w, it } = await setup(); w.drive.edit(it.id, bytes2); w.rpcs.length = 0;
+    const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; address: string; version: string; notice: string; newerThanRecorded: boolean };
+    expect(r).toMatchObject({ ok: true, version: "latest", newerThanRecorded: true }); expect(r.notice).toMatch(/latest saved version/);
+    expect(await get(w, r)).toEqual(bytes2); expect(w.drive.bytesRelayedThroughServer).toBe(0);
+    expect(w.rpcs.every((x) => x.fn === "crm_cloud_file_open" || x.fn === "file_cloud_enabled" || x.fn === "file_integration_config_ok" || x.fn === "fm1_container_state")).toBe(true);   // no record, no save, no relink
+    expect(w.records.size).toBe(0); expect(w.saves).toEqual([]); expect(w.storageCalls).toEqual([]);          // zero Supabase Storage requests
+  });
+  it("an unchanged file opens too (no 'newer' note)", async () => { const { w } = await setup(); const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; notice: string; newerThanRecorded: boolean }; expect(r).toMatchObject({ ok: true, newerThanRecorded: false }); expect(r.notice).not.toMatch(/latest saved/); void w; });
+  it("rename: the same item opens under its new name", async () => { const { w, it } = await setup(); w.drive.rename(it.id, "renamed plan.pdf"); expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, name: "renamed plan.pdf" }); });
+  it("a DIFFERENT item with the same name is never used: the recorded item is gone, so the file is missing (identity, not name)", async () => {
+    const { w, it } = await setup(); w.drive.remove(it.id); const copy = w.drive.put(w.ws.rootItemId, "site plan.pdf", bytes2); const issued = w.drive.requests.length;
+    const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; message: string };
+    expect(r.ok).toBe(false); expect(r.message).toMatch(/missing in Microsoft/); expect(r.message).toMatch(/never by name/);
+    expect(w.drive.requests.slice(issued)).not.toContain("issueBoundAddress"); void copy;
+  });
+  it("moved inside the enquiry's folder: still the same item, opens; moved OUT of the folder: refused", async () => {
+    const { w, it } = await setup(); const sub = await w.drive.ensureFolder(w.ws.rootItemId, "Drawings"); await w.drive.moveItem(it.id, sub.id);
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true });
+    const out = await w.drive.ensureFolder("root", "Elsewhere"); await w.drive.moveItem(it.id, out.id);
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false, message: expect.stringMatching(/no longer in the enquiry's folder/) });
+  });
+  it("lost access or a failed read at the folder check: nothing is opened and no address is issued (the item-level wording is proved in boundOpen.latest.test.ts)", async () => {
+    const { w } = await setup(); const real = w.drive.getItem.bind(w.drive); w.drive.getItem = async () => { throw new CloudError("forbidden", "getItem"); };
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false }); expect(w.drive.requests).not.toContain("issueBoundAddress");
+    w.drive.getItem = real; w.drive.failNext({ op: "getItem", kind: "unavailable", times: 3 });
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false }); expect(w.drive.requests).not.toContain("issueBoundAddress"); expect(w.storageCalls).toEqual([]);   // failures use no Storage either
+  });
+  it("another library or company: refused before an address is issued", async () => {
+    const { w } = await setup(); ((state.runtime as { deps: { driveId: string } }).deps).driveId = "another-drive";
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false }); expect(w.drive.requests).not.toContain("issueBoundAddress");
+  });
+  it("edited DURING the address issue: looked at again and opens the newest; edited every time: refused as busy", async () => {
+    const { w } = await setup(); w.drive.duringIssue = (id) => { w.drive.duringIssue = null; w.drive.edit(id, bytes2); };
+    const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; address: string }; expect(r.ok).toBe(true); expect(await get(w, r)).toEqual(bytes2);
+    let n = 0; w.drive.duringIssue = (id) => { w.drive.edit(id, new Uint8Array([n++, 1])); };
+    expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false, message: expect.stringMatching(/kept changing/) });
+  });
+  describe("FC-1: the whole canonical workspace is proved at the point of use, before AND after the address is issued (same rule as Projects)", () => {
+    const moveFolder = async (w: W) => { const other = await w.drive.ensureFolder("root", "Archive"); await w.drive.moveItem(w.ws.rootItemId, other.id); };
+    it.each([["ordinary file (latest content)", {}], ["checklist document (recorded revision)", { linkedRows: 1 }]] as const)("%s: the enquiry folder is moved WHILE the address is issued (the file keeps the same parent folder id): nothing is returned", async (_n, o) => {
+      const { w } = await setup(o as never); w.drive.duringIssue = () => { w.drive.duringIssue = null; void moveFolder(w); };
+      const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; message: string; address?: string };
+      expect(r.ok).toBe(false); expect(r.address).toBeUndefined(); expect(r.message).toMatch(/not where it was prepared/); expect(w.records.size).toBe(0); expect(w.saves).toEqual([]); expect(w.storageCalls).toEqual([]);
+    });
+    it("the folder was already moved before the first look: refused, no address issued", async () => {
+      const { w } = await setup(); await moveFolder(w); const issued = w.drive.requests.filter((x) => x === "issueBoundAddress").length;
+      expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false, message: expect.stringMatching(/not where it was prepared/) }); expect(w.drive.requests.filter((x) => x === "issueBoundAddress").length).toBe(issued);
+    });
+    it("a parent of the enquiry folder is renamed during the issue: refused (the recorded canonical path no longer holds)", async () => {
+      const { w } = await setup(); const yr = (await w.drive.getItem(w.ws.rootItemId))!.parentId!; w.drive.duringIssue = () => { w.drive.duringIssue = null; w.drive.rename(yr, "2099"); };
+      expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: false, message: expect.stringMatching(/not where it was prepared/) });
+    });
+    it("unreadable ancestry after the address was issued: refused as a retry, never returned, nothing written", async () => {
+      const { w } = await setup(); w.drive.duringIssue = () => { w.drive.duringIssue = null; w.drive.failNext({ op: "getItem", kind: "unavailable", times: 20 }); };
+      const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; message: string; address?: string }; expect(r.ok).toBe(false); expect(r.address).toBeUndefined(); expect(r.message).toMatch(/could not be checked just now|could not be checked/); expect(w.records.size).toBe(0); expect(w.saves).toEqual([]);
+    });
+    it("stable success: an unmoved enquiry folder still opens (latest content and recorded revision), with no write", async () => {
+      const a = await setup(); expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, version: "latest" }); expect(a.w.records.size).toBe(0);
+      const b = await setup({ linkedRows: 1 } as never); expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, version: "recorded" }); expect(b.w.saves).toEqual([]);
+    });
+  });
+  it("a checklist document, a client brief, an unknown purpose, an unreadable classification and no trusted connection ALL keep the exact recorded revision (changed = refused, with the right next step)", async () => {
+    for (const [o, msg] of [[{ linkedRows: 1 }, /only the recorded version can be opened.*Nothing was opened.*note beside the file/], [{ filePurpose: "brief" }, /only the recorded version can be opened.*Nothing was opened.*note beside the file/], [{ filePurpose: "something" }, /no longer exactly the version/], [{ linkedRows: "unreadable" as const }, /no longer exactly the version/], [{ classify: false }, /no longer exactly the version/]] as const) {
+      const { w, it } = await setup(o as never); w.drive.edit(it.id, bytes2); const before = w.drive.requests.length;
+      const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; message: string }; expect(r.ok).toBe(false); expect(r.message).toMatch(msg); expect(r.message).not.toMatch(/Add latest file|on its row|checklist row/); expect(w.drive.requests.slice(before)).not.toContain("issueBoundAddress");
+    }
+  });
+  it("INT-4 version guidance: when only the PAGE could not classify an ordinary Other file, the server (which reads independently) still delivers the latest version, and the guidance the page shows for that state makes no claim about the version; a genuine server classification failure keeps the strict rule", async () => {
+    const { w, it } = await setup(); w.drive.edit(it.id, bytes2);                                          // ordinary Other file, changed to v2 in Microsoft
+    const r = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; address: string; version: string; newerThanRecorded: boolean; notice: string }; expect(r.ok).toBe(true); expect(r.version).toBe("latest"); expect(r.newerThanRecorded).toBe(true); expect(await get(w, r)).toEqual(bytes2);
+    const page = workingFileStatus("changed", fileUseOf("other", "unconfirmed"), "edit")!.text, check = attentionLine("changed", fileUseOf("other", "unconfirmed"))!;   // what the page and Check now say when the PAGE lookup failed
+    for (const t of [page, check]) { expect(t).toMatch(/Changed in Microsoft|changed in Microsoft/); expect(t).not.toMatch(/only as (it was )?recorded|recorded version|opens only/i); expect(t).toMatch(/Reload the page to try again/); }
+    const strict = await setup({ classify: false }); strict.w.drive.edit(strict.it.id, bytes2);          // the server itself could not classify: strict, recorded version only, nothing opened
+    const s = await openEnquiryMicrosoftFile(FILE) as { ok: boolean; message: string }; expect(s.ok).toBe(false); expect(s.message).toMatch(/Nothing was opened|only the recorded version/); expect(s.message).not.toMatch(/Add latest file|on its row|checklist row/);
+  });
+  it("a recorded document that has NOT changed still opens through the strict route", async () => { const { w } = await setup({ linkedRows: 1 }); expect(await openEnquiryMicrosoftFile(FILE)).toMatchObject({ ok: true, version: "recorded" }); void w; });
 });
 
 describe("open / download on demand", () => {

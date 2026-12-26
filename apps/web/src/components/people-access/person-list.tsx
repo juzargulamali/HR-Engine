@@ -5,12 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import type { PaCompany, PaPerson } from "@/lib/people-access/data";
+import { roleBadgeLabel } from "@/lib/people-access/role-scope";
 import { paHref, type PaParams } from "./links";
 import { PersonLink } from "./unsaved-access-guard";
 
 /** The left column: search, a company filter, and everyone this viewer is entitled to see. A plain GET form, so it works before any script loads. */
-export function PersonList({ people, total, hiddenDeactivated, companies, params, companyNames, showRoles }: {
-  people: PaPerson[]; total: number; hiddenDeactivated: number; companies: PaCompany[]; params: PaParams; companyNames: Map<string, string>; showRoles: boolean;
+export function PersonList({ people, total, hiddenDeactivated, companies, params, companyNames, showRoles, readFailed = false }: {
+  readFailed?: boolean; people: PaPerson[]; total: number; hiddenDeactivated: number; companies: PaCompany[]; params: PaParams; companyNames: Map<string, string>; showRoles: boolean;
 }) {
   return (
     <div className="space-y-3">
@@ -40,7 +41,10 @@ export function PersonList({ people, total, hiddenDeactivated, companies, params
           </Link>
         </p>
       ) : null}
-      {people.length === 0 ? <p className="text-sm text-muted-foreground">{hiddenDeactivated > 0 && !params.inactive ? "No one matches. Deactivated people are hidden: use Show deactivated people to include them." : "No one matches. Try fewer words."}</p> : (
+      {readFailed ? (
+        <p role="alert" className="text-sm text-destructive" data-testid="pa-read-failed">Couldn&apos;t load people. <a href={paHref({ ...params })} className="font-medium underline underline-offset-2">Try again</a></p>
+      ) : null}
+      {people.length === 0 && readFailed ? null : people.length === 0 ? <p className="text-sm text-muted-foreground">{hiddenDeactivated > 0 && !params.inactive ? "No one matches. Deactivated people are hidden: use Show deactivated people to include them." : "No one matches. Try fewer words."}</p> : (
         <ul className="divide-y divide-border rounded-md border border-border">
           {people.map((p) => {
             const selected = params.person === p.key;
@@ -55,7 +59,7 @@ export function PersonList({ people, total, hiddenDeactivated, companies, params
                   <span className="flex flex-wrap gap-1">
                     {p.accountStatus && p.accountStatus !== "active" ? <Badge variant={p.accountStatus === "deactivated" ? "destructive" : "secondary"}>{p.accountStatus === "invited" ? "Invited" : "Deactivated"}</Badge> : null}
                     {p.userId === null ? <Badge variant="outline">No login yet</Badge> : null}
-                    {showRoles ? [...new Set(p.roles.map((r) => r.role))].map((r) => <Badge key={r} variant="secondary">{ROLE_LABELS[r]}</Badge>) : null}
+                    {showRoles ? [...new Set(p.roles.map((r) => roleBadgeLabel(r, ROLE_LABELS[r.role], r.companyId ? companyNames.get(r.companyId) : null)))].map((label) => <Badge key={label} variant="secondary">{label}</Badge>) : null}
                     {[...new Set(p.grants.map((g) => g.module))].map((m) => <Badge key={m} variant="outline">{ACCESS_MODULE_LABELS[m]}</Badge>)}
                   </span>
                 </PersonLink>

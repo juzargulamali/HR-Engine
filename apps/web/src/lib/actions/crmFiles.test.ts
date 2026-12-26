@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+// The mode switch (row 102) is its own tested unit (m365/storage-mode.test.ts, the rls file): here it answers "legacy" unless a test sets it, so the rest of this file exercises the unchanged old path.
+const msMode = vi.hoisted(() => ({ value: "legacy" as "legacy" | "microsoft_only" | "unreadable" }));
+vi.mock("@/lib/m365/storage-mode", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/storage-mode")>()), legacyWriteRefusal: async () => (msMode.value === "legacy" ? null : msMode.value === "microsoft_only" ? "MS_ONLY" : "UNKNOWN"), readStorageMode: async () => msMode.value }));
+const ms = vi.hoisted(() => ({ crmPrepare: vi.fn(), crmFinalise: vi.fn(), projPrepare: vi.fn(), projFinalise: vi.fn(), lookup: vi.fn(), open: vi.fn(), end: vi.fn() }));
+vi.mock("@/lib/m365/commercial-private", () => ({ crmMsPrepare: ms.crmPrepare, crmMsFinalise: ms.crmFinalise, projMsPrepare: ms.projPrepare, projMsFinalise: ms.projFinalise, storedLookup: ms.lookup, storedOpen: ms.open, storedEnd: ms.end }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const OPP = "22222222-2222-4222-8222-222222222222";
@@ -15,6 +20,7 @@ const storage: Record<string, Record<string, ReturnType<typeof vi.fn<AnyFn>>>> =
 const bucket = (name: string) => (storage[name] ??= { createSignedUploadUrl: vi.fn<AnyFn>(), download: vi.fn<AnyFn>(), upload: vi.fn<AnyFn>(), remove: vi.fn<AnyFn>(), createSignedUrl: vi.fn<AnyFn>() });
 const adminRpc = vi.fn<AnyFn>();
 const userRpc = vi.fn<AnyFn>();
+const fromImpl = vi.fn<AnyFn>(() => ({}));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     rpc: (...a: unknown[]) => { calls.push(`admin.rpc:${String(a[0])}:${(a[1] as { p_status?: string })?.p_status ?? ""}`); return adminRpc(...a); },
@@ -31,10 +37,10 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ rpc: (...a: unknown[]) => { calls.push(`user.rpc:${String(a[0])}`); return userRpc(...a); }, from: () => ({}) }),
+  createClient: async () => ({ rpc: (...a: unknown[]) => { calls.push(`user.rpc:${String(a[0])}`); return userRpc(...a); }, from: (...a: unknown[]) => fromImpl(...a) }),
 }));
 
-import { finalizeCrmUpload, getEnquiryUploadRoute, prepareCrmUpload } from "./crmFiles";
+import { finalizeCrmUpload, getCrmFileUrl, getEnquiryUploadRoute, prepareCrmUpload, removeCrmFile } from "./crmFiles";
 
 const bytes = (...parts: (number[] | string)[]) => Uint8Array.from(parts.flatMap((p) => (typeof p === "string" ? [...new TextEncoder().encode(p)] : p)));
 const PDF = bytes("%PDF-1.7 test");
@@ -46,6 +52,7 @@ const intent = (over: Record<string, unknown> = {}) => ({
 const blobOf = (b: Uint8Array) => new Blob([b.slice().buffer as ArrayBuffer]);
 
 beforeEach(() => {
+  msMode.value = "legacy"; for (const m of Object.values(ms)) m.mockReset(); ms.lookup.mockResolvedValue("none");
   calls.length = 0;
   for (const k of Object.keys(storage)) delete storage[k];
   adminRpc.mockReset().mockResolvedValue({ data: null, error: null });
@@ -207,5 +214,64 @@ describe("finalizeCrmUpload (a file becomes available only after the server has 
     expect((await finalizeCrmUpload(INTENT)).error).toMatch(/expired/);
     expect(bucket("crm-files").remove).toHaveBeenCalledWith([FPATH]);
     expect(bucket("crm-quarantine").remove).toHaveBeenCalledWith([QPATH]);
+  });
+});
+
+describe("Microsoft-only mode (row 102): the old private store takes no write", () => {
+  it.each(["microsoft_only", "unreadable"] as const)("prepare (%s) is refused before an intent or an upload address exists; finalise and remove write nothing to Storage", async (mode) => {
+    msMode.value = mode;
+    ms.crmPrepare.mockResolvedValue({ error: "MS_PREPARED_NOT_OLD_PATH" });   // microsoft_only: a commercial purpose is handled by the Microsoft service, never the old intent
+    const r = await prepareCrmUpload({ opportunityId: OPP, name: "po.pdf", size: 1000, type: "application/pdf", purpose: "purchase_order", label: "PO" });
+    expect(r.error).toBe(mode === "microsoft_only" ? "MS_PREPARED_NOT_OLD_PATH" : "UNKNOWN");
+    expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything());
+    expect((await finalizeCrmUpload(INTENT)).error).toBe(mode === "microsoft_only" ? "MS_ONLY" : "UNKNOWN");
+    expect(calls.filter((c) => c.startsWith("upload:") || c.startsWith("remove:"))).toEqual([]);
+    expect(Object.keys(storage)).toEqual([]);
+  });
+});
+
+describe("Microsoft-only mode (row 102): commercial originals go to Microsoft through the shared service", () => {
+  const input = { opportunityId: OPP, name: "po.pdf", size: 1000, type: "application/pdf", purpose: "purchase_order", label: "PO" };
+  it("a commercial purpose is prepared in Microsoft: no intent, no Storage, no upload address from Supabase", async () => {
+    msMode.value = "microsoft_only"; ms.crmPrepare.mockResolvedValue({ error: null, provider: "microsoft", intentId: INTENT, session: null });
+    expect(await prepareCrmUpload(input)).toEqual({ error: null, provider: "microsoft", intentId: INTENT, session: null });
+    expect(ms.crmPrepare).toHaveBeenCalledWith({ opportunityId: OPP, purpose: "purchase_order", declared: { name: "po.pdf", size: 1000, type: "application/pdf" } });
+    expect(userRpc).not.toHaveBeenCalledWith("crm_create_upload_intent", expect.anything()); expect(Object.keys(storage)).toEqual([]);
+  });
+  it("a working purpose (brief, other) has no old-store path: a plain sentence, nothing prepared", async () => {
+    msMode.value = "microsoft_only";
+    userRpc.mockResolvedValue({ data: false, error: null });
+    const r = await prepareCrmUpload({ ...input, purpose: "other" });
+    expect(r.error).toMatch(/Microsoft folder/); expect(ms.crmPrepare).not.toHaveBeenCalled(); expect(Object.keys(storage)).toEqual([]);
+  });
+  it("finalise with the declared details records through Microsoft; without them (a stale old-path client) it is refused", async () => {
+    msMode.value = "microsoft_only"; ms.crmFinalise.mockResolvedValue({ error: null, fileId: "f1" });
+    expect(await finalizeCrmUpload(INTENT, { opportunityId: OPP, name: "po.pdf", size: 1000, type: "application/pdf", purpose: "purchase_order" })).toEqual({ error: null, fileId: "f1" });
+    expect(ms.crmFinalise).toHaveBeenCalledWith(INTENT, expect.objectContaining({ opportunityId: OPP, purpose: "purchase_order" }));
+    expect((await finalizeCrmUpload(INTENT)).error).toBe("MS_ONLY"); expect(Object.keys(storage)).toEqual([]);
+  });
+  it("a refused Microsoft finalise passes its sentence through and registers nothing", async () => {
+    msMode.value = "microsoft_only"; ms.crmFinalise.mockResolvedValue({ error: "The file did not arrive." });
+    expect((await finalizeCrmUpload(INTENT, { opportunityId: OPP, name: "po.pdf", size: 1000, type: "application/pdf", purpose: "purchase_order" })).error).toBe("The file did not arrive.");
+  });
+  const fileRow = (path: string) => () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { storage_path: path, original_name: "a.pdf", deleted_at: null, opportunity_id: OPP } }) }) }) });
+  it("viewing: a Microsoft copy is opened at its recorded revision (no Storage call); unreadable refuses; an older file is read from the old store", async () => {
+    fromImpl.mockImplementation(fileRow(FPATH));
+    ms.lookup.mockResolvedValueOnce("commercial_original"); ms.open.mockResolvedValueOnce({ url: "https://ms.example.test/x", error: null });
+    expect(await getCrmFileUrl("11111111-1111-4111-8111-111111111111")).toEqual({ url: "https://ms.example.test/x", error: null });
+    expect(ms.open).toHaveBeenCalledWith("commercial_original", FPATH); expect(Object.keys(storage)).toEqual([]);
+    ms.lookup.mockResolvedValueOnce("unreadable");
+    expect((await getCrmFileUrl("11111111-1111-4111-8111-111111111111")).url).toBeNull(); expect(Object.keys(storage)).toEqual([]);
+    ms.lookup.mockResolvedValueOnce("none"); bucket("crm-files").createSignedUrl!.mockResolvedValue({ data: { signedUrl: "https://old.example.test/x" }, error: null });
+    expect((await getCrmFileUrl("11111111-1111-4111-8111-111111111111")).url).toBe("https://old.example.test/x");
+  });
+  it("removing: the reference ends only after the database removed the record; a failed end is reported, not hidden; the old object is never touched", async () => {
+    fromImpl.mockImplementation(fileRow(FPATH)); msMode.value = "microsoft_only";
+    userRpc.mockResolvedValue({ data: FPATH, error: null }); ms.lookup.mockResolvedValue("commercial_original");
+    ms.end.mockResolvedValueOnce(true);
+    expect(await removeCrmFile("11111111-1111-4111-8111-111111111111")).toEqual({ error: null }); expect(ms.end).toHaveBeenCalledWith("commercial_original", FPATH);
+    ms.end.mockResolvedValueOnce(false);
+    expect((await removeCrmFile("11111111-1111-4111-8111-111111111111")).error).toMatch(/closed out/);
+    expect(calls.filter((c) => c.startsWith("remove:"))).toEqual([]);
   });
 });

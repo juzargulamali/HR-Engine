@@ -41,7 +41,7 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
   const heading = <h2 className="text-lg font-semibold">Tracker</h2>;
 
   const res = await loadDeliveryPlan(id);
-  if (res.state === "not_installed") return <div className="space-y-4">{heading}<Alert role="status">The Tracker (the Project Plan) is not installed in this environment yet. Nothing else about this project is affected.</Alert></div>;
+  if (res.state === "not_installed") return <div className="space-y-4">{heading}<Alert role="status">The Tracker is not installed in this environment yet. Nothing else about this project is affected.</Alert></div>;
   if (res.state === "denied") return <div className="space-y-4">{heading}<Alert role="status">The Tracker is for the people working on this project. The Project Manager can add you if you should take part.</Alert></div>;
   if (res.state === "error") return <div className="space-y-4">{heading}<LoadError what="the Tracker" retryHref={`/projects/${id}/delivery`} /></div>;
   const plan = res.plan;
@@ -105,7 +105,7 @@ export default async function DeliveryPlanPage({ params, searchParams }: { param
           isReviewer={(r) => !readOnly && r.assignee_id !== ctx.userId && (view.canManage || (!!r.team_id && view.headOfTeamIds.includes(r.team_id)))} />
       );
     } else {
-      deliverablesSlot = reg.state === "not_installed" ? <Alert role="status">Deliverables are not installed in this environment yet. The rest of the Project Plan is unaffected.</Alert>
+      deliverablesSlot = reg.state === "not_installed" ? <Alert role="status">Deliverables are not installed in this environment yet. The rest of the Tracker is unaffected.</Alert>
         : reg.state === "denied" ? <Alert role="status">The deliverables register is for the people working on this project.</Alert> : <LoadError what="the deliverables register" retryHref={`/projects/${id}/delivery?view=deliverables`} />;
     }
   }

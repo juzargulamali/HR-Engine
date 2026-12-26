@@ -29,12 +29,13 @@ import { leaveWaitingLines, parseExecutiveLeaveRoute, parseLeaveWaitingStates, t
 import { MyRecoveryCredits } from "./my-recovery-credits";
 import { sentLateLine } from "@/lib/leave/requestPreview";
 import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
+import { InfoHint } from "@/components/ui/info-hint";
+import { leaveTypeLabel } from "@/lib/leave/type-label";
 
 export const metadata = { title: "Leave" };
 
 const STATUS_VALUES: RequestStatus[] = ["submitted", "pending_approval", "approved", "rejected", "cancelled"];
 
-const sentenceCase = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 export default async function LeavePage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   const { status: statusParam } = await searchParams;
@@ -168,7 +169,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {/* Recovery Leave is spent only from the Recovery Leave (comp day) balance shown below; a stray 'recovery' leave-ledger balance is not spendable, so it gets no card of its own. */}
           {(leaveBalances ?? []).filter((b) => b.leave_type_code !== "recovery").map((b) => (
-            <OsStatCard key={b.leave_type_code} label={sentenceCase(b.leave_type_code.replace(/_/g, " "))} value={`${b.balance_days} days`} icon={CalendarDays} edge={Number(b.balance_days) > 0 ? "cyan" : "muted"} compact={false} />
+            <OsStatCard key={b.leave_type_code} label={leaveTypeLabel(b.leave_type_code)} value={`${b.balance_days} days`} icon={CalendarDays} edge={Number(b.balance_days) > 0 ? "cyan" : "muted"} compact={false} />
           ))}
           <OsStatCard label="Recovery Leave" value={`${Number(compBalance)} days`} icon={Clock} edge={Number(compBalance) > 0 ? "blue" : "muted"} compact={false} />
         </div>
@@ -181,7 +182,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
         return (
           <div className="space-y-1 text-sm text-muted-foreground">
             {advance > 0 ? <p className="text-warning" data-testid="my-leave-advance">You have {advance} day{advance === 1 ? "" : "s"} of advance Annual Leave outstanding (leave taken before it was earned). It is kept as a negative balance until you earn it back; it is never turned into unpaid leave or a wage deduction automatically.</p> : null}
-            {annual ? <p data-testid="my-leave-carry-note">Carry-over limits are not applied automatically: HR applies them when confirming your balance. When you request leave, the form shows whether HR has confirmed your balance yet.</p> : null}
+            {annual ? <p data-testid="my-leave-carry-note">HR applies carry-over limits when it confirms your balance.<InfoHint label="carry-over limits" className="ml-1">Limits are not applied automatically. When you request leave, the form shows whether HR has confirmed your balance yet.</InfoHint></p> : null}
           </div>
         );
       })() : null}
@@ -255,7 +256,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
             <TableBody>
               {(requests ?? []).map((r) => (
                 <TableRow key={r.id}>
-                  <TableCell className="capitalize">{r.leave_type_code.replace(/_/g, " ")}</TableCell>
+                  <TableCell>{leaveTypeLabel(r.leave_type_code)}</TableCell>
                   <TableCell>
                     {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
                   </TableCell>

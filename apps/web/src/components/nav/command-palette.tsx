@@ -75,11 +75,11 @@ export function CommandPalette({ groups }: { groups: NavGroupData[] }) {
       <button
         type="button"
         onClick={openPalette}
-        aria-label="Search or jump to a page"
+        aria-label="Find a page"
         className="os-top-ctl os-top-search in-[.os-signature]:pointer-coarse:min-h-[40px]! in-[.os-signature]:pointer-coarse:min-w-[40px]! lg:min-w-0 flex h-9 w-9 items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground lg:w-full lg:max-w-sm lg:justify-start lg:px-3"
       >
         <Search className="h-4 w-4 flex-none" aria-hidden />
-        <span className="hidden flex-1 truncate text-left lg:inline">Search or jump to…</span>
+        <span className="hidden flex-1 truncate text-left lg:inline">Find a page…</span>
         <kbd className="hidden flex-none rounded border border-border bg-secondary px-1.5 py-0.5 text-xs font-medium lg:inline">⌘K</kbd>
       </button>
 
@@ -101,7 +101,7 @@ export function CommandPalette({ groups }: { groups: NavGroupData[] }) {
           ref={dialogRef}
           role="dialog"
           aria-modal="true"
-          aria-label="Search navigation"
+          aria-label="Find a page"
           className={cn(
             "relative w-full max-w-lg overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-all duration-150",
             open ? "translate-y-0 scale-100" : "-translate-y-2 scale-95",
@@ -115,7 +115,7 @@ export function CommandPalette({ groups }: { groups: NavGroupData[] }) {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Type a page name…"
               className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              aria-label="Search navigation"
+              aria-label="Find a page"
             />
             <kbd className="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">Esc</kbd>
           </div>

@@ -36,7 +36,7 @@ export function ExecutiveLeaveNotices({ load }: { load: ExecutiveLeaveNoticesLoa
     <Card data-testid="executive-leave-notices">
       <CardHeader><CardTitle>Executive leave processed without a reviewer</CardTitle></CardHeader>
       <CardContent className="space-y-3">
-        <p className="text-sm text-muted-foreground">For your information. A CEO or CTO for all companies has nobody above them, so their own ordinary leave is approved when they send it. It is still checked against their balance, deducted once and recorded in their name. There is nothing to decide here.</p>
+        <p className="text-sm text-muted-foreground">For your information. A CEO or CTO for all companies has nobody above them, so their own ordinary leave is approved when sent. It is still checked against their balance and recorded in their name. Nothing to decide here.</p>
         <ul className="space-y-2">
           {load.rows.map((n) => (
             <li key={n.id} className="text-sm">

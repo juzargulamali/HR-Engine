@@ -35,6 +35,13 @@ export function WorkspaceControls({ kind, scopeId, view }: { kind: "enquiry" | "
         <div className="space-y-1 text-xs" data-testid="workspace-check" role="status">
           <p>The cloud showed this at {new Date(check.observedAt ?? "").toLocaleTimeString()}. Files not yet synced from a computer are not included.</p>
           <p>Found {check.matched?.length ?? 0}{check.unmatched?.length ? `, ${check.unmatched.length} not matched to anything (${check.unmatched.join(", ")})` : ""}{check.missing?.length ? `, ${check.missing.length} no longer there (${check.missing.join(", ")})` : ""}{check.incomplete ? ". The folder is large, so only part was read." : "."}</p>
+          {check.attention?.length ? (
+            <div data-testid="check-attention" className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+              <p className="font-medium">{check.attention.length === 1 ? "1 file needs attention" : `${check.attention.length} files need attention`}</p>
+              <ul className="list-disc pl-4">{check.attention.map((a, i) => <li key={i} className="break-words [overflow-wrap:anywhere]"><span className="font-medium">{a.name}</span>: {a.what}.</li>)}</ul>
+            </div>
+          ) : null}
+          {check.attentionFailed ? <p data-testid="check-attention-failed" className="text-muted-foreground">Which files changed could not be loaded, so their last known status is kept. Nothing is shown as current.</p> : null}
         </div>
       ) : null}
     </section>

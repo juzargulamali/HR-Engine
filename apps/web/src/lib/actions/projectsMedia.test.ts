@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/m365/commercial-private", () => ({ storedLookup: async () => "none", storedOpen: async () => ({ url: null, error: "x" }), storedEnd: async () => true, storedPictureAddress: async () => ({ state: "none" }), readStoredBytes: async (_b: string, _p: string, legacy: () => Promise<Uint8Array | null>) => legacy() }));
 
 const P = "11111111-1111-4111-8111-111111111111";
 const F = "22222222-2222-4222-8222-222222222222";

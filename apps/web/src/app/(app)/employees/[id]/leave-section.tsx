@@ -16,6 +16,7 @@ import { ReturnUnusedLeave } from "./return-unused-leave";
 import { automationLine } from "@/lib/hr/leaveBalances";
 import { RecoveryCreditsCard } from "./recovery-credits-card";
 import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
+import { leaveTypeLabel } from "@/lib/leave/type-label";
 
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "outline" | "destructive"> = {
   submitted: "secondary",
@@ -91,8 +92,8 @@ export async function LeaveSection({
         {(leaveBalances ?? []).map((b) => (
           <Card key={b.leave_type_code}>
             <CardHeader>
-              <CardTitle className="text-sm font-medium capitalize text-muted-foreground">
-                {b.leave_type_code.replace(/_/g, " ")}
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                {leaveTypeLabel(b.leave_type_code)}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-1">
@@ -172,7 +173,7 @@ export async function LeaveSection({
         <TableBody>
           {(requests ?? []).map((r) => (
             <TableRow key={r.id}>
-              <TableCell className="capitalize">{r.leave_type_code.replace(/_/g, " ")}</TableCell>
+              <TableCell>{leaveTypeLabel(r.leave_type_code)}</TableCell>
               <TableCell>{r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}</TableCell>
               <TableCell>{r.total_days}</TableCell>
               <TableCell className="space-y-2">

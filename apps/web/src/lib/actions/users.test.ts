@@ -132,8 +132,8 @@ describe("resendInvite and adminSendPasswordReset", () => {
 describe("deleteUserAccount", () => {
   // A small stateful stand-in for the service client: real rows, real filters, and switches for each way a call can fail.
   type Row = Record<string, unknown>;
-  function world(opts: { employees?: Row[]; roles?: Row[]; protectedUser?: boolean; blockers?: string[]; deleteError?: string | null; deleteThrows?: boolean; userStays?: boolean; lookup?: "ok" | "gone" | "fails"; throwWrite?: (table: string) => boolean; ledgerUnreadable?: boolean; offsetStamps?: boolean; commitBeforeThrow?: boolean; beforeWrite?: (state: { roles: Row[]; employees: Row[] }, table: string) => void; failWrite?: (table: string, values: Row) => boolean } = {}) {
-    const state = { employees: opts.employees ?? [{ id: "e1", user_id: TARGET_ID }], roles: opts.roles ?? [{ id: "r1", user_id: TARGET_ID, revoked_at: null }, { id: "r2", user_id: TARGET_ID, revoked_at: null }], authHasUser: true };
+  function world(opts: { employees?: Row[]; roles?: Row[]; protectedUser?: boolean; blockers?: string[]; deleteError?: string | null; deleteThrows?: boolean; userStays?: boolean; lookup?: "ok" | "gone" | "fails"; throwWrite?: (table: string) => boolean; ledgerUnreadable?: boolean; offsetStamps?: boolean; commitBeforeThrow?: boolean; beforeWrite?: (state: { roles: Row[]; employees: Row[] }, table: string) => void; failWrite?: (table: string, values: Row) => boolean; readbackFailsAfterRelink?: boolean } = {}) {
+    const state = { employees: opts.employees ?? [{ id: "e1", user_id: TARGET_ID }], roles: opts.roles ?? [{ id: "r1", user_id: TARGET_ID, revoked_at: null }, { id: "r2", user_id: TARGET_ID, revoked_at: null }], authHasUser: true, relinked: false };
     class Q {
       private filters: ((r: Row) => boolean)[] = []; private mode: "select" | "update" = "select"; private values: Row = {}; private returning = false;
       constructor(private table: "employees" | "user_roles") {}
@@ -153,6 +153,7 @@ describe("deleteUserAccount", () => {
           if (opts.failWrite?.(this.table, this.values)) return res({ data: null, error: { message: "write refused" } });
           for (const r of rows) Object.assign(r, this.values);
         }
+        if (opts.readbackFailsAfterRelink && state.relinked && this.mode === "select" && this.table === "employees") return res({ data: null, error: { message: "read failed" } });
         const shown = (r: Row) => (opts.offsetStamps && this.table === "user_roles" && typeof r.revoked_at === "string" ? { ...r, revoked_at: r.revoked_at.replace(/Z$/, "+00:00") } : { ...r });   // the same instant, another spelling
         return res({ data: this.mode === "update" && !this.returning ? null : rows.map(shown), error: null });
       }
@@ -175,6 +176,7 @@ describe("deleteUserAccount", () => {
       }
       if (name === "account_unlinked_by") return opts.ledgerUnreadable ? { data: null, error: { message: "could not read" } } : { data: ledger.get(token) ?? [], error: null };
       if (name === "account_relink_employees") {
+        state.relinked = true;
         if (opts.failWrite?.("employees", { user_id: args!.p_user })) return { data: null, error: { message: "write refused" } };
         const back: string[] = [];
         for (const id of ledger.get(token) ?? []) { const r = state.employees.find((e) => e.id === id)!; if (r.user_id === null) { r.user_id = args!.p_user; back.push(id); } }
@@ -309,6 +311,15 @@ describe("deleteUserAccount", () => {
     expect(activeRoles(w)).toBe(2); expect(w.deleteUser).not.toHaveBeenCalled();
     expect(r.error).toMatch(/could not be confirmed.*no link was re-attached.*check the employee link/is);
     expect(r.error).not.toMatch(/Nothing was changed|as they were/);
+  });
+  it("FOUND-07: a relink that succeeded but whose readback fails says the link could not be confirmed and to reload, never that nothing changed or that no link was restored", async () => {
+    asAdmin(); const w = world({ deleteError: "update or delete on table users violates foreign key constraint", userStays: true, readbackFailsAfterRelink: true });
+    const r = await deleteUserAccount(TARGET_ID);
+    expect(links(w), "the relink really happened").toBe(1);
+    expect(r.error).toMatch(/link could not be confirmed afterwards/);
+    expect(r.error).toMatch(/Reload this person's page.*before you take any other action/);
+    expect(r.error).not.toMatch(/Nothing was changed|as they were|no link was re-attached|could not be deleted \(.*\) and putting things back failed\. Whether this attempt/);
+    expect(r.error).not.toMatch(/Whether this attempt detached/);   // that wording is for an unreadable attempt record
   });
   const show = (label: string, w: ReturnType<typeof world>, r: { error: string | null }) => (process.env.OUTCOME_FILE ? (line: string) => appendFileSync(process.env.OUTCOME_FILE!, line + "\n") : console.info)(JSON.stringify({ label, employeeUserIds: w.state.employees.map((e) => e.user_id === TARGET_ID ? "original login" : e.user_id), activeRoles: w.state.roles.filter((x) => x.revoked_at === null).length, message: r.error }));
   const HISTORICAL = "update or delete on table users violates foreign key constraint";

@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AddInsuranceForm } from "./add-insurance-form";
+import { DocumentLinkButton } from "./document-link-button";
 import { DeleteInsurancePolicyButton } from "./delete-insurance-policy-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadError } from "@/components/workspace/states";
@@ -49,16 +50,9 @@ export async function InsuranceSection({
     );
   }
 
-  // Signed URLs, not public ones — the bucket is private (RLS-gated by
-  // storage.objects policies), so a link only ever works for someone this
-  // page would already show the row to, and only for a few minutes.
-  const policiesWithUrl = await Promise.all(
-    (policies ?? []).map(async (p) => {
-      if (!p.file_path) return { ...p, url: null, urlFailed: false };
-      const { data, error: urlError } = await supabase.storage.from("insurance-documents").createSignedUrl(p.file_path, 300);
-      return { ...p, url: data?.signedUrl ?? null, urlFailed: !!urlError };
-    }),
-  );
+  // No file address is put in this page (M365AI-07): View / Download asks the server, when pressed, which re-checks who may see this policy and whether the file is in Microsoft or in the
+  // older private bucket, and issues one short-lived address.
+  const policiesWithUrl = (policies ?? []).map((p) => ({ ...p, hasFile: Boolean(p.file_path) }));
 
   return (
     <div className="space-y-4">
@@ -84,12 +78,8 @@ export async function InsuranceSection({
               </TableCell>
               <TableCell>
                 <div className="flex items-center gap-3">
-                  {p.url ? (
-                    <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
-                      View / Download
-                    </a>
-                  ) : p.urlFailed ? (
-                    <span className="text-sm text-destructive">File link could not be loaded; reload to try again</span>
+                  {p.hasFile ? (
+                    <DocumentLinkButton store="insurance" documentId={p.id} />
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}

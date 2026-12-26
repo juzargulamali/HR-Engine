@@ -220,6 +220,8 @@ function sameInstant(a: string, b: string): boolean {
 type Restored = {
   /** The outcome of this attempt's employee-link change could not be confirmed, so nothing was re-attached. */
   linkUnknown: boolean;
+  /** A re-link WAS requested (the attempt's record was readable) but the employee rows could not be read back afterwards, so the result is unconfirmed. Not the same as an unreadable record. */
+  relinkUnconfirmed?: boolean;
   /** This attempt's own roles that are still ended although putting them back was tried. */
   missingRoles: number;
   /** The current state could not be read. */
@@ -236,7 +238,7 @@ type Restored = {
  * attempt's own timestamp. When the ledger cannot be read after a failed or unanswered unlink, nothing is re-attached (`linkUnknown`).
  */
 async function restoreAccount(admin: AdminClient, userId: string, token: string, linkUnknown: boolean, snap: Snapshot, targets: string[]): Promise<Restored> {
-  let missingLinks = 0; let leftAsOthersDecided = 0; let linksUnread = false;
+  let missingLinks = 0; let leftAsOthersDecided = 0; let linksUnread = false; let relinkRequested = false;
   let ours: string[] | null = null;
   if (!linkUnknown) {
     try {
@@ -244,7 +246,10 @@ async function restoreAccount(admin: AdminClient, userId: string, token: string,
       if (mine === null) linkUnknown = true;
       else {
         ours = mine;
-        if (mine.length > 0) await admin.rpc("account_relink_employees", { p_user: userId, p_token: token });   // its answer proves nothing: the rows are read back below
+        if (mine.length > 0) {
+          relinkRequested = true;
+          try { await admin.rpc("account_relink_employees", { p_user: userId, p_token: token }); } catch { /* its answer proves nothing: the rows are read back below */ }
+        }
       }
     } catch {
       linkUnknown = true;
@@ -267,6 +272,7 @@ async function restoreAccount(admin: AdminClient, userId: string, token: string,
       linksUnread = true;
     }
   }
+  const relinkUnconfirmed = relinkRequested && linksUnread;
   if (linksUnread) linkUnknown = true;
   try {
     if (snap.roleIds.length > 0) await admin.from("user_roles").update({ revoked_at: null }).in("id", snap.roleIds).eq("revoked_at", snap.stamp);
@@ -277,16 +283,16 @@ async function restoreAccount(admin: AdminClient, userId: string, token: string,
   try {
     if (snap.roleIds.length > 0) {
       const rows = await admin.from("user_roles").select("id, revoked_at").in("id", snap.roleIds);
-      if (rows.error) return { linkUnknown, missingRoles: 0, unknown: true, missingLinks, leftAsOthersDecided };
+      if (rows.error) return { linkUnknown, relinkUnconfirmed, missingRoles: 0, unknown: true, missingLinks, leftAsOthersDecided };
       for (const r of (rows.data ?? []) as { id: string; revoked_at: string | null }[]) {
         if (r.revoked_at !== null && sameInstant(r.revoked_at, snap.stamp)) missingRoles += 1;
         else if (r.revoked_at !== null) leftAsOthersDecided += 1;
       }
     }
   } catch {
-    return { linkUnknown, missingRoles: 0, unknown: true, missingLinks, leftAsOthersDecided };
+    return { linkUnknown, relinkUnconfirmed, missingRoles: 0, unknown: true, missingLinks, leftAsOthersDecided };
   }
-  return { linkUnknown, missingRoles, unknown: false, missingLinks, leftAsOthersDecided };
+  return { linkUnknown, relinkUnconfirmed, missingRoles, unknown: false, missingLinks, leftAsOthersDecided };
 }
 
 const DEACTIVATE_HINT = "If this person should no longer sign in, use Deactivate on their account: it ends access and keeps every record.";
@@ -427,6 +433,10 @@ async function deleteFlow(admin: AdminClient, userId: string): Promise<{ error: 
 }
 
 function partialMessage(lead: string, back: Restored): string {
+  if (back.relinkUnconfirmed) {
+    const roles = back.missingRoles > 0 ? ` ${back.missingRoles} role${back.missingRoles === 1 ? " that this attempt ended is" : "s that this attempt ended are"} still ended.` : "";
+    return `${lead}. This attempt asked for the employee link to be put back, but the link could not be confirmed afterwards: it may or may not be restored.${roles} Reload this person's page and check the employee link before you take any other action.`;
+  }
   if (back.linkUnknown) {
     return `${lead}. Whether this attempt detached the employee link could not be confirmed, so no link was re-attached: that avoids undoing a change someone else made. Reload this person's page and check the employee link` +
       `${back.missingRoles > 0 ? `; ${back.missingRoles} role${back.missingRoles === 1 ? " that this attempt ended is" : "s that this attempt ended are"} still ended` : ""}. Nothing else was changed.`;

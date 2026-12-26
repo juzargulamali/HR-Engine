@@ -4,7 +4,12 @@ import { createElement } from "react";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { renderToBuffer } from "@react-pdf/renderer";
+import { canManageLetters } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
+import { getCurrentSession } from "@/lib/auth/session";
+import { deleteRecordWithFile, removeHrFile } from "@/lib/hr-upload-server";
+import { msPutLetter, storageMode } from "@/lib/m365/hr-private";
+import { MODE_UNKNOWN_MESSAGE } from "@/lib/m365/storage-mode";
 import { resolveInitialApprover } from "./approvals";
 import { LetterDocument } from "@/lib/pdf/letter-document";
 
@@ -101,16 +106,30 @@ export async function issueLetter(_prevState: { error: string | null }, formData
   // types, not a genuine type mismatch here.
   const pdfBuffer = await renderToBuffer(createElement(LetterDocument, { bodyText: rendered }) as Parameters<typeof renderToBuffer>[0]);
 
-  const filePath = `${employee.company_id}/${employee.id}/letters/${Date.now()}-${template.template_type}.pdf`;
-  const { error: uploadError } = await supabase.storage
-    .from("letters")
-    .upload(filePath, pdfBuffer, { contentType: "application/pdf" });
-  if (uploadError) return { error: `Could not store the letter: ${uploadError.message}` };
+  // Where the PDF goes is decided by the database switch (row 102), never by a failed read. Microsoft-only: the server writes the PDF to the HR library after its own decision and the
+  // stored key carries the letter's id (the record id of the verified file reference); no Supabase Storage call is made. Legacy (default): the original upload below, unchanged.
+  const mode = await storageMode();
+  if (mode === "unreadable") return { error: MODE_UNKNOWN_MESSAGE };
+  const msLetterId = mode === "microsoft_only" ? crypto.randomUUID() : null;
+  const filePath = msLetterId
+    ? `${employee.company_id}/${employee.id}/letters/${msLetterId}-${template.template_type}.pdf`
+    : `${employee.company_id}/${employee.id}/letters/${Date.now()}-${template.template_type}.pdf`;
+  if (msLetterId) {
+    const session = await getCurrentSession();
+    if (!session || !canManageLetters(session.grants, employee.company_id)) return { error: "Only an HR Admin of this employee's company can issue letters." };
+    const put = await msPutLetter(employee.company_id, employeeId, msLetterId, new Uint8Array(pdfBuffer));
+    if (put.error) return { error: `Could not store the letter: ${put.error}` };
+  } else {
+    const { error: uploadError } = await supabase.storage
+      .from("letters")
+      .upload(filePath, pdfBuffer, { contentType: "application/pdf" });
+    if (uploadError) return { error: `Could not store the letter: ${uploadError.message}` };
+  }
 
   const initialStatus = template.requires_approval ? "pending_approval" : "issued";
   const { data: letter, error: insertError } = await supabase
     .from("generated_letters")
-    .insert({ employee_id: employeeId, template_id: templateId, generated_by: userId, file_path: filePath, status: initialStatus })
+    .insert({ ...(msLetterId ? { id: msLetterId } : {}), employee_id: employeeId, template_id: templateId, generated_by: userId, file_path: filePath, status: initialStatus })
     .select("id")
     .single();
   if (insertError || !letter) return { error: insertError?.message ?? "Could not create the letter." };
@@ -128,7 +147,7 @@ export async function issueLetter(_prevState: { error: string | null }, formData
       // meant to prevent, just one step later. Both the letter and its
       // just-rendered PDF were only ever created in this same call, so
       // there's nothing to preserve: clean up and let the caller retry.
-      await supabase.storage.from("letters").remove([filePath]);
+      await removeHrFile("letters", filePath, () => supabase.storage.from("letters"));
       await supabase.from("generated_letters").delete().eq("id", letter.id);
       return { error: `Could not route this letter for approval, so it wasn't issued: ${approvalError.message}. Please try again.` };
     }
@@ -161,11 +180,10 @@ export async function deleteLetterTemplate(templateId: string): Promise<{ error:
 export async function deleteLetter(letterId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { data: letter } = await supabase.from("generated_letters").select("file_path").eq("id", letterId).maybeSingle();
-  if (letter?.file_path) {
-    await supabase.storage.from("letters").remove([letter.file_path]);
-  }
-
-  const { error } = await supabase.from("generated_letters").delete().eq("id", letterId);
+  const done = await deleteRecordWithFile("letters", letter?.file_path, () => supabase.storage.from("letters"), async () => {
+    const { data, error } = await supabase.from("generated_letters").delete().eq("id", letterId).select("id");
+    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+  });
   revalidatePath("/letters");
-  return { error: error?.message ?? null };
+  return done;
 }

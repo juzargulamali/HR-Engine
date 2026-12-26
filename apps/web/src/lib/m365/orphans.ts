@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { legacyWriteRefusal } from "./storage-mode";
 
 // Not a server-action file: the sweep takes the trusted client and is never callable from a browser.
 /**
@@ -9,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export async function sweepOrphanObjects(adm: SupabaseClient, actor: string | null, opportunityId: string): Promise<number> {
   let removed = 0;
   try {
+    if (await legacyWriteRefusal(adm)) return 0;   // Microsoft-only mode (row 102): no Supabase Storage delete; the records stay pending
     const pend = await adm.rpc("crm_file_orphan_pending", { p_actor: actor, p_opportunity: opportunityId });
     if (pend.error) return 0;
     for (const o of (pend.data ?? []) as { storage_path: string }[]) {

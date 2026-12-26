@@ -25,6 +25,7 @@ vi.mock("@/lib/actions/crmCloudFiles", () => ({
 }));
 const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "plan.pdf", size: 4, etag: "E1", ctag: "C1" }));
 vi.mock("@/lib/m365/upload-client", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/upload-client")>()), uploadFileToSession: (f: unknown, s: unknown, o: unknown) => direct(f, s, o) }));
+vi.mock("./quick-actions", () => ({ OpenFileButton: ({ name }: { name: string }) => <button type="button">{`Open ${name}`}</button> }));
 import { FileChecklistList } from "./file-checklist-list";
 
 const req = { id: "r1", label: "Client brief", kind: "client_brief", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null, revision: 4 } as never;
@@ -35,7 +36,7 @@ describe("FileChecklistList", () => {
     render(<FileChecklistList {...props} canEdit />);
     expect(screen.getByText("Missing")).toBeTruthy();
     expect(screen.queryByText(/Mark received|Waiting for the client/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
     fireEvent.change(await screen.findByLabelText("File received for Client brief"), { target: { value: "f1" } });
     expect(save).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, state: "received", fileId: "f1" });   // the row by id and the revision this screen showed
   });
@@ -45,7 +46,7 @@ describe("FileChecklistList", () => {
   });
   it("offers the Microsoft folder only when it is ready, loads the list on demand and attaches the exact revision", async () => {
     const { rerender } = render(<FileChecklistList {...props} canEdit />);
-    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
     await screen.findByLabelText("File received for Client brief");
     expect(screen.queryByRole("button", { name: /Microsoft folder/ })).toBeNull();
     rerender(<FileChecklistList {...props} canEdit cloudReady />);
@@ -64,11 +65,11 @@ describe("FileChecklistList", () => {
     cleanup(); render(<FileChecklistList {...props} requests={[attached]} canEdit cloud={{ f1: "current" }} />);
     expect(screen.queryByRole("button", { name: "Add latest file" })).toBeNull();
   });
-  it("Add to the list calls the ADD action (never the edit action) and shows the database's 'already on the list' message", async () => {
+  it("Add to checklist calls the ADD action (never the edit action) and shows the database's 'already on the list' message", async () => {
     save.mockClear(); add.mockClear(); add.mockResolvedValueOnce({ error: "This document is already on the list" });
     render(<FileChecklistList {...props} canEdit />);
     fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "Client brief" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add to the list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to checklist" }));
     expect(await screen.findByText("This document is already on the list")).toBeTruthy();
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: "o", label: "Client brief" }));
     expect(save).not.toHaveBeenCalled();
@@ -76,7 +77,7 @@ describe("FileChecklistList", () => {
   it("a purchase-order row does not offer a file that was added as the client brief", async () => {
     const po = { id: "r2", label: "Customer PO", kind: "purchase_order", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null, revision: 1 } as never;
     render(<FileChecklistList {...props} requests={[po]} files={[{ id: "f1", name: "brief.pdf", purpose: "brief" }, { id: "f2", name: "po.pdf", purpose: "purchase_order" }]} canEdit />);
-    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
     const sel = (await screen.findByLabelText("File received for Customer PO")) as HTMLSelectElement;
     expect([...sel.options].map((o) => o.textContent)).toEqual(["Choose a file", "po.pdf"]);
   });
@@ -109,7 +110,7 @@ describe("FileChecklistList", () => {
     it("uploads straight to Microsoft, then attaches the recorded file BY REFERENCE; the old copy-into-Supabase attach and the Supabase upload are never used", async () => {
       on(); attachCloud.mockClear(); selMs.mockClear(); direct.mockClear(); regUp.mockClear();
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       const input = await screen.findByTestId("upload-input");
       fireEvent.change(input, { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
       await waitFor(() => expect(selMs).toHaveBeenCalled());
@@ -123,7 +124,7 @@ describe("FileChecklistList", () => {
     it("R3: the checklist picker is single-file and a multi-file pick or drop is refused BEFORE any network call (no session, no link, nothing recorded)", async () => {
       on(); selMs.mockClear(); direct.mockClear(); startUp.mockClear(); regUp.mockClear(); save.mockClear();
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       const input = await screen.findByTestId("upload-input") as HTMLInputElement;
       expect(input.multiple).toBe(false);
       const two = [new File(["a"], "a.pdf", { type: "application/pdf" }), new File(["b"], "b.pdf", { type: "application/pdf" })];
@@ -138,7 +139,7 @@ describe("FileChecklistList", () => {
       let release!: (v: { id: string; name: string; size: number; etag: string; ctag: string }) => void;
       direct.mockImplementationOnce(() => new Promise((r) => { release = r; }));
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       const input = await screen.findByTestId("upload-input");
       fireEvent.change(input, { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
       await waitFor(() => expect(direct).toHaveBeenCalledTimes(1));
@@ -153,7 +154,7 @@ describe("FileChecklistList", () => {
       direct.mockRejectedValueOnce(new (await import("@/lib/m365/upload-client")).UploadError("network", "interrupted"));
       regUp.mockResolvedValueOnce({ ok: false, code: "unconfirmed", message: "We could not confirm that this file arrived. Nothing was recorded.", candidates: [{ id: "B-item", name: "plan.pdf", sizeBytes: 4, versionId: "vB" }] });
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       fireEvent.change(await screen.findByTestId("upload-input"), { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
       expect((await screen.findByTestId("upload-unconfirmed")).textContent).toMatch(/could not confirm/);
       expect(regUp).toHaveBeenCalledTimes(1); expect((regUp.mock.calls[0]![0] as { itemId?: string }).itemId).toBeUndefined();
@@ -168,7 +169,7 @@ describe("FileChecklistList", () => {
       on(); selMs.mockClear();
       selMs.mockResolvedValueOnce({ ok: false, code: "slot_full", message: "This row already holds a file. Remove it first if it should be replaced; one row holds one file." });
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       fireEvent.click(await screen.findByRole("button", { name: /Choose a file from the Microsoft folder/ }));
       fireEvent.change(await screen.findByLabelText("Microsoft folder file for Client brief"), { target: { value: "ms-2" } });
       expect(await screen.findByText(/one row holds one file/)).toBeTruthy();
@@ -176,7 +177,7 @@ describe("FileChecklistList", () => {
     it("lists the Microsoft folder on demand and selects by reference", async () => {
       on(); selMs.mockClear(); attachCloud.mockClear();
       render(<FileChecklistList {...props} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       fireEvent.click(await screen.findByRole("button", { name: /Choose a file from the Microsoft folder/ }));
       fireEvent.change(await screen.findByLabelText("Microsoft folder file for Client brief"), { target: { value: "ms-2" } });
       await waitFor(() => expect(selMs).toHaveBeenCalledWith({ opportunityId: "o", requestId: "r1", expectedRevision: 4, replace: false, itemId: "ms-2", versionId: "v2" }));
@@ -187,14 +188,14 @@ describe("FileChecklistList", () => {
       on();
       const po = { id: "r2", label: "Customer PO", kind: "purchase_order", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null, revision: 1 } as never;
       render(<FileChecklistList {...props} requests={[po]} canEdit cloudReady />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       expect((await screen.findByTestId("commercial-stays-here")).textContent).toMatch(/not in Microsoft/);
       expect(screen.getByLabelText("Upload file for Customer PO")).toBeTruthy(); expect(screen.queryByTestId("upload-input")).toBeNull();
     });
     it("a failed check says so and offers no upload at all (no silent fallback)", async () => {
       mode.mockResolvedValue({ mode: "failed", message: "Microsoft file management could not be checked. Try again." });
       render(<FileChecklistList {...props} canEdit />);
-      fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+      fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
       expect((await screen.findByTestId("cloud-mode-failed")).textContent).toMatch(/could not be checked/);
       expect(screen.queryByLabelText("Upload file for Client brief")).toBeNull(); expect(screen.queryByTestId("upload-input")).toBeNull();
     });

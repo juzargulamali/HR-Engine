@@ -1287,7 +1287,7 @@ Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, st
 #### `sales.cloud_file.start_upload`
 | Field | Entry |
 |---|---|
-| (1) Reached | `startEnquiryUpload` (`crmCloudFiles.ts`) from Add file > Upload file on a checklist row; creates a Microsoft upload session |
+| (1) Reached | `startEnquiryUpload` (`crmCloudFiles.ts`) from Attach file > Upload file on a checklist row; creates a Microsoft upload session |
 | (2) Record | The enquiry's Microsoft Working workspace (`file_workspaces`); no database row is written |
 | (3) Inputs | Enquiry id, file name, **size in bytes (round 3: required)**, purpose `brief` or `other`. Round 3: returns an `attempt` token (see `register_upload`); with no `JARVIS_CONFIRMATION_SECRET` in a production-mode server no token is issued and every upload ends in the explicit selection |
 | (4) Permissions | Gate: All of: environment switches, `file_pilot_enabled` and approved roots, `file_cloud_enabled('enquiry', id)` (a failed read says it could not be checked; false says off; no fallback to Supabase), then authority on the enquiry and `verifyWorkspaceRoot`; no Microsoft contact before all pass (`crmCloudGate`, `lib/m365/crm-gate.ts`) |
@@ -1332,7 +1332,7 @@ Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, st
 #### `sales.cloud_file.select_reference`
 | Field | Entry |
 |---|---|
-| (1) Reached | `selectEnquiryFileReference` (`lib/actions/crmCloudFiles.ts`) from Add a file or link (`file-forms.tsx`, the select adapter of `MicrosoftUpload`; round 4); `crm_cloud_file_record` (service role, origin `selected`) |
+| (1) Reached | `selectEnquiryFileReference` (`lib/actions/crmCloudFiles.ts`) from Add file (was Add a file or link; `file-forms.tsx`, the select adapter of `MicrosoftUpload`; round 4); `crm_cloud_file_record` (service role, origin `selected`) |
 | (2) Record | A `crm_files` reference of kind `cloud` (item, revision, eTag, name, size, purpose, uploader = the selector) and its observation (`file_item_refs`, written by `crm_cloud_file_record` since row 91) |
 | (3) Inputs | Enquiry id, item id, version id (the revision shown), purpose (`brief` or `other`), optional label |
 | (4) Permissions | Gate `provision` (the same as an upload); commercial purposes are refused (`commercial`) before anything else |
@@ -1347,7 +1347,7 @@ Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, st
 #### `sales.cloud_file.upload_route`
 | Field | Entry |
 |---|---|
-| (1) Reached | `getEnquiryUploadRoute` (`lib/actions/crmFiles.ts`) from Add a file or link (`file-forms.tsx`); database function `file_cloud_enabled('enquiry', id)` via `lib/m365/uploadRoute.ts` |
+| (1) Reached | `getEnquiryUploadRoute` (`lib/actions/crmFiles.ts`) from Add file (was Add a file or link; `file-forms.tsx`); database function `file_cloud_enabled('enquiry', id)` via `lib/m365/uploadRoute.ts` |
 | (2) Record | None |
 | (3) Inputs | Enquiry id |
 | (4) Permissions | Signed-in person; the database answers for the record |
@@ -1366,12 +1366,12 @@ Server actions in `apps/web/src/lib/actions/crmCloudFiles.ts` (45 unit tests, st
 | (2) Record | A `crm_files` cloud row (or a handover input) |
 | (3) Inputs | File id (or input id) |
 | (4) Permissions | Same gate plus the file's own visibility; handover: `proj_handover_input_access` rechecks clearance on the exact item and revision each time |
-| (5) Starting states | Item still at exactly the recorded revision (content identity: revision, cTag, size; a rename still opens) and under the enquiry folder (handover: under that enquiry's workspace root, the input, file and workspace proven the same in the database first); otherwise `changed`, "Ask Sales to clear the current version" |
-| (6) Changes | Nothing is changed or stored: one temporary address returned once, issued together with the revision metadata (`openRecordedRevision`) and a `notice` that an opened address may keep working until it expires |
+| (5) Starting states | **Which rule applies is decided on the server** (`lib/m365/workingPolicy.ts` `enquiryFilePolicy`, trusted connection): a standalone file (purpose `other`, on no checklist row) opens the **latest saved content of the same item** (`openLatestSavedContent`: same item id, drive and the **whole canonical workspace** (`verifyWorkspaceRoot`: recorded ancestry, inside Working, apart from Protected) plus folder ancestry (`isUnderRoot`) proved before AND after the address is issued (FC-1: a folder moved or renamed while the address is made refuses and returns no address); a change during issue is looked at again once, then refused as busy). A client brief, a checklist document, an unknown purpose or an unreadable classification keeps the **exact recorded revision** (content identity: revision, cTag, size; a rename still opens) under the enquiry folder, and a change says (recovery pass; neutral because this server message cannot know the person's controls or whether a row holds the file) "This file was changed in Microsoft after it was recorded, so only the recorded version can be opened. Nothing was opened. Use Check now to update the note beside the file, which says what can be done"; the note beside the file names Add latest file only for a document a Received row holds and only to the owner or a founder. Handover: under that enquiry's workspace root, the input, file and workspace proven the same in the database first; always the recorded clearance (unchanged); otherwise `changed`, "Ask Sales to clear the current version". Distinct refusals: missing (identity, never name), access refused, could not be checked (status unchanged), moved out of the folder |
+| (6) Changes | Nothing is changed or stored: one temporary address returned once, issued together with the metadata it is bound to (`openLatestSavedContent` for a standalone file, `openRecordedRevision` for a recorded document) and a `notice` (a standalone file opened at a newer version says so) that an opened address may keep working until it expires |
 | (7) Side effects | None; the address is not logged |
 | (8) Verify | Browser opens or downloads at once |
 | (9) STOP | No |
-| (10) Retry | Safe to repeat; a changed revision needs a new clearance |
+| (10) Retry | Safe to repeat; a changed recorded document on a Received row needs Add latest file on its row (owner or founder); a changed client brief that is on no row is not replaced by any screen step (the owner or a founder reviews it in Microsoft); a changed handover input needs a new clearance; nothing is relinked, approved or duplicated by an edit |
 | (11) Surface | UI; read-like (mints an address) |
 
 ## 4. Actions that communicate outside the system

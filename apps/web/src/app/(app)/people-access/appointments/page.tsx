@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PageHeader, Panel, Muted } from "@/components/projects/parts";
 import { AccessNotice } from "@/components/os/access-notice";
 import { AppointForm, EndAppointmentButton } from "@/components/people-access/appointments";
@@ -29,6 +30,7 @@ export default async function AppointmentsPage() {
 
   return (
     <div className="space-y-6">
+      <Link href="/people-access" className="inline-block text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">&larr; Back to People &amp; Access</Link>
       <PageHeader title="Country CEO and CTO appointments" description="Appoint or end a country CEO or CTO for one company. The global CEO and CTO posts are fixed and are not changed here." />
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="Appoint">

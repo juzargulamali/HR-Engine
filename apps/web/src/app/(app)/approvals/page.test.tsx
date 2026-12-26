@@ -140,7 +140,7 @@ describe("Approvals page", () => {
     expect(html).toContain("Fictional Global Chief");
     expect(html).toContain("2027-01-04 to 2027-01-05");
     expect(html).toContain("2 days");
-    expect(html).toContain("There is nothing to decide here.");
+    expect(html).toContain("Nothing to decide here.");
     expect(html).toContain("Mark as read");
     expect(html).toContain('name="noticeId" value="22222222-2222-4222-8222-222222222222"');
     tables = { ...tables, notifications: failing() };

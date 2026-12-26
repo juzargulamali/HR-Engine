@@ -17,6 +17,7 @@ vi.mock("@/lib/actions/crmCloudFiles", () => ({
 }));
 const direct = vi.fn(async (_f: unknown, _s: unknown, _o?: unknown) => ({ id: "ms-1", name: "plan.pdf", size: 4, etag: "E1", ctag: null as string | null }));
 vi.mock("@/lib/m365/upload-client", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/upload-client")>()), uploadFileToSession: (f: unknown, s: unknown, o: unknown) => direct(f, s, o) }));
+vi.mock("./quick-actions", () => ({ OpenFileButton: ({ name }: { name: string }) => <button type="button">{`Open ${name}`}</button> }));
 import { FileChecklistList } from "./file-checklist-list";
 
 const req = { id: "r1", label: "Client brief", kind: "client_brief", state: "awaiting_client", ownerId: "u1", nextAction: null, fileId: null, revision: 4 } as never;
@@ -27,7 +28,7 @@ describe("checklist row: completed upload that cannot be proved automatically", 
   it("shows the candidate on the initial registration, Check again lists the folder (no item id), and only 'This is my file' attaches it", async () => {
     regUp.mockResolvedValue(unproven);
     render(<FileChecklistList {...props} canEdit cloudReady />);
-    fireEvent.click(screen.getByRole("button", { name: "Add file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
     fireEvent.change(await screen.findByTestId("upload-input"), { target: { files: [new File(["data"], "plan.pdf", { type: "application/pdf" })] } });
     expect((await screen.findByTestId("upload-candidates")).textContent).toMatch(/plan\.pdf/);
     expect(screen.queryByTestId("upload-unrecorded")).toBeNull(); expect(selMs).not.toHaveBeenCalled();                  // nothing automatic: the row is not Received

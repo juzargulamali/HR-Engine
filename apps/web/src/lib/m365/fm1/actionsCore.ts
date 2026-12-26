@@ -5,7 +5,7 @@ import { ConfigMismatch, IncompatibleScope, PermissionUnreadable } from "../stor
 import { verifyWorkspaceRoot, type Deps, type Workspace } from "../service";
 import { CloudError } from "../types";
 import { diagnoseWorkspaceChain, ensureActivationFolders, ensureJobContainer, linkProjectToContainer, reconcileFlaggedContainer, type Fm1Ctx, type Outcome } from "./containerService";
-import { jobYear } from "./names";
+import { jobFolderLabel, jobYear } from "./names";
 import { directOpenAllowed } from "./access";
 import { reconcileTransition, requiredConfirmations, runTransition, type MoveDeps } from "./moveService";
 import { COMPAT_UNCERTAIN, createFm1Store, fm1Installation, functionAbsent, Fm1DbError, type ContainerRow, type Fm1Flags, type Fm1Store, type TransitionRow } from "./store";
@@ -111,9 +111,15 @@ export async function jobFolderView(client: SupabaseClient, kind: "enquiry" | "p
 // Enquiry job folder: create / retry
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 async function opportunityFacts(client: SupabaseClient, scope: Scope): Promise<{ opportunityId: string; reference: string; title: string; year: number } | null> {
-  const { data, error } = await client.from("crm_opportunities").select("reference, title, created_at").eq("id", scope.id).maybeSingle();
+  const { data, error } = await client.from("crm_opportunities").select("reference, title, created_at, client_org_id").eq("id", scope.id).maybeSingle();
   if (error || !data) return null;
-  return { opportunityId: scope.id, reference: String(data.reference), title: String(data.title ?? ""), year: jobYear(String(data.created_at)) };
+  // The end client's name (trusted CRM field). A client that cannot be read just now is simply left out of the name: the folder is then `<reference> - <title>`, never a failure and never the agency.
+  let clientName: string | null = null;
+  if (data.client_org_id) {
+    const org = await client.from("crm_organisations").select("name, kind").eq("id", String(data.client_org_id)).maybeSingle();
+    if (!org.error && org.data && org.data.kind !== "agency") clientName = String(org.data.name ?? "");
+  }
+  return { opportunityId: scope.id, reference: String(data.reference), title: jobFolderLabel({ client: clientName, title: String(data.title ?? "") }), year: jobYear(String(data.created_at)) };
 }
 /**
  * Prepare (or retry) the job folder of an enquiry. `handled` false = FM1 does not apply (legacy: the caller uses the normal working folder exactly as before). An enquiry that already has a legacy workspace

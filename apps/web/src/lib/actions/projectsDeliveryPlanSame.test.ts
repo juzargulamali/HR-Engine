@@ -27,7 +27,7 @@ describe("declarePlanLineSame (Same requirement)", () => {
   it("a changed draft leaves both lines unchanged and says to refresh, in plain words", async () => {
     rpc.mockResolvedValue({ data: null, error: { code: "55000", message: "The plan or the request changed after you opened this. Nothing was changed: refresh the page" } });
     const r = await declarePlanLineSame({ error: null }, fd());
-    expect(r.error).toMatch(/changed after you opened this.*nothing was changed.*Refresh the page/i);
+    expect(r.error).toMatch(/changed after you opened this.*nothing was changed.*reload the page.*open Same requirement again.*still separate/i);
     expect(r.error).not.toMatch(/40001|SQLSTATE/);
   });
   it("the success message states the quantity actually saved", async () => {

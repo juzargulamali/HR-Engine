@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { storedLookup, storedOpen } from "@/lib/m365/commercial-private";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { fail, firstIssue, refreshProjects, uuid, type ProjectActionState } from "@/lib/projects/action-utils";
@@ -84,6 +85,10 @@ export async function getPlanFilePreview(fileId: string, projectId: string, opts
     return { kind: "other", url: a.address, name, mime: null, error: null };
   }
   if (!file.storage_path) return deny();
+  // A restricted or evidence file kept in Microsoft (Microsoft-only mode): the exact recorded revision, after the checks above. Unreadable refuses; no reference = an older file.
+  const inMs = await storedLookup("proj-files", file.storage_path);
+  if (inMs === "unreadable") return deny("The file could not be opened just now. Try again.");
+  if (inMs !== "none") { const o = await storedOpen(inMs, file.storage_path, !!opts.download); return o.url ? { kind: previewKind(file.mime_type), url: o.url, name, mime: file.mime_type ?? null, error: null } : deny(o.error ?? undefined); }
   const { data, error } = await createAdminClient().storage.from(BUCKET).createSignedUrl(file.storage_path, 60, opts.download ? { download: file.original_name ?? true } : undefined);
   if (error || !data) return deny("The file could not be opened.");
   return { kind: previewKind(file.mime_type), url: data.signedUrl, name, mime: file.mime_type ?? null, error: null };

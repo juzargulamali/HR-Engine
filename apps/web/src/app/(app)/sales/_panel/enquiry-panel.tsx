@@ -18,6 +18,7 @@ import { buildContactPicker, type ContactPickerData } from "../opportunities/[id
 import { CommercialPanel } from "../opportunities/[id]/commercial-panel";
 import { DetailTabs, type DetailTab } from "../opportunities/[id]/detail-tabs";
 import { FilesPanel } from "../opportunities/[id]/files-panel";
+import { loadFilesCloudStatus } from "../opportunities/[id]/files-cloud-status";
 import { isOnlyOpenFollowUp, planNextProps } from "../opportunities/[id]/helpers";
 import { ProposalsPanel } from "../opportunities/[id]/proposals-panel";
 import { ScopePanel } from "../opportunities/[id]/scope-panel";
@@ -58,14 +59,14 @@ export async function EnquirySidePanel({ openId, closeHref }: { openId: string; 
   const { opp } = view;
   return shell(
     opp.title,
-    <EnquiryPanelBody view={view} picker={picker} />,
+    <EnquiryPanelBody view={view} picker={picker} filesStatus={await loadFilesCloudStatus(view)} />,
     `${opp.reference}${ctx.companies.length > 1 ? ` · ${detail.item.companyName}` : ""}`,
     // Opened beside Follow-ups: the full page is told so, so its way back returns to Follow-ups (with the filters the person had) and not to Enquiries.
     `/sales/opportunities/${opp.id}${closeHref.split("?")[0] === "/sales/follow-ups" ? "?from=follow-ups" : ""}`,
   );
 }
 
-function EnquiryPanelBody({ view, picker }: { view: OppView; picker: ContactPickerData | null }) {
+function EnquiryPanelBody({ view, picker, filesStatus }: { view: OppView; picker: ContactPickerData | null; filesStatus: Awaited<ReturnType<typeof loadFilesCloudStatus>> }) {
   const { opp, detail, ctx, isHold, isWon, isLost, isActive, isOpen } = view;
   const next = view.nextFollowUp;
   const ref = { companyId: opp.company_id, ownerId: opp.owner_id };
@@ -76,7 +77,7 @@ function EnquiryPanelBody({ view, picker }: { view: OppView; picker: ContactPick
   const tabs: DetailTab[] = [
     { id: "overview", label: "Overview", content: <PanelOverview view={view} picker={picker} /> },
     { id: "updates", label: "Updates", content: <ActivityPanel view={view} showForm={false} /> },
-    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FilesPanel view={view} /></div> },
+    { id: "proposals", label: "Proposals & files", content: <div className="space-y-6"><ProposalsPanel view={view} /><FilesPanel view={view} cloudStatus={filesStatus} /></div> },
     { id: "details", label: "Scope & dates", content: <ScopePanel view={view} compact /> },
     { id: "commercial", label: "Commercial", content: <CommercialPanel view={view} compact /> },
   ];
