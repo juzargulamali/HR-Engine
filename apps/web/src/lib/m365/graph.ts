@@ -1,4 +1,4 @@
-import { CloudError, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type BoundAddress, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
+import { CloudError, type OpenReason, type CloudFilePort, type CloudItem, type CloudVersion, type CopyHandle, type CopyStatus, type BoundAddress, type DownloadAddress, type Page, type PermissionEntry, type PermissionsView, type UploadSession } from "./types";
 
 // Microsoft Graph adapter. EVERY ENDPOINT AND BEHAVIOUR BELOW IS UNVERIFIED against the live service: the Microsoft documentation host was not reachable from the build
 // environment and no tenant was used. The shapes follow the documented v1.0 driveItem / driveItemVersion resources and must be confirmed in the owner's later empty-test-site
@@ -159,17 +159,41 @@ export function createGraphAdapter(deps: GraphDeps): CloudFilePort {
     async issueBoundAddress(itemId, versionId): Promise<BoundAddress> {
       // ONE call returns the item metadata and its short-lived pre-authenticated address (@microsoft.graph.downloadUrl), so the address belongs to exactly the metadata that is compared. UNVERIFIED against the live service.
       if (versionId.startsWith(CUR)) {
-        const res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}?${SELECT},@microsoft.graph.downloadUrl`);
-        if (res.status === 404) throw new CloudError("not_found", "item");
-        if (!res.ok) throw new CloudError("unavailable", `could not read the item (${res.status})`);
-        const j = (await res.json().catch(() => null)) as Record<string, any> | null;
-        if (!j || typeof j.id !== "string") throw new CloudError("unavailable", "the item could not be read");
-        const item = toItem(j);
-        if (item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");
-        if (item.versionId !== versionId) throw new CloudError("conflict", "the file is no longer the recorded revision");
-        const to = j["@microsoft.graph.downloadUrl"];
-        if (typeof to !== "string") throw new CloudError("unavailable", "the service gave no address together with the metadata, so the address cannot be tied to this revision");
-        return { address: guardUrl(to), expiresAt: null, item };
+        // The address and the revision evidence must come from ONE Microsoft response (the BoundAddress contract). Two supported request shapes are tried, each judged on its own single answer:
+        // (A) $select that names the annotation, (B) the plain item response, which carries the annotation by default. If neither answer carries identity, revision, location evidence AND an address,
+        // nothing is issued and the FIRST failure (the original one) is reported with its fixed reason code. Never a second request that is merely compared with the first.
+        const shapes = [`?${SELECT},@microsoft.graph.downloadUrl`, ""];
+        let original: CloudError | null = null;
+        const soft = (reason: OpenReason, why: string) => new CloudError("unavailable", why, reason);
+        for (const q of shapes) {
+          let res: Response;
+          try { res = await call("GET", `${drive}/items/${encodeURIComponent(itemId)}${q}`); }
+          catch (e) {
+            // a network failure keeps its own fixed reason; on the SECOND request the ORIGINAL failure is the one reported. Refusal and throttling keep their kinds.
+            if (e instanceof CloudError && (e.kind === "timeout" || e.kind === "unavailable")) { if (original) throw original; throw new CloudError(e.kind, "the address request failed", "address_request_failed"); }
+            throw e;
+          }
+          if (res.status === 404) throw new CloudError("not_found", "item");
+          if (!res.ok) { original ??= soft(res.status >= 500 ? "metadata_error_5xx" : "metadata_refused_4xx", "the item could not be read"); continue; }
+          const j = (await res.json().catch(() => null)) as Record<string, any> | null;
+          if (!j || typeof j !== "object" || Array.isArray(j)) { original ??= soft("metadata_unreadable", "the item could not be read"); continue; }
+          // 1. EXPLICIT contradictions are judged first, on whatever the answer does say, and are never retried or masked by missing fields.
+          if (j.id !== undefined && j.id !== itemId) throw soft("metadata_mismatch", "the service answered with a different item");
+          if (j.parentReference?.driveId !== undefined && j.parentReference.driveId !== deps.driveId) throw soft("metadata_mismatch", "the item is in a different library");
+          if (j.folder || j.remoteItem) throw new CloudError("not_found", "item");
+          if (j.cTag !== undefined && `${CUR}${j.cTag}` !== versionId) throw new CloudError("conflict", "the file is no longer the recorded revision");
+          const to = j["@microsoft.graph.downloadUrl"] ?? j["@content.downloadUrl"];
+          if (to !== undefined && to !== "" && (typeof to !== "string" || !isAllowedMicrosoftAddress(to))) throw soft("address_untrusted", "refused a link that does not point at Microsoft");
+          // 2. Only then is a MISSING piece of evidence a reason to try the other supported shape. The drive identity must be stated by this very answer: it is never filled in from configuration.
+          const complete = typeof j.id === "string" && typeof j.cTag === "string" && j.cTag !== "" && typeof j.eTag === "string" && typeof j.size === "number" && typeof j.parentReference?.id === "string"
+            && typeof j.parentReference?.driveId === "string" && j.file !== null && typeof j.file === "object";
+          if (!complete) { original ??= soft("metadata_incomplete", "the item answer is missing identity or revision evidence"); continue; }
+          if (typeof to !== "string" || to === "") { original ??= soft("no_address", "the answer carried no address"); continue; }
+          const item = toItem(j);
+          if (item.versionId !== versionId) throw new CloudError("conflict", "the file is no longer the recorded revision");
+          return { address: guardUrl(to), expiresAt: null, item };
+        }
+        throw original ?? new CloudError("unavailable", "no address", "no_address");
       }
       const item = await this.getItem(itemId);
       if (!item || item.isFolder || item.isShortcut) throw new CloudError("not_found", "item");

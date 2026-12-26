@@ -78,9 +78,12 @@ export interface CloudFilePort {
   moveItem?(itemId: string, newParentId: string, opts: { expectedName?: string; ifMatchEtag?: string | null }): Promise<CloudItem>;
 }
 
+/** Fixed, allowlisted reasons an Open or Download address could not be issued (stage_reason). The ONLY failure text the screen may show for it; never exception text, names or addresses. */
+export const OPEN_REASONS = ["metadata_refused_4xx", "metadata_error_5xx", "metadata_unreadable", "metadata_incomplete", "metadata_mismatch", "no_address", "address_untrusted", "address_request_failed", "item_lookup_failed", "location_check_failed"] as const;
+export type OpenReason = (typeof OPEN_REASONS)[number];
 export class CloudError extends Error {
   /** `detail` separates a CONFIRMED name collision ("name_exists": Microsoft said nameAlreadyExists) from any other conflict ("other_conflict"), which is never reported as a duplicate name. */
-  constructor(public kind: "timeout" | "throttled" | "not_found" | "forbidden" | "conflict" | "too_large" | "unavailable" | "switched_off", message: string, public detail?: "name_exists" | "other_conflict") { super(message); }
+  constructor(public kind: "timeout" | "throttled" | "not_found" | "forbidden" | "conflict" | "too_large" | "unavailable" | "switched_off", message: string, public detail?: "name_exists" | "other_conflict" | OpenReason) { super(message); }
 }
 
 /** The one sentence shown (and returned by the server action) while real protected submission is unavailable on the live adapter. */
