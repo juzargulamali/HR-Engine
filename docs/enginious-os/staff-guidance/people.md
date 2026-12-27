@@ -70,7 +70,7 @@ Access to a module (Sales, Projects, Inventory and so on) is given by the people
 
 The global CEO and global CTO are two fixed posts that nobody can change from Enginious OS. Only the global CEO or CTO can appoint, change or end a country CEO or CTO for one company, and either can do it alone. A System Administrator who is not the CEO or CTO cannot. If the CEO or CTO also holds System Administrator, they can still do it alone.
 
-1. Open Country CEO and CTO appointments from People & Access. If the page says only the CEO and CTO can appoint, ask one of them. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.
+1. Open Country appointments from People & Access (the link is in the page header, or in the sidebar and on a notice if you are a founder without wider People access). If the page says only the CEO and CTO can appoint, ask one of them. Press Back to People & Access to return. If the list says it could not load people, press Try again. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.
 2. Choose the person, choose CEO or CTO of one company, choose the company and press Appoint.
 3. To end one, press End appointment beside it and confirm. The record is kept in the history, and deactivating the person does not remove it. A country appointment gives no global rights and no access to another company.
 4. If a page or an account deletion says a post is fixed, nothing was changed. The owner has a separate, recorded procedure for the rare case where a global post must move.
@@ -182,7 +182,7 @@ All documents are added in one form on the person's Documents tab. The type you 
 1. Open the person and go to the Documents tab.
 2. Press Add document (or Renew beside an existing one) and choose the type.
 3. Fill in what the type asks for and attach the file if it is required. A file can be a PDF, JPEG, PNG or WebP of up to 10 MB; the form refuses another type or a bigger file beside the field before anything is sent.
-4. Save. Identity documents are visible only to the person and their HR Admin. If saving fails, read the message under the file field and press the button again: it never creates a second document.
+4. Save. Identity documents are visible only to the person and their HR Admin. If saving fails, read the message under the file field and press the button again: it never creates a second document. If a message beside the file says this file wasn't saved, it names the button to press (for example Press Add document to try again): the other details you entered are still there and the chosen file is sent afresh.
 5. If an identity document shows No file attached, an HR Admin presses Attach file on that row and chooses the scan. It is added to the same document; the number and dates do not change, and a document that already has a file cannot be replaced this way.
 
 ## Find someone's account and module access

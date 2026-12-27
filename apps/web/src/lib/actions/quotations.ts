@@ -314,6 +314,7 @@ export async function issueQuotation(opportunityId: string, proposalId: string):
   const files = new Map(bundle.files.map((f) => [f.id, f]));
   const pinned = await pinAssets({
     proposalId,
+    opportunityId,
     logo: bundle.issuer.logo_path ? { bucket: "company-logos", path: bundle.issuer.logo_path } : null,
     lines: bundle.lines.flatMap((l) => { const f = l.image_file_id ? files.get(l.image_file_id) : undefined; return f?.storage_path ? [{ lineId: l.id, position: numbers.get(l.id) ?? "", bucket: "crm-files" as const, path: f.storage_path }] : []; }),
   });

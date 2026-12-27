@@ -34,6 +34,7 @@ import { RecoveryCreditsWaitingOnHr, loadRecoveryCreditsWaitingOnHr } from "./re
 import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from "./leave-change-section";
 import { leaveWaitingLines, parseLeaveWaitingState, type LeaveWaitingState } from "@/lib/leave/waiting";
 import { parsePayrollRunsToDecide, payrollTotalsText, type PayrollRunState } from "@/lib/payroll/run-state";
+import { leaveTypeLabel } from "@/lib/leave/type-label";
 
 export const metadata = { title: "Approvals" };
 
@@ -684,7 +685,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   return (
                     <TableRow key={a.id} id={`request-${request.id}`} className="scroll-mt-16">
                       <TableCell>{employeeName(request.employee_id)}</TableCell>
-                      <TableCell className="capitalize">{request.leave_type_code.replace(/_/g, " ")}</TableCell>
+                      <TableCell>{leaveTypeLabel(request.leave_type_code)}</TableCell>
                       <TableCell>
                         {request.start_date === request.end_date ? request.start_date : `${request.start_date} – ${request.end_date}`}
                       </TableCell>

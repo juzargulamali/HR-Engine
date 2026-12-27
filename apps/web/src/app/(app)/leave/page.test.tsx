@@ -211,7 +211,7 @@ describe("Leave page", () => {
     // Round 2 (Q07, Q17): days waiting for HR are said as not usable and not expiring (the card used to say only "it will not expire until HR releases it")
     expect(html).toContain("These days are kept apart from your balance: they cannot be used for leave and will not expire until HR has finished the review.");
     expect(html).toContain("Waiting for HR to review: 1 day on hold and 0.5 days with no date recorded. A leave request cannot use these days until HR has reviewed them.");
-    expect(html).toContain("They cannot be used for a leave request until HR has recorded their dates");
+    expect(html).toContain("they cannot be used for leave until HR records one");
     expect(html).not.toContain("it will not expire until HR releases it");
     rpcs = { ...rpcs, recovery_credit_lots: failing() };
     const failed = await renderLeave();

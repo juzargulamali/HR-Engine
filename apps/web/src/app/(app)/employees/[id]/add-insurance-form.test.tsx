@@ -24,7 +24,7 @@ async function fillAndSubmit(file?: File) {
   fireEvent.change(screen.getByLabelText("Insurance name"), { target: { value: "Fictional Health" } });
   fireEvent.change(screen.getByLabelText("Policy number"), { target: { value: "FH-1" } });
   if (file) fireEvent.change(screen.getByLabelText(/Policy document/), { target: { files: [file] } });
-  await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add policy/i }).closest("form")!); });
+  await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add policy/i }).closest("form")!); await new Promise((r) => setTimeout(r, 60)); });
 }
 
 describe("AddInsuranceForm", () => {
@@ -57,7 +57,7 @@ describe("AddInsuranceForm", () => {
     await fillAndSubmit(pdf());
     expect(screen.getByTestId("insurance-file-error").textContent).toMatch(/could not be uploaded/);
     expect(mocks.addInsurancePolicy).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add policy/i }).closest("form")!); });
+    await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add policy/i }).closest("form")!); await new Promise((r) => setTimeout(r, 60)); });
     await waitFor(() => expect(mocks.addInsurancePolicy).toHaveBeenCalledTimes(1));
     const ids = mocks.prepareInsuranceUpload.mock.calls.map((c) => (c[0] as { submissionId: string }).submissionId);
     expect(ids[1]).toBe(ids[0]);
@@ -69,5 +69,15 @@ describe("AddInsuranceForm", () => {
     await waitFor(() => expect(screen.getByText("row-level security")).toBeTruthy());
     expect((screen.getByLabelText("Policy number") as HTMLInputElement).value).toBe("FH-1");
     expect(mocks.prepareInsuranceUpload).not.toHaveBeenCalled();
+  });
+
+  it("INT-2: a refusal that needs a new upload is shown once, beside the file, naming the visible button (Add policy); the typed values stay", async () => {
+    mocks.addInsurancePolicy.mockResolvedValue({ error: "A different file was already saved for this entry, so this one was not saved.", startAgain: true });
+    render(<AddInsuranceForm employeeId="e1" />);
+    await fillAndSubmit(pdf());
+    const msg = await screen.findByTestId("insurance-file-error");
+    expect(msg.textContent).toBe("A different file was already saved for this entry, so this one was not saved. Your other details are still here. Press Add policy to try again.");
+    expect(screen.getByRole("button", { name: "Add policy" })).toBeTruthy(); expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect((screen.getByLabelText("Policy number") as HTMLInputElement).value).toBe("FH-1");
   });
 });

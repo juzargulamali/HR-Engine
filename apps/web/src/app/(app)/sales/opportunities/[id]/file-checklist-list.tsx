@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,24 +9,39 @@ import { attachCloudFile, listEnquiryCloudFiles, type CloudFileOption } from "@/
 import { getEnquiryCloudMode, listEnquiryMicrosoftFiles, registerEnquiryUpload, selectEnquiryMicrosoftFile, startEnquiryUpload, cancelEnquiryUpload, type EnquiryCloudMode } from "@/lib/actions/crmCloudFiles";
 import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
 import { OpenMicrosoftFileButtons, OpenMicrosoftFolderButton } from "./microsoft-file-buttons";
+import { OpenFileButton } from "./quick-actions";
+import { isPickerBusy, markPickerBusy, releasePicker, requestPicker } from "./file-picker-slot";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
 
 const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missing", received: "Received", needs_revision: "Needs a revision", not_needed: "Not needed" };
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
+const PICKER_BUSY = "A file is still being added. Wait for it to finish, then add another.";
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
-export function FileChecklistList({ opportunityId, requests, canEdit, files, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean;
+export function FileChecklistList({ opportunityId, requests, canEdit, files, filesFailed = false, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false, closed = false }: {
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; /** The enquiry is closed: nobody is pointed at updating it. */ closed?: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean; /** "file" is a private file (Open/Download goes through the signed link). */ kind?: string }[]; /** The enquiry's files could not be read: a row's file is then "could not be loaded", never "removed". */ filesFailed?: boolean; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
-  const [pending, start] = useTransition(); const [openRow, setOpenRow] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  // One picker on the page: the row's "Attach file" and the "Add file" entry share a slot (file-picker-slot.ts). A file in flight is never closed or swapped.
+  const [openRow, setOpenRow] = useState<string | null>(null);
+  const closeRow = () => { if (isPickerBusy("row")) return; releasePicker("row"); setOpenRow(null); };
+  const toggleRow = (id: string) => {
+    if (openRow === id) { closeRow(); return; }
+    if (isPickerBusy("row")) { setError(PICKER_BUSY); return; }
+    if (!requestPicker("row", () => setOpenRow(null))) { setError(PICKER_BUSY); return; }
+    setError(null); setOpenRow(id);
+  };
+  const setRowBusy = useCallback((b: boolean) => markPickerBusy("row", b), []);
+  useEffect(() => () => releasePicker("row"), []);
   // Every change names the row (its id) and the revision this screen is showing. If someone else changed or removed the row meanwhile, the database refuses, the message says so and the page shows the latest.
   const save = (r: FileRequest, state: FileRequestState, nextAction?: string) => start(async () => { setError(null); const res = await saveFileRequest({ opportunityId, requestId: r.id, expectedRevision: r.revision, state, nextAction }); if (res.error) setError(res.error); });
   return (
     <div className="space-y-3" data-testid="file-checklist">
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
+      {filesFailed ? <Alert variant="warning" role="status" data-testid="files-read-failed">The enquiry&apos;s files could not be loaded, so attached files are not shown and no existing file can be chosen. Nothing was changed. Reload the page to try again.</Alert> : null}
       {requests.length === 0 ? <p className="text-sm text-muted-foreground">No documents are being collected yet.{canEdit ? " Add the ones you need from the client." : " The enquiry owner can add them."}</p> : (
         <ul className="divide-y rounded-md border">
           {requests.map((r) => (
@@ -35,15 +50,16 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
                 <p className="font-medium">{r.label} <Badge variant={r.state === "received" ? "secondary" : r.state === "needs_revision" ? "destructive" : "outline"}>{STATE_LABEL[r.state]}</Badge></p>
                 <p className="text-xs text-muted-foreground">Owner: {r.ownerId ? (r.ownerId === currentUserId ? "You" : personName[r.ownerId] ?? "Former colleague") : "Nobody"}</p>
               </div>
-              <p className="text-xs text-muted-foreground">Next: {r.nextAction ?? NEXT[r.state]}{r.fileId ? ` · file: ${files.find((f) => f.id === r.fileId)?.name ?? "removed from the enquiry"}` : ""}</p>
-              {r.fileId && files.find((f) => f.id === r.fileId)?.cloud ? <OpenMicrosoftFileButtons fileId={r.fileId} name={files.find((f) => f.id === r.fileId)!.name} /> : null}
-              {r.fileId && cloud[r.fileId] === "changed" ? <p role="status" className="text-xs text-amber-700">Changed in Microsoft since it was attached. Add the latest file again to use it.</p> : null}
+              <p className="text-xs text-muted-foreground">Next: {r.nextAction ?? NEXT[r.state]}{r.fileId ? ` · file: ${files.find((f) => f.id === r.fileId)?.name ?? (filesFailed ? "could not be loaded" : "removed from the enquiry")}` : ""}</p>
+              {r.fileId && files.find((f) => f.id === r.fileId)?.cloud ? <OpenMicrosoftFileButtons key={`${cloud[r.fileId] ?? "none"}:${cloudFailed}`} fileId={r.fileId} name={files.find((f) => f.id === r.fileId)!.name} /> : null}
+              {r.fileId && files.find((f) => f.id === r.fileId)?.kind === "file" ? <OpenFileButton fileId={r.fileId} name={files.find((f) => f.id === r.fileId)!.name} /> : null}
+              {r.fileId && cloud[r.fileId] === "changed" ? <p role="status" className="text-xs text-amber-700">{canEdit && r.state === "received" ? "Changed in Microsoft since it was attached. Add the latest file again to use it." : `Changed in Microsoft since it was attached. It opens only as recorded.${canEdit || closed ? "" : " Ask the enquiry owner or a founder to review the change."}`}</p> : null}
               {r.fileId && cloud[r.fileId] === "unknown" ? <p role="status" className="text-xs text-muted-foreground" data-testid="cloud-not-checked">This file has not been checked in Microsoft yet. Use Check now to see whether it changed.</p> : null}
               {r.fileId && cloudFailed && files.find((f) => f.id === r.fileId)?.cloud ? <p role="status" className="text-xs text-amber-700" data-testid="cloud-state-failed">The Microsoft status of this file could not be loaded. Nothing was changed. Reload the page to try again.</p> : null}
               {r.fileId && cloud[r.fileId] === "missing" ? <p role="status" className="text-xs text-destructive">Missing in Microsoft. The attached file was moved or deleted there.</p> : null}
               {canEdit ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  {(r.state !== "received" && r.state !== "not_needed") || (r.state === "received" && r.fileId && (cloud[r.fileId] === "changed" || cloud[r.fileId] === "missing")) ? <Button type="button" size="sm" disabled={pending} onClick={() => setOpenRow(openRow === r.id ? null : r.id)}>{r.state === "received" ? "Add latest file" : "Add file"}</Button> : null}
+                  {(r.state !== "received" && r.state !== "not_needed") || (r.state === "received" && r.fileId && (cloud[r.fileId] === "changed" || cloud[r.fileId] === "missing")) ? <Button type="button" size="sm" disabled={pending} aria-expanded={openRow === r.id} onClick={() => toggleRow(r.id)}>{openRow === r.id ? "Cancel" : r.state === "received" ? "Add latest file" : "Attach file"}</Button> : null}
                   {r.state !== "needs_revision" && r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "needs_revision", "Ask the client for a revised copy")}>Needs revision</Button> : null}
                   {r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "not_needed")}>Not needed</Button> : null}
                   {r.state === "not_needed" || r.state === "needs_revision" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "awaiting_client")}>Missing</Button> : null}
@@ -54,16 +70,17 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
                   <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => { setError(null); const res = await removeFileRequest(opportunityId, r.id, r.revision); if (res.error) setError(res.error); })}>Remove</Button>
                 </div>
               ) : null}
-              {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} cloudReady={cloudReady} onSaved={() => setOpenRow(null)} onError={setError} /> : null}
+              {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} cloudReady={cloudReady} onBusyChange={setRowBusy} onSaved={() => { markPickerBusy("row", false); releasePicker("row"); setOpenRow(null); }} onError={setError} /> : null}
             </li>
           ))}
         </ul>
       )}
       {canEdit ? (
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } const submitted = label; setLabel(""); start(async () => { setError(null); const res = await addFileRequest({ opportunityId, label: submitted, kind }); if (res.error) { setError(res.error); setLabel((cur) => cur || submitted); } }); }}>
-          <label className="text-xs">Document<input aria-label="Document name" className="mt-1 block h-8 w-56 rounded-md border bg-background px-2 text-sm" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Final drawing (Arabic)" /></label>
+          <label className="text-xs">Document needed<input aria-label="Document name" className="mt-1 block h-8 w-56 rounded-md border bg-background px-2 text-sm" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Final drawing (Arabic)" /></label>
           <label className="text-xs">Type<select aria-label="Document type" className="mt-1 block h-8 rounded-md border bg-background px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value)}>{KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
-          <Button type="submit" size="sm" disabled={pending}>Add to the list</Button>
+          <Button type="submit" size="sm" disabled={pending}>Add to checklist</Button>
+          <p className="w-full text-xs text-muted-foreground" data-testid="checklist-no-message">This only records what you need. It does not send the client a message.</p>
         </form>
       ) : <p className="text-xs text-muted-foreground">Only the enquiry owner or a founder can change this list. Everyone in Sales can read it.</p>}
     </div>
@@ -74,9 +91,11 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, peo
 const PURPOSE_FOR_KIND: Record<string, string> = { client_brief: "brief", purchase_order: "purchase_order" };
 
 /** One place to attach the file: upload it, or choose one already on the enquiry. Either way the row becomes Received at once, with no second upload and no separate "mark received". */
-function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError }: { opportunityId: string; request: FileRequest; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onError, onBusyChange }: { opportunityId: string; request: FileRequest; files: { id: string; name: string; purpose?: string | null; cloud?: boolean }[]; cloudReady: boolean; onSaved: () => void; onError: (m: string | null) => void; onBusyChange?: (busy: boolean) => void }) {
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [pending, start] = useTransition();
+  const [msBusy, setMsBusy] = useState(false);
+  useEffect(() => { onBusyChange?.(busy || pending || msBusy); }, [busy, pending, msBusy, onBusyChange]);
   const [cloudList, setCloudList] = useState<CloudFileOption[] | null>(null);
   // A file added as the client brief is never offered as a purchase order (the database refuses it too).
   const offered = (request.kind === "purchase_order" ? files.filter((f) => f.purpose !== "brief") : files).filter((f) => !f.cloud);
@@ -97,7 +116,7 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
   useEffect(() => { let live = true; getEnquiryCloudMode(opportunityId).then((m) => { if (live) setMode(m); }).catch(() => { if (live) setMode({ mode: "failed", message: "Microsoft file management could not be checked. Nothing was changed. Try again." }); }); return () => { live = false; }; }, [opportunityId]);
   if (mode === null) return <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground" role="status" data-testid="add-file-checking">Checking where files are kept…</p>;
   if (mode.mode === "failed") return <Alert variant="destructive" role="alert" data-testid="cloud-mode-failed">{mode.message}</Alert>;
-  if (mode.mode === "reference" && request.kind !== "purchase_order") return <MicrosoftAddFile opportunityId={opportunityId} request={request} canAdd={mode.canAdd} onSaved={onSaved} onError={onError} />;
+  if (mode.mode === "reference" && request.kind !== "purchase_order") return <MicrosoftAddFile opportunityId={opportunityId} request={request} canAdd={mode.canAdd} onSaved={onSaved} onError={onError} onBusyChange={setMsBusy} />;
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-md bg-muted/40 p-2" data-testid="add-file-to-row">
       {mode.mode === "reference" ? <p className="w-full text-xs text-muted-foreground" data-testid="commercial-stays-here">Purchase orders and other commercial files are kept in the normal Sales store, not in Microsoft. Upload it here.</p> : null}
@@ -125,7 +144,7 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
 }
 
 /** Microsoft path for a checklist row: upload straight to Microsoft, or choose a file already in the enquiry's Microsoft folder. The row is linked by reference; no file is copied anywhere. */
-function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError }: { opportunityId: string; request: FileRequest; canAdd: boolean; onSaved: () => void; onError: (m: string | null) => void }) {
+function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError, onBusyChange }: { opportunityId: string; request: FileRequest; canAdd: boolean; onSaved: () => void; onError: (m: string | null) => void; onBusyChange?: (busy: boolean) => void }) {
   const purpose = request.kind === "client_brief" ? "brief" : "other";
   const replacing = request.state === "received" && !!request.fileId;     // only the deliberate "Add latest file" on a received row replaces; the server refuses an occupied row otherwise
   const [pending, start] = useTransition();
@@ -151,7 +170,7 @@ function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError }: 
   if (!canAdd) return <p className="rounded-md bg-muted/40 p-2 text-xs text-muted-foreground" data-testid="cannot-add">Only the enquiry owner or a founder can add files here.</p>;
   return (
     <div className="space-y-2 rounded-md bg-muted/40 p-2" data-testid="add-file-microsoft">
-      <MicrosoftUpload single adapter={adapter} disabled={pending} onRecorded={(_name, item) => { if (item) select(item.id, item.versionId); }} />
+      <MicrosoftUpload single adapter={adapter} disabled={pending} onBusyChange={onBusyChange} onRecorded={(_name, item) => { if (item) select(item.id, item.versionId); }} />
       <div className="flex flex-wrap items-end gap-2">
         {folder === null ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={loadFolder}>Choose a file from the Microsoft folder</Button>
           : folder.length === 0 ? <p className="text-xs text-muted-foreground">No files in the Microsoft folder yet. Upload one, or save it there, then choose again.</p> : (

@@ -18,7 +18,7 @@ describe("Team leave section", () => {
     const html = render({ failed: false, rows: [row(), row({ id: "e2", name: "Bilal Noor", pending: ok(0), recovery: ok(null), nextLeave: ok(null) })], total: 2, capped: false });
     expect(html).toContain("Team leave");
     expect(html).toContain("Amal Hadi");
-    expect(html).toContain("Annual 12");
+    expect(html).toContain("Annual Leave 12");
     expect(html).toContain("1 days");
     expect(html).toContain("2 waiting");
     expect(html).toContain("10 Nov");

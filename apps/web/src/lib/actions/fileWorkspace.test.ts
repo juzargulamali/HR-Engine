@@ -1,4 +1,9 @@
 vi.mock("server-only", () => ({}));
+// The mode switch (row 102) is its own tested unit (m365/storage-mode.test.ts, the rls file): here it answers "legacy" unless a test sets it, so the rest of this file exercises the unchanged old path.
+const msMode = vi.hoisted(() => ({ value: "legacy" as "legacy" | "microsoft_only" | "unreadable" }));
+vi.mock("@/lib/m365/storage-mode", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/storage-mode")>()), legacyWriteRefusal: async () => (msMode.value === "legacy" ? null : msMode.value === "microsoft_only" ? "MS_ONLY" : "UNKNOWN"), readStorageMode: async () => msMode.value }));
+const copyIn = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock("@/lib/m365/commercial-private", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/commercial-private")>()), msCopyIn: (...a: unknown[]) => copyIn.fn(...a) }));
 import { SUBMIT_UNAVAILABLE } from "@/lib/m365/types";
 import { sweepOrphanObjects } from "@/lib/m365/orphans";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +46,7 @@ const stubClient = (o: { outputLabel?: string | null; inputs?: { label: string; 
   rpc: async (fn: string) => fn === "fm1_container_state" ? { data: "legacy", error: null } : fn === "file_cloud_enabled" ? { data: false, error: null } : fn === "proj_project_handover_id" ? { data: o.inputs ? "h-1" : null, error: null } : fn === "proj_handover_inputs" ? { data: (o.inputs ?? []).map((i) => ({ state: "available", replaced_by: null, received_at: null, ...i })), error: null } : { data: null, error: { message: "unexpected" } },
 });
 const use = (w: ReturnType<typeof world>, c = stubClient()) => { state.runtime = rt(w); state.client = c; };
-beforeEach(() => { state.runtime = null; state.client = null; state.admin = null; });
+beforeEach(() => { copyIn.fn.mockReset(); msMode.value = "legacy"; state.runtime = null; state.client = null; state.admin = null; });
 
 describe("nothing touches the cloud before the switches, the person's rights and the workspace scope are confirmed", () => {
   const actions: [string, (k?: never) => Promise<unknown>][] = [
@@ -225,6 +230,45 @@ describe("attach from the Microsoft folder: simultaneous, refused and lost-reply
   };
   const run = (item: { id: string; versionId: string | null }, expectedRevision = 1) => attachCloudFile({ opportunityId: OPP, requestId: REQ, expectedRevision, itemId: item.id, versionId: item.versionId ?? "" });
 
+  // ---- Microsoft-only mode (row 102): the attach is a server-side copy into the private store (msCopyIn, tested against the drive in m365/commercial-private.test.ts); never a Supabase Storage touch
+  describe("Microsoft-only mode", () => {
+    const po = (t: Awaited<ReturnType<typeof setup>>) => { t.req.current = { ...t.req.current!, kind: "purchase_order", label: "Purchase order" }; };
+    it("a purchase order is copied once through the private store at the exact revision; no Supabase Storage call, no intent; one file, one binding", async () => {
+      msMode.value = "microsoft_only"; copyIn.fn.mockResolvedValue({ error: null, fileId: "f-1" });
+      const t = await setup("ok"); po(t);
+      expect(await run(t.item)).toMatchObject({ ok: true });
+      expect(copyIn.fn).toHaveBeenCalledTimes(1);
+      expect(copyIn.fn.mock.calls[0]![0]).toMatchObject({ kind: "crm", scopeId: OPP, purpose: "purchase_order", name: "brief.pdf", mime: "application/pdf" });
+      expect(t.objects.size).toBe(0); expect(t.log).not.toContain("crm_create_upload_intent"); expect(t.log).not.toContain("crm_register_uploaded_file");
+      expect([t.bindings.length, t.saves.length]).toEqual([1, 1]);
+    });
+    it("UNAUTHORISED: the database's refusal (inside the copy) is shown, the claim is released and nothing is bound or saved", async () => {
+      msMode.value = "microsoft_only"; copyIn.fn.mockResolvedValue({ error: "You do not have access to add this file." });
+      const t = await setup("ok"); po(t);
+      expect(await run(t.item)).toMatchObject({ ok: false, message: "You do not have access to add this file." });
+      expect([t.objects.size, t.bindings.length, t.saves.length]).toEqual([0, 0, 0]); expect(t.log).toContain("crm_file_cloud_release");
+    });
+    it("CHANGED SOURCE VERSION: a newer revision than the one chosen is refused before a byte is read or copied", async () => {
+      msMode.value = "microsoft_only"; const t = await setup("ok"); po(t);
+      expect(await attachCloudFile({ opportunityId: OPP, requestId: REQ, expectedRevision: 1, itemId: t.item.id, versionId: "an-older-revision" })).toMatchObject({ ok: false, message: expect.stringMatching(/changed/) });
+      expect(copyIn.fn).not.toHaveBeenCalled(); expect(t.log).not.toContain("crm_file_cloud_claim");
+    });
+    it("LOST REPLY: a failed copy is retried with the SAME submission id (one copy, one record); the first failure says so honestly and binds nothing", async () => {
+      msMode.value = "microsoft_only";
+      copyIn.fn.mockResolvedValueOnce({ error: "The file was copied to Microsoft but could not be recorded just now. Nothing is duplicated: try again and it is recorded." }).mockResolvedValueOnce({ error: null, fileId: "f-1" });
+      const t = await setup("ok"); po(t);
+      const first = await run(t.item); expect(first).toMatchObject({ ok: false, message: expect.stringMatching(/copied to Microsoft but could not be recorded/) });
+      expect(t.bindings.length).toBe(0);
+      expect(await run(t.item)).toMatchObject({ ok: true });
+      const [a, b] = copyIn.fn.mock.calls.map((c) => (c[0] as { submission: string }).submission); expect(a).toBe(b);
+      expect(t.bindings.length).toBe(1);
+    });
+    it("a brief or other working file is not copied into the commercial library: it stays in the enquiry's Microsoft folder (plain sentence, nothing copied or claimed for storage)", async () => {
+      msMode.value = "microsoft_only"; const t = await setup("ok");       // kind client_brief
+      expect(await run(t.item)).toMatchObject({ ok: false, message: expect.stringMatching(/stay in this enquiry's Microsoft folder/) });
+      expect(copyIn.fn).not.toHaveBeenCalled(); expect(t.objects.size).toBe(0);
+    });
+  });
   it("a clean attach stores one object, one file and one binding", async () => {
     const t = await setup("ok");
     expect(await run(t.item)).toMatchObject({ ok: true });
@@ -447,6 +491,15 @@ describe("real protected submission is refused before any write on an adapter th
     calls.length = 0; w.drive.requests.length = 0;
     return { w, item, calls };
   }
+  it("Microsoft-only mode, company file management OFF: the legacy review snapshot is not available (no copy, no unrestricted evidence record, no byte read, no claim); the plain sentence names the fix", async () => {
+    msMode.value = "microsoft_only";
+    const { w, item, calls } = await prepareSubmit(true);
+    const r = await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: item.id, versionId: item.versionId! });
+    expect(r).toMatchObject({ ok: false, state: "unavailable", message: expect.stringMatching(/needs Microsoft file management to be switched on/) });
+    expect(w.drive.stop("readVersion")).toBe(0); expect(w.drive.stop("startCopy")).toBe(0); expect(w.drive.stop("ensureFolder")).toBe(0);
+    expect(calls.filter((c) => /claim|upload_intent|register|submit_task_output/.test(c))).toEqual([]);
+    expect(copyIn.fn).not.toHaveBeenCalled();
+  });
   it("the direct server action stops: zero folder writes, zero reads of the file, zero claims, zero stored files or versions, one plain sentence", async () => {
     const { w, item, calls } = await prepareSubmit(false);
     const r = await submitCloudExport({ projectId: P, taskId: T, language: "en", itemId: item.id, versionId: item.versionId! });

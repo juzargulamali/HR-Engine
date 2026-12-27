@@ -881,7 +881,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "The global CEO and global CTO are two fixed posts that nobody can change from Enginious OS. Only the global CEO or CTO can appoint, change or end a country CEO or CTO for one company, and either can do it alone. A System Administrator who is not the CEO or CTO cannot. If the CEO or CTO also holds System Administrator, they can still do it alone.",
     "steps": [
-      "Open Country CEO and CTO appointments from People & Access. If the page says only the CEO and CTO can appoint, ask one of them. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.",
+      "Open Country appointments from People & Access (the link is in the page header, or in the sidebar and on a notice if you are a founder without wider People access). If the page says only the CEO and CTO can appoint, ask one of them. Press Back to People & Access to return. If the list says it could not load people, press Try again. The role list on a person's page does not offer CEO or CTO, and a CEO or CTO role there has no revoke button.",
       "Choose the person, choose CEO or CTO of one company, choose the company and press Appoint.",
       "To end one, press End appointment beside it and confirm. The record is kept in the history, and deactivating the person does not remove it. A country appointment gives no global rights and no access to another company.",
       "If a page or an account deletion says a post is fixed, nothing was changed. The owner has a separate, recorded procedure for the rare case where a global post must move."
@@ -1130,7 +1130,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open the person and go to the Documents tab.",
       "Press Add document (or Renew beside an existing one) and choose the type.",
       "Fill in what the type asks for and attach the file if it is required. A file can be a PDF, JPEG, PNG or WebP of up to 10 MB; the form refuses another type or a bigger file beside the field before anything is sent.",
-      "Save. Identity documents are visible only to the person and their HR Admin. If saving fails, read the message under the file field and press the button again: it never creates a second document.",
+      "Save. Identity documents are visible only to the person and their HR Admin. If saving fails, read the message under the file field and press the button again: it never creates a second document. If a message beside the file says this file wasn't saved, it names the button to press (for example Press Add document to try again): the other details you entered are still there and the chosen file is sent afresh.",
       "If an identity document shows No file attached, an HR Admin presses Attach file on that row and chooses the scan. It is added to the same document; the number and dates do not change, and a document that already has a file cannot be replaced this way."
     ],
     "links": [
@@ -5220,6 +5220,37 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ]
   },
   {
+    "id": "sales-by-agency",
+    "area": "sales",
+    "title": "See enquiries grouped by agency",
+    "keywords": [
+      "by agency",
+      "group by agency",
+      "enquiries by agency",
+      "agency view",
+      "which agency",
+      "direct client enquiries",
+      "agencies bidding",
+      "two agencies same event"
+    ],
+    "summary": "By agency lists the enquiries on the page under the agency each came through. Enquiries with no agency are under Direct client. Two agencies bidding for the same client and event stay separate, each with its own enquiry. Job folders are named by reference, client and event, never by agency.",
+    "steps": [
+      "Open Enquiries and set any search or filters you want; the groups follow them.",
+      "Press By agency. Each group shows its enquiries with client, stage and owner.",
+      "If a line says Showing some of the enquiries, narrow the list or use the page links: the groups cover this page only.",
+      "Press Plain list to go back to the table."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities"
+    ]
+  },
+  {
     "id": "sales-estimates",
     "area": "sales",
     "title": "Build an estimate",
@@ -5592,11 +5623,11 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "drawing",
       "purchase order upload"
     ],
-    "summary": "When Microsoft folders are on for your company and the enquiry, Add file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.",
+    "summary": "When Microsoft folders are on for your company and the enquiry, Attach file on a Documents to collect row offers Upload file. The file goes straight to the enquiry's Microsoft folder and nothing is copied into the app. Only briefs, drawings, photos and other non-commercial files are kept there: the purchase order, proposals, authorising e-mails and quotations never are.",
     "steps": [
-      "On the row press Add file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add a file or link form on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. The app records an upload on its own only when it can prove it was you, in this enquiry's folder, and the file is unchanged since it finished; otherwise it never guesses and you choose the file yourself with This is my file. A row holds one file: choosing or dropping several files at once is refused before anything is sent, and a row that already holds a file offers no upload (to replace it, see step 3). If the screen lists the files found in the folder after an upload that could not be proved (also on the Add a file or link form), nothing has been recorded yet and no row has been marked Received: press This is my file next to yours. Check again only looks at the folder (it never uploads again and never asks the same unprovable question twice); if the folder could not be read completely the screen says so and does not say the file is missing.",
+      "On the row press Attach file, then Upload file and choose one or more files; they upload one after another with progress and Cancel, and the row is filled in once the upload is confirmed. The Add file button on the Files panel does the same for a brief or other file: it goes to Microsoft too. If the screen says the upload could not be confirmed, nothing was recorded and nothing was sent again: look in the folder, and if your file is there press This is my file (select the file you uploaded); otherwise upload again. The app records an upload on its own only when it can prove it was you, in this enquiry's folder, and the file is unchanged since it finished; otherwise it never guesses and you choose the file yourself with This is my file. A row holds one file: choosing or dropping several files at once is refused before anything is sent, and a row that already holds a file offers no upload (to replace it, see step 3). If the screen lists the files found in the folder after an upload that could not be proved (also on the Add a file or link form), nothing has been recorded yet and no row has been marked Received: press This is my file next to yours. Check again only looks at the folder (it never uploads again and never asks the same unprovable question twice); if the folder could not be read completely the screen says so and does not say the file is missing.",
       "A name already in the folder is never overwritten: upload it as \"name (2)\" or open the one there. Programs and macro files are refused, and archives are not checked for harmful content. On a phone, for a very large file, use the OneDrive app to save it into the folder, then choose the file here.",
-      "Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft. If a file was edited in Microsoft after it was attached, press Check now: the row says Changed in Microsoft and Add latest file attaches the exact new version (the earlier version stays in the file list). Missing in Microsoft appears only after a check found the file gone. \"Has not been checked in Microsoft yet\" is neither a change nor a deletion: press Check now. If the status could not be loaded the screen says so. If someone else saved the row first, your file stays in the enquiry's file list (it is not deleted) but is not linked to the row; the screen says so.",
+      "Press Open to look at a file or Download to save it; the address is made at that moment and is not kept. Open folder opens the enquiry's folder in Microsoft. A file on Files and links that is not on a checklist row opens the latest saved version, even if someone edited it in Microsoft; the line under it says a newer version was saved. A client brief or a checklist document opens only the version recorded for it: if it was edited in Microsoft, press Check now (it lists the files that need attention and points to the note beside each file). For a document that a Received row holds, the owner or a founder is told to use Add latest file on its row, which attaches the exact new version (the earlier version stays in the file list); anyone else is told to ask the enquiry owner or a founder to review the change, and is never pointed at a control they do not have. A changed client brief says \"The client brief changed in Microsoft. The recorded brief hasn't changed.\" and, to the owner or a founder, \"Review the new version in Microsoft\" (to anyone else, ask the enquiry owner or a founder to review the new version); it never mentions a checklist row, Add latest file or another upload. A document on a row that is not marked Received, and any file on a closed enquiry, just say it opens only as recorded. If Open or Download refuses a changed file, nothing was opened: press Check now to update the note beside the file. Missing in Microsoft appears only after a check found the file gone. \"Has not been checked in Microsoft yet\" is neither a change nor a deletion: press Check now. If the status could not be loaded the screen says so. If the screen cannot confirm how a file is used (the checklist or the file type could not be read), it says \"We couldn't check how this file is used. Reload the page to try again.\" beside the file and keeps only what it knows (for example that the file changed in Microsoft). It then says nothing about which version will open, because the server decides that on its own: an ordinary file may still open its latest version, and a client brief or checklist document still opens only as recorded. Reloading clears the message. The screen never says a file has no row, or has a row, when it could not read the checklist. If someone else saved the row first, your file stays in the enquiry's file list (it is not deleted) but is not linked to the row; the screen says so.",
       "For the purchase order, proposal or authorising e-mail, use the normal Upload; it stays on the usual path, and the normal upload of a brief is refused for a Microsoft enquiry.",
       "If you choose a file that is already recorded on this enquiry as another technical file for the Client brief row, the screen refuses (the file was not changed and its type was not changed): attach it to a Technical drawing, Site photos or Other row, or upload a copy under a new name as the client brief. A file is never promoted to a client brief by choosing it. Anyone with access to the SharePoint site can also place or see files in the enquiry's folder directly in Microsoft."
     ],
@@ -5666,8 +5697,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "On the enquiry's Proposals tab, Documents to collect shows what is missing and what has arrived, with a short status beside each document. When Microsoft folders are switched on for your company, Open working folder opens the enquiry's folder in Microsoft under your own sign-in (one click, no sharing link) and Check now is an optional refresh that only looks; neither appears when it is off.",
     "steps": [
-      "Add each document you need under Documents to collect, with who chases it. A name that is already on the list is refused (\"This document is already on the list\"), whatever its capital letters, and the existing row, with its file, owner and type, is left as it is.",
-      "For a missing document press Add file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.",
+      "Add each document you need under Documents to collect (Add to checklist, with who chases it; this only records the need and sends the client nothing). A name that is already on the list is refused (\"This document is already on the list\"), whatever its capital letters, and the existing row, with its file, owner and type, is left as it is.",
+      "For a missing document press Attach file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.",
       "If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.",
       "Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with \"This document was changed by someone else\" (or \"removed from the list by someone else\") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added."
     ],

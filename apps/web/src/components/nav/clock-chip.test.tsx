@@ -35,4 +35,15 @@ describe("Header clock badge", () => {
     expect(screen.getByRole("link", { name: "Attendance status could not be loaded. Open the attendance clock to check." })).toBeTruthy();
     expect(screen.getByRole("button", { name: /try loading the clock status again/i })).toBeTruthy();
   });
+  it("below 360 px the visible label is short and the full words stay in the accessible name (header fits at 320 px)", () => {
+    const { container, rerender } = render(<ClockChip openSince={null} serverNowIso={NOW} />);
+    expect(screen.getByTestId("clock-chip-short").textContent).toBe("Not in");
+    expect(screen.getByTestId("clock-chip-short").className).toMatch(/max-\[359px\]:inline/);
+    expect(screen.getByText("Not clocked in").className).toMatch(/max-\[359px\]:hidden/);
+    expect(container.querySelector("a")!.getAttribute("aria-label")).toBe("Attendance: not clocked in. Open the attendance clock.");
+    rerender(<ClockChip openSince="2026-11-03T08:30:00Z" serverNowIso={NOW} />);
+    expect(screen.getByTestId("clock-chip-short").textContent).toBe("In · 1h 30m");
+    expect(container.querySelector("a")!.getAttribute("aria-label")).toMatch(/clocked in for 1 hour/i);
+    expect(container.querySelector("a")!.className).toMatch(/pointer-coarse:min-h-\[40px\]/);          // the tap target is not shrunk
+  });
 });

@@ -43,3 +43,33 @@ describe("People & Access list: deactivated people", () => {
     expect(screen.queryByTestId("pa-deactivated-toggle")).toBeNull();
   });
 });
+
+describe("People & Access list: role badges from verified scope", () => {
+  afterEach(cleanup);
+  const withRoles = (roles: PaPerson["roles"]): PaPerson => ({ ...person("u:9", "Sam", "active"), jobTitle: "Global CEO", roles });
+  it("shows Global CEO only when verified, keeps a job title as a title, and scopes a country CEO", () => {
+    render(<PersonList {...base} showRoles companyNames={new Map([["c1", "Enginious A"]])} people={[
+      withRoles([{ id: "1", role: "ceo", companyId: null, countryCode: null, verifiedFounder: true }, { id: "2", role: "sys_admin", companyId: null, countryCode: null }]),
+      { ...withRoles([{ id: "3", role: "ceo", companyId: "c1", countryCode: null }]), key: "u:8", name: "Lee" },
+      { ...withRoles([{ id: "4", role: "cto", companyId: null, countryCode: null }]), key: "u:7", name: "Kim" },
+    ]} total={3} hiddenDeactivated={0} params={{}} />);
+    expect(screen.getByText("Global CEO", { selector: "span[class*=badge], div" })).toBeTruthy();
+    expect(screen.getByText("System Administrator")).toBeTruthy();
+    expect(screen.getByText("CEO of Enginious A")).toBeTruthy();
+    expect(screen.getByText("CTO")).toBeTruthy();
+  });
+});
+
+describe("People & Access list: a failed directory read", () => {
+  afterEach(cleanup);
+  it("says it could not load, with a reload link that keeps the search, and never 'No one matches'", () => {
+    render(<PersonList {...base} people={[]} total={0} hiddenDeactivated={0} params={{ q: "am" }} readFailed />);
+    expect(screen.getByTestId("pa-read-failed").textContent).toContain("Couldn't load people.");
+    expect(screen.getByRole("link", { name: "Try again" }).getAttribute("href")).toBe("/people-access?q=am");
+    expect(screen.queryByText(/No one matches/)).toBeNull();
+  });
+  it("a genuinely empty search still says no one matches", () => {
+    render(<PersonList {...base} people={[]} total={0} hiddenDeactivated={0} params={{ q: "zz" }} />);
+    expect(screen.getByText(/No one matches/)).toBeTruthy(); expect(screen.queryByTestId("pa-read-failed")).toBeNull();
+  });
+});

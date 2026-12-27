@@ -134,4 +134,10 @@ describe("employees directory: other viewers", () => {
     expect(state.rpcCalls).toEqual([]);
     expect(state.inIds).toBeNull();
   });
+  it("INT-3: the Terminated filter shows its rows under a title that says so (not Active), with the status badge on each row", async () => {
+    state.employees = [{ ...mk(1), employment_status: "terminated" }, { ...mk(2), employment_status: "terminated" }];
+    const html = await render({ status: "terminated" });
+    expect(html).toContain("Terminated employees (former)"); expect(html).not.toContain("Active employees");
+    expect(html).toContain("terminated");
+  });
 });

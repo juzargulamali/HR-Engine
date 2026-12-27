@@ -8,7 +8,7 @@ import { openDocumentLink } from "@/lib/actions/documentLinks";
  * in the page for every document. The new tab is opened first (inside the click, so the browser allows it) and pointed at the file once
  * the link arrives; if it is refused, the tab is closed and the reason is shown here.
  */
-export function DocumentLinkButton({ store, documentId, label = "View / Download" }: { store: "employee" | "identity" | "letter"; documentId: string; label?: string }) {
+export function DocumentLinkButton({ store, documentId, label = "View / Download" }: { store: "employee" | "identity" | "letter" | "insurance" | "receipt"; documentId: string; label?: string }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (

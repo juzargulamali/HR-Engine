@@ -6,7 +6,7 @@ import type { InventoryContext } from "./context";
 import {
   buildStockRows, categoryPath, num, type BalanceLite, type ReservationLite, type StockRow, type UnitLite,
 } from "./stock-list";
-import { candidateBase, candidateMatches, cleanSearch, whereText, type Candidate, type FormContext, type FormLocation, type FormRental, type FormRequest, type FormTransfer, type ScanResolution } from "./stock-candidates";
+import { candidateBase, candidateMatches, cleanSearch, homeNote, whereText, type Candidate, type FormContext, type FormLocation, type FormRental, type FormRequest, type FormTransfer, type ScanResolution } from "./stock-candidates";
 export type { ScanResolution, FormContext, FormLocation, FormProject, FormRental, FormRequest, FormTransfer } from "./stock-candidates";
 import { sourceFor, type AdjustAction, type MovementKind } from "./stock-movements";
 import { FOREIGN_PLACE, itemOwnedByNote, ownedByNote, placeOf, transitRoute, type PlaceCtx } from "./places";
@@ -506,11 +506,13 @@ function unitCandidate(u: UnitSelect, itemName: string, detail: string | null, l
   const bin = u.bin_id ? (binMap.get(u.bin_id) ?? null) : null;
   const label = place ? place.label : u.location_id ? (locName.get(u.location_id) ?? FOREIGN_PLACE) : null;
   const where = whereText({ custody: u.custody_kind, lifecycle: u.lifecycle, binLabel: bin, employeeName, projectName, repairReference: u.repair_reference, inKit: !!u.in_kit_id }, label);
+  const home = homeNote(u as Parameters<typeof homeNote>[0], locName);
+  const whereAll = [where, place?.note, home].filter(Boolean).join(" · ");
   return candidateBase({
     key: `unit-${u.id}`, type: "unit", unitId: u.id, code: u.code, serial: u.serial_number, itemId: u.item_id, itemName, detail, condition: u.condition, lifecycle: u.lifecycle,
     custody: u.custody_kind, locationId: u.location_id, binId: u.bin_id, binLabel: bin, rentalId: u.rental_id, repairReference: u.repair_reference, inKit: !!u.in_kit_id,
     employeeId: u.employee_id, employeeName, projectId: u.project_id, projectName,
-    where: place?.note ? `${where} · ${place.note}` : where, ownedBy: place?.note ?? null,
+    where: whereAll, ownedBy: place?.note ?? null,
   });
 }
 

@@ -18,7 +18,7 @@ describe("Recovery Leave credits waiting for HR review (Approvals)", () => {
     expect(html).toContain("2 days on hold and 1.5 days with no date recorded");
     expect(html).toContain("On hold since 1 Dec 2026. Reason: Fictional dispute");
     expect(html).toContain('href="/employees/e7?tab=leave"');
-    expect(html).toContain("cannot be used for leave, and cannot expire, until an HR Admin has reviewed them");
+    expect(html).toContain("cannot be used for leave, or expire, until an HR Admin reviews them");
   });
 
   it("nothing waiting draws nothing; a failed or unreadable answer is said and is never nothing waiting; not installed draws nothing", async () => {

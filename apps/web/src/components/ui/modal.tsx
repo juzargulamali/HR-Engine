@@ -29,7 +29,12 @@ export function Modal({ open, onClose, title, description, help, children, size 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
+    if (open && !el.open) {
+      el.showModal();
+      // A native modal gives first focus to the first focusable element. When that is a help icon, its hint opens on focus and
+      // covers the first control, so the first click would only dismiss it. Put focus on the dialog itself in that case.
+      if (document.activeElement?.closest("[data-help-for]")) el.focus();
+    }
     if (!open && el.open) el.close();
   }, [open]);
   if (!open) return null;
@@ -41,6 +46,7 @@ export function Modal({ open, onClose, title, description, help, children, size 
         if (e.target === ref.current) onClose();
       }}
       aria-labelledby={titleId}
+      tabIndex={-1}
       className={`m-auto whitespace-normal rounded-xl border border-border bg-card p-0 text-left text-card-foreground shadow-xl backdrop:bg-black/50 backdrop:backdrop-blur-[2px] ${size === "xl" ? "w-[min(60rem,calc(100vw-2rem))]" : size === "wide" ? "w-[min(44rem,calc(100vw-2rem))]" : "w-[min(32rem,calc(100vw-2rem))]"}`}
     >
       <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">

@@ -8,8 +8,9 @@ import type { ActionState } from "./companies";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered, freshStatus } from "./uncertain-outcome";
 import { resolveInitialApprover } from "./approvals";
 import { addNumberedClaimLine } from "@enginious-hr/domain";
-import { discardHrUpload, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
-import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
+import { DELETE_CLOSEOUT_FAILED, DELETE_LOOKUP_FAILED, DELETE_NOT_DONE, deleteRecordWithFile, discardHrUpload, evidenceOf, readBackHrUpload, removeHrFile, repeatIsThisFile, rowIdFor, signHrUpload } from "@/lib/hr-upload-server";
+import { companyOfPath, msLookup, msRemove } from "@/lib/m365/hr-private";
+import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 
 async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>>) {
   const {
@@ -71,7 +72,7 @@ async function ownDraftClaim(supabase: Awaited<ReturnType<typeof createClient>>,
  * Step 1 of adding a claim line WITH a receipt (see addClaimLine). Authorises the employee for THIS claim from the database (their own, still a draft), checks the declared file
  * against the displayed limits (PDF, JPEG, PNG or WebP, up to 10 MB) and returns the one-time upload link for the private receipts bucket. Nothing is recorded.
  */
-export async function prepareReceiptUpload(input: { claimId: string; submissionId: string; name: string; size: number; type: string }): Promise<PrepareUploadResult> {
+export async function prepareReceiptUpload(input: { claimId: string; submissionId: string; name: string; size: number; type: string; sha256?: string }): Promise<PrepareUploadResult> {
   const claimId = z.string().uuid().safeParse(input.claimId);
   const submission = z.string().uuid().safeParse(input.submissionId);
   if (!claimId.success) return { error: "That claim was not found." };
@@ -81,7 +82,7 @@ export async function prepareReceiptUpload(input: { claimId: string; submissionI
   const supabase = await createClient();
   const own = await ownDraftClaim(supabase, claimId.data);
   if (own.error) return { error: own.error };
-  return signHrUpload("receipts", receiptPath(own.employee.company_id, own.employee.id, submission.data, input.name));
+  return signHrUpload("receipts", receiptPath(own.employee.company_id, own.employee.id, submission.data, input.name), input);
 }
 
 /**
@@ -113,10 +114,11 @@ export async function addClaimLine(_prevState: ActionState, formData: FormData):
     receiptFilePath = receiptPath(employee.company_id, employee.id, submission.data, receiptName);
 
     // A repeat of a submission that was already saved is a success that adds nothing.
+    const evidence = evidenceOf((k) => formData.get(k));
     const { data: again } = await supabase.from("reimbursement_claim_lines").select("id").eq("claim_id", d.claimId).eq("receipt_file_path", receiptFilePath).maybeSingle();
-    if (again) return { error: null };
-    const checked = await readBackHrUpload("receipts", receiptFilePath, declared);
-    if (checked.error) return { error: checked.error };
+    if (again && (await repeatIsThisFile("receipts", receiptFilePath, declared, evidence))) return { error: null };
+    const checked = await readBackHrUpload("receipts", receiptFilePath, declared, evidence);
+    if (checked.error) return refusalOf(checked);
   }
 
   // Next number = highest existing + 1, retried when a simultaneous add takes it (unique (claim_id, line_no)).
@@ -133,6 +135,7 @@ export async function addClaimLine(_prevState: ActionState, formData: FormData):
     },
     async insertLine(lineNo) {
       const { error } = await supabase.from("reimbursement_claim_lines").insert({
+        ...(receiptFilePath ? { id: rowIdFor("reimbursement_claim_lines", d.claimId, receiptFilePath) } : {}),   // the stored key's own id: a simultaneous save of the same receipt cannot add a second line
         claim_id: d.claimId,
         line_no: lineNo,
         expense_date: d.expenseDate,
@@ -141,6 +144,11 @@ export async function addClaimLine(_prevState: ActionState, formData: FormData):
         description: d.description || null,
         receipt_file_path: receiptFilePath,
       });
+      if (error && receiptFilePath && error.code === "23505") {
+        // the primary key is the stored key's own id: a conflict on it means a simultaneous save of this very receipt already added the line, so this attempt is complete (a line-number clash is retried as before)
+        const { data: same } = await supabase.from("reimbursement_claim_lines").select("id").eq("claim_id", d.claimId).eq("receipt_file_path", receiptFilePath).maybeSingle();
+        if (same) return { error: null };
+      }
       return { error: error ? { code: error.code, message: error.message } : null };
     },
   });
@@ -167,13 +175,12 @@ export async function addClaimLine(_prevState: ActionState, formData: FormData):
 export async function deleteClaimLine(lineId: string, claimId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const { data: line } = await supabase.from("reimbursement_claim_lines").select("receipt_file_path").eq("id", lineId).maybeSingle();
-  if (line?.receipt_file_path) {
-    await supabase.storage.from("receipts").remove([line.receipt_file_path]);
-  }
-
-  const { error } = await supabase.from("reimbursement_claim_lines").delete().eq("id", lineId);
+  const done = await deleteRecordWithFile("receipts", line?.receipt_file_path, () => supabase.storage.from("receipts"), async () => {
+    const { data, error } = await supabase.from("reimbursement_claim_lines").delete().eq("id", lineId).select("id");
+    return { error: error?.message ?? null, deleted: (data?.length ?? 0) > 0 };
+  });
   revalidatePath(`/reimbursements/${claimId}`);
-  return { error: error?.message ?? null };
+  return done;
 }
 
 /** The database's own refusals are written for the person; an unexpected failure gets one plain sentence instead of a raw error. */
@@ -235,11 +242,16 @@ export async function deleteDraftClaim(claimId: string): Promise<{ error: string
   const supabase = await createClient();
   const { data: lines } = await supabase.from("reimbursement_claim_lines").select("receipt_file_path").eq("claim_id", claimId);
   const receiptPaths = (lines ?? []).map((l) => l.receipt_file_path).filter((p): p is string => Boolean(p));
-  if (receiptPaths.length > 0) {
-    await supabase.storage.from("receipts").remove(receiptPaths);
-  }
-
-  const { error } = await supabase.from("reimbursement_claims").delete().eq("id", claimId);
+  // Microsoft references end only AFTER the claim row (and with it its lines) is really deleted; old private objects are removed first, as before.
+  const inMs: string[] = [];
+  for (const rp of receiptPaths) { const f = await msLookup("receipts", rp); if (f === "unreadable") return { error: DELETE_LOOKUP_FAILED }; if (f === "none") await removeHrFile("receipts", rp, () => supabase.storage.from("receipts")); else inMs.push(rp); }
+  const { data, error } = await supabase.from("reimbursement_claims").delete().eq("id", claimId).select("id");
   revalidatePath("/reimbursements");
-  return { error: error?.message ?? null };
+  if (error) return { error: error.message };
+  if (inMs.length > 0) {
+    if ((data?.length ?? 0) === 0) return { error: DELETE_NOT_DONE };
+    let ok = true; for (const rp of inMs) ok = (await msRemove("receipts", rp, companyOfPath(rp))) && ok;
+    if (!ok) return { error: DELETE_CLOSEOUT_FAILED };
+  }
+  return { error: null };
 }

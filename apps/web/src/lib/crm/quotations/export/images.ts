@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { readStoredBytes } from "@/lib/m365/commercial-private";
 import type { QuotationDocModel } from "./doc-model";
 
 /** A picture ready to embed: PNG or JPEG bytes only (the two formats both react-pdf and exceljs embed). */
@@ -17,9 +18,10 @@ export type StorageReader = (bucket: "crm-files" | "company-logos" | "quotation-
 
 /** Reads stored bytes with the service client. Callers reach this only AFTER the person's own session has read the quotation (row-level security), exactly like the on-screen thumbnails. */
 export const readFromStorage: StorageReader = async (bucket, path) => {
-  const { data, error } = await createAdminClient().storage.from(bucket).download(path);
-  if (error || !data) return null;
-  return new Uint8Array(await data.arrayBuffer());
+  // A picture kept in Microsoft is read at its exact recorded revision and SHA-256 (a pinned copy is content-addressed, so a later change to the logo or a photo cannot reach an issued document);
+  // an older picture with no reference is read from the old bucket; an unreadable answer is "could not read" (the picture is left out and reported), never the other copy.
+  const legacy = async () => { const { data, error } = await createAdminClient().storage.from(bucket).download(path); return error || !data ? null : new Uint8Array(await data.arrayBuffer()); };
+  return readStoredBytes(bucket, path, legacy);
 };
 
 /** Longest side in pixels of an embedded picture. Legacy documents keep the small thumbnail they always had; an estimate prints photos large enough to inspect. */

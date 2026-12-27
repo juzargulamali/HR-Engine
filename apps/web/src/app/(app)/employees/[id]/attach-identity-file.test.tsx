@@ -21,7 +21,7 @@ const MB2 = 2 * 1024 * 1024;
 const pdf = (name = "eid.pdf", size = MB2, type = "application/pdf") => new File([new Uint8Array(size)], name, { type });
 const open = () => fireEvent.click(screen.getByTestId(`attach-file-open-${D}`));
 const choose = (file: File) => fireEvent.change(screen.getByTestId(`attach-file-input-${D}`), { target: { files: [file] } });
-const attach = async () => { await act(async () => { fireEvent.click(screen.getByTestId(`attach-file-submit-${D}`)); }); };
+const attach = async () => { await act(async () => { fireEvent.click(screen.getByTestId(`attach-file-submit-${D}`)); await new Promise((r) => setTimeout(r, 60)); }); };
 
 beforeEach(() => {
   mocks.prepareIdentityFileUpload.mockReset().mockResolvedValue({ error: null, bucket: "identity-documents", path: "c/e/emirates_id/s-eid.pdf", token: "tok" });
@@ -125,5 +125,14 @@ describe("DocumentsList: where Attach file appears", () => {
     cleanup();
     list([row({})], false);
     expect(screen.queryByTestId(`attach-file-open-${D}`)).toBeNull();
+  });
+
+  it("INT-2: the refusal names the visible button (Attach file) and the document is untouched", async () => {
+    mocks.attachIdentityFile.mockResolvedValue({ error: "A different file was already saved for this entry, so this one was not saved.", startAgain: true });
+    render(<AttachIdentityFile documentId={D} label="Emirates ID" />);
+    open(); choose(pdf()); await attach();
+    const alert = await screen.findByTestId(`attach-file-error-${D}`);
+    expect(alert.textContent).toBe("A different file was already saved for this entry, so this one was not saved. Your other details are still here. Press Attach file to try again.");
+    expect(screen.getByTestId(`attach-file-submit-${D}`).textContent).toBe("Attach file");
   });
 });

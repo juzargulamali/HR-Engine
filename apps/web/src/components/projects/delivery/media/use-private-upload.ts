@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { finalizeProjectUpload, prepareProjectUpload } from "@/lib/actions/projectsFiles";
 import { checkUpload } from "@/lib/projects/media";
-import { createClient } from "@/lib/supabase/client";
+import { sendPrepared } from "@/lib/m365/send-prepared";
 import { getWriteState, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 export type UploadPhase = "idle" | "checking" | "uploading" | "verifying";
@@ -31,10 +31,10 @@ export function usePrivateUpload(projectId: string) {
       const prepared = await prepareProjectUpload({ projectId, name: file.name, size: file.size, type: file.type, purpose: opts.purpose ?? "document", label: opts.label?.trim() || file.name, restricted: !!opts.restricted });
       if (prepared.error !== null) return { error: prepared.error };
       stage = "uploading"; setPhase("uploading");
-      const { error: upErr } = await createClient().storage.from("proj-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
-      if (upErr) return { error: "The upload did not complete. Check your connection and try again; your other entries are kept." };
+      const upErr = await sendPrepared(prepared, "proj-quarantine", file);
+      if (upErr) return { error: `${upErr} Your other entries are kept.` };
       stage = "verifying"; setPhase("verifying");
-      const fin = await finalizeProjectUpload(prepared.intentId);
+      const fin = await ("provider" in prepared ? finalizeProjectUpload(prepared.intentId, { projectId, name: file.name, size: file.size, type: file.type, purpose: opts.purpose ?? "document", restricted: !!opts.restricted, label: opts.label?.trim() || file.name }) : finalizeProjectUpload(prepared.intentId));
       if (fin.error) return { error: fin.error };
       const id = (fin as { id?: string }).id;
       return id ? { error: null, fileId: id } : { error: "The file was added but could not be attached. Choose it from the project's files." };

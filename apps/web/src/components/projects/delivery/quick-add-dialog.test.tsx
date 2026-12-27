@@ -10,6 +10,7 @@ vi.mock("@/lib/actions/projectsDeliveryPlan", () => ({
 const previewPastedLines = vi.fn();
 const confirmPastedLines = vi.fn();
 vi.mock("@/lib/actions/projectsQuickAddPaste", () => ({ previewPastedLines: (...a: unknown[]) => previewPastedLines(...a), confirmPastedLines: (...a: unknown[]) => confirmPastedLines(...a) }));
+import { addPlanLines } from "@/lib/actions/projectsDeliveryPlan";
 import { QuickAddDialog } from "./quick-add-dialog";
 
 HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
@@ -179,5 +180,72 @@ describe("Quick add: paste from a spreadsheet", () => {
     fireEvent.change(within(d).getByLabelText("Pasted rows"), { target: { value: "a\tb" } });
     for (const sel of within(d).getAllByLabelText(/^Column \d/)) expect(sel.className).toMatch(/h-11/);
     expect(within(d).getByRole("button", { name: "Preview" }).className).toMatch(/h-11/);
+  });
+});
+
+describe("Quick add: the header hint must not cover the first buttons (Batch 3 repro)", () => {
+  // A native modal dialog gives initial focus to its first focusable element. That is the ⓘ beside the title, and focus opens an InfoHint, so the popover opens over the
+  // "How to add" buttons the moment the dialog opens; the first click lands on the popover and only dismisses it. Cause: components/ui/modal.tsx (shared; proposed patch is in
+  // the UI-1 notes for the lead). jsdom does not move focus on showModal, so the browser's step is done here by hand.
+  it("opening the dialog does not leave a hint popover open over the buttons", async () => {
+    // Behave like a browser: showModal() moves focus to the first focusable element inside the dialog.
+    const proto = HTMLDialogElement.prototype as unknown as { showModal?: () => void };
+    const prior = proto.showModal;
+    proto.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+      this.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")?.focus();
+    };
+    try {
+      const d = open();
+      expect(document.activeElement?.closest("[data-help-for]")).toBeNull();     // focus is not left on the hint
+      await waitFor(() => expect(screen.queryByTestId("info-hint-popover")).toBeNull());   // the blur closes it within a moment
+      expect(d).toBeTruthy();
+    } finally { proto.showModal = prior; }
+  });
+  it("once nothing is auto-focused, the first click on Paste from a spreadsheet switches mode", () => {
+    const d = open();
+    expect(screen.queryByTestId("info-hint-popover")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Paste from a spreadsheet" }));
+    expect(within(d).getByTestId("qa-paste-panel")).toBeTruthy();
+  });
+});
+
+describe("InfoHint inside a dialog (Batch 3: hover, focus, Escape, outside tap, touch)", () => {
+  const hint = (d: HTMLElement) => within(d).getByTestId("info-hint-add-several-requirements-at-once");
+  it("hover opens it INSIDE the dialog (above it, not behind) and leaving closes it", async () => {
+    const d = open();
+    fireEvent.pointerEnter(hint(d), { pointerType: "mouse" });
+    const pop = await screen.findByTestId("info-hint-popover");
+    expect(d.contains(pop)).toBe(true);
+    fireEvent.pointerLeave(hint(d), { pointerType: "mouse" });
+    await waitFor(() => expect(screen.queryByTestId("info-hint-popover")).toBeNull());
+  });
+  it("keyboard focus opens it, Escape closes the hint first and leaves the dialog open", async () => {
+    const d = open();
+    act(() => { hint(d).focus(); });
+    await screen.findByTestId("info-hint-popover");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("info-hint-popover")).toBeNull());
+    expect(d.hasAttribute("open")).toBe(true);
+  });
+  it("an outside tap closes it, and the tap's own click still reaches the control it landed on", async () => {
+    const d = open();
+    fireEvent.pointerEnter(hint(d), { pointerType: "mouse" });
+    await screen.findByTestId("info-hint-popover");
+    const target = within(d).getByRole("button", { name: "Paste from a spreadsheet" });
+    fireEvent.pointerDown(target, { pointerType: "touch" });
+    fireEvent.click(target);
+    await waitFor(() => expect(screen.queryByTestId("info-hint-popover")).toBeNull());
+    expect(within(d).getByTestId("qa-paste-panel")).toBeTruthy();                          // the first click worked
+  });
+  it("touch: a tap opens it, a second tap closes it, without submitting anything", async () => {
+    const d = open();
+    fireEvent.pointerDown(hint(d), { pointerType: "touch" });
+    fireEvent.click(hint(d));
+    await screen.findByTestId("info-hint-popover");
+    fireEvent.pointerDown(hint(d), { pointerType: "touch" });
+    fireEvent.click(hint(d));
+    await waitFor(() => expect(screen.queryByTestId("info-hint-popover")).toBeNull());
+    expect(addPlanLines).not.toHaveBeenCalled();
   });
 });

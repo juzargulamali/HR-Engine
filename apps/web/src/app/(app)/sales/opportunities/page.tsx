@@ -31,6 +31,7 @@ import {
 import { organisationLabel, type OppStatusFilter } from "@/lib/crm/reports";
 import { canEditOpportunity } from "@enginious-hr/domain";
 import { EnquirySidePanel } from "../_panel/enquiry-panel";
+import { AgencyGroups } from "./agency-groups";
 import { loadMyOpenHandovers } from "@/lib/crm/handover-attention-data";
 import { CurrencyTotals } from "../currency-totals";
 import type { BoardColumn } from "@/components/workspace/board";
@@ -71,7 +72,9 @@ export default async function EnquiriesPage({ searchParams }: { searchParams: Pr
   const owner = ownerRaw === "me" ? "me" : ctx.people.some((p) => p.id === ownerRaw) ? ownerRaw : "";
   const statusParam = firstParam(sp, "status");
   const status: OppStatusFilter = statusParam === "closed" || statusParam === "all" ? statusParam : "open";
-  const sort = parseSort(firstParam(sp, "sort"), ENQUIRY_SORT_KEYS, ENQUIRY_DEFAULT_SORT);
+  // "By agency" groups the table by the agency each enquiry came through. It sorts by agency and client so paging keeps a group together.
+  const byAgency = view === "table" && firstParam(sp, "group") === "agency";
+  const sort = byAgency ? { key: "party" as const, dir: "asc" as const } : parseSort(firstParam(sp, "sort"), ENQUIRY_SORT_KEYS, ENQUIRY_DEFAULT_SORT);
   const offered = ENQUIRY_ALL_COLUMNS.filter((c) => multiCompany || c !== "company");
   const cols = parseColumns(firstParam(sp, "cols"), offered, ENQUIRY_DEFAULT_COLUMNS);
   const need = parseNeed(firstParam(sp, "need"));
@@ -170,7 +173,10 @@ export default async function EnquiriesPage({ searchParams }: { searchParams: Pr
 
   const toolbar = (
     <ListToolbar search={{ value: q, placeholder: "Search title, reference, agency or client" }} filters={filters} resetKeys={["page"]}>
-      <ViewSwitch current={view} tableHref={here({ view: null })} boardHref={here({ view: "board" })} boardLabel="Board" />
+      <ViewSwitch current={view} tableHref={here({ view: null, group: null })} boardHref={here({ view: "board", group: null })} boardLabel="Board" />
+      {view === "table" ? (
+        <Link href={here({ group: byAgency ? null : "agency", page: null })} scroll={false} aria-pressed={byAgency} className={buttonVariants({ variant: byAgency ? "secondary" : "outline", size: "sm" })}>{byAgency ? "Plain list" : "By agency"}</Link>
+      ) : null}
       {view === "table" ? <ColumnsMenu columns={ENQUIRY_COLUMNS.filter((c) => offered.includes(c.id))} selected={cols} defaults={ENQUIRY_DEFAULT_COLUMNS} /> : null}
     </ListToolbar>
   );
@@ -241,7 +247,7 @@ export default async function EnquiriesPage({ searchParams }: { searchParams: Pr
       ) : view === "board" ? (
         <BoardView rows={rows} stages={list.stages} ctx={ctx} here={here} evidence={evidence} />
       ) : (
-        <TableView rows={rows} matched={list.matched} pageNo={pageNo} cols={cols} sort={sort} here={here} openId={openId} />
+        byAgency ? <AgencyGroups rows={rows} matched={list.matched} /> : <TableView rows={rows} matched={list.matched} pageNo={pageNo} cols={cols} sort={sort} here={here} openId={openId} />
       )}
       {panel}
     </div>

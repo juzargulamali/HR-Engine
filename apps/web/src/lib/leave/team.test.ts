@@ -26,7 +26,7 @@ describe("the team leave rows", () => {
     expect(a.balances).toEqual({ status: "ok", value: [{ code: "annual", days: 12.5 }, { code: "sick", days: 4 }] });
     expect(a.recovery).toEqual({ status: "ok", value: 1 });
     expect(rows.find((r) => r.id === "b")!.recovery).toEqual({ status: "ok", value: null });
-    expect(balancesText([{ code: "annual", days: 12.5 }, { code: "sick_leave", days: 4 }])).toBe("Annual 12.5 · Sick leave 4");
+    expect(balancesText([{ code: "annual", days: 12.5 }, { code: "sick_leave", days: 4 }])).toBe("Annual Leave 12.5 · Sick Leave 4");
     expect(balancesText([])).toBe("—");
   });
   it("finds the next approved leave: today when away now, never a leave that is over", () => {

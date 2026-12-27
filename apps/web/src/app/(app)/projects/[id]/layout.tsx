@@ -52,11 +52,14 @@ export default async function ProjectLayout({ children, params }: { children: Re
   let discussion: { unread: string | null } | null = null;
   if (chat.state === "not_installed") {
     const supabase = await createClient();
-    const { data } = await supabase.rpc("proj_unread_counts");
+    const { data, error } = await supabase.rpc("proj_unread_counts");
     const row = (data ?? []).find((r) => r.project_id === id);
-    discussion = { unread: row && row.unread > 0 ? (row.unread > 99 ? "99+" : String(row.unread)) : null };
+    // A failed read is "?", never "no unread".
+    discussion = { unread: error ? "?" : row && row.unread > 0 ? (row.unread > 99 ? "99+" : String(row.unread)) : null };
   }
-  const chatUnread = chat.state === "ready" ? ((await loadProjectUnread())?.get(id) ?? 0) : 0;
+  const chatUnreadRead = chat.state === "ready" ? await loadProjectUnread() : undefined;
+  const chatUnread = chatUnreadRead?.get(id) ?? 0;
+  const chatUnreadUnknown = chat.state === "ready" && chatUnreadRead === null;     // the read failed: the button says so rather than look like zero
   // The Budget tab: only where the module's own access rules let this person in (the Project Manager, or Finance / view access in the owning company).
   const budgetAccess = view.level === "details" ? await loadProjectBudgetAccess(id) : { can_open: false };
   // The accepted brief stays reachable from the project it created (one small read; row-level security decides whether this person may open it, and a failed or empty read just hides the link).
@@ -109,7 +112,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
           </>
         }
       >
-        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} compact className="min-h-9 border-transparent px-2 text-muted-foreground hover:text-foreground max-sm:min-w-10 max-sm:justify-center max-sm:px-2.5" /> : null}
+        {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} unreadUnknown={chatUnreadUnknown} compact className="min-h-9 border-transparent px-2 text-muted-foreground hover:text-foreground max-sm:min-w-10 max-sm:justify-center max-sm:px-2.5" /> : null}
         {view.level === "details" ? (
           <ManageMenu projectId={id} projectName={project.name} items={items} editable={editable} moves={moves} currentStatusLabel={projectStatusLabel(project.status)} />
         ) : null}

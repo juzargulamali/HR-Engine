@@ -5,8 +5,8 @@ import { z } from "zod";
 import { canManageEmployeeDocuments, canManageIdentityDocuments } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-import { discardHrUpload, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
-import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type DeclaredFile, type PrepareUploadResult } from "@/lib/upload-rules";
+import { discardHrUpload, evidenceOf, readBackHrUpload, repeatIsThisFile, rowIdFor, signHrUpload, type FinalEvidence } from "@/lib/hr-upload-server";
+import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, UPLOAD_STALE_FILE, validateUploadMeta, type DeclaredFile, type PrepareUploadResult } from "@/lib/upload-rules";
 import { missingForType, ruleForKey, storedCode } from "@/lib/hr/document-types";
 import type { ActionState } from "./companies";
 
@@ -42,7 +42,7 @@ const documentPath = (companyId: string, employeeId: string, code: string, submi
  * Step 1 of adding a document with a file (see addDocument). Nothing is recorded here: it only authorises, checks the declared file and hands back the one-time upload link
  * (or, on a retry whose file is already stored, says so with no link).
  */
-export async function prepareDocumentUpload(input: { employeeId: string; typeKey: string; submissionId: string; name: string; size: number; type: string }): Promise<PrepareUploadResult> {
+export async function prepareDocumentUpload(input: { employeeId: string; typeKey: string; submissionId: string; name: string; size: number; type: string; sha256?: string }): Promise<PrepareUploadResult> {
   const employeeId = uuid.safeParse(input.employeeId);
   if (!employeeId.success) return { error: "That employee could not be identified. Reload the page and try again." };
   const submission = uuid.safeParse(input.submissionId);
@@ -60,7 +60,7 @@ export async function prepareDocumentUpload(input: { employeeId: string; typeKey
   const allowed = rule.store === "identity" ? canManageIdentityDocuments(session.grants, employee.company_id) : canManageEmployeeDocuments(session.grants, employee.company_id);
   if (!allowed) return { error: "Only an HR Admin of this employee's company can add documents." };
 
-  return signHrUpload(storeFor(rule).bucket, documentPath(employee.company_id, employeeId.data, storedCode(rule), submission.data, input.name));
+  return signHrUpload(storeFor(rule).bucket, documentPath(employee.company_id, employeeId.data, storedCode(rule), submission.data, input.name), input);
 }
 
 /**
@@ -133,7 +133,8 @@ export async function addDocument(_prev: AddDocumentState, formData: FormData): 
   // A repeat of a submission that was already saved returns that row instead of adding a second one.
   if (filePath) {
     const { data: again } = await supabase.from(table).select("id").eq("employee_id", employeeId.data).eq("file_path", filePath).maybeSingle();
-    if (again) return { error: null, saved: { id: again.id, label: rule.label, existing: true } };
+    const evidence = evidenceOf((k) => formData.get(k));
+    if (again && (await repeatIsThisFile(bucket, filePath, file!, evidence))) return { error: null, saved: { id: again.id, label: rule.label, existing: true } };
   } else if (rule.store === "identity") {
     const since = new Date(Date.now() - RETRY_WINDOW_MS).toISOString();
     let q = supabase.from("identity_documents").select("id").eq("employee_id", employeeId.data).eq("document_type", code).eq("document_number", number).eq("created_by", session.userId).gte("created_at", since);
@@ -144,13 +145,15 @@ export async function addDocument(_prev: AddDocumentState, formData: FormData): 
 
   // The browser has already sent the file to private storage: check what really arrived before anything points at it.
   if (file && filePath) {
-    const checked = await readBackHrUpload(bucket, filePath, file);
-    if (checked.error) return { error: checked.error };
+    const checked = await readBackHrUpload(bucket, filePath, file, evidenceOf((k) => formData.get(k)));
+    if (checked.error) return refusalOf(checked);
   }
 
+  // a saved file's row id comes from its stored key: the primary key is the atomic "one row per stored file" rule (a simultaneous save of the same submission cannot add a second row)
+  const rowId = filePath ? { id: rowIdFor(table, employeeId.data, filePath) } : {};
   const row = rule.store === "identity"
-    ? { employee_id: employeeId.data, document_type: code, document_number: number, expiry_date: expiry, file_path: filePath, created_by: session.userId }
-    : { employee_id: employeeId.data, document_type: code, file_path: filePath as string, expiry_date: expiry };
+    ? { ...rowId, employee_id: employeeId.data, document_type: code, document_number: number, expiry_date: expiry, file_path: filePath, created_by: session.userId }
+    : { ...rowId, employee_id: employeeId.data, document_type: code, file_path: filePath as string, expiry_date: expiry };
   const { data: created, error } = await supabase.from(table).insert(row as never).select("id").maybeSingle();
   if (error || !created) {
     if (filePath) {
@@ -189,7 +192,7 @@ async function loadIdentityTarget(documentId: string) {
  * Step 1 of "Attach file" on an existing identity document that has none (Documents tab). Authorises the HR Admin of the employee's company from the document's own employee,
  * never from the browser; refuses a document that already has a different file. The path is the same company/employee/type/submission-name convention as an added document.
  */
-export async function prepareIdentityFileUpload(input: { documentId: string; submissionId: string; name: string; size: number; type: string }): Promise<PrepareUploadResult> {
+export async function prepareIdentityFileUpload(input: { documentId: string; submissionId: string; name: string; size: number; type: string; sha256?: string }): Promise<PrepareUploadResult> {
   const documentId = uuid.safeParse(input.documentId);
   const submission = uuid.safeParse(input.submissionId);
   if (!documentId.success) return { error: "That document was not found." };
@@ -200,7 +203,7 @@ export async function prepareIdentityFileUpload(input: { documentId: string; sub
   if (target.error) return { error: target.error };
   const path = documentPath(target.companyId, target.doc.employee_id, target.doc.document_type, submission.data, input.name);
   if (target.doc.file_path && target.doc.file_path !== path) return { error: "This document already has a file attached." };
-  return signHrUpload("identity-documents", path);
+  return signHrUpload("identity-documents", path, input);
 }
 
 /**
@@ -208,7 +211,7 @@ export async function prepareIdentityFileUpload(input: { documentId: string; sub
  * still empty. A repeat for a file that is already attached succeeds without changing anything; a file that fails a check, or a row that already got a different file, deletes
  * the uploaded file again.
  */
-export async function attachIdentityFile(input: { documentId: string; submissionId: string; name: string; size: number; type: string }): Promise<AttachFileState> {
+export async function attachIdentityFile(input: { documentId: string; submissionId: string; name: string; size: number; type: string; attemptId?: string; fileSha256?: string }): Promise<AttachFileState> {
   const documentId = uuid.safeParse(input.documentId);
   const submission = uuid.safeParse(input.submissionId);
   if (!documentId.success) return { error: "That document was not found." };
@@ -220,11 +223,12 @@ export async function attachIdentityFile(input: { documentId: string; submission
   const { supabase, doc } = target;
 
   const path = documentPath(target.companyId, doc.employee_id, doc.document_type, submission.data, input.name);
-  if (doc.file_path === path) return { error: null, attached: true };
-  if (doc.file_path) return { error: "This document already has a file attached." };
+  const evidence: FinalEvidence = evidenceOf((k) => (k === "attemptId" ? input.attemptId : k === "fileSha256" ? input.fileSha256 : undefined));
+  if (doc.file_path === path && (await repeatIsThisFile("identity-documents", path, input, evidence))) return { error: null, attached: true };
+  if (doc.file_path) return doc.file_path === path ? refusalOf({ error: UPLOAD_STALE_FILE, startAgain: true }) : { error: "This document already has a file attached." };
 
-  const checked = await readBackHrUpload("identity-documents", path, input);
-  if (checked.error) return { error: checked.error };
+  const checked = await readBackHrUpload("identity-documents", path, input, evidence);
+  if (checked.error) return refusalOf(checked);
 
   const { data: updated, error } = await supabase.from("identity_documents").update({ file_path: path }).eq("id", doc.id).is("file_path", null).select("id");
   if (error || !updated || updated.length === 0) {

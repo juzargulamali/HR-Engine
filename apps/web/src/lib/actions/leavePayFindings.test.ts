@@ -8,13 +8,17 @@ const redirects: string[] = [];
 vi.mock("next/navigation", () => ({ redirect: (to: string) => { redirects.push(to); throw new Error(`REDIRECT ${to}`); } }));
 const calls: { fn: string; args: Record<string, unknown> }[] = [];
 let answer: { data?: unknown; error?: { message: string; hint?: string } | null } = { data: {}, error: null };
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc: async (fn: string, args: Record<string, unknown>) => { calls.push({ fn, args }); return answer; } }) }));
+let findingRow: { data: unknown; error: unknown } | "throws" = { data: null, error: null };
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
+  rpc: async (fn: string, args: Record<string, unknown>) => { calls.push({ fn, args }); return answer; },
+  from: (table: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => { calls.push({ fn: `read:${table}`, args: {} }); if (findingRow === "throws") throw new Error("down"); return findingRow; } }) }) }),
+}) }));
 
 import { confirmLeavePayFindingAsHr, resolveLeavePayFinding, withdrawCarriedCorrection } from "./leavePayFindings";
 
 const F = "11111111-1111-4111-8111-111111111111";
 const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
-beforeEach(() => { calls.length = 0; redirects.length = 0; answer = { data: {}, error: null }; });
+beforeEach(() => { findingRow = { data: null, error: null }; calls.length = 0; redirects.length = 0; answer = { data: {}, error: null }; });
 
 describe("resolveLeavePayFinding (Finance)", () => {
   it("a verified recovery: only what was typed is sent; the notice follows the database's answer (carried, waiting for HR, or settled)", async () => {
@@ -60,6 +64,32 @@ describe("resolveLeavePayFinding (Finance)", () => {
     answer = { data: null, error: { message: "relation internal_x does not exist" } };
     expect(await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional" }))).toEqual({ error: "Could not save this. Nothing was changed. Reload the page and try again." });
     expect(redirects).toEqual([]);
+  });
+});
+
+describe("a stale repeat of a settled finding", () => {
+  const dbWords = "This finding for 2041-04 was already settled, differently from what was sent now. The first settlement stands and nothing was changed. Refresh to see it.";
+  beforeEach(() => { answer = { data: null, error: { message: dbWords, hint: "finding_already_settled" } }; });
+  it("the same choice sent again is told it is already settled, with the next safe step, not that it was settled differently", async () => {
+    findingRow = { data: { status: "settled", resolution: { finding: "no_difference", reason: "Fictional first reason" } }, error: null };
+    const r = await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional second reason" }));
+    expect(r.error).toMatch(/already settled, with the same choice\. Nothing was changed.*Refresh/);
+    expect(r.error).toContain("2041-04");
+    expect(r.error).not.toMatch(/differently/);
+    expect(redirects).toEqual([]);
+  });
+  it("a genuinely different decision keeps the database's own words", async () => {
+    findingRow = { data: { status: "settled", resolution: { finding: "underpaid" } }, error: null };
+    expect((await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional" }))).error).toBe(dbWords);
+  });
+  it("an unreadable finding keeps the database's own words, and the read happens only for this refusal", async () => {
+    findingRow = "throws";
+    expect((await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional" }))).error).toBe(dbWords);
+    findingRow = { data: null, error: { message: "x" } };
+    expect((await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional" }))).error).toBe(dbWords);
+    calls.length = 0; answer = { data: null, error: { message: "relation x" } };
+    await resolveLeavePayFinding({ error: null }, form({ findingId: F, finding: "no_difference", reason: "Fictional" }));
+    expect(calls.map((c) => c.fn)).toEqual(["leave_pay_finding_resolve"]);
   });
 });
 

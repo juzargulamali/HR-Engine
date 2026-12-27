@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/m365/commercial-private", () => ({ storedLookup: async () => "none", storedOpen: async () => ({ url: null, error: "x" }), storedEnd: async () => true, storedPictureAddress: async () => ({ state: "none" }), readStoredBytes: async (_b: string, _p: string, legacy: () => Promise<Uint8Array | null>) => legacy() }));
 const rpc = vi.fn(); const sign = vi.fn();
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ storage: { from: () => ({ createSignedUrl: sign }) } }) }));

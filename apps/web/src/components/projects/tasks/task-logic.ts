@@ -254,6 +254,8 @@ export function nextStep(i: NextStepInput): { text: string; forViewer: boolean }
     return { text: `Blocked${i.blockedReason ? `: ${i.blockedReason}` : " (no reason recorded)"}. ${who}${i.unblockAction ? `: ${i.unblockAction}` : ""}.`, forViewer: i.viewerIsUnblocker || (!i.unblockOwnerName && i.role === "manager") };
   }
   if (i.status === "ready_for_review") {
+    // The Project Manager's own reviewed work: nobody completes their own work, so the next step is named (a lead, the acting PM or a founder), and withdrawing it stays available. No access is widened.
+    if (i.viewerIsAssignee && i.role === "manager") return { text: "You sent this for review, and you cannot accept your own work. Ask a team lead, the acting Project Manager or a founder to review it. You can also withdraw it from review to keep working.", forViewer: false };
     if (i.viewerIsAssignee) return { text: "You sent this for review. A team lead or the Project Manager decides; there is nothing for you to do until then.", forViewer: false };
     if (i.role === "manager" || i.role === "head") return { text: "Waiting for your review: accept it or request changes.", forViewer: true };
     return { text: "Waiting for a review by the team lead or the Project Manager.", forViewer: false };

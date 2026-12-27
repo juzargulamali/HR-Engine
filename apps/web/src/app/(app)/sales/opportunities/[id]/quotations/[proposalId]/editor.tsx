@@ -10,8 +10,8 @@ import {
   saveQuotationSection, setQuotationLineImage,
 } from "@/lib/actions/quotations";
 import type { ActionState } from "@/lib/actions/companies";
-import { finalizeCrmUpload, prepareCrmUpload } from "@/lib/actions/crmFiles";
-import { createClient } from "@/lib/supabase/client";
+import { prepareCrmUpload } from "@/lib/actions/crmFiles";
+import { finishPreparedCrmFile, sendPreparedCrmFile } from "../../use-crm-upload";
 import { applyWritten, buildDraftPayload, initialDetails, isBlankNewRow, isRowDirty, liveCalc, rowIssue, rowsFromServer, savedDetails, splitRows, type DetailsState, type NotesState, type RowState } from "@/lib/crm/quotations/builder-state";
 import { createSaveQueue, type SaveOutcome } from "@/lib/crm/quotations/save-queue";
 import { toVat, type QuotationHeader, type QuotationLineRow, type QuotationSectionRow, type RecipientSuggestion, type VatChoiceRow } from "@/lib/crm/quotations/model";
@@ -198,10 +198,10 @@ export function EstimateBuilder(p: BuilderProps) {
       const prepared = await prepareCrmUpload({ opportunityId: p.ids.opportunityId, name: file.name, size: file.size, type: file.type, purpose: "proposal", label: "Estimate item photo" });
       if (prepared.error !== null) return prepared.error;
       onPhase("Uploading privately…");
-      const { error: up } = await createClient().storage.from("crm-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
-      if (up) return "The upload did not complete. Check your connection, then try again.";
+      const up = await sendPreparedCrmFile(prepared, file);
+      if (up) return up;
       onPhase("Checking the file's contents…");
-      const done = await finalizeCrmUpload(prepared.intentId);
+      const done = await finishPreparedCrmFile(prepared, { opportunityId: p.ids.opportunityId, file, purpose: "proposal", label: "Estimate item photo" });
       if (done.error || !done.fileId) return done.error ?? "The photo could not be added. Try again.";
       const fileId = done.fileId;
       await early;

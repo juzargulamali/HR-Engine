@@ -169,7 +169,7 @@ export function RunActions({
           </p>
         ) : null}
         {canPrepareReplacement && !pending ? (
-          <p className="text-sm text-muted-foreground">This run was returned and stays on record with its decisions and its reason. Only one replacement can be prepared for it. If one already exists, this opens it.</p>
+          <p className="text-sm text-muted-foreground">This returned run stays on record with its decisions and reason. One replacement can be prepared; if it exists, this opens it.</p>
         ) : null}
         {isDraft && unchecked ? (
           <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Not checked yet.</span> The lines of this draft were never generated, or generating them did not finish, so it cannot be submitted. Use &quot;Re-check for new lines&quot;, then submit.</p>

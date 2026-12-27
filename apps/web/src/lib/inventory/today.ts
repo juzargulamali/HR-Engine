@@ -285,6 +285,8 @@ export const requestRows = (rs: readonly RequestInput[], ctx: BuildContext): Que
 
 export interface HeldUnitInput {
   id: string; code: string; itemName: string; condition: string; locationName: string | null;
+  /** The unit's home warehouse, ONLY when it is somewhere else (home_location_id is null at home) and the viewer may read that warehouse. */
+  homeName?: string | null;
   /** Live requests that still hold a reservation on this unit (it became held after it was reserved), or null when that could not be read. */
   reservedFor: { requestId: string; code: string }[] | null;
 }
@@ -299,8 +301,8 @@ export function heldRows(units: readonly HeldUnitInput[]): QueueRow[] {
     const reserved = u.reservedFor ?? [];
     return {
       id: `held:${u.id}`, kind: "held", title: `${u.itemName} ${u.code} is held for checking`,
-      forWhom: `${HELD_WORDS[u.condition] ?? u.condition} · ${u.locationName ?? "in a warehouse"} · not available until it is checked`,
-      when: null, zone: "UTC", whenLabel: "No date: waiting for a check", late: false,
+      forWhom: `${HELD_WORDS[u.condition] ?? u.condition} · ${u.locationName ?? "in a warehouse"}${u.homeName && u.homeName !== u.locationName ? ` (home: ${u.homeName})` : ""} · not available until it is checked`,
+      when: null, zone: "UTC", whenLabel: "No date", late: false,
       facts: reserved.length > 0
         ? [{ text: `Reserved for request ${reserved.map((r) => r.code).join(", ")}: it needs a replacement before it can be sent`, tone: "warn" as const }]
         : u.reservedFor === null ? [{ text: "Whether a request still holds a reservation on it could not be read" }] : [],

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+// The mode switch (row 102) is its own tested unit (m365/storage-mode.test.ts, the rls file): here it answers "legacy" unless a test sets it, so the rest of this file exercises the unchanged old path.
+const msMode = vi.hoisted(() => ({ value: "legacy" as "legacy" | "microsoft_only" | "unreadable" }));
+vi.mock("@/lib/m365/storage-mode", async (orig) => ({ ...(await orig<typeof import("@/lib/m365/storage-mode")>()), legacyWriteRefusal: async () => (msMode.value === "legacy" ? null : msMode.value === "microsoft_only" ? "MS_ONLY" : "UNKNOWN") }));
 type AnyFn = (...a: unknown[]) => unknown;
 const rpc = vi.fn<AnyFn>();
 const remove = vi.fn<AnyFn>();
@@ -9,7 +12,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc, storag
 
 import { purgeExpiredUploads } from "./upload-cleanup";
 
-beforeEach(() => { rpc.mockReset(); remove.mockReset().mockResolvedValue({ error: null }); buckets.length = 0; });
+beforeEach(() => { msMode.value = "legacy"; rpc.mockReset(); remove.mockReset().mockResolvedValue({ error: null }); buckets.length = 0; });
 
 describe("purgeExpiredUploads", () => {
   it("removes the quarantine copy of every swept intent, and the real-bucket copy only when validated but never registered", async () => {
@@ -37,5 +40,13 @@ describe("purgeExpiredUploads", () => {
   it("surfaces a failed sweep instead of hiding it", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "boom" } });
     await expect(purgeExpiredUploads()).rejects.toThrow(/boom/);
+  });
+});
+
+describe("Microsoft-only mode (row 102)", () => {
+  it.each(["microsoft_only", "unreadable"] as const)("(%s) the sweep removes nothing from Storage and leaves the intents unswept for later", async (mode) => {
+    msMode.value = mode;
+    expect(await purgeExpiredUploads()).toEqual({ intentsSwept: 0, quarantineObjectsRemoved: 0, orphanedValidatedRemoved: 0, failures: 0 });
+    expect(rpc).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
   });
 });

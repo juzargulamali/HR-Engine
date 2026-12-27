@@ -1,5 +1,7 @@
 "use server";
 
+import { legacyWriteRefusal, readStorageMode } from "@/lib/m365/storage-mode";
+import { projMsFinalise, projMsPrepare, storedEnd, storedLookup, storedOpen } from "@/lib/m365/commercial-private";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fileExtension, inspectCrmFileBytes, sanitizeCrmFileName, validateCrmFileMeta, CRM_MAX_FILE_BYTES } from "@enginious-hr/domain";
@@ -21,7 +23,14 @@ type S = ProjectActionState;
  * size and leading bytes, moves a passing file into the private bucket and registers it from the intent's own stored values).
  * Nobody can read a file that has not been validated, and every download re-checks access through RLS.
  */
-export type PrepareProjectUploadResult = { error: string } | { error: null; intentId: string; path: string; token: string };
+export type PrepareProjectUploadResult =
+  | { error: string }
+  | { error: null; intentId: string; path: string; token: string }
+  /** Microsoft-only mode: the browser sends the file straight to this Microsoft upload session (null = already there). `intentId` is the one-time submission id the finalise step needs. */
+  | { error: null; provider: "microsoft"; intentId: string; session: { address: string; expiresAt?: string | null } | null };
+/** What the browser hands back at the finalise step in Microsoft-only mode (re-checked by the server against the real file). */
+export type MicrosoftProjectFinalise = { projectId: string; name: string; size: number; type: string; purpose: string; restricted: boolean; label?: string };
+const PROJECT_WORKING_FOLDER_MESSAGE = "This kind of file is kept in the project's Microsoft folder, and this project has no folder set up yet. Ask an administrator to set it up. Nothing was uploaded.";
 
 /** Which upload the screen offers for this project: Microsoft ('cloud') or the existing private upload ('legacy'). 'unknown' = could not be checked (say so; offer nothing). Database answer only. */
 export async function getProjectUploadRoute(projectId: string): Promise<{ route: "cloud" | "legacy" | "unknown" }> {
@@ -43,6 +52,16 @@ export async function prepareProjectUpload(input: { projectId: string; name: str
     if (route === "cloud") return { error: PROJECT_CLOUD_MESSAGE };
     if (route === "unknown") return { error: ROUTE_UNKNOWN_MESSAGE };
   }
+  // Microsoft-only mode (row 102): restricted files and evidence go to the restricted commercial library through the shared private-record service; the old path writes to Supabase Storage, so it
+  // refuses before an intent exists or an upload address is signed (an unreadable mode refuses too). Plain documents have no old-store path: they are kept in the project's Microsoft folder.
+  const mode = await readStorageMode(createAdminClient() as never);
+  if (mode === "microsoft_only") {
+    const isPrivate = Boolean(input.restricted) || ["completion_evidence", "feedback_evidence"].includes(purpose.data);
+    if (!isPrivate) return { error: PROJECT_WORKING_FOLDER_MESSAGE };
+    return projMsPrepare({ projectId: projectId.data, purpose: purpose.data, restricted: Boolean(input.restricted), declared: { name: input.name, size: input.size, type: input.type } });
+  }
+  const refused = await legacyWriteRefusal(createAdminClient() as never);
+  if (refused) return { error: refused };
   const { data, error } = await supabase.rpc("proj_create_upload_intent", {
     p_project_id: projectId.data, p_original_name: input.name, p_mime_type: input.type, p_size_bytes: input.size,
     p_safe_name: sanitizeCrmFileName(input.name), p_purpose: purpose.data, p_label: input.label?.trim() || null, p_restricted: Boolean(input.restricted),
@@ -64,8 +83,18 @@ async function rejectUpload(intentId: string, quarantinePath: string, reason: st
   return { error: reason };
 }
 
-export async function finalizeProjectUpload(intentId: string): Promise<S> {
+export async function finalizeProjectUpload(intentId: string, microsoft?: MicrosoftProjectFinalise): Promise<S> {
   if (!uuid.safeParse(intentId).success) return { error: "Missing upload." };
+  if (microsoft && (await readStorageMode(createAdminClient() as never)) === "microsoft_only") {
+    const m = z.object({ projectId: uuid, name: z.string().min(1).max(200), size: z.number().int().positive(), type: z.string().min(1).max(120), purpose: purposeSchema, restricted: z.boolean(), label: z.string().max(200).optional() }).safeParse(microsoft);
+    if (!m.success) return { error: "The file details were not complete. Start the upload again." };
+    const done = await projMsFinalise(intentId, { projectId: m.data.projectId, purpose: m.data.purpose, restricted: m.data.restricted, label: m.data.label, declared: { name: m.data.name, size: m.data.size, type: m.data.type } });
+    if (done.error !== null) return { error: done.error };
+    refreshProjects(m.data.projectId);
+    return ok(done.fileId ?? undefined);
+  }
+  const refusedNow = await legacyWriteRefusal(createAdminClient() as never);        // an intent started before the switch cannot finish into Supabase Storage
+  if (refusedNow) return { error: refusedNow };
   const supabase = await createClient();
   const { data: rows } = await supabase.rpc("proj_get_upload_intent", { p_intent_id: intentId });
   const intent = rows?.[0];
@@ -118,7 +147,12 @@ export async function removeProjectFile(fileId: string): Promise<S> {
   const { data: file } = await supabase.from("proj_files").select("project_id").eq("id", fileId).maybeSingle();
   const { data: path, error } = await supabase.rpc("proj_remove_file", { p_file_id: fileId });
   if (error) return { error: friendlyProjectError(error.message) };
-  if (path) await createAdminClient().storage.from(BUCKET).remove([path]);
+  if (path) {
+    // The record is gone (the database decided). A Microsoft reference then stops being current; an old object is removed only while the mode is legacy, and is otherwise left in place.
+    const inMs = await storedLookup("proj-files", path);
+    if (inMs !== "none" && inMs !== "unreadable") { if (!(await storedEnd(inMs, path))) return { error: "The file was removed from the project, but its stored copy could not be closed out just now. Tell an administrator so it is tidied up." }; }
+    else if (inMs === "none" && !(await legacyWriteRefusal(createAdminClient() as never))) await createAdminClient().storage.from(BUCKET).remove([path]);
+  }
   if (file) revalidatePath(`/projects/${file.project_id}`, "layout");
   return { error: null };
 }
@@ -131,6 +165,9 @@ export async function getProjectFileUrl(fileId: string): Promise<{ url: string |
   if (!file || file.deleted_at) return { url: null, error: "File not found." };
   if (file.url) return { url: file.url, error: null };
   if (!file.storage_path) return { url: null, error: "File not found." };
+  const inMs = await storedLookup("proj-files", file.storage_path);        // a Microsoft copy first; unreadable refuses; only a file with NO reference is read from the old store
+  if (inMs === "unreadable") return { url: null, error: "The file could not be opened just now. Try again." };
+  if (inMs !== "none") return storedOpen(inMs, file.storage_path);
   const { data, error } = await createAdminClient().storage.from(BUCKET).createSignedUrl(file.storage_path, 60, { download: file.original_name ?? true });
   if (error || !data) return { url: null, error: "The file could not be opened." };
   return { url: data.signedUrl, error: null };

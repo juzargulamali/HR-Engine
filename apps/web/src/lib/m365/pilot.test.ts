@@ -153,6 +153,7 @@ describe("abandoned-upload cleanup: remove only what nothing refers to; keep a r
     const recs: Rec[] = []; const objects = new Set<string>(); const removed: string[] = []; const calls: string[] = [];
     const adm = {
       rpc: async (fn: string, a: Record<string, unknown>) => {
+        if (fn === "file_storage_microsoft_only") return { data: false, error: null };   // legacy mode (row 102); calls below are the sweep's own
         calls.push(fn); const path = String(a.p_path ?? "");
         if (fn === "crm_file_orphan_pending") return o.pendingFails ? { data: null, error: { message: "db" } } : { data: recs.filter((r) => r.state === "pending" || (r.state === "removed" && r.due)).map((r) => ({ storage_path: r.path, state: r.state })), error: null };
         if (fn === "crm_file_orphan_check") {

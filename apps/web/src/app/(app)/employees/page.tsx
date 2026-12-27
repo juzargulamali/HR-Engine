@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { EmploymentStatusBadge } from "@/components/hr/status";
+import { listHeading } from "./list-heading";
 import { ClickableRow } from "@/components/workspace/clickable-row";
 import { RememberList } from "@/components/workspace/list-memory";
 import { ListToolbar } from "@/components/workspace/list-toolbar";
@@ -194,7 +195,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
       <Card>
         <CardHeader>
           <CardTitle>
-            {showDeleted ? "All employees (including deleted)" : "Active employees"}
+            {listHeading(showDeleted, status)}
             {total != null ? ` (${total} total)` : ""}
           </CardTitle>
         </CardHeader>

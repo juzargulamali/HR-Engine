@@ -38,7 +38,7 @@ export function HandoverDecision({ handoverId, hasTechnologies = false }: { hand
           <p className="mt-1.5">The brief is kept as it was agreed: later changes in Sales do not overwrite it.</p>
         </InfoHint>
       </p>
-      <p className="mt-0.5 text-sm text-muted-foreground">Accepting creates the project from this brief, with you as Project Manager, and opens its Project Plan. Sales is notified in the app. If you press it twice, or try again after a slow connection, the same project opens: a second one is never created.</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">Accepting creates the project from this brief, with you as Project Manager, and opens its Tracker. Sales is notified in the app. If you press it twice, or try again after a slow connection, the same project opens: a second one is never created.</p>
       {asking ? (
         <div className="mt-3">
           <ActionForm action={requestHandoverClarification} submitLabel="Send question to Sales" variant="outline" secondary={<button type="button" onClick={() => setAsking(false)} className="text-sm underline underline-offset-2">Cancel</button>}>

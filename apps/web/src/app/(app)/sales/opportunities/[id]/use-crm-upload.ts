@@ -2,7 +2,8 @@
 
 import { useCallback, useState } from "react";
 import { CRM_ALLOWED_FILE_SUMMARY, validateCrmFileMeta } from "@enginious-hr/domain";
-import { finalizeCrmUpload, prepareCrmUpload } from "@/lib/actions/crmFiles";
+import { finalizeCrmUpload, prepareCrmUpload, type PrepareUploadResult } from "@/lib/actions/crmFiles";
+import { UploadError, uploadFileToSession } from "@/lib/m365/upload-client";
 import { createClient } from "@/lib/supabase/client";
 
 /**
@@ -21,6 +22,24 @@ export const UPLOAD_PHASE_TEXT: Record<UploadPhase, string> = { idle: "", checki
 /** `fileId` is the registered file (null only if the server did not return it: the file is then on the enquiry all the same). */
 export type UploadResult = { error: string } | { error: null; fileId: string | null };
 
+/**
+ * Sends the bytes of a prepared upload where the server said: straight to the Microsoft upload session (Microsoft-only mode) or to the private quarantine bucket (the older path). null = sent.
+ * The same two steps serve "Add a file", "Add proposal version" and the estimate item photo.
+ */
+export async function sendPreparedCrmFile(prepared: Extract<PrepareUploadResult, { error: null }>, file: File): Promise<string | null> {
+  if ("provider" in prepared) {
+    if (!prepared.session) return null;                      // already there (a retry): nothing to send
+    try { await uploadFileToSession(file, prepared.session); return null; } catch (e) { return e instanceof UploadError ? e.message : "The upload did not complete. Check your connection and try again."; }
+  }
+  const { error } = await createClient().storage.from("crm-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
+  return error ? "The upload did not complete. Check your connection and try again." : null;
+}
+/** The finalise call for either path (the Microsoft path hands back the file's declared details, which the server re-checks against the real file). */
+export function finishPreparedCrmFile(prepared: Extract<PrepareUploadResult, { error: null }>, input: { opportunityId: string; file: File; purpose: string; label: string }) {
+  if (!("provider" in prepared)) return finalizeCrmUpload(prepared.intentId);
+  return finalizeCrmUpload(prepared.intentId, { opportunityId: input.opportunityId, name: input.file.name, size: input.file.size, type: input.file.type, purpose: input.purpose, label: input.label || undefined });
+}
+
 export async function uploadCrmFile(input: { opportunityId: string; file: File | null; purpose: string; label: string }, onPhase: (p: UploadPhase) => void = () => {}): Promise<UploadResult> {
   const { file } = input;
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a file to upload." };
@@ -31,10 +50,10 @@ export async function uploadCrmFile(input: { opportunityId: string; file: File |
     const prepared = await prepareCrmUpload({ opportunityId: input.opportunityId, name: file.name, size: file.size, type: file.type, purpose: input.purpose, label: input.label });
     if (prepared.error !== null) return { error: prepared.error };
     onPhase("uploading");
-    const { error: uploadError } = await createClient().storage.from("crm-quarantine").uploadToSignedUrl(prepared.path, prepared.token, file, { contentType: file.type });
-    if (uploadError) return { error: "The upload did not complete. Check your connection and try again." };
+    const sendError = await sendPreparedCrmFile(prepared, file);
+    if (sendError) return { error: sendError };
     onPhase("verifying");
-    const result = await finalizeCrmUpload(prepared.intentId);
+    const result = await finishPreparedCrmFile(prepared, { opportunityId: input.opportunityId, file, purpose: input.purpose, label: input.label });
     if (result.error) return { error: result.error };
     return { error: null, fileId: result.fileId ?? null };
   } catch {

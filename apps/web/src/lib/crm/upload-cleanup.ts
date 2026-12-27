@@ -1,4 +1,5 @@
 import "server-only";
+import { legacyWriteRefusal } from "@/lib/m365/storage-mode";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface UploadCleanupResult {
@@ -16,6 +17,8 @@ export interface UploadCleanupResult {
  */
 export async function purgeExpiredUploads(): Promise<UploadCleanupResult> {
   const admin = createAdminClient();
+  // Microsoft-only mode (row 102): no Supabase Storage delete either. The sweep waits (intents stay unswept) until the mode is legacy again; nothing is lost.
+  if (await legacyWriteRefusal(admin as never)) return { intentsSwept: 0, quarantineObjectsRemoved: 0, orphanedValidatedRemoved: 0, failures: 0 };
   const { data, error } = await admin.rpc("crm_expire_upload_intents");
   if (error) throw new Error(`crm_expire_upload_intents failed: ${error.message}`);
   const out: UploadCleanupResult = { intentsSwept: 0, quarantineObjectsRemoved: 0, orphanedValidatedRemoved: 0, failures: 0 };

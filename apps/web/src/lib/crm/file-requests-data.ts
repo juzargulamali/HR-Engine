@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 
@@ -7,7 +8,10 @@ export type FileRequestState = "awaiting_client" | "received" | "needs_revision"
 export interface FileRequest { id: string; label: string; kind: string; state: FileRequestState; ownerId: string | null; nextAction: string | null; fileId: string | null; fileGone: boolean; updatedAt: string; /** The version of what the row says; the database refuses a change or removal made from an older one. */ revision: number }
 export type FileRequestsResult = { kind: "ok"; requests: FileRequest[] } | { kind: "failed" };
 
-export async function loadFileRequests(opportunityId: string, client?: SupabaseClient): Promise<FileRequestsResult> {
+// One read per request: the checklist and the Files-and-links status of the SAME page both ask for it (React's per-request cache; an explicit client is never cached).
+const loadOnce = cache((opportunityId: string) => loadFileRequestsUncached(opportunityId));
+export async function loadFileRequests(opportunityId: string, client?: SupabaseClient): Promise<FileRequestsResult> { return client ? loadFileRequestsUncached(opportunityId, client) : loadOnce(opportunityId); }
+async function loadFileRequestsUncached(opportunityId: string, client?: SupabaseClient): Promise<FileRequestsResult> {
   try {
     const db = client ?? ((await createClient()) as unknown as SupabaseClient);
     const { data, error } = await db.from("crm_file_requests").select("id, label, kind, state, owner_id, next_action, file_id, updated_at, revision").eq("opportunity_id", opportunityId).order("label");

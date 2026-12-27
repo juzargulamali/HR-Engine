@@ -55,6 +55,25 @@ function done() {
   revalidatePath("/payroll");
 }
 
+/**
+ * A stale page asks again for something already settled. The database words every such refusal as "settled differently", which is wrong for the same
+ * choice sent again (another reason, or a second tab): that one is simply already settled, and the next safe step is to refresh. A genuinely different
+ * decision keeps the database's own words. If the finding cannot be read, the database's words stand.
+ */
+async function settledMessage(supabase: Awaited<ReturnType<typeof createClient>>, findingId: string, chosen: string, databaseWords: string): Promise<string> {
+  try {
+    // The table is read-only for Finance by policy and is not in the generated types (the screens read it through leave_pay_findings_to_act).
+    const reader = supabase as unknown as { from: (t: string) => { select: (c: string) => { eq: (k: string, v: string) => { maybeSingle: () => Promise<{ data: unknown; error: unknown }> } } } };
+    const { data, error } = await reader.from("leave_pay_findings").select("status, resolution").eq("id", findingId).maybeSingle();
+    const row = data as { status?: string; resolution?: { finding?: string } | null } | null;
+    if (error || !row || row.status !== "settled" || row.resolution?.finding !== chosen) return databaseWords;
+    const month = /for (\d{4}-\d{2})/.exec(databaseWords)?.[1];
+    return `This finding${month ? ` for ${month}` : ""} is already settled, with the same choice. Nothing was changed and nothing more is needed here. Refresh to see how it was settled.`;
+  } catch {
+    return databaseWords;
+  }
+}
+
 const resolveSchema = z.object({
   findingId: z.string().uuid(),
   finding: z.enum(["no_difference", "settled_on_run", "underpaid", "recover"], { message: "Choose how this is settled." }),
@@ -84,7 +103,11 @@ export async function resolveLeavePayFinding(_prev: LeavePayFindingState, formDa
   }
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("leave_pay_finding_resolve", { p_finding_id: d.findingId, p_resolution: resolution });
-  if (error) return { error: plain(error.message, "Could not save this. Nothing was changed. Reload the page and try again.") };
+  if (error) {
+    const shown = plain(error.message, "Could not save this. Nothing was changed. Reload the page and try again.");
+    if (error.hint === "finding_already_settled") return { error: await settledMessage(supabase, d.findingId, d.finding, shown) };
+    return { error: shown };
+  }
   done();
   const result = (data ?? {}) as { needs?: unknown; carried?: unknown };
   redirect(`/approvals?updated=${result.needs === "hr_classification" ? "finding_needs_hr" : result.needs === "reconcile" ? "finding_released" : result.carried === true ? "finding_carried" : "finding_settled"}`);

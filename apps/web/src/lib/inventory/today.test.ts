@@ -424,6 +424,13 @@ describe("Waiting / Shortages: unresolved shortages stay visible, with who acts 
 });
 
 describe("units held for checking", () => {
+  it("shows the home warehouse only when the unit is somewhere else (Batch 3 NEW-V4/INVOPS)", () => {
+    const base = { id: "u1", code: "UAE-E-00012", itemName: "Projector", condition: "damaged", locationName: "Abu Dhabi warehouse", reservedFor: [] };
+    expect(heldRows([{ ...base, homeName: "Dubai warehouse" }])[0]!.forWhom).toContain("Abu Dhabi warehouse (home: Dubai warehouse)");
+    expect(heldRows([base])[0]!.forWhom).not.toMatch(/home:/);                                                  // at home (or the viewer cannot read the home): nothing extra
+    expect(heldRows([{ ...base, homeName: null }])[0]!.forWhom).not.toMatch(/home:/);
+    expect(heldRows([{ ...base, homeName: "Abu Dhabi warehouse" }])[0]!.forWhom).not.toMatch(/home:/);
+  });
   it("a held unit appears as a row with who acts and the next action, in its own group, with no invented date", () => {
     const [r] = heldRows([{ id: "u1", code: "UAE-E-00012", itemName: "Projector", condition: "damaged", locationName: "Dubai warehouse", reservedFor: [] }]);
     expect(r!.kind).toBe("held");

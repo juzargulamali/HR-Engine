@@ -61,7 +61,7 @@ export function RecoveryCreditsWaitingOnHr({ load }: { load: RecoveryCreditsWait
     <Card data-testid="recovery-credits-waiting-on-hr">
       <CardHeader><CardTitle>Recovery Leave credits waiting for HR review</CardTitle></CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">These days cannot be used for leave, and cannot expire, until an HR Admin has reviewed them. The person can see that they are waiting. Review each one on the person&apos;s profile, under Leave. You cannot review your own: another HR Admin does that.</p>
+        <p className="text-sm text-muted-foreground">These days cannot be used for leave, or expire, until an HR Admin reviews them. Review each on the person&apos;s profile, under Leave. You cannot review your own.</p>
         <ul className="space-y-3">
           {load.rows.map((r) => (
             <li key={r.employeeId} className="space-y-1 rounded-md border p-3 text-sm" data-testid={`recovery-credits-waiting-${r.employeeId}`}>

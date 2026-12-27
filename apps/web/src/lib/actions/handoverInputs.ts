@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { storedLookup, storedOpen } from "@/lib/m365/commercial-private";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { friendlyCrmError } from "@/lib/crm/errors";
@@ -63,6 +64,10 @@ export async function getHandoverInputUrl(inputId: string, asProject = false): P
   // A Microsoft file: the database has authorised this exact cleared item and revision; the app now asks Microsoft for a short-lived address for that revision only (never stored or logged).
   if (access.kind === "cloud") return openClearedCloudInput(await db(), inputId, { name: access.name, drive_ref: String(access.drive_ref), item_id: String(access.item_id), revision: String(access.revision) });
   const { storage_path, name } = access as { storage_path: string; name: string | null };
+  // A Sales original kept in Microsoft (Microsoft-only mode): the exact recorded revision, after the database authorised this person above. Unreadable refuses; no reference = an older file.
+  const inMs = await storedLookup("crm-files", storage_path);
+  if (inMs === "unreadable") return { url: null, error: "The file could not be opened just now. Try again." };
+  if (inMs !== "none") return storedOpen(inMs, storage_path);
   const signed = await createAdminClient().storage.from(BUCKET).createSignedUrl(storage_path, 60, { download: name ?? true });
   if (signed.error || !signed.data) return { url: null, error: "The file could not be opened." };
   return { url: signed.data.signedUrl, error: null };

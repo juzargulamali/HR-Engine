@@ -28,6 +28,7 @@ async function fillAndSubmit(file?: File) {
   fireEvent.change(screen.getByLabelText("Description (optional)"), { target: { value: "Taxi to the venue" } });
   await act(async () => {
     fireEvent.submit(screen.getByRole("button", { name: /add line/i }).closest("form")!);
+    await new Promise((r) => setTimeout(r, 60));            // the file's digest is computed before anything is prepared
   });
 }
 
@@ -89,7 +90,7 @@ describe("AddLineForm", () => {
       expect(screen.getByRole("alert").textContent).toMatch(/could not be uploaded/);
       expect(action.addClaimLine).not.toHaveBeenCalled();
       expect((screen.getByLabelText("Category") as HTMLInputElement).value).toBe("travel");
-      await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add line/i }).closest("form")!); });
+      await act(async () => { fireEvent.submit(screen.getByRole("button", { name: /add line/i }).closest("form")!); await new Promise((r) => setTimeout(r, 60)); });
       await waitFor(() => expect(action.addClaimLine).toHaveBeenCalledTimes(1));
       const ids = action.prepareReceiptUpload.mock.calls.map((c) => (c[0] as { submissionId: string }).submissionId);
       expect(ids[1]).toBe(ids[0]);
@@ -104,5 +105,15 @@ describe("AddLineForm", () => {
       const ids = action.prepareReceiptUpload.mock.calls.map((c) => (c[0] as { submissionId: string }).submissionId);
       expect(ids[1]).not.toBe(ids[0]);
     });
+  });
+
+  it("INT-2: a refusal that needs a new upload is shown beside the receipt, names the visible button (Add line) and keeps the typed values", async () => {
+    action.addClaimLine.mockResolvedValue({ error: "A different file was already saved for this entry, so this one was not saved.", startAgain: true });
+    render(<AddLineForm claimId={CLAIM} />);
+    await fillAndSubmit(new File([new Uint8Array(1024)], "taxi.pdf", { type: "application/pdf" }));
+    const msg = await screen.findByTestId("receipt-error");
+    expect(msg.textContent).toBe("A different file was already saved for this entry, so this one was not saved. Your other details are still here. Press Add line to try again.");
+    expect(screen.getByRole("button", { name: "Add line" })).toBeTruthy(); expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect((screen.getByLabelText("Description (optional)") as HTMLInputElement).value).toBe("Taxi to the venue");
   });
 });

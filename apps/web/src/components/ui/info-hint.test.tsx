@@ -78,3 +78,32 @@ describe("InfoHint", () => {
     expect(document.body.contains(popover())).toBe(true);
   });
 });
+
+describe("InfoHint inside a dialog", () => {
+  const inDialog = () => render(<dialog open data-testid="dlg"><h3>Approve this <InfoHint label="approval">What approving does.</InfoHint></h3><input aria-label="reason" /><button type="button">Cancel</button></dialog>);
+  it("is drawn inside the dialog (above it), opens on hover, focus and touch, and the page behind is untouched", () => {
+    inDialog();
+    fireEvent.pointerEnter(icon2(), { pointerType: "mouse" });
+    expect(screen.getByTestId("dlg").contains(popover())).toBe(true);
+    cleanup(); inDialog();
+    fireEvent.keyDown(icon2(), { key: "Tab" }); act(() => { icon2().focus(); });
+    expect(popover()).not.toBeNull(); expect(screen.getByTestId("dlg").contains(popover())).toBe(true);
+    cleanup(); inDialog();
+    fireEvent.pointerDown(icon2(), { pointerType: "touch" }); fireEvent.click(icon2());
+    expect(popover()).not.toBeNull();
+  });
+  it("Escape closes the hint first and leaves the dialog and its typed value in place; a tap on the dialog's own field closes it without moving focus", () => {
+    inDialog();
+    fireEvent.pointerDown(icon2(), { pointerType: "touch" }); fireEvent.click(icon2());
+    const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => { document.dispatchEvent(key); });
+    expect(popover()).toBeNull(); expect(screen.getByTestId("dlg").hasAttribute("open")).toBe(true);
+    expect(key.defaultPrevented).toBe(true);   // a real browser would otherwise close the dialog with the same Escape (found in the real-browser walk)
+    fireEvent.pointerDown(icon2(), { pointerType: "touch" }); fireEvent.click(icon2());
+    expect(popover()).not.toBeNull();
+    fireEvent.pointerDown(screen.getByLabelText("reason"), { pointerType: "touch" });
+    expect(popover()).toBeNull();
+  });
+  const icon2 = () => screen.getByTestId("info-hint-approval");
+});
+

@@ -649,3 +649,20 @@ describe("Inventory navigation", () => {
     });
   });
 });
+
+describe("Country appointments link", () => {
+  const link = "/people-access/appointments";
+  it.each([["ceo"], ["cto"]] as const)("is offered to an unscoped %s", (role) => {
+    expect(hrefsOf(buildNavModules([grant(role, null)]))).toContain(link);
+  });
+  it("is not offered to a company-scoped CEO, an admin alone or an employee", () => {
+    expect(hrefsOf(buildNavModules([grant("ceo", "company-1")]))).not.toContain(link);
+    expect(hrefsOf(buildNavModules([grant("sys_admin", null)]))).not.toContain(link);
+    expect(hrefsOf(buildNavModules([grant("line_manager")]))).not.toContain(link);
+  });
+  it("sits beside People & Access when the person also manages access", () => {
+    const hrefs = hrefsOf(buildNavModules([grant("ceo", null), grant("sys_admin", null)]));
+    expect(hrefs).toContain("/people-access");
+    expect(hrefs.filter((h) => h === link)).toHaveLength(1);
+  });
+});

@@ -458,7 +458,7 @@ export function CorrectionDialog({ projectId, targetType, targetId, about, label
   projectId: string; targetType: "deliverable" | "line" | "task" | "scope"; targetId?: string; about: string; label?: string; variant?: "ghost" | "outline";
 }) {
   return (
-    <FormDialog label={label} variant={variant} title="Raise a correction" description={`About: ${about}. It changes nothing by itself.`} help="It is sent to the relevant lead and the Project Manager is told. You will see the decision on the Project Plan.">
+    <FormDialog label={label} variant={variant} title="Raise a correction" description={`About: ${about}. It changes nothing by itself.`} help="It is sent to the relevant lead and the Project Manager is told. You will see the decision on the Tracker.">
       {(done) => (
         <ActionForm action={raisePlanCorrection} submitLabel="Send correction" onDone={(s) => done(s as Done)}>
           <input type="hidden" name="projectId" value={projectId} />

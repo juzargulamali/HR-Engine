@@ -369,3 +369,20 @@ export function enquiryRowAction(i: NeedInput, now: Date = new Date()): RowActio
   if (stage === "proposal_prep") return { label: "Prepare proposal", tab: "proposals", tone: null };
   return { label: "Open", tab: "", tone: null };
 }
+
+// ---- By agency (Package 6). A presentation of the rows the database already returned (it applied the person's row visibility, the search and the filters): grouped by the agency each enquiry came through, with
+// the enquiries that have no agency under "Direct client". Two agencies bidding for the same client and event stay two groups with their own enquiries; nothing is merged, hidden or looked up again.
+export const DIRECT_CLIENT_GROUP = "Direct client";
+export interface AgencyGroup<T> { key: string; label: string; direct: boolean; items: T[] }
+export function groupByAgency<T extends { agency: { name: string } | null; opp: { reference: string } }>(items: readonly T[]): AgencyGroup<T>[] {
+  const groups = new Map<string, AgencyGroup<T>>();
+  for (const it of items) {
+    const name = it.agency?.name?.trim() ?? "";
+    const key = name ? `agency:${name.toLocaleLowerCase()}` : "direct";
+    const g = groups.get(key) ?? { key, label: name || DIRECT_CLIENT_GROUP, direct: !name, items: [] };
+    g.items.push(it); groups.set(key, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, items: [...g.items].sort((a, b) => a.opp.reference.localeCompare(b.opp.reference)) }))
+    .sort((a, b) => (a.direct === b.direct ? a.label.localeCompare(b.label) : a.direct ? 1 : -1));
+}

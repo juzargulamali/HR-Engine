@@ -10,6 +10,9 @@ const state = vi.hoisted(() => ({
   tables: [] as string[],
 }));
 
+vi.mock("server-only", () => ({}));
+// The Microsoft half (m365/hr-private.ts) has its own tests (hrMicrosoftOnly.test.ts); here every key is "not in Microsoft", so the older private bucket is read exactly as before.
+vi.mock("@/lib/m365/hr-private", () => ({ msLookup: async () => "none", msOpen: async () => ({ url: null, error: "unused" }) }));
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => state.session }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { addLink } from "@/lib/actions/crm";
 import { getEnquiryUploadRoute } from "@/lib/actions/crmFiles";
@@ -8,6 +8,7 @@ import { registerEnquiryUpload, selectEnquiryFileReference, startEnquiryUpload, 
 import { MicrosoftUpload, type DirectUploadAdapter } from "@/components/files/microsoft-upload";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { InfoHint } from "@/components/ui/info-hint";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,7 @@ import { CRM_FILE_ACCEPT, FILE_RULES_HELP, useCrmUpload } from "./use-crm-upload
  * request body, so it cannot pass through the app) and is then checked by the server; it only becomes available once it
  * passes. See lib/actions/crmFiles.ts.
  */
-export function AddFileForms({ opportunityId }: { opportunityId: string }) {
+export function AddFileForms({ opportunityId, onBusyChange }: { opportunityId: string; onBusyChange?: (busy: boolean) => void }) {
   const [mode, setMode] = useState<"file" | "link">("file");
   return (
     <div className="space-y-3">
@@ -34,7 +35,7 @@ export function AddFileForms({ opportunityId }: { opportunityId: string }) {
         ))}
       </fieldset>
       {mode === "file" ? (
-        <UploadFileForm opportunityId={opportunityId} />
+        <UploadFileForm opportunityId={opportunityId} onBusyChange={onBusyChange} />
       ) : (
         <ActionForm action={addLink} submitLabel="Add link" resetOnSuccess>
           <input type="hidden" name="id" value={opportunityId} />
@@ -55,11 +56,13 @@ export function AddFileForms({ opportunityId }: { opportunityId: string }) {
 
 const CLOUD_PURPOSES = ["brief", "other"] as const;
 
-function UploadFileForm({ opportunityId }: { opportunityId: string }) {
+function UploadFileForm({ opportunityId, onBusyChange }: { opportunityId: string; onBusyChange?: (busy: boolean) => void }) {
   const router = useRouter();
   const { busy, phaseText, upload } = useCrmUpload(opportunityId);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [msBusy, setMsBusy] = useState(false);
+  useEffect(() => { onBusyChange?.(busy || msBusy); }, [busy, msBusy, onBusyChange]);
   const [purpose, setPurpose] = useState<string>("other");
   const [label, setLabel] = useState("");
   // Where a new file goes is the database's answer (never guessed from the screen): a Microsoft-managed enquiry takes briefs and other files through the Microsoft upload (browser straight to Microsoft); commercial
@@ -84,15 +87,17 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
     },
   }), [opportunityId, purpose, label]);
 
+  const sending = useRef(false);        // a second click or Enter before the first upload's state shows must not start a second upload
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || viaMicrosoft || blocked) return;
+    if (busy || sending.current || viaMicrosoft || blocked) return;
+    sending.current = true;
     const form = e.currentTarget;
     const data = new FormData(form);
     const file = data.get("file");
     setError(null);
     setDone(null);
-    const result = await upload(file instanceof File ? file : null, String(data.get("purpose") ?? "other"), String(data.get("label") ?? ""));
+    const result = await upload(file instanceof File ? file : null, String(data.get("purpose") ?? "other"), String(data.get("label") ?? "")).finally(() => { sending.current = false; });
     if (result.error !== null) return setError(result.error);
     setDone(`${file instanceof File ? file.name : "The file"} was added.`);
     form.reset();
@@ -103,8 +108,8 @@ function UploadFileForm({ opportunityId }: { opportunityId: string }) {
     <form onSubmit={onSubmit} className="space-y-4">
       {viaMicrosoft ? (
         <div className="space-y-2" data-testid="add-file-cloud">
-          <Alert role="status" data-testid="add-file-cloud-note">This enquiry&apos;s briefs and other files are kept in Microsoft. The file goes straight to the enquiry&apos;s Microsoft folder from your device; nothing is stored in the normal Sales store.</Alert>
-          <MicrosoftUpload adapter={adapter} onRecorded={() => { setDone("The file was saved in the Microsoft folder."); router.refresh(); }} onRefresh={() => router.refresh()} />
+          <Alert role="status" data-testid="add-file-cloud-note">This enquiry&apos;s briefs and other files are saved in its Microsoft folder. <InfoHint label="where this file goes">The file goes straight from your device to the enquiry&apos;s Microsoft folder. Nothing is stored in the normal Sales store.</InfoHint></Alert>
+          <MicrosoftUpload adapter={adapter} onBusyChange={setMsBusy} onRecorded={() => { setDone("The file was saved in the Microsoft folder."); router.refresh(); }} onRefresh={() => router.refresh()} />
         </div>
       ) : blocked ? (
         <Alert variant="warning" role="alert" data-testid="add-file-unknown">Where this file should be kept could not be checked, so no upload is offered. Reload to try again. Nothing was changed.</Alert>

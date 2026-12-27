@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { startTransition, useActionState, useEffect, useMemo, useRef, useState } from "react";
 import { addDocument, prepareDocumentUpload, type AddDocumentState } from "@/lib/actions/employeeDocuments";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
-import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
+import { HR_SUBMIT_LABEL, recoveryMessage, UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import { DOCUMENT_TYPES, missingForType, ruleForKey, typeKey, typesForCountry, type DocumentTypeRule } from "@/lib/hr/document-types";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -67,6 +67,9 @@ export function AddDocumentForm(p: AddDocumentFormProps) {
     return { usual: offered.filter((t) => usual.has(typeKey(t.store, t.code))), rest: offered.filter((t) => !usual.has(typeKey(t.store, t.code))) };
   }, [offered, p.countryCode]);
 
+  const [seenState, setSeenState] = useState(state);
+  if (state !== seenState) { setSeenState(state); if (state.startAgain) setSubmissionId(crypto.randomUUID()); }          // a refusal that needs a new upload starts one; the other inputs stay
+  const submitLabel = p.renew ? HR_SUBMIT_LABEL.renewal : HR_SUBMIT_LABEL.document;     // the button and every recovery message read the SAME label
   const saved = state.saved;
   const busy = uploading || pending;
   useEffect(() => { if (open && !saved) rootRef.current?.querySelector<HTMLElement>("select, input:not([type=hidden])")?.focus({ preventScroll: false }); }, [open, saved]);
@@ -129,12 +132,15 @@ export function AddDocumentForm(p: AddDocumentFormProps) {
             const file = fileRef.current?.files?.[0] ?? null;
             if (file) {
               setUploading(true);
-              const problem = await uploadChosenFile(file, (declared) => prepareDocumentUpload({ employeeId: p.employeeId, typeKey: key, submissionId, ...declared }));
+              let evidence: { attemptId: string | null; sha256: string } = { attemptId: null, sha256: "" };
+              const problem = await uploadChosenFile(file, (declared) => prepareDocumentUpload({ employeeId: p.employeeId, typeKey: key, submissionId, ...declared }), () => setSubmissionId(crypto.randomUUID()), (e) => { evidence = e; }, submitLabel);
               setUploading(false);
               if (problem) { setLocalError({ field: "file", text: problem }); return; }
               data.set("fileName", file.name);
               data.set("fileType", file.type);
               data.set("fileSize", String(file.size));
+              data.set("attemptId", evidence.attemptId ?? "");
+              data.set("fileSha256", evidence.sha256);
             }
             startTransition(() => formAction(data));
           }}
@@ -184,6 +190,7 @@ export function AddDocumentForm(p: AddDocumentFormProps) {
                 <input ref={fileRef} id="docFile" name="file" type="file" accept={UPLOAD_ACCEPT} className={fileClass} onChange={(e) => { setHasFile((e.target.files?.length ?? 0) > 0); setLocalError(null); }} aria-invalid={localError?.field === "file"} data-testid="add-document-file" />
                 <p className="text-sm text-muted-foreground">{UPLOAD_LIMIT_TEXT}</p>
                 {localError?.field === "file" ? <p className="text-sm text-destructive" role="alert">{localError.text}</p> : null}
+                {state.error && state.startAgain && !localError ? <p className="text-sm text-destructive" role="alert" data-testid="add-document-file-error">{recoveryMessage(state.error, submitLabel)}</p> : null}
               </div>
 
               {rule.expiry === "none" ? (
@@ -198,12 +205,12 @@ export function AddDocumentForm(p: AddDocumentFormProps) {
             </div>
           ) : null}
 
-          {state.error ? <Alert variant="destructive" role="alert" data-testid="add-document-error">{state.error}</Alert> : null}
+          {state.error && !state.startAgain ? <Alert variant="destructive" role="alert" data-testid="add-document-error">{state.error}</Alert> : null}
 
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground" data-testid="add-document-effect">{effect}</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" disabled={busy || !rule} data-testid="add-document-submit">{uploading ? "Uploading file…" : pending ? "Saving…" : p.renew ? "Save renewed document" : "Add document"}</Button>
+              <Button type="submit" size="sm" disabled={busy || !rule} data-testid="add-document-submit">{uploading ? "Uploading file…" : pending ? "Saving…" : submitLabel}</Button>
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
             </div>
           </div>

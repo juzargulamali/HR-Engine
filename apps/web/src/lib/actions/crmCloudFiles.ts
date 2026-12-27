@@ -4,9 +4,10 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { db, adminClient as admin, scopeOf, runtimeFor } from "@/lib/m365/context";
 import { crmCloudGate } from "@/lib/m365/crm-gate";
-import { isUnderRoot } from "@/lib/m365/service";
+import { isUnderRoot, verifyWorkspaceRoot } from "@/lib/m365/service";
 import { CloudError, TEMP_ADDRESS_NOTICE, type CloudItem } from "@/lib/m365/types";
-import { openRecordedRevision } from "@/lib/m365/boundOpen";
+import { CHANGED_MESSAGE, openLatestSavedContent, openRecordedRevision } from "@/lib/m365/boundOpen";
+import { enquiryFilePolicy, type PolicyReader } from "@/lib/m365/workingPolicy";
 import { beginTransfer, closeTransfer, trackTransfer, transferKey } from "@/lib/m365/fm1/transfers";
 import { ATTEMPT_UNPROVEN_MESSAGE, checkUploadAttempt, issueUploadAttempt, type AttemptBinding } from "@/lib/m365/uploadAttempt";
 import { UNCONFIRMED_MESSAGE, verifyUploadedItem } from "@/lib/m365/uploadVerify";
@@ -21,6 +22,8 @@ import { openWorkspaceFolder } from "./fileWorkspace";
 const uuid = z.string().uuid();
 const PURPOSES = ["brief", "other"] as const;
 const COMMERCIAL = new Set(["purchase_order", "proposal", "authorised_email", "quotation", "pricing"]);
+/** Neutral on purpose: this server message cannot know the person's controls or whether a row holds the file. The note beside the file (working-file-status.ts) names the next step that person can take. */
+const CHANGED_AFTER_RECORDED = "This file was changed in Microsoft after it was recorded, so only the recorded version can be opened. Nothing was opened. Use Check now to update the note beside the file, which says what can be done.";
 const COMMERCIAL_REFUSED = "Purchase orders, proposals, quotations, pricing and authorising e-mails stay in the normal Sales store, never in Microsoft. Add this file the normal way.";
 type Result<T = object> = ({ ok: true; message: string } & T) | { ok: false; message: string; off?: boolean; code?: string };
 const kindOf = (e: unknown) => (e instanceof CloudError ? e.kind : "unavailable");
@@ -271,19 +274,35 @@ export async function selectEnquiryMicrosoftFile(input: { opportunityId: string;
   return { ok: true, message: `${item.name} is attached.`, fileId: String(rec.data) };
 }
 
-/** Open or download a recorded Microsoft file: eligibility is decided by crm_cloud_file_open (company, listed person, can read the enquiry); the item must still be exactly the recorded revision. Returns a short-lived address ONCE. */
-export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{ address: string; expiresAt: string | null; name: string; notice: string }>> {
+/**
+ * Open or download a recorded Microsoft file. Eligibility is decided by crm_cloud_file_open (company, listed person, can read the enquiry). WHICH version opens is decided here on the server (workingPolicy.ts), never by the browser:
+ * an ordinary standalone working file opens the LATEST saved content of the same authorised item; a client brief or a checklist document keeps the exact recorded revision (a change there goes through Add latest file).
+ * Returns a short-lived address ONCE; nothing is stored or relinked.
+ */
+export async function openEnquiryMicrosoftFile(fileId: string): Promise<Result<{ address: string; expiresAt: string | null; name: string; notice: string; version?: "latest" | "recorded"; newerThanRecorded?: boolean }>> {
   if (!uuid.safeParse(fileId).success) return { ok: false, message: "Missing file." };
   const client = await db();
   const o = await client.rpc("crm_cloud_file_open", { p_file: fileId });
   if (o.error || !o.data) return { ok: false, message: o.error ? clean(o.error.message) : "The file could not be opened." };
-  const f = o.data as { opportunity_id: string; name: string; drive_ref: string; item_id: string; revision: string };
+  const f = o.data as { opportunity_id: string; name: string; drive_ref: string; item_id: string; revision: string; purpose?: string };
   const g = await crmCloudGate(client, f.opportunity_id, "read");
   if ("stop" in g) return g.stop;
   if (f.drive_ref !== g.rt.deps.driveId) return { ok: false, message: "This file is not in the configured Microsoft library, so it was not opened." };
-  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision }, async (it) => ((await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "This file is no longer in the enquiry's folder, so it cannot be opened."));
-  if (!o2.ok) return { ok: false, message: o2.state === "changed" ? "This file was changed in Microsoft after it was recorded. Select the current version on the checklist first." : o2.message };
-  return { ok: true, message: "", address: o2.address, expiresAt: o2.expiresAt, name: f.name, notice: TEMP_ADDRESS_NOTICE };
+  // The whole canonical workspace is proved at the point of use, before AND after the address is issued (the open helpers call this twice), exactly as Projects and the handover route do: a folder moved or renamed
+  // with the file still inside it keeps the same parent id, so only the recorded ancestry shows it. A refusal or an unreadable answer returns no address.
+  const inFolder = async (it: CloudItem) => {
+    const moved = await verifyWorkspaceRoot(g.rt.deps, g.ws); if (moved) return moved;
+    return (await isUnderRoot(g.rt.deps, it, g.ws.rootItemId)) ? null : "This file is no longer in the enquiry's folder, so it cannot be opened.";
+  };
+  const policy = await enquiryFilePolicy(admin() as unknown as PolicyReader | null, { id: fileId, purpose: f.purpose });
+  if (policy.use === "latest") {
+    const l = await openLatestSavedContent(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision }, inFolder);
+    if (!l.ok) return { ok: false, message: l.message };
+    return { ok: true, message: "", address: l.address, expiresAt: l.expiresAt, name: l.item.name || f.name, notice: l.newerThanRecorded ? `${TEMP_ADDRESS_NOTICE} This is the latest saved version of the file in Microsoft.` : TEMP_ADDRESS_NOTICE, version: "latest", newerThanRecorded: l.newerThanRecorded };
+  }
+  const o2 = await openRecordedRevision(g.rt.deps.port, g.rt.deps.driveId, { itemId: f.item_id, revision: f.revision }, inFolder);
+  if (!o2.ok) return { ok: false, message: o2.state === "changed" ? (policy.why === "unknown" ? `${CHANGED_MESSAGE} How this file is used could not be confirmed, so only the recorded version can be opened. Try again, or ask the enquiry owner or a founder.` : CHANGED_AFTER_RECORDED) : o2.message };
+  return { ok: true, message: "", address: o2.address, expiresAt: o2.expiresAt, name: f.name, notice: TEMP_ADDRESS_NOTICE, version: "recorded" };
 }
 
 /** The enquiry's real Microsoft folder, for the person to open under their OWN Microsoft sign-in (read-only lookup on click). */

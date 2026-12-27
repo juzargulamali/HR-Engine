@@ -74,7 +74,7 @@ export function ShellChrome({ modules, showAlertsLink, isEmployee, clockOpenSinc
         >
           <Menu className="h-5 w-5" aria-hidden />
         </button>
-        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="flex flex-none items-center justify-center rounded-md lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
+        <Link href="/" aria-label="ENGINIOUS OS, My Day" className="flex flex-none items-center justify-center rounded-md max-[359px]:hidden lg:hidden in-[.os-signature]:pointer-coarse:min-h-[40px] in-[.os-signature]:pointer-coarse:min-w-[40px]">
           <Image src="/brand/enginious-os-symbol-dark.png" alt="" width={255} height={181} priority style={{ height: 24, width: "auto" }} />
         </Link>
         <div className="min-w-0 flex-1 lg:flex-none lg:basis-52">

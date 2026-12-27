@@ -21,7 +21,14 @@ export const GRANT_TABLE: Record<AccessModule, PaModuleTable> = {
 
 export interface PaCompany { id: string; name: string }
 export interface PaManaged { module: AccessModule; companyId: string; isFounder: boolean; viewerCapabilities: string[] }
-export interface PaRole { id: string; role: AppRole; companyId: string | null; /** A country with no company describes responsibility only: it gives no company access. */ countryCode: string | null }
+export interface PaRole {
+  id: string; role: AppRole; companyId: string | null;
+  /** A country with no company describes responsibility only: it gives no company access. */ countryCode: string | null;
+  /** True only for the unscoped CEO or CTO post that the database reports as the bound, fixed founder post. Never inferred from a name, title or admin role. */
+  verifiedFounder?: boolean;
+  /** For an unscoped CEO or CTO whose global status could not be read: said as "Couldn't confirm global access", never as Global and never as "not global". */
+  globalUnconfirmed?: boolean;
+}
 export interface PaGrant { module: AccessModule; companyId: string; userId: string; capabilities: string[]; grantedAt: string; grantedByName: string | null; note: string | null }
 
 export interface PaPerson {
@@ -110,9 +117,13 @@ export interface PeopleAccessData {
   companySettings: PaCompanySettings;
   /** Only for a System Administrator looking at a deactivated account. */
   accountDetails: PaAccountDetails;
+  /** The verified global CEO or CTO (the database's own check). Offers the Country appointments page; grants nothing here. */
+  isGlobalFounder: boolean;
+  /** True when the people list (accounts, roles, employees or a staff directory) could not be fully read. */
+  peopleReadFailed: boolean;
 }
 
-export type PeopleAccessResult = { kind: "signed-out" } | { kind: "denied" } | { kind: "ok"; data: PeopleAccessData };
+export type PeopleAccessResult = { kind: "signed-out" } | { kind: "denied"; isGlobalFounder: boolean } | { kind: "ok"; data: PeopleAccessData };
 
 export interface PeopleAccessQuery { q?: string; company?: string; person?: string; showDeactivated?: boolean }
 
@@ -138,7 +149,10 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
   const roles = session.grants;
 
   const own = await ownModuleGrants(supabase, session.userId);
-  if (!canUsePeopleAccess(roles, own)) return { kind: "denied" };
+  // Only someone holding an unscoped CEO or CTO role can be the global founder, so nobody else costs an extra check. The database decides; a failed check shows no link.
+  const mayBeFounder = roles.some((g) => (g.role === "ceo" || g.role === "cto") && !g.companyId && !g.countryCode);
+  const isGlobalFounder = mayBeFounder ? (await supabase.rpc("is_global_founder")).data === true : false;
+  if (!canUsePeopleAccess(roles, own)) return { kind: "denied", isGlobalFounder };
 
   const sysAdmin = canManageAccountsAndRoles(roles);
   const hrAdmin = hasRoleAnyScope(roles, "hr_admin");
@@ -179,21 +193,25 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
   // staff directory (names; addresses only to founders, exactly as the module screens did) and the people already holding access.
   type Src = { userId: string | null; employeeId: string | null; name?: string; email?: string | null; accountStatus?: AccountStatus | null };
   const sources: Src[] = [];
+  /** A directory read that failed: the list says it could not load. It is never shown as "No one matches". */
+  let peopleReadFailed = false;
   const roleRows: { id: string; user_id: string; role: AppRole; company_id: string | null; country_code: string | null }[] = [];
   const showEmail = new Set<string>();
 
   if (sysAdmin) {
-    const [{ data: profiles }, { data: rr }] = await Promise.all([
+    const [{ data: profiles, error: profilesError }, { data: rr, error: rolesError }] = await Promise.all([
       supabase.from("profiles").select("id, email, full_name, account_status").order("email"),
       supabase.from("user_roles").select("id, user_id, role, company_id, country_code").is("revoked_at", null).order("granted_at"),
     ]);
+    if (profilesError || rolesError) peopleReadFailed = true;
     for (const p of profiles ?? []) { sources.push({ userId: p.id, employeeId: null, name: nameFromProfile(p), email: p.email, accountStatus: p.account_status as AccountStatus }); showEmail.add(p.id); }
     for (const r of rr ?? []) roleRows.push({ id: r.id, user_id: r.user_id, role: r.role as AppRole, company_id: r.company_id, country_code: r.country_code ?? null });
   }
 
   const employees: PaEmployee[] = [];
   if (sysAdmin || hrAdmin) {
-    const { data } = await supabase.from("employees").select("id, user_id, company_id, first_name, last_name, job_title, department_id, manager_id, employment_status").is("deleted_at", null).order("last_name");
+    const { data, error: employeesError } = await supabase.from("employees").select("id, user_id, company_id, first_name, last_name, job_title, department_id, manager_id, employment_status").is("deleted_at", null).order("last_name");
+    if (employeesError) peopleReadFailed = true;
     for (const e of data ?? []) {
       employees.push({ id: e.id, userId: e.user_id, companyId: e.company_id, firstName: e.first_name, lastName: e.last_name, jobTitle: e.job_title, departmentId: e.department_id, managerId: e.manager_id, status: e.employment_status });
       sources.push({ userId: e.user_id, employeeId: e.id, name: `${e.first_name} ${e.last_name}`.trim() });
@@ -213,6 +231,7 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
   if (managed.some((m) => m.module === "projects")) dirCalls.push({ module: "projects", run: () => supabase.rpc("proj_staff_directory") });
   if (managed.some((m) => m.module === "inventory")) dirCalls.push({ module: "inventory", run: () => supabase.rpc("inv_staff_directory") });
   const dirs = await Promise.all(dirCalls.map((c) => c.run()));
+  for (const d of dirs) if ((d as { error?: unknown }).error) peopleReadFailed = true;
   for (const d of dirs) for (const p of d.data ?? []) { sources.push({ userId: p.user_id, employeeId: null, name: p.full_name?.trim() || "Unnamed user", email: p.email }); if (p.email) showEmail.add(p.user_id); }
   if (managed.some((m) => m.module === "budget") && !sysAdmin) {
     // Budget has no staff directory of its own: active staff names, from the directory that every signed-in person can already read. No addresses.
@@ -251,7 +270,19 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
     if (!p.name) p.name = g.userId === session.userId ? (session.fullName ?? "You") : "Inactive or former colleague";
     p.grants.push(g);
   }
-  for (const r of roleRows) { const p = byKey.get(`u:${r.user_id}`); if (p) p.roles.push({ id: r.id, role: r.role, companyId: r.company_id, countryCode: r.country_code ?? null }); }
+  // An unscoped CEO or CTO is called "Global" only when the database confirms that person holds the bound founder post (is_protected_founder).
+  const isUnscopedExec = (r: { role: AppRole; company_id: string | null; country_code: string | null }) => (r.role === "ceo" || r.role === "cto") && !r.company_id && !r.country_code;
+  const verifiedFounders = new Set<string>(); const unconfirmed = new Set<string>();
+  await Promise.all([...new Set(roleRows.filter(isUnscopedExec).map((r) => r.user_id))].map(async (uid) => {
+    try {
+      const res = await supabase.rpc("is_protected_founder", { p_user: uid });
+      if (res.error) unconfirmed.add(uid); else if (res.data === true) verifiedFounders.add(uid);
+    } catch { unconfirmed.add(uid); }
+  }));
+  for (const r of roleRows) {
+    const p = byKey.get(`u:${r.user_id}`);
+    if (p) p.roles.push({ id: r.id, role: r.role, companyId: r.company_id, countryCode: r.country_code ?? null, ...(isUnscopedExec(r) && verifiedFounders.has(r.user_id) ? { verifiedFounder: true } : isUnscopedExec(r) && unconfirmed.has(r.user_id) ? { globalUnconfirmed: true } : {}) });
+  }
   for (const p of byKey.values()) {
     const e = p.userId ? empByUser.get(p.userId) : employees.find((x) => x.id === p.employeeId);
     if (e) { p.employeeId = e.id; p.jobTitle = e.jobTitle; p.employeeCompanyId = e.companyId; if (!p.name) p.name = `${e.firstName} ${e.lastName}`.trim(); }
@@ -357,7 +388,7 @@ export const loadPeopleAccess = cache(async (query: PeopleAccessQuery): Promise<
     kind: "ok",
     data: {
       userId: session.userId, isSysAdmin: sysAdmin, isHrAdmin: hrAdmin, companies, managed, people, totalPeople, hiddenDeactivated, selected, tabs, employee, canEditJob, jobView,
-      moduleContexts, operatorLocations, companySettings, accountDetails,
+      moduleContexts, operatorLocations, companySettings, accountDetails, isGlobalFounder, peopleReadFailed,
     },
   };
 });

@@ -80,7 +80,7 @@ export function RecoveryCreditDecisionForm({
       setError("Record whom you checked this work with before approving.");
       return;
     }
-    if (!window.confirm("Approve this recovery credit? This posts the comp-day credit immediately.")) return;
+    if (!window.confirm("Approve this recovery credit? This adds the Recovery Leave credit straight away.")) return;
     setError(null);
     startTransition(async () => {
       const result = await decideRecoveryCreditRequest({ requestId, decision: "approved", checkedWith: checkedWith.trim() });

@@ -2,6 +2,9 @@
 -- Every row must say ok. The function list below is the INTENT: the SAME text is read by the automated test, which also proves the migration produces exactly these effective rights under the HOSTED DEFAULT PRIVILEGES
 -- (a hosted Supabase project default-grants EXECUTE on new functions and ALL on new tables to anon, authenticated and service_role; the migration revokes them and then grants each function to exactly one class).
 -- Columns: signature, name, app role (authenticated) may run it, server role (service_role) may run it. Owner-only and internal functions have false, false: NO application or server role may run them.
+-- ROW 103 (LOCAL PROPOSAL, 20270126001500, not published, not installed anywhere): the guarded review-flag function is deliberately NOT in the list above, so this pack still reads exactly the same on a row 92 only database.
+-- One separate check below (its name states which state it found) accepts exactly two states: row 103 completely ABSENT (ok, named "not installed") or completely INSTALLED (ok, named "installed and complete": the function, security definer,
+-- pinned search_path, runnable by service_role only, and the generation field in the three answers that carry it). Anything in between (function without the fields, fields without the function, wrong rights, altered attributes) says MISMATCH.
 -- Whether a real hosted project grants exactly these defaults is Unverified (reasoned from the Supabase template); this pack reads the effective rights of the roles it is run against.
 with intent(sig, fname, app, server) as (values
     ('public.fm1_access_evidence_record(uuid,uuid,jsonb)', 'fm1_access_evidence_record', false, true),
@@ -59,6 +62,27 @@ with intent(sig, fname, app, server) as (values
     ('public.fm1_transition_reconcile(uuid,uuid,jsonb,boolean)', 'fm1_transition_reconcile', false, true),
     ('public.fm1_workspace_bind(uuid,uuid,text,text,text)', 'fm1_workspace_bind', false, true),
     ('public.fm_audit_frozen()', 'fm_audit_frozen', false, false)
+), r103 as (
+  select to_regprocedure('public.fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)') as f,
+         coalesce((select position('''generation'', c.generation' in p.prosrc) > 0 from pg_proc p where p.oid = to_regprocedure('public.fm1_container_begin(uuid,uuid,integer,text)')), false) as g_begin,
+         coalesce((select position('''generation'', c.generation' in p.prosrc) > 0 from pg_proc p where p.oid = to_regprocedure('public.fm1_link_json(fm1_job_containers)')), false) as g_link,
+         coalesce((select position('''generation'', case when v_act then t.generation end' in p.prosrc) > 0 from pg_proc p where p.oid = to_regprocedure('public.fm1_transition_get(uuid)')), false) as g_get
+), r103v as (
+  select r.*,
+         array_remove(array[
+           case when r.f is null then 'the guarded flag function is missing' end,
+           case when r.f is not null and not coalesce((select p.prosecdef from pg_proc p where p.oid = r.f), false) then 'the guarded flag function is not security definer' end,
+           case when r.f is not null and not coalesce((select p.proconfig is not null and exists (select 1 from unnest(p.proconfig) c where c like 'search_path=%') from pg_proc p where p.oid = r.f), false) then 'the guarded flag function has no pinned search_path' end,
+           case when r.f is not null and not coalesce((select p.prorettype = 'jsonb'::regtype from pg_proc p where p.oid = r.f), false) then 'the guarded flag function does not return jsonb' end,
+           case when r.f is not null and exists (select 1 from pg_roles x where x.rolname = 'service_role') and not has_function_privilege('service_role', r.f, 'execute') then 'service_role cannot run the guarded flag function' end,
+           case when r.f is not null and exists (select 1 from pg_roles x where x.rolname = 'authenticated') and has_function_privilege('authenticated', r.f, 'execute') then 'authenticated can run the guarded flag function' end,
+           case when r.f is not null and exists (select 1 from pg_roles x where x.rolname = 'anon') and has_function_privilege('anon', r.f, 'execute') then 'anon can run the guarded flag function' end,
+           case when r.f is not null and exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.oid = r.f and a.grantee = 0 and a.privilege_type = 'EXECUTE') then 'PUBLIC can run the guarded flag function' end,
+           case when not r.g_begin then 'fm1_container_begin does not carry the generation' end,
+           case when not r.g_link then 'fm1_link_json does not carry the generation' end,
+           case when not r.g_get then 'fm1_transition_get does not carry the generation' end
+         ], null) as problems
+  from r103 r
 ), checks as (
   select 'tables exist: fm1_settings, fm1_branches, fm1_job_containers, fm1_transitions, fm1_activation_folders, fm1_audit, fm1_transfer_attempts, fm1_boundary_audiences, fm1_access_evidence' as check_name, case when (select count(*) from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname in ('fm1_settings', 'fm1_branches', 'fm1_job_containers', 'fm1_transitions', 'fm1_activation_folders', 'fm1_audit', 'fm1_transfer_attempts', 'fm1_boundary_audiences', 'fm1_access_evidence')) = 9 then 'ok' else 'MISMATCH: a table is missing (is migration 20270126000400 installed?)' end as result
   union all select 'row level security is ON for every table and no table has a policy',
@@ -75,7 +99,7 @@ with intent(sig, fname, app, server) as (values
   union all select 'the access evidence table is append-only (a frozen trigger exists)', case when exists (select 1 from pg_trigger t where t.tgrelid = 'public.fm1_access_evidence'::regclass and t.tgname = 'fm1_evidence_frozen' and not t.tgisinternal) then 'ok' else 'MISMATCH: evidence frozen trigger missing' end
   union all select 'every listed function exists with exactly this signature', coalesce((select 'MISMATCH: missing ' || string_agg(i.sig, ', ') from intent i where to_regprocedure(i.sig) is null), 'ok')
   union all select 'no function named fm1_ exists that is not on the list (a foreign or renamed object)', coalesce((select 'MISMATCH: unlisted ' || string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
-           where p.pronamespace = 'public'::regnamespace and (p.proname like 'fm1\_%' or p.proname = 'fm_audit_frozen') and not exists (select 1 from intent i where i.fname = p.proname and to_regprocedure(i.sig) = p.oid)), 'ok')
+           where p.pronamespace = 'public'::regnamespace and (p.proname like 'fm1\_%' or p.proname = 'fm_audit_frozen') and not exists (select 1 from intent i where i.fname = p.proname and to_regprocedure(i.sig) = p.oid) and p.oid is distinct from to_regprocedure('public.fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)')::oid), 'ok')
   union all select 'anon can run none of them', coalesce((select 'MISMATCH: ' || string_agg(i.fname, ', ') from intent i where to_regprocedure(i.sig) is not null and exists (select 1 from pg_roles x where x.rolname = 'anon') and has_function_privilege('anon', i.sig, 'execute')), 'ok')
   union all select 'authenticated can run exactly the user functions', coalesce((select 'MISMATCH: ' || string_agg(i.fname, ', ') from intent i where to_regprocedure(i.sig) is not null and has_function_privilege('authenticated', i.sig, 'execute') is distinct from i.app), 'ok')
   union all select 'service_role can run exactly the server functions (never an owner-only, internal or user function)', coalesce((select 'MISMATCH: ' || string_agg(i.fname, ', ') from intent i where to_regprocedure(i.sig) is not null
@@ -93,5 +117,8 @@ with intent(sig, fname, app, server) as (values
  ('public.proj_dp_os_extras(uuid)', 'proj_file_plan_usable', 't', 'f')) as t(sig, marker, a_flag, b_flag) where case when to_regprocedure(t.sig) is null then true when not (select p.prosrc ~ t.marker from pg_proc p where p.oid = to_regprocedure(t.sig)) then true else has_function_privilege('anon', t.sig, 'execute') or has_function_privilege('authenticated', t.sig, 'execute') is distinct from (t.a_flag = 't') or (exists (select 1 from pg_roles where rolname = 'service_role') and has_function_privilege('service_role', t.sig, 'execute') is distinct from (t.b_flag = 't')) end)
            and to_regprocedure('public.file_cloud_enabled(text,uuid)') is not null and to_regprocedure('public.crm_file_cloud_states(uuid)') is not null
            and to_regprocedure('public.file_workspace_bind(uuid,text,uuid,text,text,text,text,text)') is not null and to_regprocedure('public.file_act_as(uuid)') is not null then 'ok' else 'MISMATCH: an earlier row is missing or row 91 is incomplete (for example after pack 96)' end
+  union all select 'row 103 (local proposal, optional): ' || case when cardinality(v.problems) = 0 then 'installed and complete' when v.f is null and not v.g_begin and not v.g_link and not v.g_get then 'not installed' else 'partly installed or altered' end,
+         case when cardinality(v.problems) = 0 or (v.f is null and not v.g_begin and not v.g_link and not v.g_get) then 'ok' else 'MISMATCH: ' || array_to_string(v.problems, '; ') end
+    from r103v v
 )
 select check_name, result from checks order by 1;

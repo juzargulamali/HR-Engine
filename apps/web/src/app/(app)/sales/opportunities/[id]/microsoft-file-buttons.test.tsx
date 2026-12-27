@@ -23,4 +23,11 @@ describe("OpenMicrosoftFileButtons", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/changed in Microsoft/));
     expect(screen.queryByTestId("address-notice")).toBeNull();
   });
+  it("a refusal shown for one state never outlives it: when the status changes (a retry, a recovered lookup) the buttons are re-created without the old message", async () => {
+    open.mockResolvedValue({ ok: false, message: "This file was changed in Microsoft after it was recorded, so only the recorded version can be opened. Nothing was opened." });
+    vi.stubGlobal("open", vi.fn(() => ({ location: { href: "" }, close: vi.fn(), opener: null })));
+    const { rerender } = render(<OpenMicrosoftFileButtons key="changed:x" fileId="f" name="b.pdf" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open b.pdf" })); await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    rerender(<OpenMicrosoftFileButtons key="changed:none" fileId="f" name="b.pdf" />); expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

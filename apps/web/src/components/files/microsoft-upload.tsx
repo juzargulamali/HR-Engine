@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { MICROSOFT_FILE_TYPE_GROUPS, suggestAlternativeName, validateMicrosoftFileName } from "@/lib/m365/fileTypes";
@@ -45,7 +45,7 @@ const mb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB`
 export const SINGLE_FILE_MESSAGE = "This row holds one file. Choose or drop a single file; nothing was uploaded.";
 export const SINGLE_BUSY_MESSAGE = "Wait for the current file to finish (or cancel it) before adding another; this row holds one file. Nothing new was uploaded.";
 
-export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact, single }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean; /** One file only (a checklist row): several files are refused BEFORE any network call, and a second file is refused while one is in progress. Batch upload elsewhere is unchanged. */ single?: boolean }) {
+export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact, single, onBusyChange }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean; /** One file only (a checklist row): several files are refused BEFORE any network call, and a second file is refused while one is in progress. Batch upload elsewhere is unchanged. */ single?: boolean; /** Tells the caller whether a file is in flight or waiting for the person's choice, so the surrounding picker is not closed or swapped under it. */ onBusyChange?: (busy: boolean) => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -53,6 +53,8 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
   const aborts = useRef(new Map<number, AbortController>());
   const next = useRef(1);
   const chain = useRef<Promise<void>>(Promise.resolve());
+  const inFlight = entries.some((e) => e.status === "uploading" || e.status === "recording" || e.status === "unconfirmed" || e.status === "unrecorded");
+  useEffect(() => { onBusyChange?.(inFlight); }, [inFlight, onBusyChange]);
   const patch = (key: number, p: Partial<Entry>) => setEntries((l) => l.map((e) => (e.key === key ? { ...e, ...p } : e)));
 
   // One file at a time, in the order chosen (bounded memory, one connection).
@@ -152,7 +154,7 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
         <ul className="space-y-1" aria-label="Uploads">
           {entries.map((e) => (
             <li key={e.key} className="rounded-md border p-2 text-xs" data-testid={`upload-${e.name}`}>
-              <p className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{e.name} <span className="font-normal text-muted-foreground">{mb(e.file.size)}</span></span>
+              <p className="flex flex-wrap items-center justify-between gap-2"><span className="min-w-0 max-w-full break-words font-medium [overflow-wrap:anywhere]" data-testid="upload-name">{e.name} <span className="font-normal text-muted-foreground">{mb(e.file.size)}</span></span>
                 {e.status === "uploading" && e.message !== "Waiting…" ? <Button type="button" size="sm" variant="ghost" onClick={() => aborts.current.get(e.key)?.abort()}>Cancel</Button> : null}
               </p>
               {e.status === "uploading" ? <p role="status">{e.message === "Waiting…" ? "Waiting…" : <progress className="w-full" value={e.sent} max={e.file.size} aria-label={`Uploading ${e.name}`} />}</p> : null}

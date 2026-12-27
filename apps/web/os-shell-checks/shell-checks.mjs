@@ -124,7 +124,7 @@ console.log("\n=== simplified Sales menu: Follow-ups, Enquiries, Reports; Manage
     await page.goto(`${BASE}/sales/opportunities`, { waitUntil: "networkidle" }); await page.getByRole("button", { name: /shared lists/i }).click();
     ok((await page.getByRole("menuitem").allInnerTexts()).join("|").includes("Clients & contacts") && (await page.getByRole("menuitem").allInnerTexts()).join("|").includes("Proposals & quotes"), `${name}: Enquiries > Shared lists reaches Clients & contacts and Proposals & quotes`);
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+k"); const pal = page.getByRole("dialog", { name: "Search navigation" }); await pal.waitFor(); await pal.getByRole("textbox").fill("clients");
+    await page.keyboard.press("Control+k"); const pal = page.getByRole("dialog", { name: "Find a page" }); await pal.waitFor(); await pal.getByRole("textbox").fill("clients");
     ok(/Clients & contacts/.test(await pal.innerText()), `${name}: the search finds Clients & contacts although it is not in the menu`); await pal.getByRole("textbox").fill("pipeline"); ok(/Pipeline/.test(await pal.innerText()), `${name}: the search finds the Pipeline board`);
     await page.keyboard.press("Escape"); await ctx.close();
   }

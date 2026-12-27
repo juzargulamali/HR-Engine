@@ -92,6 +92,23 @@ describe("enquiry job folder", () => {
     expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "unreadable" }); expect(s.fm.byOpp("opp-1")!.state).toBe("ready");
     expect(new Set([GUIDE("renamed"), GUIDE("displaced"), GUIDE("missing"), GUIDE("unreadable"), GUIDE("forbidden"), GUIDE("ambiguous")]).size).toBe(6);
   });
+  it("a review flag is tied to the version that was checked: when the record changed since (another caller, a manager, a move in flight) nothing is flagged and nothing is claimed about the folder", async () => {
+    const mk = async () => { const s = setupFm1(); await ensureJobContainer(s.ctx, OPP); s.drive.rename(s.fm.byOpp("opp-1")!.itemId!, "Renamed outside"); return s; };
+    let s = await mk(); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.generation += 1; };                         // another caller completed a move in between
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "retry" }); expect(s.fm.byOpp("opp-1")!.state).toBe("ready");
+    s = await mk(); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.path = "Enquiries/2027/accepted by a manager"; };   // a manager accepted a new place (same generation)
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "retry" }); expect(s.fm.byOpp("opp-1")!.state).toBe("ready");
+    s = await mk(); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.state = "moving"; };                           // a move is in flight: a safe wait
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "moving" });
+    s = await mk(); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.state = "needs_review"; };                    // someone else already holds it for review
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "needs_review" });
+    // a failed write is never read as "flagged", and nothing falls back to an unguarded write
+    s = await mk(); s.fm.failNext.push({ fn: "flag", times: 1, code: "XX000", message: "database down" });
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "retry" }); expect(s.fm.byOpp("opp-1")!.state).toBe("ready"); expect(s.fm.calls.filter((x) => x === "flag")).toHaveLength(1);
+    // a version part the database did not state is never filled in: no write is even attempted
+    s = await mk(); const real = s.fm.begin.bind(s.fm); s.fm.begin = async (...a: Parameters<typeof real>) => { const r = await real(...a); return r ? { ...r, generation: null } : r; };
+    expect(await ensureJobContainer(s.ctx, OPP)).toMatchObject({ kind: "pending", code: "retry" }); expect(s.fm.calls.filter((x) => x === "flag")).toHaveLength(0); expect(s.fm.byOpp("opp-1")!.state).toBe("ready");
+  });
   it("a database that cannot be reached leaves a calm pending answer and touches no folder", async () => {
     const { drive, fm, ctx } = setupFm1(); fm.failNext.push({ fn: "begin", times: 1 });
     expect(await ensureJobContainer(ctx, OPP)).toMatchObject({ kind: "pending", code: "unreadable" }); expect(drive.requests).toEqual([]);
@@ -118,6 +135,13 @@ describe("project acceptance joins the same job folder", () => {
     const s = setupFm1(); expect(await linkProjectToContainer(s.ctx, "proj-x")).toEqual({ kind: "legacy" }); expect(s.drive.requests).toEqual([]);
     const p = setupFm1(); p.drive.failNext({ op: "ensureFolder", kind: "unavailable", times: 1 }); await ensureJobContainer(p.ctx, OPP); p.fm.projectOpp.set("proj-1", "opp-1");
     expect(await linkProjectToContainer(p.ctx, "proj-1")).toMatchObject({ kind: "pending" }); expect(p.fm.binds).toHaveLength(0);
+  });
+  it("a project link whose observation went stale: nothing is flagged, a safe wait or a neutral retry is reported, and no Project child is created", async () => {
+    let s = await prep(); s.drive.rename(s.fm.byOpp("opp-1")!.itemId!, "Renamed"); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.generation += 1; };
+    expect(await linkProjectToContainer(s.ctx, "proj-1")).toMatchObject({ kind: "pending", code: "retry" }); expect(s.fm.byOpp("opp-1")!.state).toBe("ready");
+    s = await prep(); s.drive.rename(s.fm.byOpp("opp-1")!.itemId!, "Renamed"); s.fm.beforeFlag = () => { s.fm.byOpp("opp-1")!.state = "moving"; };
+    expect(await linkProjectToContainer(s.ctx, "proj-1")).toMatchObject({ kind: "pending", code: "moving" });
+    expect(await names(s.drive, s.fm.byOpp("opp-1")!.itemId!)).toEqual(["Sales"]);
   });
   it("a job folder moved or renamed since is not trusted: review, no Project child created", async () => {
     const { drive, fm, ctx } = await prep(); drive.rename(fm.byOpp("opp-1")!.itemId!, "Renamed");

@@ -59,6 +59,8 @@ export function InfoHint({ label, children, className, testId }: { label: string
     const update = () => place(pop.current, anchor.current);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Escape belongs to the hint while it is open: stop the browser from also closing the dialog the icon sits in.
+      e.preventDefault();
       // Focus goes back to the icon only when it was inside the popover; refocusing it must not reopen the popover through onFocus.
       const inside = !!pop.current?.contains(document.activeElement);
       close();

@@ -2,7 +2,7 @@ import { protectedApartFrom, proveAncestry, verifyRoots, isValidChild } from "..
 import { CloudError, type CloudItem, type PermissionsView } from "../types";
 import { driftSentence, incompleteSentence, readAudiences, type Target } from "./access";
 import { assessPermissions, permissionFingerprint } from "./boundary";
-import { causeOf, diagnoseContainer, ensureBranch, workingRootId, type Fm1Ctx } from "./containerService";
+import { afterUnflagged, causeOf, diagnoseContainer, ensureBranch, flagObservedFolder, workingRootId, type Fm1Ctx } from "./containerService";
 import { BRANCH_NAMES } from "./names";
 import { Fm1DbError, type BeganMove, type CompletionGate, type Fm1Flags, type Observed, type TransitionRow } from "./store";
 import { gateSentence } from "../../fm2/gateText";
@@ -38,19 +38,38 @@ async function listNames(c: Fm1Ctx, folderId: string): Promise<CloudItem[]> {
 
 type Planned = { ok: true; item: CloudItem; destParent: CloudItem; destPath: string; fpBefore: string } | { ok: false; res: MoveRunResult };
 
+/** The recorded version this move was planned and checked against: the generation that belongs to the TRANSITION, with the folder and place it recorded then. */
+const versionOf = (t: TransitionRow) => ({ generation: t.generation, itemId: t.containerItemId || null, parentItemId: t.fromParentItemId, path: t.fromPath || null });
+
+/**
+ * The review flag did not land because the job folder is no longer the version this move was checked against (another caller completed it, a manager accepted a new place, a move is in flight), or it could not be
+ * written. Read what the database says NOW and report exactly that: a finished move is finished, an active move is a safe wait (this caller never sends), a review is a review, anything else is a neutral retry.
+ */
+async function settleUnflagged(c: MoveDeps, t: TransitionRow): Promise<MoveRunResult> {
+  const t1 = await c.fm.getTransition(t.id).catch(() => null);
+  if (t1?.state === "moved_verified") return { ok: true, message: "The job folder is already in its new place.", state: "moved", transitionId: t.id, attempts: t1.attempts };
+  if (t1?.state === "moving") return reconcileTransition(c, t.id, false);                    // a follower: reads by id, follows the database, never sends
+  if (t1?.state === "needs_review") return { ...refuse("needs_review", GUIDANCE.needs_review, t1), state: "needs_review" };
+  const cur = await afterUnflagged(c, t.containerId);
+  return cur.kind === "needs_review" ? { ...refuse("needs_review", cur.message, t), state: "needs_review" } : { ok: false, message: cur.message, code: cur.code, state: "retry_later", transitionId: t.id, attempts: t.attempts };
+}
+
 /** Everything that can be checked without writing. Returns the destination parent and the permission fingerprint, or the refusal with its own sentence. */
 async function verifyPlan(c: MoveDeps, t: TransitionRow): Promise<Planned> {
   const port = c.deps.port; const d = c.deps;
   try {
     const dg = await diagnoseContainer(c, { itemId: t.containerItemId, parentItemId: t.fromParentItemId, name: t.fromName });
     if (!dg.ok) {
-      if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") await c.fm.flag(t.containerId, dg.code).catch(() => undefined);
+      if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") {
+        const f = await flagObservedFolder(c, t.containerId, dg.code, versionOf(t));
+        if (f.kind !== "flagged") return { ok: false, res: await settleUnflagged(c, t) };   // the record is no longer the version that was checked: read the current outcome, claim nothing about the folder
+      }
       return { ok: false, res: refuse(dg.code, guide(dg.code), t) };
     }
     const item = dg.item;
     // children: both scoped areas (when they exist) are still directly inside this job folder
     const kids = [t.salesItemId, t.projectItemId].filter((x): x is string => !!x);
-    for (const id of kids) { const k = await port.getItem(id); if (!k || k.id !== id || !k.isFolder || k.isShortcut || k.driveId !== d.driveId || k.parentId !== item.id) { await c.fm.flag(t.containerId, "displaced").catch(() => undefined); return { ok: false, res: refuse("displaced", GUIDANCE.displaced, t) }; } }
+    for (const id of kids) { const k = await port.getItem(id); if (!k || k.id !== id || !k.isFolder || k.isShortcut || k.driveId !== d.driveId || k.parentId !== item.id) { const f = await flagObservedFolder(c, t.containerId, "displaced", versionOf(t)); return { ok: false, res: f.kind === "flagged" ? refuse("displaced", GUIDANCE.displaced, t) : await settleUnflagged(c, t) }; } }
     // ancestry of the source: inside the verified working root, apart from the Protected area
     const bad = await verifyRoots(d); if (bad) return { ok: false, res: refuse("config", GUIDANCE.config, t) };
     const root = await workingRootId(d);
