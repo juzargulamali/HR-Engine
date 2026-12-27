@@ -5,7 +5,7 @@
 -- run fm1_48 and fm2_48 (switch off), keep every table, fix with a NEW migration. Nothing is ever deleted to make this pack pass (audit rows are append-only evidence). This pack exists only for a CLEAN install: installed, verified, never switched on.
 -- CONCURRENCY: the FIRST statement takes an ACCESS EXCLUSIVE lock on every row 92 table, BEFORE anything is counted, and the lock is held until the commit. A session that writes while this runs waits and then finds the tables gone
 -- (or, if this pack refused, finds them unchanged); nothing can be inserted between the empty check and the drops. If another session holds a lock this pack waits for it (set a lock_timeout of your own if you prefer to give up).
--- WHAT IT DOES on a clean install: drops ONLY the objects row 92 created, by EXACT signature and WITHOUT CASCADE (the 89 fm1_/fm2_ functions, the audit-freeze function and triggers, and the 13 tables). If anything outside row 92 depends on
+-- WHAT IT DOES on a clean install: drops ONLY the objects row 92 created, by EXACT signature and WITHOUT CASCADE (the 89 fm1_/fm2_ functions, plus the one guarded review-flag function of row 103 if that local proposal was installed (row 103 changed no table; its three added answer fields vanish with the row 92 functions they were added to), the audit-freeze function and triggers, and the 13 tables). If anything outside row 92 depends on
 -- one of them the drop fails and the whole transaction rolls back unchanged (a plain dependency refusal, never a silent cascade). An unrelated object that merely shares the fm1_/fm2_ prefix is left alone and reported. It touches no
 -- function, table, row or grant of rows 82 to 91 (it cannot: row 92 restates none of them), no workspace, no file, no Microsoft item.
 begin;
@@ -28,7 +28,7 @@ declare v_sig text; v_list text := ''; v_sigs text[] := array[
     'public.fm1_actor_can(fm1_job_containers,boolean)', 'public.fm1_audit_write(uuid,uuid,uuid,text,uuid,jsonb,jsonb,text)', 'public.fm1_boundary_attest(uuid,text,text)',
     'public.fm1_boundary_audience_set(uuid,text,text,text)', 'public.fm1_boundary_clear(uuid)', 'public.fm1_boundary_valid(uuid)', 'public.fm1_branch_name(text)',
     'public.fm1_branch_record(uuid,uuid,text,text,text,text,text)', 'public.fm1_company_on(uuid)', 'public.fm1_config_ok(uuid,text,text,text)', 'public.fm1_container_begin(uuid,uuid,integer,text)',
-    'public.fm1_container_confirm(uuid,uuid,text,text,text,text,text,text)', 'public.fm1_container_flag(uuid,uuid,text)', 'public.fm1_container_get(uuid)', 'public.fm1_container_link_project(uuid,uuid)',
+    'public.fm1_container_confirm(uuid,uuid,text,text,text,text,text,text)', 'public.fm1_container_flag(uuid,uuid,text)', 'public.fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)', 'public.fm1_container_get(uuid)', 'public.fm1_container_link_project(uuid,uuid)',
     'public.fm1_container_mark_attempt(uuid,uuid,text)', 'public.fm1_container_reconcile(uuid,uuid,jsonb,jsonb)', 'public.fm1_container_state(uuid)', 'public.fm1_container_view(text,uuid)',
     'public.fm1_direct_open_check(uuid,text)', 'public.fm1_evidence_ttl()', 'public.fm1_flags()', 'public.fm1_gap_text(jsonb)', 'public.fm1_link_json(fm1_job_containers)', 'public.fm1_moves_on(uuid)',
     'public.fm1_open_file_work(uuid)', 'public.fm1_open_work(fm1_job_containers)', 'public.fm1_open_work_total(fm1_job_containers)', 'public.fm1_pilot_ok(fm1_job_containers)',

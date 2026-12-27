@@ -198,3 +198,149 @@ describe("row 92 with Session C's pinned migration (row 90) and without it", () 
     expect(rights["true"]).toEqual(rights["false"]);
   });
 });
+
+// ===== Row 103 (LOCAL PROPOSAL, 20270126001500): the FM1 verify pack and the FM1 rollback pack must know the one added function. Disposable database, hosted default privileges, fictional data.
+const R103 = "20270126001500_job_folder_review_flag_guard.sql";
+const R102 = "20270126001400_microsoft_only_file_storage.sql";
+const R103_FN = "fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)";
+const R103_NAME = "row 103 (local proposal, optional): ";
+const R103_PARTLY = R103_NAME + "partly installed or altered";
+const UNLISTED = "no function named fm1_ exists that is not on the list (a foreign or renamed object)";
+const MIG = (n: string) => readFileSync(path.join(REPO, "supabase/migrations", n), "utf8");
+const nonOk = (rows: Row[]) => rows.filter((r) => r.result !== "ok").map((r) => ({ name: String(r.check_name), result: String(r.result) }));
+const checkNames = (rows: Row[]) => rows.map((r) => String(r.check_name));
+// the exact text of one row 92 function (used to put a row 92 body back, which is what an incomplete row 103 looks like)
+const r92Fn = (fn: string) => { const src = MIG(MINE); const i = src.indexOf(`create or replace function ${fn}(`); if (i < 0) throw new Error(`row 92 text for ${fn} not found`); const open = src.indexOf("$$", i) + 2; return src.slice(i, src.indexOf("$$;", open) + 3); };
+
+describe("row 103 (local proposal): verify pack and rollback pack", () => {
+  const db = new RlsTestDatabase();
+  const q = async (sql: string) => rowsOf(await db.seed(sql));
+  const verify = () => q(SQL("fm1_20_verify_readonly.sql"));
+  const fm1Funcs = async () => (await q(`select p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, '') s from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fm1\\_%' order by 1`)).map((r) => String(r.s));
+  let v0: Row[], funcsBefore: string[], preserve0: Row[];
+
+  beforeAll(async () => {
+    await db.setupBefore(MINE, { supabaseDefaults: "hosted" });   // the valid predecessor: every row before 92, then row 92 only (rows 93 to 102 are NOT present)
+    await db.seed(`insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
+      insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Fictional Row103 LLC', 'AE', 'AED');
+      insert into file_integration_settings (company_id, microsoft_enabled, cloud_files_enabled, tenant_ref, site_ref, library_ref, working_root_ref, protected_root_ref) values ('${CO}', true, true, 't', 's', 'd', 'wr', 'pr')`);
+    await db.applyMigration(MINE);
+    v0 = await verify(); funcsBefore = await fm1Funcs(); preserve0 = await q(SQL("fm1_05_preservation_check_readonly.sql"));
+  }, 240_000);
+  afterAll(async () => db.teardown());
+
+  it("V1. same valid predecessor before and after: the unchanged verifier is all ok on row 92 alone (row 103 named 'not installed'), and after row 103 it is all ok, names the addition 'installed and complete' and the addition has exactly the intended rights", async () => {
+    expect(nonOk(v0)).toEqual([]);
+    expect(checkNames(v0)).toContain(R103_NAME + "not installed");
+    expect(nonOk(await q(SQL("fm2_20_verify_readonly.sql")))).toEqual([]);
+    await db.applyMigration(R103);
+    const v1 = await verify();
+    expect(nonOk(v1)).toEqual([]);
+    expect(checkNames(v1)).toContain(R103_NAME + "installed and complete");
+    expect(checkNames(v1)).not.toContain(R103_NAME + "not installed");
+    expect(v1.length, "same number of check rows in both states").toBe(v0.length);
+    expect(nonOk(await q(SQL("fm2_20_verify_readonly.sql")))).toEqual([]);
+    // independent of the pack: the added function and nothing else is new; its rights are read directly
+    const after = await fm1Funcs();
+    const added = after.filter((s) => !funcsBefore.includes(s)).map((s) => "public." + s.split(")")[0] + ")");
+    expect(added.sort(), "functions that are new or changed by row 103").toEqual(["public.fm1_container_begin(uuid,uuid,integer,text)", "public.fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)", "public.fm1_link_json(fm1_job_containers)", "public.fm1_transition_get(uuid)"]);
+    const r = (await q(`select p.prosecdef sd, p.proconfig::text cfg, p.prorettype::regtype::text ret,
+        has_function_privilege('anon', p.oid, 'execute') a, has_function_privilege('authenticated', p.oid, 'execute') u, has_function_privilege('service_role', p.oid, 'execute') s,
+        exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where x.grantee = 0) pub from pg_proc p where p.oid = 'public.${R103_FN}'::regprocedure`))[0]!;
+    expect(r).toMatchObject({ sd: true, ret: "jsonb", a: false, u: false, s: true, pub: false });
+    expect(String(r.cfg)).toMatch(/search_path=public, pg_temp/);
+    expect(await q(SQL("fm1_05_preservation_check_readonly.sql")), "the preservation pack reads the same before and after").toEqual(preserve0);
+  });
+
+  it("V2. the row 103 check tells installed, absent and incomplete or unexpected apart: each altered state fails exactly the right check and nothing else; restoring clears it; unrelated objects are still caught", async () => {
+    const SIG = `public.${R103_FN}`;
+    const cases: { name: string; sql: string; undo?: string; expectCheck: string; expectRow103: RegExp | null }[] = [
+      { name: "not security definer", sql: `alter function ${SIG} security invoker`, expectCheck: R103_PARTLY, expectRow103: /not security definer/ },
+      { name: "no pinned search_path", sql: `alter function ${SIG} reset search_path`, expectCheck: R103_PARTLY, expectRow103: /no pinned search_path/ },
+      { name: "authenticated can run it", sql: `grant execute on function ${SIG} to authenticated`, expectCheck: R103_PARTLY, expectRow103: /authenticated can run/ },
+      { name: "anon can run it", sql: `grant execute on function ${SIG} to anon`, expectCheck: R103_PARTLY, expectRow103: /anon can run/ },
+      { name: "PUBLIC can run it", sql: `grant execute on function ${SIG} to public`, expectCheck: R103_PARTLY, expectRow103: /PUBLIC can run/ },
+      { name: "service_role cannot run it", sql: `revoke execute on function ${SIG} from service_role`, expectCheck: R103_PARTLY, expectRow103: /service_role cannot run/ },
+      { name: "function dropped, three fields remain", sql: `drop function ${SIG}`, expectCheck: R103_PARTLY, expectRow103: /flag function is missing/ },
+      { name: "function present, begin lost its field", sql: r92Fn("fm1_container_begin"), expectCheck: R103_PARTLY, expectRow103: /fm1_container_begin does not carry/ },
+      { name: "function present, link answer lost its field", sql: r92Fn("fm1_link_json"), expectCheck: R103_PARTLY, expectRow103: /fm1_link_json does not carry/ },
+      { name: "function present, transition read lost its field", sql: r92Fn("fm1_transition_get"), expectCheck: R103_PARTLY, expectRow103: /fm1_transition_get does not carry/ },
+      { name: "same name, different signature (unexpected object)", sql: `create function fm1_container_flag_observed(uuid) returns int language sql as 'select 1'`, undo: `drop function fm1_container_flag_observed(uuid)`, expectCheck: UNLISTED, expectRow103: null },
+      { name: "unrelated foreign fm1_ object", sql: `create function fm1_foreign() returns int language sql as 'select 1'`, undo: `drop function fm1_foreign()`, expectCheck: UNLISTED, expectRow103: null },
+    ];
+    for (const c of cases) {
+      await db.seed(c.sql);
+      const bad = nonOk(await verify());
+      expect(bad.map((b) => b.name), `${c.name}: exactly one check fails`).toEqual([c.expectCheck]);
+      if (c.expectRow103) expect(bad[0]!.result, c.name).toMatch(c.expectRow103);
+      if (c.undo) await db.seed(c.undo); else await db.applyMigration(R103);   // the file is repeat-safe: it puts every definition and right back
+      expect(nonOk(await verify()), `${c.name}: clean again after the restore`).toEqual([]);
+    }
+    // the other direction: rights are also read when the function is the ONLY thing missing from an otherwise absent state
+    expect(checkNames(await verify())).toContain(R103_NAME + "installed and complete");
+  });
+
+  it("V3. dependency: row 103 needs row 92 (and the rows row 92 needs) but NOT row 102, in either order; row 102 changes no fm1_ object", async () => {
+    // the function body calls only objects that exist at row 92 or earlier
+    const src = MIG(R103); const start = src.indexOf("create or replace function fm1_container_flag_observed("); const body = src.slice(start, src.indexOf("$$;", src.indexOf("$$", start) + 2));
+    const called = [...new Set([...body.matchAll(/\b((?:fm1|fm2|file)_[a-z0-9_]+)\s*\(/g)].map((m) => m[1]!))].filter((n) => n !== "fm1_container_flag_observed");
+    expect(called.length).toBeGreaterThan(2);
+    const dbA = new RlsTestDatabase();
+    try {
+      await dbA.setupBefore(R102, { supabaseDefaults: "hosted" });                 // rows up to 101, including row 92; row 102 NOT installed
+      const qa = async (sql: string) => rowsOf(await dbA.seed(sql));
+      for (const n of called) expect((await qa(`select count(*)::int n from pg_proc where proname = '${n}' and pronamespace = 'public'::regnamespace`))[0]!.n, `${n} exists without row 102`).toBeGreaterThan(0);
+      expect((await qa(`select count(*)::int n from pg_proc where proname = 'file_storage_microsoft_only'`))[0]!.n, "row 102 really is absent here").toBe(0);
+      expect(nonOk(await qa(SQL("fm1_20_verify_readonly.sql")))).toEqual([]);
+      await dbA.applyMigration(R103);
+      const v = await qa(SQL("fm1_20_verify_readonly.sql")); expect(nonOk(v)).toEqual([]); expect(checkNames(v)).toContain(R103_NAME + "installed and complete");
+      const fm1State = async () => (await qa(`select md5(string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text)) h from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fm1\\_%'`))[0]!.h;
+      const h0 = await fm1State();
+      await dbA.applyMigration(R102);                                              // the other order: 103 first, then 102
+      expect(await fm1State(), "row 102 changes no fm1_ definition or right").toBe(h0);
+      expect(nonOk(await qa(SQL("fm1_20_verify_readonly.sql")))).toEqual([]);
+      expect(nonOk(await qa(SQL("fm2_20_verify_readonly.sql")))).toEqual([]);
+    } finally { await dbA.teardown(); }
+    const dbB = new RlsTestDatabase();
+    try {                                                                          // file-name order: 102 first, then 103
+      await dbB.setupBefore(R103, { supabaseDefaults: "hosted" });
+      await dbB.applyMigration(R103);
+      const v = rowsOf(await dbB.seed(SQL("fm1_20_verify_readonly.sql"))); expect(nonOk(v)).toEqual([]); expect(checkNames(v)).toContain(R103_NAME + "installed and complete");
+    } finally { await dbB.teardown(); }
+  }, 300_000);
+
+  it("V4. populated system: the rollback pack REFUSES, changes nothing (functions, grants, settings, audit history) and the verifier stays clean; forward recovery (switch off) keeps every record", async () => {
+    await q(`select fm1_settings_set('${CO}', true, false)`);
+    const fp = async () => JSON.stringify((await q(`select (select md5(string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text)) from pg_proc p where p.pronamespace = 'public'::regnamespace and (p.proname like 'fm1\\_%' or p.proname like 'fm2\\_%')) f,
+        (select count(*)::int from fm1_audit) audit_n, (select md5(string_agg(id::text || event, '|' order by id)) from fm1_audit) audit_h, (select count(*)::int from fm1_settings) settings_n,
+        (select count(*)::int from fm1_settings where fm1_enabled) on_n`))[0]);
+    const before = await fp(); expect(JSON.parse(before).audit_n).toBeGreaterThan(0);
+    await expect(db.seed(SQL("fm1_90_rollback.sql"))).rejects.toThrow(/REFUSED: rolling back would destroy records or evidence:.*fm1_audit holds/s);
+    expect(await fp(), "nothing changed by the refusal").toBe(before);
+    expect((await q(`select to_regprocedure('public.${R103_FN}') is not null as present`))[0]!.present).toBe(true);
+    expect(nonOk(await verify())).toEqual([]);
+    await db.seed(SQL("fm1_48_switch_off.sql"));
+    const after = JSON.parse(await fp()), b = JSON.parse(before);
+    expect({ f: after.f, audit_n: after.audit_n >= b.audit_n, settings_n: after.settings_n, on_n: after.on_n }).toEqual({ f: b.f, audit_n: true, settings_n: 1, on_n: 0 });
+    expect(nonOk(await verify())).toEqual([]);
+  });
+
+  it("V5. clean rehearsal: on an unused database with row 103 installed the rollback pack removes exactly the fm1_/fm2_ objects including the row 103 function; reinstalling row 92 alone reads 'not installed'; row 103 again reads 'installed and complete'", async () => {
+    const dbC = new RlsTestDatabase();
+    try {
+      await dbC.setupBefore(R103, { supabaseDefaults: "hosted" }); await dbC.applyMigration(R103);
+      const qc = async (sql: string) => rowsOf(await dbC.seed(sql));
+      const others = async () => (await qc(`select md5(string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text)) h from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname not like 'fm1\\_%' and p.proname not like 'fm2\\_%' and p.proname <> 'fm_audit_frozen'`))[0]!.h;
+      const o0 = await others();
+      expect(nonOk(await qc(SQL("fm1_20_verify_readonly.sql")))).toEqual([]);
+      await dbC.seed(SQL("fm1_90_rollback.sql"));
+      expect((await qc(`select count(*)::int n from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'fm1\\_%' or proname like 'fm2\\_%')`))[0]!.n, "no fm1_/fm2_ function is left, the row 103 function included").toBe(0);
+      expect((await qc(`select count(*)::int n from pg_class where relnamespace = 'public'::regnamespace and (relname like 'fm1\\_%' or relname like 'fm2\\_%')`))[0]!.n).toBe(0);
+      expect(await others(), "no function of any other row was touched").toBe(o0);
+      await dbC.applyMigration(MINE);
+      const v = await qc(SQL("fm1_20_verify_readonly.sql")); expect(nonOk(v)).toEqual([]); expect(checkNames(v)).toContain(R103_NAME + "not installed");
+      await dbC.applyMigration(R103);
+      const v2 = await qc(SQL("fm1_20_verify_readonly.sql")); expect(nonOk(v2)).toEqual([]); expect(checkNames(v2)).toContain(R103_NAME + "installed and complete");
+    } finally { await dbC.teardown(); }
+  }, 300_000);
+});
