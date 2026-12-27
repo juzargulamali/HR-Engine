@@ -78,13 +78,15 @@ describe("FM integration: the real server code on the real row 92 database (clou
 
   // ===== FM1 ========================================================================================================================================================
   let E1 = "", P1 = "", C1: Row | undefined, SALES1 = "", PROJ1 = "";
+  // A step that depends on an earlier step fails with a plain SETUP message when that step did not finish, so a missing prerequisite is never read as a product result.
+  const needs = (step: string, ...what: [string, unknown][]) => { for (const [n, v] of what) if (!v) throw new Error(`SETUP (not a product result): ${n} was not produced because ${step} did not complete, so this step cannot be assessed`); };
 
   it("I1. enquiry job container: one folder, the Sales child bound as the enquiry workspace; a repeat does nothing in the cloud and nothing in the database", async () => {
     E1 = await w.opp("OPP-FM-0001");
     const r = await prepareEnquiryContainer(as(U().sara), E1);
     expect(r).toMatchObject({ handled: true, result: { ok: true } });
     C1 = await cont(E1);
-    expect(C1).toMatchObject({ state: "ready", location: "enquiries", recorded_path: `Enquiries/${year}/OPP-FM-0001 - Fictional enquiry` });
+    expect(C1).toMatchObject({ state: "ready", location: "enquiries", recorded_path: `Enquiries/${year}/OPP-FM-0001 - Fictional Client - Fictional enquiry` });
     const folder = await walk(C1!.recorded_path);
     expect(folder).toBe(C1!.item_id);
     expect(names(folder!)).toEqual(["Sales"]);
@@ -147,6 +149,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
   });
 
   it("I6. win -> plan (no cloud move) -> PM acceptance joins the SAME job (no duplicate, repeat-safe) -> explicit confirmed move by id", async () => {
+    needs("I1", ["E1 (the enquiry)", E1], ["its container C1", C1], ["the Sales child SALES1", SALES1]);
     await w.win(E1);
     const before = drive.stop("moveItem");
     await planWinTransition(as(U().sara), E1);
@@ -177,21 +180,22 @@ describe("FM integration: the real server code on the real row 92 database (clou
     const v = await jobFolderView(as(U().pm), "project", P1);
     expect(v).toMatchObject({ mode: "container", state: "ready", winConfirmed: true, canPlan: true, openTransition: { state: "planned" } });   // the open PLAN is shown and the person can still start it (the dialog reads the same plan back: planning twice is one record)
     const plan = await planMoveCore(as(U().pm), c.id, "to_in_progress");
-    expect(plan).toMatchObject({ ok: true, plan: { kind: "to_in_progress", toPath: `Projects in Progress/OPP-FM-0001 - Fictional enquiry` } });
+    expect(plan).toMatchObject({ ok: true, plan: { kind: "to_in_progress", toPath: `Projects in Progress/OPP-FM-0001 - Fictional Client - Fictional enquiry` } });
     // a person who is not the owner, a founder or the PM cannot confirm
     expect(await confirmAndRunMoveCore(as(U().eng), plan.plan!.transitionId, ALL)).toMatchObject({ ok: false });
     expect(drive.stop("moveItem")).toBe(before);
     const run = await confirmAndRunMoveCore(as(U().pm), plan.plan!.transitionId, ALL);
     expect(run).toMatchObject({ ok: true, state: "moved" });
     const after = (await cont(E1))!;
-    expect(after).toMatchObject({ location: "in_progress", state: "ready", generation: 1, item_id: folder, recorded_path: "Projects in Progress/OPP-FM-0001 - Fictional enquiry" });
+    expect(after).toMatchObject({ location: "in_progress", state: "ready", generation: 1, item_id: folder, recorded_path: "Projects in Progress/OPP-FM-0001 - Fictional Client - Fictional enquiry" });
     expect((await drive.getItem(folder))!.parentId).toBe((await walk("Projects in Progress")));
-    expect((await w.admin(`select path_key from file_workspaces where scope_kind = 'project' and scope_id = '${P1}'`))[0]!.path_key).toBe("Projects in Progress/OPP-FM-0001 - Fictional enquiry/Project");
+    expect((await w.admin(`select path_key from file_workspaces where scope_kind = 'project' and scope_id = '${P1}'`))[0]!.path_key).toBe("Projects in Progress/OPP-FM-0001 - Fictional Client - Fictional enquiry/Project");
     expect(await w.admin(`select root_item_id from file_workspaces where scope_kind = 'enquiry' and scope_id = '${E1}'`)).toEqual([{ root_item_id: SALES1 }]);
     expect(await audit(after.id, "transition_finished")).toBe(1);
   });
 
   it("I7. Open folder: each person gets only their own scope's child, on demand, nothing stored; a stranger and another company get nothing", async () => {
+    needs("I1 and I6", ["SALES1", SALES1], ["PROJ1", PROJ1], ["P1 (the project)", P1]);
     const sales = await openFolderCore(as(U().sara), "enquiry", E1);
     expect(sales).toMatchObject({ ok: true, webUrl: `https://fake-sharepoint.test/open/${SALES1}` });
     const proj = await openFolderCore(as(U().pm), "project", P1);
@@ -205,6 +209,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
   });
 
   it("I8. two activations create ONLY their relevant folders; repeats create nothing; an unconfirmed activation makes nothing", async () => {
+    needs("I6", ["P1 (the project)", P1], ["PROJ1", PROJ1]);
     const pm = U().pm;
     const act = async (key: string, title: string, sections: string[], langs: string[], released = true) => {
       const id = (await w.admin<{ id: string }>(`insert into proj_dp_items (project_id, item_key, title${released ? ", released_at, released_by" : ""}) values ('${P1}', '${key}', '${title}'${released ? `, now(), '${pm}'` : ""}) returning id`))[0]!.id;
@@ -274,7 +279,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
     const r4 = await confirmAndRunMoveCore(as(U().pm), plan2.plan!.transitionId, ALL);
     expect(r4).toMatchObject({ ok: true, state: "moved" });
     expect(drive.stop("moveItem") - m1).toBe(1);
-    expect((await cont(E))).toMatchObject({ location: "completed", recorded_path: `Completed Projects/${year}/OPP-FM-0006 - Fictional enquiry`, generation: 2 });
+    expect((await cont(E))).toMatchObject({ location: "completed", recorded_path: `Completed Projects/${year}/OPP-FM-0006 - Fictional Client - Fictional enquiry`, generation: 2 });
     // reopen: the SAME folder comes back; identity and audit history are kept
     await w.admin(`update proj_projects set status = 'in_progress', completed_at = null where id = '${P}'`);
     const plan3 = await planMoveCore(as(U().pm), c.id, "return_to_in_progress");
@@ -291,7 +296,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
     expect(await confirmAndRunMoveCore(as(U().sara), p1.plan!.transitionId, ALL)).toMatchObject({ ok: true, state: "moved" });
     await w.admin(`update crm_closures set reopened_at = now(), reopened_by = '${U().sara}', reopen_reason = 'Client went elsewhere' where opportunity_id = '${E}'`);
     const p2 = await planMoveCore(as(U().sara), c.id, "return_to_enquiries");
-    expect(p2).toMatchObject({ ok: true, plan: { toPath: `Enquiries/${year}/OPP-FM-0007 - Fictional enquiry` } });
+    expect(p2).toMatchObject({ ok: true, plan: { toPath: `Enquiries/${year}/OPP-FM-0007 - Fictional Client - Fictional enquiry` } });
     expect(await confirmAndRunMoveCore(as(U().sara), p2.plan!.transitionId, ALL)).toMatchObject({ ok: true, state: "moved" });
     expect((await cont(E))).toMatchObject({ location: "enquiries", item_id: c.item_id, state: "ready" });
     expect((await drive.getItem(c.item_id))!.parentId).toBe(await walk(`Enquiries/${year}`));
@@ -436,6 +441,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
   });
 
   it("I18. completion: blocked while required documents are open (nothing moves), then moves after received or approved exceptions; delivery, documentation and readiness are separate facts", async () => {
+    needs("I1 and I6", ["E1", E1], ["P1", P1], ["the container C1", C1]); expect((await cont(E1))!.location, "SETUP (not a product result): I6 should have left the job folder in Projects in Progress").toBe("in_progress");
     await w.admin(`update proj_projects set status = 'completed', completed_at = now() where id = '${P1}'`);
     const delivery = await loadFm2Delivery(P1, as(U().pm));
     expect(delivery).toMatchObject({ kind: "ok" }); expect(deliveryText(delivery)).toMatch(/deliverable/);
@@ -459,7 +465,7 @@ describe("FM integration: the real server code on the real row 92 database (clou
     expect(gate).toBeGreaterThan(0);
     const ok = await confirmAndRunMoveCore(as(U().pm), plan.plan!.transitionId, ALL);
     expect(ok).toMatchObject({ ok: true, state: "moved" });
-    expect(await cont(E1)).toMatchObject({ location: "completed", recorded_path: `Completed Projects/${year}/OPP-FM-0001 - Fictional enquiry`, item_id: c.item_id });
+    expect(await cont(E1)).toMatchObject({ location: "completed", recorded_path: `Completed Projects/${year}/OPP-FM-0001 - Fictional Client - Fictional enquiry`, item_id: c.item_id });
   });
 
   it("I19. minimal marketing hand-off: only the named cleared files, to an eligible member; a restricted file is refused and nothing is created for it", async () => {
