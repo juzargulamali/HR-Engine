@@ -1,6 +1,6 @@
 import { FakeDrive } from "../fake";
 import type { Deps, WorkspaceStore } from "../service";
-import { Fm1DbError, type AccessItem, type AccessRecorded, type ActivationFolderRow, type DirectOpenCheck, type TransferKind, type TransferStarted, type BeginRow, type CompletionGate, type ContainerRow, type Fm1Flags, type Fm1Store, type LinkRow, type Observed, type OpenWork, type ReconcileAnswer, type TransitionRow } from "./store";
+import { Fm1DbError, type AccessItem, type AccessRecorded, type ActivationFolderRow, type DirectOpenCheck, type TransferKind, type TransferStarted, type BeginRow, type CompletionGate, type FlagOutcome, type ContainerRow, type Fm1Flags, type Fm1Store, type LinkRow, type Observed, type OpenWork, type ReconcileAnswer, type TransitionRow } from "./store";
 import type { Confirmation, TransitionKind } from "./types";
 import type { Fm1Ctx } from "./containerService";
 import type { MoveDeps } from "./moveService";
@@ -79,7 +79,7 @@ export class MemFm1Store implements Fm1Store {
     this.hit("begin"); if (!this.eligible) return null;
     let c = this.byOpp(opportunityId);
     if (!c) { c = { id: `cont-${++this.n}`, opportunityId, companyId: "co-1", projectId: null, state: "pending", location: "enquiries", generation: 0, itemId: null, parentItemId: null, path: null, attempts: 0, lastError: null, sales: null, project: null, won: false }; this.conts.set(c.id, c); }
-    return { id: c.id, state: c.state, itemId: c.itemId, recordedPath: c.path, recordedParentItemId: c.parentItemId, attemptsDue: this.attemptsDue, projectId: c.projectId, intendedName: "", intendedParent: "" };
+    return { id: c.id, state: c.state, itemId: c.itemId, recordedPath: c.path, recordedParentItemId: c.parentItemId, generation: c.generation, attemptsDue: this.attemptsDue, projectId: c.projectId, intendedName: "", intendedParent: "" };
   }
   async confirm(id: string, x: { itemId: string; parentItemId: string; path: string }) {
     this.hit("confirm"); const c = this.conts.get(id)!;
@@ -88,7 +88,14 @@ export class MemFm1Store implements Fm1Store {
     c.itemId = x.itemId; c.parentItemId = x.parentItemId; c.path = x.path; c.state = "ready";
   }
   async markAttempt(id: string, error: string) { this.hit("markAttempt"); const c = this.conts.get(id)!; c.attempts++; c.lastError = error; if (error === "ambiguous") c.state = "needs_review"; }
-  async flag(id: string, reason: "renamed" | "displaced" | "missing") { this.hit("flag"); const c = this.conts.get(id)!; c.state = "needs_review"; c.lastError = reason; }
+  /** Test seam: runs just before the guarded write, to change the record the way another caller or a manager would. */
+  beforeFlag: (() => void) | null = null;
+  async flagObserved(id: string, reason: "renamed" | "displaced" | "missing", v: { generation: number; itemId: string; parentItemId: string; path: string }): Promise<FlagOutcome> {
+    this.hit("flag"); this.beforeFlag?.(); const c = this.conts.get(id)!;
+    if (c.state !== "ready") return { outcome: "not_ready", state: c.state };
+    if (c.generation !== v.generation || c.itemId !== v.itemId || c.parentItemId !== v.parentItemId || c.path !== v.path) return { outcome: "stale", state: c.state };
+    c.state = "needs_review"; c.lastError = reason; return { outcome: "flagged", state: c.state };
+  }
   async recordBranch(_co: string, kind: string, itemId: string) { this.hit("recordBranch"); const had = this.branches.get(kind); if (had && had !== itemId) throw new Fm1DbError("recordBranch: a different folder is recorded", "23505", true); this.branches.set(kind, itemId); }
   async bindWorkspace(containerId: string, scope: "enquiry" | "project", root: string, pathKey: string) {
     this.hit("bindWorkspace"); const had = this.binds.find((b) => b.container === containerId && b.scope === scope);
@@ -100,14 +107,14 @@ export class MemFm1Store implements Fm1Store {
   async linkProject(projectId: string): Promise<LinkRow | null> {
     this.hit("linkProject"); const opp = this.projectOpp.get(projectId); const c = opp ? this.byOpp(opp) : undefined; if (!c) return null;
     if (c.projectId && c.projectId !== projectId) throw new Fm1DbError("link: another project", "23505", true);
-    c.projectId = projectId; return { containerId: c.id, state: c.state, itemId: c.itemId, parentItemId: c.parentItemId, path: c.path, projectWorkspaceId: c.project };
+    c.projectId = projectId; return { containerId: c.id, state: c.state, itemId: c.itemId, parentItemId: c.parentItemId, path: c.path, projectWorkspaceId: c.project, generation: c.generation };
   }
   async transitionPlan(containerId: string, kind: TransitionKind): Promise<TransitionRow> {
     this.hit("transitionPlan"); const c = this.conts.get(containerId)!;
     const open = [...this.trs.values()].find((t) => t.containerId === containerId && ["planned", "confirmed", "moving", "needs_review"].includes(t.state)); if (open) return { ...open };
     const to = { to_in_progress: "in_progress", to_completed: "completed", return_to_in_progress: "in_progress", return_to_enquiries: "enquiries" }[kind] as "in_progress" | "completed" | "enquiries";
     const name = (c.path ?? "").split("/").pop() ?? "";
-    const t: Tr = { id: `tr-${++this.n}`, containerId, kind, state: "planned", attempts: 0, fromParentItemId: c.parentItemId, fromName: name, fromPath: c.path ?? "", toParentItemId: null, toName: name, toPathIntended: `${{ in_progress: "Projects in Progress", completed: "Completed Projects", enquiries: "Enquiries" }[to]}/${kind === "to_completed" || kind === "return_to_enquiries" ? "2027/" : ""}${name}`, toBranchKind: to, toYear: kind === "to_completed" ? 2027 : kind === "return_to_enquiries" ? 2027 : null, requires: [], confirmed: false, containerItemId: c.itemId!, salesItemId: c.sales, projectItemId: c.project, permFpBefore: null, risks: [] };
+    const t: Tr = { id: `tr-${++this.n}`, containerId, kind, state: "planned", attempts: 0, fromParentItemId: c.parentItemId, fromName: name, fromPath: c.path ?? "", generation: c.generation, toParentItemId: null, toName: name, toPathIntended: `${{ in_progress: "Projects in Progress", completed: "Completed Projects", enquiries: "Enquiries" }[to]}/${kind === "to_completed" || kind === "return_to_enquiries" ? "2027/" : ""}${name}`, toBranchKind: to, toYear: kind === "to_completed" ? 2027 : kind === "return_to_enquiries" ? 2027 : null, requires: [], confirmed: false, containerItemId: c.itemId!, salesItemId: c.sales, projectItemId: c.project, permFpBefore: null, risks: [] };
     this.trs.set(t.id, t); return { ...t };
   }
   async transitionConfirm(id: string, c: Confirmation) { this.hit("transitionConfirm"); const t = this.trs.get(id)!; t.confirmed = true; t.conf = c; if (t.state === "planned") t.state = "confirmed"; }

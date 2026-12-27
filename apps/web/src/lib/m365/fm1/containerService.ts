@@ -2,7 +2,7 @@ import { isValidChild, protectedApartFrom, proveAncestry, verifyRoots, type Deps
 import { CloudError, type CloudItem } from "../types";
 import { ACTIVATIONS_FOLDER, activationFolderName, activationPlan, PROJECT_SECTIONS, type ActivationLine } from "./templates";
 import { BRANCH_NAMES, containerName, isContainerNameFor, PROJECT_CHILD, safeJobName, SALES_CHILD, type BranchKind } from "./names";
-import { Fm1DbError, type Fm1Store } from "./store";
+import { Fm1DbError, type FlagVersion, type Fm1Store } from "./store";
 import { GUIDANCE, type FolderGuidanceCode } from "./types";
 
 // Orchestration of the one job folder (FM1) over the cloud-file port and the OS records. Rules that hold for everything here:
@@ -63,6 +63,28 @@ async function listAll(c: Fm1Ctx, folderId: string): Promise<CloudItem[]> {
   return out;
 }
 
+/**
+ * Hold a READY job folder for review, but ONLY if it is still the exact recorded version the caller checked (the guarded database function). Every input is the caller's own observation: a missing part of the version is
+ * never filled in, a failed write is never read as "flagged", and nothing falls back to an unguarded write. `changed` = the record is no longer that version, or is not ready: nothing was written, and the caller reads the current outcome.
+ */
+export type FlagAttempt = { kind: "flagged" } | { kind: "changed" } | { kind: "failed" };
+export async function flagObservedFolder(c: Fm1Ctx, containerId: string, reason: "renamed" | "displaced" | "missing", v: { generation: number | null; itemId: string | null; parentItemId: string | null; path: string | null }): Promise<FlagAttempt> {
+  if (v.generation === null || !v.itemId || !v.parentItemId || !v.path) return { kind: "failed" };
+  try {
+    const r = await c.fm.flagObserved(containerId, reason, { generation: v.generation, itemId: v.itemId, parentItemId: v.parentItemId, path: v.path } satisfies FlagVersion);
+    return r.outcome === "flagged" ? { kind: "flagged" } : { kind: "changed" };
+  } catch { return { kind: "failed" }; }
+}
+
+/** After a flag that did not land: what the authorised reader sees NOW, said accurately. An active move is a safe wait, another person's review is a review, anything else is a neutral retry (never a claim about where the folder is). */
+async function afterUnflagged(c: Fm1Ctx, containerId: string): Promise<{ kind: "pending"; code: FolderGuidanceCode; message: string } | { kind: "needs_review"; code: FolderGuidanceCode; message: string }> {
+  const cur = await c.fm.get(containerId).catch(() => null);
+  if (cur?.state === "moving") return { kind: "pending", code: "moving", message: GUIDANCE.moving };
+  if (cur?.state === "needs_review") return { kind: "needs_review", code: "needs_review", message: GUIDANCE.needs_review };
+  return { kind: "pending", code: "retry", message: GUIDANCE.pending };
+}
+export { afterUnflagged };
+
 export type Diagnosis = { ok: true; item: CloudItem } | { ok: false; code: "missing" | "forbidden" | "unreadable" | "renamed" | "displaced" };
 /** Is this recorded folder still the one that was recorded: found by id, a real folder of the drive, under the recorded parent, with the recorded name? Distinct cause otherwise. */
 export async function diagnoseContainer(c: Fm1Ctx, rec: { itemId: string; parentItemId: string | null; name: string }): Promise<Diagnosis> {
@@ -114,7 +136,11 @@ export async function ensureJobContainer(c: Fm1Ctx, o: OpportunityFacts): Promis
       const name = lastSegment(row.recordedPath);
       const dg = await diagnoseContainer(c, { itemId: row.itemId, parentItemId: row.recordedParentItemId, name });
       if (!dg.ok) {
-        if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") { await c.fm.flag(row.id, dg.code).catch(() => undefined); return { kind: "needs_review", containerId: row.id, code: dg.code, message: guidance(dg.code) }; }
+        if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") {
+          const f = await flagObservedFolder(c, row.id, dg.code, { generation: row.generation, itemId: row.itemId, parentItemId: row.recordedParentItemId, path: row.recordedPath });
+          if (f.kind === "flagged") return { kind: "needs_review", containerId: row.id, code: dg.code, message: guidance(dg.code) };
+          return { ...(await afterUnflagged(c, row.id)), containerId: row.id };           // the record changed since it was read (or the flag could not be written): the current state is read, nothing is claimed about the folder
+        }
         return { kind: "pending", containerId: row.id, code: dg.code, message: guidance(dg.code) };
       }
       await finishSalesChild(c, row.id, dg.item, row.recordedPath);
@@ -172,7 +198,11 @@ export async function linkProjectToContainer(c: Fm1Ctx, projectId: string): Prom
   try {
     const dg = await diagnoseContainer(c, { itemId: link.itemId, parentItemId: link.parentItemId, name: lastSegment(link.path) });
     if (!dg.ok) {
-      if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") { await c.fm.flag(link.containerId, dg.code).catch(() => undefined); return { kind: "needs_review", code: dg.code, message: guidance(dg.code) }; }
+      if (dg.code === "renamed" || dg.code === "displaced" || dg.code === "missing") {
+        const f = await flagObservedFolder(c, link.containerId, dg.code, { generation: link.generation, itemId: link.itemId, parentItemId: link.parentItemId, path: link.path });
+        if (f.kind === "flagged") return { kind: "needs_review", code: dg.code, message: guidance(dg.code) };
+        return await afterUnflagged(c, link.containerId);
+      }
       return { kind: "pending", code: dg.code, message: guidance(dg.code) };
     }
     const bad = await verifyRoots(c.deps); if (bad) throw new Stop("config", "config");

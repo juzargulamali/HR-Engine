@@ -132,6 +132,25 @@ describe("moving the job folder", () => {
     ({ s, t } = await mk()); s.drive.failNext({ op: "getItem", kind: "unavailable", times: 1 }); r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ code: "unreadable" }); expect(s.cont.state).toBe("ready");
     ({ s, t } = await mk()); s.drive.remove(s.sales); r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ code: "displaced" });
   });
+  it("a review flag is tied to the version the move was checked against: a move that another caller completed (or a manager's change) is reported accurately and nothing is flagged or sent", async () => {
+    // another caller completed the move after this caller read the transition: the folder is "elsewhere" only because it moved
+    let s = await ready(); let t = await s.plan(); s.drive.move(s.cont.itemId!, (await s.drive.ensureFolder("root", "Elsewhere")).id);
+    s.fm.beforeFlag = () => { s.cont.generation += 1; s.fm.trs.get(t.id)!.state = "moved_verified"; };
+    expect(await runTransition(s.mctx(), t.id, ALL)).toMatchObject({ ok: true, state: "moved", message: "The job folder is already in its new place." });
+    expect(s.cont.state).toBe("ready"); expect(s.drive.requests.filter((x) => x === "moveItem")).toHaveLength(0);
+    // the recorded place was changed by a manager (same generation): neutral retry, never "moved outside the OS"
+    s = await ready(); t = await s.plan(); s.drive.rename(s.cont.itemId!, "Renamed"); s.fm.beforeFlag = () => { s.cont.path = "Enquiries/2027/accepted"; };
+    let r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ ok: false, state: "retry_later", code: "retry" }); expect(s.cont.state).toBe("ready"); expect(s.drive.requests.filter((x) => x === "moveItem")).toHaveLength(0);
+    // the container is held by a move in flight (another caller's, or this move's own): a safe wait, no claim about the folder, nothing sent
+    s = await ready(); t = await s.plan(); s.drive.rename(s.cont.itemId!, "Renamed"); s.fm.beforeFlag = () => { s.cont.state = "moving"; };
+    r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ ok: false, state: "retry_later", code: "moving" }); expect(s.drive.requests.filter((x) => x === "moveItem")).toHaveLength(0);
+    // the transition does not state its version: no write is attempted and the answer is a neutral retry
+    s = await ready(); t = await s.plan(); s.drive.rename(s.cont.itemId!, "Renamed"); s.fm.trs.get(t.id)!.generation = null;
+    r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ ok: false, state: "retry_later" }); expect(s.fm.calls.filter((x) => x === "flag")).toHaveLength(0); expect(s.cont.state).toBe("ready");
+    // a failed write is never read as flagged
+    s = await ready(); t = await s.plan(); s.drive.rename(s.cont.itemId!, "Renamed"); s.fm.failNext.push({ fn: "flag", times: 1, code: "XX000", message: "database down" });
+    r = await runTransition(s.mctx(), t.id, ALL); expect(r).toMatchObject({ ok: false, state: "retry_later" }); expect(s.cont.state).toBe("ready");
+  });
   it("a destination that already holds that name is refused; a branch folder that is not the approved one is refused; nothing is written", async () => {
     let s = await ready(); let t = await s.plan();
     const prog = await s.drive.ensureFolder("root", "Projects in Progress"); await s.drive.ensureFolder(prog.id, "OPP-0042 - Al Noor Stand");

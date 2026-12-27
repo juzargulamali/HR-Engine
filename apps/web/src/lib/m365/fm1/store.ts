@@ -17,16 +17,22 @@ export type TransitionRow = {
   fromParentItemId: string | null; fromName: string; fromPath: string; toParentItemId: string | null; toName: string; toPathIntended: string;
   toBranchKind: "enquiries" | "in_progress" | "completed"; toYear: number | null; requires: ("activeEditing" | "linkedMedia" | "accessBoundary" | "documents")[]; confirmed: boolean;
   containerItemId: string; salesItemId: string | null; projectItemId: string | null; permFpBefore: string | null; risks: Risk[];
+  /** The job folder's generation when THIS move was planned (the version the move was checked against). null when the database did not say (an older build, or a person who may not act). */
+  generation: number | null;
 };
 /** What `fm1_container_begin` answers: the write-ahead row and the name/path the DATABASE decided for the folder (reference + safe name, `Enquiries/<year>`); the server uses these, never its own spelling. */
-export type BeginRow = { id: string; state: string; itemId: string | null; recordedPath: string | null; recordedParentItemId: string | null; attemptsDue: boolean; projectId: string | null; intendedName: string; intendedParent: string };
+export type BeginRow = { id: string; state: string; itemId: string | null; recordedPath: string | null; recordedParentItemId: string | null; /** The generation of the same locked read that gave the facts above. */ generation: number | null; attemptsDue: boolean; projectId: string | null; intendedName: string; intendedParent: string };
 /** What the cloud showed about the job folder, as the database reconciles it. `found:false` + `errorKind` = the read failed or the item is gone; never contains a URL or token. */
 export type Observed = { found: boolean; branchKind?: "enquiries" | "in_progress" | "completed"; errorKind?: "timeout" | "throttled" | "unavailable" | "forbidden" | "not_found"; itemId?: string; parentItemId?: string; name?: string; path?: string; chainOk?: boolean; permReadable?: boolean; permFpAfter?: string };
 export type ReconcileAnswer = { state: string; action: "finished" | "retry" | "needs_review" | "wait" | "noop"; cause?: "missing" | "forbidden" | "unreadable" | "displaced" | "renamed" | "permissions" | "active" };
 /** What `fm1_transition_begin` answers. `tookOwnership` is true ONLY for the caller that moved the transition from confirmed to moving: only that caller may send the move. A follower (`resumed` true) reconciles and never sends. */
 export type BeganMove = { attempts: number; tookOwnership: boolean; resumed: boolean };
 export type ActivationFolderRow = { itemId: string; folderItemId: string; name: string; state: string; children: { name: string; itemId: string }[] };
-export type LinkRow = { containerId: string; state: string; itemId: string | null; parentItemId: string | null; path: string | null; projectWorkspaceId: string | null };
+export type LinkRow = { containerId: string; state: string; itemId: string | null; parentItemId: string | null; path: string | null; projectWorkspaceId: string | null; /** The generation of the same locked read that gave the facts above. */ generation: number | null };
+/** The recorded version a review flag is bound to: the facts the caller actually checked, with the generation that belongs to THEM (never a later read). */
+export type FlagVersion = { generation: number; itemId: string; parentItemId: string; path: string };
+/** The database's explicit answer: `flagged` (written), `stale` (the record is no longer the version that was checked: nothing written) or `not_ready` (not in the ready state: nothing written). */
+export type FlagOutcome = { outcome: "flagged" | "stale" | "not_ready"; state: string | null };
 export type OpenWork = { claims: number; attempts: number; submissions: number; transfers: number; transfersExpired: number; total: number };
 /** The ONE documentation decision (`fm2_completion_gate`). `ok` = the database said clear. The counts keep missing, changed, unchecked, denied and could-not-read apart (they are never folded into one number). */
 export type CompletionGate = {
@@ -58,7 +64,8 @@ export interface Fm1Store {
   begin(opportunityId: string, year: number, name: string): Promise<BeginRow | null>;
   confirm(containerId: string, c: { itemId: string; parentItemId: string; path: string; tenant: string; site: string; drive: string }): Promise<void>;
   markAttempt(containerId: string, error: string): Promise<void>;
-  flag(containerId: string, reason: "renamed" | "displaced" | "missing"): Promise<void>;
+  /** Hold a READY job folder for review ONLY if it is still the exact recorded version that was checked. Never an unguarded write: a stale or not-ready answer writes nothing. */
+  flagObserved(containerId: string, reason: "renamed" | "displaced" | "missing", v: FlagVersion): Promise<FlagOutcome>;
   recordBranch(companyId: string, kind: string, itemId: string, name: string, parentId: string, drive: string): Promise<void>;
   bindWorkspace(containerId: string, scopeKind: "enquiry" | "project", rootItemId: string, pathKey: string): Promise<void>;
   linkProject(projectId: string): Promise<LinkRow | null>;
@@ -107,6 +114,8 @@ export const isNotInstalled = (e: { code?: string | null; message?: string } | n
 
 const risks = (a: unknown): Risk[] => (Array.isArray(a) ? a : []).map((r: Raw) => ({ code: String(r.code ?? ""), text: String(r.text ?? "") }));
 const nz = (x: unknown): string | null => (x === null || x === undefined ? null : String(x));
+/** A version number the database stated, or null: a missing or malformed number is never read as 0. */
+const num = (x: unknown): number | null => (typeof x === "number" && Number.isInteger(x) && x >= 0 ? x : null);
 const STATES = new Set(["pending", "ready", "moving", "needs_review", "retired"]);
 const LOCATIONS = new Set(["enquiries", "in_progress", "completed"]);
 export const mapContainer = (j: Raw): ContainerRow => {
@@ -124,7 +133,7 @@ const CONF_KEYS: Record<string, "activeEditing" | "linkedMedia" | "accessBoundar
 export const mapTransition = (j: Raw): TransitionRow => ({
   id: String(j.id), containerId: String(j.container_id), kind: j.kind, state: j.state, attempts: Number(j.attempts ?? 0), fromParentItemId: nz(j.from_parent_item_id), fromName: String(j.from_name ?? ""), fromPath: String(j.from_path ?? ""),
   toParentItemId: nz(j.to_parent_item_id), toName: String(j.to_name ?? ""), toPathIntended: String(j.to_path_intended ?? ""), toBranchKind: j.to_branch_kind, toYear: j.to_year === null || j.to_year === undefined ? null : Number(j.to_year),
-  requires: (Array.isArray(j.requires) ? j.requires : []).map((k: string) => CONF_KEYS[k]).filter((k: string | undefined): k is "activeEditing" | "linkedMedia" | "accessBoundary" | "documents" => !!k), confirmed: j.confirmed === true, containerItemId: String(j.container_item_id ?? ""), salesItemId: nz(j.sales_item_id), projectItemId: nz(j.project_item_id), permFpBefore: nz(j.perm_fp_before), risks: risks(j.risks),
+  requires: (Array.isArray(j.requires) ? j.requires : []).map((k: string) => CONF_KEYS[k]).filter((k: string | undefined): k is "activeEditing" | "linkedMedia" | "accessBoundary" | "documents" => !!k), confirmed: j.confirmed === true, containerItemId: String(j.container_item_id ?? ""), salesItemId: nz(j.sales_item_id), projectItemId: nz(j.project_item_id), permFpBefore: nz(j.perm_fp_before), risks: risks(j.risks), generation: num(j.generation),
 });
 const obs = (o: Observed): Raw => ({ found: o.found, branch_kind: o.branchKind, error_kind: o.errorKind, item_id: o.itemId, parent_item_id: o.parentItemId, name: o.name, path: o.path, chain_ok: o.chainOk, perm_readable: o.permReadable, perm_fp_after: o.permFpAfter });
 
@@ -169,16 +178,20 @@ export function createFm1Store(env: { db: SupabaseClient; admin: SupabaseClient 
       let d: Raw | null;
       try { d = (await write("fm1_container_begin", { p_opportunity: opportunityId, p_year: year, p_name: name })) as Raw | null; }
       catch (e) { if (e instanceof Fm1DbError && /not switched on for this company|switched off for this person or this record/i.test(e.message)) return null; throw e; }   // the database says FM1 does not apply: nothing was written
-      return d ? { id: String(d.id), state: String(d.state), itemId: nz(d.item_id), recordedPath: nz(d.recorded_path), recordedParentItemId: nz(d.recorded_parent_item_id), attemptsDue: d.attempts_due === true, projectId: nz(d.project_id), intendedName: String(d.intended_name ?? ""), intendedParent: String(d.intended_parent ?? "") } : null;
+      return d ? { id: String(d.id), state: String(d.state), itemId: nz(d.item_id), recordedPath: nz(d.recorded_path), recordedParentItemId: nz(d.recorded_parent_item_id), generation: num(d.generation), attemptsDue: d.attempts_due === true, projectId: nz(d.project_id), intendedName: String(d.intended_name ?? ""), intendedParent: String(d.intended_parent ?? "") } : null;
     },
     async confirm(id, c) { await write("fm1_container_confirm", { p_container: id, p_item: c.itemId, p_parent_item: c.parentItemId, p_path: c.path, p_tenant: c.tenant, p_site: c.site, p_drive: c.drive }); },
     async markAttempt(id, error) { await write("fm1_container_mark_attempt", { p_container: id, p_error: error }); },
-    async flag(id, reason) { await write("fm1_container_flag", { p_container: id, p_reason: reason }); },
+    async flagObserved(id, reason, v) {
+      const d = (await write("fm1_container_flag_observed", { p_container: id, p_reason: reason, p_expected_generation: v.generation, p_expected_item_id: v.itemId, p_expected_parent_item_id: v.parentItemId, p_expected_path: v.path })) as Raw | null;
+      const o = d?.outcome; if (o !== "flagged" && o !== "stale" && o !== "not_ready") throw new Fm1DbError("fm1_container_flag_observed: no clear answer", null, false);   // an unclear answer is never "flagged" and never "fine"
+      return { outcome: o, state: nz(d?.state) };
+    },
     async recordBranch(companyId, kind, itemId, name, parentId, drive) { await write("fm1_branch_record", { p_company: companyId, p_kind: kind, p_item: itemId, p_name: name, p_parent: parentId, p_drive: drive }); },
     async bindWorkspace(id, scopeKind, rootItemId, pathKey) { await write("fm1_workspace_bind", { p_container: id, p_scope_kind: scopeKind, p_root_item: rootItemId, p_path_key: pathKey }); },
     async linkProject(projectId) {
       const d = (await write("fm1_container_link_project", { p_project: projectId })) as Raw | null;
-      return d ? { containerId: String(d.container_id), state: String(d.state), itemId: nz(d.item_id), parentItemId: nz(d.parent_item_id), path: nz(d.path), projectWorkspaceId: nz(d.project_workspace_id) } : null;
+      return d ? { containerId: String(d.container_id), state: String(d.state), itemId: nz(d.item_id), parentItemId: nz(d.parent_item_id), path: nz(d.path), projectWorkspaceId: nz(d.project_workspace_id), generation: num(d.generation) } : null;
     },
     async transitionPlan(id, kind) {
       const p = (await write("fm1_transition_plan", { p_container: id, p_kind: kind })) as Raw;
