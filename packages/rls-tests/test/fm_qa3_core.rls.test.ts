@@ -492,7 +492,8 @@ describe("QA3 CORE: stop on a broken dependency, use current evidence at the mov
     expect(Object.keys(tr).sort()).toEqual(["attempts", "confirmed", "container_id", "container_item_id", "container_parent_item_id", "from_name", "from_parent_item_id", "from_path", "generation", "id", "kind", "last_error_kind", "perm_fp_before", "project_item_id", "requires", "risks", "sales_item_id", "state", "to_branch_kind", "to_name", "to_parent_item_id", "to_path_intended", "to_year"]);
     expect(tr.generation).toBe(Number(m.c.generation));
     // repeat safety: running the file again changes no definition and no privilege
-    const snap = async () => (await w.admin<{ s: string }>(`select string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text) s from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fm1\\_%'`))[0]!.s;
+    const SNAP_SQL = `select string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text) s from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fm1\\_%'`;
+    const snap = async () => (await w.admin<{ s: string }>(SNAP_SQL))[0]!.s;
     const s0 = await snap(); await w.admin(r103); expect(await snap(), "a re-run changes nothing").toBe(s0);
     // prerequisites: without row 92's flag function the file stops with its own sentence and changes nothing
     const c = await pool.connect();
@@ -500,6 +501,14 @@ describe("QA3 CORE: stop on a broken dependency, use current evidence at the mov
       await c.query("begin"); await c.query("drop function fm1_container_flag(uuid, uuid, text)");
       await expect(c.query(r103)).rejects.toThrow(/Row 103 stopped: row 92/);
     } finally { await c.query("rollback").catch(() => undefined); c.release(); }
+    expect(await snap()).toBe(s0);
+    // recovery: dropping the new function leaves the old interface (what an older build calls) intact; running the file again puts everything back exactly as it was
+    const rc = await pool.connect();
+    try {
+      await rc.query("begin"); await rc.query("drop function fm1_container_flag_observed(uuid, uuid, text, integer, text, text, text)");
+      expect((await rc.query("select to_regprocedure('public.fm1_container_flag(uuid,uuid,text)') is not null o, to_regprocedure('public.fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)') is null g")).rows[0]).toEqual({ o: true, g: true });
+      await rc.query(r103); expect(((await rc.query(SNAP_SQL)).rows[0] as { s: string }).s, "re-applying the file after the drop restores definitions and privileges exactly").toBe(s0);
+    } finally { await rc.query("rollback").catch(() => undefined); rc.release(); }
     expect(await snap()).toBe(s0);
   });
 
