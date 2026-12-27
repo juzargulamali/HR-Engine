@@ -20,13 +20,13 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => state.make!("s
 const web = (p: string) => path.resolve(import.meta.dirname, "../../../apps/web/src", p);
 const load = (p: string): Promise<Record<string, any>> => import(/* @vite-ignore */ web(p));
 type Confirmation = { activeEditing: boolean; linkedMedia: boolean; accessBoundary: boolean; documents: boolean; note?: string };
-let CloudError: any, localTestCloud: any, confirmAndRunMoveCore: any, linkProject: any, planMoveCore: any, prepareEnquiryContainer: any, retryMoveCore: any, workspaceRoute: any, containerBlock: any, routeOpenWorkspace: any;
+let CloudError: any, localTestCloud: any, confirmAndRunMoveCore: any, linkProject: any, planMoveCore: any, prepareEnquiryContainer: any, reconcileContainerCore: any, retryMoveCore: any, workspaceRoute: any, containerBlock: any, routeOpenWorkspace: any;
 let audienceFingerprint: any, beginTransfer: any, closeTransfer: any, trackTransfer: any, transferKey: any;
 let openWorkspace: any, checkWorkspaceNow: any, startEnquiryUpload: any, selectEnquiryFileReference: any, selectEnquiryMicrosoftFile: any, loadFm2Gate: any;
 async function loadApp() {
   const [types, runtime, core, access, transfers, fw, crm, data] = await Promise.all([load("lib/m365/types.ts"), load("lib/m365/runtime.ts"), load("lib/m365/fm1/actionsCore.ts"), load("lib/m365/fm1/access.ts"), load("lib/m365/fm1/transfers.ts"), load("lib/actions/fileWorkspace.ts"), load("lib/actions/crmCloudFiles.ts"), load("lib/fm2/data.ts")]);
   ({ audienceFingerprint } = access); ({ beginTransfer, closeTransfer, trackTransfer, transferKey } = transfers); ({ CloudError } = types); ({ localTestCloud } = runtime);
-  ({ confirmAndRunMoveCore, linkProject, planMoveCore, prepareEnquiryContainer, retryMoveCore, workspaceRoute, containerBlock, routeOpenWorkspace } = core);
+  ({ confirmAndRunMoveCore, linkProject, planMoveCore, prepareEnquiryContainer, reconcileContainerCore, retryMoveCore, workspaceRoute, containerBlock, routeOpenWorkspace } = core);
   ({ openWorkspace, checkWorkspaceNow } = fw); ({ startEnquiryUpload, selectEnquiryFileReference, selectEnquiryMicrosoftFile } = crm); ({ loadFm2Gate } = data);
 }
 import { makeClient, rpcLog } from "./fm_qa2_srv_support";
@@ -275,124 +275,264 @@ describe("QA3 CORE: stop on a broken dependency, use current evidence at the mov
   });
 
   // ===== 2b-2. two callers, one move: stale reads and a delayed review write (deterministic barriers, no sleeps) =====================================================
-  // The REAL orchestration (runTransition, verifyPlan, diagnoseContainer, the store) runs against the REAL row 92 functions. The only thing added is a barrier around one store call of one caller: the call
-  // reaches its barrier, says so, and waits until the test releases it. Nothing is mocked, nothing decides the database result, and nothing retries until green.
-  type Gate = { method: string; when: "before" | "after"; reached: Promise<void>; release: () => void; seen: unknown[] };
-  const gateAt = (method: string, when: "before" | "after", onReached?: (real: any) => Promise<unknown>): Gate & { _fire: Promise<void>; _hold: Promise<void>; _arrive: () => void; _onReached?: (real: any) => Promise<unknown> } => {
+  // The REAL orchestration (runTransition, verifyPlan, diagnoseContainer, the store) runs against the REAL row 92 + row 103 functions. The only thing added is a barrier around one store call of one caller: the call reaches
+  // its barrier, says so, and waits until the test releases it. Nothing is mocked, nothing decides the database result, nothing retries until green, and every held caller is released on every exit.
+  type Gate = { methods: string[]; when: "before" | "after"; reached: Promise<void>; release: () => void; seen: unknown[]; arrive: () => void; hold: Promise<void>; onReached?: (real: any) => Promise<unknown> };
+  const gateAt = (method: string | string[], when: "before" | "after", onReached?: (real: any) => Promise<unknown>): Gate => {
     let arrive!: () => void; let release!: () => void;
     const reached = new Promise<void>((r) => { arrive = r; }); const hold = new Promise<void>((r) => { release = r; });
-    return { method, when, reached, release, seen: [], _fire: reached, _hold: hold, _arrive: arrive, _onReached: onReached };
+    return { methods: ([] as string[]).concat(method), when, reached, release, seen: [], arrive, hold, onReached };
   };
   /** An EnvFactory whose acting-person store waits at the named gates (each gate holds the FIRST matching call only). The first store (no person yet) is untouched. */
-  const withGates = (gates: ReturnType<typeof gateAt>[]) => ({
+  const withGates = (gates: Gate[]) => ({
     fm: (client: any, actorId: string) => {
       const real = (storeMod.createFm1Store as any)({ db: client, admin: actorId ? state.make!("service_role", null) : null, actorId });
       if (!actorId) return real;
-      const used = new Set<ReturnType<typeof gateAt>>();
+      const used = new Set<Gate>();
       return new Proxy(real, { get(target, prop, recv) {
         const v = Reflect.get(target, prop, recv);
         if (typeof prop !== "string" || typeof v !== "function") return v;
         return async (...args: unknown[]) => {
-          const mine = gates.filter((g) => g.method === prop && !used.has(g));
-          const hit = async (when: "before" | "after") => { for (const g of mine.filter((x) => x.when === when)) { if (used.has(g)) continue; used.add(g); if (g._onReached) g.seen.push(await g._onReached(real)); g._arrive(); await g._hold; } };
+          const mine = gates.filter((g) => g.methods.includes(prop) && !used.has(g));
+          const hit = async (when: "before" | "after") => { for (const g of mine.filter((x) => x.when === when)) { if (used.has(g)) continue; used.add(g); if (g.onReached) g.seen.push(await g.onReached(real)); g.arrive(); await g.hold; } };
           await hit("before"); const out = await v.apply(target, args); await hit("after"); return out;
         };
       } });
     },
   });
   let storeMod: Record<string, any>;
-  const auditMark = async () => Number((await w.admin<{ m: string }>(`select coalesce(max(id), 0) m from fm1_audit`))[0]!.m);
-  async function snapshot(m: { E: string; sales: string; proj: string }, tid: string, mark: number) {
-    const c = (await cont(m.E))!;
-    const t = (await w.admin(`select state, attempts, from_parent_item_id, to_parent_item_id from fm1_transitions where id = '${tid}'`))[0]!;
-    const ws = await w.admin<{ scope_kind: string; path_key: string }>(`select scope_kind, path_key from file_workspaces where id in ('${c.sales_workspace_id}', '${c.project_workspace_id}') order by scope_kind`);
-    const audit = await w.admin<{ event: string; reason: string | null }>(`select event, coalesce(new_value->>'reason', old_value->>'reason') reason from fm1_audit where container_id = '${c.id}' and id > ${mark} order by id`);
-    const item = await drive.getItem(c.item_id as string);
-    return { container: { state: c.state as string, generation: Number(c.generation), location: c.location as string, itemId: c.item_id as string, recordedParent: c.recorded_parent_item_id as string }, transition: t as Row, workspaces: ws, audit, cloud: { parent: item!.parentId as string, name: item!.name as string } };
+  /** Wait for a barrier, or fail clearly if the caller finished (or failed) without reaching it: a missed barrier is a broken scenario, never a pass and never a hang. */
+  async function reach(g: Gate, running: Promise<unknown>[], what: string) {
+    const first = await Promise.race([g.reached.then(() => "reached" as const), ...running.map((p, i) => p.then(() => `caller ${i} finished first`, (e) => `caller ${i} failed first: ${(e as Error).message}`))]);
+    if (first !== "reached") throw new Error(`BARRIER MISSED: ${what} was never reached (${first}); the scenario did not run as designed`);
   }
-  type Evidence = { a: any; b: any; moves: number; g0: number; from: string; snap: Awaited<ReturnType<typeof snapshot>>; recheck?: unknown };
-  const evidence: Record<string, Evidence> = {};
-  const harnessChecks = (ev: Evidence) => {
-    expect(ev.a, "A (the legitimate mover) must have completed the one move").toMatchObject({ ok: true, state: "moved" });
-    expect(ev.moves, "exactly one simulated move is ever sent").toBe(1);
-    expect(ev.snap.transition.state).toBe("moved_verified");
-    expect(ev.snap.cloud.parent).toBe(ev.snap.transition.to_parent_item_id); expect(ev.snap.cloud.parent).not.toBe(ev.from);
-    expect(ev.snap.container.itemId).toBeTruthy(); expect(ev.snap.audit.filter((x) => x.event === "transition_finished").length, "one finish").toBe(1);
-  };
-  /** What a valid completed move must look like whatever the second caller did. */
-  const requiredOutcome = (ev: Evidence) => {
-    expect(ev.snap.container.state, "a valid completed move stays ready").toBe("ready");
-    expect(ev.snap.container.generation, "one generation advance").toBe(ev.g0 + 1);
-    expect(ev.snap.container.location).toBe("in_progress"); expect(ev.snap.container.recordedParent).toBe(ev.snap.cloud.parent);
-    expect(ev.snap.audit.filter((x) => x.event === "container_flagged"), "no stale review flag on a valid move").toEqual([]);
-    for (const x of ev.snap.workspaces) expect(x.path_key.startsWith("Projects in Progress/")).toBe(true);
-    expect(ev.b, "the second caller must not report a review for a folder that is fine").not.toMatchObject({ state: "needs_review" });
-    expect(ev.b.ok === true || ev.b.state === "retry_later", "the second caller either agrees the move is done or waits").toBe(true);
-  };
+  const FLAG_CALL = ["flagObserved"];                                                            // the guarded write; a build that still calls the old unguarded write is not what this tests
+  const auditMark = async () => Number((await w.admin<{ m: string }>(`select coalesce(max(id), 0) m from fm1_audit`))[0]!.m);
+  async function beforeMove(m: { E: string }) {
+    const c = (await cont(m.E))!;
+    const rows = await w.admin<{ id: string; scope_kind: string; scope_id: string; root_item_id: string }>(`select id, scope_kind, scope_id, root_item_id from file_workspaces where id in ('${c.sales_workspace_id}', '${c.project_workspace_id}') order by scope_kind`);
+    expect(rows.map((r) => r.scope_kind), "the job has exactly its two workspaces before the move").toEqual(["enquiry", "project"]);
+    for (const r of rows) expect((await drive.getItem(r.root_item_id))!.parentId, "each workspace root sits directly inside the job folder").toBe(c.item_id);
+    const item = (await drive.getItem(c.item_id as string))!;
+    return { c, rows, jobItem: c.item_id as string, name: item.name, from: item.parentId as string, g0: Number(c.generation), moves0: drive.stop("moveItem"), mark: await auditMark() };
+  }
+  const FINISHED_EVENTS = ["access_evidence_recorded", "transition_confirmed", "transition_begun", "access_evidence_recorded", "transition_finished"];
+  /** What ONE valid completed move looks like, whatever the second caller did: the same job item, exactly its two workspace rows with unchanged bindings and the exact new paths, one move, one generation, one finish. */
+  async function expectValidCompletedMove(m: { E: string }, tid: string, pre: Awaited<ReturnType<typeof beforeMove>>, events = FINISHED_EVENTS) {
+    const c = (await cont(m.E))!;
+    expect(c.id).toBe(pre.c.id); expect(c.item_id, "the same job folder item").toBe(pre.jobItem);
+    expect(c.state, "moved and ready").toBe("ready"); expect(Number(c.generation), "one generation advance").toBe(pre.g0 + 1); expect(c.location).toBe("in_progress");
+    const t = (await w.admin(`select state, attempts, to_parent_item_id, to_path_intended, to_name from fm1_transitions where id = '${tid}'`))[0]!;
+    expect(t.state).toBe("moved_verified");
+    const path = `Projects in Progress/${pre.name}`;
+    expect(t.to_path_intended).toBe(path); expect(c.recorded_path).toBe(path);
+    const cloud = (await drive.getItem(pre.jobItem))!; const parent = (await drive.getItem(cloud.parentId as string))!;
+    expect(parent.name, "the job folder is now directly inside Projects in Progress").toBe("Projects in Progress"); expect(cloud.name).toBe(pre.name); expect(cloud.parentId).not.toBe(pre.from);
+    expect(c.recorded_parent_item_id).toBe(cloud.parentId); expect(t.to_parent_item_id).toBe(cloud.parentId);
+    expect(drive.stop("moveItem") - pre.moves0, "exactly one simulated move was sent").toBe(1);
+    const rows = await w.admin<{ id: string; scope_kind: string; scope_id: string; root_item_id: string; path_key: string }>(`select id, scope_kind, scope_id, root_item_id, path_key from file_workspaces where id in ('${c.sales_workspace_id}', '${c.project_workspace_id}') order by scope_kind`);
+    expect(rows.length, "exactly two workspace rows").toBe(2);
+    expect(rows.map(({ path_key: _p, ...r }) => r), "unchanged ids, scopes and root bindings").toEqual(pre.rows);
+    expect(rows.map((r) => r.path_key)).toEqual([`${path}/Sales`, `${path}/Project`]);
+    expect(await n(`select count(*) n from file_workspaces where root_item_id in ('${pre.rows[0]!.root_item_id}', '${pre.rows[1]!.root_item_id}')`), "no duplicate workspace for either root").toBe(2);
+    for (const [r, child] of [[rows[0]!, "Sales"], [rows[1]!, "Project"]] as const) { const it = (await drive.getItem(r.root_item_id))!; expect(it.name).toBe(child); expect(it.parentId, `${child} is still inside the job folder`).toBe(pre.jobItem); }
+    const audit = await w.admin<{ event: string; reason: string | null }>(`select event, coalesce(new_value->>'reason', old_value->>'reason') reason from fm1_audit where container_id = '${c.id}' and id > ${pre.mark} order by id`);
+    expect(audit.map((a) => a.event), "ordered audit: one finish, no review flag").toEqual(events);
+    // the final authorisation state: the manager still reads the folder, a stranger and another company's founder still cannot
+    expect((await w.call<any>(U().pm, `fm1_container_get('${c.id}')`))?.state).toBe("ready");
+    for (const who of [U().outsider, U().x2]) expect(await w.call<any>(who, `fm1_container_get('${c.id}')`).then((x) => x, () => "denied"), "no access for a stranger or another company").toSatisfy((x: unknown) => x === "denied" || x === null);
+  }
+  const FINISHED_REPLY = { ok: true, state: "moved", message: "The job folder is already in its new place." };
+  const NO_FALSE_CLAIM = (b: any) => { expect(b.code, "no failure code").toBeUndefined(); expect(String(b.message)).not.toMatch(/outside the OS|not where the OS put it|reviews it/i); };
 
-  it("O1w1. WINDOW 1 (harness): B read the transition before any move had started and paused; A completed the one legitimate move; B resumed with the OLD parent", async () => {
+  it("O1w1. WINDOW 1: B read the transition before any move and paused; A completed the one legitimate move; B resumes with the OLD parent and its stale flag must not land", async () => {
     storeMod = await load("lib/m365/fm1/store.ts");
-    const m = await ready("W1"); const tid = m.plan.plan.transitionId as string; const c0 = (await cont(m.E))!; const g0 = Number(c0.generation);
-    const from = (await drive.getItem(c0.item_id as string))!.parentId as string; const moves0 = drive.stop("moveItem"); const mark = await auditMark();
+    const m = await ready("W1"); const tid = m.plan.plan.transitionId as string; const pre = await beforeMove(m);
     const stale = gateAt("getTransition", "after");
-    const pb = confirmAndRunMoveCore(as(U().jz), tid, ALL, withGates([stale]) as never);        // B: reads the transition (confirmed), then waits
-    await stale.reached;
-    expect((await w.admin(`select state from fm1_transitions where id = '${tid}'`))[0]!.state, "B's read is the old, not-yet-started transition").toBe("planned");
-    const a = await confirmAndRunMoveCore(as(U().pm), tid, ALL);                                  // A: the whole legitimate move, committed
-    stale.release(); const b = await pb;                                                           // B: continues with what it read before A started
-    const ev: Evidence = { a, b, moves: drive.stop("moveItem") - moves0, g0, from, snap: await snapshot(m, tid, mark) };
-    evidence.w1 = ev; harnessChecks(ev);
+    try {
+      const pb = confirmAndRunMoveCore(as(U().jz), tid, ALL, withGates([stale]) as never);        // B: reads the transition (planned), then waits
+      await reach(stale, [pb], "B's read of the transition");
+      expect((await w.admin(`select state from fm1_transitions where id = '${tid}'`))[0]!.state, "B holds the old, not-yet-started transition").toBe("planned");
+      const a = await confirmAndRunMoveCore(as(U().pm), tid, ALL);                                  // A: the whole legitimate move, committed
+      stale.release(); const b = await pb;                                                           // B: continues with what it read before A started
+      expect(a).toMatchObject({ ok: true, state: "moved" });
+      expect(b, "B reports the completed move accurately").toMatchObject(FINISHED_REPLY); NO_FALSE_CLAIM(b);
+      await expectValidCompletedMove(m, tid, pre);
+    } finally { stale.release(); }
   });
-  it.fails("O1w1. OPEN DEFECT (O1): after window 1 the valid move stays moved_verified and ready, with no review flag (currently B flags the container: 'displaced')", () => { requiredOutcome(evidence.w1!); });
 
-  it("O1w2. WINDOW 2 (harness): B sees the parent change while A moves; B's review write is held until A has committed the verified move, and a recheck made just before that write still sees an unfinished move", async () => {
+  it("O1w2. WINDOW 2: B observes the move while A is sending, but B's flag reaches the database only AFTER A finished; a recheck right before that write still sees an unfinished move", async () => {
     storeMod = await load("lib/m365/fm1/store.ts");
-    const m = await ready("W2"); const tid = m.plan.plan.transitionId as string; const c0 = (await cont(m.E))!; const g0 = Number(c0.generation);
-    const from = (await drive.getItem(c0.item_id as string))!.parentId as string; const moves0 = drive.stop("moveItem"); const mark = await auditMark();
-    const bRead = gateAt("getTransition", "after");
-    const aFinish = gateAt("transitionFinish", "before");
-    // the proposed "read once more" recheck, taken exactly where it would be: right before B's review write
-    const bFlag = gateAt("flag", "before", async (real) => (await real.getTransition(tid))?.state);
-    const pb = confirmAndRunMoveCore(as(U().jz), tid, ALL, withGates([bRead, bFlag]) as never);
-    await bRead.reached;                                                                           // B holds the old (confirmed) transition
-    const pa = confirmAndRunMoveCore(as(U().pm), tid, ALL, withGates([aFinish]) as never);
-    await aFinish.reached;                                                                         // A: begun, the cloud move done and re-read; the database finish is NOT written yet
-    expect((await w.admin(`select state from fm1_transitions where id = '${tid}'`))[0]!.state).toBe("moving");
-    bRead.release();                                                                               // B now sees the folder at the NEW parent and goes to flag it
-    await bFlag.reached;
-    const recheck = bFlag.seen[0];                                                                 // what a recheck right before the write would have shown
-    aFinish.release(); const a = await pa;                                                         // A commits the verified move
-    bFlag.release(); const b = await pb;                                                           // B's stale review write lands now
-    const ev: Evidence = { a, b, moves: drive.stop("moveItem") - moves0, g0, from, snap: await snapshot(m, tid, mark), recheck };
-    evidence.w2 = ev; harnessChecks(ev);
-    expect(recheck, "the recheck would have seen an unfinished move, so it could not have stopped the write").toBe("moving");
+    const m = await ready("W2"); const tid = m.plan.plan.transitionId as string; const pre = await beforeMove(m);
+    const bRead = gateAt("getTransition", "after"); const aFinish = gateAt("transitionFinish", "before");
+    const bFlag = gateAt(FLAG_CALL, "before", async (real) => (await real.getTransition(tid))?.state);     // the "read once more" recheck, taken exactly where it would be: right before the write
+    try {
+      const pb = confirmAndRunMoveCore(as(U().jz), tid, ALL, withGates([bRead, bFlag]) as never);
+      await reach(bRead, [pb], "B's read of the transition");
+      const pa = confirmAndRunMoveCore(as(U().pm), tid, ALL, withGates([aFinish]) as never);
+      await reach(aFinish, [pa, pb], "A's finish (the cloud move is done, the database finish is not written)");
+      expect((await w.admin(`select state from fm1_transitions where id = '${tid}'`))[0]!.state).toBe("moving");
+      bRead.release();                                                                               // B now sees the folder at the NEW parent and goes to flag it
+      await reach(bFlag, [pa, pb], "B's guarded flag write");
+      expect(bFlag.seen[0], "a recheck here would see an unfinished move, so it could not have stopped the write").toBe("moving");
+      aFinish.release(); const a = await pa;                                                         // A commits the verified move
+      bFlag.release(); const b = await pb;                                                           // B's stale write reaches the database now
+      expect(a).toMatchObject({ ok: true, state: "moved" });
+      expect(b, "B reports the completed move accurately").toMatchObject(FINISHED_REPLY); NO_FALSE_CLAIM(b);
+      await expectValidCompletedMove(m, tid, pre);
+    } finally { bRead.release(); aFinish.release(); bFlag.release(); }
   });
-  it.fails("O1w2. OPEN DEFECT (O1): after window 2 the valid move stays moved_verified and ready, with no review flag (currently the delayed write flags the container: 'displaced')", () => { requiredOutcome(evidence.w2!); });
 
-  it("O1c. CONTROLS: ordinary repeat, genuine external displacement / rename / missing folder, access drift and an unauthorised caller all behave as before", async () => {
+  it("O1w3. B's flag reaches the database while A's move is still in flight: B waits safely (or follows the database), sends nothing, flags nothing", async () => {
+    storeMod = await load("lib/m365/fm1/store.ts");
+    const m = await ready("W3"); const tid = m.plan.plan.transitionId as string; const pre = await beforeMove(m);
+    const bRead = gateAt("getTransition", "after"); const aFinish = gateAt("transitionFinish", "before");
+    try {
+      const pb = confirmAndRunMoveCore(as(U().jz), tid, ALL, withGates([bRead]) as never);
+      await reach(bRead, [pb], "B's read of the transition");
+      const pa = confirmAndRunMoveCore(as(U().pm), tid, ALL, withGates([aFinish]) as never);
+      await reach(aFinish, [pa, pb], "A's finish");
+      bRead.release(); const b = await pb;                                                           // B's flag lands on a container that is `moving`: not ready, nothing written
+      expect(await n(`select count(*) n from fm1_audit where container_id = '${pre.c.id}' and id > ${pre.mark} and event = 'container_flagged'`)).toBe(0);
+      NO_FALSE_CLAIM(b); expect(b).not.toMatchObject({ state: "needs_review" });
+      aFinish.release(); const a = await pa;
+      expect(a).toMatchObject({ ok: true, state: "moved" });
+      const events = await w.admin<{ event: string }>(`select event from fm1_audit where container_id = '${pre.c.id}' and id > ${pre.mark} order by id`);
+      expect(events.filter((e) => e.event === "transition_finished").length, "one finish whoever wrote it").toBe(1);
+      expect(events.filter((e) => e.event === "container_flagged").length).toBe(0);
+      expect(drive.stop("moveItem") - pre.moves0).toBe(1);
+      const c = (await cont(m.E))!; expect(c.state).toBe("ready"); expect(Number(c.generation)).toBe(pre.g0 + 1);
+      expect((await w.admin(`select state from fm1_transitions where id = '${tid}'`))[0]!.state).toBe("moved_verified");
+    } finally { bRead.release(); aFinish.release(); }
+  });
+
+  it("O1m. a manager accepts a changed location between the observation and the flag: the manager's change (same generation, new name and path) is never overwritten by the stale flag", async () => {
+    storeMod = await load("lib/m365/fm1/store.ts");
+    const E = await w.opp(`OPP-Q3-MGR-${++seq}`); await prepareEnquiryContainer(as(U().sara), E); await w.win(E);
+    const P = await w.proj(`UAE-Q3-MGR-${seq}`, E); const c0 = (await cont(E))!; const g0 = Number(c0.generation);
+    drive.rename(c0.item_id as string, "Renamed in Explorer");                                        // an outside rename of a READY folder
+    const bFlag = gateAt(FLAG_CALL, "before"); const mark = await auditMark();
+    try {
+      const pb = linkProject(as(U().pm), P, withGates([bFlag]) as never);                           // B: observes the rename (record version: generation g0, the OLD path) and is about to flag
+      await reach(bFlag, [pb], "B's guarded flag write");
+      expect(await linkProject(as(U().pm), P)).toMatchObject({ result: { ok: false, code: "renamed" } });   // another caller flags the SAME genuine drift first
+      expect((await cont(E))!.state).toBe("needs_review");
+      expect(await reconcileContainerCore(as(U().jz), c0.id, ALL)).toMatchObject({ ok: true });         // a manager accepts the folder where it is: ready, new path, generation unchanged
+      const accepted = (await cont(E))!; expect(accepted.state).toBe("ready"); expect(Number(accepted.generation)).toBe(g0); expect(accepted.recorded_path).not.toBe(c0.recorded_path);
+      bFlag.release(); const b = await pb;                                                           // B's stale write reaches the database now
+      expect(b.result.code === undefined || b.result.code === "retry", "B makes no claim about the folder").toBe(true); expect(String(b.result.message)).not.toMatch(/renamed|moved outside/i);
+    } finally { bFlag.release(); }
+    const c = (await cont(E))!;
+    expect(c.state, "the manager's acceptance stands").toBe("ready"); expect(Number(c.generation)).toBe(g0); expect(c.recorded_path).toMatch(/Renamed in Explorer$/);
+    const audit = await w.admin<{ event: string; reason: string | null }>(`select event, coalesce(new_value->>'reason', old_value->>'reason') reason from fm1_audit where container_id = '${c.id}' and id > ${mark} order by id`);
+    expect(audit.map((a) => a.event + (a.reason ? `:${a.reason}` : "")).filter((e) => e.startsWith("container_")), "one genuine flag, one manager acceptance, nothing after it").toEqual(["container_flagged:renamed", "container_reconciled"]);
+  });
+
+  it("O1g. the guarded write itself, called directly: stale versions and unready folders write nothing; the exact current version is held; every check runs before any write; grants and old interface as designed", async () => {
+    storeMod = await load("lib/m365/fm1/store.ts");
+    const srvRpc = (fn: string, args: Record<string, unknown>) => (state.make!("service_role", null) as any).rpc(fn, args);
+    const guard = (actor: string, c: Row, over: Record<string, unknown> = {}) => srvRpc("fm1_container_flag_observed", { p_actor: actor, p_container: c.id, p_reason: "displaced", p_expected_generation: Number(c.generation), p_expected_item_id: c.item_id, p_expected_parent_item_id: c.recorded_parent_item_id, p_expected_path: c.recorded_path, ...over });
+    const audits = (c: Row) => n(`select count(*) n from fm1_audit where container_id = '${c.id}'`);
+    // (1) a completed move: the version checked BEFORE the move is stale now; nothing is written
+    const m = await ready("GD"); const v0 = (await cont(m.E))!; expect(await m.run()).toMatchObject({ ok: true, state: "moved" });
+    const done = (await cont(m.E))!; const a0 = await audits(done);
+    expect((await guard(U().pm, v0)).data).toMatchObject({ outcome: "stale", state: "ready" });
+    expect(await audits(done)).toBe(a0); expect((await cont(m.E))!.state).toBe("ready");
+    // (2) a part of the version is never guessed: each missing, empty or negative part is refused with no write
+    for (const over of [{ p_expected_generation: null }, { p_expected_generation: -1 }, { p_expected_item_id: null }, { p_expected_parent_item_id: "  " }, { p_expected_path: null }, { p_expected_path: "" }]) {
+      const r = await guard(U().pm, done, over); expect(r.error?.code, JSON.stringify(over)).toBe("22023");
+    }
+    expect((await guard(U().pm, done, { p_reason: "nonsense" })).error?.code).toBe("22023"); expect((await guard(U().pm, done, { p_reason: null })).error?.code).toBe("22023");
+    // (3) who may ask: a stranger and another company's founder are refused before any write; so is a company with job folders switched off
+    for (const who of [U().outsider, U().x2]) expect((await guard(who, done)).error?.code).toBe("42501");
+    await w.admin(`select fm1_settings_set('${w.CO}', false, false)`);
+    try { expect((await guard(U().pm, done)).error?.code).toBe("23514"); } finally { await w.admin(`select fm1_settings_set('${w.CO}', true, true)`); }
+    expect(await audits(done)).toBe(a0); expect((await cont(m.E))!.state).toBe("ready");
+    // (4) not ready: an open move is reported, nothing written
+    await w.admin(`update fm1_job_containers set state = 'moving' where id = '${done.id}'`);
+    try { expect((await guard(U().pm, done)).data).toMatchObject({ outcome: "not_ready", state: "moving" }); } finally { await w.admin(`update fm1_job_containers set state = 'ready' where id = '${done.id}'`); }
+    expect(await audits(done)).toBe(a0);
+    // (5) a changed recorded part with the same generation (what a manager's acceptance does) is stale, each part on its own
+    for (const [col, key] of [["recorded_path", "p_expected_path"], ["recorded_parent_item_id", "p_expected_parent_item_id"], ["item_id", "p_expected_item_id"]] as const) {
+      expect((await guard(U().pm, done, { [key]: "something-else" })).data, key).toMatchObject({ outcome: "stale" });
+      void col;
+    }
+    expect((await guard(U().pm, done, { p_expected_generation: Number(done.generation) + 1 })).data).toMatchObject({ outcome: "stale" });
+    expect(await audits(done)).toBe(a0);
+    // (6) the exact current version is held for review, with its audit row
+    const flagged = await guard(U().pm, done, { p_reason: "renamed" }); expect(flagged.data).toMatchObject({ outcome: "flagged", state: "needs_review" });
+    expect((await cont(m.E))!.state).toBe("needs_review"); expect(await audits(done)).toBe(a0 + 1);
+    expect((await w.admin(`select event, new_value->>'reason' r from fm1_audit where container_id = '${done.id}' order by id desc limit 1`))[0]).toMatchObject({ event: "container_flagged", r: "renamed" });
+    expect((await guard(U().pm, done)).data, "already held: not ready, nothing more written").toMatchObject({ outcome: "not_ready", state: "needs_review" }); expect(await audits(done)).toBe(a0 + 1);
+    // (7) the OLD interface is unchanged for the old build, and the privileges are as designed
+    const fresh = await ready("GO"); const old = (await cont(fresh.E))!;
+    expect((await srvRpc("fm1_container_flag", { p_actor: U().pm, p_container: old.id, p_reason: "missing" })).error).toBeNull(); expect((await cont(fresh.E))!.state).toBe("needs_review");
+    const priv = async (sig: string) => (await w.admin<{ a: boolean; u: boolean; s: boolean; p: boolean }>(`select has_function_privilege('anon', '${sig}', 'execute') a, has_function_privilege('authenticated', '${sig}', 'execute') u, has_function_privilege('service_role', '${sig}', 'execute') s, exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where p.oid = '${sig}'::regprocedure and x.grantee = 0) p`))[0]!;
+    expect(await priv("fm1_container_flag_observed(uuid,uuid,text,integer,text,text,text)")).toEqual({ a: false, u: false, s: true, p: false });
+    expect(await priv("fm1_container_flag(uuid,uuid,text)")).toEqual({ a: false, u: false, s: true, p: false });
+    expect(await priv("fm1_container_begin(uuid,uuid,integer,text)")).toEqual({ a: false, u: false, s: true, p: false });
+    expect(await priv("fm1_link_json(fm1_job_containers)")).toEqual({ a: false, u: false, s: false, p: false });
+    expect(await priv("fm1_transition_get(uuid)")).toEqual({ a: false, u: true, s: false, p: false });
+  });
+
+  it("O1p. row 103 changes the three read answers by ONE added key each, keeps the old flag as row 92 made it, is repeat-safe, and stops cleanly without row 92", async () => {
+    const fs = await import("node:fs"); const dir = path.resolve(import.meta.dirname, "../../../supabase/migrations");
+    const r92 = fs.readFileSync(path.join(dir, "20270126000400_microsoft_folder_lifecycle_and_file_accountability.sql"), "utf8"); const r103 = fs.readFileSync(path.join(dir, "20270126001500_job_folder_review_flag_guard.sql"), "utf8");
+    const body = (src: string, fn: string) => { const i = src.indexOf(`create or replace function ${fn}(`); const a = src.indexOf("$$", i) + 2; return src.slice(a, src.indexOf("$$", a)).replace(/\s+/g, " ").trim(); };
+    const live = async (sig: string) => ((await w.admin<{ s: string }>(`select prosrc s from pg_proc where oid = '${sig}'::regprocedure`))[0]!.s).replace(/\s+/g, " ").trim();
+    const ADDED: Record<string, [string, string]> = { fm1_container_begin: ["uuid,uuid,integer,text", "'generation', c.generation,"], fm1_link_json: ["fm1_job_containers", "'generation', c.generation,"], fm1_transition_get: ["uuid", "'generation', case when v_act then t.generation end,"] };
+    for (const [fn, [args, added]] of Object.entries(ADDED)) {
+      const norm = (x: string) => x.replace(/\s+/g, " ").trim();
+      expect(norm(await live(`${fn}(${args})`)).replace(`${added} `, ""), `${fn}: the live body equals row 92's body plus the one added key`).toBe(body(r92, fn));
+      expect(body(r103, fn), `${fn}: row 103 carries the added key`).toContain(norm(added));
+    }
+    expect(await live("fm1_container_flag(uuid,uuid,text)"), "the old flag is exactly row 92's").toBe(body(r92, "fm1_container_flag"));
+    // the shape of the three answers: the old keys plus generation, for a person who may act
+    const m = await ready("SHAPE"); const tr = await w.call<Record<string, unknown>>(U().pm, `fm1_transition_get('${m.plan.plan.transitionId}')`);
+    expect(Object.keys(tr).sort()).toEqual(["attempts", "confirmed", "container_id", "container_item_id", "container_parent_item_id", "from_name", "from_parent_item_id", "from_path", "generation", "id", "kind", "last_error_kind", "perm_fp_before", "project_item_id", "requires", "risks", "sales_item_id", "state", "to_branch_kind", "to_name", "to_parent_item_id", "to_path_intended", "to_year"]);
+    expect(tr.generation).toBe(Number(m.c.generation));
+    // repeat safety: running the file again changes no definition and no privilege
+    const snap = async () => (await w.admin<{ s: string }>(`select string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), '|' order by p.oid::regprocedure::text) s from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'fm1\\_%'`))[0]!.s;
+    const s0 = await snap(); await w.admin(r103); expect(await snap(), "a re-run changes nothing").toBe(s0);
+    // prerequisites: without row 92's flag function the file stops with its own sentence and changes nothing
+    const c = await pool.connect();
+    try {
+      await c.query("begin"); await c.query("drop function fm1_container_flag(uuid, uuid, text)");
+      await expect(c.query(r103)).rejects.toThrow(/Row 103 stopped: row 92/);
+    } finally { await c.query("rollback").catch(() => undefined); c.release(); }
+    expect(await snap()).toBe(s0);
+  });
+
+  it("O1c. CONTROLS: ordinary repeat, genuine drift (same version) on every path, access drift, a denied caller and another company all behave as before", async () => {
     // ordinary repeat after a completed move: no second send, no new generation, no flag
     const r = await ready("CR"); const tidR = r.plan.plan.transitionId as string; expect(await r.run()).toMatchObject({ ok: true, state: "moved" });
     const gR = Number((await cont(r.E))!.generation); const mR = drive.stop("moveItem");
     expect(await confirmAndRunMoveCore(as(U().pm), tidR, ALL)).toMatchObject({ ok: true, state: "moved" });
     expect(await retryMoveCore(as(U().jz), tidR)).toMatchObject({ ok: true, state: "moved" });
     expect(drive.stop("moveItem")).toBe(mR); expect(Number((await cont(r.E))!.generation)).toBe(gR); expect((await cont(r.E))!.state).toBe("ready");
-    // genuine external displacement BEFORE the move: held for review, nothing sent
-    const d = await ready("CD"); const itemD = (await cont(d.E))!.item_id as string; const other = (await drive.ensureFolder(drive.rootId, "elsewhere-d")).id;
+    const flagged = async (cid: string, mark: number) => (await w.admin<{ reason: string }>(`select new_value->>'reason' reason from fm1_audit where container_id = '${cid}' and event = 'container_flagged' and id > ${mark} order by id`)).map((x) => x.reason);
+    // genuine external displacement / rename / missing BEFORE the move (move path): held for review with its own reason, nothing sent
+    const d = await ready("CD"); const itemD = (await cont(d.E))!.item_id as string; const other = (await drive.ensureFolder(drive.rootId, "elsewhere-d")).id; let mark = await auditMark();
     drive.move(itemD, other); let mv = drive.stop("moveItem");
-    expect(await d.run()).toMatchObject({ ok: false, code: "displaced" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(d.E))!.state).toBe("needs_review");
-    // genuine external rename BEFORE the move
-    const n1 = await ready("CN"); const itemN = (await cont(n1.E))!.item_id as string; drive.rename(itemN, "renamed outside"); mv = drive.stop("moveItem");
-    expect(await n1.run()).toMatchObject({ ok: false, code: "renamed" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(n1.E))!.state).toBe("needs_review");
-    // the folder is gone
-    const g = await ready("CM"); drive.remove((await cont(g.E))!.item_id as string); mv = drive.stop("moveItem");
-    expect(await g.run()).toMatchObject({ ok: false, code: "missing" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(g.E))!.state).toBe("needs_review");
+    expect(await d.run()).toMatchObject({ ok: false, code: "displaced", state: "refused" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(d.E))!.state).toBe("needs_review"); expect(await flagged((await cont(d.E))!.id as string, mark)).toEqual(["displaced"]);
+    const n1 = await ready("CN"); mark = await auditMark(); drive.rename((await cont(n1.E))!.item_id as string, "renamed outside"); mv = drive.stop("moveItem");
+    expect(await n1.run()).toMatchObject({ ok: false, code: "renamed" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(n1.E))!.state).toBe("needs_review"); expect(await flagged((await cont(n1.E))!.id as string, mark)).toEqual(["renamed"]);
+    const g = await ready("CM"); mark = await auditMark(); drive.remove((await cont(g.E))!.item_id as string); mv = drive.stop("moveItem");
+    expect(await g.run()).toMatchObject({ ok: false, code: "missing" }); expect(drive.stop("moveItem")).toBe(mv); expect((await cont(g.E))!.state).toBe("needs_review"); expect(await flagged((await cont(g.E))!.id as string, mark)).toEqual(["missing"]);
+    // a changed child (the Sales folder no longer inside the job folder): held, nothing sent
+    const k = await ready("CK"); mark = await auditMark(); drive.move(k.sales, (await drive.ensureFolder(drive.rootId, "elsewhere-k")).id); mv = drive.stop("moveItem");
+    expect(await k.run()).toMatchObject({ ok: false, code: "displaced" }); expect(drive.stop("moveItem")).toBe(mv); expect(await flagged((await cont(k.E))!.id as string, mark)).toEqual(["displaced"]);
+    // genuine drift on the project-link path: held with its own reason
+    const E2 = await w.opp(`OPP-Q3-LNK-${++seq}`); await prepareEnquiryContainer(as(U().sara), E2); await w.win(E2); const P2 = await w.proj(`UAE-Q3-LNK-${seq}`, E2);
+    mark = await auditMark(); drive.rename((await cont(E2))!.item_id as string, "renamed before link");
+    expect(await linkProject(as(U().pm), P2)).toMatchObject({ result: { ok: false, code: "renamed" } }); expect((await cont(E2))!.state).toBe("needs_review"); expect(await flagged((await cont(E2))!.id as string, mark)).toEqual(["renamed"]);
     // access drift: who can open the Sales folder changed after approval: nothing is sent
     const a = await ready("CA"); drive.setPermissions(a.sales, { entries: [G("g-somebody-else")] }); mv = drive.stop("moveItem");
     expect(await a.run()).toMatchObject({ ok: false }); expect(drive.stop("moveItem")).toBe(mv); expect((await w.admin(`select state from fm1_transitions where id = '${a.plan.plan.transitionId}'`))[0]!.state).not.toBe("moved_verified");
-    // an unauthorised caller: refused, nothing sent, nothing flagged
+    // a denied caller and another company's founder: refused, nothing sent, nothing flagged, no audit row
     const u = await ready("CU"); mv = drive.stop("moveItem"); const marker = await auditMark();
-    expect(await confirmAndRunMoveCore(as(U().outsider), u.plan.plan.transitionId, ALL)).toMatchObject({ ok: false }); expect(drive.stop("moveItem")).toBe(mv);
-    expect((await cont(u.E))!.state).toBe("ready"); expect(await n(`select count(*) n from fm1_audit where container_id = '${(await cont(u.E))!.id}' and id > ${marker}`)).toBe(0);
+    for (const who of [U().outsider, U().x2]) expect(await confirmAndRunMoveCore(as(who), u.plan.plan.transitionId, ALL)).toMatchObject({ ok: false });
+    expect(drive.stop("moveItem")).toBe(mv); expect((await cont(u.E))!.state).toBe("ready"); expect(await n(`select count(*) n from fm1_audit where container_id = '${(await cont(u.E))!.id}' and id > ${marker}`)).toBe(0);
   });
 
   // ===== 2c. transfers ===============================================================================================================================================
