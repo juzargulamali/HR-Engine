@@ -31,6 +31,9 @@ drop policy if exists crm_file_request_history_select on crm_file_request_histor
 create policy crm_file_request_history_select on crm_file_request_history for select using (crm_has_access(company_id));
 revoke all on table crm_file_request_history from public, anon, authenticated;
 grant select on table crm_file_request_history to authenticated;
+-- The id column's counter. A hosted project's default privileges give every new sequence to anon and authenticated; only the recording trigger (and the owner) use this one, and an
+-- identity insert needs no privilege on it. Running the file again restricts it again and leaves its position alone.
+revoke all on sequence crm_file_request_history_id_seq from public, anon, authenticated;
 
 create or replace function crm_file_request_history_record() returns trigger
 language plpgsql security definer
