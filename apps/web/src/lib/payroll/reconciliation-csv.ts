@@ -49,7 +49,7 @@ export interface ReconciliationRow {
 }
 
 const LINE_TYPE: Record<string, string> = {
-  basic_salary: "Basic salary", other_allowance: "Other allowance", reimbursement: "Reimbursement", leave_encashment: "Leave encashment (days, not money)", bonus: "Bonus", deduction: "Deduction",
+  basic_salary: "Basic salary", stipend: "Stipend", other_allowance: "Other allowance", reimbursement: "Reimbursement", leave_encashment: "Leave encashment (days, not money)", bonus: "Bonus", deduction: "Deduction",
 };
 
 export const RECONCILIATION_HEADER = [

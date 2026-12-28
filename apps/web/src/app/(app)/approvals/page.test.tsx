@@ -65,6 +65,16 @@ describe("Approvals page", () => {
     expect(html).not.toContain("Could not load");
   });
 
+  it("never calls a kind of leave with no balance of its own (unpaid, sick) short of balance", async () => {
+    tables = { ...tables, leave_requests: rows([{ id: "lr1", employee_id: "e1", leave_type_code: "unpaid", start_date: "2026-12-01", end_date: "2026-12-05", total_days: 5, reason: "Trip" }]) };
+    const position = { kind: "none", days: 5, available: null, pending: 0, booked: 0, projected: null, confirmed: null, confirmed_through: null, shortfall: 0, existing_advance: 0, advance_needed: 0, advance_after: 0, advance_limit: null, over_limit: false };
+    rpcs = { ...rpcs, leave_request_impact: rows({ request_id: "lr1", status: "submitted", waiting: true, total_days: 5, advance_days: 0, position } as never) };
+    const html = await render();
+    expect(html).toContain("Aisha Khan");
+    expect(html).toContain("no balance of its own");
+    expect(html).not.toContain("Insufficient balance");
+  });
+
   // HR Batch 1 correction (Q01, Recovery limit, Q13).
   it("the person deciding sees that a request waits for HR to agree to the advance, or to decide a Recovery Leave exception; a failed read says so before they decide", async () => {
     const state = (o: Record<string, unknown>) => row({ request_id: "lr1", status: "pending_approval", waiting: true, step: null, advance: null, recovery_exception: null, ...o });

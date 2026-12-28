@@ -45,7 +45,7 @@ const mb = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB`
 export const SINGLE_FILE_MESSAGE = "This row holds one file. Choose or drop a single file; nothing was uploaded.";
 export const SINGLE_BUSY_MESSAGE = "Wait for the current file to finish (or cancel it) before adding another; this row holds one file. Nothing new was uploaded.";
 
-export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact, single, onBusyChange }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean; /** One file only (a checklist row): several files are refused BEFORE any network call, and a second file is refused while one is in progress. Batch upload elsewhere is unchanged. */ single?: boolean; /** Tells the caller whether a file is in flight or waiting for the person's choice, so the surrounding picker is not closed or swapped under it. */ onBusyChange?: (busy: boolean) => void }) {
+export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, compact, single, onBusyChange, successResetKey, onStart }: { adapter: DirectUploadAdapter; onRecorded: (name: string, item?: { id: string; versionId: string }) => void; /** After an unconfirmed upload the person checks the folder; this reloads the list. */ onRefresh?: () => void; disabled?: boolean; compact?: boolean; /** One file only (a checklist row): several files are refused BEFORE any network call, and a second file is refused while one is in progress. Batch upload elsewhere is unchanged. */ single?: boolean; /** Tells the caller whether a file is in flight or waiting for the person's choice, so the surrounding picker is not closed or swapped under it. */ onBusyChange?: (busy: boolean) => void; /** When given (for example the chosen purpose), finished "Uploaded." lines are cleared when it changes and when another file is started, so an old success never reads as the new file's. */ successResetKey?: string; /** A new file was accepted and is about to start. */ onStart?: () => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -55,6 +55,9 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
   const chain = useRef<Promise<void>>(Promise.resolve());
   const inFlight = entries.some((e) => e.status === "uploading" || e.status === "recording" || e.status === "unconfirmed" || e.status === "unrecorded");
   useEffect(() => { onBusyChange?.(inFlight); }, [inFlight, onBusyChange]);
+  // A changed reset key clears finished successes during this render (not in an effect), so the old line never shows against the new choice.
+  const [shownFor, setShownFor] = useState(successResetKey);
+  if (shownFor !== successResetKey) { setShownFor(successResetKey); setEntries((l) => l.filter((e) => e.status !== "done")); }
   const patch = (key: number, p: Partial<Entry>) => setEntries((l) => l.map((e) => (e.key === key ? { ...e, ...p } : e)));
 
   // One file at a time, in the order chosen (bounded memory, one connection).
@@ -131,7 +134,8 @@ export function MicrosoftUpload({ adapter, onRecorded, onRefresh, disabled, comp
     }
     setNotice(null);
     const rows = list.map((file): Entry => ({ key: next.current++, file, name: file.name, status: "uploading", sent: 0, message: "Waiting…" }));
-    setEntries((l) => [...l, ...rows]);
+    setEntries((l) => [...(successResetKey === undefined ? l : l.filter((e) => e.status !== "done")), ...rows]);
+    onStart?.();
     for (const r of rows) enqueue(r.key, r.file, r.name);
   };
   return (

@@ -244,3 +244,8 @@ html[data-session-cover] body > *:not([data-session-cover-ui]) * { visibility: h
 /* The session cover's "Try again" for a slow check: shown by CSS alone after a moment, no timer in code. */
 @keyframes session-cover-late { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
 .session-cover-late { opacity: 0; visibility: hidden; animation: session-cover-late 0s linear 3s forwards; }
+
+/* Below lg a fixed navigation bar covers the foot of the screen (components/nav/shell-chrome.tsx). Keyboard focus and scroll-into-view must stop above it. */
+@media (max-width: 1023.98px) {
+  html { scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+}

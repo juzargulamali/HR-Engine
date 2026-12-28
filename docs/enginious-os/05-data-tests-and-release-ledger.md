@@ -750,3 +750,34 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * **Reconciliation of older wording.** Entries dated before 2026-12-27 that call row 102 "unpublished and uninstalled" are history; the present status of row 102 is: file in draft #149, installation held, not installed.
 * **Compatibility pass (2026-12-27 Dubai; local branch `claude/session-b-pr149-compat` on `6a6ddcb5`).** The three owner-rollback failures were one cause: `fm1_20_verify_readonly.sql` listed every `fm1_` function exactly and called the row 103 function "unlisted"; `fm1_90_rollback.sql` did not drop it. Both packs are corrected (no migration or runtime change). The verify pack still reads exactly as before on row 92 alone; one added row accepts row 103 only when completely absent or completely installed. Tests: `fm_privileges_packs.rls.test.ts` V1 to V5 and the unchanged `owner_rollback_order.rls.test.ts` 2, 3, 4 (failing before, passing after). Four facts kept apart as in the section above: merged no, CI none on this head, hosted untouched, Production not verified; row 102 held, row 103 a local proposal.
 
+## Batch 4 / R3 correction (2026-12-27; local, not committed; four facts kept apart)
+
+Round 2 (same day, local): rows 104 and 105 revised for the independent-review findings (see `06-change-log.md`); the table below is unchanged in status.
+
+| Row | Migration | Owner pack | Merged | Required CI | Hosted | Production |
+|---|---|---|---|---|---|---|
+| 104 | `20270126001600_proj_input_stale_save` | `r3input` | no | not run | not applied | not verified |
+| 105 | `20270126001700_hr_exit_leave_reconciliation` | `hrb4_105` | no | not run | not applied | not verified |
+| 106 | `20270126001800_attendance_register_history_and_leave_rejection_reason` | `hrb4_106` | no | not run | not applied | not verified |
+| 107 | `20270126001900_sales_file_and_approval_history` | `saleshist` | no | not run | not applied | not verified |
+
+Rows 102 and 103 and PR #149: see the dated status in the install-order guide (merged; installed and verified on the shared project per the master tracker; not activated).
+
+Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_history_and_rejection_reason`, `batch4_sales_history`, and a stale-input case in the tracker entry file; web `work-company`, `bulk-attendance-form`, `file-checklist-recovery`, `microsoft-upload-success-reset`, `project-held`, and additions to existing files. Known: `os-shell-checks/signature-interaction.mjs` expects the Tracker phone strip to be at most 52 px tall, which wrapped long text can exceed (not run, not changed; not part of CI).
+
+## Employee lifecycle, row 108 (2026-12-27; LOCAL ONLY; facts kept apart)
+
+* **Migration:** `20270126002000_hr_employment_lifecycle.sql` (additive; new tables `employment_cases`, `employment_case_versions`, `employment_case_events`, `leave_late_pay_reviews`, `leave_return_hour_notes`; contract, leave request, change, period and exit-record columns; replaces earlier functions, including four leave readers for half days, all restored by its rollback). The file was edited in place while unpublished (second correction round, 2026-12-28); a database holding the earlier form is brought up by applying the current file over it. Packs `supabase/manual-sql/hrb4_108_*`. The row 105 verify pack accepts either form of the exit record action; the row 105 preflight now counts each request once against its own period; the row 105 rollback refuses while 108 is installed.
+* **Merged:** no. **Required CI:** not run. **Hosted:** not applied. **Production:** not verified.
+* **Tests:** `packages/rls-tests/test/hr_employment_lifecycle.rls.test.ts`; `src/exit-case-fixture.ts` gives older exit tests the agreed case they now need; web `lib/hr/lifecycle.test.ts`, `components/hr/lifecycle-form.test.tsx`.
+* **Retired expectation (2026-12-28):** a resignation ending on the proposed day no longer schedules without agreement to the arrangements. **Open owner decisions:** confirming a non-renewal after the end date; HR recording written agreement for someone without sign-in.
+* **Changed expectations:** rehire Annual balance is now 0 with one separating entry (superseding the carry-over expectations, including the four-day one); the old figure is still reported to settlement; a rehired person's advance recheck starts from zero; released-date and Recovery-funded exit-leave tests reconcile from sources.
+* **Not covered:** hosted database, real devices, real sign-ins, scheduled processing, Saudi and Polish browser journeys (database cases only).
+
+## Internships and Reports & Statements, rows 109 to 111 (2026-12-28; LOCAL ONLY; facts kept apart)
+* **Migrations:** `20270126002100` (internship terms, cases, events, Recovery exceptions; restates `_hr_access_held` and `employment_contract_terms`; adds a condition to the `employees_guard_self_update` trigger and leaves its function as it was), `20270126002200` (entitlement, payroll facts, conversion split, reconciliation export, older figure; `lc_separate_old_balance` keeps its signature; the screen calls `lc_state_old_balance`, which also checks the balance HR saw), `20270126002300` (reports, statement releases, download log). Upgrade from row 108, rerun, verify, unused back-out and used refusal proved on a disposable local database (`hr_batch4_i_and_r_packs.rls.test.ts`).
+* **Correction round 2 (same day, rows edited while unpublished):** internship failure reporting and retry or return, unpaid-conversion pay, refusal of repricing, report attribution and totals. Rehearsal now upgrades a database holding a rehired record and a shortened leave. The row 93 read-only pack was corrected to accept the complete row 108 state; its migration is unchanged.
+* **Merged:** no. **Required CI:** not run. **Hosted:** not applied. **Production:** not verified.
+* **Targeted correction (2026-12-28):** the monthly summary no longer counts an employee without attendance exceptions as one (row 111). Owner: download permissions stay as built; loan repayment recording is deferred to the Finance module, so the two related entries below are settled for this release.
+* **Open owner decisions:** download scope for HR, Finance and country executives (built conservatively); whether budget cash floats count as salary advances (treated as not); no automatic Recovery payout for interns; loan repayments are not recorded so balances read Not recorded.
+

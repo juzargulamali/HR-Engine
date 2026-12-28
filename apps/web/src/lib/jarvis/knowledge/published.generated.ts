@@ -277,7 +277,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Check the company and the warehouse at the top. With more than one company, choose the company first, then its warehouse. All companies only changes what you see.",
       "Under Do now press the button on a job: Prepare equipment, Pick items, Send equipment, Receive return, Receive transfer, Check availability or Inspect.",
       "Read Waiting on someone else: a shortage says how many are missing and who acts; a transfer you sent says which warehouse has to receive it.",
-      "Use Scan a label to look a unit up. Scanning never changes stock."
+      "Use Scan a label to look a unit up. Scanning never changes stock.",
+      "Press Equipment requests beside the Today heading to see the list of all requests."
     ],
     "links": [
       {
@@ -350,7 +351,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open the job from Today with Receive return, or open the job and choose Receive.",
       "Tick each unit that is back and choose its condition; type how many counted items came back.",
       "Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. If a project is archived and equipment is still out, it is listed in the Return form as \"archived, equipment still out\" only for people who can read that project; otherwise receive it from the request in Today, or scan the unit.",
-      "Press Receive return, check the list and confirm.",
+      "Press Receive return, check the list and confirm. When everything sent is back, Still out shows 0. If it was already received on another screen, you are told it has already been returned and nothing is recorded again: reload the page. If the page says the return history or stock could not be loaded, do not assume nothing is out: reload.",
       "To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition."
     ],
     "links": [
@@ -732,6 +733,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "keywords": [
       "leave",
       "request leave",
+      "came back early",
+      "early return",
       "annual leave",
       "holiday request",
       "time off",
@@ -740,9 +743,9 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "new leave request",
       "day off"
     ],
-    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A rejected request shows the reason the approver gave. JARVIS cannot read or change leave: use the screens.",
+    "summary": "Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A new rejection always has a reason, typed by the approver for you to read. After a rehire your balances start fresh; HR and Finance handle anything left from before. JARVIS cannot read or change leave: use the screens.",
     "steps": [
-      "Open My Leave.",
+      "Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.",
       "Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.",
       "Under a request's status, \"Awaiting approval.\" means it is with an approver now. \"Not confirmed with an approver yet.\" means the page could not confirm that: refresh, and ask HR if it stays that way.",
       "A rejected request shows \"Reason given:\" with the approver's words, or \"No reason was recorded\". An Annual Leave balance below zero is shown as advance leave outstanding.",
@@ -978,7 +981,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you never type them. You enter the name and hire date once; the employee number is given automatically when you save (the next in one series shared by every company, such as E007, and it stays with the person). You may add the contract and salary now or later. Leave balances are confirmed afterwards, on the Leave tab. Pressing twice never creates a second person.",
     "steps": [
-      "Open Employees and press Add employee.",
+      "Open Employees and press Add employee. A company with no employees yet also has Add employee on its own card on My Day, which opens the form with that company already chosen (you can change it).",
       "Choose the company, then fill in the name and hire date. Do not look for an employee number field: it is assigned when you save.",
       "Add the job, department, manager, contract and salary if you have them; leave the rest for later. Leave balances are confirmed after the person is added.",
       "Press the button at the bottom. The Onboarding page for that person opens (see Finish onboarding a new employee below)."
@@ -1252,6 +1255,35 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "screens": [
       "/attendance",
       "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-attendance-manual-correction",
+    "area": "people",
+    "title": "Change a manual attendance entry",
+    "keywords": [
+      "manual attendance",
+      "manual daily entry",
+      "previous register",
+      "correct attendance",
+      "change attendance entry",
+      "attendance correction history",
+      "reason for change"
+    ],
+    "summary": "The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history.",
+    "steps": [
+      "Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.",
+      "If you changed an existing entry, fill in Reason for changing. A first entry needs none.",
+      "Press Save all. Corrections for this date, under the list, shows what was changed, by whom and why."
+    ],
+    "links": [
+      {
+        "label": "Attendance register",
+        "href": "/attendance"
+      }
+    ],
+    "screens": [
+      "/attendance"
     ]
   },
   {
@@ -1768,21 +1800,26 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "access cutoff",
       "schedule an exit"
     ],
-    "summary": "An HR Admin ends someone's employment from the End of employment card on the person's Overview, not from the profile form. You enter the last day, when access to the system ends, and the reason, and you see what it will do before you confirm. A last day in the future is only scheduled: nothing changes until the day after it. Saving other profile details never ends or re-dates employment. You cannot end your own employment: another HR Admin does it.",
+    "summary": "Employment is ended from a resignation or termination case, then recorded with the last day and the time access ends. A future last day is only scheduled. You cannot end your own employment: another HR Admin does it.",
     "steps": [
-      "Open the person and find End of employment on the Overview. Press End employment.",
+      "Make the case ready first. On the person's Overview record a resignation received outside the system, or open a confidential termination (for a fixed-term contract that will not be renewed, use Record that it will not be renewed on the Employment tab). On the case, HR confirms the arrangements; a termination then goes to a CEO or CTO for all companies who did not open or review it, and the person sees nothing until HR records the formal communication. When nothing blocks it, put the end of employment on the record from the case, or find End of employment on the Overview and press End employment (refused until the case is ready).",
       "Enter Last day of employment, the date and time under Access to the system ends (it starts at the end of the last day), and the reason.",
       "Press Review the impact and read What this will do: Recovery Leave that will be lost, the Annual Leave balance, open leave requests, direct reports, things not handed back, and anything that would stop the account being closed.",
       "Confirm. A last day of today or earlier ends employment now; a later one shows as Scheduled.",
-      "Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave booked after the last day and the Final settlement."
+      "Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave and the Final settlement. Annual or Recovery Leave booked across or after the last day is not cancelled or returned by itself (Recovery days not taken are recorded and not returned). On the person's Compensation tab, under Leave across or after the last day, an HR Admin records for each booking the days actually taken up to and including the last day (0 if none) and what that is based on. A different person in Finance then checks it; only that check returns the difference to the balance. Until then the exit leave figure and the total are withheld and the balance cannot be confirmed. A request still waiting for a decision is approved or rejected first. If the card says days were recorded or checked after your page was opened, reload before correcting. A booking the card says is held stays held until you do what it says."
     ],
     "links": [
+      {
+        "label": "Resignation & cases",
+        "href": "/employment"
+      },
       {
         "label": "Employees",
         "href": "/employees"
       }
     ],
     "screens": [
+      "/employment",
       "/employees/[id]"
     ]
   },
@@ -1872,7 +1909,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "A returning employee keeps the same record and starts a new employment period. An HR Admin records the rehire on the person's Overview. Nothing comes back by itself: Recovery Leave lost when they left is not returned, and the account stays closed until a System Administrator has reviewed their roles and module access. An account cannot be reactivated for someone whose employment has ended until HR records the rehire.",
     "steps": [
       "HR Admin: open the leaver's Overview, press Rehire this person, enter the New start date and the reason, and press Confirm the rehire.",
-      "If Annual Leave was left from the earlier period, the card says its payment is not tracked and that HR and Finance must reconcile it. Agree it with Finance, fill in What HR and Finance agreed and press Record the reconciliation. Until then the person cannot ask for Annual Leave.",
+      "The new period starts with zero Annual and Recovery Leave, and no probation is set again. An Annual figure left from the earlier period stays on that period, shown as payment not tracked; it does not stop new leave. When HR and Finance have dealt with it, fill in What HR and Finance agreed and press Record the reconciliation; no balance moves. For a person rehired before this change whose figure is still mixed in, press Separate the earlier balance first, oldest period first, even one that ended with no Annual Leave; if asked for a figure, HR decides it and enters the number of that period's days still in the current balance (0 is a figure, empty is not), with the reason. Leave booked across the earlier last day is still recorded on the Compensation tab and checked by Finance.",
       "System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.",
       "On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.",
       "Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual."
@@ -2276,7 +2313,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "A leaver's Final settlement card is on their Compensation tab. It is an estimate until three different people have reviewed a saved version: an HR Admin confirms dates and balances, Finance checks it, and a CEO or CTO approves it as an amount owed. A figure that cannot be relied on is shown as Withheld with who resolves it, never as zero. Approval does not record a payment: payment is not tracked in OS.",
     "steps": [
       "HR Admin: under Validated methods, record who validated the calculation for the company and country. Until then exit leave pay and the end-of-service benefit are withheld.",
-      "HR Admin: resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.",
+      "HR Admin: a Difference of 0 does not clear leave booked across or after the last day; that is reconciled on the Leave across or after the last day card above (see End someone's employment). Then resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.",
       "Finance, not the same person: read For Finance to check and the claims lists, then press Record Finance check. A claim on a payroll run that was sent is not proof of payment and is not added again.",
       "CEO or CTO, a third person: tick the sentence and press Approve as liability. It is refused while anything is withheld.",
       "If the record changes afterwards, the card says the version no longer matches: review is reopened and saving makes a new version. Earlier ones stay under Saved versions. Final salary, notice pay and other deductions are worked out by Finance outside OS."
@@ -2289,6 +2326,195 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-work-company",
+    "area": "people",
+    "title": "Choose the company on Attendance, Payroll and Letters",
+    "keywords": [
+      "change company",
+      "switch company",
+      "which company",
+      "wrong company",
+      "choose company",
+      "attendance company",
+      "payroll company",
+      "letters company"
+    ],
+    "summary": "These three pages work in one company at a time and name it on screen. With one company you go straight in. With several, the page starts with the company you chose last since you signed in, or else the company that employs you; if neither applies it asks you once.",
+    "steps": [
+      "Open Attendance, Payroll or Letters and read the company highlighted beside Company.",
+      "To change it, press another company there. The other two pages follow your choice until you sign out. A page you already have open in another tab stays on its own company.",
+      "If a saved link names a company you cannot use, the page says so and asks you to choose; nothing is opened or changed for another company."
+    ],
+    "links": [
+      {
+        "label": "Attendance",
+        "href": "/attendance"
+      },
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      },
+      {
+        "label": "Letters",
+        "href": "/letters"
+      }
+    ],
+    "screens": [
+      "/payroll",
+      "/letters"
+    ]
+  },
+  {
+    "id": "people-resignation",
+    "area": "people",
+    "title": "Resign and check your resignation",
+    "keywords": [
+      "resign",
+      "resignation",
+      "notice period",
+      "leaving",
+      "hand in notice",
+      "last working day",
+      "withdraw resignation"
+    ],
+    "summary": "Your resignation goes privately to HR and your direct manager; the CEO and CTO are told only that it was recorded. Your employment does not change until HR confirms the final arrangements. JARVIS cannot send or change anything here.",
+    "steps": [
+      "Open Resignation & cases from the Me menu, open Send my resignation, give your proposed last day (a reason and letter are optional) and send it.",
+      "Read Status and Next on your case. When HR saves the arrangements, check the dates and handover, then press Accept & confirm (needed even when the last day is the one you gave), or write what needs clarifying and press Request clarification. Changed arrangements need your agreement again.",
+      "To take it back, use Ask to withdraw my resignation. It is a request: nothing changes until HR answers."
+    ],
+    "links": [
+      {
+        "label": "Resignation & cases",
+        "href": "/employment"
+      }
+    ],
+    "screens": [
+      "/employment"
+    ]
+  },
+  {
+    "id": "people-late-leave-pay",
+    "area": "people",
+    "title": "Leave changed after payroll moved on",
+    "keywords": [
+      "payroll on hold",
+      "late leave change",
+      "early return after payroll",
+      "cannot approve payroll run",
+      "leave changed after payroll"
+    ],
+    "summary": "If leave is changed after a payroll month has left draft (an early return, or leave across a last day), that month cannot be approved or marked sent until Finance records what it means for pay. No amount is worked out and nothing is paid by this step.",
+    "steps": [
+      "Finance: open Payroll and find Leave changed after payroll moved on.",
+      "Choose the outcome, say what it is based on and press Record the outcome. You cannot record your own.",
+      "A difference then appears with leave pay differences on Approvals: prepare the run again, ask the CEO or CTO for an exception, or carry a sent month's difference once."
+    ],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll"
+    ]
+  },
+  {
+    "id": "people-internships",
+    "area": "people",
+    "title": "Internships",
+    "keywords": [
+      "intern",
+      "internship",
+      "stipend",
+      "extend internship",
+      "convert intern",
+      "internship ended",
+      "internship certificate",
+      "intern leave",
+      "intern loan"
+    ],
+    "summary": "Add an intern on the New employee screen with This person is joining as an intern ticked: a supervisor and end date are required, and say whether it is paid. An intern has no paid Annual Leave unless a mandatory basis is recorded, and cannot have a salary advance or a loan; business expenses are claimed through Reimbursements as usual. When the end date passes with no decision the intern's own access stops, employment is not ended, and HR is alerted. JARVIS cannot do this: use the screens.",
+    "steps": [
+      "To extend or change terms, open the person's Overview, find Internship and save the change with its reason. Restoring access after the end date needs its own tick.",
+      "The supervisor may recommend an extension or a conversion; nothing changes until HR acts.",
+      "To convert, HR prepares the employment terms and an eligible CEO or CTO approves, returns or refuses them. The person keeps the same record and number.",
+      "To finish without converting, record the end of employment in the usual way. A certificate can be issued once the internship is completed or converted.",
+      "If an approved conversion says it could not be put in force, nothing changed. HR can press Try again, or Return to preparation so it is prepared and approved again. Whether an internship is paid cannot be changed for time already worked."
+    ],
+    "links": [
+      {
+        "label": "Employees",
+        "href": "/employees"
+      },
+      {
+        "label": "New employee",
+        "href": "/employees/new"
+      },
+      {
+        "label": "HR Alerts",
+        "href": "/alerts"
+      }
+    ],
+    "screens": [
+      "/employees/new",
+      "/employees/[id]"
+    ]
+  },
+  {
+    "id": "people-reports",
+    "area": "people",
+    "title": "Reports and statements",
+    "keywords": [
+      "report",
+      "statement",
+      "payslip",
+      "leave statement",
+      "payroll statement",
+      "attendance statement",
+      "download excel",
+      "download pdf",
+      "print",
+      "reimbursement report",
+      "loans report"
+    ],
+    "summary": "Reports & Statements shows only what your role allows and changes nothing. Choose the report, period and company, and press Show report. Some copies you download or print hold fewer records than the screen: pay, loans and reimbursement files for other people are limited to authorised Finance and the founders. Your payroll statement appears only after Finance releases it. A blank or Not recorded figure means the system does not hold it; it is not zero. JARVIS cannot do this: use the screen.",
+    "steps": [],
+    "links": [
+      {
+        "label": "Reports & Statements",
+        "href": "/reports"
+      }
+    ],
+    "screens": [
+      "/reports",
+      "/reports/print"
+    ]
+  },
+  {
+    "id": "people-release-statements",
+    "area": "people",
+    "title": "Release payroll statements to employees",
+    "keywords": [
+      "release payslip",
+      "release statement",
+      "employees cannot see pay",
+      "publish payroll statement"
+    ],
+    "summary": "After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again.",
+    "steps": [],
+    "links": [
+      {
+        "label": "Payroll",
+        "href": "/payroll"
+      }
+    ],
+    "screens": [
+      "/payroll/[id]"
     ]
   },
   {
@@ -4584,7 +4810,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open an activation and look at Languages. Each requirement shows five answers: received, produced, submitted, approved and verified. Use Set language to mark a requirement English or Arabic. A language an activation does not need can be marked not applicable.",
       "When Arabic needs a change after English was approved, ask for the revision on the Arabic requirement only. Its own version history shows the change request; the English approval stays as it was.",
       "Press Mark verified (device test) after the content was played on the real device. Verified is kept apart from approved; only the Project Manager withdraws it, and when a newer version replaces the approved one you verify the new version on a device again. For something you are waiting for (a logo, a script, an access letter), open Views, choose Client inputs and press Request input: say what is needed, who provides it (client, agency or internal), the format, the follow-up owner and the deadline. The card says what is missing and who acts next.",
-      "When it arrives, press Record received (choose the file, or write a note), then Decide: accept it, reject it with a reason, ask a question, or Reopen: ask for it again. It stays one record with its whole history.",
+      "When it arrives, press Record received (choose the file, or write a note), then Decide: accept it, reject it with a reason, ask a question, or Reopen: ask for it again. It stays one record with its whole history. If someone else saved the same input first, your save is not made: what you typed stays on screen, so press Show the saved version, compare, then press I have checked it, let me save.",
       "To attach evidence such as a fabrication photo, use Choose an existing file or Upload here on the activation, the requirement or the input, and pick its role. Opening a file checks your access first; a file you may not open is never named to you. Only the Project Manager and the delegate of the section can change these; others on the project can read them, and a finished project is read-only."
     ],
     "links": [
@@ -4785,6 +5011,33 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/sales"
+    ]
+  },
+  {
+    "id": "sales-awaiting-first-response",
+    "area": "sales",
+    "title": "Open the enquiries still awaiting a first response",
+    "keywords": [
+      "awaiting first response",
+      "no first response",
+      "not responded",
+      "unanswered enquiries",
+      "my day enquiries"
+    ],
+    "summary": "My Day shows how many of your own open enquiries are still awaiting a first response, across all your companies.",
+    "steps": [
+      "On My Day, in the Sales pipeline card, press the line \"awaiting a first response\".",
+      "Enquiries opens showing only those: your own, open, awaiting a first response. The filters are shown above the list and can be removed.",
+      "An enquiry leaves the list once a first call, email or meeting is logged on it. \"Nothing matches\" means none is waiting now."
+    ],
+    "links": [
+      {
+        "label": "Enquiries",
+        "href": "/sales/opportunities"
+      }
+    ],
+    "screens": [
+      "/sales/opportunities"
     ]
   },
   {
@@ -5276,7 +5529,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Create an estimate and fill in the details and the items.",
       "Preview, then finalise. A finalised estimate is frozen; make a revision to change it.",
       "After you have sent it to the client, press Record estimate as sent on that revision and confirm the date it went out. The row then shows the sent date, when it was recorded and by whom. The enquiry's stage does not change.",
-      "A revision of a quotation issued before estimates replaced quotations shows the terms it carried over. Read them, then press Replace with the current estimate format and confirm. Until you do, that draft cannot be finalised or sent for approval; if you try, you are told to replace the terms carried over into the draft first. The earlier revision and its files stay as issued."
+      "A revision of a quotation issued before estimates replaced quotations shows the terms it carried over. Read them, then press Replace with the current estimate format and confirm. Until you do, that draft cannot be finalised or sent for approval; if you try, you are told to replace the terms carried over into the draft first. The earlier revision and its files stay as issued. If a draft changes after approval was requested, request approval again: the earlier request is withdrawn then, and the Activity tab records that once, with why and who."
     ],
     "links": [
       {
@@ -5700,7 +5953,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Add each document you need under Documents to collect (Add to checklist, with who chases it; this only records the need and sends the client nothing). A name that is already on the list is refused (\"This document is already on the list\"), whatever its capital letters, and the existing row, with its file, owner and type, is left as it is.",
       "For a missing document press Attach file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.",
       "If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.",
-      "Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with \"This document was changed by someone else\" (or \"removed from the list by someone else\") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added."
+      "Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with \"This document was changed by someone else\" (or \"removed from the list by someone else\") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added.",
+      "File history under a document shows which file was on it, who added or removed it and when, from when this history began. If the connection drops while you save, what you typed stays: check the list before adding it again."
     ],
     "links": [
       {

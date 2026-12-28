@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BackLink } from "@/components/workspace/list-memory";
 import { loadHrQueue } from "@/lib/hr/queue-data";
 import { EmploymentStatusBadge } from "@/components/hr/status";
@@ -45,6 +46,7 @@ import { ProfileTabs, type ProfileTab } from "./profile-tabs";
 import type { PrivateFields } from "./edit-employee-form";
 import { OverviewSection } from "./overview-section";
 import { EmploymentExitSection, exitViewer } from "./employment-exit-section";
+import { InternshipSection } from "./internship-section";
 import { EmploymentSection } from "./employment-section";
 import { CompensationTab } from "./compensation-tab";
 import { LeaveSection } from "./leave-section";
@@ -79,7 +81,7 @@ export default async function EmployeeDetailPage({
   const { data: employee, error: employeeError } = await supabase
     .from("employees")
     .select(
-      "id, first_name, last_name, job_title, employment_status, company_id, country_code, manager_id, department_id, hire_date, termination_date, deleted_at, user_id, recognised_prior_service_years, is_first_ever_employment",
+      "id, first_name, last_name, job_title, employment_status, company_id, country_code, manager_id, department_id, hire_date, termination_date, deleted_at, user_id, recognised_prior_service_years, is_first_ever_employment, employment_type",
     )
     .eq("id", id)
     .maybeSingle();
@@ -245,6 +247,17 @@ export default async function EmployeeDetailPage({
           queueFailed={queueData?.failed ?? []}
         />
       ) : null}
+
+      {activeTab === "overview" ? (
+        <p className="flex flex-wrap gap-x-4 gap-y-2 text-sm" data-testid="report-shortcuts">
+          <span className="text-muted-foreground">Reports for {employee.first_name}:</span>
+          {([["leave", "Leave"], ["recovery", "Recovery"], ["attendance", "Attendance"], ...(isSelf || canSeeSettlement ? [["payroll", "Payroll"]] : [])] as [string, string][]).map(([key, label]) => (
+            <Link key={key} className="min-h-11 text-accent underline underline-offset-2" href={`/reports?report=${key}&employee=${employee.id}&company=${employee.company_id}&preset=year`}>{label}</Link>
+          ))}
+          <Link className="min-h-11 text-accent underline underline-offset-2" href={`/reports?report=directory&employee=${employee.id}&company=${employee.company_id}&preset=year`}>All reports</Link>
+        </p>
+      ) : null}
+      {activeTab === "overview" ? <InternshipSection employeeId={employee.id} isIntern={employee.employment_type === "intern"} /> : null}
 
       {/* The end of employment (End employment, a scheduled exit, correction, rehire, leaver steps): HR Admin, CEO and CTO of this company only, never on a person's own profile. */}
       {activeTab === "overview" && exitView.canSee ? (

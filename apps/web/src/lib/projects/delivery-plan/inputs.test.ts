@@ -28,5 +28,7 @@ describe("input ordering and missing", () => {
     expect(parseNeededOn("bad")).toBeNull();
     expect(neededOnText({ item_id: "gone", line_id: null }, { items: [] })).toBe("Activation removed");
     expect(friendlyDpError({ code: "40001", message: "x" }, (m) => m)).toBe(STALE_INPUT_MESSAGE);
+    expect(friendlyDpError({ code: "55000", message: "This input was changed by someone else. Reload and try again" }, (m) => m)).toBe(STALE_INPUT_MESSAGE);
+    expect(friendlyDpError({ code: "55000", message: "Some other state refusal" }, (m) => m)).toBe("Some other state refusal");
   });
 });

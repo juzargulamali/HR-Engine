@@ -10,6 +10,21 @@ import type { AnnualConfirmation } from "@/lib/leaveLedger/classifyLedgerRows";
  * The reads behind the Annual accrual planner, shared by the cron route (preview and real run) and the owner's private review, so there is ONE load and ONE planner.
  * Every bulk read is paged and fails closed (see loadAndPlan).
  */
+type EmploymentStartRow = PlannerEmployee & { employment_type?: string | null; employment_start_date?: string | null };
+
+/**
+ * Internships (row 110): an intern without a mandatory Annual entitlement is not accrued for, and a continuously converted intern counts from the employment start date, never the
+ * original hire date. The database says who; it is asked only when such a person is in the list.
+ */
+async function applyEntitlementStarts(admin: unknown, rows: PlannerEmployee[]): Promise<{ data: PlannerEmployee[]; error: null } | { data: null; error: string }> {
+  if (!(rows as EmploymentStartRow[]).some((e) => e.employment_type === "intern" || e.employment_start_date)) return { data: rows, error: null };
+  const client = admin as { rpc: (fn: string, args: object) => PromiseLike<{ data: unknown; error: { message: string } | null }> };
+  const { data, error } = await client.rpc("ic_entitlement_exceptions", {});
+  if (error || !Array.isArray(data)) return { data: null, error: `Could not load the internship entitlement exceptions: ${error?.message ?? "no data"}` };
+  const byId = new Map((data as { employee_id: string; entitlement_start: string; eligible: boolean }[]).map((r) => [r.employee_id, r]));
+  return { data: rows.flatMap((e) => { const x = byId.get(e.id); return !x ? [e] : x.eligible ? [{ ...e, hire_date: x.entitlement_start }] : []; }), error: null };
+}
+
 interface PolicyRow {
   id: string;
   country_code: string;
@@ -76,16 +91,22 @@ export async function loadAndPlan(admin: ReturnType<typeof createAdminClient>, n
     leaveTypeRows = typesRead.data;
   }
 
-  const employeesRead = await fetchAllRows<PlannerEmployee>(
+  const readEmployees = (columns: string) => fetchAllRows<PlannerEmployee>(
     "employees",
-    (from, to) => admin.from("employees").select("id, company_id, country_code, hire_date, created_at, employment_status, deleted_at", { count: "exact" }).in("employment_status", ["active", "on_leave", "suspended"]).is("deleted_at", null).order("id").range(from, to),
+    (from, to) => admin.from("employees").select(columns, { count: "exact" }).in("employment_status", ["active", "on_leave", "suspended"]).is("deleted_at", null).order("id").range(from, to) as never,
     pageSize,
   );
+  const columns = "id, company_id, country_code, hire_date, created_at, employment_status, deleted_at";
+  let employeesRead = await readEmployees(`${columns}, employment_type, employment_start_date`);
+  // Before database update 109 the employment start column does not exist: everyone then counts from the hire date, as before.
+  if (employeesRead.error !== null && /employment_start_date/.test(employeesRead.error)) employeesRead = await readEmployees(columns);
   if (employeesRead.error !== null) return couldNotLoad(employeesRead.error);
+  const entitled = await applyEntitlementStarts(admin, employeesRead.data);
+  if (entitled.error !== null) return couldNotLoad(entitled.error);
   // ONE scope rule (lib/cron/eligibility.ts, twin of lbc_employee_in_scope): a future starter is not a person to accrue for and not a policy gap either, so they are dropped HERE, before any country or gap counting.
-  const inScopeEmployees = employeesRead.data.filter((e) => isInScope(e, now));
+  const inScopeEmployees = entitled.data.filter((e) => isInScope(e, now));
   // On leave and suspended people are read too (they used to be left out of the read, so nobody saw them): never accrued for by this run, counted apart for HR's service review.
-  const serviceReview = countServiceReview(employeesRead.data, now);
+  const serviceReview = countServiceReview(entitled.data, now);
 
   // The policy in force for each country on THAT country's local date (never one global "today": around midnight Dubai/Riyadh and Warsaw are on different dates).
   const inForce = new Map<string, PolicyRow>();

@@ -8,11 +8,14 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, dateText } from "@/lib/projects/format";
 import { addInputFeedback, decideInput, receiveInput, removeInput, saveInput } from "@/lib/actions/projectsInputs";
-import { canReceive, canRemove, DECISION_LABELS, decisionNeedsNote, decisionsFor, inputMissing, neededOnOptions, neededOnText, neededOnValue, sortInputs, taskHref, type InputDecision } from "@/lib/projects/delivery-plan/inputs";
+import { canReceive, canRemove, DECISION_LABELS, decisionNeedsNote, decisionsFor, inputMissing, neededOnOptions, neededOnText, neededOnValue, sortInputs, STALE_INPUT_MESSAGE, taskHref, type InputDecision } from "@/lib/projects/delivery-plan/inputs";
 import type { DeliveryPlan } from "@/lib/projects/delivery-plan/model";
 import { INPUT_STATUS_LABELS, RESPONSIBLE_LABELS, inputNext, type InputStatus, type OsExtras, type OsInput, type OsInputEvent } from "@/lib/projects/delivery-plan/os";
 import { ClientKey, FormDialog, type Done } from "../creative/form-dialog";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { FileAttachments } from "../media/file-attachments";
 import { FilePreviewDialog } from "../media/file-preview-dialog";
 import { filesOf } from "@/lib/projects/delivery-plan/os";
@@ -49,6 +52,65 @@ function InputFields({ plan, members, input, itemId, defaultNeeded }: { plan: De
   );
 }
 
+const SAVED_FIRST = "Someone else saved this input first, so yours was not saved. What you typed is still here.";
+type FormAction = React.ComponentProps<typeof ActionForm>["action"];
+
+/** What is saved now, for the person whose own save was refused. */
+function SavedNow({ input, plan, members }: { input: OsInput; plan: DeliveryPlan; members: Option[] }) {
+  const rows: [string, string | null | undefined][] = [
+    ["What is needed", input.title], ["Status", INPUT_STATUS_LABELS[input.status]], ["Needed on", neededOnText(input, plan)], ["Destination", input.destination], ["Required format", input.format],
+    ["Who provides it", RESPONSIBLE_LABELS[input.responsible_kind]], ["Organisation name", input.responsible_org], ["Internal follow-up owner", members.find((m) => m.id === input.follow_up_owner_id)?.name ?? input.follow_up_owner_name],
+    ["Deadline", input.deadline ? dateText(input.deadline) : null],
+  ];
+  return (
+    <dl className="space-y-1 text-sm" data-testid="input-saved-now">
+      {rows.map(([k, v]) => <div key={k} className="flex flex-wrap gap-x-2"><dt className="text-muted-foreground">{k}:</dt><dd className="min-w-0 break-words" dir="auto">{v || "Not set"}</dd></div>)}
+    </dl>
+  );
+}
+
+/**
+ * A form that writes against the input's version. The version is the one on screen when the dialog opened, so a background refresh never moves it silently.
+ * After a refusal because someone else saved first, the draft stays, saving is held, and the person reads what is saved now before choosing to save theirs.
+ */
+function VersionedForm({ action, input, plan, members, done, submitLabel, children }: { action: FormAction; input: OsInput; plan: DeliveryPlan; members: Option[]; done: (s: Done) => void; submitLabel: string; children: React.ReactNode }) {
+  const router = useRouter();
+  const [base, setBase] = useState(input.version);
+  const [stale, setStale] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const [loading, startLoading] = useTransition();
+  const run: FormAction = async (prev, fd) => {
+    const r = await action(prev, fd);
+    const refused = r.error === STALE_INPUT_MESSAGE;
+    setStale(refused); setAsked(false);
+    return refused ? { ...r, error: SAVED_FIRST } : r;
+  };
+  const latest = asked && !loading && input.version !== base;
+  return (
+    <ActionForm action={run} submitLabel={submitLabel} disabled={stale} onDone={(s) => done(s as Done)}>
+      <input type="hidden" name="expectedVersion" value={base} />
+      {children}
+      {stale ? (
+        <Alert role="status" className="space-y-2">
+          {latest ? (
+            <>
+              <p className="font-medium">Saved now, by someone else:</p>
+              <SavedNow input={input} plan={plan} members={members} />
+              <p className="text-sm">Change your text above if needed. To give up your changes, close this window.</p>
+              <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-0" onClick={() => { setBase(input.version); setStale(false); }}>I have checked it, let me save</Button>
+            </>
+          ) : (
+            <>
+              {asked && !loading ? <p className="text-sm">The saved version has not loaded yet. Try again.</p> : null}
+              <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-0" disabled={loading} onClick={() => { setAsked(true); startLoading(() => router.refresh()); }}>{loading ? "Loading…" : "Show the saved version"}</Button>
+            </>
+          )}
+        </Alert>
+      ) : null}
+    </ActionForm>
+  );
+}
+
 function RequestDialog({ projectId, plan, members, itemId }: { projectId: string; plan: DeliveryPlan; members: Option[]; itemId?: string | null }) {
   return (
     <FormDialog label="Request input" title="Request an input" description="Say what is needed, from whom, by when, and where it goes. Nothing is released by this." variant="default" dialogSize="wide" testId="input-request">
@@ -66,46 +128,46 @@ function EditDialog({ projectId, plan, members, input }: { projectId: string; pl
   return (
     <FormDialog label="Edit" ariaLabel={`Edit ${input.title}`} title="Edit input" dialogSize="wide">
       {(done) => (
-        <ActionForm action={saveInput} submitLabel="Save" onDone={(s) => done(s as Done)}>
-          <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} /><input type="hidden" name="expectedVersion" value={input.version} />
+        <VersionedForm action={saveInput} input={input} plan={plan} members={members} done={done} submitLabel="Save">
+          <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} />
           <InputFields plan={plan} members={members} input={input} />
-        </ActionForm>
+        </VersionedForm>
       )}
     </FormDialog>
   );
 }
 
-function ReceiveDialog({ projectId, input, files }: { projectId: string; input: OsInput; files: { id: string; name: string }[] | null | undefined }) {
+function ReceiveDialog({ projectId, plan, members, input, files }: { projectId: string; plan: DeliveryPlan; members: Option[]; input: OsInput; files: { id: string; name: string }[] | null | undefined }) {
   return (
     <FormDialog label="Record received" ariaLabel={`Record received for ${input.title}`} title="Record what was received" description={`This becomes received version ${input.received_version + 1}.`}>
       {(done) => (
-        <ActionForm action={receiveInput} submitLabel="Record received" onDone={(s) => done(s as Done)}>
-          <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} /><input type="hidden" name="expectedVersion" value={input.version} /><ClientKey />
+        <VersionedForm action={receiveInput} input={input} plan={plan} members={members} done={done} submitLabel="Record received">
+          <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} /><ClientKey />
           {files === null ? <p role="alert" className="text-os-ui text-[hsl(var(--os-red))]">The project&apos;s files could not be loaded, so you cannot choose one here. You can still record what was received in words.</p> : files && files.length > 0 ? (
             <Field label="File that arrived (optional)" htmlFor={`rc-file-${input.id}`}>
               <Select id={`rc-file-${input.id}`} name="fileId" defaultValue="" className="min-h-11 sm:min-h-0"><option value="">No file chosen</option>{files.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</Select>
             </Field>
           ) : null}
           <Field label="Note (what arrived, how)" htmlFor={`rc-note-${input.id}`} hint="A file or a note is needed."><Textarea id={`rc-note-${input.id}`} name="note" rows={3} maxLength={2000} dir="auto" /></Field>
-        </ActionForm>
+        </VersionedForm>
       )}
     </FormDialog>
   );
 }
 
-function DecideForm({ projectId, input, done }: { projectId: string; input: OsInput; done: (s: Done) => void }) {
+function DecideForm({ projectId, plan, members, input, done }: { projectId: string; plan: DeliveryPlan; members: Option[]; input: OsInput; done: (s: Done) => void }) {
   const options = decisionsFor(input.status);
   const [decision, setDecision] = useState<InputDecision>(options[0]!);
   return (
-    <ActionForm action={decideInput} submitLabel="Save decision" onDone={(s) => done(s as Done)}>
-      <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} /><input type="hidden" name="expectedVersion" value={input.version} />
+    <VersionedForm action={decideInput} input={input} plan={plan} members={members} done={done} submitLabel="Save decision">
+      <input type="hidden" name="projectId" value={projectId} /><input type="hidden" name="inputId" value={input.id} />
       <Field label="Decision" htmlFor={`dc-${input.id}`}>
         <Select id={`dc-${input.id}`} name="decision" value={decision} onChange={(e) => setDecision(e.target.value as InputDecision)} className="min-h-11 sm:min-h-0">{options.map((d) => <option key={d} value={d}>{DECISION_LABELS[d]}</option>)}</Select>
       </Field>
       <Field label={decision === "rejected" ? "What is wrong (required)" : decision === "clarification" ? "The question (required)" : "Note (optional)"} htmlFor={`dn-${input.id}`}>
         <Textarea id={`dn-${input.id}`} name="note" rows={3} maxLength={2000} dir="auto" required={decisionNeedsNote(decision)} />
       </Field>
-    </ActionForm>
+    </VersionedForm>
   );
 }
 
@@ -197,9 +259,9 @@ function InputCard({ p, input }: { p: Pick<Props, "projectId" | "plan" | "member
       </div>
       {edit ? (
         <div className="flex flex-wrap gap-2">
-          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} input={input} files={p.files?.filter((f) => f.kind !== "cloud")} /> : null}
+          {canReceive(input) && (staff || owner) ? <ReceiveDialog projectId={p.projectId} plan={p.plan} members={p.members} input={input} files={p.files?.filter((f) => f.kind !== "cloud")} /> : null}
           {staff ? <FormDialog label="Decide" ariaLabel={`Decide ${input.title}`} title="Decide this input" description={input.status === "received" ? `Version ${input.received_version} is waiting for a decision.` : undefined}>
-            {(done) => <DecideForm projectId={p.projectId} input={input} done={done} />}
+            {(done) => <DecideForm projectId={p.projectId} plan={p.plan} members={p.members} input={input} done={done} />}
           </FormDialog> : null}
           <FeedbackDialog projectId={p.projectId} plan={p.plan} input={input} />
           {staff ? <EditDialog projectId={p.projectId} plan={p.plan} members={p.members} input={input} /> : null}

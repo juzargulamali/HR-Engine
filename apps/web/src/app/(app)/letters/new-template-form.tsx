@@ -18,6 +18,7 @@ const TEMPLATE_TYPES = [
   { value: "noc", label: "No-objection certificate" },
   { value: "offer_letter", label: "Offer letter" },
   { value: "final_settlement", label: "End of service settlement" },
+  { value: "internship_certificate", label: "Internship certificate" },
 ];
 
 export function NewTemplateForm({ companyId }: { companyId: string }) {

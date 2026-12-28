@@ -89,7 +89,17 @@ export async function issueLetter(_prevState: { error: string | null }, formData
 
   const { data: company } = await supabase.from("companies").select("legal_name").eq("id", employee.company_id).single();
 
+  // An internship certificate states only verified facts, and only after the internship is completed or converted (row 109). A missing fact stops the letter.
+  const internship: Record<string, string> = {};
+  if (template.template_type === "internship_certificate") {
+    const { data: facts, error: factsError } = await supabase.rpc("ic_certificate_facts" as never, { p_employee_id: employeeId } as never);
+    if (factsError || !facts) return { error: factsError && ["23514", "42501"].includes(factsError.code) ? `${factsError.message} Nothing was issued.` : "Could not load the internship facts. Nothing was issued." };
+    const f = facts as unknown as { start_date: string; end_date: string; designation: string };
+    Object.assign(internship, { "internship.start_date": f.start_date, "internship.end_date": f.end_date, "internship.designation": f.designation });
+  }
+
   const rendered = renderTemplate(template.body_template, {
+    ...internship,
     "employee.full_name": `${employee.first_name} ${employee.last_name}`,
     "employee.first_name": employee.first_name,
     "employee.last_name": employee.last_name,

@@ -587,3 +587,18 @@ Detail and sources: [`modules/people-hr.md`](./modules/people-hr.md) section 22.
 * **Explicit company grants (NEW-V5).** A role written for one company never answers a global check or another company's check (`has_role`); a scoped System Administrator cannot grant (`batch2_explicit_company_grants.rls.test.ts`). Two identical concurrent grants can leave two active rows with the same scope (harmless to access; recorded).
 
 > **Batch 3 U (26 Dec 2026, local):** role badges read Global CEO / Global CTO only when `is_protected_founder` confirms the bound founder post (`lib/people-access/data.ts` `verifiedFounder`, `role-scope.ts` `roleBadgeLabel`); an unscoped CEO/CTO is only offered the Country appointments link as a display hint (`nav-groups.ts`), and the page and `is_global_founder` decide. No permission changed.
+
+## Batch 4 / R3 correction (2026-12-27, local only; rows 104 to 107 not applied hosted)
+
+* **Leaver leave record** (`20270126001700`): an HR Admin records days taken; a **different** Finance person checks, and only that check posts the adjustment; CEO/CTO read; managers, the employee and a system administrator see nothing.
+* **Manual register corrections** (`…001800`): reason required; history readable by HR Admin of the company only. **Rejecting leave** requires a reason the employee can read.
+* **Checklist file history** (`…001900`): readable by everyone with Sales access to the company, the same audience as the checklist (owner to confirm this is what "restricted" means).
+* The company choice on Attendance, Payroll and Letters grants nothing; each page and action still checks the role for that company.
+
+## Employee lifecycle: who may do what (row 108; LOCAL only; `20270126002000_hr_employment_lifecycle.sql`)
+
+* Resignation: the person sends and asks to withdraw; the **direct** manager, a cover HR records for that case, and HR answer the date (not the wider reporting line; `is_manager_of` is unchanged elsewhere); only HR records cover, confirms, schedules, closes and answers a withdrawal. All-companies CEO and CTO are only informed.
+* Contract non-renewal: HR Admin only, never their own; no founder step. Finance clears the settlement as for any exit.
+* Termination: HR, company CEO or CTO open it; HR reviews; **one CEO or CTO for all companies** who is not the subject, initiator or HR reviewer decides. Invisible to everyone else, including System Administrator and Finance, until HR communicates it.
+* Early return: the person, manager or HR reports; the leave approver confirms; a different HR Admin verifies.
+* Late pay review: Finance of the company, never their own. Details: `modules/people-hr-workflows.md` section 24.

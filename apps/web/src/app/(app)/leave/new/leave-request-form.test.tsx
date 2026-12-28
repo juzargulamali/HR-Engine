@@ -3,7 +3,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor as rtlWaitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseLeaveRequestPreview } from "@/lib/leave/requestPreview";
+import { mapSubmitLeaveError, parseLeaveRequestPreview } from "@/lib/leave/requestPreview";
 
 // HR Batch 1 (Q01, Q12, Q28; LEAVE-07, LEAVE-12). MOCKED: the two server actions (their database side is proven in
 // packages/rls-tests/test/hr_leave_requests_trusted_boundary.rls.test.ts). No database is involved. Fictional data only.
@@ -341,5 +341,52 @@ describe("a kind of leave that is not listed: who to speak to (Q15)", () => {
   it("where the read is not installed the general sentence stands alone", () => {
     withContacts(undefined);
     expect(screen.queryByTestId("leave-hr-contacts")).toBeNull();
+  });
+});
+
+describe("P2: Annual Leave on hold after a rehire", () => {
+  const HOLD = "HR and Finance need to review your previous leave balance before you can request Annual Leave. Please contact HR.";
+  const form = (annualHold?: boolean | null) => render(<LeaveRequestForm versions={versions} leaveTypesByVersion={types} today="2027-01-10" annualHold={annualHold} />);
+
+  it("says the hold, keeps the values, offers no advance or retry and cannot be sent", async () => {
+    previewAction.mockResolvedValue(answer({ position: position({ available: 0, projected: -5, shortfall: 5, advance_needed: 5, advance_after: 5 }) }));
+    form(true);
+    pick("2027-03-01", "2027-03-05");
+    expect(T("leave-annual-hold").textContent).toBe(HOLD);
+    await waitFor(() => expect(previewAction).toHaveBeenCalled());
+    expect(Q("leave-preview")).toBeNull();
+    expect(Q("leave-confirm-advance")).toBeNull();
+    expect(screen.queryByText("Try again")).toBeNull();
+    expect((T("leave-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Start date") as HTMLInputElement).value).toBe("2027-03-01");
+    // another kind of leave is not held
+    fireEvent.change(screen.getByLabelText("Leave type"), { target: { value: "recovery" } });
+    expect(Q("leave-annual-hold")).toBeNull();
+    expect(Q("leave-preview")).not.toBeNull();
+  });
+
+  it("maps a refused send to the same words once, not to a retry line", async () => {
+    submitAction.mockResolvedValue({ error: HOLD });
+    form(false);
+    pick("2027-03-01", "2027-03-05");
+    await waitFor(() => expect(Q("leave-preview-charge")).not.toBeNull());
+    fireEvent.click(T("leave-submit"));
+    await waitFor(() => expect(Q("leave-annual-hold")).not.toBeNull());
+    expect(Q("leave-submit-error")).toBeNull();
+    expect((screen.getByLabelText("End date") as HTMLInputElement).value).toBe("2027-03-05");
+  });
+
+  it("a failed read of the hold is said as a read failure; after reconciliation nothing is said", () => {
+    form(null);
+    expect(T("leave-hold-check-failed").textContent).toContain("Could not check");
+    expect(Q("leave-annual-hold")).toBeNull();
+    cleanup();
+    form(false);
+    expect(Q("leave-hold-check-failed")).toBeNull();
+    expect(Q("leave-annual-hold")).toBeNull();
+  });
+
+  it("the database's refusal is mapped to the safe words", () => {
+    expect(mapSubmitLeaveError({ code: "P0001", message: "Annual Leave from this person's earlier employment period has not been reconciled (payment not tracked). HR and Finance reconcile it on the employee profile before Annual Leave can be booked or approved." })).toBe(HOLD);
   });
 });

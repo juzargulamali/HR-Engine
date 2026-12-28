@@ -1,3 +1,4 @@
+import { leaveCovers } from "./effective";
 import { leaveTypeLabel } from "./type-label";
 /**
  * The team leave table on the Leave page: one row per person the viewer can already read, from the viewer's OWN session (employees, balances and requests
@@ -10,7 +11,7 @@ export type Cell<T> = { status: "ok"; value: T } | { status: "failed" };
 export interface TeamEmployee { id: string; first_name: string; last_name: string; job_title: string | null; employment_status: string }
 export interface BalanceRow { employee_id: string; leave_type_code: string; balance_days: number | string }
 export interface CompRow { employee_id: string; balance_days: number | string }
-export interface RequestRow { employee_id: string; status: string; start_date: string; end_date: string }
+export interface RequestRow { employee_id: string; status: string; start_date: string; end_date: string; employment_ended_on?: string | null }
 
 /** `null` = the read failed. */
 export interface TeamSources { employees: readonly TeamEmployee[]; balances: readonly BalanceRow[] | null; comp: readonly CompRow[] | null; requests: readonly RequestRow[] | null }
@@ -49,7 +50,7 @@ export function buildTeamRows(src: TeamSources, today: string): TeamRow[] {
       balances: bal ? ok((bal.get(e.id) ?? []).map((b) => ({ code: b.leave_type_code, days: Number(b.balance_days) })).sort((a, b) => a.code.localeCompare(b.code))) : failed,
       recovery: comp ? ok(comp.get(e.id)?.[0] ? Number(comp.get(e.id)![0]!.balance_days) : null) : failed,
       pending: req ? ok(mine.filter((r) => PENDING.includes(r.status)).length) : failed,
-      nextLeave: req ? ok(mine.filter((r) => r.status === "approved" && r.end_date >= today).map((r) => (r.start_date > today ? r.start_date : today)).sort()[0] ?? null) : failed,
+      nextLeave: req ? ok(mine.filter((r) => r.status === "approved" && leaveCovers(r, today, "9999-12-31")).map((r) => (r.start_date > today ? r.start_date : today)).sort()[0] ?? null) : failed,
     };
   });
   return rows.sort((a, b) => (b.pending.status === "ok" ? b.pending.value : 0) - (a.pending.status === "ok" ? a.pending.value : 0) || a.name.localeCompare(b.name));

@@ -79,7 +79,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       <RememberList section="today" />
       {bar}
       <div>
-        <h1 className="text-2xl font-semibold">Today</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-semibold">Today</h1>
+          <Link href="/inventory/requests" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-10 sm:h-9")}>Equipment requests</Link>
+        </div>
         <p className="text-sm font-medium" data-testid="today-scope">{working.id ? `${workingCompany} · ${where}` : multiCompany ? "All companies · all warehouses" : `${ctx.companies[0]?.name ?? ""} · all warehouses`}</p>
         <p className="text-sm text-muted-foreground">{working.id ? `Work waiting at ${where}.` : "Work waiting across all warehouses."} Each row is one job: its button opens the next step.</p>
       </div>

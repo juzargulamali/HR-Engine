@@ -331,14 +331,15 @@ export async function deletePayrollLine(lineId: string, runId: string): Promise<
 const reviewDecisionSchema = z.object({
   runId: z.string().uuid(),
   employeeId: z.string().uuid(),
-  decision: z.enum(["pay_amount", "no_salary_line"], { message: "Choose an amount to pay on this run, or no salary line on this run." }),
+  decision: z.enum(["pay_amount", "no_salary_line", "split"], { message: "Choose an amount to pay on this run, or no salary line on this run." }),
   amount: z.string().trim().optional(),
+  stipend: z.string().trim().optional(),
   reason: z.string().trim().min(3, "Give the reason for this decision."),
 });
 
 export interface ReviewDecisionState extends ActionState {
   /** What the person typed, handed back so a refused save does not empty the form. */
-  values?: { decision: string; amount: string; reason: string };
+  values?: { decision: string; amount: string; reason: string; stipend?: string };
   saved?: boolean;
 }
 
@@ -349,18 +350,22 @@ export interface ReviewDecisionState extends ActionState {
  * same decision as already done.
  */
 export async function recordPayrollReviewDecision(_prevState: ReviewDecisionState, formData: FormData): Promise<ReviewDecisionState> {
-  const values = { decision: String(formData.get("decision") ?? ""), amount: String(formData.get("amount") ?? ""), reason: String(formData.get("reason") ?? "") };
+  const values = { decision: String(formData.get("decision") ?? ""), amount: String(formData.get("amount") ?? ""), reason: String(formData.get("reason") ?? ""), ...(formData.has("stipend") ? { stipend: String(formData.get("stipend")) } : {}) };
   const parsed = reviewDecisionSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the decision and try again.", values };
   const d = parsed.data;
   let amount: number | null = null;
-  if (d.decision === "pay_amount") {
+  const stipend = Number(d.stipend);
+  if (d.decision === "split" && (!d.stipend || !Number.isFinite(stipend) || stipend <= 0)) return { error: "Enter the stipend part as a positive number.", values };
+  if (d.decision !== "no_salary_line") {
     amount = Number(d.amount);
     if (!d.amount || !Number.isFinite(amount) || amount <= 0) return { error: "Enter the amount to pay on this run as a positive number.", values };
   }
 
   const supabase = await createClient();
-  const { data, error } = await callOnce(() => supabase.rpc("payroll_record_review_decision", { p_run_id: d.runId, p_employee_id: d.employeeId, p_decision: d.decision, p_amount: amount, p_reason: d.reason }));
+  const { data, error } = await callOnce(() => d.decision === "split"
+    ? supabase.rpc("payroll_decide_conversion_split" as never, { p_run_id: d.runId, p_employee_id: d.employeeId, p_stipend: stipend, p_salary: amount, p_reason: d.reason } as never)
+    : supabase.rpc("payroll_record_review_decision", { p_run_id: d.runId, p_employee_id: d.employeeId, p_decision: d.decision as "pay_amount" | "no_salary_line", p_amount: amount, p_reason: d.reason }));
   revalidatePath(`/payroll/${d.runId}`);
   if (data === "recorded" || data === "already") return { error: null, saved: true };
   if (error && databaseAnswered(error)) {

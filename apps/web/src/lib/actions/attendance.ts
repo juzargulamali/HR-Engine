@@ -34,6 +34,7 @@ const bulkRowSchema = z.object({
   status: z.enum(["not_recorded", "present", "absent", "leave", "partial_day"]),
   workMode: z.enum(["office", "client_site", "work_from_home", "field_work", "business_travel"]).optional(),
   hoursWorked: z.number().min(0).max(24).optional(),
+  reason: z.string().trim().max(500, "Keep the reason under 500 characters.").optional(),
 });
 
 const bulkAttendanceSchema = z.object({
@@ -62,7 +63,7 @@ export interface BulkAttendanceResult {
  */
 export async function bulkRecordAttendance(input: {
   workDate: string;
-  rows: { employeeId: string; status: string; workMode?: string; hoursWorked?: number }[];
+  rows: { employeeId: string; status: string; workMode?: string; hoursWorked?: number; reason?: string }[];
 }): Promise<BulkAttendanceResult> {
   const parsed = bulkAttendanceSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input.", creditedCount: 0, needsPolicyReviewCount: 0 };
@@ -74,16 +75,20 @@ export async function bulkRecordAttendance(input: {
   } = await supabase.auth.getUser();
   if (!user) return { error: "Not signed in.", creditedCount: 0, needsPolicyReviewCount: 0 };
 
-  const { data, error } = await supabase.rpc("record_attendance_and_recovery", {
+  // record_attendance_register (20270126001800) skips unchanged rows, keeps the old and new values with the reason, and then runs
+  // record_attendance_and_recovery() for each changed row, all in one transaction.
+  const { data, error } = await supabase.rpc("record_attendance_register", {
     p_work_date: workDate,
     p_rows: rows.map((r) => ({
       employee_id: r.employeeId,
       status: r.status,
       work_mode: r.workMode ?? null,
       hours_worked: r.hoursWorked ?? null,
+      ...(r.reason ? { reason: r.reason } : {}),
     })),
   });
-  if (error) return { error: "Could not save attendance. Please try again.", creditedCount: 0, needsPolicyReviewCount: 0 };
+  // 23514 is this function's own sentence about the missing or over-long reason; anything else gets the plain line.
+  if (error) return { error: error.code === "23514" && /reason/i.test(error.message) ? error.message : "Could not save attendance. Nothing was changed. Please try again.", creditedCount: 0, needsPolicyReviewCount: 0 };
 
   revalidatePath("/attendance");
   // 'credited' now means "a recovery credit request was submitted for

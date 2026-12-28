@@ -13,10 +13,10 @@ import { firstParam, parseRecordId } from "@/components/workspace/url-state";
 import { getInventoryContext } from "@/lib/inventory/context";
 import { formatInZone, formatLocalPlan, isRequestEditable } from "@/lib/inventory/planning";
 import { canManageProjectEquipment, loadRequestModels, loadTechnologies, loadVisibleLocations, type RequestModel } from "@/lib/inventory/planning-data";
-import { loadFormContext, loadHeld } from "@/lib/inventory/stock";
+import { loadFormContext, loadHeldRead } from "@/lib/inventory/stock";
 import type { Candidate, FormContext } from "@/lib/inventory/stock-candidates";
 import { WAREHOUSE_COOKIE, ALL_WAREHOUSES } from "@/lib/inventory/working-location";
-import { heldTotals, jobItemsOf, requestItemTotals, sendItemsOf, sentCodesOf, unitHolder, type HolderOf } from "@/lib/inventory/workspace";
+import { heldTotals, jobItemsOf, requestItemTotals, sendItemsOf, sentCodesOf, unitHolder, withCountedZeros, type HolderOf } from "@/lib/inventory/workspace";
 import { loadDispatchesOf, loadPickBins, loadRunCover } from "@/lib/inventory/job-data";
 import { RunEquipmentList } from "@/components/inventory/job-panels";
 import { EquipmentReviewPanel } from "@/components/projects/equipment-readiness";
@@ -141,11 +141,16 @@ export default async function RequestWorkspacePage({ params, searchParams }: { p
     );
   } else {
     let projectModels: RequestModel[] = [model];
-    try { projectModels = await loadRequestModels({ projectId: r.project_id! }, ctx.userId); } catch (e) { console.error("[inventory] workspace project requests failed", e); }
+    let projectModelsRead = false;
+    try { projectModels = await loadRequestModels({ projectId: r.project_id! }, ctx.userId); projectModelsRead = true; } catch (e) { console.error("[inventory] workspace project requests failed", e); }
     let held: Candidate[] = [];
     let heldError: string | null = null;
-    try { held = await loadHeld(ctx, { companyId: r.company_id, projectId: r.project_id! }); } catch (e) { console.error("[inventory] workspace held failed", e); heldError = "It could not be read."; }
-    const totals = requestItemTotals(model, projectModels, heldError ? null : heldTotals(held));
+    let heldComplete = false;
+    try { const read = await loadHeldRead(ctx, { companyId: r.company_id, projectId: r.project_id! }); held = read.rows; heldComplete = read.complete; } catch (e) { console.error("[inventory] workspace held failed", e); heldError = "It could not be read."; }
+    // An empty list from a part answer is not "everything is back".
+    if (!heldError && !heldComplete && held.length === 0) heldError = "It could not be read in full.";
+    // A counted item the project holds none of is 0 only when both reads are complete; anything else stays unknown.
+    const totals = requestItemTotals(model, projectModels, heldComplete && projectModelsRead ? withCountedZeros(heldTotals(held), projectModels) : null);
     const holders: Record<string, HolderOf> = {};
     for (const c of held) if (c.unitId) holders[c.unitId] = unitHolder(c.unitId, model, projectModels);
     // The original dispatches of this request: the list starts from them. If they cannot be read the list still shows what the project holds.

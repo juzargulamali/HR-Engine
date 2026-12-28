@@ -10,6 +10,7 @@ import { resolveInitialApprover } from "./approvals";
 import { notifyLeaveSubmitted } from "@/lib/email/leave-notifications";
 import { mapLeaveChangeError } from "@/lib/leave/change";
 import { calendarMissingMessage, mapConfirmAdvanceError, mapSubmitLeaveError, parseLeaveRequestImpact, parseLeaveRequestPreview, PAST_DATE_REASON_MISSING, pastDateRule, type LeaveRequestImpact, type LeaveRequestPreview } from "@/lib/leave/requestPreview";
+import { leaveCovers } from "@/lib/leave/effective";
 
 const submitLeaveRequestSchema = z
   .object({
@@ -106,14 +107,15 @@ export async function submitLeaveRequest(_prevState: ActionState, formData: Form
   // notice.
   const { data: overlapping, error: overlapError } = await supabase
     .from("leave_requests")
-    .select("id")
+    .select("start_date, end_date, employment_ended_on")
     .eq("employee_id", employee.id)
     .in("status", ["submitted", "pending_approval", "approved"])
     .lte("start_date", d.endDate)
     .gte("end_date", d.startDate)
-    .limit(1);
+    // After a rehire, dates past the earlier last day no longer count: leave those requests out here, as the database's own rule does.
+    .or(`employment_ended_on.is.null,employment_ended_on.gte.${d.startDate}`);
   if (overlapError) return { error: "Could not check your existing leave requests, try again." };
-  if (overlapping && overlapping.length > 0) {
+  if ((overlapping ?? []).some((r) => leaveCovers(r, d.startDate, d.endDate))) {
     return { error: "You already have a leave request that overlaps these dates." };
   }
 

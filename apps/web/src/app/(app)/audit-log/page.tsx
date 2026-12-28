@@ -33,6 +33,7 @@ const HR_CONTENT_TABLES = [
   "timesheets",
   "payroll_export_runs",
   "generated_letters",
+  "attendance_register_correction",
 ];
 // audit_log_select_sysadmin (20261104000000_account_security_controls.sql) also covers profiles: activation, deactivation and other account-status changes.
 const SYSTEM_TABLES = ["companies", "user_roles", "profiles"];

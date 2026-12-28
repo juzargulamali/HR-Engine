@@ -1,6 +1,9 @@
+import { EXIT_LEAVE_SENTENCE } from "@/lib/hr/exitLeave";
 import Link from "next/link";
 import { hasRole, resolveCountryTimeZone, type RoleGrant } from "@enginious-hr/domain";
 import { createClient } from "@/lib/supabase/server";
+import { LifecycleForm } from "@/components/hr/lifecycle-form";
+import { notInstalled } from "@/lib/hr/lifecycle";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +31,7 @@ interface CorrectionRow { id: string; original_last_day: string; proposed_last_d
 interface PeriodRow {
   id: string; period_no: number; start_date: string; end_date: string; rehire_start_date: string; annual_balance_at_rehire: number | string; recovery_forfeited_days: number | string | null;
   annual_balance_status: "none" | "payment_not_tracked" | "reconciled"; access_review_required: boolean; access_reviewed_at: string | null;
+  balance_separated_at?: string | null; separated_annual_days?: number | string | null;
 }
 
 /** Who may work with the end of employment on this profile. The database decides again on every call; this only chooses what to show. */
@@ -36,6 +40,14 @@ export function exitViewer(grants: readonly RoleGrant[], companyId: string, isSe
   const executive = hasRole(grants, "ceo", { companyId }) || hasRole(grants, "cto", { companyId });
   // Nobody schedules, cancels, corrects, reviews or processes their own exit (the database refuses it too), so none of it is offered on a person's own profile.
   return { canManage: hr && !isSelf, canReview: (hr || executive) && !isSelf, canSee: (hr || executive) && !isSelf };
+}
+
+const PERIOD_COLUMNS = "id, period_no, start_date, end_date, rehire_start_date, annual_balance_at_rehire, recovery_forfeited_days, annual_balance_status, access_review_required, access_reviewed_at";
+/** Before database update 108 the two separation columns do not exist: the periods are then read without them, never reported as unreadable. */
+async function readPeriods(supabase: Awaited<ReturnType<typeof createClient>>, employeeId: string) {
+  const read = (columns: string) => supabase.from("employment_periods").select(columns).eq("employee_id", employeeId).order("period_no", { ascending: false });
+  const res = await read(`${PERIOD_COLUMNS}, balance_separated_at, separated_annual_days`);
+  return notInstalled(res.error) ? read(PERIOD_COLUMNS) : res;
 }
 
 const days = (n: number) => `${n} ${Math.abs(n) === 1 ? "day" : "days"}`;
@@ -72,9 +84,7 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
     supabase.from("employment_exit_corrections")
       .select("id, original_last_day, proposed_last_day, reason, status, prepared_by, prepared_at, decided_at, decision_note")
       .eq("employee_id", employee.id).order("prepared_at", { ascending: false }).limit(10),
-    supabase.from("employment_periods")
-      .select("id, period_no, start_date, end_date, rehire_start_date, annual_balance_at_rehire, recovery_forfeited_days, annual_balance_status, access_review_required, access_reviewed_at")
-      .eq("employee_id", employee.id).order("period_no", { ascending: false }),
+    readPeriods(supabase, employee.id),
     // The impact read is HR Admin only in the database; the CEO and CTO see the record and the review, not the preview.
     viewer.canManage ? supabase.rpc("hr_exit_impact", { p_employee_id: employee.id, p_last_day: null }) : Promise.resolve({ data: null, error: null }),
     hasLeft && employee.country_code === "PL" && employee.termination_date
@@ -95,7 +105,14 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
   const impact: ExitImpact | null = viewer.canManage && !impactRes.error ? parseExitImpact(impactRes.data) : null;
   const impactFailed = viewer.canManage && impact === null;
   const timing = open ? exitTiming(open, today, now) : null;
-  const heldPeriod = periods.find((p) => p.annual_balance_status === "payment_not_tracked") ?? null;
+  // Each earlier period keeps its own amount, dealt with oldest first: the same order the database enforces, so a period that ended with no Annual Leave
+  // is still offered before a later one that holds days (it may carry other entries; separating it records whatever it has).
+  const held = periods.filter((p) => p.annual_balance_status === "payment_not_tracked").slice().reverse();
+  const oldestOpen = periods.filter((p) => p.balance_separated_at === null && p.annual_balance_status !== "reconciled").slice().reverse()[0] ?? null;
+  const waiting = held.filter((p) => p.balance_separated_at === null);
+  const heldPeriod = waiting.length > 0 ? oldestOpen : held[0] ?? null;
+  // A later period already reconciled makes the earlier figure uncertain: the database then asks HR for the number agreed with Finance.
+  const laterReconciled = !!heldPeriod && periods.some((p) => p.period_no > heldPeriod.period_no && p.annual_balance_status === "reconciled");
   const latestPeriod = periods[0] ?? null;
   const reviewOutstanding = !hasLeft && !!latestPeriod && latestPeriod.access_review_required && !latestPeriod.access_reviewed_at;
 
@@ -114,6 +131,32 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
+        {!hasLeft && !open ? (
+          <section className="space-y-2" data-testid="exit-case-entry">
+            <p className="text-muted-foreground">Employment is ended from a resignation or termination case. <Link href={`/employment?employee=${employee.id}`} className="underline underline-offset-2">Open this person&apos;s cases</Link>.</p>
+            {viewer.canManage ? (
+              <details>
+                <summary className="min-h-11 cursor-pointer text-accent">Record a resignation received outside the system</summary>
+                <div className="mt-2"><LifecycleForm step="external" hidden={{ employeeId: employee.id }} submit="Record resignation" fields={[
+                  { name: "receivedOn", label: "Date received", type: "date", required: true },
+                  { name: "channel", label: "How it was received", required: true },
+                  { name: "evidence", label: "Where the evidence is kept", required: true },
+                  { name: "lastDay", label: "Proposed last day", type: "date", required: true },
+                  { name: "reason", label: "Reason (optional)", type: "textarea" },
+                ]} /></div>
+              </details>
+            ) : null}
+            {viewer.canReview ? (
+              <details>
+                <summary className="min-h-11 cursor-pointer text-accent">Open a confidential termination</summary>
+                <div className="mt-2"><LifecycleForm step="terminate" hidden={{ employeeId: employee.id }} submit="Open the case" variant="outline" fields={[
+                  { name: "lastDay", label: "Proposed last day", type: "date", required: true },
+                  { name: "reason", label: "Reason (confidential)", type: "textarea", required: true },
+                ]} /></div>
+              </details>
+            ) : null}
+          </section>
+        ) : null}
         {/* 1. A scheduled exit that has not taken effect. */}
         {open && open.status === "scheduled" ? (
           <section className="space-y-2" data-testid="scheduled-exit">
@@ -136,6 +179,7 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
         {/* 2. Still employed, nothing scheduled: the explicit step. */}
         {!hasLeft && !open && viewer.canManage ? (
           <section className="space-y-2">
+            <p className="text-muted-foreground">End employment here only once the case is ready, with the same last day. The database refuses it otherwise.</p>
             <p className="text-muted-foreground">Ending employment is its own step: it asks for the last day, when access ends and a reason, and shows what will be affected before anything is saved.</p>
             <EndEmploymentForm employeeId={employee.id} employeeName={name} timeZone={timeZone} today={today} hireDate={employee.hire_date} />
           </section>
@@ -172,6 +216,7 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
                     {impact.leave_after_last_day.length > 0
                       ? `Leave after the last day, not cancelled automatically: ${impact.leave_after_last_day.map(leaveLine).join("; ")}.`
                       : "No approved or waiting leave after the last day."}{" "}
+                    {impact.leave_after_last_day.some((l) => l.leave_type_code === "annual") ? `${EXIT_LEAVE_SENTENCE} ` : ""}
                     {canSeeLeave ? <Link href={`${profileHref}?tab=leave`} className="text-accent hover:underline">Open Leave</Link> : null}
                   </li>
                   <li data-testid="leaver-step-roles">
@@ -244,10 +289,26 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
                 {canOpenAccess ? <Link href={peopleAccessHref(employee.user_id, employee.id, "account")} className="font-medium underline underline-offset-2">Open People & Access</Link> : null}
               </Alert>
             ) : null}
-            {heldPeriod ? (
+            {heldPeriod && heldPeriod.balance_separated_at === null ? (
+              <div className="space-y-2 rounded-md border border-warning/40 p-3" data-testid="unseparated-annual-balance">
+                {heldPeriod.annual_balance_status === "payment_not_tracked" ? (
+                  <p className="font-medium text-warning">Annual Leave from the {held.length > 1 || waiting[0] !== heldPeriod ? `period that ended ${longDate(heldPeriod.end_date)}` : "earlier period"}: {days(Number(heldPeriod.annual_balance_at_rehire))}, still mixed with the current balance.{held.length > 1 ? ` ${held.length} earlier periods are waiting; this is the oldest not yet separated.` : ""}</p>
+                ) : (
+                  <p className="font-medium text-warning">Next: separate the period that ended {longDate(heldPeriod.end_date)}. It ended with no Annual Leave but has not been separated, so it comes first. Then the period that ended {longDate(waiting[0]!.end_date)}, with {days(Number(waiting[0]!.annual_balance_at_rehire))}.</p>
+                )}
+                {laterReconciled ? <p>A later period was already reconciled, so this figure cannot be worked out from the records. Enter how many of this period&apos;s days are still in the current balance (0 if none). HR decides this figure.</p> : null}
+                <p className="text-muted-foreground">Nothing carries into a new period. Separating keeps the earlier balance on the earlier period for HR and Finance; the new period starts at zero. Nothing is paid or cleared.</p>
+                {viewer.canManage ? <LifecycleForm step="separate" hidden={{ periodId: heldPeriod.id, ...(impact ? { expectedBalance: String(impact.annual_leave_balance) } : {}) }} submit="Separate the earlier balance" variant="outline" fields={[
+                  { name: "note", label: "Why", required: true },
+                  { name: "annualDays", label: "Earlier period's days (only if asked)", type: "number", hint: `${impact ? `Current Annual Leave balance: ${days(Number(impact.annual_leave_balance))}. ` : ""}Leave empty unless you are asked for it. Whole or half days; 0 is a figure, empty is not.` },
+                ]} /> : null}
+              </div>
+            ) : heldPeriod ? (
               <div className="space-y-2 rounded-md border border-warning/40 p-3" data-testid="held-annual-balance">
-                <p className="font-medium text-warning">Annual Leave from the earlier period: {days(Number(heldPeriod.annual_balance_at_rehire))}, payment not tracked: HR and Finance to reconcile.</p>
-                <p className="text-muted-foreground">It was not cleared or paid automatically, and Annual Leave cannot be booked for this person until it is reconciled. First confirm the Annual Leave balance for the new period on the Leave tab, then record the reconciliation here.</p>
+                <p className="font-medium text-warning">Annual Leave from the {held.length > 1 ? `period that ended ${longDate(heldPeriod.end_date)}` : "earlier period"}: {days(Number(heldPeriod.separated_annual_days ?? heldPeriod.annual_balance_at_rehire))}, payment not tracked: HR and Finance to {heldPeriod.balance_separated_at ? "settle" : "reconcile"}.</p>
+                <p className="text-muted-foreground">{heldPeriod.balance_separated_at
+                  ? "It stays on the earlier period. It was not carried over, cleared or paid, and it does not stop new leave. When HR and Finance have dealt with it, record the outcome here."
+                  : "It was not cleared or paid automatically, and Annual Leave cannot be booked for this person until it is reconciled. Leave booked across or after the earlier last day, if any, is reconciled first on the Compensation tab. First confirm the Annual Leave balance for the new period on the Leave tab, then record the reconciliation here."}</p>
                 {viewer.canManage ? <ReconcileBalanceForm employeeId={employee.id} periodId={heldPeriod.id} /> : null}
               </div>
             ) : null}

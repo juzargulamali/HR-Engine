@@ -15,6 +15,7 @@ This README (index), `01` to `06`, and the per-module control references in `mod
 | [`05-data-tests-and-release-ledger.md`](./05-data-tests-and-release-ledger.md) | Data model map, test suites and what each proves, migration ledger | Written |
 | [`06-change-log.md`](./06-change-log.md) | One line per change to behaviour, access, navigation, flows, migrations or tests | Written |
 | [`roadmap/enginious-os-upgrade-plan.md`](./roadmap/enginious-os-upgrade-plan.md) | **Master roadmap** for the Project Tracker and lighter everyday screens (owner's brief, 15 December 2026): what staff should be able to do, the RTA workbook translated into the app, and Phases 1 to 4. Phase 1 is being built; Phases 2 to 4 are a roadmap awaiting the owner's approval | Saved (roadmap, not behaviour) |
+| [`modules/people-hr-internships-and-reports.md`](./modules/people-hr-internships-and-reports.md) | **Internships, older Annual Leave figure, Reports & Statements and statement release** (rows 109 to 111) | Written 2026-12-28; local proposal, hosted not applied |
 | [`modules/sales-coverage-index.md`](./modules/sales-coverage-index.md) | **Sales & CRM coverage index**: every reachable Sales screen, tab, dialog, download, redirect and old route, who can reach it, its detailed reference, its catalogue entries, and its status (`Documented` or a named verification gap) | Written |
 | [`modules/sales-action-catalogue.md`](./modules/sales-action-catalogue.md) | **Sales & CRM action catalogue**: every action that changes data, advances a workflow or communicates outside the system (68, unchanged by the Sales & CRM upgrade of 2026-11-14, PR #96, including the three Operations planning actions of Phase 2B in section 3.10 and Dismiss on the Handover accepted notice in section 3.3), with permissions, starting states, side effects, how to verify, stop-and-ask flag, retry safety; read-only exports; internal functions that are not tools; rules for AI workers | Written |
 | [`modules/sales-enquiries.md`](./modules/sales-enquiries.md) | Enquiry list, quick add, new enquiry, enquiry page and tabs, edit, contacts, activity, files, owner assignment, side panel | Written |
@@ -208,3 +209,5 @@ Any change to behaviour, roles or permissions, navigation, a flow, a migration o
 ## Boundaries (from `CLAUDE.md`)
 
 No SQL against hosted databases by Claude, no enabling the dispatch/return notes switch, no scheduled-job activation, no access changes, no Production test data. A failed read must say it could not load, never show empty, zero or "no access".
+
+**Batch 4 / R3 correction (2026-12-27, local only, not merged):** `02` to `06` carry dated sections for rows 104 to 107; only the areas that correction touched were re-checked.

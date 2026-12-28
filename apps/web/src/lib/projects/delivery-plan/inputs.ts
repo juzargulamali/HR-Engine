@@ -3,10 +3,12 @@ import { inputIsOpen, inputNext, type InputStatus, type OsInput } from "./os";
 
 /** Client / agency / internal input tracking: pure rules for ordering, "what is missing", the decisions offered and the links. No database, no React. */
 
-/** The one message for a refused stale edit (database code 40001). Typed text stays in the form. */
+/** The one message for a refused stale edit. Typed text stays in the form. */
 export const STALE_INPUT_MESSAGE = "This was changed by someone else. Reload the page to see the latest version; what you typed is still in the form.";
+/** Client-input writes refuse a stale version with 55000 (20270126001600): 40001 is retried by the data service and never answers. Other delivery-plan writes still use 40001 and a database that lacks the new row does too. */
+export const isStaleRefusal = (error: { code?: string; message: string }): boolean => error.code === "40001" || (error.code === "55000" && /was changed by someone else/i.test(error.message));
 /** A database error as a sentence: a stale version is always the same words. */
-export const friendlyDpError = (error: { code?: string; message: string }, friendly: (m: string) => string): string => (error.code === "40001" ? STALE_INPUT_MESSAGE : friendly(error.message));
+export const friendlyDpError = (error: { code?: string; message: string }, friendly: (m: string) => string): string => (isStaleRefusal(error) ? STALE_INPUT_MESSAGE : friendly(error.message));
 
 /** Late first (open and past its deadline), then the other open ones by deadline (none last), then closed ones; ties by title. */
 export function sortInputs<T extends Pick<OsInput, "status" | "deadline" | "title" | "responsible_kind" | "responsible_org" | "follow_up_owner_name" | "outstanding_question">>(inputs: readonly T[], today: string): T[] {

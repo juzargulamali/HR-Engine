@@ -29,7 +29,9 @@ vi.mock("@/lib/supabase/server", () => ({
       });
       return wrap(base.from(table));
     };
-    return { ...base, from };
+    // the late-change list is one function call, scoped to the chosen company
+    const rpc = async (name: string, args?: { p_company_id?: string }) => { if (name === "lc_pay_review_list") filters.push(`${name}=${args?.p_company_id}`); return { data: [], error: null }; };
+    return { ...base, from, rpc };
   },
 }));
 
@@ -60,7 +62,13 @@ describe("Payroll list page", () => {
   const hr = (companyId: string) => ({ role: "hr_admin" as const, companyId, countryCode: null });
   it("an HR Admin of two companies with NO employee record works in each, one at a time", async () => {
     session.grants = [hr("cA"), hr("cB")];
+    // R3 company-selection decision: with no address, no remembered choice and no employer, the page asks. It never picks by name order.
     let html = await page();
+    expect(html).not.toContain("Payroll runs: Fictional");
+    expect(html).not.toContain("data-new-run-for");
+    expect(filters).toEqual([]);
+
+    html = await page("cA");
     expect(html).toContain("Payroll runs: Fictional Alder LLC");
     expect(html).toContain('href="/payroll?company=cB"');
     expect(html).not.toContain("Fictional Cedar LLC"); // no role there: not offered
@@ -72,14 +80,14 @@ describe("Payroll list page", () => {
     html = await page("cB");
     expect(html).toContain("Payroll runs: Fictional Beech LLC");
     expect(html).toContain('data-new-run-for="cB"');
-    expect(filters).toEqual(["payroll_export_runs.company_id=cB"]); // never two companies in one list
+    expect(filters).toEqual(["payroll_export_runs.company_id=cB", "lc_pay_review_list=cB"]); // never two companies in one list
   });
 
   it("a company the person holds no role for cannot be chosen through the address", async () => {
     session.grants = [fin("cA")];
     const html = await page("cC");
     expect(html).toContain("Payroll runs: Fictional Alder LLC");
-    expect(filters).toEqual(["payroll_export_runs.company_id=cA"]);
+    expect(filters).toEqual(["payroll_export_runs.company_id=cA", "lc_pay_review_list=cA"]);
     expect(html).not.toContain("company-chooser"); // one company: no chooser
   });
 
@@ -117,5 +125,24 @@ describe("Payroll list page", () => {
     expect(html).toContain("shows");
     expect(html).not.toContain("before it can be downloaded");
     expect(html).not.toContain("Payroll-variable export");
+  });
+});
+
+describe("Payroll list page: which company (no guess by name)", () => {
+  const hr = (companyId: string) => ({ role: "hr_admin" as const, companyId, countryCode: null });
+  it("asks when there is no safe choice, and reads no runs", async () => {
+    session.grants = [hr("cA"), hr("cB")];
+    const html = await page();
+    expect(html).toContain("Choose a company above to see its payroll runs.");
+    expect(html).not.toContain('aria-current="page"');
+    expect(html).not.toContain("data-new-run-for");
+    expect(filters).toEqual([]);
+  });
+  it("a company in the address that is not allowed is explained and never replaced", async () => {
+    session.grants = [hr("cA"), hr("cB")];
+    const html = await page("cC");
+    expect(html).toContain("not one you can use here");
+    expect(html).not.toContain("data-new-run-for");
+    expect(filters).toEqual([]);
   });
 });

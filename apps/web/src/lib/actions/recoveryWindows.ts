@@ -6,6 +6,7 @@ import { canManageAttendance, canSeedPolicyDrafts, getBusinessDateString, isWeek
 import { addDaysToDate, segmentLocalDates, uncoveredDates } from "@/lib/attendance/open-session";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { effectiveEnd, leaveCovers } from "@/lib/leave/effective";
 
 export interface RecoveryActionResult {
   error: string | null;
@@ -299,7 +300,7 @@ export async function listUncoveredDatesAfterClose(input: z.input<typeof gapSche
   const [segs, records, leave, holidays, country] = await Promise.all([
     supabase.from("attendance_segments").select("segment_start, segment_end").eq("employee_id", employeeId).lt("segment_start", new Date(windowEnd).toISOString()).or(`segment_end.is.null,segment_end.gte.${new Date(windowStart).toISOString()}`),
     supabase.from("attendance_records").select("work_date, status, source").eq("employee_id", employeeId).gte("work_date", from).lte("work_date", to),
-    supabase.from("leave_requests").select("start_date, end_date").eq("employee_id", employeeId).eq("status", "approved").is("deleted_at", null).lte("start_date", to).gte("end_date", from),
+    supabase.from("leave_requests").select("start_date, end_date, employment_ended_on").eq("employee_id", employeeId).eq("status", "approved").is("deleted_at", null).lte("start_date", to).gte("end_date", from),
     supabase.from("public_holidays").select("holiday_date").eq("country_code", emp.country_code).gte("holiday_date", from).lte("holiday_date", to),
     supabase.from("countries").select("week_start_day, working_weekdays").eq("code", emp.country_code).single(),
   ]);
@@ -316,7 +317,7 @@ export async function listUncoveredDatesAfterClose(input: z.input<typeof gapSche
     workDates,
     // A stale self-clock row reset to not_recorded (migration 20270123000200) is not a record: it must not hide a genuine gap. Manual records of any status count.
     recordDates: new Set((records.data ?? []).filter((r) => !(r.status === "not_recorded" && r.source === "self_clock")).map((r) => r.work_date)),
-    leave: (leave.data ?? []).map((l) => ({ start: l.start_date, end: l.end_date })),
+    leave: (leave.data ?? []).filter((l) => leaveCovers(l, from, to)).map((l) => ({ start: l.start_date, end: effectiveEnd(l) })),
     isRestDay: (d) => holidaySet.has(d) || isWeekend(d, country.data?.week_start_day ?? 1, country.data?.working_weekdays),
   });
   return { error: null, dates, truncated };

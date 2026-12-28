@@ -13,6 +13,7 @@ import { BalanceStatusBadge } from "./balance-status-badge";
 import { readAutomationStatus, readLeaveBalanceFacts, type RpcClient } from "@/lib/hr/leaveBalanceData";
 import { readBalanceChangeReviews } from "@/lib/hr/leaveBalanceReview";
 import { ReturnUnusedLeave } from "./return-unused-leave";
+import { exitLeaveNotice } from "./exit-leave-notice";
 import { automationLine } from "@/lib/hr/leaveBalances";
 import { RecoveryCreditsCard } from "./recovery-credits-card";
 import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
@@ -85,6 +86,8 @@ export async function LeaveSection({
   const balancesFailed = !!(balancesError || compError || compBalance === null || compBalance === undefined);
   const here = `/employees/${employeeId}`;
 
+  const bookingsNotice = confirmBalances ? await exitLeaveNotice(employeeId) : null;
+
   return (
     <div className="space-y-4">
       {balancesFailed ? <LoadError what="the leave balances" retryHref={here} note="This is a problem loading the information, not zero days." /> : (
@@ -118,6 +121,7 @@ export async function LeaveSection({
       )}
 
       {/* The confirmation card sits right under the balance summary, above the request histories, so HR never scrolls for it. */}
+      {bookingsNotice}
       {confirmBalances ? (
         balanceFacts?.facts ? (
           <ConfirmLeaveBalancesCard

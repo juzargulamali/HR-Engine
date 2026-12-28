@@ -12,16 +12,22 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { BulkAttendanceForm } from "./bulk-attendance-form";
+import { RegisterHistory } from "./register-history";
 import { EmptyState } from "@/components/ui/empty-state";
 import { AutoRefresh } from "@/components/attendance/auto-refresh";
 import { workModeLabel } from "@/lib/recovery/labels";
 import { RegisterTable } from "./register-table";
 import { BackLink } from "@/components/workspace/list-memory";
+import { CompanyChooser, CompanyNotice } from "@/components/workspace/company-chooser";
+import { resolveWorkCompany } from "@/lib/company/work-company-server";
+import { redirect } from "next/navigation";
 import { InfoHint } from "@/components/ui/info-hint";
 import { formatHoursMinutes, reviewFlagLabel } from "@/lib/recovery/labels";
 import type { Colleague, OpenSessionRef, RegisterDetail, RegisterRowView, SessionDetail, WindowDetail } from "./register-types";
 import { leaveReviewState, overlapNeedsDecision, reviewKey, type LeaveReviewRowFact } from "@/lib/attendance/leave-review-status";
 import { leaveOverlapReason, leaveWorkOverlap } from "@/lib/attendance/open-session";
+import { leaveCovers } from "@/lib/leave/effective";
+import { notInstalled } from "@/lib/hr/lifecycle";
 
 export const metadata = { title: "Attendance" };
 
@@ -74,6 +80,7 @@ export default async function AttendancePage({
           <h1 className="text-2xl font-semibold">My Attendance</h1>
           <p className="text-muted-foreground">HR fills this in daily — this is a read-only view of your record.</p>
         </div>
+        {companyIdParam ? <p role="status" className="text-sm" data-testid="company-notice">The company in this link is not one you manage attendance for. This is your own record.</p> : null}
         {/* A failed read is not "No attendance recorded yet". */}
         {recordsError ? <LoadError what="your attendance record" retryHref="/attendance" /> : (
         <Card>
@@ -112,8 +119,25 @@ export default async function AttendancePage({
     );
   }
 
-  const companyId = companyIdParam && manageableCompanies.some((c) => c.id === companyIdParam) ? companyIdParam : manageableCompanies[0]!.id;
-  const company = manageableCompanies.find((c) => c.id === companyId)!;
+  const chosen = await resolveWorkCompany(supabase, session, manageableCompanies, companyIdParam);
+  // What a company switch keeps: the date and how the register is viewed. A named person or session belongs to one company and is dropped.
+  const keep: Record<string, string> = Object.fromEntries(Object.entries({ date, filter: filterParam, q: qParam, manual: manualParam }).filter((e): e is [string, string] => !!e[1]));
+  // The company is written into the address, so this register (and a form left open on it) stays on it whatever is chosen in another tab.
+  if (chosen.company && !companyIdParam && manageableCompanies.length > 1) {
+    const rest = Object.fromEntries(Object.entries({ date, q: qParam, filter: filterParam, manual: manualParam, employee: employeeParam, from: fromParam, resolve: resolveParam }).filter((e): e is [string, string] => !!e[1]));
+    redirect(`/attendance?${new URLSearchParams({ companyId: chosen.company.id, ...rest }).toString()}`);
+  }
+  if (!chosen.company) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-semibold">Attendance</h1>
+        <CompanyChooser companies={manageableCompanies} selectedId={null} basePath="/attendance" param="companyId" keep={keep} remember={chosen.remember} />
+        <CompanyNotice refused={chosen.refused} shown={null} what="its register" />
+      </div>
+    );
+  }
+  const company = chosen.company;
+  const companyId = company.id;
   // Default date is this company's own business-local "today" — not the
   // server's UTC one — since this page is always scoped to exactly one
   // company at a time.
@@ -157,14 +181,14 @@ export default async function AttendancePage({
     workOnLeaveIds.length > 0
       ? supabase
           .from("leave_requests")
-          .select("id, employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end")
+          .select("id, employee_id, leave_type_code, start_date, end_date, half_day_start, half_day_end, employment_ended_on")
           .eq("status", "approved")
           .is("deleted_at", null)
           .in("leave_type_code", ["annual", "recovery"])
           .in("employee_id", workOnLeaveIds)
           .lte("start_date", workDate)
           .gte("end_date", workDate)
-      : Promise.resolve({ data: [] as { id: string; employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean }[], error: null }),
+      : Promise.resolve({ data: [] as { id: string; employee_id: string; leave_type_code: string; start_date: string; end_date: string; half_day_start: boolean; half_day_end: boolean; employment_ended_on: string | null }[], error: null }),
     workOnLeaveIds.length > 0
       ? supabase
           .from("attendance_segments")
@@ -174,11 +198,18 @@ export default async function AttendancePage({
           .or(`segment_end.is.null,segment_end.gte.${dayBefore}`)
       : Promise.resolve({ data: [] as { employee_id: string; segment_start: string; segment_end: string | null }[], error: null }),
   ]);
+  // Database update 108: a person can come back at half day, so the last day a booking counts is then half. Before the update there are none.
+  const returnedHalfRes = (leaveRes.data ?? []).length > 0
+    ? await supabase.from("leave_requests").select("id, returned_last_day").eq("returned_half", true).in("id", (leaveRes.data ?? []).map((l) => l.id))
+    : null;
+  const returnedHalf = new Map((returnedHalfRes?.error ? [] : returnedHalfRes?.data ?? []).map((x) => [x.id, x.returned_last_day]));
   const openSessionByEmployee = new Map<string, OpenSessionRef>((openSessionsRes.data ?? []).map((s) => [s.employee_id, { id: s.id, clockIn: s.clock_in_at }]));
   const leaveByEmployee = new Map<string, { id: string; leaveTypeCode: string; startDate: string; endDate: string; halfDayStart: boolean; halfDayEnd: boolean }[]>();
   for (const l of leaveRes.data ?? []) {
+    // a booking from an earlier employment does not cover dates after that period's last day
+    if (!leaveCovers(l, workDate, workDate)) continue;
     const list = leaveByEmployee.get(l.employee_id) ?? [];
-    list.push({ id: l.id, leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: l.end_date, halfDayStart: l.half_day_start, halfDayEnd: l.half_day_end });
+    list.push({ id: l.id, leaveTypeCode: l.leave_type_code, startDate: l.start_date, endDate: returnedHalf.get(l.id) ?? l.end_date, halfDayStart: l.half_day_start, halfDayEnd: returnedHalf.has(l.id) || l.half_day_end });
     leaveByEmployee.set(l.employee_id, list);
   }
   const segmentsByEmployee = new Map<string, { start: string; end: string | null }[]>();
@@ -188,7 +219,7 @@ export default async function AttendancePage({
     segmentsByEmployee.set(sg.employee_id, list);
   }
   const openSessionsFailed = !!openSessionsRes.error;
-  const leaveReadFailed = !!leaveRes.error || !!leaveSegmentsRes.error;
+  const leaveReadFailed = !!leaveRes.error || !!leaveSegmentsRes.error || (!!returnedHalfRes?.error && !notInstalled(returnedHalfRes.error));
 
   // ONE batched read of HR's review decisions for the visible overlap days (never per row), through the signed-in HR user's own row-level security.
   const overlapByEmployee = new Map(registerRows.map((r) => [r.employee_id, leaveWorkOverlap(workDate, segmentsByEmployee.get(r.employee_id) ?? [], generatedAt, r.timezone, leaveByEmployee.get(r.employee_id) ?? [])]));
@@ -407,13 +438,16 @@ export default async function AttendancePage({
         .maybeSingle()
     : { data: null };
   const recoveryModelInForce: "windowed" | "legacy" = windowsPolicyInForce ? "windowed" : "legacy";
-  let manualRows: { employeeId: string; name: string; status: string; workMode: string | null; hoursWorked: string | null; isClockedIn: boolean; presenceConflict: string | null }[] = [];
+  let manualRows: { employeeId: string; name: string; status: string; workMode: string | null; hoursWorked: string | null; isClockedIn: boolean; presenceConflict: string | null; existingEntry: boolean }[] = [];
+  let manualLoadFailed = false;
   if (showManual) {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from("attendance_records")
       .select("employee_id, status, work_mode, hours_worked, source, presence_conflict")
       .eq("work_date", workDate)
       .in("employee_id", allRows.map((r) => r.employeeId));
+    // A failed read is never shown as "Not recorded" rows that could then be saved over what is stored.
+    manualLoadFailed = !!existingError;
     const existingByEmployee = new Map((existing ?? []).map((r) => [r.employee_id, r]));
     manualRows = allRows.filter((e) => !needle || e.name.toLowerCase().includes(needle)).map((e) => {
       const rec = existingByEmployee.get(e.employeeId);
@@ -425,6 +459,7 @@ export default async function AttendancePage({
         hoursWorked: rec?.hours_worked ?? null,
         isClockedIn: rec?.source === "self_clock" && rec?.status === "present" && rec?.hours_worked == null,
         presenceConflict: rec?.presence_conflict ?? null,
+        existingEntry: !!rec && rec.source !== "self_clock" && !(rec.status === "not_recorded" && !rec.work_mode && rec.hours_worked === null),
       };
     });
   }
@@ -459,23 +494,13 @@ export default async function AttendancePage({
         <AutoRefresh generatedAt={generatedAt} timeZone={timeZone} intervalSeconds={30} />
       </div>
 
+      <CompanyChooser companies={manageableCompanies} selectedId={companyId} basePath="/attendance" param="companyId" keep={keep} remember={chosen.remember} />
+      {chosen.refused ? <CompanyNotice refused shown={company.legal_name} what="its register" /> : null}
+
       <Card>
         <CardContent className="pt-6">
-          <form method="get" className="flex flex-wrap items-end gap-3">
-            {manageableCompanies.length > 1 ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="companyId">Company</Label>
-                <Select id="companyId" name="companyId" defaultValue={companyId}>
-                  {manageableCompanies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.legal_name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            ) : (
-              <input type="hidden" name="companyId" value={companyId} />
-            )}
+          <form key={companyId} method="get" className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="companyId" value={companyId} />
             <div className="space-y-1.5">
               <Label htmlFor="date">Date</Label>
               <Input id="date" name="date" type="date" defaultValue={workDate} />
@@ -555,7 +580,7 @@ export default async function AttendancePage({
             </CardHeader>
             <CardContent>
               {allRows.length > 0 ? (
-                <RegisterTable rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} nowIso={generatedAt} resolveSessionId={resolveParam ?? null} resolveGone={!!resolveParam && !resolveRow} />
+                <RegisterTable key={`${companyId}:${workDate}`} rows={rows} details={details} colleagues={colleagues} workDate={workDate} canEdit isRestDay={isRecoveryDay} focusEmployeeId={focusEmployeeId} nowIso={generatedAt} resolveSessionId={resolveParam ?? null} resolveGone={!!resolveParam && !resolveRow} />
               ) : (
                 <p className="text-muted-foreground">No active employees in this company yet.</p>
               )}
@@ -593,7 +618,12 @@ export default async function AttendancePage({
                 </>
               )}
             </Alert>
-            <BulkAttendanceForm workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
+            {manualLoadFailed ? (
+              <LoadError what="the stored entries for this date" retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} note="Manual entry is withheld so that nothing is typed over entries that could not be read." />
+            ) : (
+              <BulkAttendanceForm key={`${companyId}:${workDate}`} workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
+            )}
+            <RegisterHistory companyId={companyId} workDate={workDate} names={Object.fromEntries(allRows.map((r) => [r.employeeId, r.name]))} retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} />
             <p className="text-sm text-muted-foreground">
               <Link href={`/attendance?${hrLinkParams.toString()}`} className="underline">
                 Back to the automatic register

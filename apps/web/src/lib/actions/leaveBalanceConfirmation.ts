@@ -139,6 +139,11 @@ async function prepare<E>(employeeId: string, confirmedThrough: string | null, e
   }
   if (employee.deleted_at) return { error: "This employee record was removed. Restore it before confirming balances." };
   if (employee.employment_status === "terminated") return { error: "This person has left, so their balances are not confirmed here." };
+  // A converted intern's Annual entitlement starts on the employment start date (row 110), not the date they first joined.
+  const started = await supabase.from("employees").select("employment_start_date").eq("id", employeeId).maybeSingle();
+  if (started.error && !["42703", "PGRST204"].includes(started.error.code ?? "")) return { error: "Could not load this employee. Nothing was saved. Try again." };
+  const startDate = (started.data as { employment_start_date?: string | null } | null)?.employment_start_date;
+  if (startDate && startDate > employee.hire_date) employee.hire_date = startDate;
   const read = await readLeaveBalanceFacts(rpc, employee.id, confirmedThrough);
   if (!read.facts) return { error: "Could not load the leave balances. Nothing was saved. Try again." };
   return { userId: session.userId, supabase, rpc, facts: read.facts, employee };

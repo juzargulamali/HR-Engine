@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 remaining corrections, area 1 (Q21/Q23, PEOPLE-06), row 93. The earlier open-session proof (hr_exit_open_session.rls.test.ts)
 // covers the HR records. This file asks the same question of the OTHER modules, whose own helpers read the account row themselves:
@@ -75,6 +76,7 @@ describe("An already open session and the other modules after the access cutoff 
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Aurora Test Trading', 'AE', 'AED');

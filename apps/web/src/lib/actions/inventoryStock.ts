@@ -69,6 +69,48 @@ const movementSchema = z.object({
 });
 
 /**
+ * The database refuses a counted return with "never dispatched" whenever the project's balance is zero, which is also the case after everything has been returned
+ * (for example a second tab, or a colleague who received it first). The movement history tells the two apart. Only words change: the refusal stands and nothing moves.
+ * A history that cannot be read is said to be unreadable, never taken as "never dispatched".
+ */
+async function repeatReturnMessage(input: MovementInput, refusal: string): Promise<string | null> {
+  if (input.kind !== "return" || input.returnFrom !== "project" || !input.projectId) return null;
+  const m = /^(.*?) (?:was never dispatched to project|was not dispatched to project) (.+?)(?: \(it is [^)]*\))?, so it cannot be returned from there/.exec(refusal);
+  if (!m) return null;
+  const [, what, project] = m;
+  const unknown = `${what} is not recorded as held by project ${project}, and its return history could not be loaded. Nothing was recorded. Reload this page to see what is still out.`;
+  try {
+    const db = await createClient();
+    const lines = (Array.isArray(input.lines) ? input.lines : []) as { item_id?: string; unit_id?: string }[];
+    const unitIds = lines.map((l) => l.unit_id).filter((x): x is string => !!x);
+    const itemIds = lines.map((l) => l.item_id).filter((x): x is string => !!x);
+    let column: "unit_id" | "item_id";
+    let id: string | undefined;
+    const units = unitIds.length > 0 ? await db.from("inv_units").select("id, code").in("id", unitIds) : { data: [], error: null };
+    if (units.error) return unknown;
+    id = (units.data ?? []).find((u) => u.code === what)?.id;
+    column = "unit_id";
+    if (!id) {
+      const items = itemIds.length > 0 ? await db.from("inv_items").select("id, name").in("id", itemIds) : { data: [], error: null };
+      if (items.error) return unknown;
+      id = (items.data ?? []).find((i) => i.name === what)?.id;
+      column = "item_id";
+    }
+    if (!id) return null;
+    const returned = await db.from("inv_movement_lines").select("id").eq(column, id).eq("from_project_id", input.projectId).eq("to_kind", "warehouse").limit(1);
+    if (returned.error) return unknown;
+    if ((returned.data ?? []).length > 0) return `${what} has already been returned from project ${project}, so nothing more of it can be received. Nothing was recorded now. Reload this page to see what is still out.`;
+    const sent = await db.from("inv_movement_lines").select("id").eq(column, id).eq("to_project_id", input.projectId).limit(1);
+    if (sent.error) return unknown;
+    if ((sent.data ?? []).length > 0) return `${what} is no longer held by project ${project} (it was moved or written off, not returned here). Nothing was recorded. See the item's history.`;
+    return null;
+  } catch (e) {
+    console.error("[inventory] return history check failed", e);
+    return unknown;
+  }
+}
+
+/**
  * Records ONE movement. The key made when the form opened is sent as p_key: the same key by the same person with the same content
  * returns the first result and changes nothing, so a double click, a retry or a repeat after a lost connection can never record twice.
  */
@@ -84,7 +126,7 @@ export async function recordMovement(raw: MovementInput): Promise<MovementOutcom
     const { data, error } = await db.rpc(fn, args).abortSignal(AbortSignal.timeout(RPC_BUDGET_MS));
     if (error) {
       if (uncertainText(error.message)) return { error: friendlyInventoryError("TimeoutError"), uncertain: true };
-      return { error: friendlyInventoryError(error.message) };
+      return { error: friendlyInventoryError((await repeatReturnMessage(input, error.message)) ?? error.message) };
     }
     refreshInventory(["/projects", "/hr/assets"]);
     return { error: null, result: data, message: successMessage(input.kind, data) };

@@ -26,12 +26,18 @@ export async function LoansSection({
     .eq("employee_id", employeeId)
     .order("issued_date", { ascending: false });
 
+  // An intern cannot take a salary advance or a loan (the database refuses it on every path); earlier records stay listed.
+  const { data: person } = await supabase.from("employees").select("employment_type").eq("id", employeeId).maybeSingle();
+  const intern = (person as { employment_type?: string } | null)?.employment_type === "intern";
+  const addForm = intern ? <p className="text-sm text-muted-foreground" data-testid="intern-no-loans">An intern cannot take a salary advance or a loan.</p>
+    : canEdit ? <AddLoanForm employeeId={employeeId} defaultCurrency={defaultCurrency} employeeName={employeeName} companyName={companyName} /> : null;
+
   if (error) {
     // A failed read is not "No loans or cash advances on record". Adding one does not depend on the list, so that form stays.
     return (
       <div className="space-y-4">
         <LoadError what="the loans and cash advances" retryHref={`/employees/${employeeId}?tab=insurance-loans`} />
-        {canEdit ? <AddLoanForm employeeId={employeeId} defaultCurrency={defaultCurrency} employeeName={employeeName} companyName={companyName} /> : null}
+        {addForm}
       </div>
     );
   }
@@ -80,7 +86,7 @@ export async function LoansSection({
         </TableBody>
       </Table>
 
-      {canEdit ? <AddLoanForm employeeId={employeeId} defaultCurrency={defaultCurrency} employeeName={employeeName} companyName={companyName} /> : null}
+      {addForm}
     </div>
   );
 }

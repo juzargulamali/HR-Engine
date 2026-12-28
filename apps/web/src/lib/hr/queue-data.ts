@@ -4,13 +4,14 @@ import { createClient } from "@/lib/supabase/server";
 import { ALERT_TYPE_LABELS } from "@/lib/recovery/labels";
 import { isNotInstalled } from "@/lib/projects/errors";
 import { ruleFor } from "./document-types";
+import { isCaseList, isReturnQueue, notInstalled } from "./lifecycle";
 import {
-  CONTRACT_LOOKAHEAD_DAYS, ackKey, aiSuggestionItems, attendanceItems, contractItems, documentItems, exitItems, leaveReviewItems, makeViewer, recoveryAlertItems, scheduledChangeItems, sortItems,
+  CONTRACT_LOOKAHEAD_DAYS, ackKey, aiSuggestionItems, employmentCaseItems, internshipItems, type InternQueueRow, attendanceItems, contractItems, documentItems, exitItems, leaveReviewItems, makeViewer, recoveryAlertItems, scheduledChangeItems, sortItems,
   type QueueItem, type QueueKind,
 } from "./queue";
 
 /** Which part of the queue could not be read (named, never shown as "nothing needs attention"). */
-export type QueueSource = "employees" | "contracts" | "documents" | "identity documents" | "attendance exceptions" | "recovery alerts" | "AI suggestions" | "acknowledgements" | "ends of employment" | "scheduled changes" | "leave requests";
+export type QueueSource = "employees" | "contracts" | "documents" | "identity documents" | "attendance exceptions" | "recovery alerts" | "AI suggestions" | "acknowledgements" | "ends of employment" | "scheduled changes" | "leave requests" | "employment cases" | "internships";
 
 export interface QueueData { items: QueueItem[]; failed: QueueSource[]; companies: { id: string; name: string }[]; today: string }
 
@@ -31,7 +32,7 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
   const failed: QueueSource[] = [];
   const scope = <T extends { eq: (c: string, v: string) => T }>(q: T, column = "employee_id"): T => (employeeId ? q.eq(column, employeeId) : q);
 
-  const employeesQuery = supabase.from("employees").select("id, first_name, last_name, company_id, country_code").is("deleted_at", null);
+  const employeesQuery = supabase.from("employees").select("id, first_name, last_name, company_id, country_code, employment_type").is("deleted_at", null);
   const [employeesRes, companiesRes, contractsRes, docsRes, identityRes, conflictsRes, windowsRes, alertsRes, acksRes, draftsRes, exitsRes, changesRes, leaveRes] = await Promise.all([
     employeeId ? employeesQuery.eq("id", employeeId) : employeesQuery,
     supabase.from("companies").select("id, legal_name"),
@@ -71,6 +72,18 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
   if (changesRes.error) failed.push("scheduled changes");
   if (leaveRes.error || probationRes.error) failed.push("leave requests");
 
+  // Cases and returns (database update 108). A read that is not installed adds nothing; any other failure is said.
+  const [casesRes, returnsRes] = await Promise.all([supabase.rpc("lc_cases", { p_employee_id: employeeId ?? null }), supabase.rpc("lc_return_queue")]);
+  if ((casesRes.error && !notInstalled(casesRes.error)) || (returnsRes.error && !notInstalled(returnsRes.error))) failed.push("employment cases");
+  const cases = !casesRes.error && isCaseList(casesRes.data) ? casesRes.data : [];
+  const returns = !returnsRes.error && isReturnQueue(returnsRes.data) ? returnsRes.data.to_verify.filter((r) => !employeeId || r.employee_id === employeeId) : [];
+
+  // Internships (row 109): who sees which item is decided by the database. An intern's contract end is this item, not a second contract item.
+  const internRes = await supabase.rpc("ic_queue" as never);
+  if (internRes.error && !notInstalled(internRes.error)) failed.push("internships");
+  const interns = new Set((employeesRes.data ?? []).filter((e) => e.employment_type === "intern").map((e) => e.id));
+  const internRows = (!internRes.error && Array.isArray(internRes.data) ? internRes.data as unknown as InternQueueRow[] : []).filter((r) => !employeeId || r.employee_id === employeeId);
+
   const employees = new Map((employeesRes.data ?? []).map((e) => [e.id, { name: `${e.first_name} ${e.last_name}`, companyId: e.company_id }]));
   const countries = new Map((employeesRes.data ?? []).map((e) => [e.id, e.country_code]));
   const companies = new Map((companiesRes.data ?? []).map((c) => [c.id, c.legal_name]));
@@ -95,7 +108,8 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
   };
 
   const items = sortItems([
-    ...contractItems(contractsRes.data ?? [], ctx),
+    ...contractItems((contractsRes.data ?? []).filter((r) => !interns.has(r.employee_id) || !!internRes.error), ctx),
+    ...internshipItems(internRows, ctx),
     ...documentItems("employee_document", (docsRes.data ?? []), ctx, docLabel("employee")),
     ...documentItems("identity_document", (identityRes.data ?? []), ctx, docLabel("identity")),
     ...attendanceItems(conflictsRes.data ?? [], windowsRes.data ?? [], ctx),
@@ -104,6 +118,7 @@ export async function loadHrQueue(opts: { grants: readonly RoleGrant[]; today: s
     ...exitItems(exitsRes.error ? [] : exitsRes.data ?? [], ctx, todayFor, now),
     ...scheduledChangeItems(changesRes.data ?? [], ctx, todayFor),
     ...leaveReviewItems(leaveRes.error || probationRes.error ? [] : leaveRes.data ?? [], ctx, localDate, (id) => ({ countryCode: countries.get(id) ?? null, probationEnd: probationByEmployee.get(id) ?? null }), opts.viewerEmployeeId ?? null),
+    ...employmentCaseItems(cases, returns, ctx),
   ]);
 
   // The company filter offers only companies the viewer holds an alerts role for (the companies list itself is readable by every signed-in person, and must not leak other companies' names here).

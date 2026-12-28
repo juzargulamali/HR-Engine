@@ -380,6 +380,9 @@ export function nextDeciderText(next: NextDecider | null): { text: string; probl
 }
 
 /** Plain words for a refusal by submit_leave_request. Its own messages are written for staff and shown as they are; anything else is never echoed raw. */
+/** P2: the employee-facing words for an earlier employment period whose Annual Leave is not reconciled (the database refuses the request). */
+export const ANNUAL_LEAVE_HOLD_MESSAGE = "HR and Finance need to review your previous leave balance before you can request Annual Leave. Please contact HR.";
+
 export function mapSubmitLeaveError(error: { message?: string | null; code?: string | null } | null | undefined): string {
   const m = error?.message ?? "";
   const own = [
@@ -400,6 +403,7 @@ export function mapSubmitLeaveError(error: { message?: string | null; code?: str
     /^This request needs .* of Recovery Leave and you can use /i,
   ];
   if (own.some((re) => re.test(m))) return m;
+  if (/earlier employment period has not been reconciled/i.test(m)) return ANNUAL_LEAVE_HOLD_MESSAGE;
   if (/conflicting key value violates exclusion constraint|overlap/i.test(m)) return "You already have a leave request that overlaps these dates.";
   return "Could not submit the leave request. Nothing was sent. Please try again, or contact HR Admin if the problem continues.";
 }

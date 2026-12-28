@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1, row 93 (R0B): employment end dates, access cutoff, exit-date correction and rehire (migration 20270126000500).
 // Fictional people and companies only. Each test builds its own employee, so the tests do not depend on each other.
@@ -62,6 +63,7 @@ describe("Employment exits, access cutoff, correction and rehire (HR Batch 1, ro
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED'), ('PL', 'Poland', 'PLN') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values
@@ -497,8 +499,9 @@ describe("Employment exits, access cutoff, correction and rehire (HR Batch 1, ro
       expect(res).toMatchObject({ status: "rehired", replayed: false, period_no: 1, annual_balance_at_rehire: 5, annual_balance_status: "payment_not_tracked", recovery_balance_at_rehire: 0, access_review_required: true });
       expect(await call(U.hrA1, `hr_rehire_employee('${p.emp}', '${start}', 'Returning after a break')`)).toMatchObject({ status: "rehired", replayed: true, period_id: res.period_id });
       const back = await state(p.emp);
-      // the employee row: active, the new start date, no last day. Ledgers untouched: no restored Recovery Leave, no cleared or paid Annual Leave. The account stays deactivated.
-      expect(back).toMatchObject({ status: "active", hire: start, last_day: null, recovery: 0, forfeitures: 1, recovery_rows: left.recovery_rows, annual: 5, annual_rows: left.annual_rows, account: "deactivated", active: false });
+      // the employee row: active, the new start date, no last day. CHANGED by row 108: one separating entry takes the earlier Annual balance off the live record (kept on the period); nothing is restored or paid.
+      expect(back).toMatchObject({ status: "active", hire: start, last_day: null, recovery: 0, forfeitures: 1, recovery_rows: left.recovery_rows, annual: 0, annual_rows: Number(left.annual_rows) + 1, account: "deactivated", active: false });
+      expect((await one(`select separated_annual_days::float as d from employment_periods where id = '${res.period_id}'`)).d).toBe(5);
       expect(await grants()).toEqual(g0);
       expect((await admin(`select period_no, start_date::text as s, end_date::text as e, exit_id, exit_reason, rehire_start_date::text as r, recovery_forfeited_days::float as f, annual_balance_status as st from employment_periods where employee_id = '${p.emp}'`)))
         .toEqual([{ period_no: 1, s: "2024-03-01", e: last, exit_id: ex.exit.id, exit_reason: "End of contract", r: start, f: 2, st: "payment_not_tracked" }]);
@@ -542,76 +545,29 @@ describe("Employment exits, access cutoff, correction and rehire (HR Batch 1, ro
     const settlement = async (who: string, emp: string) => (await call(who, `final_settlement_view('${emp}')`)) as Row;
     const asPerson = <T = Row>(user: string, sql: string) => db.asUser(user, async (q) => (await q(sql)).rows as T[]);
 
-    it("seven old Annual days: isolated at rehire, removed only by a prepared and independently confirmed balance, never available or bookable in the new period, and reported apart at the next exit", async () => {
+    it("CHANGED (row 108): seven old Annual days are separated at rehire onto the earlier period; the new period starts at zero, can be booked, and nothing carries over", async () => {
       const p = await person(CO.a, "AE", { annual: 7 });
       await admin(`insert into compensation_details (employee_id, effective_from, base_salary, currency, created_by) values ('${p.emp}', '2024-01-01', 9000, 'AED', '${U.hrA1}')`);
-      const first = await schedule(U.hrA1, p.emp, await day(-30));
-      const res = await call(U.hrA1, `hr_rehire_employee('${p.emp}', '${await day(-20)}', 'Returning')`);
-      expect(res).toMatchObject({ annual_balance_at_rehire: 7, annual_balance_status: "payment_not_tracked" });
-
-      // At rehire: nothing is zeroed (the 7 days stay on the record), nothing is available in the new period, and nothing can be booked.
-      expect(await state(p.emp)).toMatchObject({ annual: 7, annual_rows: 1 });
-      expect(await position(p.emp)).toMatchObject({ available: 0, confirmed: false });
-      await expect(book(p.emp)).rejects.toThrow(/earlier employment period has not been reconciled/);
-      // other leave is not blocked
-      await admin(`insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days) values ('${p.emp}', 'sick', current_date + 15, current_date + 16, 2)`);
-      await expect(call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'Agreed with Finance')`)).rejects.toThrow(/Confirm this person's Annual Leave balance/);
-      await expect(call(U.hrB, `hr_reconcile_period_balance('${res.period_id}', 'x')`)).rejects.toThrow(/not allowed to manage/);
-
-      // The real Confirm leave balances step. One HR Admin alone cannot remove the 7 days; the preparer cannot confirm their own figure; a second HR Admin can.
-      await expect(confirmAnnual(U.hrA1, p.emp, 0)).rejects.toThrow(/second reviewer must approve it first/);
-      const prepared = await prepareAnnual(U.hrA1, p.emp, 0);
-      expect(prepared.reviews[0]).toMatchObject({ source: "confirmation", status: "waiting", current_figure: 7, proposed_figure: 0, difference: -7, prepared_by: U.hrA1 });
-      expect(await state(p.emp)).toMatchObject({ annual: 7, annual_rows: 1 }); // preparing posts nothing
-      await expect(confirmAnnual(U.hrA1, p.emp, 0)).rejects.toThrow(/a different HR Admin must review and confirm it/);
-      await expect(call(U.hrA2, `hr_decide_leave_balance_change('${prepared.reviews[0].id}', 'approve', null)`)).rejects.toThrow(/Confirm leave balances/);
-      const confirmed = await confirmAnnual(U.hrA2, p.emp, 0);
-      expect(Number(confirmed.annual.posted_delta)).toBe(-7);
-      expect((await admin(`select status, prepared_by, decided_by from leave_balance_change_reviews where employee_id = '${p.emp}'`))).toEqual([{ status: "approved", prepared_by: U.hrA1, decided_by: U.hrA2 }]);
-      expect(await state(p.emp)).toMatchObject({ annual: 0, annual_rows: 2 }); // the original 7 days stay on the record; one correcting entry by the reviewer
-      // Confirmed but not yet reconciled: still isolated.
-      expect(await position(p.emp)).toMatchObject({ available: 0 });
-      await expect(book(p.emp)).rejects.toThrow(/earlier employment period has not been reconciled/);
-
-      // The reconciliation with Finance (HR's note). It posts nothing itself and records which entries closed the earlier period.
-      const rowsBefore = (await state(p.emp)).annual_rows;
-      expect(await call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'Finance confirmed the 7 days were paid in the final settlement')`)).toMatchObject({ status: "reconciled", replayed: false, carried_days: 0, closing_entries: 1 });
-      expect(await call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'again')`)).toMatchObject({ status: "reconciled", replayed: true });
-      expect((await state(p.emp)).annual_rows).toBe(rowsBefore);
-      const period = await one(`select annual_balance_at_rehire::float as at_rehire, annual_carried_days::float as carried, array_length(annual_reconciliation_entry_ids, 1) as entries, annual_reconciled_by from employment_periods where id = '${res.period_id}'`);
-      expect(period).toEqual({ at_rehire: 7, carried: 0, entries: 1, annual_reconciled_by: U.hrA1 }); // payment itself is still not tracked: only HR's note says what Finance did
-
-      // The NEW period: none of the old days is available, and a booking is an ordinary booking against the new period (2 days asked, 0 available: 2 short).
-      expect(await position(p.emp)).toMatchObject({ available: 0, confirmed: true, projected: -2, shortfall: 2 });
-      expect(await book(p.emp)).toHaveLength(1);
-      await admin(`delete from leave_requests where employee_id = '${p.emp}'`);
-
-      // The NEXT exit. The settlement view reports the earlier period apart; the entry that closed it is not leave taken in advance in the new period.
-      expect(await schedule(U.hrA1, p.emp, await day(-1), null, "Second exit")).toMatchObject({ status: "effective" });
-      const v = await settlement(U.hrA1, p.emp);
-      expect(v.live.inputs.leave).toMatchObject({ balance_days: 0, earlier_period_days: 0, earlier_period_rows: 2, ledger_rows: 2 });
-      expect(v.live.figures.leave.days).toBe(0);
-      expect(v.live.figures.leave.status).not.toBe("advance");
-      const codes = (v.live.figures.unresolved as Row[]).map((i) => i.code);
-      expect(codes).toContain("earlier_period");
-      expect(codes).not.toContain("leave_advance");
-      expect((v.live.figures.unresolved as Row[]).find((i) => i.code === "earlier_period")!.message).toContain("Payment is not tracked in OS");
-      // History: both exits and the period are still on the record.
-      expect((await admin(`select status, closed_by_rehire_at is not null as closed from employment_exits where employee_id = '${p.emp}' order by scheduled_at`))).toEqual([{ status: "effective", closed: true }, { status: "effective", closed: false }]);
-      expect(first.exit.id).toBeTruthy();
-    });
-
-    it("carrying earlier days into the new period is never one person's decision: the HR Admin who confirmed the balance cannot also record the reconciliation", async () => {
-      const p = await person(CO.a, "AE", { annual: 7 });
       await schedule(U.hrA1, p.emp, await day(-30));
       const res = await call(U.hrA1, `hr_rehire_employee('${p.emp}', '${await day(-20)}', 'Returning')`);
-      // Confirming the figure as it stands changes nothing on the ledger, so the confirmation itself needs no second reviewer.
-      expect(Number((await confirmAnnual(U.hrA1, p.emp, 7)).annual.posted_delta)).toBe(0);
-      expect(await position(p.emp)).toMatchObject({ available: 0 }); // still isolated
-      await expect(call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'Carry them')`)).rejects.toThrow(/7 day\(s\) of the earlier period's Annual Leave would carry into the new period. A different HR Admin/);
-      expect((await one(`select annual_balance_status as st from employment_periods where id = '${res.period_id}'`)).st).toBe("payment_not_tracked");
-      expect(await call(U.hrA2, `hr_reconcile_period_balance('${res.period_id}', 'Finance confirmed the 7 days were not paid; agreed to carry them')`)).toMatchObject({ status: "reconciled", carried_days: 7, closing_entries: 0 });
-      expect(await position(p.emp)).toMatchObject({ available: 7, confirmed: true });
+      expect(res).toMatchObject({ annual_balance_at_rehire: 7, annual_balance_status: "payment_not_tracked" });
+      expect(await state(p.emp)).toMatchObject({ annual: 0, annual_rows: 2 }); // the original 7 days stay on the record beside one separating entry
+      expect(await position(p.emp)).toMatchObject({ available: 0 });
+      // an ordinary booking against the new period, not blocked by the old one
+      expect(await book(p.emp)).toHaveLength(1);
+      await admin(`delete from leave_requests where employee_id = '${p.emp}'`);
+      // recording the old outcome later needs no confirmation and moves nothing
+      await expect(call(U.hrB, `hr_reconcile_period_balance('${res.period_id}', 'x')`)).rejects.toThrow(/not allowed to manage/);
+      expect(await call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'Finance confirmed the 7 days were paid in the final settlement')`)).toMatchObject({ status: "reconciled", replayed: false, carried_days: 0 });
+      expect(await call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'again')`)).toMatchObject({ status: "reconciled", replayed: true });
+      expect(await state(p.emp)).toMatchObject({ annual: 0, annual_rows: 2 });
+      expect(await one(`select annual_balance_at_rehire::float as at_rehire, annual_carried_days::float as carried, separated_annual_days::float as separated from employment_periods where id = '${res.period_id}'`))
+        .toEqual({ at_rehire: 7, carried: 0, separated: 7 });
+      // the NEXT exit still reports the old figure apart, never as leave of the new period
+      await schedule(U.hrA1, p.emp, await day(-1), null, "Second exit");
+      const v = await settlement(U.hrA1, p.emp);
+      expect(v.live.inputs.leave).toMatchObject({ balance_days: 0, earlier_period_days: 7 });
+      expect((v.live.figures.unresolved as Row[]).map((i) => i.code)).toContain("earlier_period");
     });
 
     it("an old account that was still active at rehire gets nothing back until a System Administrator records the access review", async () => {
@@ -646,12 +602,10 @@ describe("Employment exits, access cutoff, correction and rehire (HR Batch 1, ro
       await call(U.sys1, `record_rehire_access_review('${p.user}', 'Line manager role kept')`);
       const role = async () => (await asPerson(p.user, `select has_role('line_manager', '${CO.a}') as r, current_employee_id() as e, pay_session_active() as a`))[0]!;
       expect(await role()).toEqual({ r: false, e: null, a: false });
-      // The balance cannot be confirmed before the new period starts, so it cannot be reconciled and stays isolated.
+      // CHANGED (row 108): the old days are already separated, so there is nothing to carry and nothing available in the new period.
       await expect(confirmAnnual(U.hrA1, p.emp, 7)).rejects.toThrow(/cannot be before the hire date/);
-      await expect(call(U.hrA1, `hr_reconcile_period_balance('${res.period_id}', 'Early')`)).rejects.toThrow(/Confirm this person's Annual Leave balance/);
-      await expect(book(p.emp)).rejects.toThrow(/earlier employment period has not been reconciled/);
       expect(await position(p.emp)).toMatchObject({ available: 0 });
-      expect(await state(p.emp)).toMatchObject({ annual: 7, annual_rows: 1 });
+      expect(await state(p.emp)).toMatchObject({ annual: 0, annual_rows: 2 });
     });
 
     // ---- Poland: the termination leave reconciliation belongs to ONE exit (remaining corrections; Q05/Q22/Q23, PEOPLE-05/19; 20270126000500 section 8b) ----
@@ -828,6 +782,7 @@ describe("Row 93 owner pack: preflight, verify and forward recovery (supabase/ma
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db);
     // The harness's blanket test grant gives signed-in people every privilege on every table and function. The migration is idempotent, so running the FILE again restores exactly
     // what it withdraws (the same technique the harness uses for the gated stage). This is also the "install again" rehearsal.
     await db.seed(MIGRATION);

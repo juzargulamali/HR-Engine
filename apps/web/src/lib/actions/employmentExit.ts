@@ -226,9 +226,19 @@ export async function rehireEmployee(_prev: ExitActionState, formData: FormData)
   const { data, error } = await ctx.supabase.rpc("hr_rehire_employee", { p_employee_id: d.employeeId, p_start_date: d.startDate, p_reason: d.reason });
   if (error) return { error: exitActionError(error, "Couldn’t record the rehire. Nothing was saved. Try again.") };
   revalidatePath(`/employees/${d.employeeId}`);
-  const res = (data ?? {}) as { annual_balance_status?: string; access_review_required?: boolean };
+  const res = (data ?? {}) as { annual_balance_status?: string; access_review_required?: boolean; period_id?: string };
+  // The function's answer is worked out before the leave-booking hold of 20270126001700 is applied to the new period, so the stored status is read.
+  let held = res.annual_balance_status === "payment_not_tracked";
+  let separated = false;
+  if (res.period_id) {
+    // every column: database update 108 adds the separation mark, which the earlier database does not have
+    const { data: period, error: periodError } = await ctx.supabase.from("employment_periods").select("*").eq("id", res.period_id).maybeSingle();
+    held = held || (!periodError && period?.annual_balance_status === "payment_not_tracked");
+    separated = !periodError && !!(period as { balance_separated_at?: string | null } | null)?.balance_separated_at;
+  }
   const notes = [
-    res.annual_balance_status === "payment_not_tracked" ? "The Annual Leave balance from the earlier period is held back (payment not tracked): HR and Finance reconcile it before any Annual Leave can be booked." : null,
+    held ? (separated ? "The Annual Leave balance of the earlier period stays with that period (payment not tracked): HR and Finance to settle it. The new period starts at zero and new leave is not held."
+      : "The Annual Leave balance from the earlier period is held back (payment not tracked): HR and Finance reconcile it before any Annual Leave can be booked.") : null,
     res.access_review_required ? "The account was not reactivated and no earlier access was restored: a System Administrator reviews roles and module access in People & Access first." : null,
   ].filter(Boolean);
   return { error: null, saved: `Rehired. The new employment period starts on ${longDate(d.startDate)}; the earlier period is kept in the history.`, warning: notes.length > 0 ? notes.join(" ") : null };
@@ -245,7 +255,7 @@ export async function reconcilePeriodBalance(_prev: ExitActionState, formData: F
   const { error } = await ctx.supabase.rpc("hr_reconcile_period_balance", { p_period_id: parsed.data.periodId, p_note: parsed.data.reason });
   if (error) return { error: exitActionError(error, "Couldn’t record the reconciliation. Nothing was saved. Try again.") };
   revalidatePath(`/employees/${parsed.data.employeeId}`);
-  return { error: null, saved: "Recorded. Annual Leave can be booked again for this person." };
+  return { error: null, saved: "Recorded." };
 }
 
 const trueUpSchema = z.object({ employeeId: uuid });

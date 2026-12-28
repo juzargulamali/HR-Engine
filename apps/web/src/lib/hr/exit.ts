@@ -1,3 +1,4 @@
+import { EXIT_LEAVE_SENTENCE } from "./exitLeave";
 /**
  * Pure helpers for ending employment, correcting a recorded last day and rehire (HR Batch 1, row 93). No reads and no writes here: the database functions of migration
  * 20270126000500 decide everything; these turn their answers into the words the profile, the Alerts queue and the forms share.
@@ -160,7 +161,7 @@ export function exitImpactLines(i: ExitImpact, cutoffIso: string | null): Impact
     ? { key: "recovery", tone: "warning", text: `${plural(i.recovery_days_to_forfeit, "day")} of unused Recovery Leave will be forfeited when employment ends. This cannot be undone.` }
     : { key: "recovery", tone: "info", text: "No unused Recovery Leave to forfeit." });
   out.push({ key: "annual", tone: "info", text: `Annual Leave balance today: ${plural(i.annual_leave_balance, "day")}. It is not changed here; it is settled in the final settlement.` });
-  if (i.leave_after_last_day.length > 0) out.push({ key: "leave", tone: "warning", text: `${plural(i.leave_after_last_day.length, "leave request")} run past the last day and are not cancelled automatically: ${i.leave_after_last_day.map(leaveLine).join("; ")}. Review them on the Leave tab.` });
+  if (i.leave_after_last_day.length > 0) out.push({ key: "leave", tone: "warning", text: `${plural(i.leave_after_last_day.length, "leave request")} run past the last day and are not cancelled automatically: ${i.leave_after_last_day.map(leaveLine).join("; ")}. Review them on the Leave tab.${i.leave_after_last_day.some((l) => l.leave_type_code === "annual") ? ` ${EXIT_LEAVE_SENTENCE}` : ""}` });
   if (i.assets_outstanding.length > 0) out.push({ key: "assets", tone: "warning", text: `${plural(i.assets_outstanding.length, "item")} from the asset register still to return: ${i.assets_outstanding.map((a) => `${a.asset_tag} (${a.category})`).join(", ")}.` });
   if (i.equipment_held === null) out.push({ key: "equipment", tone: "info", text: "Equipment issued through Inventory could not be counted here. Check the Assets tab." });
   else if (i.equipment_held > 0) out.push({ key: "equipment", tone: "warning", text: `${plural(i.equipment_held, "piece")} of equipment issued through Inventory in this person's custody. See the Assets tab.` });

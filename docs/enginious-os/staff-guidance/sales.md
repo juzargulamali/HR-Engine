@@ -18,6 +18,20 @@ Sales & CRM follows each enquiry from the first message to the handover. An enqu
 4. Build the estimate from the enquiry when a price is needed. Prices stay in the Estimate screen. After you send it to the client, record it as sent on the Estimates tab. That records the revision and the date; the stage stays where it is.
 5. Mark it Won or Lost from the enquiry page, then complete the handover for a won enquiry. Reports shows the pipeline and results for your company.
 
+## Open the enquiries still awaiting a first response
+- id: sales-awaiting-first-response
+- area: sales
+- status: published
+- keywords: awaiting first response; no first response; not responded; unanswered enquiries; my day enquiries
+- links: Enquiries -> /sales/opportunities
+- screens: /sales/opportunities
+
+My Day shows how many of your own open enquiries are still awaiting a first response, across all your companies.
+
+1. On My Day, in the Sales pipeline card, press the line "awaiting a first response".
+2. Enquiries opens showing only those: your own, open, awaiting a first response. The filters are shown above the list and can be removed.
+3. An enquiry leaves the list once a first call, email or meeting is logged on it. "Nothing matches" means none is waiting now.
+
 ## See your overdue follow-ups
 - id: sales-overdue-follow-ups
 - area: sales
@@ -212,7 +226,7 @@ Estimates are built on the enquiry's Estimates tab in three steps: details, item
 2. Create an estimate and fill in the details and the items.
 3. Preview, then finalise. A finalised estimate is frozen; make a revision to change it.
 4. After you have sent it to the client, press Record estimate as sent on that revision and confirm the date it went out. The row then shows the sent date, when it was recorded and by whom. The enquiry's stage does not change.
-5. A revision of a quotation issued before estimates replaced quotations shows the terms it carried over. Read them, then press Replace with the current estimate format and confirm. Until you do, that draft cannot be finalised or sent for approval; if you try, you are told to replace the terms carried over into the draft first. The earlier revision and its files stay as issued.
+5. A revision of a quotation issued before estimates replaced quotations shows the terms it carried over. Read them, then press Replace with the current estimate format and confirm. Until you do, that draft cannot be finalised or sent for approval; if you try, you are told to replace the terms carried over into the draft first. The earlier revision and its files stay as issued. If a draft changes after approval was requested, request approval again: the earlier request is withdrawn then, and the Activity tab records that once, with why and who.
 
 ## Events & Exhibitions
 - id: sales-events
@@ -396,6 +410,7 @@ On the enquiry's Proposals tab, Documents to collect shows what is missing and w
 2. For a missing document press Attach file, then upload the file, choose one already on the enquiry, or (when Microsoft folders are on) choose a file you saved in the enquiry's Microsoft folder. The list updates by itself: there is no second upload and no separate Mark received. If a file you attached from Microsoft later changes there, the row says so (or says it is missing if it was moved or deleted) and offers Add latest file; choose the latest file yourself. The copy already attached stays until you choose, and nothing is replaced for you.
 3. If it is wrong, press Needs revision; if it is not needed, press Not needed. A file that was added as the client brief cannot also be the purchase order: add the purchase order as its own file.
 4. Only the owner or a founder changes the list; everyone in Sales can read it. If two people change the same document at once, the second change is refused with "This document was changed by someone else" (or "removed from the list by someone else") and the page shows the latest version: check it and, if you still need to, make your change again. Changing only who chases a document never undoes a file someone just added.
+5. File history under a document shows which file was on it, who added or removed it and when, from when this history began. If the connection drops while you save, what you typed stays: check the list before adding it again.
 
 
 ## The job folder of an enquiry

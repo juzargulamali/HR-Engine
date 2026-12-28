@@ -62,9 +62,9 @@ export function CompanyComparisonTable({
                 description="Once employees are added to this company, its attendance and approvals will show up here."
                 action={
                   canAssignByCompany[s.companyId] ? (
-                    <Link href="/employees/new" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+                    <Link href={`/employees/new?company=${s.companyId}`} aria-label={`Add employee to ${s.companyName}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
                       <UserPlus className="h-3.5 w-3.5" aria-hidden />
-                      Assign employees
+                      Add employee
                     </Link>
                   ) : undefined
                 }

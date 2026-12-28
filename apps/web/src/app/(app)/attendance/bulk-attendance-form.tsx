@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
 
 interface Row {
   employeeId: string;
@@ -25,6 +26,8 @@ interface Row {
    * overwrote it, this just surfaces that for HR to review and reconcile
    * (saving this row, as normal, clears it). */
   presenceConflict: string | null;
+  /** An entry someone typed or imported is already stored: changing it needs a reason, and the old values are kept. */
+  existingEntry?: boolean;
 }
 
 export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate: string; rows: Row[]; isRecoveryDay: boolean }) {
@@ -40,6 +43,16 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<{ error: string | null; creditedCount: number } | null>(null);
+  const [reason, setReason] = useState("");
+
+  // A row is sent only when it differs from what is stored (or HR touched one with a clock conflict, which saving clears).
+  const differs = (r: Row) => {
+    const e = edits.get(r.employeeId)!;
+    const hours = (v: string | number | null) => (v === null || v === "" ? null : Number(v));
+    return e.status !== r.status || e.workMode !== (r.workMode ?? "") || hours(e.hoursWorked) !== hours(r.hoursWorked);
+  };
+  const toSend = rows.filter((r) => touched.has(r.employeeId) && (differs(r) || !!r.presenceConflict));
+  const corrections = toSend.filter((r) => r.existingEntry && differs(r));
 
   function updateRow(employeeId: string, patch: Partial<{ status: string; workMode: string; hoursWorked: string }>) {
     setEdits((prev) => {
@@ -51,9 +64,12 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
   }
 
   function handleSave() {
-    const touchedRows = rows.filter((r) => touched.has(r.employeeId));
-    if (touchedRows.length === 0) {
+    if (toSend.length === 0) {
       setResult({ error: "Nothing to save — no rows were changed.", creditedCount: 0 });
+      return;
+    }
+    if (corrections.length > 0 && reason.trim().length < 3) {
+      setResult({ error: "Give the reason for changing an existing entry. Nothing was saved.", creditedCount: 0 });
       return;
     }
 
@@ -65,24 +81,28 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
       // form never asserts either one.
       const outcome = await bulkRecordAttendance({
         workDate,
-        rows: touchedRows.map((r) => {
+        rows: toSend.map((r) => {
           const edit = edits.get(r.employeeId)!;
           return {
             employeeId: r.employeeId,
             status: edit.status,
             workMode: edit.workMode === "" ? undefined : edit.workMode,
             hoursWorked: edit.hoursWorked === "" ? undefined : Number(edit.hoursWorked),
+            reason: r.existingEntry && differs(r) ? reason.trim() : undefined,
           };
         }),
       });
       setResult(outcome);
-      if (!outcome.error) setTouched(new Set());
+      if (!outcome.error) {
+        setTouched(new Set());
+        setReason("");
+      }
     });
   }
 
   return (
     <div className="space-y-4">
-      <Table>
+      <Table stack>
         <TableHeader>
           <TableRow>
             <TableHead>Employee</TableHead>
@@ -110,6 +130,7 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
                 </TableCell>
                 <TableCell>
                   <Select
+                    aria-label={`Status for ${r.name}`}
                     value={edit.status}
                     onChange={(e) => updateRow(r.employeeId, { status: e.target.value })}
                     className="h-8 w-36 text-sm"
@@ -123,6 +144,7 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
                 </TableCell>
                 <TableCell>
                   <Select
+                    aria-label={`Work mode for ${r.name}`}
                     value={edit.workMode}
                     onChange={(e) => updateRow(r.employeeId, { workMode: e.target.value })}
                     className="h-8 w-36 text-sm"
@@ -142,6 +164,7 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
                     </Badge>
                   ) : null}
                   <Input
+                    aria-label={`Hours for ${r.name}`}
                     type="number"
                     step="0.25"
                     min="0"
@@ -162,6 +185,14 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
           Anyone marked Present today may earn a recovery day, per your country&apos;s policy — the exact credit (or
           whether one applies at all) is decided when you save, not shown here in advance.
         </p>
+      ) : null}
+
+      {corrections.length > 0 ? (
+        <div className="max-w-md space-y-1.5" data-testid="register-reason">
+          <Label htmlFor="register-reason">Reason for changing {corrections.length === 1 ? `the existing entry of ${corrections[0]!.name}` : `${corrections.length} existing entries`}</Label>
+          <Input id="register-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required />
+          <p className="text-sm text-muted-foreground">Kept with the old and new values, your name and the time.</p>
+        </div>
       ) : null}
 
       {result?.error ? <Alert variant="destructive">{result.error}</Alert> : null}

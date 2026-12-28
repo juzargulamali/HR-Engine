@@ -12,7 +12,10 @@ const rpc = vi.fn((fn: string, args: Record<string, unknown>) => {
   const settle = () => (outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome));
   return { abortSignal: (s: AbortSignal) => { entry.signal = s; return settle(); }, then: (a: (v: unknown) => unknown, b: (e: unknown) => unknown) => settle().then(a, b) };
 });
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc }) }));
+// Movement history reads (used only to word a refused project return): each table answers with what the test sets.
+let tables: Record<string, { data: unknown[] | null; error: { message: string } | null }[]> = {};
+const from = (table: string) => { const answer = () => Promise.resolve(tables[table]?.shift() ?? { data: [], error: null }); const q: Record<string, unknown> = {}; for (const m of ["select", "in", "eq", "limit"]) q[m] = () => q; q.then = (a: (v: unknown) => unknown, b: (e: unknown) => unknown) => answer().then(a, b); return q; };
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc, from }) }));
 vi.mock("@/lib/inventory/context", () => ({ getInventoryContext: async () => null }));
 
 import { checkTransaction, correctMovement, reassignUnit, recordMovement, registerUnit, saveItem } from "./inventoryStock";
@@ -183,5 +186,23 @@ describe("correctMovement", () => {
     const r = await correctMovement({ error: null }, fd({ ...base, reason: "Counted again", [`qty_${L1}`]: "18,5" }));
     expect(r.warning).toMatch(/Correction recorded as MV-20/);
     expect(calls[0]).toMatchObject({ fn: "inv_correct_movement", args: { p_reason: "Counted again", p_lines: [{ line_id: L1, qty: 18.5 }] } });
+  });
+});
+
+describe("a refused project return says why (already returned, or never sent)", () => {
+  const back: MovementInput = { kind: "return", returnFrom: "project", companyId: C, locationId: L, key: KEY, projectId: E, lines: [{ item_id: U, qty: 4, condition: "good" }] };
+  const refusal = { data: null, error: { message: "Sensor was never dispatched to project UAE-P-1, so it cannot be returned from there" } };
+  const say = async (returned: unknown[], sent: unknown[] = [], failRead = false) => {
+    outcome = refusal;
+    tables = { inv_items: [{ data: [{ id: U, name: "Sensor" }], error: null }], inv_movement_lines: failRead ? [{ data: null, error: { message: "down" } }] : [{ data: returned, error: null }, { data: sent, error: null }] };
+    return (await recordMovement(back)).error;
+  };
+  it("already returned", async () => { expect(await say([{ id: "l" }])).toMatch(/already been returned from project UAE-P-1.*Nothing was recorded/); expect(calls).toHaveLength(1); });
+  it("never sent keeps the database's words", async () => { expect(await say([], [])).toBe(refusal.error.message); });
+  it("an unreadable history is said to be unreadable, not 'never dispatched'", async () => { const m = await say([], [], true); expect(m).toMatch(/history could not be loaded/); expect(m).not.toMatch(/never dispatched/); });
+  it("a returned unit says already returned", async () => {
+    outcome = { data: null, error: { message: "UAE-E-00001 was not dispatched to project UAE-P-1 (it is in a warehouse), so it cannot be returned from there" } };
+    tables = { inv_units: [{ data: [{ id: U, code: "UAE-E-00001" }], error: null }], inv_movement_lines: [{ data: [{ id: "l" }], error: null }] };
+    expect((await recordMovement({ ...back, lines: [{ unit_id: U, condition: "good" }] })).error).toMatch(/^UAE-E-00001 has already been returned/);
   });
 });

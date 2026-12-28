@@ -13,6 +13,8 @@ import { CancelRequestButton } from "./cancel-request-button";
 import { AdvanceRecheckNote } from "./advance-recheck-note";
 import { parseLeaveRequestImpact, type AdvanceRecheck } from "@/lib/leave/requestPreview";
 import { LeaveChangeControls } from "./leave-change-controls";
+import { LifecycleForm } from "@/components/hr/lifecycle-form";
+import { ReturnQueueCard, loadReturnQueue } from "./return-queue";
 import { LeaveChangeSummary } from "./leave-change-summary";
 import { parseLeaveChangeStates, type LeaveChangeState } from "@/lib/leave/change";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -31,6 +33,8 @@ import { sentLateLine } from "@/lib/leave/requestPreview";
 import type { RecoveryCreditLot } from "@/lib/actions/recoveryCredit";
 import { InfoHint } from "@/components/ui/info-hint";
 import { leaveTypeLabel } from "@/lib/leave/type-label";
+import { effectiveEnd } from "@/lib/leave/effective";
+import { notInstalled as columnNotInstalled } from "@/lib/hr/lifecycle";
 
 export const metadata = { title: "Leave" };
 
@@ -69,7 +73,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
 
   let requestsQuery = supabase
     .from("leave_requests")
-    .select("id, leave_type_code, start_date, end_date, total_days, status, reason, created_at")
+    .select("id, leave_type_code, start_date, end_date, total_days, status, reason, created_at, employment_ended_on")
     .eq("employee_id", session.employeeId)
     .order("start_date", { ascending: false });
   if (status) requestsQuery = requestsQuery.eq("status", status);
@@ -127,14 +131,22 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
     : { data: [] as { entity_id: string; comments: string | null; decided_at: string | null }[], error: null };
   const rejectionReasons = rejectionRes.error ? null : new Map((rejectionRes.data ?? []).map((a) => [a.entity_id, (a.comments ?? "").trim()]));
   if (rejectionRes.error) console.error("[leave] rejection reasons could not be loaded", rejectionRes.error);
+  // Early returns already verified (database update 108); where that is not installed there are none.
+  const returnedRes = await supabase.from("leave_requests").select("id, returned_last_day, returned_half").eq("employee_id", employeeId).not("returned_last_day", "is", null);
+  const returned = new Map((returnedRes.error ? [] : returnedRes.data ?? []).map((x) => [x.id, x.returned_half ? `${x.returned_last_day} (half of that day)` : x.returned_last_day]));
+  // A booking sent before the latest rehire belongs to the earlier employment: it is not reported as an early return from this screen.
+  const rehireRes = await supabase.from("employment_periods").select("rehired_at").eq("employee_id", employeeId).order("rehired_at", { ascending: false }).limit(1);
+  const rehiredAt = rehireRes.error ? null : rehireRes.data?.[0]?.rehired_at ?? null;
   const recoveryFailed = !!recoveryRes.error;
   if (recoveryFailed) console.error("[leave] recovery requests could not be loaded", recoveryRes.error);
   const approver = "ok" in approverRes ? approverRes.ok : null;
 
+  const returnQueue = await loadReturnQueue(supabase);
+
   // A failed read is never "0 days" or "No leave requests yet": each part says it could not load.
   // A NULL spendable figure means it could not be read: never shown as 0.
   const balancesFailed = !!(balancesError || compError || compBalance === null || compBalance === undefined);
-  const requestsFailed = !!(requestsError || meError);
+  const requestsFailed = !!(requestsError || meError) || (!!returnedRes.error && !columnNotInstalled(returnedRes.error));
   if (balancesFailed) console.error("[leave] balances could not be loaded", balancesError ?? compError);
   if (requestsFailed) console.error("[leave] requests could not be loaded", requestsError ?? meError);
 
@@ -258,7 +270,14 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                 <TableRow key={r.id}>
                   <TableCell>{leaveTypeLabel(r.leave_type_code)}</TableCell>
                   <TableCell>
-                    {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
+                    <div className="min-w-0">
+                      {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
+                      {returned.get(r.id) ? (
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-returned-early">Returned early: leave counted up to {returned.get(r.id)}. The dates after it no longer count; the original booking is kept.</p>
+                      ) : effectiveEnd(r) < r.end_date ? (
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-earlier-employment">From your earlier employment: dates after {r.employment_ended_on} no longer count.</p>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{r.total_days}</TableCell>
                   <TableCell>
@@ -293,9 +312,22 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                     </div>
                   </TableCell>
                   <TableCell>
+                    {r.status === "approved" && r.start_date <= today && effectiveEnd(r) >= r.start_date && !(rehiredAt && r.created_at && r.created_at <= rehiredAt) && changeStates !== undefined && !changeStates?.get(r.id)?.openChange ? (
+                      <details data-testid="report-early-return">
+                        <summary className="min-h-11 cursor-pointer text-accent">I came back early</summary>
+                        <div className="mt-2 max-w-xs">
+                          <LifecycleForm step="reportReturn" hidden={{ requestId: r.id }} submit="Report my return" fields={[
+                            { name: "firstDay", label: "First day actually back", type: "date", required: true, min: r.start_date, max: today },
+                            { name: "half", label: "Back for half of that day only", type: "checkbox" },
+                            { name: "note", label: "Note", type: "textarea", required: true },
+                          ]} />
+                        </div>
+                      </details>
+                    ) : null}
                     {r.status === "submitted" || r.status === "pending_approval" ? (
                       <CancelRequestButton requestId={r.id} />
-                    ) : r.status === "approved" && changeStates === undefined && r.start_date > today ? (
+                    ) : effectiveEnd(r) < r.end_date ? null : ( // released dates: nothing on this booking can be cancelled or moved
+                    r.status === "approved" && changeStates === undefined && r.start_date > today ? (
                       <CancelRequestButton requestId={r.id} restoresBalance />
                     ) : r.status === "approved" && changeStates?.get(r.id) ? (
                       ((s: LeaveChangeState) => (
@@ -310,7 +342,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                           open={s.openChange ? { id: s.openChange.id, needsManager: s.openChange.status === "waiting_manager" && s.openChange.needsManager } : null}
                         />
                       ))(changeStates.get(r.id)!)
-                    ) : null}
+                    ) : null
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -327,6 +360,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
         </CardContent>
       </Card>
 
+      <ReturnQueueCard data={returnQueue} />
       <TeamLeaveSection result={team} today={today} />
     </div>
   );

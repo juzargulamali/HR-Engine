@@ -448,6 +448,8 @@ export interface Database {
           start_date: string;
           end_date: string | null;
           notice_period_days: number;
+          probation_choice: string | null;
+          notice_confirmed: boolean;
           probation_end_date: string | null;
           document_file_path: string | null;
           is_current: boolean;
@@ -464,6 +466,8 @@ export interface Database {
           start_date: string;
           end_date?: string | null;
           notice_period_days?: number;
+          probation_choice?: string | null;
+          notice_confirmed?: boolean;
           probation_end_date?: string | null;
           document_file_path?: string | null;
           is_current?: boolean;
@@ -780,6 +784,9 @@ export interface Database {
           leave_type_code: string;
           start_date: string;
           end_date: string;
+          employment_ended_on: string | null;
+          returned_last_day: string | null;
+          returned_half: boolean;
           half_day_start: boolean;
           half_day_end: boolean;
           total_days: string;
@@ -1513,6 +1520,15 @@ export interface Database {
         Insert: never;
         Update: never;
         Relationships: [];
+      };
+      leave_late_pay_reviews: {
+        Row: {
+          id: string; employee_id: string; company_id: string; period_year: number; period_month: number; source: string; source_id: string; run_status: string;
+          status: "open" | "recorded"; outcome: string | null; note: string | null; recorded_by: string | null; recorded_at: string | null; created_at: string; run_id: string | null; leave_request_id: string | null; change_note: string | null; finding_id: string | null;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [{ foreignKeyName: "leave_late_pay_reviews_employee_id_fkey"; columns: ["employee_id"]; referencedRelation: "employees"; referencedColumns: ["id"]; isOneToOne: false }];
       };
       employment_periods: {
         Row: {
@@ -2795,6 +2811,17 @@ export interface Database {
       final_settlement_reopen: { Args: { p_statement_id: string; p_reason: string }; Returns: unknown };
       final_settlement_save: { Args: { p_employee_id: string; p_expected_fingerprint: string; p_note: string | null }; Returns: unknown };
       final_settlement_view: { Args: { p_employee_id: string }; Returns: unknown };
+      exit_leave_view: { Args: { p_employee_id: string }; Returns: unknown };
+      exit_leave_record: { Args: { p_employee_id: string; p_request_id: string; p_days_taken: number; p_reason: string; p_expected_last_day: string; p_expected_charged: number; p_expected_record: string | null; p_expected_state: string; p_restore_recovery?: number }; Returns: unknown };
+      lc_cases: { Args: { p_employee_id?: string | null }; Returns: unknown };
+      lc_return_queue: { Args: Record<string, never>; Returns: unknown };
+      lc_pay_review_list: { Args: { p_company_id: string }; Returns: unknown };
+      exit_leave_finance_check: { Args: { p_record_id: string; p_note: string | null }; Returns: unknown };
+      my_annual_leave_hold: { Args: Record<string, never>; Returns: boolean };
+      record_attendance_register: {
+        Args: { p_work_date: string; p_rows: { employee_id: string; status: string; work_mode: string | null; hours_worked: number | null; reason?: string | null }[] };
+        Returns: { attendance_employee_id: string; credited: boolean; reversed: boolean; needs_policy_review: boolean; unchanged: boolean }[];
+      };
       settlement_method_validation_record: {
         Args: { p_company_id: string; p_country_code: string; p_component: string; p_applies: boolean; p_rule_version: string; p_regime: string; p_pay_basis: string; p_daily_rate_divisor: number | null; p_effective_from: string; p_worked_example_ref: string; p_local_reviewer_name: string; p_validated_on: string };
         Returns: unknown;

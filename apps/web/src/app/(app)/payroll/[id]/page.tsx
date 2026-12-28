@@ -18,6 +18,7 @@ import { AccessNotice } from "@/components/os/access-notice";
 import { LoadError } from "@/components/workspace/states";
 import { basisLines, changedCaseWords, noteWords, reasonWords, type ChangedCase, type InclusionBasis } from "@/lib/payroll/inclusion-reasons";
 import { ReviewDecisionForm } from "./review-decision-form";
+import { StatementRelease } from "./statement-release";
 import { RunDecision } from "./run-decision";
 import { ReleaseExceptionCard } from "./release-exception-card";
 import { parseExceptionView } from "@/lib/payroll/release-exception";
@@ -82,7 +83,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const [{ data: lines, error: linesError }, { data: employees, error: employeesError }, { data: company, error: companyError }, { data: inclusions, error: inclusionsError }, { data: exportsMade, error: exportsError }] = await Promise.all([
     supabase
       .from("payroll_export_lines")
-      .select("id, employee_id, component_code, amount, currency, label, is_manual, source_reference_type")
+      .select("*")
       .eq("run_id", id),
     supabase.from("employees").select("id, first_name, last_name").eq("company_id", run.company_id).is("deleted_at", null).order("first_name"),
     supabase.from("companies").select("default_currency, legal_name, country_code").eq("id", run.company_id).single(),
@@ -283,7 +284,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                   {empLines.map((l) => (
                     <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
                       <div className="min-w-0">
-                        <span className="capitalize">{COMPONENT_LABELS[l.component_code] ?? l.component_code.replace(/_/g, " ")}</span>
+                        <span className="capitalize">{(l as { pay_category?: string | null }).pay_category === "stipend" ? "Stipend" : COMPONENT_LABELS[l.component_code] ?? l.component_code.replace(/_/g, " ")}</span>
                         {l.label ? <span className="ml-2 text-sm text-muted-foreground">— {l.label}</span> : null}
                         {l.is_manual ? (
                           <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-os-ui uppercase tracking-wide text-muted-foreground">
@@ -368,6 +369,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Card>
       ) : null}
 
+      <StatementRelease runId={run.id} approved={isApproved} />
+
       {reviewCases.length > 0 ? (
         <Card data-testid="review-cases">
           <CardHeader>
@@ -407,6 +410,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                         runId={run.id}
                         employeeId={i.employee_id}
                         currency={i.currency}
+                        canSplit={(i.reason_codes ?? []).includes("converted_during_period")}
                         decided={decided ? { decision: i.decision ?? "", amount: i.decision_amount, reason: i.decision_reason } : null}
                       />
                     )

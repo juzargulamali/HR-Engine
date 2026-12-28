@@ -60,7 +60,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
       return (
         <Link href={rowHref(projectId, summary.next)} className="os-tk-next font-medium underline decoration-from-font underline-offset-2">
           <span className="font-semibold">{id ? <span className={full ? undefined : "max-sm:sr-only"}>{id} </span> : null}{words}</span>
-          {action ? <><span className="sr-only">. Next: </span><ArrowRight className={cn("mx-1.5 inline h-3.5 w-3.5 align-[-2px]", !full && "max-sm:hidden")} aria-hidden /><span className={cn("os-tk-action", !full && "max-sm:sr-only")}>{action}</span></> : null}
+          {action ? <><span className="sr-only">. Next: </span><ArrowRight className={cn("mx-1.5 inline h-3.5 w-3.5 align-[-2px]")} aria-hidden /><span className="os-tk-action">{action}</span></> : null}
         </Link>
       );
     })()
@@ -82,7 +82,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
   return (
     <section aria-label="Next steps" className="os-tk-alert" data-severity={readOnly ? "history" : critical.length > 0 ? "critical" : attentionRows > 0 || bare > 0 || other > 0 ? "attention" : "ok"} data-testid="plan-summary">
       <details className="group">
-        <summary className="flex min-h-11 max-sm:min-h-10 cursor-pointer list-none flex-wrap items-center max-sm:flex-nowrap max-sm:overflow-hidden gap-x-4 gap-y-0 rounded-md px-3 py-1 sm:gap-y-1 sm:py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden" data-testid="summary-headline">
+        <summary className="flex min-h-11 max-sm:min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-0 rounded-md px-3 py-1 sm:gap-y-1 sm:py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden" data-testid="summary-headline">
           <span className="flex items-center gap-1.5 text-sm font-semibold">
             <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
             <span className="max-sm:sr-only">{readOnly ? "History" : "Needs attention"}</span>
@@ -100,7 +100,7 @@ export function PlanSummaryStrip({ projectId, summary, manage, canAdd = manage, 
             </span>
           ) : <span className="text-sm text-muted-foreground">{noActivations ? "No activations yet" : "Nothing flagged"}</span>}
           <span className="os-tk-allitems ml-auto hidden items-center gap-1 text-os-ui font-medium text-muted-foreground sm:inline-flex" aria-hidden>All items<ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" /></span>
-          <span className="relative min-w-0 basis-64 flex-1 text-sm max-sm:basis-0 max-sm:truncate sm:basis-full" data-testid="summary-next"><span className="font-semibold text-muted-foreground">Next: </span>{nextBody}</span>
+          <span className="relative min-w-0 basis-64 flex-1 text-sm break-words max-sm:basis-full sm:basis-full" data-testid="summary-next"><span className="font-semibold text-muted-foreground">Next: </span>{nextBody}</span>
         </summary>
         <div className="grid gap-x-6 gap-y-3 px-3 pb-3 pt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           {/* The one-line phone strip cuts its words with an ellipsis; opened, the same information is here in full and visible (no hover, title or screen-reader-only text needed). */}

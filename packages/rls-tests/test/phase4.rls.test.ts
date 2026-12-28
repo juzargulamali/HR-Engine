@@ -853,6 +853,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
         );
         expect(activeLedger.rows).toEqual([{ entry_type: "earned" }]);
 
+        // 20270126001800: a change to a typed register entry carries its reason (the register screen sends it per row).
+        await query("select set_config('enginious.attendance_reason', 'Corrected after checking', true)");
         const correction = await query(
           "select * from record_attendance_and_recovery($1, $2::jsonb)",
           ["2026-04-25", JSON.stringify([{ employee_id: EMPLOYEE_REPORT, status: "absent" }])],
@@ -1190,6 +1192,8 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
         const approvalsAfter = await query("select id from approvals where entity_type = 'recovery_credit' and entity_id = $1", [requestId]);
         expect(approvalsAfter.rows.length).toBeGreaterThanOrEqual(1);
 
+        // 20270126001800: a change to a typed register entry carries its reason (the register screen sends it per row).
+        await query("select set_config('enginious.attendance_reason', 'Corrected after checking', true)");
         const corrected = await query(
           "select * from record_attendance_and_recovery($1, $2::jsonb)",
           ["2026-08-08", JSON.stringify([{ employee_id: EMPLOYEE_REPORT, status: "absent" }])],

@@ -39,7 +39,7 @@ export function SalesPipeline({ result }: { result: SalesTodayResult }) {
   const follow = [
     overdue > 0 ? { text: `${overdue} follow-up${overdue === 1 ? "" : "s"} overdue`, href: "/sales/follow-ups", warn: true } : null,
     dueToday > 0 ? { text: `${dueToday} due today`, href: "/sales/follow-ups?view=today", warn: false } : null,
-    noFirstResponse > 0 ? { text: `${noFirstResponse} awaiting a first response`, href: "/sales/opportunities", warn: false } : null,
+    noFirstResponse > 0 ? { text: `${noFirstResponse} awaiting a first response`, href: "/sales/opportunities?company=all&owner=me&status=open&need=no_first_response", warn: false } : null,
   ].filter((x): x is { text: string; href: string; warn: boolean } => x !== null);
   return (
     <MyDayCard title="Sales pipeline" actions={actions}>

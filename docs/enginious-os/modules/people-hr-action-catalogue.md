@@ -194,3 +194,58 @@ Sources: `M93` = `supabase/migrations/20270126000500_hr_employment_exit_access_r
 **Counts.** Section 7: 51 rows (7.1: 12; 7.2: 14; 7.3: 8; 7.4: 11; 7.5: 6, added 2026-12-24; rows in the whole file: **76**). The sentence that follows is the count before 7.5 was added and is kept as history. Section 7 before 7.5: 45 rows (7.1: 12; 7.2: 14; 7.3: 8; 7.4: 11). Of these, 31 are new actions and 14 are existing actions whose rule changed (marked "changed"). The three rows that were functions with no screen before the correction round (`recovery.limit_exception.request`, `recovery.limit_exception.decide`, `recovery.credit.*`) now have screens, and two rows were added in that round (`leave.reviewer.name`, `leave.advance.decide`). Rows in the whole file: 25 before this section + 45 = **70** (68 before the correction round).
 
 **Totals corrected when this section was added (2026-12-23).** Section 1 has **6** rows, not 5: `people.employee.create`, `people.employment.change`, `people.employment.apply_due`, `people.employment.cancel`, `people.document.add` and the replaced `people.balances.record`; `people.employment.cancel` was added after the count line was written. The whole-file totals stated in sections 5 and 6 (16 and 24) therefore each ran one short: the file held 6 + 9 + 1 + 1 + 8 = **25** rows before this section. The older count lines are left in place as history. Section 3's line "No action cancels a scheduled change" is also history: `people.employment.cancel` does.
+
+## 8. Batch 4 R3 corrections (local only; rows 105 and 106)
+
+| Id | Action (button) | Function | Permitted (enforced in) | Starting state | Changes | Retry | Stop and ask |
+|---|---|---|---|---|---|---|---|
+| `people.exit_leave.record` | Record days taken / Record again | `recordExitLeaveTaken` calling `exit_leave_record` | HR Admin of the company, not the person (the function) | an approved booking across or after a last day, countable | one record; nothing posted | same figures and reason return the same record | a booking the card says it cannot split; missing evidence of what was taken |
+| `people.exit_leave.check` | I checked this: apply the adjustment | `checkExitLeaveTaken` calling `exit_leave_finance_check` | Finance of the company, not the recorder, not the person | a current record | record marked checked; one `exit_leave_split` ledger entry | a replay posts nothing | refused as changed: reload and check the new figures |
+| `people.attendance.register_save` (changed) | Save all (manual daily entry) | `bulkRecordAttendance` calling `record_attendance_register` | HR Admin of the company | any date | changed rows only; correction history | unchanged rows are skipped | no reason known for a change |
+| `leave.reject` (changed) | Reject then Confirm reject | `decideApproval` calling `decide_leave_approval` | as before; reason enforced by `leave_rejection_reason_guard` | a waiting leave request | rejection with a reason the employee reads | a decided step is not decided again | no reason that may be shown to the employee |
+
+**Counts.** 4 rows here; 2 are new actions (the exit leave rows), and the other 2 restate existing actions and are not counted again. Rows in the whole file: **83** (81 before).
+
+## 9. Employee lifecycle (row 108; LOCAL only; reference workflows section 24)
+
+A documented function is not an approved tool. All are refused for signed-out callers; none may be retried after a refusal without re-reading the page.
+
+| Action | Who (enforced in the function) | Starting state | Stop and ask when |
+|---|---|---|---|
+| `lc_submit_resignation` | the person | no open resignation | never on someone's behalf |
+| `lc_record_external_resignation` | HR Admin, not own | evidence in hand | the date or channel is unknown |
+| `lc_respond` | direct manager, recorded cover or HR Admin | open resignation | the answer is not theirs to give |
+| `lc_initiate_termination` | HR Admin, company CEO or CTO, not own | active employee | always a person's decision |
+| `lc_save_terms` | HR Admin, not own | case not scheduled | notice basis is unclear |
+| `lc_submit_for_approval` | HR Admin | termination with a version | |
+| `lc_decide_termination` | all-companies CEO or CTO, not subject, initiator or HR reviewer | waiting | |
+| `lc_record_communication` | HR Admin | confirmed | the message carries internal reasons |
+| `lc_employee_answer` | the person; HR for refusal, no response, external delivery, and written agreement of someone who cannot sign in | current version | the written agreement is not in hand |
+| `lc_open_non_renewal` | HR Admin, not own | latest fixed-term version with an end date | the decision not to renew has not been made |
+| `lc_set_cover` | HR Admin, not own | open or scheduled resignation | the cover is not authorised |
+| `lc_record_return_hours` | HR Admin, not own | a Poland part-day note | the hours are not known |
+| `lc_request_withdrawal` / `lc_decide_withdrawal` | the person / HR Admin | open or scheduled | |
+| `lc_close` / `lc_schedule` | HR Admin | not scheduled / ready | schedule changes employment and access |
+| `lc_mark_handover` | direct manager, cover or HR Admin | arrangements exist | |
+| `lc_report_return` | the person, manager or HR Admin | approved leave that has started | the first day back is not known |
+| `lc_verify_return` | HR Admin who did not confirm it, not own | waiting for HR | returns days to balances |
+| `lc_separate_old_balance` | HR Admin, not own | rehired, not reconciled; oldest period first, including one that ended with no Annual Leave | Finance has not been told; the figure is uncertain (a confirmation or a later period's reconciliation since: HR enters the figure and reason; row 110 records the balance before and after, no Finance step) |
+| `lc_record_pay_review` | Finance of the company, not own | open review | the pay effect is not known |
+| Reads `lc_cases`, `lc_return_queue`, `lc_pay_review_list` | as the database decides; a confidential case is absent for everyone else | | |
+
+## Rows 109 to 111 (local proposal): actions. None is an approved tool for an AI worker.
+| Function | Who | Changes | Stop and ask / retry |
+|---|---|---|---|
+| `ic_register`, `ic_amend` | HR Admin | term version, contract, access | stop and ask; stale version refused |
+| `ic_finance_review` | Finance | note | |
+| `ic_recommend` | direct supervisor | a recommendation only | |
+| `ic_prepare_conversion` | HR Admin | prepared case | stop and ask |
+| `ic_decide_conversion` | independent CEO / CTO | employment, pay, probation | stop and ask; repeat is replayed |
+| `ic_recovery_exception`, `_verify` | HR Admin; Finance | a record; pays nothing | |
+| `ic_retry_conversion` (approved, not in force) | HR Admin | applies the approved employment, pay and contract | stop and ask; repeat is replayed |
+| `ic_return_conversion` | HR Admin | withdraws an approval that is not in force | stop and ask; stale version refused |
+| `ic_process_due` | service | notices | repeat-safe |
+| `payroll_decide_conversion_split` | Finance | two pay lines | stop and ask; repeat keeps one of each |
+| `payroll_release_statements` | Finance, founders, never own | employees can see pay | stop and ask; repeat releases nothing twice |
+| `rpt_report` (file or print), `rpt_log_download` | by role | writes the download log | exports personal data: stop and ask |
+

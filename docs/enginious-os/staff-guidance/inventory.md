@@ -32,6 +32,7 @@ Equipment that is out with no return date is listed under No return date; it is 
 2. Under Do now press the button on a job: Prepare equipment, Pick items, Send equipment, Receive return, Receive transfer, Check availability or Inspect.
 3. Read Waiting on someone else: a shortage says how many are missing and who acts; a transfer you sent says which warehouse has to receive it.
 4. Use Scan a label to look a unit up. Scanning never changes stock.
+5. Press Equipment requests beside the Today heading to see the list of all requests.
 
 ## Prepare, pick and send a job
 - id: inventory-job-pick-send
@@ -62,7 +63,7 @@ Receive starts from what was sent and is still out, so nothing is typed again. Y
 1. Open the job from Today with Receive return, or open the job and choose Receive.
 2. Tick each unit that is back and choose its condition; type how many counted items came back.
 3. Read the line beside the button, for example 2 returned, 1 available, 1 held for inspection, 1 still out. If a project is archived and equipment is still out, it is listed in the Return form as "archived, equipment still out" only for people who can read that project; otherwise receive it from the request in Today, or scan the unit.
-4. Press Receive return, check the list and confirm.
+4. Press Receive return, check the list and confirm. When everything sent is back, Still out shows 0. If it was already received on another screen, you are told it has already been returned and nothing is recorded again: reload the page. If the page says the return history or stock could not be loaded, do not assume nothing is out: reload.
 5. To clear a held unit, open it from Today under Do now with Inspect, press Inspect on the unit, and record its condition.
 
 ## Return equipment to a different warehouse, or with no return date

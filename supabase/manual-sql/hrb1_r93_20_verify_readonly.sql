@@ -5,6 +5,8 @@
 -- Rows 14 to 17 and 21 describe the things the recovery file switches off; in the SWITCHED_OFF state they PASS when they are off exactly as that file leaves them.
 -- Row 8 reads each function's stored access list and compares every API role (PUBLIC, anon, authenticated, service_role) with the intended list: it does not sample.
 -- Row 13 is NOT the R0A verdict. For R0A run the unchanged r0a_20_verify_readonly.sql (8 rows, each must read OK). A successful run of THIS file is not a pass: read each row.
+-- Row 24 reads the rehire rule as it is installed: the rule of this update up to update 107, or the rule of update 108 once it is complete. A half-installed
+-- mix (for example this migration run again after update 108) is a FAIL: run update 108 and the later updates again, in file-name order, then this file.
 -- Row 1 says PASS only when the migration is installed and in force. After hrb1_r93_90_forward_recovery.sql it says SWITCHED OFF (the other rows still
 -- describe what is present); run migration 20270126000500 again to switch back on, and row 1 says PASS again.
 with s as (
@@ -183,10 +185,27 @@ union all select 22, 'check', 'the five session helpers and the private-fields r
              and (select count(*) from pg_proc p where p.oid in (to_regprocedure('public.has_role_any_scope(app_role)'), to_regprocedure('public.current_employee_id()'), to_regprocedure('public.employee_private_fields(uuid)'))
                      and p.prosrc like '%_hr_last_admin_continuity%') = 0 then 'PASS' else 'FAIL' end,
        'pay_session_active, session_account_active, has_role, has_role_any_scope, current_employee_id, employee_private_fields'
-union all select 24, 'check', 'rehire (round 2): access is held until the new period has started and its access review is recorded; the earlier period''s Annual days are kept out of the available figure while isolated; days carried into the new period need a different HR Admin from the one who confirmed the balance',
+union all select 24, 'check', 'rehire (round 2): access is held until the new period has started and its access review is recorded; the earlier period''s Annual days are kept out of the available figure while isolated; through update 107 days carried into the new period need a different HR Admin from the one who confirmed the balance, and from update 108 the earlier balance is separated first and nothing is carried',
        case when (select state from s) = 'NOT_INSTALLED' then 'FAIL'
             when (select count(*) from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'employment_periods' and c.column_name in ('annual_reconciliation_entry_ids', 'annual_carried_days')) = 2
-                 and (select p.prosrc like '%A different HR Admin from the one who confirmed the balance must record this reconciliation%' from pg_proc p where p.oid = to_regprocedure('public.hr_reconcile_period_balance(uuid,text)'))
+                 -- One of two complete implementations, told apart by what the database holds, never by a version number. Anything in between is a FAIL.
+                 and (select case
+                        -- through update 107: days carried into the new period need a second HR Admin, and nothing of update 108 is present
+                        when not exists (select 1 from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'employment_periods' and c.column_name = 'balance_separated_at')
+                             and not exists (select 1 from pg_proc x where x.pronamespace = 'public'::regnamespace and x.proname = 'lc_separate_old_balance')
+                        then p.prosrc like '%A different HR Admin from the one who confirmed the balance must record this reconciliation%'
+                        -- from update 108: the earlier balance must be separated first and nothing is carried; the reason and who recorded it are kept
+                        else (select count(*) from information_schema.columns c where c.table_schema = 'public' and c.table_name = 'employment_periods' and c.column_name in ('balance_separated_at', 'separated_annual_days', 'separated_recovery_days')) = 3
+                             and (select count(*) from pg_proc x where x.pronamespace = 'public'::regnamespace and x.proname = 'lc_separate_old_balance') = 1
+                             and p.prosrc not like '%A different HR Admin from the one who confirmed%'
+                             and p.prosrc like '%if p.balance_separated_at is not null then%'
+                             and p.prosrc like '%annual_carried_days = 0 where id = p.id%'
+                             and p.prosrc like '%Separate the earlier balance first: nothing is carried into the new period.%'
+                             and p.prosrc !~ 'annual_carried_days\s*=\s*[^0\s]'
+                             and p.prosrc like '%_hr_exit_reason(p_note)%'
+                             and p.prosrc like '%annual_reconciliation_note = v_note%'
+                             and p.prosrc like '%annual_reconciled_by = auth.uid()%'
+                      end from pg_proc p where p.oid = to_regprocedure('public.hr_reconcile_period_balance(uuid,text)'))
                  and (select p.prosrc like '%payment_not_tracked%' from pg_proc p where p.oid = to_regprocedure('public._hr_annual_isolated_days(uuid)'))
                  and ((select state from s) = 'SWITCHED_OFF'
                       or (select p.prosrc like '%access_review_required and p.access_reviewed_at is null%' and p.prosrc like '%p.rehire_start_date >%' from pg_proc p where p.oid = to_regprocedure('public._hr_access_held()')))

@@ -4,7 +4,7 @@ import type { InventoryContext } from "./context";
 import type { RequestModel } from "./planning-data";
 import { createClient } from "@/lib/supabase/server";
 import { loadRequestModels } from "./planning-data";
-import { loadHeld } from "./stock";
+import { loadHeldRead } from "./stock";
 import { countedHeldFromEquipment, heldTotals, requestItemTotals, withCountedZeros, type ItemTotals } from "./workspace";
 
 /**
@@ -18,8 +18,9 @@ export async function resolveProjectHeld(
 ): Promise<{ held: Map<string, number> | null; unclear: Set<string> }> {
   if (hasInvCapability(ctx.grants, p.companyId, "warehouse") || hasInvCapability(ctx.grants, p.companyId, "view_stock")) {
     try {
-      const rows = await loadHeld(ctx, { companyId: p.companyId, projectId: p.projectId });
-      return { held: withCountedZeros(heldTotals(rows), p.models), unclear: new Set() };
+      const read = await loadHeldRead(ctx, { companyId: p.companyId, projectId: p.projectId });
+      // A part answer is not evidence of zero (nor of any figure): the screen then says the holdings could not be loaded.
+      return { held: read.complete ? withCountedZeros(heldTotals(read.rows), p.models) : null, unclear: new Set() };
     } catch (e) {
       console.error("[inventory] project holdings failed", e);
       return { held: null, unclear: new Set() };

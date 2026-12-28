@@ -5,6 +5,7 @@ import { startTransition, useActionState, useMemo, useState } from "react";
 import { createEmployee, type CreateEmployeeState } from "@/lib/actions/employeeOnboarding";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ContractTermFields } from "@/components/hr/contract-term-fields";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
@@ -29,16 +30,20 @@ export function NewEmployeeForm({
   countries,
   departments = [],
   managers = [],
+  initialCompanyId = "",
 }: {
   companies: OnboardingCompany[];
   countries: { code: string; name: string }[];
   departments?: OnboardingDepartment[];
   managers?: OnboardingManager[];
+  initialCompanyId?: string;
 }) {
   const [state, formAction, pending] = useActionState(createEmployee, initialState);
   const [employeeId] = useState(() => crypto.randomUUID());
-  const [companyId, setCompanyId] = useState("");
+  const [companyId, setCompanyId] = useState(initialCompanyId);
   const [managerId, setManagerId] = useState("");
+  const [intern, setIntern] = useState(false);
+  const [internPaid, setInternPaid] = useState("yes");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [basicSalary, setBasicSalary] = useState("");
@@ -95,7 +100,7 @@ export function NewEmployeeForm({
               <Label htmlFor={countryMissing ? "countryCode" : "countryDisplay"}>Country</Label>
               {countryMissing ? (
                 <>
-                  <Select id="countryCode" name="countryCode" defaultValue="" required className="h-11">
+                  <Select key={company.id} id="countryCode" name="countryCode" defaultValue="" required className="h-11">
                     <option value="">Choose the employee&apos;s country</option>
                     {countries.map((c) => (
                       <option key={c.code} value={c.code}>
@@ -147,7 +152,7 @@ export function NewEmployeeForm({
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="hireDate">Hire date *</Label>
+                <Label htmlFor="hireDate">{intern ? "Internship start *" : "Hire date *"}</Label>
                 <Input id="hireDate" name="hireDate" type="date" required className="h-11" />
               </div>
               <div className="space-y-1.5">
@@ -161,7 +166,7 @@ export function NewEmployeeForm({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="departmentId">Department</Label>
-                <Select id="departmentId" name="departmentId" defaultValue="" className="h-11">
+                <Select key={company.id} id="departmentId" name="departmentId" defaultValue="" className="h-11">
                   <option value="">None</option>
                   {companyDepartments.map((d) => (
                     <option key={d.id} value={d.id}>
@@ -171,15 +176,55 @@ export function NewEmployeeForm({
                 </Select>
                 {companyDepartments.length === 0 ? <p className="text-sm text-muted-foreground">This company has no departments yet. Add one in People &amp; Access, then choose it on the profile.</p> : null}
               </div>
-              <SearchCombobox id="managerPicker" name="managerId" label="Manager" options={managerOptions} value={managerId} onChange={setManagerId} placeholder="Search by name or number" emptyText={() => "No one in this company matches."} />
+              <SearchCombobox key={company.id} id="managerPicker" name="managerId" label="Manager" options={managerOptions} value={managerId} onChange={setManagerId} placeholder="Search by name or number" emptyText={() => "No one in this company matches."} />
             </div>
+          </fieldset>
+
+          <fieldset className="space-y-4 rounded-md border border-border p-4">
+            <legend className="px-1 text-sm font-medium">Internship</legend>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input type="checkbox" name="intern" value="1" checked={intern} onChange={(e) => setIntern(e.target.checked)} className="h-4 w-4" />
+              <span>This person is joining as an intern</span>
+            </label>
+            {intern ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="internEnd">Internship end *</Label>
+                  <Input id="internEnd" name="internEnd" type="date" required className="h-11" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="internPaid">Paid or unpaid *</Label>
+                  <Select id="internPaid" name="internPaid" value={internPaid} onChange={(e) => setInternPaid(e.target.value)} className="h-11">
+                    <option value="yes">Paid</option>
+                    <option value="no">Unpaid</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="internSchedule">Schedule *</Label>
+                  <Select id="internSchedule" name="internSchedule" defaultValue="full_time" className="h-11">
+                    <option value="full_time">Full time</option>
+                    <option value="part_time">Part time</option>
+                    <option value="flexible">Flexible</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="internScheduleNote">Days and hours</Label>
+                  <Input id="internScheduleNote" name="internScheduleNote" maxLength={300} className="h-11" />
+                </div>
+                <p className="text-sm text-muted-foreground sm:col-span-2">
+                  Choose the supervisor as Manager above: it is required. Access ends by itself after the end date, employment does not. An intern has no paid Annual Leave unless a law or contract requires it (record that on the profile), and no salary advance or loan.
+                  {internPaid === "yes" ? " The monthly stipend is entered under pay below." : " No pay is recorded for an unpaid internship."}
+                </p>
+              </div>
+            ) : null}
           </fieldset>
 
           <details className="rounded-md border border-border p-4">
             <summary className="cursor-pointer text-sm font-medium">Contract and pay now (optional)</summary>
             <div className="mt-4 space-y-4">
               <p className="text-sm text-muted-foreground">Anything left out stays on the employee&apos;s setup list.</p>
-              <div className="grid gap-4 sm:grid-cols-3">
+              {intern ? <p className="text-sm text-muted-foreground">The internship dates make the contract, so no contract is chosen here.</p> : null}
+              <div className={intern ? "hidden" : "grid gap-4 sm:grid-cols-3"}>
                 <div className="space-y-1.5">
                   <Label htmlFor="contractType">Contract type</Label>
                   <Select id="contractType" name="contractType" defaultValue="" className="h-11">
@@ -195,14 +240,11 @@ export function NewEmployeeForm({
                   <Input id="contractStartDate" name="contractStartDate" type="date" className="h-11" />
                   <p className="text-sm text-muted-foreground">Empty means the hire date.</p>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="noticePeriodDays">Notice period (days)</Label>
-                  <Input id="noticePeriodDays" name="noticePeriodDays" type="number" defaultValue={30} min={0} className="h-11" />
-                </div>
+                <ContractTermFields />
               </div>
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className={intern && internPaid === "no" ? "hidden" : "grid gap-4 sm:grid-cols-3"}>
                 <div className="space-y-1.5">
-                  <Label htmlFor="basicSalary">Basic salary</Label>
+                  <Label htmlFor="basicSalary">{intern ? "Monthly stipend" : "Basic salary"}</Label>
                   <Input id="basicSalary" name="basicSalary" type="number" min={0} step={0.01} value={basicSalary} onChange={(e) => setBasicSalary(e.target.value)} className="h-11" />
                 </div>
                 <div className="space-y-1.5">

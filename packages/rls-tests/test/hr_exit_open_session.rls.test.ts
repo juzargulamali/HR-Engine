@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2, row 93 (migration 20270126000500): what an ALREADY OPEN session can still do after HR's explicit access cutoff and after an emergency suspension,
 // WITHOUT any navigation. Every probe below is a direct API call with the person's still-valid token (the harness runs it as `authenticated` with that person's JWT
@@ -115,6 +116,7 @@ describe("An already open session after the access cutoff and after an emergency
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Aurora Test Trading', 'AE', 'AED'), ('${CO.b}', 'Borealis Test Works', 'AE', 'AED');

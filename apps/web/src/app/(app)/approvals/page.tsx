@@ -29,6 +29,7 @@ import { LeaveSecondReviews, loadLeaveSecondReviews } from "./leave-second-revie
 import { LeavePayDifferences, loadLeavePayDifferences } from "./leave-pay-differences-section";
 import { PayrollSendExceptions, loadPayrollSendExceptions, type PayrollSendExceptionsLoad } from "./payroll-send-exceptions-section";
 import { ExecutiveLeaveNotices, loadExecutiveLeaveNotices } from "./executive-leave-notices";
+import { ResignationNotices, loadResignationNotices } from "./resignation-notices";
 import { LeaveAdvanceRechecksForHr, loadLeaveAdvanceRechecksForHr } from "./leave-advance-recheck-section";
 import { RecoveryCreditsWaitingOnHr, loadRecoveryCreditsWaitingOnHr } from "./recovery-credits-waiting";
 import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from "./leave-change-section";
@@ -426,6 +427,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   const leavePayDifferences = await loadLeavePayDifferences(supabase);
   // Round 2 (Q13): this person's unread notices that an all-companies CEO or CTO's own leave was processed when sent. For information only.
   const executiveLeaveNotices = await loadExecutiveLeaveNotices(supabase, session.userId);
+  const resignationNotices = await loadResignationNotices(supabase, session.userId);
   const leaveAdvanceRechecks = await loadLeaveAdvanceRechecksForHr(supabase);
   // Round 2: Recovery Leave days of the HR Admin's companies that cannot be used or expire until HR has reviewed them (on hold, or with no date).
   const recoveryCreditsWaiting = await loadRecoveryCreditsWaitingOnHr(supabase);
@@ -581,6 +583,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     (personalCorrections.state === "absent" || (personalCorrections.state === "ok" && personalCorrections.mine.length === 0)) &&
     (leaveWaitingOnHr.state === "absent" || (leaveWaitingOnHr.state === "ok" && leaveWaitingOnHr.rows.length === 0)) &&
     executiveLeaveNotices.state === "ok" && // a failed read of the notices is said on the page, never beside "Nothing waiting"
+    resignationNotices.state === "ok" &&
     (recoveryCreditsWaiting.state === "absent" || (recoveryCreditsWaiting.state === "ok" && recoveryCreditsWaiting.rows.length === 0)) &&
     leaveChangesEmpty(leaveChanges) &&
     leaveApprovals.length === 0 &&
@@ -656,6 +659,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       <LeavePayDifferences load={leavePayDifferences} />
       <PayrollSendExceptions load={payrollSendExceptions} />
       <ExecutiveLeaveNotices load={executiveLeaveNotices} />
+      <ResignationNotices load={resignationNotices} />
       <LeaveAdvanceRechecksForHr load={leaveAdvanceRechecks} />
       <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} />
       {(workOnLeave ?? []).length > 0 ? <WorkOnLeaveConfirmations rows={workOnLeave ?? []} /> : null}
@@ -681,7 +685,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
               <TableBody>
                 {leaveApprovals.map((a) => {
                   const request = requestById.get(a.entity_id)!;
-                  const insufficientBalance = hasInsufficientBalance(request);
+                  // A kind of leave with no balance of its own (unpaid, sick) has nothing to be short of.
+                  const insufficientBalance = impactById.get(request.id)?.position.kind !== "none" && hasInsufficientBalance(request);
                   return (
                     <TableRow key={a.id} id={`request-${request.id}`} className="scroll-mt-16">
                       <TableCell>{employeeName(request.employee_id)}</TableCell>
@@ -727,7 +732,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         </div>
                       </TableCell>
                       <TableCell>
-                        <DecisionButtons approvalId={a.id} />
+                        <DecisionButtons approvalId={a.id} reasonRequired />
                       </TableCell>
                     </TableRow>
                   );

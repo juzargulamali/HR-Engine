@@ -3,6 +3,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // Phase 2b (leave-policy-configuration), correction round: Recovery Leave
 // earning is now approval-gated (Line Manager, then HR Admin) — neither
@@ -46,6 +47,7 @@ describe("Phase 2b row-level security: overnight recovery credit + termination f
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
 
     await db.seed(`
       insert into auth.users (id, email) values
