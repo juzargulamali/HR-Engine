@@ -8,6 +8,80 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (Batch 4 pause and resume of exit processing) | PR #150 (draft; not pushed) | **owner packs only: no migration or app change**
+* Before: the only switch-off (`hrb1_r93_90`) replaced the access helpers, removing the exit cutoff, rehire-review and (row 109) internship holds while in force, and had no safe way back from row 105 on.
+* Now: `hrb1_r93_91` / `_92` pause and resume automatic exit processing on the schema through row 111 only, leaving those holds in place; they act only on exactly recognised definitions. `hrb1_r93_90` refuses from row 105 on. `hrb1_r93_20` row 1 distinguishes PAUSED, an unsupported switch-off and a lost row 105 exit preview. The row 105, 108 and 109 preflights stop while processing is off.
+* **Unsupported:** rows 105 to 110; repair of a replayed database. **Hosted status:** not applied; on hold. **Required CI:** not run. **Production:** not verified.
+* This supersedes the "release hold" wording of the entry below (kept as history).
+
+### 2026-12-29 (Row 93 replay: test boundary and operator warning) | PR #150 (draft; this commit not pushed) | **no migration, app or database behaviour change**
+* PR #150 `rls-policies` failed 2 tests: the row 93 owner-pack block replayed `20270126000500` over the full schema, which puts older definitions back. The block now runs on the schema before row 105, without later-only fixtures.
+* New tests: a replay through row 107 passes every row 93 check yet restores the old exit preview; on the full schema a switch-off flags only check 1 and keeps the later rules; rows 108 to 111 run again after a replay do not restore row 105.
+* Comments in the three `hrb1_r93_*` files, the install-order guide and the ledger now say not to replay row 93 from row 105 on. No executable SQL changed. **Release hold:** no proven switch-on on such a database. **Hosted status:** not applied. **Required CI:** not run for this commit. **Production:** not verified.
+
+### 2026-12-28 (Batch 4 release rehearsal corrections) | no pull request (LOCAL, branch `claude/batch-4-release`) | **no new migration; installed migrations and Stage C unchanged**
+* HR leave confirmation failed for everyone once row 109 met the row 55c column restriction: the screen selected the new `employment_start_date`. It now asks `ic_entitlement_exceptions()` for the one person; a failed read saves nothing. An intern without a mandatory entitlement, or a date before a converted intern's start, is prepared as zero, which is what the database calculates.
+* Separating a rehired person's earlier balance could not be done from the screen (dropped inputs, wrongly reported as update 108 missing). All four inputs are always sent; the reviewed balance is required.
+* The row 108 back-out now refuses while rows 109 to 111 are installed.
+* `privbd_20` checks the new column is restricted; `privbd_00` lists it as intentionally restricted.
+* **Why it was missed:** no test or journey drove the confirmation action against a real database after row 109. **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
+### 2026-12-28 (Batch 4 reports, targeted correction) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `2d9f254`) | **local proposal row 111, edited in place while unpublished**
+* The monthly management summary counted an employee with no attendance exception as one exception day. It now counts only dated exceptions, once per person and date; none shows 0.
+* Owner: download permissions unchanged; loan repayment recording deferred to the Finance module.
+* **Tests:** `hr_reports_history.rls.test.ts` (four cases added). **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
+### 2026-12-28 (Batch 4 internships and reports, correction round 2) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `de71223`) | **local proposal rows 109 to 111, edited in place while unpublished**
+* Daily run reports converted, expired and failed truthfully; an approved conversion that fails stays visible with Try again and Return to preparation. An unpaid internship converted mid-month pays only the salary portion. A later paid or unpaid change cannot reprice worked time.
+* Reports: money totals by status and currency; leave and Recovery attributed to employment periods; attendance includes early return, cutoff and register corrections; movements and summary read historical periods.
+* A kind of leave with no balance of its own is no longer flagged "Insufficient balance" on Approvals.
+* Row 93 read-only verification recognises the complete row 108 rule and refuses partial states. No installed migration changed.
+* **Files updated in `docs/enginious-os/`:** this entry, people HR internships and reports, action catalogue, 05, staff guidance (people), JARVIS knowledge; `docs/launch-refinement-install-order.md`.
+* **Tests:** `hr_internship`, `hr_reports`, `hr_reports_history`, `hr_batch4_i_and_r_packs`, `hr_row93_verify_compat` (database); cron route, approvals page, report model (web).
+* **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
+### 2026-12-28 (Batch 4 internships, Reports & Statements) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `0eea90c`) | **local proposal rows 109 to 111**
+* Summary: internships as part of the employee record (terms, restrictions, expiry, conversion, completion, stipend); HR alone states the older Annual Leave figure; ten reports with scoped Excel, PDF and print copies, download log and explicit payroll statement release; one Reports & Statements menu entry and profile shortcuts.
+* Migrations: `20270126002100`, `20270126002200`, `20270126002300`; packs `batch4_i_and_r_00/05/20` and three `_90_rollback` files.
+* Files updated in `docs/enginious-os/`: new `modules/people-hr-internships-and-reports.md`, coverage index HR-173 to HR-182, action catalogue, workflows wording, staff guidance (people), 02, 05, README.
+* Hosted status: not applied. Production not verified.
+* Tests added or changed: `packages/rls-tests/test/hr_internship.rls.test.ts`, `hr_reports.rls.test.ts`, `hr_batch4_i_and_r_packs.rls.test.ts`, `hr_lifecycle_period_isolation.rls.test.ts`, web report model, navigation, headcount route, payroll page and cron route tests.
+
+### 2026-12-28 (Batch 4 lifecycle, period attribution exception) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `dc8c04f`) | **local proposal row 108, edited in place while unpublished**
+* The profile now offers the oldest period still to be separated, so an empty earlier period cannot trap the one holding days.
+* A later period's reconciliation no longer hides an earlier period's booking, settles it, answers a Finance retry for it, or lets its figure be taken from the new balance without HR and Finance stating it. Nothing is rewritten at install.
+* Tests: `hr_lifecycle_period_isolation.rls.test.ts` (4) and a local profile check.
+
+### 2026-12-28 (Batch 4 employee lifecycle, correction round 2) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `f6e8e46`) | **local proposal row 108, edited in place while unpublished**
+* Contract renewal keeps probation and access; explicit fixed-term non-renewal; a changed contract stops an obsolete scheduled end. Resignations: direct manager or recorded cover, both all-companies executives informed. Agreement is bound to the arrangements shown and the access time is kept and enforced. Recovery-first and Annual-returned-first confirmed with both examples. Half-day returns are consistent; Poland part days go to HR. Earlier periods are separated one by one without absorbing later entries. Late leave changes feed the existing pay difference, exception and adjustment flow. Forms keep what was typed.
+* Approvals has a new information card **Resignations recorded** for the all-companies CEO and CTO (their notice had no screen before). A failed half-day read on Attendance or My Leave now says it could not load.
+* **Migrations:** `20270126002000_hr_employment_lifecycle.sql` (`hrb4_108_*`; preflight now checks earlier files one by one).
+* **Files updated in `docs/enginious-os/`:** this entry, `03`, `04`, `05`, people HR workflows (24), action catalogue (9), coverage index (12), staff guidance (people), JARVIS knowledge; `docs/launch-refinement-install-order.md`.
+* **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
+### 2026-12-27 Dubai (Batch 4 employee lifecycle) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `941cb56`) | **local proposal row 108**
+* HR: contract notice and probation recorded, never assumed; resignation and confidential termination cases with HR arrangements, employee confirmation and one independent all-companies CEO or CTO; employment can no longer be ended without a ready case; early return from leave (report, manager, HR); exit-leave record covers Recovery and mixed bookings; rehire starts both balances at zero and keeps the earlier figure; a late leave change holds that payroll month until Finance records the outcome.
+* **Migrations:** `20270126002000_hr_employment_lifecycle.sql` (`hrb4_108_*`).
+* **Files updated in `docs/enginious-os/`:** this entry, `02`, `03`, `04`, `05`, people HR workflows (24), action catalogue (9), coverage index (12), staff guidance (people), JARVIS knowledge; `docs/launch-refinement-install-order.md`.
+* **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
+### 2026-12-27 Dubai (Batch 4 / R3 focused correction, round 2) | no pull request (LOCAL, on top of `b8e6601`) | **local proposal rows 104 and 105 revised**
+* **Released dates after a rehire** no longer count anywhere: new column `leave_requests.employment_ended_on`, one effective-range rule, overlap constraint and nine readers updated, web readers updated, no cancel or change on a released booking.
+* **Rehires already on record with a zero earlier balance** are put on the Annual Leave hold at install (preflight rows 7 to 9, verify rows 8 to 10).
+* **Recovery Leave on any part of a booking** holds it, also when wholly after the last day; a later missing calendar re-holds a checked record.
+* **Days-taken record:** a late retry of an earlier save or an older tab can no longer replace a newer record; a Finance retry re-checks current state.
+* **Client inputs:** Save racing Record received or Decide deadlocked; same lock order now.
+* **Not applied hosted; CI not run; Production not verified.** Docs: this entry, `05`, people HR workflows, staff guidance (people), projects delivery plan, install-order guide.
+
+### 2026-12-27 Dubai (Batch 4 / R3 consolidated correction) | no pull request (LOCAL, branch `claude/serene-albattani-miozwy` from merge `11c4fbf7`, not committed) | **local proposal rows 104 to 107**
+* Projects: a stale client-input edit is refused at once, keeps the draft and requires reading the saved version (104, `20270126001600`).
+* HR: leave booked across or after a last day is recorded by HR and checked by a different Finance person before exit leave figures or a new balance are released (105, `…001700`); plain Annual Leave hold message; reason and history for changed manual attendance entries, required reason to reject leave (106, `…001800`).
+* Equipment and Sales: zero outstanding after a complete read of a full return; clearer repeat-return refusal; bottom-bar focus clearance; checklist keeps input after a dropped connection; long file names wrap; stale Microsoft success cleared; checklist file history and superseded-approval timeline entry (107, `…001900`).
+* Navigation: Attendance, Payroll and Letters share one company choice per signed-in session (never by name); empty-company card opens Add employee; My Day awaiting-first-response opens the filtered list; Tracker next action wraps on phones; Equipment requests button on Inventory Today. UAE Sales `not_required`: verified locally, no code change; setting it is the owner's step.
+* One existing test expectation changed on purpose: `payroll/page.test.tsx` no longer expects the first company by name when nothing was chosen. Existing test set-up changed (no expectation removed) for the required reasons in `phase3` and `phase4`.
+* **Hosted status:** not applied. **Required CI:** not run (nothing pushed). **Production:** not verified.
+* **Files updated in `docs/enginious-os/`:** this entry, `02`, `03`, `04`, `05`, `README.md`, module references (projects delivery plan and action catalogue, people HR set, inventory, sales), staff guidance, and `docs/launch-refinement-install-order.md`.
+
 ### 2026-12-27 Dubai (PR #149 compatibility pass: owner verify and rollback packs know row 103) | no pull request (LOCAL, branch `claude/session-b-pr149-compat` on `6a6ddcb5`) | no migration change, no runtime change
 * **Cause of the three owner-rollback failures.** One: the FM1 verify pack names every `fm1_` function exactly and flagged the row 103 function as unlisted; the FM1 rollback pack did not drop it.
 * **Change.** `fm1_20_verify_readonly.sql`: the function list is unchanged (so it reads the same on row 92 alone) and one separate check accepts exactly two states: row 103 absent, or installed completely with its intended rights; any other state is a `MISMATCH` naming the part. `fm1_90_rollback.sql`: drops the row 103 function as well. Installation guidance now separates full FM1 removal from recovery of the new web build, names the supported order (92, then 103; 102 before or after) and the conditions to switch moves back on.
@@ -1582,3 +1656,5 @@ Tests added: `packages/rls-tests/test/proj-handover-parties.rls.test.ts` (11), `
 * Hosted status: not applied / applied and verified (owner-reported, date) / not applicable.
 * Tests added or changed: paths, and whether the browser flows were re-run (commit SHA).
 ```
+
+

@@ -103,6 +103,12 @@ export default async function NewLeaveRequestPage() {
     : !contactsRes.error && Array.isArray(contactsRes.data) && contactsRes.data.every((n) => typeof n === "string" && n.trim() !== "") ? (contactsRes.data as string[]) : null;
   if (hrContacts === null) console.error("[leave] the HR contacts could not be loaded", contactsRes.error);
 
+  // P2: an earlier employment period still to be reviewed holds Annual Leave. Same three answers as above: not installed, could not be read, yes or no.
+  const holdRes = await supabase.rpc("my_annual_leave_hold");
+  const annualHold: boolean | null | undefined = holdRes.error && (holdRes.error.code === "42883" || holdRes.error.code === "PGRST202") ? undefined
+    : !holdRes.error && typeof holdRes.data === "boolean" ? holdRes.data : null;
+  if (annualHold === null) console.error("[leave] the Annual Leave hold could not be read", holdRes.error);
+
   return (
     <Card className="max-w-2xl">
       <CardHeader>
@@ -121,6 +127,7 @@ export default async function NewLeaveRequestPage() {
             today={today}
             recoveryUsable={recoveryUsable}
             hrContacts={hrContacts}
+            annualHold={annualHold}
             // Q11: Poland counts leave by scheduled hours. The app has no validated hours method, so a half-day request is kept for HR and is never approved or charged (20270126000600); it is said, not hidden.
             partDayNote={employee?.country_code === "PL" ? "In Poland leave is counted by scheduled hours. The app does not calculate hours yet, so a half-day request cannot be approved here: it is kept for HR and nothing is taken from your balance. Send whole days, or speak to HR about a part-day." : undefined}
           />

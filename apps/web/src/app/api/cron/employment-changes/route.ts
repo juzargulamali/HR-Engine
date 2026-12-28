@@ -18,7 +18,7 @@ import { isAuthorizedCronRequest } from "@/lib/cron/auth";
  * when the employee's own country calendar has passed the last day, and access is removed at the recorded cutoff instant. Each exit is processed on its own, exactly once however often
  * this runs. The two halves are independent: a failure in one never stops the other, and either makes the run a 500. For every account the database has just deactivated this route
  * places the sign-in block (the same block People & Access uses); a block that could not be placed is a failure of the run and is listed, and the account is inactive in the database
- * regardless. An exit whose account could not be deactivated (it is the only active holder of something) is reported (`accessBlocked`) and waits for a person: it is listed under HR Alerts.
+ * regardless. The same run also calls ic_process_due (row 109): it applies an approved internship conversion on its date and notifies HR once that an internship has ended undecided. An exit whose account could not be deactivated (it is the only active holder of something) is reported (`accessBlocked`) and waits for a person: it is listed under HR Alerts.
  */
 export const dynamic = "force-dynamic";
 
@@ -71,15 +71,41 @@ async function processExits(admin: Admin) {
   return out;
 }
 
+interface InternResult { conversions_applied?: number; expired_notified?: number; failures?: { case_id: string; sqlstate?: string }[] }
+
+/**
+ * Approved internship conversions that are due, and HR's one notice of an ended internship. A database without update 109 has none. A failed conversion is named
+ * by its case only: the database's own wording is logged here and never returned. HR sees the case under Alerts and on the profile. Never throws.
+ */
+async function processInterns(admin: Admin) {
+  try {
+    const { data, error } = await admin.rpc("ic_process_due" as never);
+    if (error) {
+      const code = (error as { code?: string }).code ?? "";
+      if (["42883", "PGRST202"].includes(code)) return { errors: [] as string[] };
+      console.error("[cron] internship run failed", code, error.message);
+      return { errors: ["The internship run did not complete."] };
+    }
+    const r = (data ?? {}) as InternResult;
+    const failures = (r.failures ?? []).map((f) => ({ caseId: f.case_id }));
+    if (failures.length > 0) console.error("[cron] internship conversions not applied", r.failures);
+    return { converted: r.conversions_applied ?? 0, failed: failures.length, failures, expiredNotified: r.expired_notified ?? 0, errors: [] as string[] };
+  } catch (e) {
+    console.error("[cron] internship run failed", e instanceof Error ? e.message : e);
+    return { errors: ["The internship run did not complete."] };
+  }
+}
+
 export async function GET(request: Request) {
   if (!isAuthorizedCronRequest(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const admin = createAdminClient();
   const { data, error } = await admin.rpc("apply_due_employment_changes");
   const exits = await processExits(admin);
-  const exitsFailed = !exits.ran || exits.failed > 0 || exits.signInBlockFailed.length > 0;
+  const interns = await processInterns(admin);
+  const exitsFailed = !exits.ran || exits.failed > 0 || exits.signInBlockFailed.length > 0 || interns.errors.length > 0 || ("failed" in interns && (interns.failed ?? 0) > 0);
   // The whole call failed (the function is not installed, or the database could not be reached): nothing ran, and that is a failure too.
-  if (error) return NextResponse.json({ ranAt: new Date().toISOString(), applied: 0, skipped: 0, conflicts: 0, failed: 0, failures: [], held: [], errors: [error.message], exits }, { status: 500 });
+  if (error) return NextResponse.json({ ranAt: new Date().toISOString(), applied: 0, skipped: 0, conflicts: 0, failed: 0, failures: [], held: [], errors: [error.message], exits, interns }, { status: 500 });
 
   const r = (data ?? {}) as ApplyResult;
   const body = {
@@ -92,6 +118,7 @@ export async function GET(request: Request) {
     failures: r.failures ?? [],
     errors: [] as string[],
     exits,
+    interns,
   };
   return NextResponse.json(body, { status: body.failed > 0 || exitsFailed ? 500 : 200 });
 }

@@ -13,7 +13,7 @@ type Result = { data?: unknown; error?: { message: string } | null };
 const EXITS_OK: Result = { data: { ran_at: "2026-11-17T00:45:00Z", effects_applied: 0, access_removed: 0, deactivated_user_ids: [], access_blocked: [], failed: 0, failures: [] } };
 /** `result` answers the job and pay applier; `exits` answers the exit run (HR Batch 1), healthy and empty unless a test says otherwise. */
 function admin(result: Result, exits: Result = EXITS_OK, ban: { error: { message: string } | null } | (() => never) = { error: null }) {
-  const rpc = vi.fn(async (name: string, _args?: Record<string, unknown>) => ({ data: null, error: null, ...(name === "hr_process_due_exits" ? exits : result) }));
+  const rpc = vi.fn(async (name: string, _args?: Record<string, unknown>) => ({ data: null, error: null, ...(name === "ic_process_due" ? { data: { conversions_applied: 0, expired_notified: 0, failures: [] } } : name === "hr_process_due_exits" ? exits : result) }));
   const from = vi.fn();
   const updateUserById = vi.fn(async (_id: string, _attrs: Record<string, unknown>) => (typeof ban === "function" ? ban() : ban));
   vi.mocked(createAdminClient).mockReturnValue({ rpc, from, auth: { admin: { updateUserById } } } as never);
@@ -36,8 +36,8 @@ describe("GET /api/cron/employment-changes", () => {
     const a = admin({ data: { ran_at: "2026-11-17T00:45:00Z", applied: 3, skipped: 1, conflicts: 0, failed: 0, held: [], failures: [] } });
     const res = await GET(req());
     expect(res.status).toBe(200);
-    expect(a.rpc).toHaveBeenCalledTimes(2);
-    expect(a.rpc.mock.calls).toEqual([["apply_due_employment_changes"], ["hr_process_due_exits"]]);
+    expect(a.rpc).toHaveBeenCalledTimes(3);
+    expect(a.rpc.mock.calls).toEqual([["apply_due_employment_changes"], ["hr_process_due_exits"], ["ic_process_due"]]);
     expect(a.updateUserById).not.toHaveBeenCalled();
     expect(await res.json()).toMatchObject({ applied: 3, skipped: 1, conflicts: 0, failed: 0, errors: [] });
   });
@@ -63,6 +63,31 @@ describe("GET /api/cron/employment-changes", () => {
     const res = await GET(req());
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ applied: 0, failed: 0, errors: ["Could not find the function public.apply_due_employment_changes"] });
+  });
+
+  // Row 109: the job's own result names are conversions_applied, expired_notified and failures.
+  it("reports the true internship counts for a mixed run as a failure, without the database's wording", async () => {
+    const a = admin({ data: { applied: 0, skipped: 0, conflicts: 0, failed: 0, held: [], failures: [] } });
+    const answers = a.rpc.getMockImplementation()!;
+    a.rpc.mockImplementation(async (name: string) => (name === "ic_process_due"
+      ? { data: { conversions_applied: 1, expired_notified: 2, failures: [{ case_id: "c-1", sqlstate: "23514", message: "secret detail" }] }, error: null }
+      : answers(name)));
+    const res = await GET(req());
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.interns).toEqual({ converted: 1, failed: 1, failures: [{ caseId: "c-1" }], expiredNotified: 2, errors: [] });
+    expect(JSON.stringify(body)).not.toContain("secret detail");
+  });
+
+  it("an internship run that cannot complete says so plainly, and a database without update 109 is not a failure", async () => {
+    for (const [error, status, errors] of [[{ message: "secret detail", code: "XX000" }, 500, ["The internship run did not complete."]], [{ message: "missing", code: "PGRST202" }, 200, []]] as const) {
+      const a = admin({ data: { applied: 0, skipped: 0, conflicts: 0, failed: 0, held: [], failures: [] } });
+      const answers = a.rpc.getMockImplementation()!;
+      a.rpc.mockImplementation(async (name: string) => (name === "ic_process_due" ? ({ data: null, error } as never) : answers(name)));
+      const res = await GET(req());
+      expect(res.status).toBe(status);
+      expect((await res.json()).interns).toEqual({ errors });
+    }
   });
 
   // HR Batch 1, row 93: due employment exits ride on the same run.

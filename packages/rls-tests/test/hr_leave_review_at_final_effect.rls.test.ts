@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_PL, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 leave QA (Q12), row 94, against a real Postgres. Fictional data only.
 // THE REQUIRED REVIEW IS ENFORCED AT FINAL EFFECT, from the payroll coverage and facts as they are THEN, not only from the reviews that
@@ -74,6 +75,7 @@ async function confirmedAnnual(p: Person, figure: number) {
 beforeAll(async () => {
   await db.setup();
   await fx.setupDatabase();
+  await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
   hr = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
   hr2 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
   finance = await newPerson(COMPANY_AE, "AE", ["finance"]);

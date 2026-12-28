@@ -8,6 +8,7 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { computeSetup, remainingSteps } from "@/lib/hr/setup";
 import type { ActionState } from "./companies";
+import { contractTermColumns, contractTermSchema } from "@/lib/hr/contractTerms";
 
 /** What the form gets back when the employee was NOT created: the sentence to show. */
 export interface CreateEmployeeState extends ActionState {
@@ -36,14 +37,20 @@ const createEmployeeSchema = z.object({
   // Contract: started only when a type is chosen ("Add later" is the empty choice).
   contractType: z.preprocess(blank, z.enum(["permanent", "fixed_term", "probation", "contractor"]).optional()),
   contractStartDate: optionalDate,
-  noticePeriodDays: z.preprocess(blank, z.coerce.number().int().min(0).default(30)),
+  ...contractTermSchema,
+  // Internship: the terms are recorded right after the person, and make the contract.
+  intern: z.preprocess(blank, z.literal("1").optional()),
+  internEnd: optionalDate,
+  internPaid: z.preprocess(blank, z.enum(["yes", "no"]).optional()),
+  internSchedule: z.preprocess(blank, z.enum(["full_time", "part_time", "flexible"]).optional()),
+  internScheduleNote: z.preprocess(blank, z.string().trim().max(300).optional()),
   // Pay: started only when a basic salary is entered.
   basicSalary: z.preprocess(blank, z.coerce.number().positive("Basic salary must be more than zero.").optional()),
   otherAllowance: optionalNumber(0),
   salaryCurrency: z.preprocess(blank, z.string().trim().length(3, "Enter the currency as a 3-letter code.").optional()),
 });
 
-const WHAT: Record<string, string> = { contract: "contract", pay: "pay", balances: "balances" };
+const WHAT: Record<string, string> = { contract: "contract", pay: "pay", balances: "balances", terms: "internship terms" };
 
 /**
  * Creates the employee once and opens their profile. The employee row is written first, under the id the form generated; contract and pay are
@@ -56,6 +63,17 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
   const parsed = createEmployeeSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form and try again." };
   const d = parsed.data;
+  // notice and probation live on the contract: typed without one, they would be dropped without a word
+  if (!d.contractType && (d.noticePeriodDays !== undefined || d.probationChoice !== undefined)) return { error: "Choose the contract type to record the notice or probation, or leave both empty and add the contract later." };
+
+  if (d.intern) {
+    if (!d.internEnd || !d.internPaid || !d.internSchedule) return { error: "Enter the internship end date, paid or unpaid, and the schedule." };
+    if (d.internEnd <= d.hireDate) return { error: "The internship ends after it starts." };
+    if (!d.managerId) return { error: "Choose the intern's supervisor as Manager." };
+    if (d.internPaid === "no" && d.basicSalary !== undefined) return { error: "An unpaid internship has no pay. Clear the amount, or choose Paid." };
+    // the internship dates make the contract
+    d.contractType = undefined;
+  }
 
   const session = await getCurrentSession();
   if (!session) return { error: "Sign in again to continue." };
@@ -93,6 +111,7 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
     job_title: d.jobTitle ?? null,
     department_id: d.departmentId ?? null,
     manager_id: d.managerId ?? null,
+    ...(d.intern ? { employment_type: "intern" as const } : {}),
   });
 
   if (employeeError) {
@@ -113,13 +132,19 @@ export async function createEmployee(_prev: CreateEmployeeState, formData: FormD
   let contractSaved = false;
   let paySaved = false;
 
+  if (d.intern) {
+    const { error } = await supabase.rpc("ic_register" as never, { p_employee_id: d.employeeId, p_start: d.hireDate, p_end: d.internEnd, p_paid: d.internPaid === "yes", p_schedule: d.internSchedule, p_schedule_note: d.internScheduleNote ?? null } as never);
+    if (error) failed.push("terms");
+    else contractSaved = true;
+  }
+
   if (d.contractType) {
     const { error } = await supabase.from("employment_contracts").insert({
       employee_id: d.employeeId,
       contract_type: d.contractType,
       // Left empty, the contract starts on the hire date: the same date is not typed twice.
       start_date: d.contractStartDate ?? d.hireDate,
-      notice_period_days: d.noticePeriodDays,
+      ...contractTermColumns(d),
       version_no: 1,
       created_by: user.id,
     });

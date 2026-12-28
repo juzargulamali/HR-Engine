@@ -1,17 +1,20 @@
 import Link from "next/link";
-import { canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
+import { canPreparePayrollRun, canViewPayrollExport, hasRole } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { NewPayrollRunForm } from "./new-payroll-run-form";
+import { PayReviews, loadPayReviews } from "./pay-reviews";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ClickableRow } from "@/components/workspace/clickable-row";
 import { RememberList } from "@/components/workspace/list-memory";
 import { AccessNotice } from "@/components/os/access-notice";
 import { LoadError } from "@/components/workspace/states";
-import { CompanyChooser, pickCompany } from "@/components/workspace/company-chooser";
+import { CompanyChooser, CompanyNotice } from "@/components/workspace/company-chooser";
+import { resolveWorkCompany } from "@/lib/company/work-company-server";
+import { redirect } from "next/navigation";
 
 export const metadata = { title: "Payroll" };
 
@@ -51,7 +54,18 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
     return <AccessNotice title="Payroll">You do not have access to payroll. Payroll export is restricted to HR Admin, Finance, CEO, and CTO of a company.</AccessNotice>;
   }
   const requested = (await searchParams)?.company;
-  const company = pickCompany(viewable, requested)!;
+  const { company, refused, remember } = await resolveWorkCompany(supabase, session, viewable, requested);
+  // The company is written into the address, so this page (and a form left open on it) stays on it whatever is chosen in another tab.
+  if (company && !requested && viewable.length > 1) redirect(`/payroll?company=${company.id}`);
+  if (!company) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-semibold">Payroll runs</h1>
+        <CompanyChooser companies={viewable} selectedId={null} basePath="/payroll" remember={remember} />
+        <CompanyNotice refused={refused} shown={null} what="its payroll runs" />
+      </div>
+    );
+  }
   // An HR Admin of the company starts a run (payroll roles, row 96 B10); Finance checks it, the CEO or CTO approves it.
   const canPrepare = canPreparePayrollRun(session.grants, company.id);
 
@@ -62,6 +76,8 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
     .eq("company_id", company.id)
     .order("period_year", { ascending: false })
     .order("period_month", { ascending: false });
+
+  const payReviews = await loadPayReviews(supabase, company.id);
 
   return (
     <div className="space-y-6">
@@ -76,7 +92,8 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
         </p>
       </div>
 
-      <CompanyChooser companies={viewable} selectedId={company.id} basePath="/payroll" />
+      <CompanyChooser companies={viewable} selectedId={company.id} basePath="/payroll" remember={remember} />
+      {refused ? <CompanyNotice refused shown={company.legal_name} what="its payroll runs" /> : null}
 
       {canPrepare ? (
         <Card className="max-w-md">
@@ -84,10 +101,12 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
             <CardTitle>Start a new run for {company.legal_name}</CardTitle>
           </CardHeader>
           <CardContent>
-            <NewPayrollRunForm companyId={company.id} />
+            <NewPayrollRunForm key={company.id} companyId={company.id} />
           </CardContent>
         </Card>
       ) : null}
+
+      <PayReviews rows={payReviews} companyId={company.id} canRecord={hasRole(session.grants, "finance", { companyId: company.id })} />
 
       {!canPrepare ? (
         <p className="max-w-3xl text-sm text-muted-foreground" data-testid="who-starts">A run is started by an HR Admin of {company.legal_name}. Runs waiting for your check or approval are also listed in Approvals.</p>

@@ -723,7 +723,7 @@ describe("Phase 3 row-level security: leave, ledgers, deduction priority, approv
       // run in that same transaction (after switching identity back to the
       // requester), not as a separate asUser() call.
       await db.asUser(USER_MANAGER, async (query) => {
-        await query("select decide_leave_approval($1, 'rejected', null)", [approvalId]);
+        await query("select decide_leave_approval($1, 'rejected', 'Cover is needed that day')", [approvalId]);
 
         await actAs(query, USER_REPORT);
         await expect(query("select cancel_leave_request($1)", [requestId])).rejects.toThrow(/can no longer be cancelled/);

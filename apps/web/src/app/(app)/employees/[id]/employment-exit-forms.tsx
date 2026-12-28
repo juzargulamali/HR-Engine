@@ -279,8 +279,8 @@ export function RehireForm({ employeeId, employeeName, lastDay, annualBalance, h
       <ul className="list-disc space-y-1 ps-5 text-sm" data-testid="rehire-effects">
         <li>Recovery Leave forfeited when the earlier period ended is not given back.</li>
         <li>
-          {annualBalance === null ? "The Annual Leave balance from the earlier period could not be read here; if one remains it is held back." : annualBalance === 0 ? "No Annual Leave balance remains from the earlier period." : `The Annual Leave balance from the earlier period (${annualBalance} ${Math.abs(annualBalance) === 1 ? "day" : "days"}) is held back and marked “payment not tracked: HR and Finance to reconcile”.`}
-          {annualBalance === 0 ? "" : " Nothing is cleared or paid automatically, and Annual Leave cannot be booked until it is reconciled."}
+          {annualBalance === null ? "The Annual Leave balance from the earlier period could not be read here; if one remains it is held back." : annualBalance === 0 ? "No Annual Leave balance remains from the earlier period." : `The Annual Leave balance from the earlier period (${annualBalance} ${Math.abs(annualBalance) === 1 ? "day" : "days"}) stays with that period, marked “payment not tracked: HR and Finance to reconcile”.`}
+          {annualBalance === 0 ? "" : " Nothing is cleared, carried over or paid automatically. The result of the rehire says whether it holds new Annual Leave."}
         </li>
         <li>{hasAccount ? "The account is not reactivated and no earlier role or module access is restored. A System Administrator reviews access in People & Access and records the review first." : "No sign-in account is linked. One is invited in People & Access as for a new joiner."}</li>
         <li>Pay, contract and manager for the new period are recorded on the Employment and Compensation tabs as usual.</li>

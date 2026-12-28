@@ -91,3 +91,13 @@ describe("company-first onboarding", () => {
     expect((screen.getByLabelText("First name *") as HTMLInputElement).value).toBe("Riya");
   });
 });
+
+describe("a company preselected by its card", () => {
+  it("opens on that company with its country, currency and departments", () => {
+    render(<NewEmployeeForm companies={companies} countries={countries} departments={departments} managers={managers} initialCompanyId="c-sa" />);
+    expect((screen.getByLabelText("Company") as HTMLSelectElement).value).toBe("c-sa");
+    expect((screen.getByLabelText("Company currency") as HTMLInputElement).value).toBe("SAR");
+    expect((screen.getByLabelText("Department") as HTMLSelectElement).textContent).toContain("Engineering");
+    expect((screen.getByLabelText("Department") as HTMLSelectElement).textContent).not.toContain("Warehouse");
+  });
+});

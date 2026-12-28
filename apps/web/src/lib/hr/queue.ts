@@ -1,4 +1,5 @@
 import { currentVersions, expiryState, EXPIRING_SOON_DAYS } from "./document-types";
+import { caseNextStep, caseStatusLabel, type EmploymentCase, type ReturnQueue } from "./lifecycle";
 
 /**
  * The HR work queue's shared read model. The Alerts page, My Day and the employee profile all read their HR flags from here, so one issue has one status, one set of words and one
@@ -9,10 +10,10 @@ import { currentVersions, expiryState, EXPIRING_SOON_DAYS } from "./document-typ
  *               due_soon       coming up inside its look-ahead, not yet seen
  *               acknowledged   somebody saw it; it stays listed, with the same link, for as long as the source says it is still open
  */
-export type QueueKind = "contract_end" | "probation" | "employee_document" | "identity_document" | "attendance" | "recovery_alert" | "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review";
+export type QueueKind = "contract_end" | "probation" | "employee_document" | "identity_document" | "attendance" | "recovery_alert" | "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review" | "employment_case" | "internship";
 /** The kinds "Mark as seen" exists for. An AI suggestion is decided on its own screen; an overdue exit or scheduled change cannot be acknowledged away, only applied or cancelled; a leave request listed for HR goes when the request is decided or withdrawn. */
-export type AcknowledgeableKind = Exclude<QueueKind, "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review">;
-export const isAcknowledgeable = (kind: QueueKind): kind is AcknowledgeableKind => kind !== "ai_suggestion" && kind !== "employment_exit" && kind !== "scheduled_change" && kind !== "leave_review";
+export type AcknowledgeableKind = Exclude<QueueKind, "ai_suggestion" | "employment_exit" | "scheduled_change" | "leave_review" | "employment_case" | "internship">;
+export const isAcknowledgeable = (kind: QueueKind): kind is AcknowledgeableKind => kind !== "ai_suggestion" && kind !== "employment_exit" && kind !== "scheduled_change" && kind !== "leave_review" && kind !== "employment_case" && kind !== "internship";
 export type QueueState = "needs_action" | "due_soon" | "acknowledged";
 
 /** Contracts and probation use the Alerts page's existing 30-day horizon; documents use the profile's existing 60-day look-ahead. */
@@ -30,6 +31,8 @@ export const KIND_LABEL: Record<QueueKind, string> = {
   employment_exit: "End of employment",
   scheduled_change: "Job or pay change",
   leave_review: "Leave request for HR",
+  employment_case: "Resignation or employment case",
+  internship: "Internship",
 };
 
 /** The groups a person thinks in (HR says "documents", not "employee documents and identity documents"). The Alerts filter and My Day's HR rows use the same groups and words. */
@@ -44,6 +47,8 @@ export const QUEUE_GROUPS: readonly { value: string; label: string; kinds: reado
   { value: "exits", label: "Ends of employment", kinds: ["employment_exit"] },
   { value: "changes", label: "Overdue job or pay changes", kinds: ["scheduled_change"] },
   { value: "leave", label: "Leave requests for HR", kinds: ["leave_review"] },
+  { value: "cases", label: "Cases and early returns", kinds: ["employment_case"] },
+  { value: "internships", label: "Internships", kinds: ["internship"] },
 ];
 
 export const STATE_LABEL: Record<QueueState, string> = { needs_action: "Needs action", due_soon: "Due soon", acknowledged: "Acknowledged" };
@@ -359,6 +364,60 @@ export function leaveReviewItems(rows: readonly LeaveReviewRow[], c: Ctx, sentOn
     });
   }
   return out;
+}
+
+/**
+ * Open employment cases and early returns that wait for the viewer (database update 108). What a viewer may know about is decided by the database;
+ * a confidential case never reaches anyone else's list. Nothing here can be acknowledged away: it goes when the step is taken.
+ */
+export function employmentCaseItems(cases: readonly EmploymentCase[], returns: ReturnQueue["to_verify"], c: Ctx): QueueItem[] {
+  const out: QueueItem[] = [];
+  for (const k of cases) {
+    if (!["open", "awaiting_approval", "approved", "communicated"].includes(k.status) || !(k.viewer.hr || k.viewer.can_decide) || !c.employees.has(k.employee_id)) continue;
+    const w = who(c, k.employee_id);
+    out.push({
+      key: `employment_case:${k.id}`, kind: "employment_case", sourceId: k.id, sourceDate: k.notice_date, ...w,
+      issue: `${k.kind === "resignation" ? "Resignation" : "Termination (confidential)"}: ${caseStatusLabel(k).toLowerCase()}. ${caseNextStep(k)}`,
+      dueDate: k.proposed_last_day ?? null, days: k.proposed_last_day ? daysBetween(c.today, k.proposed_last_day) : null, urgency: "attention", state: "needs_action",
+      actsNext: k.viewer.can_decide ? "You (CEO or CTO)" : actsNext(c.viewer, w.companyId, w.companyName), canAcknowledge: false, href: `/employment?employee=${k.employee_id}`, actionLabel: "Open the case",
+    });
+  }
+  for (const r of returns) {
+    if (!c.employees.has(r.employee_id)) continue;
+    const w = who(c, r.employee_id);
+    out.push({
+      key: `employment_case:return:${r.change_id}`, kind: "employment_case", sourceId: r.change_id, sourceDate: r.first_day_back, ...w,
+      issue: `Early return confirmed by the manager: verify it (first day back ${r.first_day_back}, ${r.unused_days} unused day(s))`,
+      dueDate: r.first_day_back, days: daysBetween(c.today, r.first_day_back), urgency: "attention", state: "needs_action", actsNext: actsNext(c.viewer, w.companyId, w.companyName), canAcknowledge: false, href: "/leave", actionLabel: "Verify the return",
+    });
+  }
+  return out;
+}
+
+/** One row of ic_queue (row 109): the database decides who sees which item. */
+export interface InternQueueRow { kind: "expiring" | "expired" | "recommendation" | "conversion_decision" | "stipend_review" | "recovery_exception" | "conversion_failed"; source_id: string; employee_id: string; date: string | null; stage: number | null }
+
+const INTERN_ISSUE: Record<InternQueueRow["kind"], (r: InternQueueRow, days: number | null) => string> = {
+  expiring: (r, days) => `Internship ${whenPhrase(days ?? 0, "end")}: extend, convert or complete it (${r.stage ?? 30}-day reminder)`,
+  expired: () => "Internship ended with no decision. Their own access is stopped; employment has not been ended. Extend, convert or complete it",
+  recommendation: () => "A supervisor recommended a change to this internship: HR to prepare or return it",
+  conversion_decision: () => "Internship conversion waiting for an independent CEO or CTO",
+  stipend_review: () => "Exceptional stipend waiting for Finance review",
+  recovery_exception: () => "Recovery exception waiting for Finance to verify it",
+  conversion_failed: () => "An approved internship conversion is not in force yet. Nothing about the person changed: try again, or return it to preparation",
+};
+
+export function internshipItems(rows: readonly InternQueueRow[], c: Ctx): QueueItem[] {
+  return rows.filter((r) => c.employees.has(r.employee_id)).map((r) => {
+    const days = r.date ? daysBetween(c.today, r.date) : null;
+    const w = who(c, r.employee_id);
+    const next = r.kind === "conversion_decision" ? "CEO or CTO" : r.kind === "stipend_review" || r.kind === "recovery_exception" ? "Finance" : actsNext(c.viewer, w.companyId, w.companyName);
+    return {
+      key: `internship:${r.kind}:${r.source_id}`, kind: "internship" as const, sourceId: r.source_id, sourceDate: r.date, ...w, issue: INTERN_ISSUE[r.kind](r, days), dueDate: r.date, days,
+      urgency: r.kind === "expired" || r.kind === "conversion_failed" ? "overdue" as const : r.kind === "expiring" ? "due_soon" as const : "attention" as const,
+      state: r.kind === "expiring" ? "due_soon" as const : "needs_action" as const, actsNext: next, canAcknowledge: false, href: `/employees/${r.employee_id}#internship`, actionLabel: "Open the internship",
+    };
+  });
 }
 
 /** Everything but the pieces a builder fills in itself. */

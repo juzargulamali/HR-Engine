@@ -17,3 +17,10 @@ describe("My Day sales card follow-up links", () => {
     expect(html).toMatch(/href="\/sales\/follow-ups"[^>]*>.*?1 follow-up overdue/);
   });
 });
+
+describe("My Day sales card: awaiting a first response", () => {
+  it("opens the list with the count's own scope: mine, open, awaiting, every company", () => {
+    const html = renderToStaticMarkup(<SalesPipeline result={data({ noFirstResponse: 2 }) as never} />);
+    expect(html).toContain('href="/sales/opportunities?company=all&amp;owner=me&amp;status=open&amp;need=no_first_response"');
+  });
+});

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { payrollDecideSql } from "../src/payrollFixtures";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2, row 96 part B (QA round 2, section 2, R0E Q24/Q25/Q27): a change of the records between generating the draft,
 // the Finance review, submission and approval must not carry an out-of-date amount into an approved run or its reconciliation file.
@@ -68,6 +69,7 @@ const payFrom = (employee: string, from: string, basic: number, other: number | 
 
 beforeAll(async () => {
   await db.setup();
+  await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
   const emp = (id: string, no: string, last: string) => `('${id}', 'CH-${no}', '${A}', 'AE', 'Fictional', '${last}', '2024-01-01')`;
   await db.seed(`
     insert into auth.users (id, email) values ${Object.values(U).map((u) => `('${u}', '${u}@example.test')`).join(",")};

@@ -181,11 +181,16 @@ export function buildNavModules(grants: readonly RoleGrant[], options: NavOption
     { href: "/attendance-clock", label: "My Attendance Clock", iconKey: "clock" },
     ...(isHr ? [] : [{ href: "/attendance", label: "My Attendance", iconKey: "attendance" as const }]),
     { href: "/leave", label: "My Leave", iconKey: "leave" },
+    { href: "/employment", label: "Resignation & cases", iconKey: "profile" },
     { href: "/reimbursements", label: "My Reimbursements", iconKey: "reimbursements" },
     ...(isHr ? [] : [{ href: "/letters", label: "My Letters", iconKey: "letters" as const }]),
     ...(options.inventory?.isEmployee === true ? [{ href: "/inventory/mine", label: "My Equipment", iconKey: "inventory" as const }] : []),
     { href: "/performance", label: "My Performance", iconKey: "performance" },
   ];
+  // Reports & Statements is ONE entry: under People & HR for the people who have that module, under Me for everyone else. The page and the database decide what it shows.
+  const reportsLink: NavLinkData = { href: "/reports", label: "Reports & Statements", iconKey: "audit" };
+  const hasPeopleModule = (["line_manager", "hr_admin", "finance", "ceo", "cto"] as const).some((role) => hasRoleAnyScope(grants, role)) || options.hasDirectReports === true;
+  if (!hasPeopleModule) meLinks.push(reportsLink);
   modules.push({ id: "me", label: "Me", iconKey: "profile", href: "/profile", sections: [{ label: "Me", links: meLinks }] });
 
   // "People & HR": company-level screens only, for people who hold something there: a manager (the role or any direct report), HR, Finance,
@@ -202,6 +207,7 @@ export function buildNavModules(grants: readonly RoleGrant[], options: NavOption
     ...(showAlertsLink ? [{ href: "/alerts", label: "Alerts", iconKey: "alerts" as const }] : []),
     ...(isHr ? [{ href: "/letters", label: "Letters", iconKey: "letters" as const }] : []),
     ...(showPayrollLink ? [{ href: "/payroll", label: "Payroll", iconKey: "payroll" as const }] : []),
+    ...(hasPeopleModule ? [reportsLink] : []),
   ];
   if (workflowLinks.length > 0) peopleSections.push({ label: "Workflow", links: workflowLinks });
   const organisationLinks: NavLinkData[] = [

@@ -11,6 +11,8 @@ import { employeeNumberErrorMessage } from "@/lib/hr/employee-number";
 import type { ActionState } from "./companies";
 import { refusalOf, sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 import { isRealCalendarDate } from "@/lib/calendar-date";
+import { contractTermColumns, contractTermSchema } from "@/lib/hr/contractTerms";
+import { plainError } from "@/lib/hr/lifecycle";
 
 /** createEmployee moved to employeeOnboarding.ts (company-first, retry-safe create). */
 
@@ -339,7 +341,7 @@ const addContractVersionSchema = z.object({
   contractType: z.enum(["permanent", "fixed_term", "probation", "contractor"]),
   startDate: z.string().min(1),
   endDate: z.string().optional(),
-  noticePeriodDays: z.coerce.number().int().min(0).default(30),
+  ...contractTermSchema,
   // Poland Annual Leave entitlement is prorated by this fraction (1.0 =
   // full-time). Harmless for every other country — the domain calculators
   // only read it for Poland.
@@ -374,7 +376,7 @@ export async function addContractVersion(_prevState: ActionState, formData: Form
       contract_type: d.contractType,
       start_date: d.startDate,
       end_date: d.endDate || null,
-      notice_period_days: d.noticePeriodDays,
+      ...contractTermColumns(d),
       version_no: d.nextVersionNo,
       fte_fraction: d.fteFraction,
       created_by: user.id,
@@ -383,7 +385,7 @@ export async function addContractVersion(_prevState: ActionState, formData: Form
     .single();
 
   if (insertError || !newVersion) {
-    return { error: insertError?.message ?? "Could not save the new contract version." };
+    return { error: insertError ? plainError(insertError, insertError.message ?? "Could not save the new contract version.") : "Could not save the new contract version." };
   }
 
   if (d.currentContractId) {

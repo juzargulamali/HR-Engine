@@ -21,6 +21,14 @@ export const REASON_WORDS: Record<string, string> = {
   exit_scheduled_before_period: "An exit is recorded with a last day before this period and has not been applied",
   pay_change_scheduled_not_applied: "A pay change dated in or before this period is recorded and not yet in force",
   hand_entered_pay_before_pay_change: "The pay record changed after a pay line was entered by hand",
+  unpaid_internship: "Unpaid internship: no pay",
+  stipend_not_set: "Paid internship with no stipend recorded",
+  converted_during_period: "Converted from intern to employee during this period: Finance records the stipend part and the salary part",
+  converted_from_unpaid_internship: "Converted from an unpaid internship during this period: Finance records the salary part only",
+  internship_ends_during_period: "The internship ends during this period",
+  internship_expired: "The internship ended before this period with no decision",
+  unpaid_leave_for_stipend: "Approved unpaid leave in this period affects the stipend",
+  stipend_awaiting_finance: "Exceptional stipend not yet reviewed by Finance",
 };
 
 export const NOTE_WORDS: Record<string, string> = {

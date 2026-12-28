@@ -13,18 +13,31 @@ import { OpenFileButton } from "./quick-actions";
 import { isPickerBusy, markPickerBusy, releasePicker, requestPicker } from "./file-picker-slot";
 import { CRM_FILE_ACCEPT, useCrmUpload } from "./use-crm-upload";
 import type { FileRequest, FileRequestState } from "@/lib/crm/file-requests-data";
+import type { FileHistoryEntry } from "@/lib/crm/file-request-history";
+import { formatDateTime } from "@/components/sales/format";
+import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 const STATE_LABEL: Record<FileRequestState, string> = { awaiting_client: "Missing", received: "Received", needs_revision: "Needs a revision", not_needed: "Not needed" };
 const KINDS: [string, string][] = [["client_brief", "Client brief"], ["purchase_order", "Purchase order"], ["technical_drawing", "Technical drawing"], ["site_photos", "Site photos"], ["other", "Other"]];
 const PICKER_BUSY = "A file is still being added. Wait for it to finish, then add another.";
 const NEXT: Record<FileRequestState, string> = { awaiting_client: "Chase the client", received: "Nothing to do", needs_revision: "Ask the client for a revised copy", not_needed: "Nothing to do" };
 
-export function FileChecklistList({ opportunityId, requests, canEdit, files, filesFailed = false, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false, closed = false }: {
-  opportunityId: string; requests: FileRequest[]; canEdit: boolean; /** The enquiry is closed: nobody is pointed at updating it. */ closed?: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean; /** "file" is a private file (Open/Download goes through the signed link). */ kind?: string }[]; /** The enquiry's files could not be read: a row's file is then "could not be loaded", never "removed". */ filesFailed?: boolean; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean;
+export function FileChecklistList({ opportunityId, requests, canEdit, files, filesFailed = false, people, personName, currentUserId, cloud = {}, cloudReady = false, cloudFailed = false, closed = false, history = [] }: {
+  opportunityId: string; requests: FileRequest[]; canEdit: boolean; /** The enquiry is closed: nobody is pointed at updating it. */ closed?: boolean; files: { id: string; name: string; purpose?: string | null; cloud?: boolean; /** "file" is a private file (Open/Download goes through the signed link). */ kind?: string }[]; /** The enquiry's files could not be read: a row's file is then "could not be loaded", never "removed". */ filesFailed?: boolean; people: { id: string; name: string }[]; personName: Record<string, string>; currentUserId: string; cloud?: Record<string, string>; cloudReady?: boolean; /** The Microsoft state read failed: say so; never look empty or current. */ cloudFailed?: boolean; /** Which file was on each row, who changed it and when; null when it could not be loaded. */ history?: FileHistoryEntry[] | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState(""); const [kind, setKind] = useState("client_brief");
-  const [pending, start] = useTransition();
+  const [pendingT, start] = useTransition();
+  // A save whose reply was lost has an unknown result: the person stays here with what they typed, and nothing more is saved until the page has been re-read from the server.
+  const held = useWritesHeld();
+  const pending = pendingT || held;
+  const [interrupted, setInterrupted] = useState<string | null>(null);
+  const interruptedText = useInterruptedText(interrupted);
+  const unconfirmed = interrupted ? interruptedText ?? `The result could not be confirmed, so ${interrupted} may or may not have been recorded. Reload the page and check the list before trying again.` : null;
+  const attempt = async (what: string, run: () => Promise<void>, onThrow?: () => void) => {
+    setError(null); setInterrupted(null);
+    try { await run(); } catch { onThrow?.(); setInterrupted(what); }
+  };
   // One picker on the page: the row's "Attach file" and the "Add file" entry share a slot (file-picker-slot.ts). A file in flight is never closed or swapped.
   const [openRow, setOpenRow] = useState<string | null>(null);
   const closeRow = () => { if (isPickerBusy("row")) return; releasePicker("row"); setOpenRow(null); };
@@ -37,15 +50,17 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, fil
   const setRowBusy = useCallback((b: boolean) => markPickerBusy("row", b), []);
   useEffect(() => () => releasePicker("row"), []);
   // Every change names the row (its id) and the revision this screen is showing. If someone else changed or removed the row meanwhile, the database refuses, the message says so and the page shows the latest.
-  const save = (r: FileRequest, state: FileRequestState, nextAction?: string) => start(async () => { setError(null); const res = await saveFileRequest({ opportunityId, requestId: r.id, expectedRevision: r.revision, state, nextAction }); if (res.error) setError(res.error); });
+  const save = (r: FileRequest, state: FileRequestState, nextAction?: string) => start(() => attempt("your change", async () => { const res = await saveFileRequest({ opportunityId, requestId: r.id, expectedRevision: r.revision, state, nextAction }); if (res.error) setError(res.error); }));
   return (
     <div className="space-y-3" data-testid="file-checklist">
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
+      {unconfirmed ? <Alert variant="warning" role="alert" data-testid="checklist-unconfirmed">{unconfirmed}</Alert> : null}
       {filesFailed ? <Alert variant="warning" role="status" data-testid="files-read-failed">The enquiry&apos;s files could not be loaded, so attached files are not shown and no existing file can be chosen. Nothing was changed. Reload the page to try again.</Alert> : null}
+      {history === null ? <Alert variant="warning" role="status" data-testid="file-history-failed">The history of attached files could not be loaded. Nothing was changed. Reload the page to try again.</Alert> : null}
       {requests.length === 0 ? <p className="text-sm text-muted-foreground">No documents are being collected yet.{canEdit ? " Add the ones you need from the client." : " The enquiry owner can add them."}</p> : (
-        <ul className="divide-y rounded-md border">
+        <ul className="grid grid-cols-1 divide-y rounded-md border">
           {requests.map((r) => (
-            <li key={r.id} className="space-y-1.5 p-3 text-sm" data-testid={`request-${r.kind}`}>
+            <li key={r.id} className="min-w-0 space-y-1.5 p-3 text-sm [overflow-wrap:anywhere]" data-testid={`request-${r.kind}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium">{r.label} <Badge variant={r.state === "received" ? "secondary" : r.state === "needs_revision" ? "destructive" : "outline"}>{STATE_LABEL[r.state]}</Badge></p>
                 <p className="text-xs text-muted-foreground">Owner: {r.ownerId ? (r.ownerId === currentUserId ? "You" : personName[r.ownerId] ?? "Former colleague") : "Nobody"}</p>
@@ -64,19 +79,20 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, fil
                   {r.state !== "not_needed" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "not_needed")}>Not needed</Button> : null}
                   {r.state === "not_needed" || r.state === "needs_revision" ? <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => save(r, "awaiting_client")}>Missing</Button> : null}
                   <select aria-label={`Who chases ${r.label}`} className="h-8 rounded-md border bg-background px-2 text-xs" value={r.ownerId ?? ""} disabled={pending}
-                    onChange={(e) => start(async () => { setError(null); const res = await setFileRequestOwner({ opportunityId, requestId: r.id, ownerId: e.target.value || null }); if (res.error) setError(res.error); })}>
+                    onChange={(e) => { const ownerId = e.target.value || null; start(() => attempt("the change of who chases it", async () => { const res = await setFileRequestOwner({ opportunityId, requestId: r.id, ownerId }); if (res.error) setError(res.error); })); }}>
                     {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
-                  <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(async () => { setError(null); const res = await removeFileRequest(opportunityId, r.id, r.revision); if (res.error) setError(res.error); })}>Remove</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => start(() => attempt("the removal", async () => { const res = await removeFileRequest(opportunityId, r.id, r.revision); if (res.error) setError(res.error); }))}>Remove</Button>
                 </div>
               ) : null}
+              <RowHistory entries={history?.filter((h) => h.requestId === r.id) ?? []} label={r.label} who={(id) => (id === null ? "the system" : id === currentUserId ? "you" : personName[id] ?? "a former colleague")} />
               {canEdit && openRow === r.id ? <AddFileToRow opportunityId={opportunityId} request={r} files={files} cloudReady={cloudReady} onBusyChange={setRowBusy} onSaved={() => { markPickerBusy("row", false); releasePicker("row"); setOpenRow(null); }} onError={setError} /> : null}
             </li>
           ))}
         </ul>
       )}
       {canEdit ? (
-        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (!label.trim()) { setError("Name the document."); return; } const submitted = label; setLabel(""); start(async () => { setError(null); const res = await addFileRequest({ opportunityId, label: submitted, kind }); if (res.error) { setError(res.error); setLabel((cur) => cur || submitted); } }); }}>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (pending) return; if (!label.trim()) { setError("Name the document."); return; } const submitted = label; const keep = () => setLabel((cur) => cur || submitted); setLabel(""); start(() => attempt(`"${submitted.trim()}"`, async () => { const res = await addFileRequest({ opportunityId, label: submitted, kind }); if (res.error) { setError(res.error); keep(); } }, keep)); }}>
           <label className="text-xs">Document needed<input aria-label="Document name" className="mt-1 block h-8 w-56 rounded-md border bg-background px-2 text-sm" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={120} placeholder="e.g. Final drawing (Arabic)" /></label>
           <label className="text-xs">Type<select aria-label="Document type" className="mt-1 block h-8 rounded-md border bg-background px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value)}>{KINDS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
           <Button type="submit" size="sm" disabled={pending}>Add to checklist</Button>
@@ -84,6 +100,21 @@ export function FileChecklistList({ opportunityId, requests, canEdit, files, fil
         </form>
       ) : <p className="text-xs text-muted-foreground">Only the enquiry owner or a founder can change this list. Everyone in Sales can read it.</p>}
     </div>
+  );
+}
+
+/** The row's files over time, newest first. Only what was recorded: a row changed before the history existed shows nothing for that time. */
+function RowHistory({ entries, label, who }: { entries: FileHistoryEntry[]; label: string; who: (id: string | null) => string }) {
+  if (entries.length === 0) return null;
+  return (
+    <details className="text-xs" data-testid="file-history">
+      <summary className="w-fit cursor-pointer select-none rounded py-1 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">File history ({entries.length})<span className="sr-only"> for {label}</span></summary>
+      <ol className="mt-1 space-y-1 text-muted-foreground [overflow-wrap:anywhere]">
+        {[...entries].reverse().map((h) => (
+          <li key={h.id}>{h.action === "linked" ? `${h.fileName} linked` : h.action === "replaced" ? `${h.previousFileName} replaced by ${h.fileName}` : `${h.previousFileName} taken off this row`} by {who(h.actorId)} · {formatDateTime(h.at)}</li>
+        ))}
+      </ol>
+    </details>
   );
 }
 
@@ -120,10 +151,10 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-md bg-muted/40 p-2" data-testid="add-file-to-row">
       {mode.mode === "reference" ? <p className="w-full text-xs text-muted-foreground" data-testid="commercial-stays-here">Purchase orders and other commercial files are kept in the normal Sales store, not in Microsoft. Upload it here.</p> : null}
-      <label className="text-xs">Upload a file<input aria-label={`Upload file for ${request.label}`} type="file" accept={CRM_FILE_ACCEPT} disabled={busy || pending} onChange={onFile} className="mt-1 block text-xs" /></label>
+      <label className="min-w-0 max-w-full text-xs">Upload a file<input aria-label={`Upload file for ${request.label}`} type="file" accept={CRM_FILE_ACCEPT} disabled={busy || pending} onChange={onFile} className="mt-1 block w-full max-w-full text-xs" /></label>
       {offered.length > 0 ? (
-        <label className="text-xs">or use a file already on the enquiry
-          <select aria-label={`File received for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attach(e.target.value); }}>
+        <label className="min-w-0 max-w-full text-xs">or use a file already on the enquiry
+          <select aria-label={`File received for ${request.label}`} className="mt-1 block h-8 w-full max-w-full rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attach(e.target.value); }}>
             <option value="">Choose a file</option>
             {offered.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
           </select>
@@ -132,8 +163,8 @@ function AddFileToRow({ opportunityId, request, files, cloudReady, onSaved, onEr
       {cloudReady && mode.mode === "off" ? (cloudList === null
         ? <Button type="button" size="sm" variant="outline" disabled={busy || pending} onClick={loadCloud}>Choose a file saved in the Microsoft folder</Button>
         : cloudList.length === 0 ? <p className="text-xs text-muted-foreground">No attachable files in the Microsoft folder yet. Save the file there, then choose again.</p> : (
-          <label className="text-xs">Saved in the Microsoft folder
-            <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attachCloud(e.target.value); }}>
+          <label className="min-w-0 max-w-full text-xs">Saved in the Microsoft folder
+            <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 w-full max-w-full rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={busy || pending} onChange={(e) => { if (e.target.value) attachCloud(e.target.value); }}>
               <option value="">Choose a file</option>
               {cloudList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
@@ -174,8 +205,8 @@ function MicrosoftAddFile({ opportunityId, request, canAdd, onSaved, onError, on
       <div className="flex flex-wrap items-end gap-2">
         {folder === null ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={loadFolder}>Choose a file from the Microsoft folder</Button>
           : folder.length === 0 ? <p className="text-xs text-muted-foreground">No files in the Microsoft folder yet. Upload one, or save it there, then choose again.</p> : (
-            <label className="text-xs">In the Microsoft folder
-              <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={pending} onChange={(e) => { const c = folder.find((x) => x.id === e.target.value); if (c) select(c.id, c.versionId); }}>
+            <label className="min-w-0 max-w-full text-xs">In the Microsoft folder
+              <select aria-label={`Microsoft folder file for ${request.label}`} className="mt-1 block h-8 w-full max-w-full rounded-md border bg-background px-2 text-xs" defaultValue="" disabled={pending} onChange={(e) => { const c = folder.find((x) => x.id === e.target.value); if (c) select(c.id, c.versionId); }}>
                 <option value="">Choose a file</option>
                 {folder.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>

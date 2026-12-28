@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/auth/session", () => ({ getCurrentSession: async () => state.session }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
+    rpc: async () => ({ data: null, error: null }),   // the download log (row 111)
     auth: { getUser: async () => ({ data: { user: state.user } }) },
     from: () => {
       const chain = { select: (cols: string) => { state.selected = cols; return chain; }, is: () => chain, order: async () => (state.fail ? { data: null, error: { message: "secret detail" } } : { data: state.rows, error: null }) };

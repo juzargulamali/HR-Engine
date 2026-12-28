@@ -51,7 +51,7 @@ export async function loadLeaveTeam(supabase: Client, viewer: { employeeId: stri
       return { data: list.map((r) => ({ employee_id: r.employee_id, balance_days: Number(r.spendable) })) as CompRow[], error: null };
     }),
     // Waiting requests (whatever their dates) and approved leave that has not ended yet.
-    inChunks<RequestRow>(ids, (p) => supabase.from("leave_requests").select("employee_id, status, start_date, end_date").in("employee_id", p).or(`status.in.(submitted,pending_approval),and(status.eq.approved,end_date.gte.${today})`).limit(5000)),
+    inChunks<RequestRow>(ids, (p) => supabase.from("leave_requests").select("employee_id, status, start_date, end_date, employment_ended_on").in("employee_id", p).or(`status.in.(submitted,pending_approval),and(status.eq.approved,end_date.gte.${today})`).limit(5000)),
   ]);
   if (balances === null || comp === null || requests === null) console.error("[leave] part of the team leave figures could not be loaded", { balances: balances === null, comp: comp === null, requests: requests === null });
   const total = count ?? employees.length;

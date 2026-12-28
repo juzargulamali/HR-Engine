@@ -220,22 +220,24 @@ describe("ENGINIOUS OS modules", () => {
     }
   });
 
-  it("Me holds the eight personal pages, labelled as the person's own, and needs no grant", () => {
+  it("Me holds the nine personal pages and, outside People & HR, Reports & Statements, labelled as the person's own, and needs no grant", () => {
     const me = buildNavModules([], { inventory: { grants: [], isEmployee: true } }).find((m) => m.id === "me")!;
     expect(me.sections.flatMap((s) => s.links.map((l) => `${l.label} ${l.href}`))).toEqual([
       "My Profile /profile",
       "My Attendance Clock /attendance-clock",
       "My Attendance /attendance",
       "My Leave /leave",
+      "Resignation & cases /employment",
       "My Reimbursements /reimbursements",
       "My Letters /letters",
       "My Equipment /inventory/mine",
       "My Performance /performance",
+      "Reports & Statements /reports",
     ]);
-    // Without a linked employee record there is no equipment link (the other seven need nothing).
+    // Without a linked employee record there is no equipment link (the other eight need nothing).
     const noRecord = buildNavModules([], { inventory: { grants: [], isEmployee: false } }).find((m) => m.id === "me")!;
     expect(noRecord.sections[0]!.links.map((l) => l.label)).not.toContain("My Equipment");
-    expect(noRecord.sections[0]!.links).toHaveLength(7);
+    expect(noRecord.sections[0]!.links).toHaveLength(9);
   });
 
   it("Company information holds Holidays and Policies for everyone", () => {
@@ -272,7 +274,7 @@ describe("ENGINIOUS OS modules", () => {
       for (const g of [[grant("line_manager")], [grant("hr_admin")], [grant("finance")], [grant("ceo")], [grant("cto")], [grant("sys_admin", null)]]) {
         expect(peopleLabels(g)).toContain("Employees");
       }
-      expect(peopleLabels([grant("employee")], { hasDirectReports: true })).toEqual(["Employees"]);
+      expect(peopleLabels([grant("employee")], { hasDirectReports: true })).toEqual(["Employees", "Reports & Statements"]);
       expect(peopleLabels([grant("employee")], { hasDirectReports: false })).toBeNull();
     });
     it("gives a person who only manages access People & Access and nothing else", () => {

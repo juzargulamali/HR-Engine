@@ -872,7 +872,7 @@ All estimate edits go through `crm_quote_load_editable` (owner/founder, estimate
 | (4) Permissions | Owner/founder |
 | (5) Starting states | Draft estimate; open enquiry |
 | (6) Changes | Header, sections, lines (last write wins; content hash changes) |
-| (7) Side effects | A pending approval bound to the old content is withdrawn when approval is requested again |
+| (7) Side effects | A pending approval bound to the old content is withdrawn when approval is requested again; that withdrawal writes one `approval` timeline entry ("Commercial approval request superseded", with the request, reason and actor; `20270126001900`) |
 | (8) Verify | Reload the estimate page; totals |
 | (9) STOP | No |
 | (10) Retry | Idempotent for the same content; may create a section if a retry runs after a partial failure: read first |
@@ -1451,3 +1451,8 @@ After a handover is submitted, the next steps are Projects screens and functions
 ## Batch 2 notes (2026-12-25, local only)
 * `sales.approval.decide` (generic and estimate path): first decision wins; repeat is a no-op; a conflicting decision is refused with who and when (`crm_decide_approval`, `crm_quote_decide_approval`, row 99). `sales.estimate.request_approval`: a blocked request names the blocking estimate and the editor links to it.
 * `sales.handover.save_and_submit` and the withdraw action: the Sales founder of the company (no Projects grant) may resubmit and withdraw with a reason (row 98). Counts in the catalogue are unchanged (no new action).
+
+### Checklist file history and interrupted add (R3 correction, `20270126001900_sales_file_and_approval_history.sql`)
+
+* **File history** (read only, no action). Every change of the file on a checklist row (linked, replaced, taken off including by Needs revision, or removed with the row) is written by a database trigger to `crm_file_request_history` with the person and time. Members with Sales access to the company read it (`crm_has_access`); no one can write it directly. Shown under each row (`file-checklist-list.tsx`, `lib/crm/file-request-history.ts`); a failed read says it could not load. Nothing before the migration is reconstructed, and the history of a removed row is kept but not shown.
+* **Add to checklist, save, owner and remove** with a dropped connection: the form keeps the typed name and type, says the result is unconfirmed and stays held until the page has been re-read (`useWritesHeld`). Check the list before repeating; a repeated name is refused. The row's attach control does not use this wrapper.

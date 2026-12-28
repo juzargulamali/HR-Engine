@@ -1,6 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { WORK_COMPANY_COOKIE } from "@/lib/company/work-company";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { isDisplayUser, TV_PATH } from "@/lib/operations-tv/gate";
@@ -36,6 +38,11 @@ export async function signIn(_prevState: SignInState, formData: FormData): Promi
   redirect(parsed.data.next && parsed.data.next.startsWith("/") ? parsed.data.next : "/");
 }
 
+/** The company chosen on Attendance, Payroll and Letters ends with the sign-in. (It is also bound to the sign-in, so this is the second guard.) */
+async function forgetWorkCompany(): Promise<void> {
+  try { (await cookies()).delete(WORK_COMPANY_COOKIE); } catch { /* no request cookies to clear */ }
+}
+
 /**
  * The ordinary sidebar/account-page "Sign out" — the UI next to it (see
  * session-controls.tsx: "Sign out" vs. "Sign out of all devices") promises
@@ -48,6 +55,7 @@ export async function signIn(_prevState: SignInState, formData: FormData): Promi
 export async function signOut(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut({ scope: "local" });
+  await forgetWorkCompany();
   redirect("/login");
 }
 
@@ -62,5 +70,6 @@ export async function signOutEverywhere(): Promise<void> {
   const supabase = await createClient();
   await supabase.rpc("log_security_event", { p_action: "all_device_signout_requested" });
   await supabase.auth.signOut({ scope: "global" });
+  await forgetWorkCompany();
   redirect("/login");
 }

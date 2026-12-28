@@ -236,3 +236,54 @@
 **Counts (HR Batch 1 rows).** 48 rows, HR-89 to HR-136: 12 for exits, access and rehire (HR-89 to HR-100), 6 for leave requests (HR-101 to HR-106), 3 for balance changes (HR-107 to HR-109), 7 for Recovery, work on leave, holidays, attendance and the job responses (HR-110 to HR-116), 5 for own records, roles and corrections (HR-117 to HR-121), 4 for the final settlement (HR-122 to HR-125), 8 for payroll, letters, claims, documents and the headcount file (HR-126 to HR-133), 3 added after the correction round for My Leave, Approvals and the leave day review panel (HR-134 to HR-136). Rows HR-25, HR-57 and HR-58 are superseded in part by HR-122 and HR-113 and were not edited. **134 rows in the whole file**: 37 in sections 1 to 6, 25 in section 7 (Phase 2), 24 in section 9, 48 here (45 before the correction round, when the file held 131). Status of all 48: local only, not merged, required CI not run, not applied hosted, not deployed; browser evidence none.
 
 **Totals corrected when this section was added (2026-12-23).** The section 9 count line said "15 here" in its breakdown while stating 24 rows and 86 in the whole file; the breakdown is 37 + 25 + 24 = 86, and "15" was the count before the finish pass added HR-80 to HR-88. Two section headings are both numbered 7 ("Counts" and "Phase 2: the HR work queue") and section 8 sits between them; the numbering is left as it was so that existing references still resolve, and this section takes the next free number, 10. The `README.md` files-table line for this index is corrected in the shared-documents commit.
+
+## 11. Batch 4 R3 corrections (local only; rows 105 and 106; not applied hosted, not deployed)
+
+| Id | Screen or control | Route | Who | Reference | Changes | Evidence |
+|---|---|---|---|---|---|---|
+| HR-153 | Card **Leave across or after the last day**: bookings, Record days taken, Finance check, history; notices on the settlement, Leave tab and exit steps | `/employees/[id]?tab=compensation` | HR Admin records, another person in Finance checks, CEO / CTO read; never the person | W 23.1 | record; one adjustment ledger entry | `DB` (`hr_exit_leave_reconciliation`); local browser run |
+| HR-154 | Annual Leave hold on New leave request, and its read-failure message | `/leave/new` | the person | W 23.2 | none | `Code` (`leave-request-form.test.tsx`); local browser run |
+| HR-155 | Manual daily entry: row labels, Reason for changing, Corrections for this date | `/attendance?manual=1` | HR Admin of the company | W 23.3 | register rows and history | `DB`; `Code` (`bulk-attendance-form.test.tsx`); local browser run |
+| HR-156 | Rejecting a leave request needs a reason | `/approvals` | the step's approver | W 23.4 | decision with reason | `DB`; `Code` (`decision-buttons.test.tsx`); local browser run |
+
+**Counts after this section.** 4 rows, HR-153 to HR-156. **154 rows in the whole file** (150 before).
+
+## 12. Employee lifecycle (row 108; local only; not applied hosted, not deployed)
+
+| Id | Screen or control | Route | Who | Reference | Changes | Evidence |
+|---|---|---|---|---|---|---|
+| HR-157 | Contract notice and probation fields | `/employees/new`, `/employees/[id]?tab=employment` | HR Admin | W 24.1 | contract columns | `Code`; browser (hire) |
+| HR-158 | **Resignation & cases** page: send resignation, own case, Accept & confirm, clarification, withdrawal | `/employment` | the person | W 24.2 | case records | `DB`; browser |
+| HR-159 | Profile Overview: record an outside resignation, open a confidential termination, link to cases | `/employees/[id]` | HR Admin; CEO / CTO (termination) | W 24.2, 24.3 | case records | `DB`; browser |
+| HR-160 | Case card: answer the date, confirm arrangements, handover, schedule, close, history | `/employment` | manager, HR Admin | W 24.2 | case versions; scheduled exit | `DB`; browser |
+| HR-161 | Case card: send to and decide by a founder, record communication and answers | `/employment` | HR Admin; all-companies CEO / CTO; the person after communication | W 24.3 | decision; communication | `DB`; browser |
+| HR-162 | Older **End employment** refused without a ready case | `/employees/[id]` | HR Admin | W 24.4 | none | `DB`; browser |
+| HR-163 | **I came back early** and the **Early returns from leave** card | `/leave` | the person; manager; HR Admin | W 24.5 | return request; verified tail | `DB`; browser |
+| HR-164 | Manager confirmation of a return | `/approvals` | current approver | W 24.5 | approval step | `DB`; browser |
+| HR-165 | Recovery days on the exit-leave record | `/employees/[id]?tab=compensation` | HR Admin; Finance checks | W 24.6 | exit record | `DB`; browser (mixed booking) |
+| HR-166 | Separate the earlier balance; earlier-period figure after a rehire | `/employees/[id]` | HR Admin | W 24.7 | ledger entry to the earlier period | `DB`; browser (rehire) |
+| HR-167 | **Leave changed after payroll moved on** card | `/payroll` | Finance records; others read | W 24.8 | review outcome | `DB`; browser |
+| HR-168 | Alerts group **Cases and early returns** | `/alerts` | those who must act | W 24 | none | `Code`; browser |
+
+| HR-169 | **Contract end decision** card, non-renewal, and the end date on a new contract version | `/employees/[id]?tab=employment` | HR Admin | W 24.3a | non-renewal case; contract version | `DB`; browser |
+| HR-170 | **Manager cover** on a resignation case | `/employment` | HR Admin | W 24.2 | case cover | `DB`; browser |
+| HR-171 | Poland part-day return notes for HR | `/leave` | HR Admin | W 24.5 | note handled | `DB` |
+| HR-172 | Approvals card **Resignations recorded**: information only, **Mark as read** | `/approvals` | all-companies CEO and CTO (their own notices) | W 24.1 | own notification read time | `Code` (`resignation-notices.test.tsx`); browser |
+
+**Counts after this section.** 16 rows, HR-157 to HR-172. **170 rows in the whole file** (154 before).
+
+## Internships, reports and statement release (rows 109 to 111, local proposal)
+| No. | Entry | Where | Who | Reference | Proof |
+|---|---|---|---|---|---|
+| HR-173 | Intern fields on New employee | `/employees/new` | HR Admin | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-174 | Internship card: terms, extend, Finance note | `/employees/[id]` | HR Admin; Finance; own read | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-175 | Recommend and conversion decision | `/employees/[id]#internship` | supervisor; HR Admin; CEO / CTO | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-176 | Recovery exception record and verify | `/employees/[id]#internship` | HR Admin; Finance | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-177 | Alerts group **Internships** | `/alerts` | HR Admin | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-178 | **Reports & Statements** page and filters | `/reports` | by role | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-179 | Excel, PDF and print copies | `/api/reports/statement`, `/reports/print` | by role, logged | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-180 | Report shortcuts on a profile | `/employees/[id]` | by role | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-181 | Employee statements release card | `/payroll/[id]` | Finance; founders | `people-hr-internships-and-reports.md` | local DB and browser |
+| HR-182 | Older Annual Leave figure stated by HR | `/employees/[id]` | HR Admin | `people-hr-internships-and-reports.md` | local DB and browser |
+
+**Counts after this section.** 10 rows, HR-173 to HR-182. **180 rows in the whole file** (170 before).

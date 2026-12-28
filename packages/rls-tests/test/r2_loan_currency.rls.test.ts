@@ -41,7 +41,7 @@ describe("R2 Finance: loan and cash advance currency vs salary currency (current
     const cons = await admin<{ def: string }>(`select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'employee_loans'::regclass and contype = 'c'`);
     expect(cons.map((c) => c.def).sort()).toEqual(["CHECK ((amount > (0)::numeric))", "CHECK ((loan_type = ANY (ARRAY['loan'::text, 'cash_advance'::text])))"]);
     const trg = await admin<{ tgname: string }>(`select tgname from pg_trigger where tgrelid = 'employee_loans'::regclass and not tgisinternal`);
-    expect(trg.map((t) => t.tgname).sort()).toEqual(["audit_employee_loans", "inactive_session_guard"]); // audit + active-session guard: neither looks at currency
+    expect(trg.map((t) => t.tgname).sort()).toEqual(["audit_employee_loans", "ic_loan_guard", "inactive_session_guard"]); // audit, the intern refusal (row 109) and the active-session guard: none looks at currency
   });
 
   it("HR Admin can store a USD loan and Finance a USD cash advance for the AED-paid employee (reproduced: nothing prevents it)", async () => {

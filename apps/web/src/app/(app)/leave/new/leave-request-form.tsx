@@ -8,7 +8,7 @@ import type { ActionState } from "@/lib/actions/companies";
 import { previewRecoveryLimit } from "@/lib/actions/recoveryCredit";
 import { parseRecoveryLimitCheck, type RecoveryLimitNotice } from "@/lib/leave/recoveryLimit";
 import { recoveryUsableNotice, type RecoveryUsable } from "@/lib/leave/recoveryUsable";
-import { advanceState, calendarMissingMessage, confirmationLine, dayCount, formatLongDate, nextDeciderText, pastDateNotice, pastDateRule, planningNotice, positionLines, type LeaveRequestPreview } from "@/lib/leave/requestPreview";
+import { ANNUAL_LEAVE_HOLD_MESSAGE, advanceState, calendarMissingMessage, confirmationLine, dayCount, formatLongDate, nextDeciderText, pastDateNotice, pastDateRule, planningNotice, positionLines, type LeaveRequestPreview } from "@/lib/leave/requestPreview";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,6 +27,8 @@ interface LeaveRequestFormProps {
   recoveryUsable?: RecoveryUsable | null;
   /** (Q15) Names of the HR Admins of the person's company, the safe contact for a kind of leave the form does not list. undefined = not installed here; null = could not be read; [] = none recorded. */
   hrContacts?: string[] | null;
+  /** (P2) Is Annual Leave on hold until HR and Finance review an earlier employment period? undefined = not installed here; null = could not be read. */
+  annualHold?: boolean | null;
 }
 
 type PreviewState =
@@ -50,7 +52,7 @@ type LimitState = { status: "ok"; notice: RecoveryLimitNotice | null } | { statu
 // the dates and the leave type are chosen the form shows, from the database, what the request would charge, the day back at work, the
 // balance before and after, whether HR has confirmed that balance, any shortfall or advance, and who decides first. Planning-notice
 // reminders are advice only and never block.
-export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDayNote, recoveryUsable, hrContacts }: LeaveRequestFormProps) {
+export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDayNote, recoveryUsable, hrContacts, annualHold }: LeaveRequestFormProps) {
   const [state, formAction, pending] = useActionState(submitLeaveRequest, initialState);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -115,6 +117,9 @@ export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDay
   const usableNotice = effectiveType === "recovery" && recoveryUsable ? recoveryUsableNotice(recoveryUsable, pv?.chargeDays ?? null) : null;
   const usableFailed = effectiveType === "recovery" && recoveryUsable === null;
   const blockedByUsable = usableNotice?.blocked === true;
+
+  // P2: once the hold is known (read with the page, or said by a refused send) nothing about advances, balances or retrying is offered for Annual Leave.
+  const held = effectiveType === "annual" && (annualHold === true || state.error === ANNUAL_LEAVE_HOLD_MESSAGE);
 
   return (
     <form
@@ -205,6 +210,13 @@ export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDay
         {pastNotice ? <p className={past.kind === "hr_review" ? "rounded-md bg-secondary/60 p-2 text-sm text-warning" : "rounded-md bg-secondary/60 p-2 text-sm"} data-testid="leave-past-date-notice">{pastNotice}</p> : null}
       </div>
 
+      {effectiveType === "annual" && annualHold === null && !held ? (
+        <Alert variant="destructive" data-testid="leave-hold-check-failed">Could not check whether your Annual Leave is waiting for a review by HR. This is a problem loading the information. Reload the page to check again; what you have typed will need to be entered again.</Alert>
+      ) : null}
+
+      {held ? (
+        <Alert variant="warning" data-testid="leave-annual-hold">{ANNUAL_LEAVE_HOLD_MESSAGE}</Alert>
+      ) : (
       <section className="space-y-3 rounded-md border border-border p-3" aria-label="What this request uses" aria-live="polite" data-testid="leave-preview">
         <h2 className="text-sm font-semibold">What this request uses</h2>
         {preview.status === "idle" ? (
@@ -278,10 +290,11 @@ export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDay
           </div>
         ) : null}
       </section>
+      )}
 
-      {state.error ? <Alert variant="destructive" data-testid="leave-submit-error">{state.error} What you entered is still here.</Alert> : null}
+      {state.error && state.error !== ANNUAL_LEAVE_HOLD_MESSAGE ? <Alert variant="destructive" data-testid="leave-submit-error">{state.error} What you entered is still here.</Alert> : null}
       <div className="flex gap-3">
-        <Button type="submit" disabled={pending || leaveTypes.length === 0 || blockedByPreview || blockedByLimit || blockedByPast || blockedByUsable} data-testid="leave-submit">
+        <Button type="submit" disabled={pending || held || leaveTypes.length === 0 || blockedByPreview || blockedByLimit || blockedByPast || blockedByUsable} data-testid="leave-submit">
           {pending ? "Submitting…" : "Submit request"}
         </Button>
         <Link href="/leave" className={buttonVariants({ variant: "outline" })}>

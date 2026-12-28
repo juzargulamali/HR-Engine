@@ -270,6 +270,49 @@ describe("Tracker 2A + 2B: grouping, languages, inputs, file links", () => {
       expect(st.received_version).toBe(st.status === "accepted" ? 1 : 2);
       await admin(`delete from proj_trk_input_events where input_id = '${a.id}'; delete from proj_trk_inputs where id = '${a.id}'`);   // leave the shared fixture as the later tests expect it
     });
+    it("Save racing Receive or Decide on one input gives one save and one stale refusal, never a deadlock (R3 PROJ-14)", async () => {
+      const made: string[] = [];
+      try {
+        for (const kind of ["receive", "decide"] as const) {
+          for (let i = 0; i < 12; i++) {
+            const id = (await call<Row>(U.pm, `proj_dp_save_input('${P}', null, ${j({ title: `Mixed ${kind} ${i}`, item_id: SCREEN })}, null, 'mixed-${kind}-${String(i).padStart(6, "0")}')`)).id as string;
+            made.push(id);
+            if (kind === "decide") await call(U.pm, `proj_dp_receive_input('${id}', null, 'arrived', null, 'mx-first-${String(i).padStart(6, "0")}')`);
+            const v = (await admin<{ version: number }>(`select version from proj_trk_inputs where id = '${id}'`))[0]!.version;
+            const save = () => call(U.design, `proj_dp_save_input('${P}', '${id}', ${j({ format: "new format" })}, ${v})`);
+            const other = () => (kind === "receive"
+              ? call(U.pm, `proj_dp_receive_input('${id}', null, 'second', ${v}, 'mx-recv-${String(i).padStart(6, "0")}')`)
+              : call(U.pm, `proj_dp_decide_input('${id}', 'clarification', 'Which one?', ${v})`));
+            const res = await Promise.allSettled(i % 2 ? [save(), other()] : [other(), save()]);
+            expect(res.map((r) => (r.status === "fulfilled" ? "ok" : (r.reason as { code: string }).code)).sort()).toEqual(["55000", "ok"]);
+            expect((await admin<{ version: number }>(`select version from proj_trk_inputs where id = '${id}'`))[0]!.version).toBe(v + 1);
+          }
+        }
+      } finally {
+        for (const id of made) await admin(`delete from proj_trk_input_events where input_id = '${id}'; delete from proj_trk_inputs where id = '${id}'`);
+      }
+    }, 120_000);
+
+    it("a stale or competing EDIT is refused once with a code the data service does not retry (55000), and the stored input holds only the accepted save (R3 PROJ-14)", async () => {
+      const id = (await call<Row>(U.pm, `proj_dp_save_input('${P}', null, ${j({ title: "Stale edit", item_id: SCREEN })}, null, 'stale-key-000001')`)).id as string;
+      const row = async () => (await admin<{ version: number; format: string | null }>(`select version, format from proj_trk_inputs where id = '${id}'`))[0]!;
+      const edit = (user: string, format: string, v: number) => call(user, `proj_dp_save_input('${P}', '${id}', ${j({ format })}, ${v})`);
+      try {
+        const v0 = (await row()).version;
+        await edit(U.pm, "first", v0);
+        await expect(edit(U.design, "late", v0)).rejects.toMatchObject({ code: "55000", message: expect.stringMatching(/changed by someone else/) });
+        await expect(call(U.pm, `proj_dp_receive_input('${id}', null, 'arrived', ${v0}, 'stale-recv-0001')`)).rejects.toMatchObject({ code: "55000" });
+        await expect(call(U.pm, `proj_dp_decide_input('${id}', 'not_needed', null, ${v0})`)).rejects.toMatchObject({ code: "55000" });
+        expect(await row()).toEqual({ version: v0 + 1, format: "first" });
+        const race = await Promise.allSettled([edit(U.pm, "A", v0 + 1), edit(U.design, "B", v0 + 1)]);
+        expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        expect(race.find((r) => r.status === "rejected")).toMatchObject({ reason: expect.objectContaining({ code: "55000" }) });
+        expect((await row()).version).toBe(v0 + 2);
+        expect(await count(`select 1 from proj_trk_input_events where input_id = '${id}'`)).toBe(1);   // only the request: a refused save writes no history
+      } finally {
+        await admin(`delete from proj_trk_input_events where input_id = '${id}'; delete from proj_trk_inputs where id = '${id}'`);
+      }
+    });
     it("records dated feedback and the resulting task on the same record", async () => {
       const t = (await admin<{ id: string }>(`select id from proj_tasks where project_id = '${P}' limit 1`))[0]!.id;
       await call(U.pm, `proj_dp_add_input_feedback('${N}', 'Client wants the red variant', null, 'fb-key-00001')`);

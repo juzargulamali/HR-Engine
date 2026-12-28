@@ -36,7 +36,7 @@ const AVAILABILITY_EVENT_WORDS: Record<string, string> = {
 };
 
 const APPROVAL_EVENT_WORDS: Record<string, string> = {
-  requested: "approval requested", approved: "approved by a founder", changes_requested: "changes requested by a founder",
+  requested: "approval requested", approved: "approved by a founder", changes_requested: "changes requested by a founder", superseded: "approval request superseded",
 };
 
 const EVIDENCE_WORDS: Record<string, string> = { purchase_order: "Purchase order", authorised_email: "Authorised email" };

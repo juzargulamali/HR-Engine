@@ -74,4 +74,27 @@ describe("InputsPanel", () => {
     d = open();
     expect((within(d).getByTestId("client-key") as HTMLInputElement).value).not.toBe(k1);
   });
+  it("an edit refused because someone else saved first keeps the draft, holds Save until the saved version was read, then saves against it", async () => {
+    saveInput.mockResolvedValueOnce({ error: "This was changed by someone else. Reload the page to see the latest version; what you typed is still in the form." }).mockResolvedValue({ error: null, notice: "Input saved." });
+    const view = show([inp({ id: "a", title: "Mine", format: "PNG", version: 1 })]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Mine" }));
+    const d = screen.getByRole("dialog");
+    const format = () => within(d).getByLabelText("Required format") as HTMLInputElement;
+    const save = () => within(d).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    const sent = (n: number) => (saveInput.mock.calls[n]![1] as FormData).get("expectedVersion");
+    fireEvent.change(format(), { target: { value: "my draft" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(within(d).getByRole("alert").textContent).toMatch(/Someone else saved this input first/));
+    expect(format().value).toBe("my draft");
+    expect(save().disabled).toBe(true);
+    view.rerender(<InputsPanel projectId="p1" plan={plan} extras={{ ...EMPTY_EXTRAS, inputs: [inp({ id: "a", title: "Mine", format: "their value", version: 2 })] }} members={[{ id: "u", name: "Fictional Lee" }]} userId="u" readOnly={false} today="2027-03-05" />);
+    expect(save().disabled).toBe(true);                     // a background refresh alone never unlocks it
+    fireEvent.click(within(d).getByRole("button", { name: "Show the saved version" }));
+    await waitFor(() => expect(within(d).getByTestId("input-saved-now").textContent).toContain("their value"));
+    expect(format().value).toBe("my draft");
+    fireEvent.click(within(d).getByRole("button", { name: "I have checked it, let me save" }));
+    fireEvent.click(save());
+    await waitFor(() => expect(saveInput).toHaveBeenCalledTimes(2));
+    expect([sent(0), sent(1)]).toEqual(["1", "2"]);
+  });
 });

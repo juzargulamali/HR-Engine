@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
-export function DecisionButtons({ approvalId }: { approvalId: string }) {
+/** `reasonRequired` is for leave requests: a rejection needs a short reason the person can read (the database refuses it otherwise, 20270126001800). */
+export function DecisionButtons({ approvalId, reasonRequired = false }: { approvalId: string; reasonRequired?: boolean }) {
   const [pendingT, startTransition] = useTransition();
   // Off while a save of unknown outcome has not been compared with the server: a decision is never sent twice by accident.
   const held = useWritesHeld();
@@ -44,6 +45,11 @@ export function DecisionButtons({ approvalId }: { approvalId: string }) {
   }
 
   function confirmReject() {
+    if (reasonRequired && reason.trim().length < 3) {
+      setError("Give a short reason (3 to 500 characters) before rejecting. Nothing was rejected.");
+      return;
+    }
+    setError(null);
     startTransition(async () => {
       setInterrupted(null);
       try {
@@ -60,10 +66,14 @@ export function DecisionButtons({ approvalId }: { approvalId: string }) {
         <Textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Reason for rejecting (shown to the requester)"
+          placeholder={reasonRequired ? "Reason for rejecting (required, shown to the requester)" : "Reason for rejecting (shown to the requester)"}
+          aria-label={reasonRequired ? "Reason for rejecting (required, shown to the requester)" : "Reason for rejecting (shown to the requester)"}
+          required={reasonRequired}
+          maxLength={reasonRequired ? 500 : undefined}
           rows={2}
           className="w-64"
         />
+        {reasonRequired ? <p className="w-64 text-sm text-muted-foreground">The person reads this. No confidential or medical details.</p> : null}
         <div className="flex gap-2">
           <Button size="sm" variant="outline" disabled={pending} onClick={() => setRejecting(false)}>
             Cancel

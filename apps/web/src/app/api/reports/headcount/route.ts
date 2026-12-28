@@ -52,6 +52,10 @@ export async function GET() {
     ].map((v) => csvText(v)),
   );
   const csv = csvDocument([header.map((h) => csvText(h)), ...rows]);
+  // every file is logged (row 111); a database without it yet still serves the file as before
+  const day = new Date().toISOString().slice(0, 10);
+  const logged = await supabase.rpc("rpt_log_download" as never, { p_report: "headcount", p_company_id: null, p_from: day, p_to: day, p_format: "csv", p_rows: rows.length } as never);
+  if (logged.error && !["42883", "PGRST202"].includes(logged.error.code ?? "")) return NextResponse.json({ error: "The download could not be recorded, so no file was made. Try again." }, { status: 500 });
 
   return new NextResponse(csv, {
     headers: {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 remaining corrections, area 1 (Q21/Q23, PEOPLE-06), row 93. The earlier open-session proof (hr_exit_open_session.rls.test.ts)
 // covers the HR records. This file asks the same question of the OTHER modules, whose own helpers read the account row themselves:
@@ -32,7 +33,7 @@ const PROBES: Probe[] = [
 const MODULES = ["Sales", "Inventory", "Budget", "Projects", "Chat", "JARVIS"];
 
 describe("An already open session and the other modules after the access cutoff (HR Batch 1, row 93, area 1)", () => {
-  const db = new RlsTestDatabase();
+  let db = new RlsTestDatabase();
   const admin = async <T = Row>(sql: string) => (await db.seed(sql)).rows as T[];
   const one = async <T = Row>(sql: string) => (await admin<T>(sql))[0]!;
   const call = async (user: string, sql: string) => (await db.asUserCommit(user, async (q) => (await q(`select ${sql} as r`)).rows as { r: Row }[]))[0]!.r;
@@ -75,6 +76,12 @@ describe("An already open session and the other modules after the access cutoff 
 
   beforeAll(async () => {
     await db.setup();
+    await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
+    await seedWorld();
+  }, 120_000);
+  afterAll(async () => db.teardown());
+
+  async function seedWorld() {
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO}', 'Aurora Test Trading', 'AE', 'AED');
@@ -89,8 +96,28 @@ describe("An already open session and the other modules after the access cutoff 
       insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${PROJECT}', '${CO}', 'FIC-001', 'Fictional project', 'internal', '${U.pm}', '${U.pm}');
       insert into jarvis_settings (id, enabled, writes_enabled) values (true, true, true) on conflict (id) do update set enabled = true, writes_enabled = true;
     `);
-  }, 120_000);
-  afterAll(async () => db.teardown());
+  }
+
+  /** Runs `fn` on its own database with the migrations' own privileges (the owner files refuse the harness's blanket test grant), then returns to the shared one. */
+  async function onSchema(cutoff: string, fn: (baseline: string[]) => Promise<void>) {
+    const shared = db;
+    db = new RlsTestDatabase();
+    try {
+      await db.setupBefore(cutoff, { supabaseDefaults: true });
+      if (cutoff > "20270126002000") await agreedCaseForEveryExit(db);
+      await seedWorld();
+      const base = await allowed(await person());
+      expect(base).toHaveLength(PROBES.length);
+      await fn(base);
+    } finally {
+      await db.teardown();
+      db = shared;
+    }
+  }
+  const ownerFile = async (name: string) => {
+    const { readFileSync } = await import("node:fs"); const path = await import("node:path");
+    await db.seed(readFileSync(path.join(path.resolve(import.meta.dirname, "../../.."), "supabase/manual-sql", name), "utf8"));
+  };
 
   let baseline: string[] = [];
 
@@ -145,15 +172,28 @@ describe("An already open session and the other modules after the access cutoff 
     expect(await one(`select pbx_user_is_finance('${p.user}', '${CO}') as fin, proj_is_ops_manager('${CO}', '${p.user}') as ops`)).toEqual({ fin: false, ops: false });
   });
 
-  it("forward recovery switches the hold off for the modules too, and re-applying the migration switches it back on", async () => {
-    const p = await person();
-    await scheduleDue(p.emp);
-    expect(await allowed(p)).toEqual([]);
-    const { readFileSync } = await import("node:fs"); const path = await import("node:path");
-    const root = path.resolve(import.meta.dirname, "../../..");
-    await db.seed(readFileSync(path.join(root, "supabase/manual-sql/hrb1_r93_90_forward_recovery.sql"), "utf8"));
-    expect(await allowed(p)).toEqual(baseline);
-    await db.applyMigration("20270126000500_hr_employment_exit_access_rehire.sql");
-    expect(await allowed(p)).toEqual([]);
-  });
+  it("the Batch 4 pause (rows through 111) keeps every module closed to a held person, before, during and after", async () => {
+    await onSchema("99999999", async (base) => {
+      const p = await person();
+      await scheduleDue(p.emp);
+      expect(await allowed(p)).toEqual([]);
+      await ownerFile("hrb1_r93_91_batch4_pause.sql");
+      expect(await allowed(p)).toEqual([]);
+      expect(await allowed(await person())).toEqual(base);
+      await ownerFile("hrb1_r93_92_batch4_resume.sql");
+      expect(await allowed(p)).toEqual([]);
+    });
+  }, 240_000);
+
+  it("before row 105, forward recovery switches the hold off for the modules too, and re-applying the migration switches it back on", async () => {
+    await onSchema("20270126001700_hr_exit_leave_reconciliation.sql", async (base) => {
+      const p = await person();
+      await scheduleDue(p.emp);
+      expect(await allowed(p)).toEqual([]);
+      await ownerFile("hrb1_r93_90_forward_recovery.sql");
+      expect(await allowed(p)).toEqual(base);
+      await db.applyMigration("20270126000500_hr_employment_exit_access_rehire.sql");
+      expect(await allowed(p)).toEqual([]);
+    });
+  }, 240_000);
 });

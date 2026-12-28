@@ -249,6 +249,11 @@ function Figures({ f, currency, compact = false }: { f: SettlementFigures; curre
               Due through the last day: {f.leave.entitlement_through_exit}. Credited: {f.leave.credited_days}. Difference: {f.leave.difference_days}.
             </dd>
           ) : null}
+          {(f as { unresolved?: SettlementItem[] }).unresolved?.some((i) => i.code === "exit_leave_unreconciled") ? (
+            <dd className="text-sm font-medium text-warning" data-testid="settlement-leave-bookings-open">
+              Leave booked across or after the last day is not reconciled. These day counts, and any difference of 0, do not include that check.
+            </dd>
+          ) : null}
         </div>
         <div data-testid="settlement-eosb">
           <dt className="text-sm text-muted-foreground">End-of-service benefit</dt>

@@ -109,18 +109,18 @@ function UploadFileForm({ opportunityId, onBusyChange }: { opportunityId: string
       {viaMicrosoft ? (
         <div className="space-y-2" data-testid="add-file-cloud">
           <Alert role="status" data-testid="add-file-cloud-note">This enquiry&apos;s briefs and other files are saved in its Microsoft folder. <InfoHint label="where this file goes">The file goes straight from your device to the enquiry&apos;s Microsoft folder. Nothing is stored in the normal Sales store.</InfoHint></Alert>
-          <MicrosoftUpload adapter={adapter} onBusyChange={setMsBusy} onRecorded={() => { setDone("The file was saved in the Microsoft folder."); router.refresh(); }} onRefresh={() => router.refresh()} />
+          <MicrosoftUpload adapter={adapter} onBusyChange={setMsBusy} successResetKey={purpose} onStart={() => setDone(null)} onRecorded={() => { setDone("The file was saved in the Microsoft folder."); router.refresh(); }} onRefresh={() => router.refresh()} />
         </div>
       ) : blocked ? (
         <Alert variant="warning" role="alert" data-testid="add-file-unknown">Where this file should be kept could not be checked, so no upload is offered. Reload to try again. Nothing was changed.</Alert>
       ) : (
         <Field label="File" htmlFor="up-file" help={FILE_RULES_HELP}>
-          <Input id="up-file" name="file" type="file" required accept={CRM_FILE_ACCEPT} disabled={busy} />
+          <Input id="up-file" name="file" type="file" required accept={CRM_FILE_ACCEPT} disabled={busy} onChange={() => setDone(null)} />
         </Field>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="What is it" htmlFor="up-purpose" help="Choose what it is so the history can tell a proposal from a purchase order.">
-          <Select id="up-purpose" name="purpose" value={purpose} onChange={(e) => setPurpose(e.target.value)} disabled={busy}>{FILE_PURPOSES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</Select>
+          <Select id="up-purpose" name="purpose" value={purpose} onChange={(e) => { setPurpose(e.target.value); setDone(null); }} disabled={busy}>{FILE_PURPOSES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</Select>
         </Field>
         <Field label="Label (optional)" htmlFor="up-label"><Input id="up-label" name="label" placeholder="e.g. Proposal v2, signed PO" value={label} onChange={(e) => setLabel(e.target.value)} disabled={busy} /></Field>
       </div>

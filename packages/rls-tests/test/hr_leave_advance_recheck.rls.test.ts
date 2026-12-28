@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { confirmFixtureCalendar } from "../src/calendarFixtures";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, COMPANY_PL, createRecoveryFixtures, type Person } from "../src/recoveryFixtures";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2 (20270126000600): QA-ROUND-2 section 1, "R0D · Q01/Q07/Q10/Q30 · F7 · LEAVE-02/07/12/16", first and second points.
 //   A. The advance is worked out AGAIN before any deduction or automatic approval takes effect (leave_advance_recheck, called where the
@@ -134,6 +135,7 @@ async function tableCounts() {
 beforeAll(async () => {
   await db.setup();
   await fx.setupDatabase();
+  await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
   hr = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
   hr2 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
   ceo = await newPerson(COMPANY_AE, "AE", ["ceo"]);
@@ -478,57 +480,27 @@ describe("A. Q01 / Q30 / F7 / LEAVE-12: the advance is worked out again before a
     }
   });
 
-  // Added at integration (row 93 with row 94; Q01, Q30 and the rehire rule). The real rehire path of hr_employment_exit.rls.test.ts.
-  // Row 93 refuses an Annual booking while an earlier period is "payment not tracked" (trigger leave_requests_period_isolation). The recheck
-  // is the second line: the balance it works with leaves the isolated days out, so the old days can never cover a booking of the new period.
-  it("a rehired person with seven isolated old days and no new days: a one-day Annual booking is not approved against the old days, with the row 93 trigger on and with it off", async () => {
+  // Added at integration (row 93 with row 94; Q01, Q30 and the rehire rule). CHANGED by row 108: the old days are no longer isolated on the live balance.
+  // A rehire separates them onto the earlier period, so the new period simply starts at zero and can never be covered by them.
+  it("a rehired person with seven old days starts the new period at zero: a one-day Annual booking is not approved against the old days, which stay on the earlier period", async () => {
     const p = await staff(7);
     const day = async (offset: number) => (await read<{ d: string }>(`select (hr_business_date('AE', now()) + ${offset})::text as d`))[0]!.d;
     await asCommit(hr, `select hr_schedule_exit($1, $2::date, null, 'Fictional: resignation accepted')`, [p.employeeId, await day(-30)]);
     const rehire = (await asCommit(hr, `select hr_rehire_employee($1, $2::date, 'Fictional: returning') as r`, [p.employeeId, await day(-20)]))[0]!.r as Row;
     expect(rehire).toMatchObject({ status: "rehired", annual_balance_at_rehire: 7, annual_balance_status: "payment_not_tracked" });
-    expect(await balance(p)).toBe(7);                                       // nothing is zeroed: the old days stay on the record
-    expect((await read<{ d: number }>(`select _hr_annual_isolated_days('${p.employeeId}')::float8 as d`))[0]!.d).toBe(7);
-    expect((await read<{ p: Row }>(`select leave_balance_position('${p.employeeId}', 'annual', 1, null) as p`))[0]!.p).toMatchObject({ available: 0, confirmed: false });
+    expect(await balance(p)).toBe(0);
+    expect((await read<{ d: number }>(`select separated_annual_days::float8 as d from employment_periods where employee_id = '${p.employeeId}'`))[0]!.d).toBe(7);
 
-    // First line (row 93): the booking itself is refused, even written by the database owner.
-    const refusedBooking = await failure(waitingFixture(p, 1));
-    expect(refusedBooking?.message).toMatch(/earlier employment period has not been reconciled/);
-
-    // Second line (the recheck), shown alone: with the row 93 trigger out of the way a one-day request waits with the manager...
-    await db.seed(`alter table leave_requests disable trigger leave_requests_period_isolation`);
-    let w: { id: string; stepId: string };
-    try {
-      w = await waitingFixture(p, 1);
-    } finally {
-      await db.seed(`alter table leave_requests enable trigger leave_requests_period_isolation`);
-    }
-    // ...and the recheck works with 0 days, not 7: the shortfall is not known, HR is next, and the request is on HR's list.
+    const w = await waitingFixture(p, 1);
     const chk = (await read<{ j: Row }>(`select leave_advance_recheck('${w.id}', null) as j`))[0]!.j;
     expect(chk).toMatchObject({ state: "balance_unknown", balance: 0, days: 1, advance_needed: 1, next_actor: "hr" });
-    expect((await hrList(hr)).some((r) => JSON.stringify(r).includes(w.id))).toBe(true);
-
-    // The manager's approval with both lines in force: refused, nothing written.
     const before = await snapshot();
-    const both = await failure(decide(manager, w.stepId, "approved"));
-    expect(both?.code).toBe("23514");
-    expect(both?.message).toMatch(/balance on record \(0 day\(s\)\) does not cover this request of 1 day\(s\)|earlier employment period has not been reconciled/);
-    expect(await snapshot()).toBe(before);
-
-    // And with the row 93 trigger switched off: the recheck alone still refuses, naming a balance of 0 (never the 7 old days).
-    await db.seed(`alter table leave_requests disable trigger leave_requests_period_isolation`);
-    try {
-      const alone = await failure(decide(manager, w.stepId, "approved"));
-      expect([alone?.code, alone?.hint]).toEqual(["23514", "advance_balance_unknown"]);
-      expect(alone?.message).toMatch(/balance on record \(0 day\(s\)\) does not cover this request of 1 day\(s\)/);
-      expect(alone?.message).toMatch(/Nothing was approved and nothing was taken off the balance/);
-    } finally {
-      await db.seed(`alter table leave_requests enable trigger leave_requests_period_isolation`);
-    }
+    const refused = await failure(decide(manager, w.stepId, "approved"));
+    expect([refused?.code, refused?.hint]).toEqual(["23514", "advance_balance_unknown"]);
     expect(await snapshot()).toBe(before);
     expect(await status(w.id)).toBe("submitted");
     expect(await ledgerRows(w.id)).toEqual([]);
-    expect(await balance(p)).toBe(7);
+    expect(await balance(p)).toBe(0);
   });
 });
 

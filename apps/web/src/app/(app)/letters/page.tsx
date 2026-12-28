@@ -12,7 +12,9 @@ import { DeleteTemplateButton } from "./delete-template-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { canDownloadLetter } from "./download-rule";
 import { DocumentLinkButton } from "../employees/[id]/document-link-button";
-import { CompanyChooser, pickCompany } from "@/components/workspace/company-chooser";
+import { CompanyChooser, CompanyNotice } from "@/components/workspace/company-chooser";
+import { resolveWorkCompany } from "@/lib/company/work-company-server";
+import { redirect } from "next/navigation";
 
 export const metadata = { title: "Letters" };
 
@@ -35,8 +37,20 @@ export default async function LettersPage({ searchParams }: { searchParams?: Pro
   const { data: companies, error: companiesError } = await supabase.from("companies").select("id, legal_name");
   if (companiesError) return <LoadError what="the letters" retryHref="/letters" note="The companies could not be read, so access could not be checked. This is a problem loading the information, not a missing permission." />;
   const manageable = (companies ?? []).filter((c) => canManageLetters(session.grants, c.id));
-  const company = pickCompany(manageable, (await searchParams)?.company);
-  const canManage = company !== null;
+  const requested = (await searchParams)?.company;
+  const { company, refused, remember } = await resolveWorkCompany(supabase, session, manageable, requested);
+  const canManage = manageable.length > 0;
+  // The company is written into the address, so this page (and a form left open on it) stays on it whatever is chosen in another tab.
+  if (company && !requested && manageable.length > 1) redirect(`/letters?company=${company.id}`);
+  if (canManage && !company) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-semibold">Letters</h1>
+        <CompanyChooser companies={manageable} selectedId={null} basePath="/letters" remember={remember} />
+        <CompanyNotice refused={refused} shown={null} what="its letters" />
+      </div>
+    );
+  }
 
   if (!canManage && !session.employeeId) {
     return (
@@ -108,17 +122,19 @@ export default async function LettersPage({ searchParams }: { searchParams?: Pro
         </p>
       </div>
 
-      {company ? <CompanyChooser companies={manageable} selectedId={company.id} basePath="/letters" /> : null}
+      {company ? <CompanyChooser companies={manageable} selectedId={company.id} basePath="/letters" remember={remember} /> : null}
+      {company && refused ? <CompanyNotice refused shown={company.legal_name} what="its letters" /> : null}
+      {!canManage && requested ? <p role="status" className="text-sm" data-testid="company-notice">The company in this link is not one you can manage letters for. These are your own letters.</p> : null}
 
       {canManage ? (
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
-              <CardTitle>Issue a letter</CardTitle>
+              <CardTitle>Issue a letter for {company!.legal_name}</CardTitle>
             </CardHeader>
             <CardContent>
               {templates && templates.length > 0 ? (
-                <IssueLetterForm employees={employeesForIssue} templates={templates} />
+                <IssueLetterForm key={company!.id} employees={employeesForIssue} templates={templates} />
               ) : (
                 <p className="text-sm text-muted-foreground">Create a template first.</p>
               )}
@@ -127,10 +143,10 @@ export default async function LettersPage({ searchParams }: { searchParams?: Pro
 
           <Card>
             <CardHeader>
-              <CardTitle>New template</CardTitle>
+              <CardTitle>New template for {company!.legal_name}</CardTitle>
             </CardHeader>
             <CardContent>
-              <NewTemplateForm companyId={company!.id} />
+              <NewTemplateForm key={company!.id} companyId={company!.id} />
             </CardContent>
           </Card>
         </div>

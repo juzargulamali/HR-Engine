@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CompensationSection } from "./compensation-section";
 import { CompensationHistory } from "./compensation-history";
 import { FinalSettlementSection } from "./final-settlement-section";
+import { ExitLeaveSection } from "./exit-leave-section";
 
 /**
  * Final settlement only ever applied to a terminated employee with a
@@ -49,6 +50,9 @@ export function CompensationTab({
       ) : null}
 
       {canSeeComp ? <CompensationHistory employeeId={employeeId} companyName={companyName ?? ""} countryCode={countryCode} hireDate={hireDate} isSelf={isSelf} /> : null}
+
+      {/* Also after a rehire: a booking left open at an earlier exit is resolved here. Renders nothing when there is none. */}
+      {canSeeSettlement && !isSelf ? <ExitLeaveSection employeeId={employeeId} /> : null}
 
       {/* Nobody opens their own settlement statement (the database refuses it too). */}
       {canSeeSettlement && !isSelf && employmentStatus === "terminated" && terminationDate ? (

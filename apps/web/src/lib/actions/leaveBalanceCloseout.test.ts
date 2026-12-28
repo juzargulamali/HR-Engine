@@ -28,7 +28,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from() { const q = { eq: () => q, maybeSingle: async () => ({ data: { id: E, company_id: "c1", hire_date: "2024-01-01", country_code: "AE", employment_status: "active", deleted_at: null }, error: null }), then: (ok: (v: unknown) => unknown) => ok({ data: [], error: null }) }; return { select: () => q }; },
-    rpc: async (name: string, args: Record<string, unknown>) => {
+    rpc: (name: string, args: Record<string, unknown>) => (name === "ic_entitlement_exceptions" ? { eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) } : (async () => {
       db.calls.push({ name, args });
       if (name === "hr_leave_balance_facts") return { data: db.facts, error: null };
       if (name === "hr_preview_recovery_breakdown") return { data: db.breakdown, error: null };
@@ -48,7 +48,7 @@ vi.mock("@/lib/supabase/server", () => ({
         return db.loseReply ? { data: null, error: { message: "TypeError: fetch failed" } } : { data: result, error: null };
       }
       return { data: null, error: { message: `unexpected rpc ${name}` } };
-    },
+    })()),
   }),
 }));
 

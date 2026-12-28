@@ -1,12 +1,14 @@
 import { canEditCompensation, canViewCompensation, getBusinessDateString, resolveContractAsOf, resolveCountryTimeZone } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { notInstalled, probationText } from "@/lib/hr/lifecycle";
 import { splitTimeline, type CareerEventRow } from "@/lib/hr/changes";
 import type { ProfileFocus } from "@/lib/hr/focus";
 import { LoadError } from "@/components/workspace/states";
 import { InfoHint } from "@/components/ui/info-hint";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ContractHistory } from "./contract-history";
+import { LifecycleForm } from "@/components/hr/lifecycle-form";
 import { ScheduledChanges, ChangeHistory } from "./career-history-section";
 import { ChangeEmploymentForm } from "./change-employment-form";
 import { parsePersonalCorrections } from "@/lib/hr/personal-corrections";
@@ -14,6 +16,16 @@ import { MyPersonalCorrections, PersonalCorrectionRequestForm } from "./personal
 import { PayChangeApprovalsCard, loadPayChangeApprovals } from "./pay-change-approvals";
 
 const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+type ContractRead = { id: string; contract_type: string; start_date: string; end_date: string | null; notice_period_days: number; is_current: boolean; version_no: number; notice_confirmed?: boolean; probation_choice?: string | null; probation_end_date?: string | null };
+const CONTRACT_COLUMNS = "id, contract_type, start_date, end_date, notice_period_days, is_current, version_no";
+/** Before database update 108 the confirmation and probation choice do not exist: contracts are then read without them. */
+async function readContracts(supabase: Awaited<ReturnType<typeof createClient>>, employeeId: string): Promise<{ data: ContractRead[] | null; error: { code?: string; message?: string } | null }> {
+  const read = (columns: string) => supabase.from("employment_contracts").select(columns).eq("employee_id", employeeId).order("version_no", { ascending: false });
+  let res = await read(`${CONTRACT_COLUMNS}, notice_confirmed, probation_choice, probation_end_date`);
+  if (notInstalled(res.error)) res = await read(CONTRACT_COLUMNS);
+  return res as unknown as { data: ContractRead[] | null; error: { code?: string; message?: string } | null };
+}
 
 /**
  * The Employment tab: current terms, changes scheduled for a later date, the ONE form that changes job title and/or pay, the contract history and the applied history.
@@ -70,7 +82,7 @@ export async function EmploymentSection({
 
   const [contractsRes, compRes, eventsRes] = await Promise.all([
     canSeeContracts
-      ? supabase.from("employment_contracts").select("id, contract_type, start_date, end_date, notice_period_days, is_current, version_no").eq("employee_id", employeeId).order("version_no", { ascending: false })
+      ? readContracts(supabase, employeeId)
       : Promise.resolve({ data: null, error: null }),
     canSeePay
       ? supabase.from("compensation_details").select("id, effective_from, base_salary, allowances, currency").eq("employee_id", employeeId).eq("is_current", true).maybeSingle()
@@ -105,8 +117,38 @@ export async function EmploymentSection({
   const leadWith: "pay" | "job" = focus?.change === "salary" || focus?.step === "pay" || (!canChangeTitle && canChangePay) ? "pay" : "job";
   const formReady = !compRes.error;
 
+  // A contract end date only asks HR to decide: nothing ends and no access changes because a date passed.
+  const latestContract = contracts?.[0] ?? null;
+  const fixedTermEnd = active && latestContract?.contract_type === "fixed_term" && latestContract.end_date ? latestContract.end_date : null;
+  const renewalDue = !!fixedTermEnd && Date.parse(fixedTermEnd) - Date.parse(today) <= 60 * 86_400_000;
+
   return (
     <div className="space-y-6">
+      {renewalDue && latestContract && fixedTermEnd ? (
+        <Card data-testid="contract-decision">
+          <CardHeader>
+            <div className="flex items-center gap-1.5">
+              <CardTitle>{fixedTermEnd < today ? "Contract end date has passed: decision needed" : "Contract end is coming: decision needed"}</CardTitle>
+              <InfoHint label="Contract decision">
+                <p>To renew, add a new contract version below. Service, balances, pay and access carry on, and probation is not restarted.</p>
+                <p className="mt-1.5">To let a fixed-term contract expire, record the non-renewal. HR then confirms the arrangements and how it was communicated, and Finance clears the settlement. Ending earlier is a termination case.</p>
+              </InfoHint>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <p>The fixed-term contract {fixedTermEnd < today ? "ended on" : "ends on"} {longDate(fixedTermEnd)}. Employment continues until HR records a decision and it takes effect.</p>
+            {canEditContracts && !isSelf ? (
+              <details>
+                <summary className="min-h-11 cursor-pointer text-accent">Record that it will not be renewed</summary>
+                <div className="mt-2">
+                  <LifecycleForm step="nonRenewal" hidden={{ employeeId: employee.id, contractId: latestContract.id }} submit="Record non-renewal" variant="outline" fields={[{ name: "reason", label: "Decision and reason", type: "textarea", required: true }]} />
+                  <p className="mt-2"><a href={`/employment?employee=${employee.id}`} className="underline underline-offset-2">Open this person&apos;s cases</a></p>
+                </div>
+              </details>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader><CardTitle>Current terms</CardTitle></CardHeader>
         <CardContent>
@@ -118,7 +160,7 @@ export async function EmploymentSection({
                 <dt className="text-muted-foreground">Contract</dt>
                 <dd>
                   {contractsRes.error ? <span className="text-destructive">Could not be loaded</span>
-                    : currentContract ? <>{currentContract.contract_type.replace("_", " ")} · from {longDate(currentContract.start_date)} · {currentContract.notice_period_days}-day notice · version {currentContract.versionNo}</>
+                    : currentContract ? <>{currentContract.contract_type.replace("_", " ")} · from {longDate(currentContract.start_date)} · {currentContract.notice_confirmed === false ? "notice not confirmed" : `${currentContract.notice_period_days}-day notice`} · {probationText(currentContract.probation_choice, currentContract.probation_end_date, longDate)} · version {currentContract.versionNo}</>
                     : "No contract on record yet"}
                 </dd>
               </>

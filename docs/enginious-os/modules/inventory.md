@@ -49,6 +49,8 @@ No dependency was added. Libraries already installed and reused: `jsqr` (camera 
 
 `web/app/(app)/inventory/page.tsx`; rules in `web/lib/inventory/today.ts`.
 
+Beside the **Today** heading, **Equipment requests** opens `/inventory/requests` (R3 correction, local only). Today is shown only to people with an Inventory grant; the menu is unchanged (Requests stays a menu row for Project Managers without a grant, and a searchable destination for grantees), and warehouse actions on the requests page keep their own rules.
+
 | Control | What it does | Who | Source |
 |---|---|---|---|
 | Company chooser, warehouse chooser, "All companies" / "All warehouses" | Sets `?location=`; remembers it. Viewing only | Anyone with an Inventory grant | `warehouse-bar.tsx` |
@@ -82,6 +84,8 @@ A request row's next action: something reserved is unsent and the leave date has
 | Send | Record an unplanned dispatch | The existing exception, unchanged | `inv_dispatch_to_project` without a request | warehouse |
 | Receive | "Sent for <request>: <dispatch code, date (N sent)>"; each unit with "sent on <dispatch>"; nothing ticked; a condition per ticked line; "Set the condition for all ticked lines" | Records what physically came back | none until confirmed | warehouse |
 | Receive | **Receive return (N lines)**, then **Confirm: receive return** | One return movement. Beside the button and after saving: "6 returned · 5 available · 1 held for inspection · 3 still out." | `inv_return_from_project` (unchanged) | warehouse operator at that location, founder |
+
+**After a full return** (R3 correction): when the held stock of the request's project was read successfully and completely (`loadHeldRead`, `web/lib/inventory/stock.ts`), a model with nothing held shows **Still out 0** on the request and on the project's Equipment tab (`withCountedZeros`). A failed or truncated read shows no zero. A stale repeat of a project return is still refused by `inv_return_from_project`; the app (`repeatReturnMessage`, `web/lib/actions/inventoryStock.ts`) reads the movement history to say "has already been returned", "is no longer held" (moved or written off) or keeps the database wording (never sent), and says the history could not be loaded when it could not. Nothing is recorded in any of these cases. On phones and tablets below 1024 px `globals.css` sets `scroll-padding-bottom` so a keyboard-focused control is not scrolled behind the bottom bar.
 
 The four quantities are shown per item in Pick and Send: **Requested** (the lines), **Reserved**, **Picked** (picked and waiting plus sent), **Sent**. A short line reads "Short: N of M not reserved" with a link to Prepare and is never counted as done.
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { decidePayrollStep } from "../src/payrollFixtures";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2, QA section 4 ("letters and claim visibility"), re-proved at the database with two companies:
 //   * Letters: what the Letters screen reads for the chosen company (its people's letters) is limited by the database to the companies
@@ -46,6 +47,7 @@ let runA = "";
 
 beforeAll(async () => {
   await db.setup();
+  await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
   await db.seed(`
     insert into auth.users (id, email) values ${Object.values(U).map((u) => `('${u}', '${u}@example.test')`).join(",")};
     update profiles set is_active = true, account_status = 'active';

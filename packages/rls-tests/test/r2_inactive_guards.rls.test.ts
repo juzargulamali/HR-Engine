@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { readFileSync } from "node:fs";
+import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
 const STAGE_C = "20270119000300_employee_private_columns_restrict.sql";
 
@@ -23,7 +24,7 @@ describe(`deactivated sessions, sensitive tables (${after ? "AFTER: proposal app
   const admin = async (sql: string) => (await db.seed(sql)).rows as Row[];
   const fx = (sql: string) => db.seed(`set local session_replication_role = replica; ${sql}`);   // fixture rows only; the functions under test run with triggers on
   const setStatus = (uid: string, active: boolean) => db.seed(`update profiles set is_active = ${active}, account_status = '${active ? "active" : "deactivated"}' where id = '${uid}'`);
-  const afterDb = async () => { if (after) await db.setup(); else { await db.setupBefore("20270122000300_inactive_session_sensitive_records.sql"); await db.seed(GRANTS); await db.applyMigration(STAGE_C); } };
+  const afterDb = async () => { if (after) { await db.setup(); await agreedCaseForEveryExit(db); } else { await db.setupBefore("20270122000300_inactive_session_sensitive_records.sql"); await db.seed(GRANTS); await db.applyMigration(STAGE_C); } };
   const attempt = async (uid: string | null, sql: string) => {
     try { const r = await db.asUserCommit(uid, (q) => q(sql)); return { ok: true as const, rowCount: r.rowCount ?? 0, message: "" }; }
     catch (e) { return { ok: false as const, rowCount: 0, message: String((e as Error).message) }; }

@@ -651,16 +651,29 @@ export async function searchCandidates(p: SearchParams): Promise<Candidate[]> {
 
 /** Everything one employee or one project holds (units and counted stock): the list a return starts from. */
 export async function loadHeld(ctx: InventoryContext, p: { companyId: string; employeeId?: string | null; projectId?: string | null }): Promise<Candidate[]> {
+  return (await loadHeldRead(ctx, p)).rows;
+}
+
+/**
+ * The same list, with whether it is the WHOLE answer. Only a complete read may be used to say that something is held in zero quantity: a read that was cut off,
+ * or that lists stock whose item could not be read, is not evidence that nothing is held. A failed read throws.
+ */
+export async function loadHeldRead(ctx: InventoryContext, p: { companyId: string; employeeId?: string | null; projectId?: string | null }): Promise<{ rows: Candidate[]; complete: boolean }> {
   const db = await createClient();
   const holder: { col: "employee_id" | "project_id"; id: string; kind: InvCustody } | null = p.employeeId ? { col: "employee_id", id: p.employeeId, kind: "employee" } : p.projectId ? { col: "project_id", id: p.projectId, kind: "project" } : null;
-  if (!holder) return [];
+  if (!holder) return { rows: [], complete: true };
   const [units, balances] = await Promise.all([
     fetchAll<InvUnitRow>((a, z) => db.from("inv_units").select("*").eq(holder.col, holder.id).eq("custody_kind", holder.kind).neq("lifecycle", "retired").order("code").range(a, z), 2000),
     fetchAll<InvBalanceRow>((a, z) => db.from("inv_balances").select("*").eq(holder.col, holder.id).eq("holder_kind", holder.kind).gt("qty", 0).order("id").range(a, z), 2000),
   ]);
   const itemIds = [...new Set([...units.rows.map((u) => u.item_id), ...balances.rows.map((b) => b.item_id)])];
-  const { data: items } = itemIds.length > 0 ? await db.from("inv_items").select("*").in("id", itemIds.slice(0, 300)) : { data: [] as InvItemRow[] };
-  const itemById = new Map(((items ?? []) as InvItemRow[]).map((i) => [i.id, i]));
+  const items: InvItemRow[] = [];
+  for (let from = 0; from < itemIds.length; from += 300) {
+    const { data, error } = await db.from("inv_items").select("*").in("id", itemIds.slice(from, from + 300));
+    fail("held items", error);
+    items.push(...((data ?? []) as InvItemRow[]));
+  }
+  const itemById = new Map(items.map((i) => [i.id, i]));
   const { locName, binMap } = await locationAndBinMaps(db, p.companyId);
   const names = await loadNames(db, ctx, { employeeIds: p.employeeId ? [p.employeeId] : [], projectIds: p.projectId ? [p.projectId] : [], companyIds: [p.companyId] });
   const out: Candidate[] = [];
@@ -672,7 +685,7 @@ export async function loadHeld(ctx: InventoryContext, p: { companyId: string; em
     const i = itemById.get(b.item_id);
     if (i) out.push(balanceCandidate(b, i, locName, binMap, names));
   }
-  return out;
+  return { rows: out, complete: !units.truncated && !balances.truncated && itemIds.every((id) => itemById.has(id)) };
 }
 
 export const NOT_FOUND_MESSAGE = "No equipment or stock with that code was found, or you do not have access to it.";

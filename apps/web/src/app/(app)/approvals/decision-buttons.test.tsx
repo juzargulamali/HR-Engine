@@ -120,3 +120,20 @@ describe.each([
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/approvals?updated=withdrawn"));
   });
 });
+
+describe("leave rejection reason", () => {
+  const reject = async (value: string) => {
+    fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm reject" })); });
+  };
+  it("a blank reason sends nothing; a reason is sent", async () => {
+    action.decideApproval.mockResolvedValue({ error: null });
+    render(<DecisionButtons approvalId={STEP} reasonRequired />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reject" })); });
+    await reject("  ");
+    expect(screen.getByText(/Give a short reason/)).toBeTruthy();
+    expect(action.decideApproval).not.toHaveBeenCalled();
+    await reject("Cover is needed");
+    await waitFor(() => expect(action.decideApproval).toHaveBeenCalledWith({ approvalId: STEP, decision: "rejected", comments: "Cover is needed" }));
+  });
+});

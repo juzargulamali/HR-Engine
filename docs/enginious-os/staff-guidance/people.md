@@ -6,13 +6,13 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 - id: people-leave
 - area: people
 - status: published
-- keywords: leave; request leave; annual leave; holiday request; time off; leave balance; sick leave; new leave request; day off
+- keywords: leave; request leave; came back early; early return; annual leave; holiday request; time off; leave balance; sick leave; new leave request; day off
 - links: My Leave -> /leave; New leave request -> /leave/new
 - screens: /leave; /leave/new
 
-Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A rejected request shows the reason the approver gave. JARVIS cannot read or change leave: use the screens.
+Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A new rejection always has a reason, typed by the approver for you to read. After a rehire your balances start fresh; HR and Finance handle anything left from before. JARVIS cannot read or change leave: use the screens.
 
-1. Open My Leave.
+1. Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.
 2. Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.
 3. Under a request's status, "Awaiting approval." means it is with an approver now. "Not confirmed with an approver yet." means the page could not confirm that: refresh, and ask HR if it stays that way.
 4. A rejected request shows "Reason given:" with the approver's words, or "No reason was recorded". An Annual Leave balance below zero is shown as advance leave outstanding.
@@ -117,7 +117,7 @@ Operations Manager is given per company, inside a person's Projects access, by a
 
 An HR Admin adds an employee from the Employees list. Choose the company first: its country and currency are used for the new person, so you never type them. You enter the name and hire date once; the employee number is given automatically when you save (the next in one series shared by every company, such as E007, and it stays with the person). You may add the contract and salary now or later. Leave balances are confirmed afterwards, on the Leave tab. Pressing twice never creates a second person.
 
-1. Open Employees and press Add employee.
+1. Open Employees and press Add employee. A company with no employees yet also has Add employee on its own card on My Day, which opens the form with that company already chosen (you can change it).
 2. Choose the company, then fill in the name and hire date. Do not look for an employee number field: it is assigned when you save.
 3. Add the job, department, manager, contract and salary if you have them; leave the rest for later. Leave balances are confirmed after the person is added.
 4. Press the button at the bottom. The Onboarding page for that person opens (see Finish onboarding a new employee below).
@@ -228,6 +228,20 @@ The attendance register leads with Needs review: days where a manual entry and t
 2. Choose Open this day on a Needs review row. The register opens on that company and date with the person's row open.
 3. Read the sessions behind the day and use Edit to correct the original record.
 4. Reload the page. A corrected day leaves Needs review, and leaves Alerts too.
+
+## Change a manual attendance entry
+- id: people-attendance-manual-correction
+- area: people
+- status: published
+- keywords: manual attendance; manual daily entry; previous register; correct attendance; change attendance entry; attendance correction history; reason for change
+- links: Attendance register -> /attendance
+- screens: /attendance
+
+The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history.
+
+1. Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.
+2. If you changed an existing entry, fill in Reason for changing. A first entry needs none.
+3. Press Save all. Corrections for this date, under the list, shows what was changed, by whom and why.
 
 ## Resolve a clock-in that was never closed
 - id: people-attendance-resolve-open
@@ -464,16 +478,16 @@ A manual change to someone's leave balance is prepared by one HR Admin and appro
 - area: people
 - status: published
 - keywords: end employment; terminate employee; termination; resignation; last day; last working day; employee leaving; offboarding; access cutoff; schedule an exit
-- links: Employees -> /employees
-- screens: /employees/[id]
+- links: Resignation & cases -> /employment; Employees -> /employees
+- screens: /employment; /employees/[id]
 
-An HR Admin ends someone's employment from the End of employment card on the person's Overview, not from the profile form. You enter the last day, when access to the system ends, and the reason, and you see what it will do before you confirm. A last day in the future is only scheduled: nothing changes until the day after it. Saving other profile details never ends or re-dates employment. You cannot end your own employment: another HR Admin does it.
+Employment is ended from a resignation or termination case, then recorded with the last day and the time access ends. A future last day is only scheduled. You cannot end your own employment: another HR Admin does it.
 
-1. Open the person and find End of employment on the Overview. Press End employment.
+1. Make the case ready first. On the person's Overview record a resignation received outside the system, or open a confidential termination (for a fixed-term contract that will not be renewed, use Record that it will not be renewed on the Employment tab). On the case, HR confirms the arrangements; a termination then goes to a CEO or CTO for all companies who did not open or review it, and the person sees nothing until HR records the formal communication. When nothing blocks it, put the end of employment on the record from the case, or find End of employment on the Overview and press End employment (refused until the case is ready).
 2. Enter Last day of employment, the date and time under Access to the system ends (it starts at the end of the last day), and the reason.
 3. Press Review the impact and read What this will do: Recovery Leave that will be lost, the Annual Leave balance, open leave requests, direct reports, things not handed back, and anything that would stop the account being closed.
 4. Confirm. A last day of today or earlier ends employment now; a later one shows as Scheduled.
-5. Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave booked after the last day and the Final settlement.
+5. Afterwards work through Next steps on the same card: the account and roles in People & Access, assets, leave and the Final settlement. Annual or Recovery Leave booked across or after the last day is not cancelled or returned by itself (Recovery days not taken are recorded and not returned). On the person's Compensation tab, under Leave across or after the last day, an HR Admin records for each booking the days actually taken up to and including the last day (0 if none) and what that is based on. A different person in Finance then checks it; only that check returns the difference to the balance. Until then the exit leave figure and the total are withheld and the balance cannot be confirmed. A request still waiting for a decision is approved or rejected first. If the card says days were recorded or checked after your page was opened, reload before correcting. A booking the card says is held stays held until you do what it says.
 
 ## Cancel a scheduled exit, or apply one that is past its date
 - id: people-scheduled-exit
@@ -518,7 +532,7 @@ If a leaver's last day was recorded wrongly, an HR Admin asks for a correction a
 A returning employee keeps the same record and starts a new employment period. An HR Admin records the rehire on the person's Overview. Nothing comes back by itself: Recovery Leave lost when they left is not returned, and the account stays closed until a System Administrator has reviewed their roles and module access. An account cannot be reactivated for someone whose employment has ended until HR records the rehire.
 
 1. HR Admin: open the leaver's Overview, press Rehire this person, enter the New start date and the reason, and press Confirm the rehire.
-2. If Annual Leave was left from the earlier period, the card says its payment is not tracked and that HR and Finance must reconcile it. Agree it with Finance, fill in What HR and Finance agreed and press Record the reconciliation. Until then the person cannot ask for Annual Leave.
+2. The new period starts with zero Annual and Recovery Leave, and no probation is set again. An Annual figure left from the earlier period stays on that period, shown as payment not tracked; it does not stop new leave. When HR and Finance have dealt with it, fill in What HR and Finance agreed and press Record the reconciliation; no balance moves. For a person rehired before this change whose figure is still mixed in, press Separate the earlier balance first, oldest period first, even one that ended with no Annual Leave; if asked for a figure, HR decides it and enters the number of that period's days still in the current balance (0 is a figure, empty is not), with the reason. Leave booked across the earlier last day is still recorded on the Compensation tab and checked by Finance.
 3. System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.
 4. On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.
 5. Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual.
@@ -690,7 +704,86 @@ Once a payroll run is approved, its page offers Download reconciliation file (CS
 A leaver's Final settlement card is on their Compensation tab. It is an estimate until three different people have reviewed a saved version: an HR Admin confirms dates and balances, Finance checks it, and a CEO or CTO approves it as an amount owed. A figure that cannot be relied on is shown as Withheld with who resolves it, never as zero. Approval does not record a payment: payment is not tracked in OS.
 
 1. HR Admin: under Validated methods, record who validated the calculation for the company and country. Until then exit leave pay and the end-of-service benefit are withheld.
-2. HR Admin: resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.
+2. HR Admin: a Difference of 0 does not clear leave booked across or after the last day; that is reconciled on the Leave across or after the last day card above (see End someone's employment). Then resolve what is listed under Withheld until resolved and For HR to reconcile, then press Confirm and save version.
 3. Finance, not the same person: read For Finance to check and the claims lists, then press Record Finance check. A claim on a payroll run that was sent is not proof of payment and is not added again.
 4. CEO or CTO, a third person: tick the sentence and press Approve as liability. It is refused while anything is withheld.
 5. If the record changes afterwards, the card says the version no longer matches: review is reopened and saving makes a new version. Earlier ones stay under Saved versions. Final salary, notice pay and other deductions are worked out by Finance outside OS.
+
+## Choose the company on Attendance, Payroll and Letters
+- id: people-work-company
+- area: people
+- status: published
+- keywords: change company; switch company; which company; wrong company; choose company; attendance company; payroll company; letters company
+- links: Attendance -> /attendance; Payroll -> /payroll; Letters -> /letters
+- screens: /payroll; /letters
+
+These three pages work in one company at a time and name it on screen. With one company you go straight in. With several, the page starts with the company you chose last since you signed in, or else the company that employs you; if neither applies it asks you once.
+
+1. Open Attendance, Payroll or Letters and read the company highlighted beside Company.
+2. To change it, press another company there. The other two pages follow your choice until you sign out. A page you already have open in another tab stays on its own company.
+3. If a saved link names a company you cannot use, the page says so and asks you to choose; nothing is opened or changed for another company.
+
+## Resign and check your resignation
+- id: people-resignation
+- area: people
+- status: published
+- keywords: resign; resignation; notice period; leaving; hand in notice; last working day; withdraw resignation
+- links: Resignation & cases -> /employment
+- screens: /employment
+
+Your resignation goes privately to HR and your direct manager; the CEO and CTO are told only that it was recorded. Your employment does not change until HR confirms the final arrangements. JARVIS cannot send or change anything here.
+
+1. Open Resignation & cases from the Me menu, open Send my resignation, give your proposed last day (a reason and letter are optional) and send it.
+2. Read Status and Next on your case. When HR saves the arrangements, check the dates and handover, then press Accept & confirm (needed even when the last day is the one you gave), or write what needs clarifying and press Request clarification. Changed arrangements need your agreement again.
+3. To take it back, use Ask to withdraw my resignation. It is a request: nothing changes until HR answers.
+
+## Leave changed after payroll moved on
+- id: people-late-leave-pay
+- area: people
+- status: published
+- keywords: payroll on hold; late leave change; early return after payroll; cannot approve payroll run; leave changed after payroll
+- links: Payroll -> /payroll
+- screens: /payroll
+
+If leave is changed after a payroll month has left draft (an early return, or leave across a last day), that month cannot be approved or marked sent until Finance records what it means for pay. No amount is worked out and nothing is paid by this step.
+
+1. Finance: open Payroll and find Leave changed after payroll moved on.
+2. Choose the outcome, say what it is based on and press Record the outcome. You cannot record your own.
+3. A difference then appears with leave pay differences on Approvals: prepare the run again, ask the CEO or CTO for an exception, or carry a sent month's difference once.
+
+## Internships
+- id: people-internships
+- area: people
+- status: published
+- keywords: intern; internship; stipend; extend internship; convert intern; internship ended; internship certificate; intern leave; intern loan
+- links: Employees -> /employees; New employee -> /employees/new; HR Alerts -> /alerts
+- screens: /employees/new; /employees/[id]
+
+Add an intern on the New employee screen with This person is joining as an intern ticked: a supervisor and end date are required, and say whether it is paid. An intern has no paid Annual Leave unless a mandatory basis is recorded, and cannot have a salary advance or a loan; business expenses are claimed through Reimbursements as usual. When the end date passes with no decision the intern's own access stops, employment is not ended, and HR is alerted. JARVIS cannot do this: use the screens.
+
+1. To extend or change terms, open the person's Overview, find Internship and save the change with its reason. Restoring access after the end date needs its own tick.
+2. The supervisor may recommend an extension or a conversion; nothing changes until HR acts.
+3. To convert, HR prepares the employment terms and an eligible CEO or CTO approves, returns or refuses them. The person keeps the same record and number.
+4. To finish without converting, record the end of employment in the usual way. A certificate can be issued once the internship is completed or converted.
+5. If an approved conversion says it could not be put in force, nothing changed. HR can press Try again, or Return to preparation so it is prepared and approved again. Whether an internship is paid cannot be changed for time already worked.
+
+## Reports and statements
+- id: people-reports
+- area: people
+- status: published
+- keywords: report; statement; payslip; leave statement; payroll statement; attendance statement; download excel; download pdf; print; reimbursement report; loans report
+- links: Reports & Statements -> /reports
+- screens: /reports; /reports/print
+
+Reports & Statements shows only what your role allows and changes nothing. Choose the report, period and company, and press Show report. Some copies you download or print hold fewer records than the screen: pay, loans and reimbursement files for other people are limited to authorised Finance and the founders. Your payroll statement appears only after Finance releases it. A blank or Not recorded figure means the system does not hold it; it is not zero. JARVIS cannot do this: use the screen.
+
+## Release payroll statements to employees
+- id: people-release-statements
+- area: people
+- status: published
+- keywords: release payslip; release statement; employees cannot see pay; publish payroll statement
+- links: Payroll -> /payroll
+- screens: /payroll/[id]
+
+After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again.
+
