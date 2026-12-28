@@ -16,7 +16,7 @@ union all
 select 4, 'employees columns NOT in the Stage C reviewed list (other than the three)', 'unlisted columns',
        coalesce(nullif(string_agg(column_name, ', '), ''), 'none'), 'must be none before Stage C'
 from information_schema.columns where table_schema = 'public' and table_name = 'employees'
-  and column_name not in ('personal_email', 'phone', 'date_of_birth', 'id', 'user_id', 'employee_number', 'company_id', 'country_code', 'department_id', 'manager_id', 'first_name', 'last_name', 'nationality', 'gender', 'hire_date',
+  and column_name not in ('personal_email', 'phone', 'date_of_birth', 'employment_start_date' /* row 109: restricted on purpose */, 'id', 'user_id', 'employee_number', 'company_id', 'country_code', 'department_id', 'manager_id', 'first_name', 'last_name', 'nationality', 'gender', 'hire_date',
       'termination_date', 'employment_status', 'employment_type', 'job_title', 'cost_center', 'work_location', 'created_at', 'created_by', 'updated_at', 'updated_by', 'deleted_at', 'deleted_by', 'recognised_prior_service_years', 'is_first_ever_employment')
 union all
 select 5, 'rows', 'employees', (select count(*) from public.employees)::text, 'live and deleted'

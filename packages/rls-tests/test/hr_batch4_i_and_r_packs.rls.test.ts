@@ -36,6 +36,8 @@ describe("rows 109-111: upgrade, rerun, back-out and countries", () => {
         values ('${sup.AE}', '${co.AE}', 1, '2022-01-01', '2025-12-31', '2026-02-01', 'Fictional return', '${HR}', '2026-02-01 08:00+00', 6, 0, 'payment_not_tracked');
       insert into leave_requests (employee_id, leave_type_code, start_date, end_date, total_days, status, reason, returned_last_day, returned_half) values ('${sup.AE}', 'annual', '2026-03-02', '2026-03-06', 5, 'approved', 'Fictional', '2026-03-04', true);
       set session_replication_role = origin;`);
+    // the private-column restriction goes on where the install ledger puts it (row 55c, before these rows), never re-applied afterwards
+    await db.applyMigration("20270119000300_employee_private_columns_restrict.sql");
     before = await preservation();
   }, 240_000);
   afterAll(async () => { await db.teardown(); });
@@ -47,6 +49,35 @@ describe("rows 109-111: upgrade, rerun, back-out and countries", () => {
     expect(await preservation()).toEqual(before);
     const verify = pack("batch4_i_and_r_20_verify_readonly").replace(/^--.*$|^begin read only;|commit;\s*$/gm, "").split(";")[0]!;
     expect(Object.values((await run(verify))[0]!).every((v) => v === true)).toBe(true);
+  }, 240_000);
+
+  it("row 55c stays complete with the new column restricted, and only HR gets the entitlement start", async () => {
+    const verdict = async () => ((await run(pack("privbd_20_verify_readonly")))[0] as Json).result as string;
+    expect(await verdict()).toMatch(/^COMPLETE/);
+    await expect(db.asUserCommit(HR, (q) => q("select employment_start_date from employees limit 1"))).rejects.toThrow(/permission denied/);
+    await expect(db.asUserCommit(HR, (q) => q("select * from ic_entitlement_exceptions()"))).resolves.toBeDefined();
+    await db.seed("grant select (employment_start_date) on employees to authenticated");
+    expect(await verdict()).toMatch(/^BROKEN/); // a grant on the new column is a failure, not an excused extra
+    await db.seed("revoke select (employment_start_date) on employees from authenticated");
+  });
+
+  it("row 108's back-out refuses, changing nothing, while 109, 109 to 110, or 109 to 111 are installed", async () => {
+    const definitions = async () => run("select p.oid::regprocedure::text as f, md5(p.prosrc) as h from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1");
+    const refuses = async (rows: string) => {
+      const was = [await definitions(), await preservation()];
+      await expect(db.seed(pack("hrb4_108_90_rollback"))).rejects.toThrow(new RegExp(`cannot be backed out while row ${rows} is installed`));
+      await db.seed("rollback");
+      expect([await definitions(), await preservation()]).toEqual(was);
+    };
+    await refuses("109, 110, 111");
+    await db.seed(pack("batch4_reports_90_rollback"));
+    await refuses("109, 110");
+    await db.seed(pack("batch4_internship_pay_90_rollback"));
+    await refuses("109");
+    await db.seed(pack("batch4_internship_90_rollback"));
+    await expect(db.seed(pack("hrb4_108_90_rollback"))).rejects.toThrow(/has records that depend on it/); // the used-record protection is unchanged
+    await db.seed("rollback");
+    for (const f of FILES) await db.applyMigration(f);
   }, 240_000);
 
   it("backs out while unused, leaving earlier figures, and installs again", async () => {

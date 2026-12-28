@@ -2,9 +2,19 @@
 -- It refuses, changing nothing, once any case, return report, separated balance, Recovery allocation or pay review exists: those are real decisions and
 -- holds, and the way forward is then a new migration (see docs/launch-refinement-install-order.md, row 108). No record is deleted by this file;
 -- the added columns and the empty tables stay. Roll this back before row 105, never after it.
+-- ORDER: rows 111, 110 and 109 are backed out first, in that order. This file refuses while any of them is still installed, because it would overwrite definitions they rely on. STOP AT THE FIRST
+-- REFUSAL of any back-out file: once a row has been used, the way forward is a new migration, never the next file.
 begin;
 do $$
+declare v_later text;
 begin
+  -- Markers that each later row creates and its own back-out drops (empty tables and added columns stay after a valid back-out, so they are not used here).
+  select string_agg(distinct m.row_no, ', ' order by m.row_no) into v_later
+    from (values ('109', 'ic_register'), ('109', '_ic_apply'), ('110', 'ic_entitlement_exceptions'), ('110', '_ic_payroll_facts'), ('110', 'lc_state_old_balance'), ('111', 'rpt_report'), ('111', 'payroll_release_statements')) m(row_no, fname)
+    join pg_proc p on p.proname = m.fname and p.pronamespace = 'public'::regnamespace;
+  if v_later is not null then
+    raise exception 'Row 108 cannot be backed out while row % is installed. Nothing was changed. Back out 111, then 110, then 109, and stop at the first refusal: if one refuses, fix forward with a new migration.', v_later;
+  end if;
   if exists (select 1 from public.employment_cases) or exists (select 1 from public.leave_late_pay_reviews)
      or exists (select 1 from public.leave_change_requests where return_first_day is not null) or exists (select 1 from public.leave_requests where returned_last_day is not null)
      or exists (select 1 from public.employment_periods where balance_separated_at is not null) or exists (select 1 from public.exit_leave_records where restore_recovery_days <> 0)

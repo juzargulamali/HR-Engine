@@ -23,6 +23,8 @@ Sources: `supabase/migrations/20270126002100_*` (row 109), `20270126002200_*` (r
 
 Rules enforced in the database: supervisor cannot be an intern; no business roles; no salary advance or loan (all paths); no discretionary leave; Annual entitlement counts from the employment start and is zero without a mandatory basis; unpaid internships are excluded from payroll; a paid intern is a stipend line; a mid-month conversion from a **paid** internship, and unpaid leave, go to Finance (`payroll_decide_conversion_split`); a mid-month conversion from an **unpaid** internship pays only the salary portion from the conversion date, and a conversion on the 1st has no internship portion; completion uses the existing end of employment; no automatic payout.
 
+`employees.employment_start_date` is not readable by signed-in users (row 55c column list). The Confirm leave balances actions (`lib/actions/leaveBalanceConfirmation.ts`, `readEntitlementException` in `lib/hr/leaveBalanceData.ts`) ask `ic_entitlement_exceptions()` for the one person, HR of the company only; only a database without that function falls back to the hire date. The scheduled accrual read uses the service role and is unchanged.
+
 The paid or unpaid status of a term decides pay already worked, so a later change cannot reprice it (refused with a plain message). A repeated save is accepted as a repeat only when every term that decides something matches. An approved conversion that fails on its date keeps the person's access as approved, stays on the card and under Alerts, and is retried by the daily run.
 
 ## Older Annual Leave figure (row 110)

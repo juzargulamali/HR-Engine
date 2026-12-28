@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { plainError } from "@/lib/hr/lifecycle";
+import { plainError, notInstalled } from "@/lib/hr/lifecycle";
 import { wallTimeToInstant } from "@/lib/hr/exit";
 
 /**
@@ -18,6 +18,11 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Enter the date.");
 const optionalDate = z.union([date, z.literal("")]).optional().transform((v) => v || null);
 const text = z.string().trim().max(1000, "Keep this under 1000 characters.");
 const optional = text.optional().transform((v) => v || null);
+const BALANCE_NOT_REVIEWED = "The current Annual Leave balance was not loaded, so nothing was saved. Refresh the page and try again.";
+/** Optional figure: left blank (or not sent) is null, never 0. */
+const days = z.string().optional().transform((v) => (v ?? "").trim()).refine((v) => v === "" || Number.isFinite(Number(v)), "Enter days in whole or half days.").transform((v) => (v === "" ? null : Number(v)));
+/** The balance shown to HR when they decided. Without it the database would skip its changed-balance check, so it is required. */
+const reviewedBalance = z.string(BALANCE_NOT_REVIEWED).refine((v) => v.trim() !== "" && Number.isFinite(Number(v)), BALANCE_NOT_REVIEWED).transform(Number);
 const caseRef = { caseId: uuid, rev: z.coerce.number().int() };
 
 /** Handover lines are typed one per row: what, who, by when. */
@@ -66,8 +71,9 @@ const STEPS: Record<string, Step> = {
       : "Reported. The manager confirms it, then HR verifies it. No leave is returned before that."),
   verifyReturn: step(z.object({ changeId: uuid, approve: z.enum(["yes", "no"], "Choose verify or decline."), unused: z.coerce.number(), note: optional }),
     (d) => ["lc_verify_return", { p_change_id: d.changeId, p_approve: d.approve === "yes", p_expected_unused: d.unused, p_note: d.note }], "Recorded."),
-  separate: step(z.object({ periodId: uuid, note: text, annualDays: z.union([z.literal(""), z.coerce.number("Enter days in whole or half days.")]).optional(), expectedBalance: z.coerce.number().optional() }),
-    (d) => ["lc_state_old_balance", { p_period_id: d.periodId, p_note: d.note, ...(typeof d.annualDays === "number" ? { p_annual_days: d.annualDays } : {}), ...(d.expectedBalance === undefined ? {} : { p_expected_balance: d.expectedBalance }) }], "The earlier balance is kept on the earlier period. The new period starts at zero."),
+  // All four inputs are always sent: the database function has no defaults. Blank days is null ("work it out"), 0 is a figure, and the balance HR reviewed is never guessed.
+  separate: step(z.object({ periodId: uuid, note: text, annualDays: days, expectedBalance: reviewedBalance }),
+    (d) => ["lc_state_old_balance", { p_period_id: d.periodId, p_note: d.note, p_annual_days: d.annualDays, p_expected_balance: d.expectedBalance }], "The earlier balance is kept on the earlier period. The new period starts at zero."),
   // Internships (row 109). Every step is checked again by the database, which also writes the words shown on a refusal.
   internRegister: step(z.object({ employeeId: uuid, start: date, end: date, paid, schedule, scheduleNote: optional, exceptional: z.string().optional(), mandatory: z.string().optional(), basis: optional }),
     (d) => ["ic_register", { p_employee_id: d.employeeId, p_start: d.start, p_end: d.end, p_paid: d.paid === "yes", p_schedule: d.schedule, p_schedule_note: d.scheduleNote, p_exceptional: d.exceptional === "1", p_mandatory_annual: d.mandatory === "1", p_mandatory_basis: d.basis }], "The internship terms were recorded."),
@@ -106,7 +112,12 @@ export async function lifecycleStep(_prev: LifecycleState, formData: FormData): 
   const supabase = await createClient();
   const { data, error } = await supabase.rpc(fn as never, args as never);
   // No revalidation on a refusal: re-reading would replace the form and lose what was typed and why it was refused.
-  if (error) return { error: plainError(error, "Nothing was saved. Try again."), values };
+  if (error) {
+    // The separation belongs to database update 110, so a database without it is not blamed on update 108.
+    if (values.step === "separate" && notInstalled(error)) return { error: "This needs database update 110, which is not installed here yet. Nothing was saved. Ask the system administrator.", values };
+    const message = plainError(error, "Nothing was saved. Try again.");
+    return { error: values.step === "separate" && error.code === "55000" ? `${message} Refresh the page to see the current balance.` : message, values };
+  }
   for (const path of ["/employment", "/leave", "/approvals", "/payroll"]) revalidatePath(path);
   revalidatePath("/employees/[id]", "page");
   return { error: null, ok: typeof def.done === "function" ? def.done(data) : def.done };

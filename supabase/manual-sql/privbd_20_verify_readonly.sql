@@ -7,6 +7,9 @@
 -- signed-in AND anonymous users, and that authorised metadata (every other column read, and writing the three columns) is preserved. It does NOT prove who may do what at run time (the repository
 -- database tests do), it does NOT prove which web build is deployed, and it CANNOT prove hosted acceptance: a configuration result is not an owner's acceptance of the hosted system.
 --
+-- employees.employment_start_date (added by row 109, on a database that has it) is deliberately NOT in the Stage C column list: signed-in and anonymous users must not read it, and HR gets the
+-- entitlement start from public.ic_entitlement_exceptions() (row 110). It is checked by name below; any other column outside the list still fails.
+--
 -- FIRST ROW "VERDICT" (grp 0), from ALL checks:
 --   COMPLETE .......... every stage A, B, B2, B3 and C is installed and every one of its checks is OK. Only then is the data private against direct reads.
 --   INTERMEDIATE ...... a VALID prefix of the order (for example A, or A+B+B2+B3) with every installed stage fully OK. Valid, expected before C, and NOT private yet.
@@ -78,12 +81,23 @@ cols as (
   select column_name as col from information_schema.columns where table_schema = 'public' and table_name = 'employees'
 ),
 priv as (select col from cols where col in ('personal_email', 'phone', 'date_of_birth')),
-other as (select col from cols where col not in ('personal_email', 'phone', 'date_of_birth')),
+other as (select col from cols where col not in ('personal_email', 'phone', 'date_of_birth', 'employment_start_date')),
+start_col as (select col from cols where col = 'employment_start_date'),
 crow as (
   select 'C' as stage, 'private column not readable by signed-in or anonymous: ' || p.col as item,
          (not has_column_privilege('authenticated', 'public.employees', p.col, 'select') and not has_column_privilege('anon', 'public.employees', p.col, 'select')) as ok,
          not has_column_privilege('authenticated', 'public.employees', p.col, 'select') as present
   from priv p
+  union all
+  select 'C', 'employment start date (row 109) not readable by signed-in or anonymous',
+         (not has_column_privilege('authenticated', 'public.employees', s.col, 'select') and not has_column_privilege('anon', 'public.employees', s.col, 'select')),
+         not has_table_privilege('authenticated', 'public.employees', 'select')
+  from start_col s
+  union all
+  select 'C', 'entitlement start reader (row 110) is SECURITY DEFINER, signed-in only, never anonymous',
+         (p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=%pg_temp%' and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')),
+         not has_table_privilege('authenticated', 'public.employees', 'select')
+  from pg_proc p where p.oid = to_regprocedure('public.ic_entitlement_exceptions()')
   union all
   select 'C', 'no table-wide SELECT left for signed-in or anonymous',
          (not has_table_privilege('authenticated', 'public.employees', 'select') and not has_table_privilege('anon', 'public.employees', 'select')),

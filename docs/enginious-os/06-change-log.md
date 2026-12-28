@@ -8,6 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-28 (Batch 4 release rehearsal corrections) | no pull request (LOCAL, branch `claude/batch-4-release`) | **no new migration; installed migrations and Stage C unchanged**
+* HR leave confirmation failed for everyone once row 109 met the row 55c column restriction: the screen selected the new `employment_start_date`. It now asks `ic_entitlement_exceptions()` for the one person; a failed read saves nothing. An intern without a mandatory entitlement, or a date before a converted intern's start, is prepared as zero, which is what the database calculates.
+* Separating a rehired person's earlier balance could not be done from the screen (dropped inputs, wrongly reported as update 108 missing). All four inputs are always sent; the reviewed balance is required.
+* The row 108 back-out now refuses while rows 109 to 111 are installed.
+* `privbd_20` checks the new column is restricted; `privbd_00` lists it as intentionally restricted.
+* **Why it was missed:** no test or journey drove the confirmation action against a real database after row 109. **Hosted status:** not applied. **Required CI:** not run. **Production:** not verified.
+
 ### 2026-12-28 (Batch 4 reports, targeted correction) | no pull request (LOCAL, branch `claude/batch-4-employee-lifecycle` on `2d9f254`) | **local proposal row 111, edited in place while unpublished**
 * The monthly management summary counted an employee with no attendance exception as one exception day. It now counts only dated exceptions, once per person and date; none shows 0.
 * Owner: download permissions unchanged; loan repayment recording deferred to the Finance module.

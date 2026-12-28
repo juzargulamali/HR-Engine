@@ -298,9 +298,10 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
                 )}
                 {laterReconciled ? <p>A later period was already reconciled, so this figure cannot be worked out from the records. Enter how many of this period&apos;s days are still in the current balance (0 if none). HR decides this figure.</p> : null}
                 <p className="text-muted-foreground">Nothing carries into a new period. Separating keeps the earlier balance on the earlier period for HR and Finance; the new period starts at zero. Nothing is paid or cleared.</p>
-                {viewer.canManage ? <LifecycleForm step="separate" hidden={{ periodId: heldPeriod.id, ...(impact ? { expectedBalance: String(impact.annual_leave_balance) } : {}) }} submit="Separate the earlier balance" variant="outline" fields={[
+                {viewer.canManage && !impact ? <LoadError what="the current Annual Leave balance" retryHref={profileHref} note="Separating is withheld until it loads, so it is never decided against a balance you have not seen." /> : null}
+                {viewer.canManage && impact ? <LifecycleForm step="separate" hidden={{ periodId: heldPeriod.id, expectedBalance: String(impact.annual_leave_balance) }} submit="Separate the earlier balance" variant="outline" fields={[
                   { name: "note", label: "Why", required: true },
-                  { name: "annualDays", label: "Earlier period's days (only if asked)", type: "number", hint: `${impact ? `Current Annual Leave balance: ${days(Number(impact.annual_leave_balance))}. ` : ""}Leave empty unless you are asked for it. Whole or half days; 0 is a figure, empty is not.` },
+                  { name: "annualDays", label: "Earlier period's days (only if asked)", type: "number", hint: `Current Annual Leave balance: ${days(Number(impact.annual_leave_balance))}. Leave empty unless you are asked for it. Whole or half days; 0 is a figure, empty is not.` },
                 ]} /> : null}
               </div>
             ) : heldPeriod ? (

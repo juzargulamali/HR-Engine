@@ -11,8 +11,8 @@ type Resp = { data?: unknown; error?: { code?: string; message: string } | null 
 const E = "11111111-1111-4111-8111-111111111111";
 const CREDIT = "22222222-2222-4222-8222-222222222222";
 const BASIS = "99999999-9999-4999-8999-999999999999";
-const s: { employee: Resp; contracts: Resp; facts: Resp; confirm: Resp; classify: Resp; classPreview: Resp; breakdown: unknown; issue: Resp; rpcCalls: { name: string; args: Record<string, unknown> }[]; adminCalls: { name: string; args: Record<string, unknown> }[] } = {
-  employee: {}, contracts: {}, facts: {}, confirm: {}, classify: {}, classPreview: {}, breakdown: null, issue: {}, rpcCalls: [], adminCalls: [],
+const s: { entitlement: Resp; selects: string[]; employee: Resp; contracts: Resp; facts: Resp; confirm: Resp; classify: Resp; classPreview: Resp; breakdown: unknown; issue: Resp; rpcCalls: { name: string; args: Record<string, unknown> }[]; adminCalls: { name: string; args: Record<string, unknown> }[] } = {
+  entitlement: {}, selects: [], employee: {}, contracts: {}, facts: {}, confirm: {}, classify: {}, classPreview: {}, breakdown: null, issue: {}, rpcCalls: [], adminCalls: [],
 };
 // MOCKED: the service-role client. The entitlement basis is issued ONLY through it (lbc_issue_entitlement_basis); the user-client mock below refuses that function.
 vi.mock("@/lib/supabase/admin", () => ({
@@ -22,9 +22,9 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from(table: string) {
       const q = { eq: () => q, maybeSingle: async () => s.employee, then: (ok: (v: unknown) => unknown) => ok(table === "employment_contracts" ? s.contracts : {}) };
-      return { select: () => q };
+      return { select: (columns: string) => { s.selects.push(columns); return q; } };
     },
-    rpc: async (name: string, args: Record<string, unknown>) => {
+    rpc: (name: string, args: Record<string, unknown>) => (name === "ic_entitlement_exceptions" ? { eq: (column: string, value: string) => ({ maybeSingle: async () => { s.rpcCalls.push({ name, args: { [column]: value } }); return s.entitlement; } }) } : (async () => {
       s.rpcCalls.push({ name, args });
       if (name === "lbc_issue_entitlement_basis") throw new Error("the entitlement basis must never be issued with the user's own client");
       if (name === "hr_preview_recovery_breakdown") {
@@ -34,7 +34,7 @@ vi.mock("@/lib/supabase/server", () => ({
       }
       if (name === "hr_replay_receipt") return { data: null, error: null }; // no earlier use of the key (the replay path has its own tests in leaveBalanceCloseout.test.ts)
       return name === "hr_leave_balance_facts" ? s.facts : name === "hr_confirm_leave_balances" ? s.confirm : name === "hr_preview_recovery_classification" ? s.classPreview : s.classify;
-    },
+    })()),
   }),
 }));
 
@@ -63,6 +63,8 @@ beforeEach(() => {
   s.classPreview = { data: null, error: null };
   s.issue = { data: { basis_id: BASIS, expires_at: "2026-12-19T12:00:00Z" }, error: null };
   s.rpcCalls = []; s.breakdown = null;
+  s.entitlement = { data: null, error: null };
+  s.selects = [];
   s.adminCalls = [];
 });
 
@@ -496,5 +498,52 @@ describe("previewRecoveryClassification and classifyRecoveryCredit (3)", () => {
     expect((await classifyRecoveryCredit({ ...input, reason: " ", reviewed: { lapsingDays: 0, spendableAfter: 30 }, breakdown: one })).error).toMatch(/reason is required/);
     s.classify = { data: null, error: { code: "40001", message: "x" } };
     expect((await classifyRecoveryCredit({ ...input, reviewed: { lapsingDays: 0, spendableAfter: 30 }, breakdown: one })).stale).toBe(true);
+  });
+});
+
+describe("entitlement start of an intern or a converted intern", () => {
+  const preview = () => previewLeaveBalanceConfirmation({ ...base, annual: { figure: 18, mode: "imported_balance" } });
+  const issued = () => s.adminCalls.find((c) => c.name === "lbc_issue_entitlement_basis")?.args as { p_entitlement_covered: number; p_grant_due: number; p_basis: { hireDate: string } } | undefined;
+
+  it("never selects the restricted column, and asks the database about this one person", async () => {
+    await preview();
+    expect(s.selects.join(" ")).not.toContain("employment_start_date");
+    expect(calls("ic_entitlement_exceptions")).toEqual([{ name: "ic_entitlement_exceptions", args: { employee_id: E } }]);
+  });
+
+  it("no exception: counts from the hire date", async () => {
+    await preview();
+    expect(issued()!.p_basis.hireDate).toBe("2024-01-01");
+    expect(issued()!.p_entitlement_covered).toBeGreaterThan(0);
+  });
+
+  it("a converted intern counts from the employment start", async () => {
+    s.entitlement = { data: { employee_id: E, entitlement_start: "2026-01-01", eligible: true }, error: null };
+    await preview();
+    expect(issued()!.p_basis.hireDate).toBe("2026-01-01");
+  });
+
+  it("an ineligible intern has no entitlement at all", async () => {
+    s.entitlement = { data: { employee_id: E, entitlement_start: "2024-01-01", eligible: false }, error: null };
+    await preview();
+    expect(issued()).toMatchObject({ p_entitlement_covered: 0, p_grant_due: 0 });
+  });
+
+  it("a date before the employment start has earned nothing", async () => {
+    s.entitlement = { data: { employee_id: E, entitlement_start: "2026-12-20", eligible: true }, error: null };
+    await preview();
+    expect(issued()).toMatchObject({ p_entitlement_covered: 0, p_grant_due: 0 });
+  });
+
+  it.each([[{ code: "42501", message: "permission denied" }], [{ message: "network" }]])("a failed read saves nothing and never falls back to the hire date (%j)", async (error) => {
+    s.entitlement = { data: null, error };
+    expect((await preview()).error).toBe("Could not load this employee. Nothing was saved. Try again.");
+    expect(issued()).toBeUndefined();
+  });
+
+  it("a database without the function (before row 110) counts from the hire date", async () => {
+    s.entitlement = { data: null, error: { code: "PGRST202", message: "not found" } };
+    await preview();
+    expect(issued()!.p_basis.hireDate).toBe("2024-01-01");
   });
 });

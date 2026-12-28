@@ -12,6 +12,31 @@ const isDate = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{
 
 export interface FactsRead { facts: LeaveBalanceFacts | null; error: string | null }
 
+/** When a person's Annual entitlement does not simply follow the hire date (row 110): the date it counts from, and whether there is one at all. */
+export interface EntitlementException { start: string; eligible: boolean }
+export type EntitlementRead = { exception: EntitlementException | null; error: null } | { exception: null; error: string };
+export interface EntitlementClient {
+  rpc(name: "ic_entitlement_exceptions", args: Record<string, never>): { eq(column: "employee_id", value: string): { maybeSingle(): PromiseLike<{ data: unknown; error: { code?: string } | null }> } };
+}
+
+/**
+ * Converted interns and interns, asked of the database for ONE person. The employment start column itself is not readable by signed-in users (Stage C), so it is never
+ * selected: ic_entitlement_exceptions answers only an HR Admin of the person's company with an active session. No row means the entitlement follows the hire date.
+ * Only a database without the function (before row 110) may fall back to that; every other failure is an error.
+ */
+export async function readEntitlementException(client: EntitlementClient, employeeId: string): Promise<EntitlementRead> {
+  const failed = { exception: null, error: "Could not load the entitlement start." };
+  try {
+    const { data, error } = await client.rpc("ic_entitlement_exceptions", {}).eq("employee_id", employeeId).maybeSingle();
+    if (error) return ["PGRST202", "42883"].includes(error.code ?? "") ? { exception: null, error: null } : failed;
+    if (data === null || data === undefined) return { exception: null, error: null };
+    const row = data as { entitlement_start?: unknown; eligible?: unknown };
+    return isDate(row.entitlement_start) && typeof row.eligible === "boolean" ? { exception: { start: row.entitlement_start, eligible: row.eligible }, error: null } : failed;
+  } catch {
+    return failed;
+  }
+}
+
 export async function readLeaveBalanceFacts(client: RpcClient, employeeId: string, confirmedThrough?: string | null): Promise<FactsRead> {
   try {
     const { data, error } = await client.rpc("hr_leave_balance_facts", { p_employee_id: employeeId, p_confirmed_through: isDate(confirmedThrough) ? confirmedThrough : null });

@@ -791,7 +791,7 @@ describe("row 108 over populated data: upgrade, verify, re-run and recovery", ()
     const exit = (await admin(`select id from employment_exits where employee_id = '${leaving}'`))[0]!.id as string;
     await call(hr, `select hr_cancel_exit($1, 'Staying')`, [exit]);
 
-    await expect(db.seed(pack("hrb4_108_90_rollback.sql"))).rejects.toThrow(/cannot be backed out/);
+    await expect(db.seed(pack("hrb4_108_90_rollback.sql"))).rejects.toThrow(/has records that depend on it/);
     await db.seed("rollback");
     // the earlier file's own checks still pass, and its back-out refuses while this one builds on it
     expect((await lastRows(pack("hrb4_105_20_verify_readonly.sql"))).filter((r) => r.result !== "OK")).toEqual([]);
@@ -805,7 +805,8 @@ describe("row 108 over populated data: upgrade, verify, re-run and recovery", ()
     db = new RlsTestDatabase();
     await db.setup();
     await seed();
-    await db.seed(pack("hrb4_108_90_rollback.sql"));
+    // the supported order: the later rows come out first (row 108 refuses while any of them is installed)
+    for (const name of ["batch4_reports_90_rollback.sql", "batch4_internship_pay_90_rollback.sql", "batch4_internship_90_rollback.sql", "hrb4_108_90_rollback.sql"]) await db.seed(pack(name));
     const e = await person(7);
     await call(hr, `select hr_schedule_exit($1, hr_business_date('AE', now()) - 30, null, 'Old action')`, [e]);
     await call(hr, `select hr_rehire_employee($1, hr_business_date('AE', now()) - 20, 'Returning')`, [e]);
