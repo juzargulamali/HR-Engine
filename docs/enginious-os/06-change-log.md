@@ -8,6 +8,11 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (Row 93 replay: test boundary and operator warning) | PR #150 (draft; this commit not pushed) | **no migration, app or database behaviour change**
+* PR #150 `rls-policies` failed 2 tests: the row 93 owner-pack block replayed `20270126000500` over the full schema, which puts older definitions back. The block now runs on the schema before row 105, without later-only fixtures.
+* New tests: a replay through row 107 passes every row 93 check yet restores the old exit preview; on the full schema a switch-off flags only check 1 and keeps the later rules; rows 108 to 111 run again after a replay do not restore row 105.
+* Comments in the three `hrb1_r93_*` files, the install-order guide and the ledger now say not to replay row 93 from row 105 on. No executable SQL changed. **Release hold:** no proven switch-on on such a database. **Hosted status:** not applied. **Required CI:** not run for this commit. **Production:** not verified.
+
 ### 2026-12-28 (Batch 4 release rehearsal corrections) | no pull request (LOCAL, branch `claude/batch-4-release`) | **no new migration; installed migrations and Stage C unchanged**
 * HR leave confirmation failed for everyone once row 109 met the row 55c column restriction: the screen selected the new `employment_start_date`. It now asks `ic_entitlement_exceptions()` for the one person; a failed read saves nothing. An intern without a mandatory entitlement, or a date before a converted intern's start, is prepared as zero, which is what the database calculates.
 * Separating a rehired person's earlier balance could not be done from the screen (dropped inputs, wrongly reported as update 108 missing). All four inputs are always sent; the reviewed balance is required.

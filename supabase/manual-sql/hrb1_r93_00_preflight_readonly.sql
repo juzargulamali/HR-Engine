@@ -2,8 +2,10 @@
 -- Run it before migration 20270126000500_hr_employment_exit_access_rehire.sql, and again before hrb1_r93_90_forward_recovery.sql.
 -- Row 1 is the state. It must be one of:
 --   BEFORE        the eleven functions the migration replaces are exactly the definitions it was written from, and none of its objects exist: the migration can be installed
---   INSTALLED     the migration is fully installed (running it again changes nothing)
---   SWITCHED_OFF  installed, and hrb1_r93_90_forward_recovery.sql has switched the new actions off (run the migration again to switch them back on)
+--   INSTALLED     the migration is fully installed (before row 105, running it again changes nothing)
+--   SWITCHED_OFF  installed, and hrb1_r93_90_forward_recovery.sql has switched the new actions off (switching back on: see the warning below)
+-- WARNING, FROM ROW 105 ON (20270126001700 installed): NEVER run migration 20270126000500 again. It puts older definitions back over later ones; this file cannot see all of
+-- them, and running later migrations again does not restore them all. There is no proven way to switch row 93 back on there: stop and escalate.
 -- Anything else is a STOP: send the whole result back before running anything.
 --   PARTIAL       some of the migration's objects exist and some do not
 --   UNRECOGNISED  one of the eleven functions was replaced by something else in between (the migration refuses to run on this state too)

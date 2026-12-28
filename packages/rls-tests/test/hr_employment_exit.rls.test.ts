@@ -781,11 +781,12 @@ describe("Row 93 owner pack: preflight, verify and forward recovery (supabase/ma
   const day = async (offset: number) => (await admin<{ d: string }>(`select (hr_business_date('AE', now()) + ${offset})::text as d`))[0]!.d;
 
   beforeAll(async () => {
-    await db.setup();
-    await agreedCaseForEveryExit(db);
-    // The harness's blanket test grant gives signed-in people every privilege on every table and function. The migration is idempotent, so running the FILE again restores exactly
-    // what it withdraws (the same technique the harness uses for the gated stage). This is also the "install again" rehearsal.
-    await db.seed(MIGRATION);
+    // The row 93 pack is rehearsed on the last schema on which its own instructions hold: before row 105 (20270126001700), the first later file that replaces a row 93 function.
+    // From row 105 on, running row 93 again puts older definitions back (hr_row93_verify_compat.rls.test.ts shows it), so nothing here may replay it over a later schema.
+    // Privileges are the migrations' own (hosted-style default grants, no blanket test grant), with the gated Stage C file as installed.
+    await db.setupBefore("20270126001700_hr_exit_leave_reconciliation.sql", { supabaseDefaults: true });
+    await db.applyMigration("20270119000300_employee_private_columns_restrict.sql");
+    await db.seed(MIGRATION); // the "install again" rehearsal
     await admin(`insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${C}', 'Pack Test Trading', 'AE', 'AED');
       insert into auth.users (id, email) values ('${HR}', 'pack-hr-1@example.test'), ('${HR2}', 'pack-hr-2@example.test'); update profiles set account_status = 'active';

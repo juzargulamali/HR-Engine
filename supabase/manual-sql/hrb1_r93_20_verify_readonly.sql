@@ -6,9 +6,13 @@
 -- Row 8 reads each function's stored access list and compares every API role (PUBLIC, anon, authenticated, service_role) with the intended list: it does not sample.
 -- Row 13 is NOT the R0A verdict. For R0A run the unchanged r0a_20_verify_readonly.sql (8 rows, each must read OK). A successful run of THIS file is not a pass: read each row.
 -- Row 24 reads the rehire rule as it is installed: the rule of this update up to update 107, or the rule of update 108 once it is complete. A half-installed
--- mix (for example this migration run again after update 108) is a FAIL: run update 108 and the later updates again, in file-name order, then this file.
+-- mix (for example this migration run again after update 108) is a FAIL.
 -- Row 1 says PASS only when the migration is installed and in force. After hrb1_r93_90_forward_recovery.sql it says SWITCHED OFF (the other rows still
--- describe what is present); run migration 20270126000500 again to switch back on, and row 1 says PASS again.
+-- describe what is present).
+-- WARNING, FROM ROW 105 ON (20270126001700 installed): NEVER run migration 20270126000500 again, to switch back on or to repair. It puts older definitions back
+-- over later ones. Every check here can still say PASS (rows 105 to 107), and running rows 108 to 111 again turns row 24 green without restoring row 105's exit
+-- preview. A PASS in this file does not show that a database was fully restored. If it happened, or a switch-on is needed: stop, keep everything, escalate.
+-- Before row 105 only: running migration 20270126000500 again switches back on, and row 1 says PASS again.
 with s as (
 -- hrb1-r93-state:begin (identical in the three hrb1_r93 files; the same fingerprints are in migration 20270126000500)
 with expected(fn, fp_before, fp_installed) as (values
