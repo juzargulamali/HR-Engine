@@ -581,6 +581,8 @@ Status: merged ([#133](https://github.com/juzargulamali/HR-Engine/pull/133), `a1
 
 ### 22.1 Ending employment, the access cutoff, correcting an exit date, rehire (row 93)
 
+**Owner pause of exit processing (local, hosted use on hold).** While an owner has paused it (rows through 111, `hrb1_r93_91`), due exits are not applied automatically, ends of employment for today or later cannot be recorded, and Correct exit date and Rehire are refused; access still ends at the cutoff. See the install-order guide, "Pausing and resuming exit processing".
+
 **Screens and controls.** `web/app/(app)/employees/[id]/employment-exit-section.tsx` and `employment-exit-forms.tsx`, rendered on the profile **Overview** by `page.tsx`; server actions in `web/lib/actions/employmentExit.ts`; types, impact parsing and wording in `web/lib/hr/exit.ts`.
 
 | Control | Where and who sees it | What it does | Function (`M93`) and who is permitted (enforced in the function) |

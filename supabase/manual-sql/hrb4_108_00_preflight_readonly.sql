@@ -30,4 +30,6 @@ union all select 7, 'approved Recovery Leave or Recovery-funded bookings ending 
    and (r.leave_type_code = 'recovery' or exists (select 1 from public.comp_day_ledger c where c.reference_type = 'leave_request' and c.reference_id = r.id))
 union all select 8, 'payroll runs not yet sent (a later leave correction can hold the run of that month)', count(*)::text
   from public.payroll_export_runs where sent_at is null and status not in ('rejected', 'cancelled')
+union all select 9, 'exit processing is in its normal active state (never install an update while it is off)',
+       case when to_regprocedure('public.employment_exits_recovery_guard()') is null then 'OK' else 'STOP: exit processing is switched off or paused. Switch back on (hrb1_r93_90 header) or resume (hrb1_r93_92) and verify before any further update' end
 order by 1;

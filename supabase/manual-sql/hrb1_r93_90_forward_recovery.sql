@@ -20,15 +20,22 @@
 --   * HR can still cancel a scheduled exit, press Apply now on one that is due, withdraw a correction they prepared, and record a reconciliation; a System Administrator can still
 --     record an access review. Exits already scheduled stay scheduled: they are NOT applied automatically while this is in force (they show as overdue for HR to apply or cancel).
 --
--- HOW TO SWITCH BACK ON, ONLY WHILE ROW 105 (20270126001700) IS NOT INSTALLED: run migration 20270126000500_hr_employment_exit_access_rehire.sql again. It re-creates
--- the four function bodies and the three grants and removes the insert guard. Then run hrb1_r93_20_verify_readonly.sql: row 1 must say INSTALLED.
--- FROM ROW 105 ON: do NOT run that migration again. It also puts older definitions back over those of rows 105, 108 and 109 (exit preview, earlier-period closing and
--- reconciliation, leave isolation, access hold), and no later file is proven to restore them all. Switching off on such a database is at present ONE WAY: use this file
--- only if it can stay off until a new, reviewed switch-on file exists, and do not install further rows while it is off (not tested).
+-- ONLY for a database WITHOUT update 105 (20270126001700) and later; on any newer schema this file refuses. With every update through 20270126002300 installed use
+-- hrb1_r93_91_batch4_pause.sql and hrb1_r93_92_batch4_resume.sql instead. Never install a later update while this switch-off is in force: switch back on and verify first.
+-- HOW TO SWITCH BACK ON: run migration 20270126000500_hr_employment_exit_access_rehire.sql again (never once update 105 is installed). It re-creates the four function
+-- bodies and the three grants and removes the insert guard. Then run hrb1_r93_20_verify_readonly.sql: row 1 must say INSTALLED.
 --
 -- BEFORE ANY WRITE it requires the INSTALLED state exactly (or SWITCHED_OFF: a repeat, which changes nothing). It stops on BEFORE (nothing to switch off), PARTIAL and UNRECOGNISED:
 -- in those cases this file is not the right tool and nothing is changed. Before commit it requires the SWITCHED_OFF state. One transaction. No row of any table is changed.
 begin;
+
+-- Newer schemas: this older switch-off would also remove the access holds (exit cutoff, rehire review, internship end). It is refused before anything is read or written.
+do $hrb1$
+begin
+  if to_regclass('public.exit_leave_records') is not null or to_regclass('public.employment_cases') is not null or to_regclass('public.internship_terms') is not null then
+    raise exception 'hrb1_r93_90 is only for a database without update 105 (20270126001700) and later. With every update through 20270126002300 use hrb1_r93_91_batch4_pause.sql; in between, stop and escalate. Nothing was changed.';
+  end if;
+end $hrb1$;
 
 do $hrb1$
 declare

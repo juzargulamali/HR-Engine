@@ -9,10 +9,10 @@
 -- mix (for example this migration run again after update 108) is a FAIL.
 -- Row 1 says PASS only when the migration is installed and in force. After hrb1_r93_90_forward_recovery.sql it says SWITCHED OFF (the other rows still
 -- describe what is present).
--- WARNING, FROM ROW 105 ON (20270126001700 installed): NEVER run migration 20270126000500 again, to switch back on or to repair. It puts older definitions back
--- over later ones. Every check here can still say PASS (rows 105 to 107), and running rows 108 to 111 again turns row 24 green without restoring row 105's exit
--- preview. A PASS in this file does not show that a database was fully restored. If it happened, or a switch-on is needed: stop, keep everything, escalate.
--- Before row 105 only: running migration 20270126000500 again switches back on, and row 1 says PASS again.
+-- WARNING, FROM ROW 105 ON (20270126001700 installed): NEVER run migration 20270126000500 again. It puts older definitions back over later ones; later updates do not
+-- restore them all. Row 1 says FAIL when the exit preview shows it, but a PASS here does not by itself show that a database was fully restored: stop, keep everything, escalate.
+-- With every update through 20270126002300 the pause is hrb1_r93_91_batch4_pause.sql (row 1 then says PAUSED) and the way back is hrb1_r93_92_batch4_resume.sql.
+-- Before row 105 only: hrb1_r93_90 switches off and running migration 20270126000500 again switches back on.
 with s as (
 -- hrb1-r93-state:begin (identical in the three hrb1_r93 files; the same fingerprints are in migration 20270126000500)
 with expected(fn, fp_before, fp_installed) as (values
@@ -52,6 +52,19 @@ select case
        format('replaced functions: %s of 11 as before, %s of 11 as installed; new objects present: %s of 9; unrecognised: [%s]', n_before, n_installed, n_new, unknown) as detail
 from st
 -- hrb1-r93-state:end
+), m as (
+  -- The mode behind the state. PAUSED: the Batch 4 pause (hrb1_r93_91), where the access holds stay in force. A switch-off that removed them on a newer schema, or a newer
+  -- schema whose exit preview has gone back to the older rule (row 93 run again), is a FAIL.
+  select case
+           when state in ('INSTALLED', 'SWITCHED_OFF') and to_regclass('public.exit_leave_records') is not null
+                and coalesce((select p.prosrc not like '%employment_ended_on%' from pg_proc p where p.oid = to_regprocedure('public.hr_exit_impact(uuid,date)')), true) then 'REPLAYED'
+           when state = 'SWITCHED_OFF' and (to_regclass('public.exit_leave_records') is not null or to_regclass('public.internship_terms') is not null) then
+             case when to_regclass('public.payroll_statement_releases') is not null
+                       and (select count(*) from pg_proc p where p.oid in (to_regprocedure('public._hr_access_held()'), to_regprocedure('public._hr_session_open()'), to_regprocedure('public._hr_account_held(uuid)'))
+                              and p.prosrc not like '%switched_off%') = 3
+                  then 'PAUSED' else 'UNSUPPORTED_OFF' end
+           else state end as mode
+    from s
 ), api(fn) as (values
   ('public.hr_exit_impact(uuid,date)'), ('public.hr_schedule_exit(uuid,date,timestamptz,text)'), ('public.hr_cancel_exit(uuid,text)'), ('public.hr_apply_exit_now(uuid)'),
   ('public.session_employment_check()'), ('public.hr_exit_correction_impact(uuid,date)'), ('public.hr_request_exit_correction(uuid,date,text)'),
@@ -90,7 +103,13 @@ from st
   from acl a
 ), t(name) as (values ('employment_exits'), ('employment_exit_corrections'), ('employment_periods'))
 select 1 as row_no, 'check' as kind, 'state of the database for row 93' as check_name,
-       case state when 'INSTALLED' then 'PASS' when 'SWITCHED_OFF' then 'SWITCHED OFF (forward recovery is in force; this is not an installed reading)' else 'FAIL' end as result, state || ': ' || detail as detail from s
+       case (select mode from m)
+         when 'INSTALLED' then 'PASS'
+         when 'SWITCHED_OFF' then 'SWITCHED OFF (forward recovery is in force; this is not an installed reading)'
+         when 'PAUSED' then 'PAUSED (Batch 4 exit processing is paused, the access holds are in force; this is not an installed reading)'
+         when 'REPLAYED' then 'FAIL: the exit preview of update 105 is gone (migration 20270126000500 was run again over it). Stop and escalate'
+         when 'UNSUPPORTED_OFF' then 'FAIL: switched off in a way that is not supported on this schema. Stop and escalate'
+         else 'FAIL' end as result, state || ': ' || detail as detail from s
 union all select 2, 'check', 'the three new tables exist with row-level security on',
        case when (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace join t on t.name = c.relname where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity) = 3 then 'PASS' else 'FAIL' end,
        'employment_exits, employment_exit_corrections, employment_periods'
@@ -174,10 +193,10 @@ union all select 20, 'information', 'corrections pending / rehired people whose 
                    (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.employment_periods where access_review_required and access_reviewed_at is null', false, true, '')))[1]::text,
                    (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.employment_periods where annual_balance_status = ''payment_not_tracked''', false, true, '')))[1]::text) end, 'counts only'
 union all select 21, 'check', 'an open session ends at the cutoff in the database: the two internal switches read the exit record and the account row when installed, and are switched off exactly as the recovery file leaves them',
-       case when (select state from s) = 'INSTALLED'
+       case when ((select state from s) = 'INSTALLED' or (select mode from m) = 'PAUSED')
                  and (select p.prosrc like '%employment_exits%' and p.prosrc like '%access_cutoff_at <= now()%' from pg_proc p where p.oid = to_regprocedure('public._hr_access_held()'))
                  and (select p.prosrc like '%profiles%' and p.prosrc like '%_hr_access_held()%' from pg_proc p where p.oid = to_regprocedure('public._hr_session_open()')) then 'PASS'
-            when (select state from s) = 'SWITCHED_OFF'
+            when (select state from s) = 'SWITCHED_OFF' and (select mode from m) <> 'PAUSED'
                  and (select count(*) from pg_proc p where p.oid in (to_regprocedure('public._hr_access_held()'), to_regprocedure('public._hr_session_open()')) and p.prosrc like '%switched_off%') = 2 then 'PASS'
             else 'FAIL' end, (select state from s)
 union all select 22, 'check', 'the five session helpers and the private-fields reader each ask the switch (so no policy needed changing), and the last-administrator exception covers the sys_admin role and the active-session answer only',
@@ -211,7 +230,7 @@ union all select 24, 'check', 'rehire (round 2): access is held until the new pe
                              and p.prosrc like '%annual_reconciled_by = auth.uid()%'
                       end from pg_proc p where p.oid = to_regprocedure('public.hr_reconcile_period_balance(uuid,text)'))
                  and (select p.prosrc like '%payment_not_tracked%' from pg_proc p where p.oid = to_regprocedure('public._hr_annual_isolated_days(uuid)'))
-                 and ((select state from s) = 'SWITCHED_OFF'
+                 and (((select state from s) = 'SWITCHED_OFF' and (select mode from m) <> 'PAUSED')
                       or (select p.prosrc like '%access_review_required and p.access_reviewed_at is null%' and p.prosrc like '%p.rehire_start_date >%' from pg_proc p where p.oid = to_regprocedure('public._hr_access_held()')))
             then 'PASS' else 'FAIL' end,
        'employment_periods.annual_reconciliation_entry_ids / annual_carried_days, hr_reconcile_period_balance, _hr_annual_isolated_days, _hr_access_held'
@@ -229,8 +248,8 @@ union all select 25, 'check', 'the other modules close at the cutoff too: each o
                     'proj_accessible_company_ids', 'proj_output_reviewer_pool', 'proj_is_team_head', 'proj_user_eligible', 'proj_user_is_participant', 'proj_site_technician_eligible',
                     'ops_company_ids', 'chat_has_any_grant', 'chat_has_company_grant', 'chat_is_ops', 'jarvis_my_access'])
                     and p.prosrc ~ '\.is_active and not public\._hr_account_held\((p|pr)\.id\)' and p.prosrc !~ '\.is_active(?! and not public\._hr_account_held)') = 38
-                 and (((select state from s) = 'INSTALLED' and (select p.prosrc like '%employment_exits%' and p.prosrc like '%access_cutoff_at <= now()%' from pg_proc p where p.oid = to_regprocedure('public._hr_account_held(uuid)')))
-                   or ((select state from s) = 'SWITCHED_OFF' and (select p.prosrc like '%switched_off%' from pg_proc p where p.oid = to_regprocedure('public._hr_account_held(uuid)'))))
+                 and ((((select state from s) = 'INSTALLED' or (select mode from m) = 'PAUSED') and (select p.prosrc like '%employment_exits%' and p.prosrc like '%access_cutoff_at <= now()%' from pg_proc p where p.oid = to_regprocedure('public._hr_account_held(uuid)')))
+                   or ((select state from s) = 'SWITCHED_OFF' and (select mode from m) <> 'PAUSED' and (select p.prosrc like '%switched_off%' from pg_proc p where p.oid = to_regprocedure('public._hr_account_held(uuid)'))))
             then 'PASS' else 'FAIL' end,
        'NOT covered, by design: people directories, notification fan-out and approver resolution that read the account row for another purpose (listed in the handoff)'
 union all

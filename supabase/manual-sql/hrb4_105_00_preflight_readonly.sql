@@ -27,4 +27,6 @@ union all select 8, 'of those, people who already have a live Annual Leave reque
 union all select 9, 'earlier-period requests of rehired people whose dates after the last day stop counting', count(distinct r.id)::text
   from public.leave_requests r join public.employment_periods p on p.id = (select q.id from public.employment_periods q where q.employee_id = r.employee_id and q.rehired_at >= r.created_at order by q.rehired_at limit 1)
  where r.deleted_at is null and r.status in ('submitted','pending_approval','approved') and r.end_date > p.end_date
+union all select 10, 'exit processing is in its normal active state (never install an update while it is off)',
+       case when to_regprocedure('public.employment_exits_recovery_guard()') is null then 'OK' else 'STOP: exit processing is switched off or paused. Switch back on (hrb1_r93_90 header) or resume (hrb1_r93_92) and verify before any further update' end
 order by 1;

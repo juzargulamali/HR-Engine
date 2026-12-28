@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (Batch 4 pause and resume of exit processing) | PR #150 (draft; not pushed) | **owner packs only: no migration or app change**
+* Before: the only switch-off (`hrb1_r93_90`) replaced the access helpers, removing the exit cutoff, rehire-review and (row 109) internship holds while in force, and had no safe way back from row 105 on.
+* Now: `hrb1_r93_91` / `_92` pause and resume automatic exit processing on the schema through row 111 only, leaving those holds in place; they act only on exactly recognised definitions. `hrb1_r93_90` refuses from row 105 on. `hrb1_r93_20` row 1 distinguishes PAUSED, an unsupported switch-off and a lost row 105 exit preview. The row 105, 108 and 109 preflights stop while processing is off.
+* **Unsupported:** rows 105 to 110; repair of a replayed database. **Hosted status:** not applied; on hold. **Required CI:** not run. **Production:** not verified.
+* This supersedes the "release hold" wording of the entry below (kept as history).
+
 ### 2026-12-29 (Row 93 replay: test boundary and operator warning) | PR #150 (draft; this commit not pushed) | **no migration, app or database behaviour change**
 * PR #150 `rls-policies` failed 2 tests: the row 93 owner-pack block replayed `20270126000500` over the full schema, which puts older definitions back. The block now runs on the schema before row 105, without later-only fixtures.
 * New tests: a replay through row 107 passes every row 93 check yet restores the old exit preview; on the full schema a switch-off flags only check 1 and keeps the later rules; rows 108 to 111 run again after a replay do not restore row 105.

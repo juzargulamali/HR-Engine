@@ -60,9 +60,13 @@ describe("row 93 verification pack across rows 108 to 111", () => {
     expect((await verify()).failed).toEqual([24]);
     await db.seed(`drop function public.lc_separate_old_balance(uuid)`);
     // the earlier file run again over row 108 puts the old function body back: contradictory until row 108 is run again
+    const preview105 = (await run(`select pg_get_functiondef('public.hr_exit_impact(uuid,date)'::regprocedure) as d`))[0]!.d as string;
     await db.applyMigration(R93);
     expect((await verify()).c24).toBe("FAIL");
     for (const f of FILES) await db.applyMigration(f);
+    // Check 24 is green again, but the later rows do not bring back update 105's exit preview: row 1 says so. Put back on this disposable copy only, for the tests that follow.
+    expect(await verify()).toEqual({ failed: [1], c24: "PASS" });
+    await db.seed(preview105);
     expect(await verify()).toEqual({ failed: [], c24: "PASS" });
   }, 240_000);
 
@@ -78,7 +82,7 @@ describe("row 93 verification pack across rows 108 to 111", () => {
 });
 
 // Replaying row 93 over a later schema, and switching row 93 off there. Built with the migrations' own privileges (no blanket test grant).
-describe("row 93 on schemas after row 105: replaying it is not safe, switching it off keeps the later rules", () => {
+describe("row 93 on schemas after row 105: replaying it is not safe", () => {
   const run = async (db: RlsTestDatabase, sql: string) => (await db.seed(sql)).rows as Json[];
   const verify = async (db: RlsTestDatabase) => {
     const result = (await db.seed(sqlFile("hrb1_r93_20_verify_readonly.sql"))) as unknown as { rows: Json[] } | { rows: Json[] }[];
@@ -100,10 +104,7 @@ describe("row 93 on schemas after row 105: replaying it is not safe, switching i
   /** How many bookings the exit preview lists after a last day that lies after the booking's effective end. */
   const previewed = async (db: RlsTestDatabase) => db.asUserCommit(HR, async (q) =>
     Number(((await q(`select jsonb_array_length(hr_exit_impact('${EMP}', current_date - 10)->'leave_after_last_day') as n`)).rows as Json[])[0]!.n));
-  const definition = async (db: RlsTestDatabase, fn: string) => String((await run(db, `select pg_get_functiondef('${fn}'::regprocedure) as d`))[0]!.d);
-  const LATER = ["public.hr_exit_impact(uuid,date)", "public._hr_annual_closing_entry_ids(uuid)", "public.hr_reconcile_period_balance(uuid,text)", "public.leave_requests_period_isolation()"];
-
-  it("through row 107, a replay passes every row 93 check and still puts the older exit preview back", async () => {
+  it("through row 107, a replay leaves check 24 green and puts the older exit preview back", async () => {
     const db = new RlsTestDatabase();
     try {
       await db.setupBefore(FILES[0]!, { supabaseDefaults: true });
@@ -111,29 +112,24 @@ describe("row 93 on schemas after row 105: replaying it is not safe, switching i
       expect(await verify(db)).toEqual([]);
       expect(await previewed(db)).toBe(0);
       await db.applyMigration(R93);
-      expect(await verify(db)).toEqual([]); // the pack cannot see this
+      // Check 24 and every other row 93 check still pass; only row 1 notices that the exit preview has gone back.
+      expect(await verify(db)).toEqual(["1 FAIL: the exit preview of update 105 is gone (migration 20270126000500 was run again over it). Stop and escalate"]);
       expect(await previewed(db)).toBe(1);
     } finally { await db.teardown(); }
   }, 300_000);
 
-  it("on the full schema, switching off flags only check 1 and leaves the later rehire and exit rules; running rows 108 to 111 after a replay does not restore row 105", async () => {
+  it("on the full schema, running rows 108 to 111 after a replay turns check 24 green without restoring row 105", async () => {
     const db = new RlsTestDatabase();
     try {
       await db.setupBefore("99999999", { supabaseDefaults: true });
       await endedBooking(db);
-      const before = await Promise.all(LATER.map((f) => definition(db, f)));
       expect(await verify(db)).toEqual([]);
-      await db.seed(sqlFile("hrb1_r93_90_forward_recovery.sql"));
-      await db.seed(sqlFile("hrb1_r93_90_forward_recovery.sql"));
-      expect(await verify(db)).toEqual(["1 SWITCHED OFF (forward recovery is in force; this is not an installed reading)"]);
-      expect(await Promise.all(LATER.map((f) => definition(db, f)))).toEqual(before);
       expect(await previewed(db)).toBe(0);
-      await expect(db.asUserCommit(HR, async (q) => { await q(`select hr_rehire_employee('${EMP}', current_date, 'Back')`); })).rejects.toThrow(/permission denied for function hr_rehire_employee/);
       // The replay, which the guidance forbids here: check 24 turns green again after rows 108 to 111, and the row 105 preview is still the old one.
       await db.applyMigration(R93);
-      expect((await verify(db)).map((r) => r.split(" ")[0])).toEqual(["24"]);
+      expect((await verify(db)).map((r) => r.split(" ")[0])).toEqual(["1", "24"]);
       for (const f of FILES) await db.applyMigration(f);
-      expect(await verify(db)).toEqual([]);
+      expect((await verify(db)).map((r) => r.split(" ")[0])).toEqual(["1"]);
       expect(await previewed(db)).toBe(1);
     } finally { await db.teardown(); }
   }, 600_000);

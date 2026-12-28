@@ -5,7 +5,7 @@
 --   INSTALLED     the migration is fully installed (before row 105, running it again changes nothing)
 --   SWITCHED_OFF  installed, and hrb1_r93_90_forward_recovery.sql has switched the new actions off (switching back on: see the warning below)
 -- WARNING, FROM ROW 105 ON (20270126001700 installed): NEVER run migration 20270126000500 again. It puts older definitions back over later ones; this file cannot see all of
--- them, and running later migrations again does not restore them all. There is no proven way to switch row 93 back on there: stop and escalate.
+-- them, and running later migrations again does not restore them all. With every update through 20270126002300, pause and resume with hrb1_r93_91 and hrb1_r93_92 only.
 -- Anything else is a STOP: send the whole result back before running anything.
 --   PARTIAL       some of the migration's objects exist and some do not
 --   UNRECOGNISED  one of the eleven functions was replaced by something else in between (the migration refuses to run on this state too)
