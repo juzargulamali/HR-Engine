@@ -1954,7 +1954,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "The new period starts with zero Annual and Recovery Leave, and no probation is set again. An Annual figure left from the earlier period stays on that period, shown as payment not tracked; it does not stop new leave. When HR and Finance have dealt with it, fill in What HR and Finance agreed and press Record the reconciliation; no balance moves. For a person rehired before this change whose figure is still mixed in, press Separate the earlier balance first, oldest period first, even one that ended with no Annual Leave; if asked for a figure, HR decides it and enters the number of that period's days still in the current balance (0 is a figure, empty is not), with the reason. Leave booked across the earlier last day is still recorded on the Compensation tab and checked by Finance.",
       "System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.",
       "On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.",
-      "Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual."
+      "Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual. A payroll month worked before they left still reaches Finance review: Finance records the amount still due, or why none is."
     ],
     "links": [
       {
@@ -2547,7 +2547,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "employees cannot see pay",
       "publish payroll statement"
     ],
-    "summary": "After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again.",
+    "summary": "After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again. A person shown as Held: first salary not checked gets nothing until another Finance person records that check under First salary; then release again.",
     "steps": [],
     "links": [
       {
@@ -2572,7 +2572,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "report attendance",
       "confirm someone's attendance"
     ],
-    "summary": "Report a day with no attendance. The site lead or Project Manager for that work, or your line manager for ordinary work, confirms the facts, then HR records it. Reporting or confirming alone adds no attendance or leave.",
+    "summary": "Report a day with no attendance. The site lead or Project Manager for that work, or your line manager for ordinary work, confirms the facts, then HR records it. Reporting or confirming alone adds no attendance or leave. One shift is recorded once. If the times are already recorded, HR closes the report with Record attendance and nothing is added; it cannot be declined. If a recorded shift only partly matches, HR corrects it first, or declines and says why.",
     "steps": [
       "On the attendance clock, open Report missing attendance, enter the date, start and finish times, the kind of work, the project for site work and what you did, then press Report it.",
       "The screen names who is next. The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.",

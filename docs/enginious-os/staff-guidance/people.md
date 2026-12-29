@@ -550,7 +550,7 @@ A returning employee keeps the same record and starts a new employment period. A
 2. The new period starts with zero Annual and Recovery Leave, and no probation is set again. An Annual figure left from the earlier period stays on that period, shown as payment not tracked; it does not stop new leave. When HR and Finance have dealt with it, fill in What HR and Finance agreed and press Record the reconciliation; no balance moves. For a person rehired before this change whose figure is still mixed in, press Separate the earlier balance first, oldest period first, even one that ended with no Annual Leave; if asked for a figure, HR decides it and enters the number of that period's days still in the current balance (0 is a figure, empty is not), with the reason. Leave booked across the earlier last day is still recorded on the Compensation tab and checked by Finance.
 3. System Administrator: open the person in People & Access and check their roles and module access. Nothing they held before was restored or removed automatically: change what no longer applies.
 4. On the person's account controls, write What you reviewed and decided and press Record access review. Then reactivate the account.
-5. Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual.
+5. Record pay, contract and manager for the new period on the Employment and Compensation tabs as usual. A payroll month worked before they left still reaches Finance review: Finance records the amount still due, or why none is.
 
 ## When a screen says Your access has ended
 - id: people-access-ended
@@ -800,7 +800,7 @@ Reports & Statements shows only what your role allows and changes nothing. Choos
 - links: Payroll -> /payroll
 - screens: /payroll/[id]
 
-After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again.
+After a run is approved, Finance of that company (or a founder) presses Release statements on the run. Nobody releases their own. Releasing sends nothing and does not mean money was paid. If a line changes later, the employee keeps seeing the released figures until it is released again. A person shown as Held: first salary not checked gets nothing until another Finance person records that check under First salary; then release again.
 
 
 ## Report attendance that was never recorded
@@ -818,3 +818,5 @@ Report a day with no attendance. The site lead or Project Manager for that work,
 3. HR opens Approvals and presses Record attendance or Decline, with the reason. While an assigned person can answer, HR cannot do either; if nobody can confirm, HR decides and says so.
 4. Sending the same report again changes nothing. Different details for a day already reported are not saved: your typing stays on the screen, and Open the report you already sent takes you to the first one.
 5. Approvals shows who the report is waiting for. If nobody can be named, it waits for HR.
+
+One shift is recorded once. If the times are already recorded, HR closes the report with Record attendance and nothing is added; it cannot be declined. If a recorded shift only partly matches, HR corrects it first, or declines and says why.

@@ -788,7 +788,7 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 
 ## Round A (rows 113 to 116): state and gaps
 
-**Current (2026-12-29):** rows 113 to 116 as first prepared are published in **draft PR #152** (head `f44198e`), not merged, not applied to any hosted database, Production not changed. A further **local, unpublished** correction edits rows 114 and 115 in place (no new row; row 112 unused) and is not in the draft: see `06-change-log.md` and `modules/people-hr.md`. Required CI has not run on the correction. The paragraph below is the dated earlier description.
+**Current (2026-12-29):** **draft PR #152** holds rows 113 to 116 including the review corrections and the finishing pass (rows 114 and 115 edited in place before any installation; no new row; row 112 unused). Not merged, not applied to any hosted database, Production not changed; required CI and the Vercel Preview are read from the PR head. Tests added by the finishing pass: `payroll_release_hold_and_rehire`, plus one case in `hr_attendance_gap`. Residual limits: see `modules/people-hr.md`, "Finishing corrections for PR #152". The paragraph below is the dated earlier description.
 
 **LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.**
 

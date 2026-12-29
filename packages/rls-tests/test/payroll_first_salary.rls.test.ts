@@ -20,7 +20,7 @@ const newRun = async (month: number) => {
   await as(U.hr, `select count(*) from generate_payroll_export_lines($1)`, [id]);
   return id;
 };
-const list = async (user: string, id: string) => ((await as(user, `select payroll_first_salary_list($1) as l`, [id]))[0]!.l as Array<Record<string, unknown> & { employee_id: string; terms_key: string; terms: Record<string, unknown> }>);
+const list = async (user: string, id: string) => ((await as(user, `select payroll_first_salary_list($1) as l`, [id]))[0]!.l as Array<Record<string, unknown> & { employee_id: string; terms_key: string; period_start: string; terms: Record<string, unknown> }>);
 const step = async (id: string, n: number) => (await admin(`select id, approver_id from approvals where entity_type = 'payroll_export_run' and entity_id = '${id}' and step_order = ${n}`))[0] as { id: string; approver_id: string };
 const check = (user: string, id: string, key: string, base: number, extra: { currency?: string; from?: string; reason?: string | null } = {}) =>
   as(user, `select payroll_first_salary_check($1, $2, $3, $4, $5, $6, 'Fictional signed offer v1', $7)`, [id, E.joiner, key, base, extra.currency ?? "AED", extra.from ?? "2030-02-10", extra.reason ?? null]);

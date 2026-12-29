@@ -255,6 +255,16 @@ create table if not exists payroll_prior_pay_evidence (
 alter table payroll_prior_pay_evidence enable row level security;
 revoke all on table payroll_prior_pay_evidence from public, anon, authenticated;
 
+-- The earlier employment period a payroll month belongs to, for someone rehired since. Only where the current start date is later than the month asked
+-- about begins, so a month with no earlier employment (between leaving and returning) gives nothing. employment_periods keeps the corrected last day.
+create or replace function _payroll_earlier_employment(p_employee uuid, p_month_start date, p_month_end date)
+returns setof employment_periods language sql stable security definer set search_path = public, pg_temp as $$
+  select p.* from employment_periods p join employees e on e.id = p.employee_id and e.company_id = p.company_id
+   where p.employee_id = p_employee and e.hire_date > p_month_start and p.start_date <= p_month_end and p.end_date >= p_month_start
+   order by p.period_no desc limit 1
+$$;
+revoke all on function _payroll_earlier_employment(uuid, date, date) from public, anon, authenticated, service_role;
+
 -- The people on this run for whom no earlier applicable payroll is established, with what is being paid and what the records say.
 create or replace function _payroll_first_salaries(p_run_id uuid)
 returns table(employee_id uuid, terms jsonb, terms_key text, entered_by uuid, period_start date, history_unclear boolean)
@@ -268,9 +278,14 @@ language sql stable security definer set search_path = public as $$
     having count(*) filter (where l.component_code = 'basic_salary') > 0
   ), started as (
     -- when this employment period, or the converted terms within it, began
-    select p.employee_id, e.company_id, greatest(e.hire_date, coalesce((select max(v.effective_date) from internship_cases v
-             where v.employee_id = p.employee_id and v.kind = 'convert' and v.status = 'applied'), e.hire_date)) as period_start
+    -- for a month of an earlier employment (rehired since), the period is that earlier one, so its check and evidence stay apart from the new one
+    select p.employee_id, e.company_id, o.start_date is not null as earlier,
+           greatest(coalesce(o.start_date, e.hire_date), coalesce((select max(v.effective_date) from internship_cases v
+             where v.employee_id = p.employee_id and v.kind = 'convert' and v.status = 'applied' and (o.end_date is null or v.effective_date <= o.end_date)),
+             coalesce(o.start_date, e.hire_date))) as period_start
       from paid p join employees e on e.id = p.employee_id join run r on r.company_id = e.company_id
+      left join lateral (select * from _payroll_earlier_employment(p.employee_id, r.month, (r.month + interval '1 month - 1 day')::date) x
+                          where e.hire_date > (r.month + interval '1 month - 1 day')::date) o on true
   )
   select p.employee_id, t.terms, md5(t.terms::text), c.created_by, s.period_start,
          not exists (select 1 from payroll_export_runs h where h.company_id = r.company_id and h.status = 'approved' and h.id <> r.id
@@ -281,7 +296,9 @@ language sql stable security definer set search_path = public as $$
     join lateral (select * from compensation_details c where c.employee_id = p.employee_id
                    and c.effective_from <= (r.month + interval '1 month - 1 day')::date
                    order by c.effective_from desc, c.created_at desc limit 1) c on true
-    left join employment_contracts k on k.employee_id = p.employee_id and k.is_current
+    left join lateral (select * from employment_contracts k where k.employee_id = p.employee_id
+                        and (case when s.earlier then k.start_date <= (r.month + interval '1 month - 1 day')::date else k.is_current end)
+                        order by k.start_date desc, k.version_no desc limit 1) k on true
     cross join lateral (select jsonb_build_object('period', to_char(r.month, 'YYYY-MM'), 'pay_record', c.id, 'base_salary', c.base_salary, 'currency', c.currency,
              'allowances', coalesce(c.allowances, '{}'::jsonb), 'effective_from', c.effective_from,
              'contract_version', k.version_no, 'contract_start', k.start_date, 'contract_type', k.contract_type,
@@ -449,3 +466,245 @@ grant execute on function payroll_prior_pay_confirm(uuid, uuid, text, date, text
 revoke all on function payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) from public, anon;
 grant execute on function payroll_first_salary_list(uuid), payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) to authenticated;
 revoke all on function payroll_first_salary_guard() from public, anon, authenticated;
+
+-- ------------------------------------------------------------------------------------------------ a rehire does not hide earlier salary
+-- Row 110's text with one addition, marked ADDED (row 115).
+create or replace function public.payroll_run_inclusion_facts(p_run_id uuid)
+returns setof public.payroll_run_inclusions language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare
+  v_run payroll_export_runs%rowtype;
+  v_start date;
+  v_end date;
+  e record;
+  c_end compensation_details%rowtype;
+  c_start compensation_details%rowtype;
+  c_cur compensation_details%rowtype;
+  v_reasons text[];
+  v_notes text[];
+  v_outcome text;
+  v_basis jsonb;
+  v_other numeric;
+  v_old payroll_run_inclusions%rowtype;
+  v_row payroll_run_inclusions%rowtype;
+  v_exits boolean := to_regclass('public.employment_exits') is not null;
+  v_exit_day date;
+  v_change_day date;
+  v_hand boolean;
+  v_pay jsonb;
+  v_pay_start jsonb;
+  v_excl constant text[] := array['record_removed', 'left_before_period', 'not_yet_joined', 'no_pay_record', 'no_pay_record_for_period', 'unpaid_internship'];
+  v_intern jsonb;   -- ADDED (row 110)
+  v_prior employment_periods%rowtype;
+begin
+  select * into v_run from payroll_export_runs where id = p_run_id;
+  if not found then
+    return;
+  end if;
+  v_start := make_date(v_run.period_year, v_run.period_month, 1);
+  v_end := (v_start + interval '1 month - 1 day')::date;
+
+  for e in select * from employees where company_id = v_run.company_id order by id loop
+    v_reasons := '{}'; v_notes := '{}'; c_end := null; c_start := null; c_cur := null; v_other := null; v_exit_day := null; v_change_day := null; v_hand := false; v_old := null; v_prior := null;
+    select * into c_end from compensation_details where employee_id = e.id and effective_from <= v_end order by effective_from desc, created_at desc limit 1;
+    select * into c_start from compensation_details where employee_id = e.id and effective_from <= v_start order by effective_from desc, created_at desc limit 1;
+    select * into c_cur from compensation_details where employee_id = e.id and is_current order by effective_from desc, created_at desc limit 1;
+
+    -- Exclusions: facts that mean no salary line belongs on this run at all.
+    if e.deleted_at is not null then v_reasons := array_append(v_reasons, 'record_removed'); end if;
+    if e.employment_status = 'terminated' and e.termination_date is not null and e.termination_date < v_start then v_reasons := array_append(v_reasons, 'left_before_period'); end if;
+    if e.hire_date > v_end then v_reasons := array_append(v_reasons, 'not_yet_joined'); end if;
+    if not exists (select 1 from compensation_details where employee_id = e.id) then
+      v_reasons := array_append(v_reasons, 'no_pay_record');
+    elsif c_end.id is null then
+      v_reasons := array_append(v_reasons, 'no_pay_record_for_period');
+    end if;
+
+    -- Review cases: an amount would need a rule that is not defined (proration, pay while On leave or Suspended, ...). Nothing is computed.
+    if e.hire_date > v_start and e.hire_date <= v_end then v_reasons := array_append(v_reasons, 'joined_during_period'); end if;
+    if e.employment_status = 'terminated' then
+      if e.termination_date is null then v_reasons := array_append(v_reasons, 'termination_date_missing');
+      elsif e.termination_date between v_start and v_end then v_reasons := array_append(v_reasons, 'left_during_period');
+      elsif e.termination_date > v_end then v_reasons := array_append(v_reasons, 'left_after_period');
+      end if;
+    elsif e.employment_status = 'on_leave' then v_reasons := array_append(v_reasons, 'on_leave');
+    elsif e.employment_status = 'suspended' then v_reasons := array_append(v_reasons, 'suspended');
+    end if;
+    -- ROUND 2: an exit recorded for a last day up to the period end that has not taken effect yet (the person still reads as employed).
+    if v_exits and e.employment_status <> 'terminated' then
+      execute 'select min(x.last_day) from public.employment_exits x where x.employee_id = $1 and x.status = ''scheduled'' and x.closed_by_rehire_at is null and x.last_day <= $2'
+        into v_exit_day using e.id, v_end;
+      if v_exit_day is not null then
+        v_reasons := array_append(v_reasons, case when v_exit_day < v_start then 'exit_scheduled_before_period' else 'exit_scheduled_during_period' end);
+      end if;
+    end if;
+    if c_end.id is not null then
+      if c_start.id is distinct from c_end.id then v_reasons := array_append(v_reasons, 'pay_changed_during_period'); end if;
+      if c_cur.id is not null and c_cur.effective_from <= v_end and c_cur.id <> c_end.id then v_reasons := array_append(v_reasons, 'pay_history_unclear'); end if;
+      if c_end.base_salary is null or c_end.base_salary <= 0 then v_reasons := array_append(v_reasons, 'basic_pay_not_positive'); end if;
+      if c_end.allowances->>'other' is not null then v_other := (c_end.allowances->>'other')::numeric; end if;
+    end if;
+    -- ROUND 2: a pay change dated up to the period end that is recorded and not in force yet (scheduled, or held for HR review).
+    select min(c.effective_date) into v_change_day from employee_career_events c
+     where c.employee_id = e.id and c.new_base_salary is not null and c.applied_at is null and c.dismissed_at is null and c.effective_date <= v_end;
+    if v_change_day is not null then v_reasons := array_append(v_reasons, 'pay_change_scheduled_not_applied'); end if;
+    -- ADDED (row 110): internship cases
+    v_intern := public._ic_payroll_facts(e.id, v_start, v_end);
+    if v_intern is not null then
+      if not (v_intern->>'paid')::boolean and v_intern->>'converted_on' is null then
+        v_reasons := array_append(array_remove(array_remove(array_remove(v_reasons, 'no_pay_record'), 'no_pay_record_for_period'), 'joined_during_period'), 'unpaid_internship');
+      else
+        if (v_intern->>'converted_on')::date > v_start and (v_intern->>'converted_on')::date <= v_end then
+          v_reasons := array_append(v_reasons, case when (v_intern->>'paid')::boolean then 'converted_during_period' else 'converted_from_unpaid_internship' end);
+        end if;
+        if (v_intern->>'paid')::boolean and c_end.id is null then v_reasons := array_append(v_reasons, 'stipend_not_set'); end if;
+        if v_intern ? 'ends_in_period' then v_reasons := array_append(v_reasons, 'internship_ends_during_period'); end if;
+        if v_intern ? 'expired_undecided' then v_reasons := array_append(v_reasons, 'internship_expired'); end if;
+        if v_intern ? 'unpaid_leave' then v_reasons := array_append(v_reasons, 'unpaid_leave_for_stipend'); end if;
+        if v_intern ? 'stipend_awaiting_finance' then v_reasons := array_append(v_reasons, 'stipend_awaiting_finance'); end if;
+      end if;
+    end if;
+    -- ADDED (row 115): rehired since. A month worked in the EARLIER employment is not "not yet joined": it goes to the Finance review with that
+    -- period's dates and the pay record in force for the month. Reasons that describe the new employment do not apply to it. Nothing is computed.
+    select * into v_prior from public._payroll_earlier_employment(e.id, v_start, v_end);
+    if v_prior.id is not null and not (v_reasons && array['record_removed', 'no_pay_record', 'no_pay_record_for_period', 'unpaid_internship']) then
+      if v_prior.rehire_start_date > v_end then
+        v_reasons := array_remove(array_remove(array_remove(array_remove(array_remove(array_remove(v_reasons, 'not_yet_joined'), 'left_after_period'),
+          'termination_date_missing'), 'joined_during_period'), 'on_leave'), 'suspended');
+      end if;
+      v_reasons := array_append(v_reasons, 'earlier_employment_before_rehire');
+    end if;
+    if e.user_id is null then v_notes := array_append(v_notes, 'no_linked_account'); end if;
+
+    -- ROUND 2: a hand-entered pay line that is older than a change of the pay record (only where nothing else makes this a review case).
+    select * into v_old from payroll_run_inclusions i where i.run_id = p_run_id and i.employee_id = e.id;
+    if cardinality(v_reasons) = 0 and v_old.run_id is not null
+       and exists (select 1 from payroll_export_lines m where m.run_id = p_run_id and m.employee_id = e.id and m.is_manual and m.component_code in ('basic_salary', 'other_allowance'))
+       and ('hand_entered_pay_before_pay_change' = any(v_old.reason_codes)
+            or (v_old.outcome = 'included' and (v_old.salary_amount, v_old.allowance_other, v_old.currency) is distinct from (c_end.base_salary::numeric(14,2), v_other::numeric(14,2), c_end.currency))) then
+      v_hand := true;
+      v_reasons := array['hand_entered_pay_before_pay_change'];
+    end if;
+
+    v_outcome := case when v_reasons && v_excl then 'excluded' when cardinality(v_reasons) > 0 then 'needs_review' else 'included' end;
+    if v_outcome = 'included' then v_reasons := array['in_force_whole_period']; end if;
+
+    v_pay := case when c_end.id is null then null else jsonb_build_object('effective_from', c_end.effective_from, 'basic_salary', c_end.base_salary, 'other_allowance', v_other, 'currency', c_end.currency) end;
+    v_pay_start := case when c_start.id is null or c_start.id is not distinct from c_end.id then null else
+        jsonb_build_object('effective_from', c_start.effective_from, 'basic_salary', c_start.base_salary,
+                           'other_allowance', case when c_start.allowances->>'other' is not null then (c_start.allowances->>'other')::numeric end, 'currency', c_start.currency) end;
+    v_basis := jsonb_strip_nulls(jsonb_build_object(
+      'period_start', v_start, 'period_end', v_end,
+      'employment_status', e.employment_status, 'hire_date', e.hire_date, 'termination_date', e.termination_date,
+      'pay', v_pay,
+      'pay_at_period_start', v_pay_start,
+      'current_pay_effective_from', case when 'pay_history_unclear' = any(v_reasons) then c_cur.effective_from end,
+      'scheduled_last_day', v_exit_day,
+      'scheduled_pay_change_from', v_change_day,
+      'internship', v_intern,
+      'earlier_period_start', v_prior.start_date,
+      'earlier_last_day', v_prior.end_date,
+      'rehired_from', v_prior.rehire_start_date,
+      'earlier_settlement_approved', case when v_prior.id is not null and exists (select 1 from public.final_settlement_statements z
+          where z.employee_id = e.id and z.status = 'approved' and z.period_end = v_prior.end_date) then true end,
+      'pay_when_entered_by_hand', case when v_hand then coalesce(v_old.basis->'pay_when_entered_by_hand',
+        jsonb_build_object('basic_salary', v_old.salary_amount, 'other_allowance', v_old.allowance_other, 'currency', v_old.currency)) end));
+
+    if v_prior.id is not null and v_prior.rehire_start_date > v_end then
+      v_basis := (v_basis - 'employment_status' - 'hire_date' - 'termination_date') || jsonb_build_object('hire_date', v_prior.start_date, 'termination_date', v_prior.end_date);
+    end if;
+    v_row := null;
+    v_row.run_id := p_run_id;
+    v_row.employee_id := e.id;
+    v_row.employee_number := e.employee_number;
+    v_row.employee_name := btrim(e.first_name || ' ' || e.last_name);
+    v_row.outcome := v_outcome;
+    v_row.reason_codes := v_reasons;
+    v_row.notes := v_notes;
+    v_row.basis := v_basis;
+    v_row.compensation_id := c_end.id;
+    v_row.salary_amount := c_end.base_salary;
+    v_row.allowance_other := v_other;
+    v_row.currency := c_end.currency;
+    v_row.period_facts := jsonb_strip_nulls(jsonb_build_object(
+      'record_removed', case when e.deleted_at is not null then true end,
+      'hire_date', e.hire_date,
+      'left_on', case when e.employment_status = 'terminated' and (e.termination_date is null or e.termination_date <= v_end) then coalesce(e.termination_date::text, 'date missing') end,
+      'scheduled_last_day', v_exit_day,
+      'scheduled_pay_change_from', v_change_day,
+      'pay', v_pay,
+      'pay_at_period_start', v_pay_start,
+      'pay_history_unclear', case when 'pay_history_unclear' = any(v_reasons) then true end,
+      'hand_entered_pay_before_pay_change', case when v_hand then true end,
+      'internship', v_intern,
+      'earlier_employment', case when v_prior.id is not null then v_prior.start_date::text || ' to ' || v_prior.end_date::text end));
+    return next v_row;
+  end loop;
+  return;
+end;
+$$;
+
+-- ------------------------------------------------------------------------------------------------ release only statements that are ready
+-- Whose statement may not be released yet: an unsent run with a first salary Finance has not checked for this version (the same reading that holds approval).
+-- A run already marked sent is history and is not re-judged. Stops with the same switch as the rest of the check.
+create or replace function public._payroll_statement_held(p_run_id uuid)
+returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select f.employee_id from public.payroll_export_runs r, lateral public._payroll_first_salaries(r.id) f
+   where r.id = p_run_id and r.sent_at is null and public.hr_integrity_enabled('first_salary_check')
+     and (select checked_at from public._payroll_first_salary_checked(f.employee_id, f.terms_key)) is null
+$$;
+revoke all on function public._payroll_statement_held(uuid) from public, anon, authenticated, service_role;
+
+-- Row 111's two functions with the hold added: the screen and the release, whichever form or call is used.
+create or replace function public.payroll_statement_state(p_run_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare r public.payroll_export_runs%rowtype;
+begin
+  select * into r from public.payroll_export_runs where id = p_run_id;
+  if r.id is null or not public._rpt_may_release(r.company_id) then raise exception 'Only Finance of this company, or a global CEO or CTO, releases payroll statements.' using errcode = '42501'; end if;
+  return jsonb_build_object('run_status', r.status, 'version', public.payroll_run_version(r.id), 'people', coalesce((
+    select jsonb_agg(jsonb_build_object('employee_id', e.id, 'name', e.first_name || ' ' || e.last_name, 'number', e.employee_number, 'own', e.user_id is not distinct from auth.uid(),
+        'state', case when s.id is null then 'not_released' when s.content_hash = md5(public._rpt_statement_lines(r.id, e.id)::text) then 'released' else 'changed' end,
+        'held', e.id in (select public._payroll_statement_held(r.id)),
+        'released_at', s.released_at, 'released_by', public.fss_person(s.released_by), 'revision', s.revision) order by e.first_name, e.last_name, e.id)
+      from (select distinct employee_id from public.payroll_export_lines where run_id = r.id) x
+      join public.employees e on e.id = x.employee_id
+      left join lateral (select * from public.payroll_statement_releases y where y.run_id = r.id and y.employee_id = e.id order by y.revision desc limit 1) s on true), '[]'::jsonb));
+end;
+$$;
+create or replace function public.payroll_release_statements(p_run_id uuid, p_expected_version text, p_employee_ids uuid[] default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  r public.payroll_export_runs%rowtype;
+  p record;
+  v_lines jsonb;
+  v_hash text;
+  s public.payroll_statement_releases%rowtype;
+  v_done int := 0;
+  v_already int := 0;
+  v_own text[] := '{}';
+  v_held text[] := '{}';
+  v_hold uuid[];
+begin
+  select * into r from public.payroll_export_runs where id = p_run_id for update;
+  if r.id is null or not public._rpt_may_release(r.company_id) then raise exception 'Only Finance of this company, or a global CEO or CTO, releases payroll statements.' using errcode = '42501'; end if;
+  if r.status <> 'approved' then raise exception 'Only an approved payroll run can be released to employees.' using errcode = '23514'; end if;
+  if p_expected_version is distinct from public.payroll_run_version(r.id) then raise exception 'The run changed since you opened it. Reload and check it before releasing.' using errcode = '55000'; end if;
+  v_hold := array(select public._payroll_statement_held(r.id));
+  for p in
+    select e.id, e.user_id, e.first_name || ' ' || e.last_name as name from public.employees e
+     where e.id in (select employee_id from public.payroll_export_lines where run_id = r.id) and (p_employee_ids is null or e.id = any(p_employee_ids))
+     order by e.id
+  loop
+    if p.user_id is not distinct from auth.uid() then v_own := v_own || p.name; continue; end if;
+    v_lines := public._rpt_statement_lines(r.id, p.id);
+    v_hash := md5(v_lines::text);
+    select * into s from public.payroll_statement_releases y where y.run_id = r.id and y.employee_id = p.id order by y.revision desc limit 1;
+    if s.id is not null and s.content_hash = v_hash then v_already := v_already + 1; continue; end if;
+    if p.id = any(v_hold) then v_held := v_held || p.name; continue; end if;   -- ADDED (row 115): nothing is issued for this person
+    insert into public.payroll_statement_releases (run_id, employee_id, company_id, revision, content_hash, run_version, period_year, period_month, lines, released_by)
+    values (r.id, p.id, r.company_id, coalesce(s.revision, 0) + 1, v_hash, p_expected_version, r.period_year, r.period_month, v_lines, auth.uid());
+    v_done := v_done + 1;
+  end loop;
+  return jsonb_build_object('released', v_done, 'already', v_already, 'own_excluded', to_jsonb(v_own), 'held', to_jsonb(v_held));
+end;
+$$;

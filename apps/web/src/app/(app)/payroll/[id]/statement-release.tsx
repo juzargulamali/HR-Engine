@@ -7,7 +7,7 @@ import { ReleaseForm } from "./statement-release-form";
 
 interface State {
   run_status: string; version: string;
-  people: { employee_id: string; name: string; number: string; own: boolean; state: "not_released" | "released" | "changed"; released_at: string | null; released_by: string | null }[];
+  people: { employee_id: string; name: string; number: string; own: boolean; held?: boolean; state: "not_released" | "released" | "changed"; released_at: string | null; released_by: string | null }[];
 }
 const WORDS = { not_released: "Not released", released: "Released", changed: "Changed since release" } as const;
 
@@ -19,7 +19,8 @@ export async function StatementRelease({ runId, approved }: { runId: string; app
   if (error) return notInstalled(error) || error.code === "42501" ? null : <LoadError what="the statement release" retryHref={`/payroll/${runId}`} />;
   const s = data as unknown as State;
   const waiting = s.people.filter((p) => p.state !== "released");
-  const others = waiting.filter((p) => !p.own);
+  const held = waiting.filter((p) => !p.own && p.held);
+  const others = waiting.filter((p) => !p.own && !p.held);
   return (
     <Card data-testid="statement-release">
       <CardHeader><CardTitle>Employee statements ({s.people.length - waiting.length} of {s.people.length} released)</CardTitle></CardHeader>
@@ -34,12 +35,16 @@ export async function StatementRelease({ runId, approved }: { runId: string; app
               <span className="flex flex-wrap items-center gap-2">
                 <Badge variant={p.state === "released" ? "default" : "secondary"}>{WORDS[p.state]}</Badge>
                 {p.released_at ? <span className="text-muted-foreground">{new Date(p.released_at).toLocaleDateString("en-GB")}{p.released_by ? ` by ${p.released_by}` : ""}</span> : null}
+                {p.held && p.state !== "released" ? <span className="text-muted-foreground">Held: first salary not checked.</span> : null}
                 {p.own && p.state !== "released" ? <span className="text-muted-foreground">Your own: another authorised person releases it.</span> : null}
               </span>
             </li>
           ))}
         </ul>
-        {others.length > 0 ? <ReleaseForm runId={runId} version={s.version} count={others.length} /> : waiting.length === 0 ? <p>All statements on this run are released.</p> : <p>Only your own statement is left. It stays private until another authorised person releases it.</p>}
+        {held.length > 0 ? <p>{held.length} held: Finance has not checked the first salary against the approved terms. Another Finance person records that check under First salary on this page, then releases here.</p> : null}
+        {/* The form stays in place when nothing is left to release, so the result of the last release (with anyone held) stays on screen. */}
+        <ReleaseForm runId={runId} version={s.version} count={others.length} />
+        {others.length > 0 ? null : waiting.length === 0 ? <p>All statements on this run are released.</p> : held.length === 0 ? <p>Only your own statement is left. It stays private until another authorised person releases it.</p> : null}
       </CardContent>
     </Card>
   );

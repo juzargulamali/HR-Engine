@@ -1339,9 +1339,90 @@ begin
   return 'waiting_hr';
 end $$;
 
+-- Restated from 20261108000000 with one refusal, marked ADDED (row 114).
+create or replace function hr_add_missing_attendance(
+  p_employee_id uuid,
+  p_clock_in_at timestamptz,
+  p_clock_out_at timestamptz,
+  p_work_mode text,
+  p_project_name text,
+  p_project_lead_employee_id uuid,
+  p_reason text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_company uuid;
+  v_country text;
+  v_tz text;
+  v_session_id uuid;
+  v_segment_id uuid;
+  v_date date;
+  v_model text;
+  v_other record;   -- ADDED (row 114)
+begin
+  select company_id, country_code into v_company, v_country from employees where id = p_employee_id and deleted_at is null;
+  if v_company is null then raise exception 'Employee not found.'; end if;
+  if not has_role('hr_admin', v_company) then raise exception 'Only HR Admin may add missing attendance.'; end if;
+  if p_reason is null or length(trim(p_reason)) = 0 then raise exception 'A reason is required to add missing attendance.'; end if;
+  if p_work_mode not in ('office', 'wfh', 'site_work', 'client_meeting', 'business_travel') then
+    raise exception 'Invalid work mode: %', p_work_mode;
+  end if;
+  if p_work_mode = 'site_work' and (p_project_name is null or length(trim(p_project_name)) = 0 or p_project_lead_employee_id is null) then
+    raise exception 'Site work / Installation requires a project name and a project lead.';
+  end if;
+  if p_project_lead_employee_id is not null and not exists (
+    select 1 from employees e where e.id = p_project_lead_employee_id and e.company_id = v_company and e.employment_status = 'active' and e.deleted_at is null
+  ) then
+    raise exception 'The project lead must be a currently active employee of the same company.';
+  end if;
+  if p_clock_in_at is null or p_clock_out_at is null or p_clock_out_at <= p_clock_in_at then
+    raise exception 'The clock-out must be after the clock-in.';
+  end if;
+  if p_clock_out_at > recovery_now() then raise exception 'A clock-out time cannot be in the future.'; end if;
+
+  perform pg_advisory_xact_lock(hashtext('attendance_session:' || p_employee_id::text));
+  v_tz := country_timezone(v_country);
+
+  -- ADDED (row 114): one shift once. A time already recorded is corrected, not entered again (an older form, or the same shift recorded from a
+  -- missing-attendance report). A separate shift on the same date does not overlap and is still added.
+  select clock_in_at, clock_out_at into v_other from attendance_sessions
+   where employee_id = p_employee_id and tstzrange(clock_in_at, coalesce(clock_out_at, 'infinity'::timestamptz), '[)') && tstzrange(p_clock_in_at, p_clock_out_at, '[)')
+   order by clock_in_at limit 1;
+  if found then
+    raise exception 'A shift from % to % is already recorded and overlaps these times. Correct that shift instead of adding another. Nothing was saved.',
+      to_char(v_other.clock_in_at at time zone v_tz, 'DD Mon HH24:MI'), coalesce(to_char(v_other.clock_out_at at time zone v_tz, 'DD Mon HH24:MI'), '(still open)')
+      using errcode = '23514', hint = 'attendance_overlap';
+  end if;
+
+  perform set_config('recovery.defer', 'on', true);
+  insert into attendance_sessions (employee_id, clock_in_at, clock_out_at, status, recorded_by_hr, recorded_by_hr_by, recorded_by_hr_at, recorded_by_hr_reason)
+  values (p_employee_id, p_clock_in_at, p_clock_out_at, 'closed', true, auth.uid(), now(), p_reason)
+  returning id, recovery_model into v_session_id, v_model;
+  insert into attendance_segments (session_id, employee_id, work_mode, project_name, project_lead_employee_id, segment_start, segment_end)
+  values (v_session_id, p_employee_id, p_work_mode, nullif(trim(p_project_name), ''), p_project_lead_employee_id, p_clock_in_at, p_clock_out_at)
+  returning id into v_segment_id;
+  insert into attendance_session_corrections (session_id, employee_id, kind, original_clock_in_at, original_clock_out_at, corrected_clock_in_at, corrected_clock_out_at, reason, actor_id)
+  values (v_session_id, p_employee_id, 'add_missing', null, null, p_clock_in_at, p_clock_out_at, p_reason, auth.uid());
+  perform set_config('recovery.defer', 'off', true);
+
+  v_date := (p_clock_in_at at time zone v_tz)::date;
+  perform sync_attendance_presence_for_day(p_employee_id, v_date);
+  if v_model = 'windowed' then
+    perform recovery_recalculate_employee(p_employee_id, null, 'hr_correction', p_reason, auth.uid());
+  else
+    perform sync_attendance_recovery_for_day(p_employee_id, v_date);
+  end if;
+  return v_session_id;
+end;
+$$;
+
 create or replace function hr_attendance_gap_resolve(p_id uuid, p_record boolean, p_note text)
 returns text language plpgsql security definer set search_path = public as $$
-declare g hr_attendance_gaps%rowtype; e employees%rowtype; r record; v_tz text; v_in timestamptz; v_out timestamptz; v_lead uuid; v_project text; v_session uuid; v_why text;
+declare g hr_attendance_gaps%rowtype; e employees%rowtype; r record; v_tz text; v_in timestamptz; v_out timestamptz; v_lead uuid; v_project text; v_session uuid; v_why text; v_have record; v_covered boolean := false;
 begin
   select * into g from hr_attendance_gaps where id = p_id for update;
   if found then select * into e from employees where id = g.employee_id; end if;
@@ -1359,10 +1440,25 @@ begin
   v_why := case when g.reviewer_answer like 'Not confirmed%' then 'Missing attendance reported by the employee (the reviewer did not confirm it): '
                 when g.reviewer_answered_at is null then 'Missing attendance reported by the employee (no reviewer could confirm it): '
                 else 'Missing attendance reported by the employee: ' end;
-  if p_record then
-    v_tz := country_timezone(e.country_code);
-    v_in := (g.work_date + g.from_time) at time zone v_tz;
-    v_out := (g.work_date + g.to_time + case when g.to_time <= g.from_time then interval '1 day' else interval '0' end) at time zone v_tz;
+  v_tz := country_timezone(e.country_code);
+  v_in := (g.work_date + g.from_time) at time zone v_tz;
+  v_out := (g.work_date + g.to_time + case when g.to_time <= g.from_time then interval '1 day' else interval '0' end) at time zone v_tz;
+  -- HR may have recorded this time separately while the report waited (or the employee clocked it). The report must end the same way as the record.
+  perform pg_advisory_xact_lock(hashtext('attendance_session:' || g.employee_id::text));
+  select s.id, s.clock_in_at, s.clock_out_at, coalesce(s.clock_in_at <= v_in and s.clock_out_at >= v_out, false) as covers into v_have from attendance_sessions s
+   where s.employee_id = g.employee_id and tstzrange(s.clock_in_at, coalesce(s.clock_out_at, 'infinity'::timestamptz), '[)') && tstzrange(v_in, v_out, '[)')
+   order by 4 desc, s.clock_in_at limit 1;
+  v_covered := coalesce(v_have.covers, false);
+  if v_covered and not p_record then
+    raise exception 'These times are already recorded (% to %), so this report cannot be declined. Record it to close it against that shift: no second shift is added. Nothing was saved.',
+      to_char(v_have.clock_in_at at time zone v_tz, 'DD Mon HH24:MI'), to_char(v_have.clock_out_at at time zone v_tz, 'DD Mon HH24:MI') using errcode = '23514', hint = 'gap_already_on_record';
+  end if;
+  if p_record and v_covered then
+    v_session := v_have.id;
+  elsif p_record and v_have.id is not null then
+    raise exception 'A shift from % to % is already recorded and only partly matches this report. Correct that shift to the right times, then record the report; or decline it and say why. Nothing was saved.',
+      to_char(v_have.clock_in_at at time zone v_tz, 'DD Mon HH24:MI'), coalesce(to_char(v_have.clock_out_at at time zone v_tz, 'DD Mon HH24:MI'), '(still open)') using errcode = '23514', hint = 'gap_partly_on_record';
+  elsif p_record then
     if g.project_id is not null then
       select p.name into v_project from proj_projects p where p.id = g.project_id;
     end if;
@@ -1374,10 +1470,11 @@ begin
     end if;
     v_session := hr_add_missing_attendance(g.employee_id, v_in, v_out, g.work_mode, v_project, v_lead, v_why || btrim(p_note));
   end if;
-  update hr_attendance_gaps set status = case when p_record then 'recorded' else 'declined' end, resolution_note = btrim(p_note), resolved_by = auth.uid(), resolved_at = now(),
+  update hr_attendance_gaps set status = case when p_record then 'recorded' else 'declined' end,
+    resolution_note = btrim(p_note) || case when v_covered then ' (These times were already recorded, so no second shift was added.)' else '' end, resolved_by = auth.uid(), resolved_at = now(),
     session_id = v_session where id = p_id;
   if e.user_id is not null then insert into notifications (user_id, type, payload) values (e.user_id, 'attendance_gap_resolved', jsonb_build_object('gap_id', p_id, 'text', 'HR has decided your missing attendance report.')); end if;
-  return case when p_record then 'recorded' else 'declined' end;
+  return case when v_covered then 'already_recorded' when p_record then 'recorded' else 'declined' end;
 end $$;
 
 -- Eligible HR Admins for a report about this employee (never the employee).

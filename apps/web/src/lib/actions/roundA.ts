@@ -66,10 +66,10 @@ export async function answerAttendanceGap(_prev: RoundAState, form: FormData): P
   if (!parsed.success) return invalid;
   const d = parsed.data;
   const db = await createClient();
-  const { error } = d.action === "confirm" || d.action === "not_confirmed"
+  const { data, error } = d.action === "confirm" || d.action === "not_confirmed"
     ? await db.rpc("hr_attendance_gap_respond", { p_id: d.gapId, p_confirm: d.action === "confirm", p_note: d.note || null })
     : await db.rpc("hr_attendance_gap_resolve", { p_id: d.gapId, p_record: d.action === "record", p_note: d.note ?? "" });
-  return answer(error, "Recorded.");
+  return answer(error, data === "already_recorded" ? "These times were already recorded, so the report is closed against that shift. No second shift was added." : "Recorded.");
 }
 
 /** HR applies an agreed attendance change, or withdraws the proposal. */

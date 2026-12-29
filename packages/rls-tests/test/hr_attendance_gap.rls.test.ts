@@ -112,4 +112,38 @@ describe("missing attendance", () => {
     expect((await list("other"))[0]).toMatchObject({ reviewer_role: "hr", status: "waiting_hr", reviewer_name: null });
     await refused("emp", `select hr_attendance_gap_report('2099-01-01', '09:00', '17:00', 'office', null, 'Future')`);
   });
+
+  it("never counts one shift twice when HR also enters it by hand, and keeps a separate shift on the same date", async () => {
+    const add = (date: string, from: string, to: string) => as("hr", `select hr_add_missing_attendance('${people.emp!.employee}', '${date}T${from}+04', '${date}T${to}+04', 'office', null, null, 'Fictional: reader offline')`);
+    const resolve = async (id: string, record: boolean) => (await as<{ r: string }>("hr", `select hr_attendance_gap_resolve('${id}', ${record}, 'Fictional older page') as r`))[0]!.r;
+    const ready = async (date: string) => {
+      const { id } = await report(date, "office", null);
+      await as("boss", `select hr_attendance_gap_respond('${id}', true, null)`);
+      return id;
+    };
+    const hours = async (date: string) => (await db.seed(`select hours_worked::float as h from attendance_records where employee_id = '${people.emp!.employee}' and work_date = '${date}'`)).rows[0]?.h;
+
+    // HR enters the same shift while the report waits, then finishes the report from an older page
+    const first = await ready("2026-03-16");
+    await add("2026-03-16", "09:00", "17:00");
+    await expect(resolve(first, false)).rejects.toThrow(/already recorded .* cannot be declined/);
+    expect(await resolve(first, true)).toBe("already_recorded");
+    await expect(resolve(first, true)).rejects.toThrow(/already resolved/);
+    expect([(await shifts("2026-03-16")).n, await hours("2026-03-16"), (await one("emp", first)).status]).toEqual([1, 8, "recorded"]);
+    // the older manual form sent again after that adds nothing either
+    await expect(add("2026-03-16", "09:00", "17:00")).rejects.toThrow(/already recorded and overlaps/);
+
+    // a partly matching entry is neither merged nor duplicated: HR is told to correct it or decline
+    const second = await ready("2026-03-17");
+    await add("2026-03-17", "09:00", "12:00");
+    await expect(resolve(second, true)).rejects.toThrow(/only partly matches/);
+    expect([(await shifts("2026-03-17")).n, (await one("hr", second)).status]).toEqual([1, "waiting_hr"]);
+    expect(await resolve(second, false)).toBe("declined");
+
+    // a genuine separate shift on the same date stays separate, in either order
+    const third = await ready("2026-03-18");
+    await add("2026-03-18", "18:00", "20:00");
+    expect(await resolve(third, true)).toBe("recorded");
+    expect([(await shifts("2026-03-18")).n, await hours("2026-03-18")]).toEqual([2, 10]);
+  });
 });

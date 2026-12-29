@@ -8,6 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (PR #152 finishing pass: two payroll safeguards and one attendance fix) | draft PR #152 | rows 114 and 115 changed before any installation
+* A statement is not released while that person's first-salary check is outstanding; eligible colleagues are released and the held count is shown.
+* After a rehire, a payroll month of the earlier employment reaches Finance review with that period's pay, instead of "Joins after this period".
+* HR cannot record one shift twice through the report and manual routes, or decline a report whose times are already recorded.
+* Detail: `modules/people-hr.md`, "Finishing corrections for PR #152". The status line of the next entry is dated history.
+* **Status:** published to draft PR #152 with the entry below; see the PR for required CI on its head. Not merged, hosted not applied, Production not verified.
+
 ### 2026-12-29 (PR #152 review: five corrections and remaining Round A checks) | LOCAL, not in draft PR #152 | rows 114 and 115 changed before any installation
 * The employee sees the before and after of the exact revision they are asked to confirm; a corrected last day shows both dates; an HR-added shift sends one notice.
 * Apply and Withdraw need the revision on screen. Missing-attendance reviewers are re-checked at action time, HR waits for an available one, and different details for a reported day are refused rather than dropped.

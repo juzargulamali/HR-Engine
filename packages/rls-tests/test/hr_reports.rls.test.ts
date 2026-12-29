@@ -152,6 +152,9 @@ describe("row 111: reports and statements", () => {
     await expect(release(U.fin!, (await state()).version)).rejects.toThrow(/approved/);
     await admin(`alter table payroll_export_runs disable trigger user; update payroll_export_runs set status = 'approved' where id = '${run}'; alter table payroll_export_runs enable trigger user`);
     expect(await mine(U.emp!)).toEqual([]);
+    // These fictional staff are long established; without that on record row 115 would hold their statements (covered in payroll_release_hold_and_rehire).
+    await admin(`insert into payroll_prior_pay_evidence (employee_id, company_id, period_start, evidence_ref, confirmed_by)
+      select f.employee_id, e.company_id, f.period_start, 'Fictional: paid before', '${U.hr}' from _payroll_first_salaries('${run}') f join employees e on e.id = f.employee_id`);
     const version = (await state()).version as string;
     for (const u of [U.hr!, U.countryCto!, U.admin!, U.mgr!, U.hrOther!]) await expect(release(u, version)).rejects.toThrow(/Only Finance/);
     await expect(release(U.fin!, "stale")).rejects.toThrow(/changed since/);

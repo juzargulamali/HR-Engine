@@ -9,6 +9,7 @@ export const REASON_WORDS: Record<string, string> = {
   no_pay_record: "No pay record",
   no_pay_record_for_period: "No pay record in force for this period",
   joined_during_period: "Joined during this period",
+  earlier_employment_before_rehire: "Worked in an earlier employment in this period, before being rehired: Finance records the salary still due, or why no salary line is due",
   left_during_period: "Left during this period",
   left_after_period: "Has left since this period",
   termination_date_missing: "Marked as left, with no leaving date",
@@ -51,6 +52,7 @@ export type InclusionBasis = {
   period_start?: string; period_end?: string; employment_status?: string; hire_date?: string; termination_date?: string;
   pay?: Pay; pay_at_period_start?: Pay; current_pay_effective_from?: string;
   scheduled_last_day?: string; scheduled_pay_change_from?: string; pay_when_entered_by_hand?: Pay;
+  earlier_period_start?: string; earlier_last_day?: string; rehired_from?: string; earlier_settlement_approved?: boolean;
 };
 
 const money = (p: Pay): string => {
@@ -66,6 +68,8 @@ export function basisLines(basis: InclusionBasis | null | undefined): string[] {
   if (b.period_start && b.period_end) out.push(`Period ${b.period_start} to ${b.period_end}`);
   if (b.hire_date) out.push(`Joined ${b.hire_date}`);
   if (b.termination_date) out.push(`Left ${b.termination_date}`);
+  if (b.rehired_from) out.push(`Earlier employment ${b.earlier_period_start} to ${b.earlier_last_day}; rehired from ${b.rehired_from}. Pay shown is the pay record in force for this period`);
+  if (b.earlier_settlement_approved) out.push("A final settlement was approved for that exit. It does not by itself show that this period's salary was paid: check before recording an amount");
   if (b.employment_status && b.employment_status !== "active") out.push(`Status now: ${b.employment_status.replace(/_/g, " ")}`);
   if (b.pay_at_period_start) out.push(`Monthly pay at the start of the period: ${money(b.pay_at_period_start)} (from ${b.pay_at_period_start.effective_from ?? "an unknown date"})`);
   if (b.pay) out.push(`Monthly pay ${b.pay_at_period_start ? "at the end of the period" : "in force for the period"}: ${money(b.pay)} (from ${b.pay.effective_from ?? "an unknown date"})`);
