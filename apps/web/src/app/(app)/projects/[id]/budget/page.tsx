@@ -1,6 +1,7 @@
 import { Alert } from "@/components/ui/alert";
 import { BudgetWorkspace, type BudgetTab } from "@/components/budget/workspace";
 import { LoadError } from "@/components/workspace/states";
+import { EmployeeCosts } from "@/components/budget/employee-costs";
 import { getCurrentSession } from "@/lib/auth/session";
 import { loadOwnClaims } from "@/lib/budget/claims";
 import { loadBudgetView } from "@/lib/budget/data";
@@ -26,5 +27,5 @@ export default async function ProjectBudgetPage({ params, searchParams }: { para
   const view = loaded.view;
   const ownClaims = view.viewer.is_pm ? await loadOwnClaims(session.userId) : { claims: [], failed: false };
   const initial = SECTIONS.find((s) => s === section) as BudgetTab | undefined;
-  return <div className="space-y-4">{heading}<BudgetWorkspace view={view} claims={ownClaims.claims} claimsFailed={ownClaims.failed} claimsRetryHref={`/projects/${id}/budget?section=actuals`} initialTab={initial} /></div>;
+  return <div className="space-y-4">{heading}<BudgetWorkspace view={view} claims={ownClaims.claims} claimsFailed={ownClaims.failed} claimsRetryHref={`/projects/${id}/budget?section=actuals`} initialTab={initial} /><EmployeeCosts projectId={id} /></div>;
 }

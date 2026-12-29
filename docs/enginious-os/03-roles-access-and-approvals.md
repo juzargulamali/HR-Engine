@@ -623,3 +623,7 @@ Detail and sources: [`modules/people-hr.md`](./modules/people-hr.md) section 22.
 | See items needing attention (missing calendar, nobody able to act, overdue, urgent) | the responsible HR or Finance, or a CEO or CTO, in their own scope | `hr_attention_items` (row 114) |
 
 Cover is by role: no account gets a role or a fallback automatically. A CEO or CTO covering HR or Finance needs that role or the existing explicit grant.
+
+## Expenses (Round B, local proposal, 30 December 2026)
+
+Expense review is decided from current facts, not an approval row: project manager or reporting manager, then an independent Finance person; no title alone grants it. Settlement reopening is Finance only. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.

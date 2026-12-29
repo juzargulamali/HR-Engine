@@ -15,6 +15,9 @@ import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import { claimPayrollText, type ClaimPosition } from "@/lib/payroll/claim-position";
 import { BackLink } from "@/components/workspace/list-memory";
 import { LoadError } from "@/components/workspace/states";
+import { companyToday, expenseRpc, type ExpenseDetail, type ExpenseJob } from "@/lib/expenses/data";
+import { ClassifyDraft } from "./classify-draft";
+import { ExpenseDetailView } from "./expense-detail";
 
 export const metadata = { title: "Reimbursement" };
 
@@ -24,6 +27,10 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   if (!session) return null;
 
   const supabase = await createClient();
+  // A classified expense has its own page, decided by the database for this reader. An unreadable answer never falls back to the older view.
+  const { data: expense, error: expenseError } = await expenseRpc(supabase, "expense_view", { p_claim: id });
+  if (expenseError) return <LoadError what="this expense" retryHref={`/reimbursements/${id}`} />;
+  if (expense) return <ExpenseDetailView x={expense as ExpenseDetail} today={await companyToday(supabase, session.employeeId)} />;
   const { data: claim, error: claimError } = await supabase
     .from("reimbursement_claims")
     .select("id, employee_id, claim_date, currency, total_amount, status")
@@ -53,6 +60,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
     const { data: pos, error: posError } = await supabase.rpc("claim_payroll_positions", { p_claim_ids: [claim.id] });
     payrollText = claimPayrollText(((pos ?? []) as ClaimPosition[])[0], Boolean(posError));
   }
+
+  const jobsRead = isOwner && isDraft ? await expenseRpc(supabase, "expense_jobs", { p_query: null }) : { data: [], error: null };
 
   return (
     <div className="space-y-6">
@@ -128,7 +137,8 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
         </Card>
       ) : null}
 
-      {isOwner && (isDraft || isCancellable) ? <ClaimActions claimId={claim.id} isDraft={isDraft} isCancellable={isCancellable} hasExpense={(lines ?? []).length > 0} /> : null}
+      {isOwner && isDraft ? <ClassifyDraft claimId={claim.id} jobs={jobsRead.error ? null : ((jobsRead.data ?? []) as ExpenseJob[])} hasExpense={(lines ?? []).length > 0} /> : null}
+      {isOwner && isCancellable ? <ClaimActions claimId={claim.id} isDraft={false} isCancellable hasExpense={(lines ?? []).length > 0} /> : null}
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { loadExpenseList } from "@/lib/expenses/data";
+import { ExpenseCards } from "../reimbursements/expense-table";
 import Link from "next/link";
 import { claimAmount } from "@/lib/format/claim-amount";
 import { getCurrentSession } from "@/lib/auth/session";
@@ -438,6 +440,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   const roundA = await loadRoundA(supabase, (session.grants ?? []).some((g) => (g.role === "ceo" || g.role === "cto") && g.companyId === null && g.countryCode === null));
   // HR Batch 1 round 2 (owner answer 14): changes to approved leave (cancel, new dates, unused days) that this person decides, or that wait on HR.
   const leaveChanges = await loadLeaveChangesToActOn(supabase);
+  const expenseQueue = await loadExpenseList(supabase, "expense_my_queue");
+  track("expenses", expenseQueue === null ? { message: "failed" } : null);
 
   const requestById = new Map((requests ?? []).map((r) => [r.id, r]));
   const claimById = new Map((claims ?? []).map((c) => [c.id, c]));
@@ -601,7 +605,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     letterApprovals.length === 0 &&
     payrollToDecide !== null && payrollToDecide.length === 0 &&
     recoveryApprovals.length === 0 &&
-    workToConfirm.length === 0;
+    workToConfirm.length === 0 &&
+    expenseQueue !== null && expenseQueue.length === 0;
   // An empty queue for a DEACTIVATED account is not "nothing waiting": the database hides the queue from a session that survived deactivation. Only read the
   // caller's own status when the list is empty (one small read); a read that fails is reported as such, never shown as active.
   let accountInactive: "active" | "inactive" | "unknown" = "active";
@@ -660,6 +665,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       ) : null}
 
       {/* Corrections an HR or Finance colleague asked for on their own record: drawn only when this person has a part in one (or the read failed). */}
+      {expenseQueue && expenseQueue.length > 0 ? (
+        <Card data-testid="approvals-expenses">
+          <CardHeader><CardTitle>Expenses</CardTitle></CardHeader>
+          <CardContent><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
+        </Card>
+      ) : null}
       <RoundASections load={roundA} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />

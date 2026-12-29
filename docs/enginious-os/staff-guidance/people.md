@@ -40,13 +40,13 @@ Your own clock in and clock out are on My Attendance Clock; your own attendance 
 - links: My Reimbursements -> /reimbursements
 - screens: /reimbursements
 
-Your own expense claims are on the My Reimbursements page, and each claim opens for its details.
+Your expenses are on the My Reimbursements page. You send one receipt with one Submit, and the line under the form says who receives it.
 
-1. Open My Reimbursements and choose a claim, or start a new one there.
-2. Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says "Add an expense before submitting." and the claim stays a draft you can keep editing.
-3. Under a submitted claim, "Awaiting approval." means it is with an approver now. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.
-4. If the page says "We couldn't confirm the change. Refresh to check the status.", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet.
-5. An approved claim says where it stands on payroll: not on a payroll run yet, included in a run that is not sent yet, or included in a run marked as sent. Sent is not proof of payment. A person with the Finance role also sees Approved claims for their company on this page.
+1. Under Add expense choose Internal company or Project (tick The job is not listed if needed), add the receipt, date, amount, currency and what it was for, then press Submit. The line above the button says who gets it. Without a receipt, or for a company card, company bill or cash advance (which pay nothing to you), use More options.
+2. For many receipts or a spreadsheet, press Several receipts or a spreadsheet: match the columns, check the preview, fix or leave out rows, then send.
+3. My expenses shows the status and who it is with. A project cost is checked by the project manager and then Finance; an internal cost by your manager and then Finance. If it is returned, open it, fix what the reason asks and send it again. If someone else entered an expense you paid, open it and confirm it or send it back.
+4. A cleared expense says where it stands on payroll, or that it was reimbursed directly; sent payroll is not proof of payment. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.
+5. If the page says "We couldn't confirm the change", press the same button again, or refresh and read the status first.
 
 ## Getting access to a module
 - id: people-access

@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-30 (Batch 4 Round B: expenses, reimbursements and approvals) | no pull request (LOCAL) | rows 117 to 119
+* One history in My Reimbursements; project or internal cost; routed to the project or reporting manager, then independent Finance; payer confirmation for delegated entry; split, conversion, direct reimbursement; spreadsheet and multi-receipt import.
+* No double payment across payroll, direct reimbursement and project final expenses. Reopening a settlement is Finance only.
+* Expense reminders are added to the reminder route, off by default and on no schedule.
+* Detail: `modules/expenses-and-reimbursements.md`. **Status:** local only; required CI not run; hosted not applied; Production not verified.
+
 ### 2026-12-29 (PR #152 finishing pass: two payroll safeguards and one attendance fix) | draft PR #152 | rows 114 and 115 changed before any installation
 * A statement is not released while that person's first-salary check is outstanding; eligible colleagues are released and the held count is shown.
 * After a rehire, a payroll month of the earlier employment reaches Finance review with that period's pay, instead of "Joins after this period".

@@ -3,6 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { AccessNotice } from "@/components/os/access-notice";
 import { BudgetWorkspace, type BudgetTab } from "@/components/budget/workspace";
 import { LoadError } from "@/components/workspace/states";
+import { EmployeeCosts } from "@/components/budget/employee-costs";
 import { getCurrentSession } from "@/lib/auth/session";
 import { loadOwnClaims } from "@/lib/budget/claims";
 import { loadBudgetView } from "@/lib/budget/data";
@@ -24,7 +25,7 @@ export default async function FinanceProjectBudgetPage({ params, searchParams }:
   );
   const loaded = await loadBudgetView(projectId);
   if (loaded.state === "not_installed") return <div className="space-y-4">{back}<AccessNotice title="Project budgets">Project Budget &amp; Expenses is not installed in this environment yet.</AccessNotice></div>;
-  if (loaded.state === "denied") return <div className="space-y-4">{back}<AccessNotice title="Project budget">You do not have access to this budget. Finance of the owning company and the project&apos;s Project Manager can open it.</AccessNotice></div>;
+  if (loaded.state === "denied") return <div className="space-y-4">{back}<AccessNotice title="Project budget">You do not have access to this budget. Finance of the owning company and the project&apos;s Project Manager can open it.</AccessNotice><EmployeeCosts projectId={projectId} /></div>;
   if (loaded.state === "error") return <div className="space-y-4">{back}<LoadError what="this budget" retryHref={`/finance/project-budgets/${projectId}`} /></div>;
   const view = loaded.view;
   const ownClaims = view.viewer.is_pm ? await loadOwnClaims(session.userId) : { claims: [], failed: false };
@@ -33,6 +34,7 @@ export default async function FinanceProjectBudgetPage({ params, searchParams }:
     <div className="space-y-4">
       {back}
       <BudgetWorkspace view={view} claims={ownClaims.claims} claimsFailed={ownClaims.failed} claimsRetryHref={`/finance/project-budgets/${projectId}?section=actuals`} initialTab={initial} projectHeader />
+      <EmployeeCosts projectId={projectId} />
     </div>
   );
 }

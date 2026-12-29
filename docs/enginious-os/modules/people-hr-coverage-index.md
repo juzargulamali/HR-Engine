@@ -315,3 +315,7 @@ Detail: `people-hr.md`, "Round A approvals"; actions: the catalogue's Round A se
 | HR-201 | **Open the report you already sent** (after different details for a day already reported) | `/attendance-clock` | the employee | `people-hr.md`, Round A | local browser |
 
 **Counts after this section.** 19 rows, HR-183 to HR-201. **199 rows in the whole file** (180 before).
+
+## Expenses (Round B, local proposal, 30 December 2026)
+
+Expense screens, controls and actions (EXP-01 to EXP-27), including the project "Add expense" link and the employee costs panel on project budgets, are indexed once, in [`expenses-and-reimbursements.md`](./expenses-and-reimbursements.md); they are not counted in this file's totals. Local proposal.

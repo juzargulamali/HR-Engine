@@ -164,7 +164,7 @@ export const ok = (source: AttentionSource, candidates: readonly AttentionCandid
 export const failed = (source: AttentionSource): AttentionSourceResult => ({ source, status: "error" });
 
 /** Leave and Recovery Leave requests are rows on the Approvals page with id `request-<entityId>` (approvals/page.tsx); the other types have no row anchor. */
-const approvalHref = (a: Pick<PendingApprovalItem, "entityType" | "entityId">) => (a.entityType === "leave_request" || a.entityType === "recovery_credit" ? `/approvals#request-${a.entityId}` : "/approvals");
+const approvalHref = (a: Pick<PendingApprovalItem, "entityType" | "entityId">) => (a.entityType === "leave_request" || a.entityType === "recovery_credit" ? `/approvals#request-${a.entityId}` : a.entityType === "expense" ? `/reimbursements/${a.entityId}` : "/approvals");
 
 /** Approval steps waiting on the person. A leave request that starts today or has started is due now: it ranks as due or overdue, whatever its age. */
 export function approvalCandidates(items: readonly PendingApprovalItem[], today: string, now: Date, formatDate: (d: string) => string): AttentionCandidate[] {

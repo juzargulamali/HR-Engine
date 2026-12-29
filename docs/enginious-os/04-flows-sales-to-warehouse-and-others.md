@@ -655,3 +655,7 @@ Hire (contract notice and probation recorded) → resignation or confidential te
 **Round B interface.** A waiting item is: kind, subject id, current step, eligible holders (names and role), step start, submitted time, and whether the viewer can act (`leave_hr_final_waiting`, `_leave_waiting_state`). Reminders write one `hr_reminder_log` row per item and stage. Claim routing is unchanged.
 
 **Correction pass (rows 114, 115).** Attendance: a harmful change → one proposal and notice → employee confirms or disputes → review if needed → HR applies (or withdraws). Payroll: HR prepares → Finance settles each first salary with no earlier approved payroll (check, or evidence of earlier payment where history is missing) → forwards → CEO or CTO approves → Finance marks sent (sent is not paid). Reminders: `/api/cron/record-reminders` (off by default, unscheduled) → `hr_run_reminders` → private notices on Approvals.
+
+## Expenses (Round B, local proposal, 30 December 2026)
+
+Flow: enter, payer confirms (delegated only), purpose check, Finance clears, then payroll or a recorded direct reimbursement; linked once into project final expenses. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.

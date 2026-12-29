@@ -11,6 +11,10 @@ export function claimPayrollText(position: ClaimPosition | undefined, failed: bo
   switch (position.payroll_position) {
     case "not_on_a_run":
       return "Approved. Not on a payroll run yet.";
+    case "paid_directly":
+      return "Cleared and reimbursed directly. It is not on payroll.";
+    case "company_paid":
+      return "Cleared. The company paid it, so nothing is owed to you.";
     case "on_a_run_not_sent":
       return `Approved. Included in the ${period(position)} payroll run (${(position.run_status ?? "").replace(/_/g, " ") || "status unknown"}, not sent yet).`;
     case "on_a_sent_run":
@@ -23,5 +27,7 @@ export function claimPayrollText(position: ClaimPosition | undefined, failed: bo
 export const CLAIM_POSITION_SHORT: Record<string, string> = {
   not_on_a_run: "Not on a run",
   on_a_run_not_sent: "On a run, not sent",
+  paid_directly: "Reimbursed directly",
+  company_paid: "Company paid",
   on_a_sent_run: "On a sent run (not proof of payment)",
 };

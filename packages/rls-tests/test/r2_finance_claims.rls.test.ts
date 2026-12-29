@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { allowUnclassifiedClaims } from "../src/legacyClaims";
 
 // Round 2, Finance: employee reimbursement claims. Fictional data only, throwaway database.
 // What is checked, as stored outcome AND as the refusal the person would see:
@@ -45,7 +46,10 @@ describe(`R2 Finance: reimbursement claims (${fixed ? "AFTER: 20270122000100 app
   const decide = (user: string, approval: string, d: "approved" | "rejected") => attempt(user, `select decide_leave_approval('${approval}', '${d}')`);
 
   beforeAll(async () => {
-    if (fixed) await db.setup();
+    if (fixed) {
+      await db.setup();
+      await allowUnclassifiedClaims(db);
+    }
     else { await db.setupBefore(FIX); await db.seed(GRANTS); await db.applyMigration(STAGE_C); }
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED'), ('SA', 'Saudi Arabia', 'SAR') on conflict do nothing;

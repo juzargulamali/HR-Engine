@@ -1,3 +1,4 @@
+import { expenseRpc, type ExpenseRow } from "@/lib/expenses/data";
 import type { RoleGrant } from "@enginious-hr/domain";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -122,6 +123,12 @@ export async function loadMyPendingApprovalItems(supabase: Supabase, viewer: { u
   }
   for (const r of await loadHrFinalSteps(supabase)) {
     byStep.set(r.approvalId, { approvalId: r.approvalId, entityType: "leave_hr_final", entityId: r.requestId, createdAt: r.since, title: `Leave request for HR's decision: ${r.name}`, dueDate: r.start });
+  }
+  // Classified expenses waiting on this person (no approval step exists for them; the database reads who may act now).
+  const expenses = await expenseRpc(supabase, "expense_my_queue");
+  if (expenses.error) throw expenses.error;
+  for (const r of (Array.isArray(expenses.data) ? expenses.data : []) as ExpenseRow[]) {
+    byStep.set(`expense:${r.claim_id}`, { approvalId: `expense:${r.claim_id}`, entityType: "expense", entityId: r.claim_id, createdAt: r.step.since, title: `Expense to ${r.action!.toLowerCase()}: ${r.claimant}`, dueDate: null });
   }
   const items = [...byStep.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.approvalId.localeCompare(b.approvalId));
   try {

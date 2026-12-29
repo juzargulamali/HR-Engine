@@ -796,3 +796,12 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 * Tests: `hr_leave_manager_then_hr`, `hr_correction_review`, `hr_attendance_gap`, `hr_attendance_hold`, `hr_record_reminders`, `hr_pay_authority`, `payroll_first_salary` (`packages/rls-tests/test/`). Older suites that correct attendance downwards switch `correction_employee_review` off and say why; `hr_payroll_claims_r96b` records the joiner's first salary check.
 * Reminders: `/api/cron/record-reminders`, off by default, on no schedule.
 * **Not done or not verified:** real phones, hosted database, Production, hosted scheduler; no browser journey for the session correction or Remove button, for late-leave payroll exceptions (their database suites were rerun), or for an old browser tab (the database refusal is tested); resignation acceptance and cover reuse earlier rows.
+
+## Round B (rows 117 to 119): state and gaps
+
+**LOCAL PROPOSAL** (30 December 2026 Dubai; branch `claude/batch-4-round-b-expenses` from `abaeda2`): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed. Draft PR #152 is unchanged.
+
+* New tables: `expense_settings`, `expense_batches`, `expense_items`, `expense_allocations`, `expense_events`, `expense_payments`. One switch: `expense_settings.classification_required`.
+* Tests: `expenses_round_b`, `expenses_round_b_upgrade` (`packages/rls-tests/test/`), `lib/expenses/import.test.ts`, the reminder route test. Older claim suites switch classification off (`src/legacyClaims.ts`) because they test the older route.
+* Owner packs: `round_b_00`, `05`, `20`, `90` in `supabase/manual-sql`.
+* Gaps: see section 6 of `modules/expenses-and-reimbursements.md`.

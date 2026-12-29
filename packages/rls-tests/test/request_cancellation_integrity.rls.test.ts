@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { cancelLeaveWithApproval } from "../src/leaveChange";
 import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
+import { allowUnclassifiedClaims } from "../src/legacyClaims";
 
 // Session C1, audit findings F-01 and F-02: 20270125000100_request_cancellation_integrity.sql.
 // BEFORE = every migration before the fix (the released main); AFTER = all migrations. Fictional people and amounts only.
@@ -25,7 +26,10 @@ const BEING_DECIDED = /is being decided right now/;
 
 async function build(db: RlsTestDatabase, before: boolean) {
   if (before) await db.setupBefore(FIX);
-  else await db.setup();
+  else {
+    await db.setup();
+    await allowUnclassifiedClaims(db);
+  }
   if (before) {
     // setupBefore() stops before the harness's blanket grant; the people below need the same table access a real project gives them.
     await db.seed(readFileSync(path.resolve(import.meta.dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8"));

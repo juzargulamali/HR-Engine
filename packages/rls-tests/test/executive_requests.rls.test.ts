@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
 import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
+import { allowUnclassifiedClaims } from "../src/legacyClaims";
 
 // CEO/CTO requests need no approver (docs/08-decisions-log.md, decision 19):
 //   * their LEAVE is approved on submission (through decide_leave_approval(), so
@@ -31,6 +32,7 @@ describe("CEO/CTO requests need no approver", () => {
 
   beforeAll(async () => {
     await db.setup();
+    await allowUnclassifiedClaims(db);
     await fx.setupDatabase();
     hr = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
     finance = await newPerson(COMPANY_AE, "AE", ["finance"]);

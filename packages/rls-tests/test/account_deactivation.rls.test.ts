@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { allowUnclassifiedClaims } from "../src/legacyClaims";
 
 // A12 / D-10. Deactivating an account now makes the person inactive for access and routing (profiles.is_active), not just unable to sign in:
 //   * set_account_status sets profiles.is_active in the same transaction (false on deactivate, true on reactivate);
@@ -31,6 +32,7 @@ describe("Deactivation makes people inactive for routing and role checks (A12)",
 
   beforeAll(async () => {
     await db.setup();
+    await allowUnclassifiedClaims(db);
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED'), ('SA', 'Saudi Arabia', 'SAR') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.uae}', 'Enginious UAE', 'AE', 'AED'), ('${CO.ksa}', 'Enginious KSA', 'SA', 'SAR');

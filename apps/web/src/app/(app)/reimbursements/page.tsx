@@ -6,7 +6,9 @@ import { createClient } from "@/lib/supabase/server";
 import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { NewClaimForm } from "./new-claim-form";
+import { ExpenseForm } from "./expense-form";
+import { ExpenseCards } from "./expense-table";
+import { companyToday, expenseRpc, loadExpenseList, type Colleague, type ExpenseJob } from "@/lib/expenses/data";
 import { DeleteDraftClaimButton } from "./delete-draft-claim-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
@@ -18,7 +20,7 @@ import { CLAIM_POSITION_SHORT, claimPayrollText, type ClaimPosition } from "@/li
 
 export const metadata = { title: "Reimbursements" };
 
-export default async function ReimbursementsPage({ searchParams }: { searchParams?: Promise<{ company?: string }> } = {}) {
+export default async function ReimbursementsPage({ searchParams }: { searchParams?: Promise<{ company?: string; project?: string }> } = {}) {
   const session = await getCurrentSession();
   if (!session) return null;
 
@@ -37,7 +39,8 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
     if (companiesError) financeFailed = true;
     else financeCompanies = (companies ?? []).filter((c) => canManagePayrollExport(session.grants, c.id));
   }
-  const financeCompany = pickCompany(financeCompanies, (await searchParams)?.company);
+  const params = await searchParams;
+  const financeCompany = pickCompany(financeCompanies, params?.company);
   type FinanceClaim = { id: string; employee_id: string; claim_date: string; currency: string; total_amount: number | string; status: string };
   let financeClaims: FinanceClaim[] = [];
   const financeNames = new Map<string, string>();
@@ -102,6 +105,20 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
   }
   if (currencyFailed) defaultCurrency = null;
 
+  // Classified expenses (own and entered for others) with what waits for this person; a failed read says so.
+  const [expenses, waiting, jobsRead, colleagueRead] = await Promise.all([
+    loadExpenseList(supabase, "expense_list"),
+    loadExpenseList(supabase, "expense_my_queue"),
+    expenseRpc(supabase, "expense_jobs", { p_query: null }),
+    expenseRpc(supabase, "expense_colleagues", { p_query: null }),
+  ]);
+  const jobs = jobsRead.error ? null : ((jobsRead.data ?? []) as ExpenseJob[]);
+  const colleagues = (colleagueRead.data ?? []) as Colleague[];
+  const projectId = jobs?.some((j) => j.project_id === params?.project) ? params!.project! : null;
+  const today = session.employeeId ? await companyToday(supabase, session.employeeId) : "";
+  const classified = new Set((expenses ?? []).map((x) => x.claim_id));
+  const olderClaims = (claims ?? []).filter((c) => !classified.has(c.id));
+
   return (
     <div className="space-y-6">
       <RememberList section="reimbursements" />
@@ -110,19 +127,36 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
         <p className="text-muted-foreground">{session.employeeId ? "Submit an expense claim, track its approval and see where it stands on payroll." : "Approved claims for the companies you cover as Finance."}</p>
       </div>
 
+      {waiting === null ? <LoadError what="what is waiting for you" retryHref="/reimbursements" /> : waiting.length > 0 ? (
+        <Card data-testid="expenses-waiting">
+          <CardHeader><CardTitle>Waiting for you ({waiting.length})</CardTitle></CardHeader>
+          <CardContent><ExpenseCards rows={waiting} showClaimant /></CardContent>
+        </Card>
+      ) : null}
+
       {session.employeeId ? (<>
-      <Card className="max-w-md">
-        <CardHeader>
-          <CardTitle>Start a new claim</CardTitle>
+      <Card className="max-w-2xl" id="add">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle>Add expense</CardTitle>
+          <Link href="/reimbursements/import" className="inline-flex min-h-[40px] items-center text-sm text-accent hover:underline">Several receipts or a spreadsheet</Link>
         </CardHeader>
         <CardContent>
-          {defaultCurrency === null ? <LoadError what="your company's currency" retryHref="/reimbursements" note="This is a problem loading the information, so the form is not shown with a guessed currency." /> : <NewClaimForm defaultCurrency={defaultCurrency} />}
+          {defaultCurrency === null ? <LoadError what="your company's currency" retryHref="/reimbursements" note="This is a problem loading the information, so the form is not shown with a guessed currency." />
+            : <ExpenseForm jobs={jobs} colleagues={colleagues} defaultCurrency={defaultCurrency} today={today} projectId={projectId} />}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>My expenses</CardTitle></CardHeader>
+        <CardContent>
+          {expenses === null ? <LoadError what="your expenses" retryHref="/reimbursements" note="This is a problem loading the information, not an empty list. Do not enter an expense twice until it loads." />
+            : expenses.length === 0 ? <EmptyState dense title="No expenses yet." /> : <ExpenseCards rows={expenses} />}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>My claims</CardTitle>
+          <CardTitle>Earlier claims</CardTitle>
         </CardHeader>
         <CardContent>
           {claimsError ? <LoadError what="your claims" retryHref="/reimbursements" note="This is a problem loading the information, not an empty list. Do not start a duplicate claim until it loads." /> : (
@@ -136,7 +170,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(claims ?? []).map((c) => (
+              {olderClaims.map((c) => (
                 <ClickableRow key={c.id} href={`/reimbursements/${c.id}`}>
                   <TableCell>{c.claim_date}</TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums md:text-right">
@@ -153,10 +187,10 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
                   <TableCell>{c.status === "draft" ? <DeleteDraftClaimButton claimId={c.id} /> : null}</TableCell>
                 </ClickableRow>
               ))}
-              {(claims ?? []).length === 0 ? (
+              {olderClaims.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={4}>
-                    <EmptyState dense title="No claims yet." />
+                    <EmptyState dense title="No earlier claims." />
                   </TableCell>
                 </TableRow>
               ) : null}

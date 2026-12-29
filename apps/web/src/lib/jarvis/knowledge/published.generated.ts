@@ -95,7 +95,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "steps": [
       "Open Approvals from the menu or from My Day.",
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
-      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim.",
+      "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim. Expenses waiting for you are listed separately under Expenses: open one to decide it on its own page; returning or rejecting needs a reason.",
       "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: the manager presses Confirm cover and HR then makes the final decision.",
       "When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Each change shows the values before and after, and whether it has taken effect. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
     ],
@@ -816,13 +816,13 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "expense claim",
       "refund"
     ],
-    "summary": "Your own expense claims are on the My Reimbursements page, and each claim opens for its details.",
+    "summary": "Your expenses are on the My Reimbursements page. You send one receipt with one Submit, and the line under the form says who receives it.",
     "steps": [
-      "Open My Reimbursements and choose a claim, or start a new one there.",
-      "Add at least one expense before you press Submit for approval. An empty claim is not sent: the page says \"Add an expense before submitting.\" and the claim stays a draft you can keep editing.",
-      "Under a submitted claim, \"Awaiting approval.\" means it is with an approver now. Cancel claim withdraws a claim that is still waiting for a decision. It leaves the approver's list straight away and cannot be approved afterwards. A claim that was already approved or rejected cannot be cancelled.",
-      "If the page says \"We couldn't confirm the change. Refresh to check the status.\", the connection dropped before the answer came back. Refresh the page and read the claim's status before pressing anything again. The same message can appear when you submit or cancel a timesheet.",
-      "An approved claim says where it stands on payroll: not on a payroll run yet, included in a run that is not sent yet, or included in a run marked as sent. Sent is not proof of payment. A person with the Finance role also sees Approved claims for their company on this page."
+      "Under Add expense choose Internal company or Project (tick The job is not listed if needed), add the receipt, date, amount, currency and what it was for, then press Submit. The line above the button says who gets it. Without a receipt, or for a company card, company bill or cash advance (which pay nothing to you), use More options.",
+      "For many receipts or a spreadsheet, press Several receipts or a spreadsheet: match the columns, check the preview, fix or leave out rows, then send.",
+      "My expenses shows the status and who it is with. A project cost is checked by the project manager and then Finance; an internal cost by your manager and then Finance. If it is returned, open it, fix what the reason asks and send it again. If someone else entered an expense you paid, open it and confirm it or send it back.",
+      "A cleared expense says where it stands on payroll, or that it was reimbursed directly; sent payroll is not proof of payment. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.",
+      "If the page says \"We couldn't confirm the change\", press the same button again, or refresh and read the status first."
     ],
     "links": [
       {
