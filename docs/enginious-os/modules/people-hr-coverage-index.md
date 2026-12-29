@@ -312,5 +312,6 @@ Detail: `people-hr.md`, "Round A approvals"; actions: the catalogue's Round A se
 | HR-198 | Reminder route (no screen) | `GET /api/cron/record-reminders` | secret, and server variable | `people-hr.md`, Round A | `Code`; `DB`; local call |
 | HR-199 | **Withdraw the change** (waiting attendance proposal, asked first) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; web test; local browser |
 | HR-200 | "Already paid before this payroll history": evidence and record | `/payroll/[id]` | Finance (first-salary checker rule) | `people-hr.md`, Round A | `DB`; web test; local browser |
+| HR-201 | **Open the report you already sent** (after different details for a day already reported) | `/attendance-clock` | the employee | `people-hr.md`, Round A | local browser |
 
-**Counts after this section.** 18 rows, HR-183 to HR-200. **198 rows in the whole file** (180 before).
+**Counts after this section.** 19 rows, HR-183 to HR-201. **199 rows in the whole file** (180 before).

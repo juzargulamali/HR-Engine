@@ -339,6 +339,8 @@ Notes on rows 55a to 55c (and 55b2, 55b3): a single unrestricted migration run a
 
 ## Round A (rows 113 to 116): owner steps when authorised
 
+**Current (2026-12-29):** draft PR #152 (head `f44198e`) holds the earlier form of rows 114 and 115. A local, unpublished correction changes them before any installation. **Install only files from one commit, with the web build from that same commit**: the corrected database and the draft's web build do not match (Apply, Withdraw, Report it and the earlier-payment record call new signatures and would show an error, changing nothing). After the correction, a tab opened on an older build cannot apply, withdraw or record earlier payment; reload. The write pause, forward-only recovery and the row 111 pause and resume refusal are unchanged. The text below is the dated earlier description.
+
 **LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.**
 
 1. Ask staff to stop approving leave, balance, pay and exit changes, and close open tabs. An old tab cannot apply the old routing (the database refuses it), but its button may show an error.

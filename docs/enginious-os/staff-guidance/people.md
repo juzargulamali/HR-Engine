@@ -483,10 +483,10 @@ One HR Admin prepares a manual change to a leave balance, and the employee is to
 A change to recorded attendance that could cost pay or days is not applied at once, and this includes a first entry such as an absence that could cost something. The employee is told who made it, what was recorded, what is proposed and why. An entry or change that takes nothing away is saved straight away.
 
 1. HR: make the change on the manual daily entry, the session correction form or the Remove button, and give the reason. The screen says if it was sent for review instead of saved.
-2. The employee opens Approvals and confirms it or raises a concern with facts. A line manager or Finance can add facts, which decide nothing.
-3. After confirmation or a review that lets it stand, HR presses Apply the change. While it is still waiting, HR can instead press Withdraw the change: the record stays as it is, and HR can propose again with new evidence.
-4. No answer is never agreement: after three working days it goes to review.
-5. Notices and reminders are listed on Approvals, for you only. Marking them read answers nothing.
+2. The employee opens Approvals, sees who proposed it, the values now and proposed, the reason and whether it is in effect, then confirms or raises a concern. A line manager or Finance can add facts, which decide nothing. A changed proposal needs a new answer.
+3. After confirmation or a review that lets it stand, HR presses Apply the change. While it waits, HR can instead press Withdraw the change. An out-of-date page is refused: press Reload the list.
+4. An answered version stays on record and is not opened again. With new evidence, HR withdraws an unapplied change, or proposes or makes a further correction, which you are asked about again.
+5. No answer is never agreement: after three working days it goes to review. Notices and reminders are listed on Approvals, for you only.
 
 ## End someone's employment
 - id: people-end-employment
@@ -813,8 +813,8 @@ After a run is approved, Finance of that company (or a founder) presses Release 
 
 Report a day with no attendance. The site lead or Project Manager for that work, or your line manager for ordinary work, confirms the facts, then HR records it. Reporting or confirming alone adds no attendance or leave.
 
-1. On the attendance clock, open Report missing attendance.
-2. Enter the date, start and finish times, the kind of work, the project for site work, and what you did, then press Report it.
-3. The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.
-4. HR opens Approvals and presses Record attendance or Decline, with the reason.
+1. On the attendance clock, open Report missing attendance, enter the date, start and finish times, the kind of work, the project for site work and what you did, then press Report it.
+2. The screen names who is next. The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.
+3. HR opens Approvals and presses Record attendance or Decline, with the reason. While an assigned person can answer, HR cannot do either; if nobody can confirm, HR decides and says so.
+4. Sending the same report again changes nothing. Different details for a day already reported are not saved: your typing stays on the screen, and Open the report you already sent takes you to the first one.
 5. Approvals shows who the report is waiting for. If nobody can be named, it waits for HR.

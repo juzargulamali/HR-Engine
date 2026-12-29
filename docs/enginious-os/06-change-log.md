@@ -8,6 +8,15 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (PR #152 review: five corrections and remaining Round A checks) | LOCAL, not in draft PR #152 | rows 114 and 115 changed before any installation
+* The employee sees the before and after of the exact revision they are asked to confirm; a corrected last day shows both dates; an HR-added shift sends one notice.
+* Apply and Withdraw need the revision on screen. Missing-attendance reviewers are re-checked at action time, HR waits for an available one, and different details for a reported day are refused rather than dropped.
+* Reminders are recorded only when delivered. The earlier-payment record is bound to the period and terms shown, and its recorder cannot give that run its final decision.
+* Coverage row HR-201. Detail: `modules/people-hr.md`, "Corrections after the independent review of PR #152".
+* **Status:** local only; required CI not run on these commits; hosted not applied; Production not verified. Draft PR #152 remains at `f44198e`.
+
+_Publication note (2026-12-29): the three entries below were published together in draft PR #152; their "local, not pushed" wording is dated history._
+
 ### 2026-12-29 (Round A closure) | no pull request (LOCAL) | rows 114 and 115 changed before any installation
 * A first manual attendance entry is judged by its effect: supported work posts, a first Absent only with evidence of no adverse impact, a possible loss is held whole.
 * First salary follows approved payroll history, not the install date or joining age; runs approved and unsent are held until settled; Finance records earlier payment where history is missing.

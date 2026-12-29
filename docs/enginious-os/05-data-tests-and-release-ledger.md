@@ -788,6 +788,8 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 
 ## Round A (rows 113 to 116): state and gaps
 
+**Current (2026-12-29):** rows 113 to 116 as first prepared are published in **draft PR #152** (head `f44198e`), not merged, not applied to any hosted database, Production not changed. A further **local, unpublished** correction edits rows 114 and 115 in place (no new row; row 112 unused) and is not in the draft: see `06-change-log.md` and `modules/people-hr.md`. Required CI has not run on the correction. The paragraph below is the dated earlier description.
+
 **LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.**
 
 * New tables: `hr_correction_notices`, `hr_correction_events`, `hr_reminder_log`, `hr_attendance_gaps`, `hr_attendance_changes`, `pay_term_authorities`, `payroll_first_salary_checks`, `payroll_prior_pay_evidence`. Switches in `hr_integrity_switches` (missing = on): `leave_manager_then_hr`, `correction_employee_review`, `pay_founder_authority`, `exit_correction_executive`, `first_salary_check`.

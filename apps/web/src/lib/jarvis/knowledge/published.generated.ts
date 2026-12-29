@@ -97,7 +97,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
       "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim.",
       "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: the manager presses Confirm cover and HR then makes the final decision.",
-      "When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
+      "When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Each change shows the values before and after, and whether it has taken effect. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
     ],
     "links": [
       {
@@ -1806,10 +1806,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "A change to recorded attendance that could cost pay or days is not applied at once, and this includes a first entry such as an absence that could cost something. The employee is told who made it, what was recorded, what is proposed and why. An entry or change that takes nothing away is saved straight away.",
     "steps": [
       "HR: make the change on the manual daily entry, the session correction form or the Remove button, and give the reason. The screen says if it was sent for review instead of saved.",
-      "The employee opens Approvals and confirms it or raises a concern with facts. A line manager or Finance can add facts, which decide nothing.",
-      "After confirmation or a review that lets it stand, HR presses Apply the change. While it is still waiting, HR can instead press Withdraw the change: the record stays as it is, and HR can propose again with new evidence.",
-      "No answer is never agreement: after three working days it goes to review.",
-      "Notices and reminders are listed on Approvals, for you only. Marking them read answers nothing."
+      "The employee opens Approvals, sees who proposed it, the values now and proposed, the reason and whether it is in effect, then confirms or raises a concern. A line manager or Finance can add facts, which decide nothing. A changed proposal needs a new answer.",
+      "After confirmation or a review that lets it stand, HR presses Apply the change. While it waits, HR can instead press Withdraw the change. An out-of-date page is refused: press Reload the list.",
+      "An answered version stays on record and is not opened again. With new evidence, HR withdraws an unapplied change, or proposes or makes a further correction, which you are asked about again.",
+      "No answer is never agreement: after three working days it goes to review. Notices and reminders are listed on Approvals, for you only."
     ],
     "links": [
       {
@@ -2574,10 +2574,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "summary": "Report a day with no attendance. The site lead or Project Manager for that work, or your line manager for ordinary work, confirms the facts, then HR records it. Reporting or confirming alone adds no attendance or leave.",
     "steps": [
-      "On the attendance clock, open Report missing attendance.",
-      "Enter the date, start and finish times, the kind of work, the project for site work, and what you did, then press Report it.",
-      "The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.",
-      "HR opens Approvals and presses Record attendance or Decline, with the reason.",
+      "On the attendance clock, open Report missing attendance, enter the date, start and finish times, the kind of work, the project for site work and what you did, then press Report it.",
+      "The screen names who is next. The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.",
+      "HR opens Approvals and presses Record attendance or Decline, with the reason. While an assigned person can answer, HR cannot do either; if nobody can confirm, HR decides and says so.",
+      "Sending the same report again changes nothing. Different details for a day already reported are not saved: your typing stays on the screen, and Open the report you already sent takes you to the first one.",
       "Approvals shows who the report is waiting for. If nobody can be named, it waits for HR."
     ],
     "links": [
