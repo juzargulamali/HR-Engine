@@ -81,7 +81,7 @@ describe("Batch 4 pause and resume on a populated row 111 database (hosted-style
   }
 
   beforeAll(async () => {
-    await db.setupBefore("99999999", { supabaseDefaults: "hosted" });
+    await db.setupBefore("20270126002500" /* the owner pack is for rows through 111; on newer schemas it stops (hr_exit_open_session_modules) */, { supabaseDefaults: "hosted" });
     await db.applyMigration("20270119000300_employee_private_columns_restrict.sql");
     await agreedCaseForEveryExit(db); // row 108: an exit is recorded from an agreed case; the cases themselves are not under test
     const people: [keyof typeof E, string][] = [["control", "Control"], ["due", "Due"], ["intern", "Intern"], ["back", "Returner"], ["later", "Later"]];

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { RECORD_PAID_BEFORE } from "../src/payrollFixtures";
 
 // HR Batch 1 policy closeout (row 97, migration 20270126000900), items 1 and 4. Fictional data only, against a real Postgres.
 //   1. An approved, UNSENT run with a known or uncertain leave pay difference is sent as approved only by an EXCEPTION: Finance requests it
@@ -128,6 +129,7 @@ beforeAll(async () => {
       select e.id, '2024-01-01', 3000 + 100 * row_number() over (order by e.employee_number), '{}', 'AED', true, case when e.id = '${E.hr}' then '${U.sys}'::uuid else '${U.hr}'::uuid end
         from employees e where e.company_id in ('${CO}', '${OTHER}');
   `);
+  await db.seed(RECORD_PAID_BEFORE);
 }, 180_000);
 afterAll(async () => { await db.teardown(); });
 

@@ -642,3 +642,16 @@ Facts as in 03 (same heading). Reference: `modules/people-hr.md` 22.13; steps: `
 ## Employee lifecycle (row 108, 2026-12-27; LOCAL only)
 
 Hire (contract notice and probation recorded) → resignation or confidential termination → HR arrangements → employee confirmation or founder decision and communication → scheduled exit (existing flow) → leave across the last day recorded by HR, checked by Finance → rehire at zero balances, each earlier period keeping its own figure. A fixed-term end asks for a decision: renewal (same period) or an explicit non-renewal case; time alone ends nothing. Early return: report → manager → HR → unused tail returned once; a payroll month already past draft is held until Finance classifies it, and any pay effect goes through the existing leave pay difference, exception and adjustment flow. Reference: `modules/people-hr-workflows.md` section 24.
+
+## Round A approval flows (rows 113 to 116; LOCAL PROPOSAL, not deployed)
+
+* **Leave, special cases.** `submit_leave_request` → manager step → `hr_final` step → ledger deduction once. Refusal at either step ends it. Finance payroll review, unconfirmed-balance and evidence gates still block the final decision (`20270126002500_…`).
+* **Balance correction.** HR prepares → notice to employee (`hr_correction_notices`) → increase may be applied; decrease waits for confirm, or concern → refer → CEO or CTO clears or upholds. No answer moves to review after three working days only when `hr_run_reminders` is run (`20270126002600_…`).
+* **Attendance.** A manual change that could cost pay or days, on the register, Remove or session correction, is held as a proposal (`…2600_…`); see the correction pass below.
+* **Missing attendance.** `hr_attendance_gap_report` → assigned person confirms → `hr_attendance_gap_resolve` → `hr_add_missing_attendance`.
+* **Pay.** prepared → `pay_change_authorise` → `decide_pay_change` (Finance) → applies on its date (`…2700_…`). **Exit correction:** prepared by HR → CEO or CTO (`…2800_…`).
+* Screens: `/approvals` (HR final leave, corrections, attendance gaps, pay terms, last-day corrections), `/leave` (waiting name and role), `/attendance-clock` (report).
+
+**Round B interface.** A waiting item is: kind, subject id, current step, eligible holders (names and role), step start, submitted time, and whether the viewer can act (`leave_hr_final_waiting`, `_leave_waiting_state`). Reminders write one `hr_reminder_log` row per item and stage. Claim routing is unchanged.
+
+**Correction pass (rows 114, 115).** Attendance: a harmful change → one proposal and notice → employee confirms or disputes → review if needed → HR applies (or withdraws). Payroll: HR prepares → Finance settles each first salary with no earlier approved payroll (check, or evidence of earlier payment where history is missing) → forwards → CEO or CTO approves → Finance marks sent (sent is not paid). Reminders: `/api/cron/record-reminders` (off by default, unscheduled) → `hr_run_reminders` → private notices on Approvals.

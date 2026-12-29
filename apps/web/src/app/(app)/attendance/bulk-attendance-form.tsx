@@ -42,7 +42,7 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
   // (no row at all).
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [pending, startTransition] = useTransition();
-  const [result, setResult] = useState<{ error: string | null; creditedCount: number } | null>(null);
+  const [result, setResult] = useState<{ error: string | null; creditedCount: number; heldCount?: number } | null>(null);
   const [reason, setReason] = useState("");
 
   // A row is sent only when it differs from what is stored (or HR touched one with a clock conflict, which saving clears).
@@ -53,6 +53,9 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
   };
   const toSend = rows.filter((r) => touched.has(r.employeeId) && (differs(r) || !!r.presenceConflict));
   const corrections = toSend.filter((r) => r.existingEntry && differs(r));
+  // A first entry that records an absence, leave or part of a day also needs its reason: it is either held for the employee's review or, where the records show nothing is lost, kept with a private notice.
+  const firstNeedingReason = toSend.filter((r) => !r.existingEntry && ["absent", "partial_day", "leave"].includes(edits.get(r.employeeId)!.status));
+  const needingReason = [...corrections, ...firstNeedingReason];
 
   function updateRow(employeeId: string, patch: Partial<{ status: string; workMode: string; hoursWorked: string }>) {
     setEdits((prev) => {
@@ -68,8 +71,8 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
       setResult({ error: "Nothing to save — no rows were changed.", creditedCount: 0 });
       return;
     }
-    if (corrections.length > 0 && reason.trim().length < 3) {
-      setResult({ error: "Give the reason for changing an existing entry. Nothing was saved.", creditedCount: 0 });
+    if (needingReason.length > 0 && reason.trim().length < 3) {
+      setResult({ error: corrections.length > 0 ? "Give the reason for changing an existing entry. Nothing was saved." : "Give the reason for recording an absence, leave or part of a day. Nothing was saved.", creditedCount: 0 });
       return;
     }
 
@@ -88,7 +91,7 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
             status: edit.status,
             workMode: edit.workMode === "" ? undefined : edit.workMode,
             hoursWorked: edit.hoursWorked === "" ? undefined : Number(edit.hoursWorked),
-            reason: r.existingEntry && differs(r) ? reason.trim() : undefined,
+            reason: needingReason.includes(r) ? reason.trim() : undefined,
           };
         }),
       });
@@ -187,18 +190,22 @@ export function BulkAttendanceForm({ workDate, rows, isRecoveryDay }: { workDate
         </p>
       ) : null}
 
-      {corrections.length > 0 ? (
+      {needingReason.length > 0 ? (
         <div className="max-w-md space-y-1.5" data-testid="register-reason">
-          <Label htmlFor="register-reason">Reason for changing {corrections.length === 1 ? `the existing entry of ${corrections[0]!.name}` : `${corrections.length} existing entries`}</Label>
+          <Label htmlFor="register-reason">
+            {firstNeedingReason.length === 0
+              ? `Reason for changing ${corrections.length === 1 ? `the existing entry of ${corrections[0]!.name}` : `${corrections.length} existing entries`}`
+              : `Reason for ${needingReason.length === 1 ? `the entry of ${needingReason[0]!.name}` : `${needingReason.length} entries`}`}
+          </Label>
           <Input id="register-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required />
-          <p className="text-sm text-muted-foreground">Kept with the old and new values, your name and the time.</p>
+          <p className="text-sm text-muted-foreground">Kept with the old and new values, your name and the time. The employee can read it.</p>
         </div>
       ) : null}
 
       {result?.error ? <Alert variant="destructive">{result.error}</Alert> : null}
       {result && !result.error ? (
         <Alert variant="success">
-          Saved.{result.creditedCount > 0 ? ` ${result.creditedCount} recovery credit request(s) submitted for approval.` : ""}
+          Saved.{result.heldCount ? ` ${result.heldCount} change(s) that could cost pay or days are not applied: sent for the employee's review.` : ""}{result.creditedCount > 0 ? ` ${result.creditedCount} recovery credit request(s) submitted for approval.` : ""}
         </Alert>
       ) : null}
 

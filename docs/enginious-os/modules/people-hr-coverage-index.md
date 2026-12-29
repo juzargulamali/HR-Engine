@@ -287,3 +287,30 @@
 | HR-182 | Older Annual Leave figure stated by HR | `/employees/[id]` | HR Admin | `people-hr-internships-and-reports.md` | local DB and browser |
 
 **Counts after this section.** 10 rows, HR-173 to HR-182. **180 rows in the whole file** (170 before).
+
+## Round A (rows 113 to 116; local proposal)
+
+Detail: `people-hr.md`, "Round A approvals"; actions: the catalogue's Round A sections.
+
+| # | Screen or control | Where | Who | Reference | Evidence |
+|---|---|---|---|---|---|
+| HR-183 | Manager step: **Confirm cover** / **Reject** | `/approvals` | assigned manager | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-184 | **Leave waiting for HR's decision**: Approve / Reject | `/approvals` | HR Admin, not own | `people-hr.md`, Round A | `DB`; local browser |
+| HR-185 | **Needs attention** card (missing calendar, nobody can act, overdue, urgent; next step and link) | `/approvals` | the responsible HR, Finance, CEO or CTO | `people-hr.md`, Round A | `DB`; local browser; web test |
+| HR-186 | **Changes to records**: Confirm / Raise a concern / Record the written answer | `/approvals` | the employee; HR records offline | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-187 | Review: stands / uphold / refer to CEO or CTO | `/approvals` | HR or Finance; CEO or CTO when referred | `people-hr.md`, Round A | `DB` |
+| HR-188 | **Add facts** on a disputed change | `/approvals` | line manager; Finance | `people-hr.md`, Round A | `DB` |
+| HR-189 | **Apply the change** (held attendance) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; local browser |
+| HR-190 | Held outcome on manual daily entry, Remove and session correction | `/attendance`, `/employees/[id]` | HR Admin | `people-hr.md`, Round A | `DB`; register only in local browser |
+| HR-191 | **Report it** (missing attendance) | `/attendance-clock` | the employee | `people-hr.md`, Round A | `DB`; local browser |
+| HR-192 | **Missing attendance**: confirm / record / decline | `/approvals` | assigned person; HR | `people-hr.md`, Round A | `DB`; local browser |
+| HR-193 | **New pay terms**: Authorise | `/approvals` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
+| HR-194 | Finance check of a pay change | `/approvals` | Finance, not the preparer | `people-hr.md`, Round A | `DB`; local browser |
+| HR-195 | Corrected last day: executive decision | `/employees/[id]` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
+| HR-196 | **First salary check** card | `/payroll/[id]` | Finance (rules above); others read | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-197 | **Notices and reminders** card, Mark as read | `/approvals` | own rows only | `people-hr.md`, Round A | local browser |
+| HR-198 | Reminder route (no screen) | `GET /api/cron/record-reminders` | secret, and server variable | `people-hr.md`, Round A | `Code`; `DB`; local call |
+| HR-199 | **Withdraw the change** (waiting attendance proposal, asked first) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; web test; local browser |
+| HR-200 | "Already paid before this payroll history": evidence and record | `/payroll/[id]` | Finance (first-salary checker rule) | `people-hr.md`, Round A | `DB`; web test; local browser |
+
+**Counts after this section.** 18 rows, HR-183 to HR-200. **198 rows in the whole file** (180 before).

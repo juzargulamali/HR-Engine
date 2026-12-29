@@ -55,6 +55,9 @@ describe("People & HR: correct a pay record", () => {
 
   beforeAll(async () => {
     await db.setup();
+    // Row 115 (decision 6) added a CEO/CTO authority and a Finance check, proved in hr_pay_authority.rls.test.ts. This suite proves the rules underneath
+    // (two different people, scope, history), so it runs with the owner's forward-recovery switch off.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('pay_founder_authority', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO.b}', 'Fictional Birch LLC', 'AE', 'AED');

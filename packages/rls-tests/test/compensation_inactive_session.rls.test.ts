@@ -76,7 +76,8 @@ function suite(mode: "before" | "after") {
     const denied = (r: Awaited<ReturnType<typeof attempt>>) => { expect(r.ok).toBe(false); if (!r.ok) { expect(r.code).toBe("42501"); expect(r.message).toBe(GUARD); } };
 
     beforeAll(async () => {
-      if (fixed) await db.setup();
+      // Row 115's CEO/CTO authority is proved in hr_pay_authority.rls.test.ts; this suite is about inactive sessions.
+      if (fixed) { await db.setup(); await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('pay_founder_authority', false, 'test: earlier rule') on conflict (key) do update set enabled = false`); }
       else {
         await db.setupBefore(FIX);
         await db.seed(GRANTS);

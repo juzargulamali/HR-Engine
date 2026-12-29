@@ -53,7 +53,7 @@ select 1 as n, 'check' as kind, 'state is recognised (NOT_INSTALLED before the m
        case when (select state from s) in ('NOT_INSTALLED', 'INSTALLED', 'INSTALLED_REVIEW_OFF') then 'OK: ' || (select state from s) else 'STOP: ' || (select state from s) end as result
 union all select 2, 'check', 'R0A (migration 20270126000200) is installed and unchanged: the decision functions are the corrected ones and anon cannot decide',
        case when (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')) = 'd69ceade1ca534a260b1789fe9f783ec'
-             and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) = '10872371eabca68eba147cac51906edb'
+             and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) in ('10872371eabca68eba147cac51906edb', 'b87ac1f8cd51d5ed0601fad055a17482' /* row 113 */)
              and not has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute')
             then 'OK' else 'STOP: install or verify R0A first (r0a_20_verify_readonly.sql)' end
 union all select 3, 'check', 'the other objects this migration builds on are present',

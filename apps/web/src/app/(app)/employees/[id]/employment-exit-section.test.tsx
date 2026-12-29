@@ -31,8 +31,8 @@ const impact = (over: Record<string, unknown> = {}) => ({
   leave_after_last_day: [], assets_outstanding: [], equipment_held: 0, account: { linked: true, status: "active", active: true }, access_blockers: [], roles: [], pending_approvals: 0, direct_reports: 0, scheduled_changes: 0, ...over,
 });
 const HR = { canManage: true, canReview: true };
-const CEO = { canManage: false, canReview: true };
-const render = async (emp = employee(), viewer = HR, today = "2027-01-15", viewerUserId = "u-hr") =>
+const CEO: { canManage: boolean; canReview: boolean; isFounder?: boolean } = { canManage: false, canReview: true };
+const render = async (emp = employee(), viewer: { canManage: boolean; canReview: boolean; isFounder?: boolean } = HR, today = "2027-01-15", viewerUserId = "u-hr") =>
   renderToStaticMarkup(await EmploymentExitSection({ employee: emp, viewer, viewerUserId, today, now: `${today}T09:00:00Z`, canSeeSettlement: true, canSeeLeave: true, canSeeAssets: true, canOpenAccess: true }) ?? <i>nothing</i>);
 
 beforeEach(() => {
@@ -43,10 +43,13 @@ beforeEach(() => {
 describe("who is offered the end-of-employment controls", () => {
   const g = (role: string, companyId: string | null = COMPANY) => [{ role, companyId, countryCode: null }] as never;
   it("HR Admin of the company manages; the CEO and CTO review; nobody on their own profile; nobody from another company", () => {
-    expect(exitViewer(g("hr_admin"), COMPANY, false)).toEqual({ canManage: true, canReview: true, canSee: true });
-    expect(exitViewer(g("ceo"), COMPANY, false)).toEqual({ canManage: false, canReview: true, canSee: true });
-    expect(exitViewer(g("cto"), COMPANY, false)).toEqual({ canManage: false, canReview: true, canSee: true });
-    expect(exitViewer(g("hr_admin"), COMPANY, true)).toEqual({ canManage: false, canReview: false, canSee: false });
+    expect(exitViewer(g("hr_admin"), COMPANY, false)).toEqual({ canManage: true, canReview: true, canSee: true, isFounder: false });
+    // Database update 116: only a CEO or CTO for all companies approves a corrected last day.
+    expect(exitViewer(g("ceo"), COMPANY, false).isFounder).toBe(false);
+    expect(exitViewer(g("ceo", null), COMPANY, false).isFounder).toBe(true);
+    expect(exitViewer(g("ceo"), COMPANY, false)).toEqual({ canManage: false, canReview: true, canSee: true, isFounder: false });
+    expect(exitViewer(g("cto"), COMPANY, false)).toEqual({ canManage: false, canReview: true, canSee: true, isFounder: false });
+    expect(exitViewer(g("hr_admin"), COMPANY, true)).toEqual({ canManage: false, canReview: false, canSee: false, isFounder: false });
     expect(exitViewer(g("hr_admin", "other"), COMPANY, false).canSee).toBe(false);
     for (const role of ["finance", "sys_admin", "employee", "manager"]) expect(exitViewer(g(role), COMPANY, false).canSee, role).toBe(false);
   });
@@ -133,7 +136,10 @@ describe("the end-of-employment card", () => {
     expect(mine).not.toContain("Approve the correction");
     expect(mine).not.toContain("Rehire this person");
     expect(mine).toContain("Nothing has changed yet");
-    const theirs = await render(emp, CEO, "2027-02-10", "u-ceo");
+    const otherHr = await render(emp, HR, "2027-02-10", "u-hr2");
+    expect(otherHr).not.toContain("Approve the correction");
+    expect(otherHr).toContain("Waiting for a CEO or CTO");
+    const theirs = await render(emp, { ...CEO, isFounder: true }, "2027-02-10", "u-ceo");
     expect(theirs).toContain("Approve the correction");
     expect(theirs).not.toContain("Withdraw the correction");
   });

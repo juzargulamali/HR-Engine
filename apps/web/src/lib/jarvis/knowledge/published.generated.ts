@@ -96,8 +96,8 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "Open Approvals from the menu or from My Day.",
       "If the person cancels an expense claim or timesheet before you decide, it leaves your list and your count. If your page was already open and you press Approve or Reject on it, nothing is changed: the list reloads and says the request was cancelled by the person who sent it.",
       "An expense claim with no expense on it cannot be approved: the page says so. Reject it, or ask the person who sent it to cancel it and start a new claim.",
-      "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: it cannot be approved until an HR Admin has agreed.",
-      "Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
+      "Under a leave request you may see lines about advance leave, a shortfall, or a balance HR has not confirmed yet. Read them before you decide. A request that includes advance Annual Leave or a Recovery Leave exception says when it is waiting for HR: the manager presses Confirm cover and HR then makes the final decision.",
+      "When they concern you, the page also shows balance or attendance corrections to confirm or question, pay terms to authorise (CEO or CTO) and corrected last days. Two more lists can appear on the page: Work recorded on approved leave, where a manager confirms how much of a leave day a team member really worked, and Corrections to a colleague's own record, for an HR or Finance colleague's own correction request. If a list could not load the page says so; that is not the same as nothing waiting."
     ],
     "links": [
       {
@@ -1060,7 +1060,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "From Employees, filter Leave balances to Pending or Needs review and press the status beside the person (or, for a new hire, press Confirm leave balances on their Onboarding page, or open their Leave tab). The status word is a link to that person's card, which sits under the balance summary and shows Annual and Recovery separately with the one that is next. Beside each box, before you type, it shows what the records show. For Annual Leave, type the balance left after leave already taken and before approved future leave: the days credited minus the days already used. Approved leave for later dates is not taken off. It shows that figure as the OS figure to compare, then Already reserved for future approved leave, Available now, and Pending requests (separate, not reserved, not counted). Example: 30 credited, 8 used, 5 approved for later: type 22, available now is 17, and confirming 22 posts nothing. Type another amount and the card shows the exact signed difference that would post. If the records hold no history for the person, the starting figure is unknown: the card suggests no number, so check your own records. Recovery Leave shows the days spendable. The date starts at the one the system suggests: today in the person's own calendar, or the joining date for a first-time confirmation; an earlier date is accepted only when it can be rebuilt reliably. If the balances for a date cannot be loaded, the card says so and shows no figures for that date until you retry.",
       "Type the figures, up to 400 days. An empty box leaves that kind unconfirmed; 0 confirms zero. Confirm 0 and 0 for a new starter appears only while a fresh start is allowed: never after a confirmation was saved, and it never fills a Recovery zero when the person already has Recovery history. If Recovery is higher than the spendable days, give each extra part with its earned or expiry date, adding up exactly (an expired part cannot be added, and the earned date cannot be after the expiry date), or tick that you have no dates and the days stay unclassified for review. A lower Recovery figure is accepted only when it comes off one credit; otherwise the form says what is possible for those days. Some Recovery days have no reduction action in OS: leave the figure and tell the owner.",
       "Press Preview: the balance in the records, your figure, the exact difference, the date and the balance afterwards. What you previewed is exactly what is saved: if you change the date, a figure or the dates, or the result changes, the preview is discarded and you preview again (a preview also expires after 15 minutes). For dated Recovery parts it shows each part's earned and expiry date as the system works them out (an earned date alone takes its expiry from the Recovery window rule); if any part's date, amount or expired state is different when you save, nothing is saved and you preview again. Days already reserved are not subtracted again, and a match posts nothing. Do not approve a real request to test it.",
-      "Give a reason when asked (always for a correction), tick the box and press Confirm. If a figure you typed differs from the records, the button says Send to a second reviewer instead: a different HR Admin approves it before anything is posted (see A leave balance change needs a second reviewer). To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.",
+      "Give a reason when asked (always for a correction), tick the box and press Confirm. If a figure you typed differs from the records, the change is recorded and the employee is told. A figure that adds days is applied by you; one that takes days away waits for the employee to confirm it or for a reviewer (see A leave balance correction and the employee's review). To correct a saved confirmation, open the same card (it says Correct a confirmed balance), type the corrected figures, preview and give a reason. Saving stores a baseline; it does not switch any job on. The card shows, in the system's own words, what each job would do next and whether it is on: some people never confirmed may still be accrued once the owner switches the monthly job on, others are held. JARVIS cannot confirm or change balances: use the screens.",
       "Recovery days without dates show a section on the same card. Enter each part's earned or expiry date and press Preview classification: it shows each part, the spendable Recovery days before and after, and what the later expiry run records. A part that has already expired is not spendable and you must tick that part yourself; nothing is ticked for you. Give the reason and press Classify these days. It happens once and never adds days twice. If the connection drops while saving, press the same button again: a save that already went through comes back as Already saved with the saved figures and posts nothing more; if the card says the request was already used for different figures, open the Leave card to check what was saved before trying again. Annual Leave confirmation stays available meanwhile."
     ],
     "links": [
@@ -1092,7 +1092,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "pay history",
       "scheduled change"
     ],
-    "summary": "A job title and pay change is made in one form on the person's Employment tab, and the Compensation tab's Change salary button opens the same form. You choose the date it takes effect. A date of today or earlier, by the employee's own country calendar, applies now; a later date is scheduled and changes nothing until that day. The job title and pay are saved together or not at all, and allowances you do not edit are kept. Nobody changes their own job or pay: another authorised person does it.",
+    "summary": "One form on the Employment tab (Change salary on Compensation opens it too). Today or earlier applies now; a later date is scheduled. Nobody changes their own job or pay. A salary or allowance raise or change first needs a CEO or CTO for all companies to authorise the exact amounts and date on Approvals, then Finance checks and applies it: nothing changes before both, and different amounts need a new authorisation.",
     "steps": [
       "Open the person and go to the Employment tab, or press Change salary on the Compensation tab.",
       "Enter the new job title and/or the new pay, and the date it takes effect.",
@@ -1630,13 +1630,12 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "decline the exception",
       "recovery leave exception decision"
     ],
-    "summary": "An HR Admin sees Leave requests waiting for HR on Approvals when a leave request in their company cannot move until HR does something. HR does not approve or reject the request there: its reviewer still decides it. HR names a reviewer when the present one cannot act, agrees to or declines advance Annual Leave, and decides a Recovery Leave exception. You cannot do any of these on your own request: another HR Admin does.",
+    "summary": "An HR Admin sees Leave requests waiting for HR on Approvals when a leave request in their company cannot move until HR does something. The final decision on advance, probation, late and over-limit Recovery leave is in Leave requests that wait for HR's final decision. HR names a reviewer when the present one cannot act, agrees to or declines advance Annual Leave, and decides a Recovery Leave exception. You cannot do any of these on your own request: another HR Admin does.",
     "steps": [
       "Open Approvals. The section appears only when something is waiting for HR. If it says it could not load, that is a loading problem, not an empty list: try again.",
       "Waiting for reassignment: choose the Reviewer, type Why a reviewer is being named and press Name reviewer. The list holds only people who may already see that person's leave: a CEO or CTO for the company, or someone above the person in the reporting line. You cannot name yourself or the person who sent the request.",
       "If the page says nobody can be named yet, a System Administrator gives the CEO or CTO role in People & Access, or an HR Admin records the person's manager on their profile.",
-      "Advance Annual Leave: press Agree to the advance, or type a note and press Decline the advance. The employee and the manager see the note, and the decision cannot be changed.",
-      "Recovery Leave exception: read the days in the break, the usual limit and the reason given, type the Reason for your decision, and press Approve the exception or Decline the exception. After a decline the request cannot be approved as it is."
+      "Advance Annual Leave and Recovery Leave exceptions are part of HR's one final decision after the manager confirms cover: there is no separate agreement to click for new requests."
     ],
     "links": [
       {
@@ -1651,27 +1650,28 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
   {
     "id": "people-leave-second-agreement",
     "area": "people",
-    "title": "Leave requests that also need your agreement (HR or Finance)",
+    "title": "Leave requests that wait for HR's final decision, or Finance's agreement",
     "keywords": [
-      "leave requests that also need your agreement",
-      "leave needs finance",
-      "leave needs HR agreement",
-      "finance must agree",
-      "HR must agree",
+      "HR final leave decision",
+      "waiting for HR",
+      "confirm cover",
+      "team coverage",
       "leave in probation",
       "late leave request",
+      "advance leave decision",
+      "recovery exception",
+      "leave needs finance",
+      "finance must agree",
       "leave after payroll submitted",
-      "agree to leave",
-      "decline leave review",
       "why can I not approve this leave"
     ],
-    "summary": "Some leave requests need a second agreement before their reviewer can approve them: leave that starts in probation or was asked for more than seven days after it started (an HR Admin agrees), and leave in a month whose payroll has already left draft (Finance agrees). Agreeing approves nothing: the reviewer still decides. Your decision covers exactly the months listed. You cannot agree to your own request.",
+    "summary": "Advance Annual Leave, leave in probation, leave asked for more than seven days after it started (exactly seven is not late) and Recovery Leave above the usual limit go in two steps: the manager, then one HR decision. Leave in a month whose payroll has left draft also needs Finance's agreement, which approves nothing by itself.",
     "steps": [
-      "Open Approvals. The section Leave requests that also need your agreement appears only when one is waiting for you. If it says it could not load, that is a loading problem, not an empty list: try again.",
-      "Read why it needs you and, for Finance, the months and where each month's payroll stands. Then press Agree. To decline, type a note first: the manager's view does not show it, so tell the employee the reason yourself, in private. No medical or private details.",
-      "If the page says \"Payroll changed. Review the updated months before deciding.\", nothing was saved. Press Refresh the months, read the list again, then decide.",
-      "Finance: for every month, choose what you found; nothing is chosen for you. A known or unresolved difference puts that month's payroll on hold. For a month already sent, give your own figure only after confirming it was paid; HR confirms the leave record before it is carried (see Leave pay differences).",
-      "After a decline the request is kept and cannot be approved as it is. A reviewer who presses Approve too early is told which agreement is missing."
+      "Manager: open Approvals and press Confirm cover (this approves and deducts nothing), or Reject with a reason the employee will see.",
+      "HR: open Approvals. The card names the manager who confirmed and why HR is deciding. Approve or reject once. HR cannot decide before the manager or decide their own request.",
+      "If the balance has not been confirmed by HR, or a payroll review is outstanding, the card says so and nothing is decided. Do that first.",
+      "Finance: for every month listed, choose what you found and press Agree; to decline, type a note first. If the page says Payroll changed, press Refresh the months.",
+      "The employee sees on the request who it is waiting for, by name and role."
     ],
     "links": [
       {
@@ -1754,8 +1754,11 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
   {
     "id": "people-balance-second-reviewer",
     "area": "people",
-    "title": "A leave balance change needs a second reviewer",
+    "title": "A leave balance correction and the employee's review",
     "keywords": [
+      "correction waiting for my review",
+      "confirm or raise a concern",
+      "balance correction notice",
       "second reviewer",
       "waiting for a second reviewer",
       "send to a second reviewer",
@@ -1766,13 +1769,13 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "leave cut short",
       "balance adjustment approval"
     ],
-    "summary": "A manual change to someone's leave balance is prepared by one HR Admin and approved by a different HR Admin of the same company. Nothing is posted until the second person approves, and it is posted once. Nobody prepares or approves a change to their own balance. Confirming a balance that already matches the records needs one HR Admin only. Return unused days gives back days of a leave that has already started, in the same way.",
+    "summary": "One HR Admin prepares a manual change to a leave balance, and the employee is told privately who prepared it, the old and new figure, the reason and whether it has been applied. Nobody prepares or posts a change to their own balance.",
     "steps": [
-      "Preparer: on the person's Leave tab, open Confirm leave balances, type the figure and preview. If it differs from the records, enter the reason and a reference and press Send to a second reviewer.",
-      "Reviewer, a different HR Admin: open the same card, which says Waiting for a second reviewer and shows what would change, who prepared it and why. Press Use these figures, read the preview and press Approve and confirm.",
-      "To return days of a leave that has started, press Return unused days on that request and enter the days, the reason and a reference. A different HR Admin presses Approve, or Reject with a note. The same time is never returned twice.",
-      "The preparer can press Withdraw while it waits. If the balance changed in the meantime the approval is refused: prepare it again.",
-      "If your company has only one HR Admin, a balance cannot be changed until there is a second: tell the System Administrator. On AI Suggestions, Authorize also sends the change to a second HR Admin and posts nothing by itself."
+      "HR: on the person's Leave tab, open Confirm leave balances (or Return unused days on a leave that has started), type the figures and the reason and reference, preview and send. The preparer can press Withdraw while it waits.",
+      "A change that adds days can be applied by the same HR Admin; the employee can still raise a concern.",
+      "A change that takes days away, or whose effect is unknown, waits. The employee opens Approvals and confirms it or raises a concern with facts and a suggestion. Confirming posts nothing: HR then applies it once.",
+      "No answer is never agreement. After three working days, or at once on a concern, HR or Finance can refer it to a CEO or CTO who did not prepare it, who decides with a reason.",
+      "An employee without a sign-in: HR records their written answer and where it is kept. If the balance changed in the meantime, prepare it again."
     ],
     "links": [
       {
@@ -1781,7 +1784,46 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       }
     ],
     "screens": [
-      "/employees/[id]"
+      "/employees/[id]",
+      "/approvals"
+    ]
+  },
+  {
+    "id": "people-attendance-change-review",
+    "area": "people",
+    "title": "An attendance change that waits for the employee",
+    "keywords": [
+      "attendance change held",
+      "not applied yet",
+      "sent for review",
+      "reduce hours",
+      "remove attendance record",
+      "correct session times",
+      "apply the change",
+      "withdraw the change",
+      "missing attendance reminder"
+    ],
+    "summary": "A change to recorded attendance that could cost pay or days is not applied at once, and this includes a first entry such as an absence that could cost something. The employee is told who made it, what was recorded, what is proposed and why. An entry or change that takes nothing away is saved straight away.",
+    "steps": [
+      "HR: make the change on the manual daily entry, the session correction form or the Remove button, and give the reason. The screen says if it was sent for review instead of saved.",
+      "The employee opens Approvals and confirms it or raises a concern with facts. A line manager or Finance can add facts, which decide nothing.",
+      "After confirmation or a review that lets it stand, HR presses Apply the change. While it is still waiting, HR can instead press Withdraw the change: the record stays as it is, and HR can propose again with new evidence.",
+      "No answer is never agreement: after three working days it goes to review.",
+      "Notices and reminders are listed on Approvals, for you only. Marking them read answers nothing."
+    ],
+    "links": [
+      {
+        "label": "Attendance",
+        "href": "/attendance"
+      },
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/attendance",
+      "/approvals"
     ]
   },
   {
@@ -1873,7 +1915,7 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "exit date correction",
       "correction waiting for review"
     ],
-    "summary": "If a leaver's last day was recorded wrongly, an HR Admin asks for a correction and a different person approves it: another HR Admin, the CEO or the CTO of the company. The recorded day changes only on approval, and the original day is kept in the history. The person who asked cannot approve their own correction.",
+    "summary": "If a leaver's last day was recorded wrongly, an HR Admin asks for a correction and a different person approves it: a CEO or CTO for all companies. The leaver is told privately what would change and can raise a concern. The recorded day changes only on approval, and the original day is kept in the history. The person who asked cannot approve their own correction.",
     "steps": [
       "Open the leaver's Overview, find End of employment and press Correct exit date.",
       "Enter the Corrected last day (a day that has already passed) and the Reason and evidence, then press Review the impact.",
@@ -2515,6 +2557,41 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     ],
     "screens": [
       "/payroll/[id]"
+    ]
+  },
+  {
+    "id": "people-report-missing-attendance",
+    "area": "people",
+    "title": "Report attendance that was never recorded",
+    "keywords": [
+      "missing attendance",
+      "forgot to clock in",
+      "forgot to clock out",
+      "no attendance recorded",
+      "site attendance missing",
+      "report attendance",
+      "confirm someone's attendance"
+    ],
+    "summary": "Report a day with no attendance. The site lead or Project Manager for that work, or your line manager for ordinary work, confirms the facts, then HR records it. Reporting or confirming alone adds no attendance or leave.",
+    "steps": [
+      "On the attendance clock, open Report missing attendance.",
+      "Enter the date, start and finish times, the kind of work, the project for site work, and what you did, then press Report it.",
+      "The person asked to confirm opens Approvals and presses Confirm the facts, or says what is different. This gives them no access to the project.",
+      "HR opens Approvals and presses Record attendance or Decline, with the reason.",
+      "Approvals shows who the report is waiting for. If nobody can be named, it waits for HR."
+    ],
+    "links": [
+      {
+        "label": "Attendance clock",
+        "href": "/attendance-clock"
+      },
+      {
+        "label": "Approvals",
+        "href": "/approvals"
+      }
+    ],
+    "screens": [
+      "/attendance-clock"
     ]
   },
   {

@@ -44,6 +44,17 @@ export function withoutStale<Q extends { not: (column: string, operator: string,
   return staleIds.length > 0 ? query.not("id", "in", `(${staleIds.join(",")})`) : query;
 }
 
+/** HR's final leave decisions this person may take (database update 113): those steps have no named approver. None before the update; a failed read throws. */
+async function loadHrFinalSteps(supabase: Supabase): Promise<{ approvalId: string; requestId: string; since: string; name: string; start: string }[]> {
+  const { data, error } = await supabase.rpc("leave_hr_final_waiting");
+  if (error) {
+    if (error.code === "42883" || error.code === "PGRST202") return [];
+    throw error;
+  }
+  return (Array.isArray(data) ? (data as Record<string, unknown>[]) : []).flatMap((r) =>
+    typeof r?.approval_id === "string" ? [{ approvalId: r.approval_id, requestId: String(r.request_id), since: String(r.step_since), name: String(r.employee_name), start: String(r.start_date) }] : []);
+}
+
 /**
  * How many approvals wait on this person's own decision: the steps routed to them by name, plus the Recovery Leave queue steps they decide now. The queue steps come
  * from the database's own list of what this person may decide (recovery_decider_inbox), because the tables hide some of them from a CEO / CTO (an HR Admin's request on
@@ -58,8 +69,9 @@ export async function loadMyPendingApprovals(supabase: Supabase, viewer: { userI
   // A step assigned to the person by name is already in the first count; add only the queue steps (no assigned person).
   const queueRows = (inbox.data ?? []).filter((r) => r.approver_id === null);
   const queued = new Set(queueRows.map((r) => r.approval_id));
-  const stamps = [(direct.data?.[0] as { created_at?: string } | undefined)?.created_at, ...queueRows.map((r) => r.approval_created_at as string | null)].filter((x): x is string => !!x).sort();
-  return { count: (direct.count ?? 0) + queued.size, oldest: stamps[0] ?? null };
+  const hrFinal = await loadHrFinalSteps(supabase);
+  const stamps = [...hrFinal.map((r) => r.since), (direct.data?.[0] as { created_at?: string } | undefined)?.created_at, ...queueRows.map((r) => r.approval_created_at as string | null)].filter((x): x is string => !!x).sort();
+  return { count: (direct.count ?? 0) + queued.size + hrFinal.length, oldest: stamps[0] ?? null };
 }
 
 export async function loadMyPendingApprovalCount(supabase: Supabase, viewer: { userId: string }): Promise<number> {
@@ -107,6 +119,9 @@ export async function loadMyPendingApprovalItems(supabase: Supabase, viewer: { u
   for (const r of (inbox.data ?? []).filter((x) => x.approver_id === null)) {
     if (byStep.has(r.approval_id)) continue;
     byStep.set(r.approval_id, { approvalId: r.approval_id, entityType: "recovery_credit", entityId: r.id, createdAt: r.approval_created_at as string, title: ENTITY_TITLE.recovery_credit!, dueDate: null });
+  }
+  for (const r of await loadHrFinalSteps(supabase)) {
+    byStep.set(r.approvalId, { approvalId: r.approvalId, entityType: "leave_hr_final", entityId: r.requestId, createdAt: r.since, title: `Leave request for HR's decision: ${r.name}`, dueDate: r.start });
   }
   const items = [...byStep.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.approvalId.localeCompare(b.approvalId));
   try {

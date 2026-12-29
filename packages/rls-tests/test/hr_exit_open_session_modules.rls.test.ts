@@ -173,7 +173,7 @@ describe("An already open session and the other modules after the access cutoff 
   });
 
   it("the Batch 4 pause (rows through 111) keeps every module closed to a held person, before, during and after", async () => {
-    await onSchema("99999999", async (base) => {
+    await onSchema("20270126002500", async (base) => {
       const p = await person();
       await scheduleDue(p.emp);
       expect(await allowed(p)).toEqual([]);
@@ -183,7 +183,11 @@ describe("An already open session and the other modules after the access cutoff 
       await ownerFile("hrb1_r93_92_batch4_resume.sql");
       expect(await allowed(p)).toEqual([]);
     });
-  }, 240_000);
+    // Round A replaced a function the pause checks, so on the newer schema it stops before changing anything.
+    await onSchema("99999999", async () => {
+      await expect(ownerFile("hrb1_r93_91_batch4_pause.sql")).rejects.toThrow(/stopped before any change/);
+    });
+  }, 480_000);
 
   it("before row 105, forward recovery switches the hold off for the modules too, and re-applying the migration switches it back on", async () => {
     await onSchema("20270126001700_hr_exit_leave_reconciliation.sql", async (base) => {

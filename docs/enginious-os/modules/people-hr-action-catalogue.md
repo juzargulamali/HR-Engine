@@ -249,3 +249,27 @@ A documented function is not an approved tool. All are refused for signed-out ca
 | `payroll_release_statements` | Finance, founders, never own | employees can see pay | stop and ask; repeat releases nothing twice |
 | `rpt_report` (file or print), `rpt_log_download` | by role | writes the download log | exports personal data: stop and ask |
 
+
+## Rows 113 to 116 (local proposal): actions. None is an approved tool for an AI worker.
+
+| Action | Who | From state | Stop and ask / retry |
+|---|---|---|---|
+| Confirm cover; HR final decide | manager; HR | pending step | refused if already decided: reload, do not repeat blindly |
+| Answer or raise a concern on a change | employee (HR records a written answer) | awaiting | bound to the revision shown; a changed revision is refused |
+| Refer, clear, uphold, reopen | HR or Finance refer; CEO or CTO decide | disputed or unanswered | author cannot decide |
+| Report, confirm, record missing attendance | employee; assigned person; HR | none; waiting | a repeat report returns the same item |
+| Authorise pay terms; Finance check | CEO or CTO; Finance | waiting | terms changed means authorise again |
+| Approve corrected last day | CEO or CTO | pending | requester cannot approve |
+
+### Round A correction pass (rows 114 and 115; local proposal)
+
+The two-HR requirements in the rows `people.balances.change_prepare`, `people.balances.change_decide` and `people.ai_draft.authorize` above describe the database without row 114.
+
+| Action | Control and call | Who | Starting state | Result | Stop and ask / retry |
+|---|---|---|---|---|---|
+| Hold an adverse attendance change | register Save all, Remove, session correction: `hr_record_attendance_register_reviewed`, `hr_remove_attendance_reviewed`, `hr_correct_attendance_reviewed` | HR Admin, not own record | any manual change, including a first entry, that could cost pay or days | nothing changes; one proposal and notice per record | a repeat of the same change does nothing; a different one is a new revision |
+| Apply or withdraw a held change | `hr_attendance_change_apply`, `hr_attendance_change_withdraw` (buttons **Apply the change**, **Withdraw the change**) | HR Admin, not the employee | latest notice confirmed or cleared (apply); any waiting proposal (withdraw, asked first) | applied once through the usual function, or closed with the record unchanged | apply is refused if the record changed since it was proposed; withdraw twice is refused |
+| Add facts | `hr_correction_add_facts` | line manager or Finance | disputed or unanswered | facts listed; decides nothing | safe |
+| First salary check | run page Record the check: `payroll_first_salary_check` | Finance of the company who did not enter the pay, prepare or send the run, and is not paid | anyone on an open or approved-unsent run with no earlier approved payroll for this employment | check recorded against the exact terms and amounts | a changed record or amount needs a new check |
+| Record earlier payment | run page, "already paid before this payroll history": `payroll_prior_pay_confirm` | the same Finance person rule | only where no payroll history covers the employment start | the person is not asked again for this employment; it is history, not a salary check | refused where history is clear |
+| Run reminders | `GET /api/cron/record-reminders` (`hr_run_reminders`) | a scheduler holding the secret, only when `HR_REMINDERS_ENABLED` is `true` | not scheduled | reminders, flags and routing; never a decision | safe to repeat; a failed case is retried next time |

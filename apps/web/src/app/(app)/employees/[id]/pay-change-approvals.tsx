@@ -99,6 +99,7 @@ export function PayChangeApprovalsCard({ load, showEmployee, retryHref }: { load
           <InfoHint label={title}>
             <p>A salary or allowance change, and a correction to a pay record, is prepared by one authorised person and approved by another before anything changes.</p>
             <p className="mt-1.5">The second person is an HR Admin or Finance holder for the company: never the person who prepared it, and never the employee whose pay it is. A change that also moves the job title needs an HR Admin.</p>
+            <p className="mt-1.5">New pay terms (a raise or a changed allowance) are first authorised by a CEO or CTO for all companies, and Finance makes the second check.</p>
             <p className="mt-1.5">If nobody else holds one of those roles for the company, a System Administrator can give the role to a named alternate in People &amp; Access, HR roles, and remove it afterwards.</p>
           </InfoHint>
         </div>

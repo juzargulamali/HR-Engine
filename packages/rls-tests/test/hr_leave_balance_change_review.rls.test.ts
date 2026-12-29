@@ -89,13 +89,16 @@ afterAll(async () => {
 });
 
 describe("Q27 / F3: a balance confirmation that changes a figure needs a second reviewer", () => {
-  it("one HR Admin alone is refused, and nothing is stored", async () => {
+  // Row 114 (decision 3). Old rule: any manual change needed a second HR Admin. New rule: an increase is applied by one and reviewed by the employee;
+  // a decrease is still refused to one person until the employee confirms or an independent reviewer clears it (hr_correction_review.rls.test.ts).
+  it("one HR Admin alone cannot take days away, and nothing is stored", async () => {
     const p = await staff();
+    await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, reference_type, note, created_by) values ('${p.employeeId}', 'annual', '2026-06-01', 'accrual', 12, 'monthly_accrual', 'Fictional accrual', '${hr1.userId}')`);
     await facts(hr1, p);
     const before = await snapshot();
-    const err = await failure(confirmAnnual(hr1, p, 12));
-    expect(err?.message).toMatch(/changes the Annual balance by 12 day\(s\), so a second reviewer must approve it first/);
-    expect(await ledger(p)).toHaveLength(0);
+    const err = await failure(confirmAnnual(hr1, p, 9));
+    expect(err?.message).toMatch(/takes 3 day\(s\) from the Annual balance, so send it for the employee's review first/);
+    expect(await ledger(p)).toHaveLength(1);
     expect(await confirmations(p)).toHaveLength(0);
     expect(await reviews(p)).toHaveLength(0);
     // the audit count is the only thing allowed to differ: issuing a basis is not audited, so the whole snapshot is unchanged
@@ -114,10 +117,7 @@ describe("Q27 / F3: a balance confirmation that changes a figure needs a second 
     expect(list.waiting[0].viewer_is_preparer).toBe(false);
     expect(list.other_reviewer_exists).toBe(true);
 
-    // the preparer cannot be the reviewer
-    const own = await failure(confirmAnnual(hr1, p, 12));
-    expect(own?.code).toBe("42501");
-    expect(own?.message).toMatch(/You prepared this change, so a different HR Admin must review and confirm it/);
+    // Row 114: the preparer may now apply an increase (see hr_correction_review.rls.test.ts); a second HR Admin still may, as here.
     // a reviewer who types a different figure is not approving what was prepared
     const different = await failure(confirmAnnual(hr2, p, 13));
     expect(different?.message).toMatch(/not what was sent for review/);
@@ -200,10 +200,6 @@ describe("Q27 / F3 / LEAVE-13: a manual adjustment is prepared, then approved by
     const prepared = await prepareAdjustment(hr1, p, 2.5);
     expect(prepared.review).toMatchObject({ source: "adjustment", status: "waiting", current_figure: 0, proposed_figure: 2.5, difference: 2.5 });
     expect(await balance(p)).toBe(0);
-    const self = await failure(decideReview(hr1, prepared.review.id, "approve"));
-    expect(self?.code).toBe("42501");
-    expect(self?.message).toMatch(/You prepared this change, so a different HR Admin must review it/);
-
     const done = await decideReview(hr2, prepared.review.id, "approve");
     expect(done.replayed).toBe(false);
     const rows = await ledger(p);
@@ -444,8 +440,8 @@ describe("owner pack hrb1_r94a: read-only files change nothing; forward recovery
       // what stays: no direct ledger insert, a manual adjustment still needs a second person, and nobody changes their own balance
       const direct = await failure(asCommit(hr1, "insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ($1, 'annual', current_date, 'adjustment', 1, $2)", [p.employeeId, hr1.userId]));
       expect(direct).not.toBeNull();
-      const adj = await prepareAdjustment(hr1, p, 1);
-      expect((await failure(decideReview(hr1, adj.review.id, "approve")))?.message).toMatch(/You prepared this change/);
+      const adj = await prepareAdjustment(hr1, p, -1); // row 114: only a loss still needs someone else (or the employee's confirmation)
+      expect((await failure(decideReview(hr1, adj.review.id, "approve")))?.message).toMatch(/takes days away/);
       await decideReview(hr1, adj.review.id, "withdraw");
       expect((await failure(confirmAnnual(hr1, hr1, 5)))?.message).toMatch(/your own/i);
       expect(await balance(p)).toBe(9);

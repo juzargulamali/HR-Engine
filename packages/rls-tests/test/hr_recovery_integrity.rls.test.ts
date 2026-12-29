@@ -71,6 +71,9 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
 
   beforeAll(async () => {
     await db.setup();
+    // Row 113 changed the order (manager confirms, then one HR decision), proved in hr_leave_manager_then_hr.rls.test.ts. This suite proves the rules underneath,
+    // and HR agreements recorded before row 113, so it runs with the owner's forward-recovery switch off.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('leave_manager_then_hr', false, 'test: earlier order') on conflict (key) do update set enabled = false`);
     await admin(`insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO.b}', 'Fictional Birch LLC', 'AE', 'AED');
       insert into auth.users (id, email) values ('${U.hr}', 'hr@example.invalid'), ('${U.hr2}', 'hr2@example.invalid'), ('${U.hrB}', 'hrb@example.invalid'), ('${U.mgr}', 'mgr@example.invalid'), ('${U.lead}', 'lead@example.invalid');
@@ -566,7 +569,7 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
       await refused(E.hr2, () => call(U.hr2, `select hr_hold_recovery_credit($1, 'mine')`, [mine]), /cannot change your own Recovery credit/);
     });
 
-    it("LEAVE-13, Recovery side: an HR Admin cannot raise or lower their own Recovery balance through Confirm leave balances; another HR Admin can", async () => {
+    it("LEAVE-13, Recovery side: an HR Admin cannot raise or lower their own Recovery balance through Confirm leave balances; another HR Admin can, and one alone cannot take days away", async () => {
       // a fresh HR Admin who is also an employee of the company
       const emp = await employee("selfconfirm");
       await admin(`insert into user_roles (user_id, role, company_id) values ('${UID.selfconfirm}', 'hr_admin', '${CO.a}')`);
@@ -583,21 +586,23 @@ describe("HR Batch 1 R0D part B: Recovery Leave integrity", () => {
       await refused(emp, () => confirmRecovery(UID.selfconfirm!, 2), /cannot confirm, classify, extend or adjust your own Recovery Leave balance|cannot confirm or change your own leave balance/);
       expect((await admin(`select count(*)::int as n from leave_balance_confirmations where employee_id = '${emp}'`))[0]!.n).toBe(confirmationsBefore);
       expect(await spendable(emp)).toBe(2);
-      // Joined with part A of this row: another HR Admin can no longer post the change alone either. A balance change needs a prepared
-      // change and a second reviewer (hr_prepare_leave_balance_change / hr_decide_leave_balance_change, proven in
+      // Database update 114: another HR Admin alone may raise a figure (the employee is told and can dispute it), but cannot lower it alone. A decrease needs a prepared
+      // change and the employee's confirmation or a second reviewer (hr_prepare_leave_balance_change / hr_decide_leave_balance_change, proven in
       // hr_leave_balance_change_review.rls.test.ts); a direct confirmation that would move the balance is refused and posts nothing.
-      await refused(emp, () => confirmRecovery(U.hr, 5), /second reviewer must approve it first/);
+      await refused(emp, () => confirmRecovery(U.hr, 1), /from the Recovery balance, so send it for the employee's review first/);
       expect(await spendable(emp)).toBe(2);
       // Both halves of row 94 together: prepared by one HR Admin, approved by a second, posted once, and the Recovery ledger guard accepts it.
       const f = (await read(U.hr, `select hr_leave_balance_facts($1, null) as v`, [emp]))[0]!.v as Row;
       const prepared = (await call(U.hr, `select hr_prepare_leave_balance_change($1, $2, null, $3::jsonb, 'Fictional: counted from the old sheet', 'Fictional sheet 4', $4, $5) as v`,
-        [emp, f.confirmed_through, JSON.stringify({ figure: 5, acknowledge_unclassified: true }), f.evidence_token, `joined-${emp}`])).v as Row;
+        [emp, f.confirmed_through, JSON.stringify({ figure: 1, acknowledge_unclassified: true }), f.evidence_token, `joined-${emp}`])).v as Row;
       expect(prepared).toBeTruthy();
       // the preparer cannot approve their own change; the second HR Admin approves by confirming the same figure on the same form
-      await refused(emp, () => confirmRecovery(U.hr, 5), /./);
-      await confirmRecovery(U.hr2, 5);
-      expect(await spendable(emp)).toBe(5);
+      await refused(emp, () => confirmRecovery(U.hr, 1), /./);
+      await confirmRecovery(U.hr2, 1);
+      expect(await spendable(emp)).toBe(1);
       expect((await admin(`select count(*)::int as n from comp_day_ledger where employee_id = '${emp}' and reference_type = 'balance_confirmation'`))[0]).toMatchObject({ n: 1 });
+      await confirmRecovery(U.hr, 3); // an increase by one HR Admin
+      expect(await spendable(emp)).toBe(3);
     });
 
     it("a disputed credit on hold keeps its original dates and cannot be expired by anyone until HR releases it", async () => {

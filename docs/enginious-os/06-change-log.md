@@ -8,6 +8,28 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (Round A closure) | no pull request (LOCAL) | rows 114 and 115 changed before any installation
+* A first manual attendance entry is judged by its effect: supported work posts, a first Absent only with evidence of no adverse impact, a possible loss is held whole.
+* First salary follows approved payroll history, not the install date or joining age; runs approved and unsent are held until settled; Finance records earlier payment where history is missing.
+* Approvals shows **Needs attention** (missing calendar, nobody able to act, overdue, urgent) to the responsible person without any job.
+* HR can withdraw its own waiting attendance change; refusals and lost connections stay on the Round A forms with the typed text.
+* Coverage rows HR-199 and HR-200.
+* **Status:** local, not pushed; required CI not run; hosted not applied; Production not verified.
+
+### 2026-12-29 (Round A corrections after review) | no pull request (LOCAL) | rows 114 and 115 changed before any installation
+* Attendance changes that could cost pay or days are now held for the employee's review on every register, removal and session route, not only notified.
+* A new starter's first salary is checked against the approved terms inside the payroll review before the run can be approved.
+* Reminders have a default-off route on no schedule; undeliverable ones are retried; an unanswered change goes to review after three whole working days.
+* Notices and reminders are listed on Approvals; overdue leave decisions are listed for HR. Coverage rows HR-183 to HR-198.
+
+### 2026-12-29 (Round A: HR and Finance approvals) | no pull request (LOCAL) | rows 113 to 116 (`20270126002500` to `…2800`); row 112 held
+* Leave that is advance Annual, in probation, more than seven days late or over the Recovery limit: manager confirms cover, then one HR decision. Old: HR agreed first and the manager approved.
+* Manual balance corrections no longer need a second HR Admin: an increase is applied by one HR with a private notice; a decrease waits for the employee or a CEO or CTO reviewer.
+* Missing attendance can be reported; the site lead, Project Manager or line manager confirms and HR records it.
+* Raised or changed pay needs a CEO or CTO for all companies, then Finance. A corrected last day needs a CEO or CTO.
+* Approval-step reminders at two working days and flags at four exist as a function; nothing schedules it.
+* **Status:** local, not pushed; required CI not run; hosted not applied; Production not verified.
+
 ### 2026-12-29 (Row 107: history id counter closed to application roles) | follow-up to merged PR #150 (`29a964c6`) | `20270126001900` edited while not installed; no new migration
 * The counter behind `crm_file_request_history.id` is no longer usable or readable by PUBLIC, anon or signed-in users. Recording, reading the history, the checklist save and quotation approval are unchanged; identity numbering and existing rows are untouched on re-run.
 * `saleshist_20_verify_readonly.sql` adds row 7 for the counter (catalogue only). Preflight and recovery files unchanged.

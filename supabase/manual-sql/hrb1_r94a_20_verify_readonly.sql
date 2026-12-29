@@ -89,7 +89,7 @@ union all select 8, 'check', 'the review table has row level security on',
        case when not (select yes from i) then 'NOT YET' when (select c.relrowsecurity from pg_class c where c.oid = to_regclass('public.leave_balance_change_reviews')) then 'OK' else 'FAIL' end
 union all select 9, 'check', 'R0A is intact: the decision functions are unchanged and anon cannot decide',
        case when (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')) = 'd69ceade1ca534a260b1789fe9f783ec'
-             and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) = '10872371eabca68eba147cac51906edb'
+             and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) in ('10872371eabca68eba147cac51906edb', 'b87ac1f8cd51d5ed0601fad055a17482' /* row 113 */)
              and not has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then 'OK' else 'FAIL' end
 union all select 10, 'check', 'the advance limit is 10 days',
        case when to_regprocedure('public.leave_advance_limit_days()') is null then 'NOT YET'

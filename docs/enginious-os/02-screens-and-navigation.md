@@ -247,3 +247,9 @@ No route, menu entry or redirect was added. The task page (`/projects/[id]/work/
 
 ## Reports & Statements (rows 109 to 111, local proposal, 2026-12-28)
 `/reports` (one menu entry: People & HR for those with that module, otherwise Me) and `/reports/print`; files from `/api/reports/statement`. Scope is decided in the database; see `modules/people-hr-internships-and-reports.md`.
+
+## Round A (LOCAL PROPOSAL): no new route
+
+`/approvals` gains cards for HR's final leave decision, changes to records, missing attendance, pay terms and corrected last days. `/attendance-clock` gains "Report missing attendance". `/leave` names who a request is waiting for and their role.
+
+**Correction pass.** Still no new page. Approvals gains **Needs attention** and **Notices and reminders**; the payroll run page gains **First salary check**; `/api/cron/record-reminders` is a server route with no screen.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { ALSO_HR_ADMIN, decidePayrollStep } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, ALSO_HR_ADMIN, decidePayrollStep } from "../src/payrollFixtures";
 
 // HR Batch 1, row 96 part B: 20270126000800_hr_settlement_payroll_claims.sql (payroll inclusion, review cases, own line, reconciliation
 // export, claims position). Fictional companies and people only. The tests run in order and share one database: a February 2030 run for
@@ -112,6 +112,8 @@ beforeAll(async () => {
       ('${E.other}', '2024-01-01', 2800, '{}', 'AED', true, '${U.hrA}'), ('${E.b1}', '2024-01-01', 4100, '{}', 'AED', true, '${U.hrA}');
     ${claimSql(CLAIM, 150, "2030-02-03")}
   `);
+  await db.seed(RECORD_PAID_BEFORE);
+  await db.seed(`delete from payroll_prior_pay_evidence where employee_id = '${E.join}'`); // the February joiner has not been paid before
 }, 180_000);
 afterAll(async () => { await db.teardown(); });
 
@@ -307,6 +309,11 @@ describe("PEOPLE-08 / Q25: locked runs and the reconciliation file", () => {
   it("the HR Admin who prepared the run does not decide it; a Finance person and then the chief do; the approved run is locked", async () => {
     const s1 = await steps(runA);
     await expect(decide(U.hrA, s1[0]!.id)).rejects.toThrow();
+    // (Round A decision 6) The February joiner is a new starter, so Finance compares their first salary with the terms before the run goes on.
+    await expect(decide(U.finA2, s1[0]!.id)).rejects.toThrow(/first salary of 1 person/);
+    const [first] = (await as(U.finA2, `select payroll_first_salary_list($1) as l`, [runA])).rows[0]!.l as Array<{ employee_id: string; terms_key: string }>;
+    expect(first!.employee_id).toBe(E.join);
+    await as(U.finA2, `select payroll_first_salary_check($1, $2, $3, 3000, 'AED', '2030-02-10', 'Fictional offer letter', 'Fictional: part month')`, [runA, E.join, first!.terms_key]);
     await decide(U.finA2, s1[0]!.id);
     expect(await exportRun(U.finBoth, runA)).toMatchObject({ ok: false, code: "23514" }); // pending the executive
     const s2 = await steps(runA);

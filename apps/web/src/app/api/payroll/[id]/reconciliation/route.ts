@@ -31,7 +31,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   const { data, error } = await supabase.rpc("payroll_reconciliation_export", { p_run_id: id });
   if (error) {
     if (error.code === "42501") return plain("This payroll run was not found.", 404);
-    if (error.code === "23514") return plain("A reconciliation file is available only once the run is approved.", 409);
+    // The run is approved (checked above), so this is a hold, and the database's own sentence says which one and where to settle it.
+    if (error.code === "23514") return plain(error.message || "The reconciliation file for this run is on hold. Nothing was downloaded.", 409);
     return plain("The reconciliation file could not be made. Nothing was downloaded. Try again.", 503);
   }
   if (!isReconciliationExport(data)) return plain("The reconciliation file could not be made. Nothing was downloaded. Try again.", 503);

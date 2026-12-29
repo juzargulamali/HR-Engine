@@ -230,7 +230,11 @@ describe("employment lifecycle (row 108)", () => {
     const mine = await one(U.emp2, t.id);
     expect(mine.message).toMatch(/HR will take you/);
     expect(JSON.stringify(mine)).not.toMatch(/restructure|rationale|events|reviewed/);
-    await rpc(U.emp2, `lc_employee_answer($1,$2,'refused','I do not agree with the terms')`, [mine.id, mine.rev]);
+    // A receipt is its own answer: recorded as received, not as agreement, and the employee can still refuse.
+    await rpc(U.emp2, `lc_employee_answer($1,$2,'acknowledged')`, [mine.id, mine.rev]);
+    expect((await admin(`select employee_response as r from employment_cases where id = '${mine.id}'`))[0]!.r).toBe("acknowledged");
+    const received = await one(U.emp2, t.id);
+    await rpc(U.emp2, `lc_employee_answer($1,$2,'refused','I do not agree with the terms')`, [received.id, received.rev]);
     c = await one(U.hr, t.id);
     expect(c.not_ready).toBeNull(); // refusal does not block an authorised exit
     await rpc(U.hr, `lc_schedule($1,$2)`, [c.id, c.rev]);

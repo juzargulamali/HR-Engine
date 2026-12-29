@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { payrollDecideSql } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, payrollDecideSql } from "../src/payrollFixtures";
 
 // Round 2 (payroll). #124 (20270120000100) made compensation_details, compensation_corrections and employee_career_events refuse a DEACTIVATED signed-in session.
 // The payroll RUN tables (payroll_export_runs, payroll_export_lines: the salary lines Finance exports, plus run submit, mark-sent and the approval stamp) were not
@@ -64,6 +64,7 @@ await db.seed(`
           ('${E.a1}', '2024-01-01', 5000, '{"other": 250}', 'AED', '${U.hr}'), ('${E.a2}', '2024-01-01', 4000, '{}', 'AED', '${U.hr}'),
           ('${E.b1}', '2024-01-01', 3000, '{}', 'AED', '${U.finB}'), ('${E.self}', '2024-01-01', 4500, '{}', 'AED', '${U.hr}');
       `);
+      await db.seed(RECORD_PAID_BEFORE);
     }, 180_000);
     afterAll(async () => { await db.teardown(); });
     beforeEach(async () => { for (const u of Object.values(U)) await setActive(u, true); });

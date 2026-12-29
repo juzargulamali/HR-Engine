@@ -65,10 +65,14 @@ select case
          n_i, coalesce(fi, 'none'), i_shape, coalesce(i_acl, ''), i_api, c_d, c_i, c_r, weak_callers) as detail
 from v
 -- r0a-state:end
+), s2 as (
+  -- Database update 113 replaced the internal decision function (leave: manager then HR). The shared block above describes rows up to 112 and is left as it is
+  -- (the files that change the database still refuse such a database). These read-only files report that exact later version as corrected.
+  select case when s.state = 'UNRECOGNISED' and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) = 'b87ac1f8cd51d5ed0601fad055a17482' then 'CORRECTED' else s.state end as state, s.detail from s
 )
 select 1 as row_no, 'check' as kind, 'the three approval functions are in a recognised, coherent state' as check_name,
-       case when state in ('ORIGINAL', 'CONTAINED', 'CORRECTED') then 'OK: ' || state else 'FAIL: UNRECOGNISED, stop and apply nothing' end as result from s
-union all select 2, 'information', 'facts behind row 1 (fingerprints, owners and security settings, access lists, callers)', detail from s
+       case when state in ('ORIGINAL', 'CONTAINED', 'CORRECTED') then 'OK: ' || state else 'FAIL: UNRECOGNISED, stop and apply nothing' end as result from s2
+union all select 2, 'information', 'facts behind row 1 (fingerprints, owners and security settings, access lists, callers)', detail from s2
 union all select 3, 'information', 'effective EXECUTE on decide_leave_approval now: anon', has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute')::text
 union all select 4, 'information', 'effective EXECUTE on decide_leave_approval now: authenticated', has_function_privilege('authenticated', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute')::text
 union all select 5, 'information', 'effective EXECUTE on decide_leave_approval now: service_role (no caller needs it; no file adds it; r0a_10 and the migration leave a direct grant in place, and a privilege held only through PUBLIC ends with PUBLIC)', has_function_privilege('service_role', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute')::text

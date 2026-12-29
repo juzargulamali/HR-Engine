@@ -63,6 +63,8 @@ describe("Employment exits, access cutoff, correction and rehire (HR Batch 1, ro
 
   beforeAll(async () => {
     await db.setup();
+    // Row 116 moved approval of a corrected last day to a global CEO/CTO (hr_pay_authority.rls.test.ts). These cases prove the rules underneath with it off.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('exit_correction_executive', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     await agreedCaseForEveryExit(db); // row 108: these tests are about what follows an exit
     await db.seed(`
       insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED'), ('PL', 'Poland', 'PLN') on conflict do nothing;

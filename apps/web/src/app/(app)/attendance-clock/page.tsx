@@ -11,6 +11,7 @@ import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ClockControls } from "./clock-controls";
 import { ResolveProjectLeadForm } from "./resolve-project-lead-form";
+import { ReportGapForm } from "./report-gap-form";
 import { parsePersonalCorrections } from "@/lib/hr/personal-corrections";
 import { MyPersonalCorrections, PersonalCorrectionRequestForm } from "../employees/[id]/personal-correction-request";
 
@@ -163,12 +164,18 @@ export default async function AttendanceClockPage() {
     return e ? e.name : "—";
   };
 
+  // Database update 114. An older database says nothing; a failed read says it could not load.
+  const gapProjects = await supabase.rpc("hr_attendance_gap_projects");
+  const gapFormAvailable = !(gapProjects.error && (gapProjects.error.code === "PGRST202" || gapProjects.error.code === "42883"));
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">My Attendance Clock</h1>
         <p className="text-muted-foreground">Clock in and out, and switch work mode mid-shift — no start/end break actions.</p>
       </div>
+
+      {gapFormAvailable ? <ReportGapForm projects={gapProjects.error ? null : (gapProjects.data ?? [])} /> : null}
 
       <Card>
         <CardHeader>

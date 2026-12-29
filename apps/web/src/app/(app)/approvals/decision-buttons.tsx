@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
 
 /** `reasonRequired` is for leave requests: a rejection needs a short reason the person can read (the database refuses it otherwise, 20270126001800). */
-export function DecisionButtons({ approvalId, reasonRequired = false }: { approvalId: string; reasonRequired?: boolean }) {
+export function DecisionButtons({ approvalId, reasonRequired = false, coverOnly = false }: { approvalId: string; reasonRequired?: boolean; /** The manager's step when HR decides afterwards. */ coverOnly?: boolean }) {
   const [pendingT, startTransition] = useTransition();
   // Off while a save of unknown outcome has not been compared with the server: a decision is never sent twice by accident.
   const held = useWritesHeld();
@@ -33,7 +33,7 @@ export function DecisionButtons({ approvalId, reasonRequired = false }: { approv
   }
 
   function approve() {
-    if (!window.confirm("Approve this request?")) return;
+    if (!window.confirm(coverOnly ? "Confirm team cover for this absence? HR makes the final decision." : "Approve this request?")) return;
     startTransition(async () => {
       setInterrupted(null);
       try {
@@ -91,7 +91,7 @@ export function DecisionButtons({ approvalId, reasonRequired = false }: { approv
     <div className="flex flex-col items-end gap-1">
       <div className="flex gap-2">
         <Button size="sm" disabled={pending} onClick={approve}>
-          Approve
+          {coverOnly ? "Confirm cover" : "Approve"}
         </Button>
         <Button size="sm" variant="outline" disabled={pending} onClick={() => setRejecting(true)}>
           Reject

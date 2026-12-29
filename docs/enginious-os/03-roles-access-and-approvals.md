@@ -603,3 +603,23 @@ Detail and sources: [`modules/people-hr.md`](./modules/people-hr.md) section 22.
 * Termination: HR, company CEO or CTO open it; HR reviews; **one CEO or CTO for all companies** who is not the subject, initiator or HR reviewer decides. Invisible to everyone else, including System Administrator and Finance, until HR communicates it.
 * Early return: the person, manager or HR reports; the leave approver confirms; a different HR Admin verifies.
 * Late pay review: Finance of the company, never their own. Details: `modules/people-hr-workflows.md` section 24.
+
+## Round A approvals (rows 113 to 116)
+
+**LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.** Where it differs from the sections above, this describes the proposal; the deployed rules are still the earlier ones.
+
+| Action | Who | Enforced in |
+|---|---|---|
+| Confirm cover on special leave (step 1; approves and deducts nothing) | the assigned manager | `approval_decide_internal`, row 113 |
+| HR final decision (advance, probation, late, Recovery limit) | any HR Admin of the company except the requester, after the manager | `approvals` step with basis `hr_final`; `leave_hr_final_holders`, order trigger |
+| Apply a manual balance increase | one HR Admin, not on their own balance; employee notified | row 114 guards |
+| Apply a manual decrease | HR after the employee confirms, or after a CEO or CTO reviewer clears it | `hr_correction_*` |
+| Refer or decide a disputed or unanswered change | HR or Finance refer; independent CEO or CTO decides | `hr_correction_resolve` |
+| Confirm missing attendance / record it | site lead, else Project Manager, or line manager / HR (not own). No project access is given | `hr_attendance_gap_*` |
+| Authorise raised or changed pay, then check it | CEO or CTO for all companies, then Finance who did not prepare it | `pay_change_authorise`, `decide_pay_change` |
+| Approve a corrected last day | CEO or CTO for all companies | `hr_decide_exit_correction` |
+| Change recorded attendance so that it could cost pay or days | HR proposes; employee confirms or an independent review clears; HR applies (not own) | `hr_attendance_hold_guard`, `hr_attendance_change_apply` (row 114) |
+| Check a first salary (no earlier approved payroll for the employment), or record earlier payment where history is missing | Finance of the company who did not enter the pay, prepare or send the run, and is not paid | `payroll_first_salary_check`, `payroll_prior_pay_confirm`, the approval, send and file guards (row 115) |
+| See items needing attention (missing calendar, nobody able to act, overdue, urgent) | the responsible HR or Finance, or a CEO or CTO, in their own scope | `hr_attention_items` (row 114) |
+
+Cover is by role: no account gets a role or a fallback automatically. A CEO or CTO covering HR or Finance needs that role or the existing explicit grant.

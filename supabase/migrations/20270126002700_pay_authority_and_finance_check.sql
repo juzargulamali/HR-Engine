@@ -1,0 +1,440 @@
+-- Round A, decisions 5 and 6 (row 115): a real salary or allowance change needs its exact terms authorised once by a CEO or CTO for all companies, then an
+-- independent Finance check before it takes effect. HR prepares it; nothing applies early. A correction that does not raise pay, or that restores terms already
+-- authorised, needs HR and Finance only. Cover is an ordinary company role grant (People & Access); a title alone gives none. Additive and repeat-safe.
+-- Forward recovery: hr_integrity_switches key pay_founder_authority = false returns to "one of HR or Finance prepares, another approves".
+
+create table if not exists pay_term_authorities (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id),
+  employee_id uuid not null references employees(id),
+  base_salary numeric(14,2) not null,
+  allowances jsonb not null,
+  currency text,
+  effective_date date not null,
+  authorised_by uuid not null references auth.users(id),
+  authorised_at timestamptz not null default now(),
+  note text
+);
+create index if not exists pay_term_authorities_employee on pay_term_authorities (employee_id);
+alter table pay_term_authorities enable row level security;
+revoke all on table pay_term_authorities from public, anon, authenticated;
+
+-- Does this prepared change need a founder's authority at all?
+create or replace function pay_change_needs_authority(p_approval_id uuid) returns boolean
+language sql stable security definer set search_path to 'public', 'pg_temp' as $$
+  select public.hr_integrity_enabled('pay_founder_authority') and case
+    when a.kind = 'change' then a.proposed_base_salary is distinct from a.current_base_salary or a.proposed_allowances is distinct from a.current_allowances
+    else a.proposed_base_salary > coalesce(a.current_base_salary, 0) or public._pay_allowance_total(a.proposed_allowances) > public._pay_allowance_total(coalesce(a.current_allowances, '{}'::jsonb))
+  end
+  from public.pay_change_approvals a where a.id = p_approval_id
+$$;
+revoke all on function pay_change_needs_authority(uuid) from public, anon, authenticated;
+
+-- An authority covers exactly these terms, is by someone who is still a CEO or CTO for all companies, and is independent of the preparer and the checker.
+create or replace function pay_change_authorised_by(p_approval_id uuid, p_checker uuid) returns uuid
+language sql stable security definer set search_path to 'public', 'pg_temp' as $$
+  select t.authorised_by from public.pay_change_approvals a
+    join public.pay_term_authorities t on t.employee_id = a.employee_id and t.base_salary = a.proposed_base_salary and t.allowances = a.proposed_allowances
+         and t.currency is not distinct from a.currency and t.effective_date = a.proposed_effective_date
+   where a.id = p_approval_id and public._lc_founder(t.authorised_by) and t.authorised_by is distinct from a.prepared_by and t.authorised_by is distinct from p_checker
+   order by t.authorised_at desc limit 1
+$$;
+revoke all on function pay_change_authorised_by(uuid, uuid) from public, anon, authenticated;
+
+create or replace function pay_change_authorise(p_approval_id uuid, p_note text default null) returns jsonb
+language plpgsql security definer set search_path to 'public', 'pg_temp' as $$
+declare
+  a public.pay_change_approvals%rowtype;
+begin
+  if auth.uid() is null or not public.pay_session_active() or not public._lc_founder(auth.uid()) then
+    raise exception 'Only a CEO or CTO for all companies authorises new pay terms.' using errcode = '42501';
+  end if;
+  select * into a from public.pay_change_approvals where id = p_approval_id for update;
+  if a.id is null then raise exception 'This pay change was not found.' using errcode = '42501'; end if;
+  if public.hr_user_owns_employee_record(auth.uid(), a.employee_id) or a.prepared_by = auth.uid() then
+    raise exception 'You cannot authorise your own pay, or a change you prepared. Another CEO or CTO does it.' using errcode = '42501';
+  end if;
+  if a.status <> 'waiting' then raise exception 'This pay change is no longer waiting (it is %).', a.status using errcode = '22023'; end if;
+  if public.pay_change_authorised_by(a.id, null) is null then
+    insert into public.pay_term_authorities (company_id, employee_id, base_salary, allowances, currency, effective_date, authorised_by, note)
+    values (a.company_id, a.employee_id, a.proposed_base_salary, a.proposed_allowances, a.currency, a.proposed_effective_date, auth.uid(), left(nullif(btrim(coalesce(p_note, '')), ''), 500));
+    perform public._lc_notify(array(select ur.user_id from public.user_roles ur where ur.role = 'finance' and ur.revoked_at is null and (ur.company_id is null or ur.company_id = a.company_id)),
+      'pay_authorised', jsonb_build_object('key', a.id || ':authorised', 'pay_change_id', a.id, 'text', 'A pay change is authorised and waiting for the Finance check.'));
+  end if;
+  return jsonb_build_object('id', a.id, 'authorised', true);
+end;
+$$;
+revoke all on function pay_change_authorise(uuid, text) from public, anon;
+grant execute on function pay_change_authorise(uuid, text) to authenticated;
+
+-- Pay changes waiting: who has authorised, who checks. For founders (to authorise) and HR / Finance (to follow progress).
+create or replace function pay_change_progress() returns jsonb
+language plpgsql stable security definer set search_path to 'public', 'pg_temp' as $$
+begin
+  if auth.uid() is null or not public.pay_session_active() then raise exception 'Sign in to continue.' using errcode = '42501'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', a.id, 'employee_id', e.id, 'employee_name', btrim(e.first_name || ' ' || e.last_name), 'kind', a.kind,
+      'current_base', a.current_base_salary, 'current_allowances', a.current_allowances, 'proposed_base', a.proposed_base_salary, 'proposed_allowances', a.proposed_allowances,
+      'currency', a.currency, 'effective_date', a.proposed_effective_date, 'reason', a.reason, 'prepared_at', a.prepared_at,
+      'prepared_by', public.hr_person_name(a.prepared_by),
+      'needs_authority', public.pay_change_needs_authority(a.id),
+      'authorised_by', public.hr_person_name(public.pay_change_authorised_by(a.id, null)),
+      'founder_names', (select string_agg(distinct public.hr_person_name(ur.user_id), ' or ') from public.user_roles ur
+                         where ur.role in ('ceo', 'cto') and public._lc_founder(ur.user_id) and ur.user_id <> a.prepared_by and not public.hr_user_owns_employee_record(ur.user_id, a.employee_id)),
+      'finance_names', (select string_agg(distinct public.hr_person_name(ur.user_id), ' or ') from public.user_roles ur join public.profiles pr on pr.id = ur.user_id and pr.is_active
+                         where ur.role = 'finance' and ur.revoked_at is null and (ur.company_id is null or ur.company_id = a.company_id)
+                           and ur.user_id <> a.prepared_by and not public.hr_user_owns_employee_record(ur.user_id, a.employee_id)),
+      'can_authorise', public._lc_founder(auth.uid()) and a.prepared_by <> auth.uid() and not public.hr_user_owns_employee_record(auth.uid(), a.employee_id)
+                        and public.pay_change_needs_authority(a.id) and public.pay_change_authorised_by(a.id, null) is null
+    ) order by a.prepared_at, a.id)
+    from public.pay_change_approvals a join public.employees e on e.id = a.employee_id
+   where a.status = 'waiting' and (public._lc_founder(auth.uid()) or public.has_role('hr_admin', e.company_id) or public.has_role('finance', e.company_id))
+     and e.user_id is distinct from auth.uid()
+  ), '[]'::jsonb);
+end;
+$$;
+revoke all on function pay_change_progress() from public, anon;
+grant execute on function pay_change_progress() to authenticated;
+
+create or replace function pay_change_tell_founders() returns trigger language plpgsql security definer set search_path to 'public', 'pg_temp' as $$
+begin
+  if public.pay_change_needs_authority(new.id) and public.pay_change_authorised_by(new.id, null) is null then
+    perform public._lc_notify(array(select ur.user_id from public.user_roles ur where ur.role in ('ceo', 'cto') and public._lc_founder(ur.user_id)),
+      'pay_authority_needed', jsonb_build_object('key', new.id || ':authority', 'pay_change_id', new.id, 'text', 'New pay terms are waiting for your authorisation.'));
+  end if;
+  return null;
+end;
+$$;
+revoke all on function pay_change_tell_founders() from public, anon, authenticated;
+drop trigger if exists pay_change_tell_founders on pay_change_approvals;
+create trigger pay_change_tell_founders after insert on pay_change_approvals for each row execute function pay_change_tell_founders();
+
+
+CREATE OR REPLACE FUNCTION public.decide_pay_change(p_approval_id uuid, p_decision text, p_note text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  a pay_change_approvals%rowtype;
+  emp employees%rowtype;
+  cur compensation_details%rowtype;
+  ev employee_career_events%rowtype;
+  v_employee uuid;
+  v_note text := nullif(btrim(coalesce(p_note, '')), '');
+  v_outcome text;
+  v jsonb;
+  v_denied constant text := 'You are not allowed to decide this pay change.';
+  v_moved constant text := 'Pay for this employee changed after this was prepared, so it was not approved. Nothing was changed. The person who prepared it withdraws it and prepares it again.';
+begin
+  if auth.uid() is null then raise exception 'Sign in to decide a pay change.' using errcode = '42501'; end if;
+  if not pay_session_active() then raise exception 'This account is not active, so it cannot change pay records.' using errcode = '42501'; end if;
+  if not hr_personal_adjustment_rules_on() then raise exception 'Two-person approval of pay changes is switched off, so there is nothing to decide here.' using errcode = '22023'; end if;
+  if p_decision is null or p_decision not in ('approved', 'declined') then raise exception 'Choose approve or decline.' using errcode = '22023'; end if;
+  select employee_id into v_employee from pay_change_approvals where id = p_approval_id;   -- an unlocked read, only to know whose lock to take first
+  if v_employee is null then raise exception '%', v_denied using errcode = '42501'; end if;
+  emp := _hr_lock_employee(v_employee);                                                     -- lock 1: the employee, as on every pay path
+  if emp.id is null or not (has_role('hr_admin', emp.company_id) or has_role('finance', emp.company_id)) then raise exception '%', v_denied using errcode = '42501'; end if;
+  select * into a from pay_change_approvals where id = p_approval_id for update;
+  if not found then raise exception '%', v_denied using errcode = '42501'; end if;
+  if hr_user_owns_employee_record(auth.uid(), a.employee_id) then
+    raise exception 'This change is to your own pay, so you cannot decide it. Another authorised person must.' using errcode = '42501';
+  end if;
+  if a.prepared_by = auth.uid() then
+    raise exception 'You prepared this pay change, so you cannot approve or decline it. A second authorised person must. You can withdraw it.' using errcode = '42501';
+  end if;
+  if a.new_job_title is not null and not has_role('hr_admin', emp.company_id) and not hr_integrity_enabled('pay_founder_authority') then
+    raise exception 'This change also moves the job title, which only an HR Admin can change, so an HR Admin of the company decides it.' using errcode = '42501';
+  end if;
+  if a.status <> 'waiting' then
+    if a.decided_by = auth.uid() and ((p_decision = 'approved' and a.status in ('approved', 'applied')) or (p_decision = 'declined' and a.status = 'declined')) then
+      return _pay_change_view(a.id, auth.uid()) || jsonb_build_object('result', 'already_decided');   -- a second press changes nothing
+    end if;
+    raise exception 'This pay change is no longer waiting (it is %). Reload the page.', a.status using errcode = '22023';
+  end if;
+  if char_length(coalesce(v_note, '')) > 500 then raise exception 'Keep the note under 500 characters.' using errcode = '22023'; end if;
+
+  if p_decision = 'declined' then
+    if v_note is null or char_length(v_note) < 5 then raise exception 'Enter a short reason for declining (at least 5 characters).' using errcode = '22023'; end if;
+    update pay_change_approvals set status = 'declined', decided_by = auth.uid(), decided_at = now(), decision_note = v_note where id = a.id;
+    if a.kind = 'change' then
+      update employee_career_events set dismissed_at = now(), dismissed_by = auth.uid() where id = a.career_event_id and applied_at is null and dismissed_at is null;
+    end if;
+    return _pay_change_view(a.id, auth.uid()) || jsonb_build_object('result', 'declined');
+  end if;
+
+  if hr_integrity_enabled('pay_founder_authority') then
+    if not has_role('finance', emp.company_id) then
+      raise exception 'Finance checks the amount, currency, date and evidence before a pay change takes effect. Ask a Finance person of the company.' using errcode = '42501', hint = 'pay_finance_check';
+    end if;
+    if pay_change_needs_authority(a.id) and pay_change_authorised_by(a.id, auth.uid()) is null then
+      raise exception 'These terms are not authorised yet. A CEO or CTO for all companies, other than the person checking, authorises the exact terms first. Nothing was changed.' using errcode = '42501', hint = 'pay_authority_needed';
+    end if;
+  end if;
+  if emp.deleted_at is not null or (a.kind = 'change' and emp.employment_status = 'terminated') then
+    raise exception 'This employee has left or was removed, so this pay change cannot be approved. Nothing was changed.' using errcode = '22023';
+  end if;
+  if a.kind = 'change' then
+    select * into ev from employee_career_events where id = a.career_event_id for update;   -- lock 2: the change
+    if not found or ev.applied_at is not null or ev.dismissed_at is not null then
+      raise exception 'This change was cancelled or is already in force, so it cannot be approved. Reload the page.' using errcode = '22023';
+    end if;
+    if ev.new_base_salary is distinct from a.proposed_base_salary or ev.new_allowances is distinct from a.proposed_allowances or ev.effective_date is distinct from a.proposed_effective_date then
+      raise exception 'The saved change no longer matches what was prepared for approval. Nothing was changed. It must be withdrawn and prepared again.' using errcode = '22023';
+    end if;
+    select * into cur from compensation_details where employee_id = a.employee_id and is_current order by effective_from desc, created_at desc limit 1;
+  else
+    select * into cur from compensation_details where id = a.compensation_id for update;
+  end if;
+  if cur.id is distinct from a.compensation_id or cur.base_salary is distinct from a.current_base_salary
+     or cur.allowances is distinct from a.current_allowances or cur.effective_from is distinct from a.current_effective_from then
+    raise exception '%', v_moved using errcode = '22023';
+  end if;
+
+  update pay_change_approvals set status = 'approved', decided_by = auth.uid(), decided_at = now(), decision_note = v_note where id = a.id;
+  if a.kind = 'change' then
+    if a.proposed_effective_date <= hr_business_today(emp.country_code) then
+      v_outcome := _hr_apply_career_event(a.career_event_id);
+      if v_outcome <> 'applied' then
+        raise exception 'The change could not be put in force (%). Nothing was changed; reload the page and try again.',
+          case v_outcome when 'left' then 'the employee has left' when 'conflict' then 'pay changed while it was being approved' else 'it was already handled' end using errcode = '40001';
+      end if;
+      return _pay_change_view(a.id, auth.uid()) || jsonb_build_object('result', 'approved_in_force');
+    end if;
+    -- The hold "waiting for a second person" is released; the change is now an ordinary scheduled change. One held for another reason stays held.
+    update employee_career_events set conflict_at = null, conflict_reason = null
+     where id = a.career_event_id and conflict_reason like 'Waiting for a second authorised person%';
+    return _pay_change_view(a.id, auth.uid()) || jsonb_build_object('result', 'approved_scheduled');
+  end if;
+
+  perform set_config('hrb1.pay_change_approval', a.id::text, true);
+  v := _hr_correct_pay(a.compensation_id, a.proposed_effective_date, a.proposed_base_salary, a.proposed_allowances, a.reason, a.request_key, a.prepared_by, true);
+  perform set_config('hrb1.pay_change_approval', '', true);
+  update pay_change_approvals
+     set status = 'applied', applied_at = now(), applied_compensation_id = a.compensation_id, applied_correction_id = (v ->> 'correction_id')::uuid, impact = v -> 'impact'
+   where id = a.id;
+  return _pay_change_view(a.id, auth.uid()) || jsonb_build_object('result', 'approved_in_force');
+end;
+$function$;
+
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------------------------
+-- Decision 6, first salary: in the first payroll that pays someone a basic salary (for this company, this employment period and these terms), an independent
+-- Finance person compares it with the approved employment terms before the run can go on. "First" is read from APPROVED payroll history only: the date a pay
+-- record was typed, an old hire date, an excluded month, a draft or an earlier employment period never counts as having been paid. Where the recorded history
+-- does not reach back far enough to tell, Finance may instead record the evidence that the person was paid before. No check is ever invented, nothing already
+-- sent is reopened and no approval is rewritten: a run approved but not yet sent cannot be released or marked sent until the check is made.
+create table if not exists payroll_first_salary_checks (
+  id uuid primary key default gen_random_uuid(),
+  run_id uuid not null references payroll_export_runs(id),
+  employee_id uuid not null references employees(id),
+  terms_key text not null,
+  terms jsonb not null,
+  proration_reason text,
+  evidence_ref text not null,
+  checked_by uuid not null references auth.users(id),
+  checked_at timestamptz not null default now()
+);
+create index if not exists payroll_first_salary_checks_lookup on payroll_first_salary_checks (employee_id, terms_key);
+alter table payroll_first_salary_checks enable row level security;
+revoke all on table payroll_first_salary_checks from public, anon, authenticated;   -- append only, through the functions below
+
+create table if not exists payroll_prior_pay_evidence (
+  id uuid primary key default gen_random_uuid(),
+  employee_id uuid not null references employees(id),
+  company_id uuid not null references companies(id),
+  period_start date not null,        -- the employment period (or converted terms) this evidence is about
+  run_id uuid references payroll_export_runs(id),     -- the run Finance was reviewing when recording it
+  evidence_ref text not null check (length(btrim(evidence_ref)) between 3 and 500),
+  confirmed_by uuid not null references auth.users(id),
+  confirmed_at timestamptz not null default now(),
+  unique (employee_id, company_id, period_start)
+);
+alter table payroll_prior_pay_evidence enable row level security;
+revoke all on table payroll_prior_pay_evidence from public, anon, authenticated;
+
+-- The people on this run for whom no earlier applicable payroll is established, with what is being paid and what the records say.
+create or replace function _payroll_first_salaries(p_run_id uuid)
+returns table(employee_id uuid, terms jsonb, terms_key text, entered_by uuid, period_start date, history_unclear boolean)
+language sql stable security definer set search_path = public as $$
+  with run as (select *, make_date(period_year, period_month, 1) as month from payroll_export_runs where id = p_run_id),
+  paid as (
+    select l.employee_id, sum(l.amount) filter (where l.component_code = 'basic_salary') as basic_line,
+           coalesce(sum(l.amount) filter (where l.component_code = 'other_allowance' and l.source_reference_id is null), 0) as allowance_line,
+           min(l.currency) filter (where l.component_code = 'basic_salary') as line_currency
+      from payroll_export_lines l where l.run_id = p_run_id group by l.employee_id
+    having count(*) filter (where l.component_code = 'basic_salary') > 0
+  ), started as (
+    -- when this employment period, or the converted terms within it, began
+    select p.employee_id, e.company_id, greatest(e.hire_date, coalesce((select max(v.effective_date) from internship_cases v
+             where v.employee_id = p.employee_id and v.kind = 'convert' and v.status = 'applied'), e.hire_date)) as period_start
+      from paid p join employees e on e.id = p.employee_id join run r on r.company_id = e.company_id
+  )
+  select p.employee_id, t.terms, md5(t.terms::text), c.created_by, s.period_start,
+         not exists (select 1 from payroll_export_runs h where h.company_id = r.company_id and h.status = 'approved' and h.id <> r.id
+                      and make_date(h.period_year, h.period_month, 1) <= date_trunc('month', s.period_start)::date)
+    from paid p
+    join run r on true
+    join started s on s.employee_id = p.employee_id
+    join lateral (select * from compensation_details c where c.employee_id = p.employee_id
+                   and c.effective_from <= (r.month + interval '1 month - 1 day')::date
+                   order by c.effective_from desc, c.created_at desc limit 1) c on true
+    left join employment_contracts k on k.employee_id = p.employee_id and k.is_current
+    cross join lateral (select jsonb_build_object('period', to_char(r.month, 'YYYY-MM'), 'pay_record', c.id, 'base_salary', c.base_salary, 'currency', c.currency,
+             'allowances', coalesce(c.allowances, '{}'::jsonb), 'effective_from', c.effective_from,
+             'contract_version', k.version_no, 'contract_start', k.start_date, 'contract_type', k.contract_type,
+             'basic_line', p.basic_line, 'allowance_line', p.allowance_line, 'line_currency', p.line_currency) as terms) t
+   where not exists (select 1 from payroll_export_lines o join payroll_export_runs x on x.id = o.run_id
+                      where o.employee_id = p.employee_id and o.component_code = 'basic_salary' and x.company_id = r.company_id and x.id <> r.id and x.status = 'approved'
+                        and make_date(x.period_year, x.period_month, 1) >= date_trunc('month', s.period_start)::date
+                        and make_date(x.period_year, x.period_month, 1) < r.month)
+     and not exists (select 1 from payroll_prior_pay_evidence w where w.employee_id = p.employee_id and w.company_id = r.company_id and w.period_start = s.period_start)
+$$;
+revoke all on function _payroll_first_salaries(uuid) from public, anon, authenticated;
+
+create or replace function _payroll_first_salary_checked(p_employee uuid, p_key text) returns payroll_first_salary_checks
+language sql stable security definer set search_path = public as $$
+  select * from payroll_first_salary_checks where employee_id = p_employee and terms_key = p_key order by checked_at desc limit 1
+$$;
+revoke all on function _payroll_first_salary_checked(uuid, text) from public, anon, authenticated;
+
+-- May this signed-in person check this new starter on this run? Finance of the company, and not the person paid, who entered the pay, or who prepared or sent the run.
+create or replace function _payroll_first_salary_may_check(p_run_id uuid, p_employee uuid, p_entered_by uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select pay_session_active() and exists (select 1 from payroll_export_runs r join employees e on e.id = p_employee
+    where r.id = p_run_id and has_role('finance', r.company_id) and e.user_id is distinct from auth.uid() and p_entered_by is distinct from auth.uid()
+      and r.generated_by is distinct from auth.uid() and r.submitted_by is distinct from auth.uid())
+$$;
+revoke all on function _payroll_first_salary_may_check(uuid, uuid, uuid) from public, anon, authenticated;
+
+create or replace function payroll_first_salary_list(p_run_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_company uuid;
+begin
+  select company_id into v_company from payroll_export_runs where id = p_run_id;
+  if v_company is null or not pay_session_active() or not (has_role('finance', v_company) or has_role('hr_admin', v_company) or payroll_is_founder(v_company)) then
+    raise exception 'This payroll run was not found, or it is not yours to see.' using errcode = '42501';
+  end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+      'employee_id', f.employee_id, 'employee_name', btrim(e.first_name || ' ' || e.last_name), 'terms', f.terms, 'terms_key', f.terms_key,
+      'entered_by', hr_person_name(f.entered_by), 'checked_by', hr_person_name(k.checked_by), 'checked_at', k.checked_at,
+      'evidence_ref', k.evidence_ref, 'proration_reason', k.proration_reason,
+      'stale', k.id is null and exists (select 1 from payroll_first_salary_checks o where o.run_id = p_run_id and o.employee_id = f.employee_id),
+      'period_start', f.period_start, 'history_unclear', f.history_unclear,
+      'can_check', k.id is null and _payroll_first_salary_may_check(p_run_id, f.employee_id, f.entered_by)) order by e.first_name, e.last_name, f.employee_id)
+    from _payroll_first_salaries(p_run_id) f
+    join employees e on e.id = f.employee_id
+    left join lateral (select * from _payroll_first_salary_checked(f.employee_id, f.terms_key)) k on true), '[]'::jsonb);
+end $$;
+
+-- Finance states what the approved terms say. The figures must equal the pay record; a basic line other than the full contractual amount needs its proration reason.
+create or replace function payroll_first_salary_check(p_run_id uuid, p_employee_id uuid, p_terms_key text, p_base_salary numeric, p_currency text,
+                                                      p_effective_from date, p_evidence_ref text, p_proration_reason text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare r payroll_export_runs%rowtype; f record;
+begin
+  select * into r from payroll_export_runs where id = p_run_id for update;
+  if r.id is null or not pay_session_active() or not has_role('finance', r.company_id) then raise exception 'Only Finance of the company checks a first salary.' using errcode = '42501'; end if;
+  if r.status::text not in ('draft', 'submitted', 'pending_approval', 'approved') or r.sent_at is not null then raise exception 'This run is already closed, so its checks cannot change.' using errcode = '55000'; end if;
+  select * into f from _payroll_first_salaries(p_run_id) x where x.employee_id = p_employee_id;
+  if f.employee_id is null then raise exception 'This person has no first salary waiting on this run. Reload the page.' using errcode = '55000'; end if;
+  if not _payroll_first_salary_may_check(p_run_id, p_employee_id, f.entered_by) then
+    raise exception 'Another Finance person checks this: not the person paid, who entered the pay, or who prepared or sent the run.' using errcode = '42501';
+  end if;
+  if f.terms_key is distinct from p_terms_key then raise exception 'The pay record or the run changed after you opened it. Reload and check again. Nothing was saved.' using errcode = 'P0001', hint = 'first_salary_changed'; end if;
+  if (select checked_at from _payroll_first_salary_checked(p_employee_id, f.terms_key)) is not null then return; end if;
+  if p_base_salary is distinct from (f.terms ->> 'base_salary')::numeric or upper(btrim(coalesce(p_currency, ''))) is distinct from upper(f.terms ->> 'currency')
+     or p_effective_from is distinct from (f.terms ->> 'effective_from')::date then
+    raise exception 'What you read in the approved terms does not match the pay record (amount, currency or effective date). Nothing was saved. HR corrects the record, or the terms are clarified.' using errcode = '23514', hint = 'first_salary_mismatch';
+  end if;
+  if upper(f.terms ->> 'line_currency') is distinct from upper(f.terms ->> 'currency') then raise exception 'The salary line is in a different currency from the pay record. Nothing was saved.' using errcode = '23514'; end if;
+  if (f.terms ->> 'basic_line')::numeric is distinct from (f.terms ->> 'base_salary')::numeric and length(btrim(coalesce(p_proration_reason, ''))) < 3 then
+    raise exception 'The salary line is not the full monthly amount. Say how it was prorated.' using errcode = '23514', hint = 'first_salary_proration';
+  end if;
+  if length(btrim(coalesce(p_evidence_ref, ''))) < 3 then raise exception 'Say which approved terms you compared it with.' using errcode = '23514'; end if;
+  insert into payroll_first_salary_checks (run_id, employee_id, terms_key, terms, proration_reason, evidence_ref, checked_by)
+  values (p_run_id, p_employee_id, f.terms_key, f.terms, nullif(btrim(coalesce(p_proration_reason, '')), ''), btrim(p_evidence_ref), auth.uid());
+end $$;
+
+-- Where the recorded history cannot tell: Finance records the evidence that this person was already paid for this employment period. It says nothing about
+-- amounts and is not a salary check.
+create or replace function payroll_prior_pay_confirm(p_run_id uuid, p_employee_id uuid, p_evidence_ref text)
+returns void language plpgsql security definer set search_path = public as $$
+declare r payroll_export_runs%rowtype; f record;
+begin
+  select * into r from payroll_export_runs where id = p_run_id for update;
+  if r.id is null or not pay_session_active() or not has_role('finance', r.company_id) then raise exception 'Only Finance of the company records this.' using errcode = '42501'; end if;
+  if r.status::text not in ('draft', 'submitted', 'pending_approval', 'approved') or r.sent_at is not null then raise exception 'This run is already closed.' using errcode = '55000'; end if;
+  select * into f from _payroll_first_salaries(p_run_id) x where x.employee_id = p_employee_id;
+  if f.employee_id is null then return; end if;
+  if not f.history_unclear then raise exception 'The payroll history covers this period and shows no earlier salary, so the terms have to be checked.' using errcode = '23514', hint = 'first_salary_history_clear'; end if;
+  if not _payroll_first_salary_may_check(p_run_id, p_employee_id, f.entered_by) then
+    raise exception 'Another Finance person records this: not the person paid, who entered the pay, or who prepared or sent the run.' using errcode = '42501';
+  end if;
+  if length(btrim(coalesce(p_evidence_ref, ''))) < 3 then raise exception 'Say what shows they were paid before.' using errcode = '23514'; end if;
+  insert into payroll_prior_pay_evidence (employee_id, company_id, period_start, run_id, evidence_ref, confirmed_by)
+  values (p_employee_id, r.company_id, f.period_start, p_run_id, btrim(p_evidence_ref), auth.uid()) on conflict (employee_id, company_id, period_start) do nothing;
+end $$;
+
+create or replace function _payroll_first_salary_open(p_run_id uuid) returns integer
+language sql stable security definer set search_path = public as $$
+  select case when not hr_integrity_enabled('first_salary_check') then 0 else
+    (select count(*)::int from _payroll_first_salaries(p_run_id) f where (select checked_at from _payroll_first_salary_checked(f.employee_id, f.terms_key)) is null) end
+$$;
+revoke all on function _payroll_first_salary_open(uuid) from public, anon, authenticated;
+
+-- The gate on every approval step of a run, whichever screen or call records the decision.
+create or replace function payroll_first_salary_guard() returns trigger language plpgsql security definer set search_path = public as $$
+declare v_n integer;
+begin
+  if new.entity_type <> 'payroll_export_run' or new.decision is distinct from 'approved' or old.decision is not distinct from new.decision
+     or not hr_integrity_enabled('first_salary_check') then
+    return new;
+  end if;
+  v_n := _payroll_first_salary_open(new.entity_id);
+  if v_n > 0 then
+    raise exception 'Finance has not yet checked the first salary of % against the approved terms (or the terms changed since). Nothing was approved.',
+      case when v_n = 1 then '1 person' else v_n || ' people' end using errcode = '23514', hint = 'first_salary_unchecked';
+  end if;
+  -- a founder who made one of these checks cannot also give the run its final decision
+  if auth.uid() is not null and exists (select 1 from payroll_export_runs r, lateral _payroll_first_salaries(r.id) f, lateral _payroll_first_salary_checked(f.employee_id, f.terms_key) k
+                                          where r.id = new.entity_id and k.checked_by = auth.uid() and payroll_is_founder(r.company_id)) then
+    raise exception 'You checked a first salary on this run, so another CEO or CTO decides it. Nothing was approved.' using errcode = '42501', hint = 'first_salary_checker';
+  end if;
+  return new;
+end $$;
+drop trigger if exists approvals_payroll_first_salary_guard on approvals;
+create trigger approvals_payroll_first_salary_guard before update of decision on approvals for each row execute function payroll_first_salary_guard();
+
+-- Before the next effective action on a run, including one approved before this update: marking it sent, and taking its file while it is unsent.
+create or replace function payroll_first_salary_run_guard() returns trigger language plpgsql security definer set search_path = public as $$
+declare v_run uuid; v_n integer;
+begin
+  if tg_table_name = 'payroll_export_runs' then
+    if not ((new.status::text = 'approved' and old.status is distinct from new.status) or (new.sent_at is not null and old.sent_at is null)) then return new; end if;
+    v_run := new.id;
+  else
+    if exists (select 1 from payroll_export_runs r where r.id = new.run_id and r.sent_at is not null) then return new; end if;
+    v_run := new.run_id;
+  end if;
+  v_n := _payroll_first_salary_open(v_run);
+  if v_n > 0 then
+    raise exception 'This run is on hold: Finance has not checked the first salary of % against the approved terms. Finance records it on the Payroll page. Nothing was changed.',
+      case when v_n = 1 then '1 person' else v_n || ' people' end using errcode = '23514', hint = 'first_salary_unchecked';
+  end if;
+  return new;
+end $$;
+revoke all on function payroll_first_salary_run_guard() from public, anon, authenticated;
+drop trigger if exists payroll_first_salary_send_guard on payroll_export_runs;
+create trigger payroll_first_salary_send_guard before update of status, sent_at on payroll_export_runs for each row execute function payroll_first_salary_run_guard();
+drop trigger if exists payroll_first_salary_file_guard on payroll_run_exports;
+create trigger payroll_first_salary_file_guard before insert on payroll_run_exports for each row execute function payroll_first_salary_run_guard();
+
+revoke all on function payroll_first_salary_list(uuid) from public, anon;
+revoke all on function payroll_prior_pay_confirm(uuid, uuid, text) from public, anon;
+grant execute on function payroll_prior_pay_confirm(uuid, uuid, text) to authenticated;
+revoke all on function payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) from public, anon;
+grant execute on function payroll_first_salary_list(uuid), payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) to authenticated;
+revoke all on function payroll_first_salary_guard() from public, anon, authenticated;

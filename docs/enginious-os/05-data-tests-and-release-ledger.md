@@ -785,3 +785,12 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 * **Release rehearsal corrections (2026-12-28, local, `claude/batch-4-release`):** HR leave confirmation under row 55c, the rehire separation form, and the row 108 back-out order (see 06). Residual, not changed: the CRM verify pack's table and sequence counts are out of date and the new CRM history sequence is reachable by signed-in and anonymous roles under hosted default privileges (the sequence part: corrected locally 2026-12-29, see "Row 107 counter restriction"; the older verify pack counts are unchanged); `public_privileges_20` does not know internship records are closed to the service role on purpose.
 * **Open owner decisions:** download scope for HR, Finance and country executives (built conservatively); whether budget cash floats count as salary advances (treated as not); no automatic Recovery payout for interns; loan repayments are not recorded so balances read Not recorded.
 
+
+## Round A (rows 113 to 116): state and gaps
+
+**LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.**
+
+* New tables: `hr_correction_notices`, `hr_correction_events`, `hr_reminder_log`, `hr_attendance_gaps`, `hr_attendance_changes`, `pay_term_authorities`, `payroll_first_salary_checks`, `payroll_prior_pay_evidence`. Switches in `hr_integrity_switches` (missing = on): `leave_manager_then_hr`, `correction_employee_review`, `pay_founder_authority`, `exit_correction_executive`, `first_salary_check`.
+* Tests: `hr_leave_manager_then_hr`, `hr_correction_review`, `hr_attendance_gap`, `hr_attendance_hold`, `hr_record_reminders`, `hr_pay_authority`, `payroll_first_salary` (`packages/rls-tests/test/`). Older suites that correct attendance downwards switch `correction_employee_review` off and say why; `hr_payroll_claims_r96b` records the joiner's first salary check.
+* Reminders: `/api/cron/record-reminders`, off by default, on no schedule.
+* **Not done or not verified:** real phones, hosted database, Production, hosted scheduler; no browser journey for the session correction or Remove button, for late-leave payroll exceptions (their database suites were rerun), or for an old browser tab (the database refusal is tested); resignation acceptance and cover reuse earlier rows.

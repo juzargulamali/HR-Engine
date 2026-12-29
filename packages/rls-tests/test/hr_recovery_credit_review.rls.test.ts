@@ -85,6 +85,9 @@ describe("HR Batch 1 round 2: Recovery credits waiting for HR are not used and n
 
   beforeAll(async () => {
     await db.setup();
+    // Row 113 changed the order (manager confirms, then one HR decision), proved in hr_leave_manager_then_hr.rls.test.ts. This suite proves the rules underneath,
+    // and HR agreements recorded before row 113, so it runs with the owner's forward-recovery switch off.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('leave_manager_then_hr', false, 'test: earlier order') on conflict (key) do update set enabled = false`);
     await admin(`insert into countries (code, name, default_currency) values ('AE', 'United Arab Emirates', 'AED') on conflict do nothing;
       insert into companies (id, legal_name, country_code, default_currency) values ('${CO.a}', 'Fictional Aurora LLC', 'AE', 'AED'), ('${CO.b}', 'Fictional Birch LLC', 'AE', 'AED');
       insert into auth.users (id, email) values ('${U.hr}', 'hr@example.invalid'), ('${U.hr2}', 'hr2@example.invalid'), ('${U.hrB}', 'hrb@example.invalid'), ('${U.mgr}', 'mgr@example.invalid');

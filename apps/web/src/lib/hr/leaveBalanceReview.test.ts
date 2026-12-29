@@ -46,8 +46,12 @@ describe("which step the preview offers", () => {
   it("a fresh start whose only posting is the computed joining-date grant is not a typed change", () => {
     expect(reviewNeed(pv(kind({ current: 0, hrFigure: 0, difference: 2.5, grantDue: 2.5, mode: "fresh_start" })), [])).toEqual({ kind: "none" });
   });
-  it("a changed figure with nothing waiting is sent to a second reviewer", () => {
-    const n = reviewNeed(pv(kind()), []);
+  const loss = () => kind({ hrFigure: 16, difference: -2 });
+  it("an increase with nothing waiting needs no second person (database update 114)", () => {
+    expect(reviewNeed(pv(kind()), [])).toEqual({ kind: "none" });
+  });
+  it("a figure that takes days away, with nothing waiting, is sent for the employee's review", () => {
+    const n = reviewNeed(pv(loss()), []);
     expect(n.kind).toBe("send");
     expect(n.kind === "send" && n.changed.map((p) => p.kind)).toEqual(["annual"]);
   });
@@ -55,7 +59,10 @@ describe("which step the preview offers", () => {
     const n = reviewNeed(pv(kind()), [review()]);
     expect(n.kind).toBe("approve");
   });
-  it("the viewer's own prepared change cannot be confirmed by the viewer", () => {
+  it("the preparer may confirm their own change once the database says they may post it", () => {
+    expect(reviewNeed(pv(kind()), [review({ viewer_is_preparer: true, preparer_may_post: true })]).kind).toBe("approve");
+  });
+  it("the viewer's own prepared change cannot be confirmed by the viewer while it waits", () => {
     expect(reviewNeed(pv(kind()), [review({ viewer_is_preparer: true })]).kind).toBe("own");
   });
   it.each([
@@ -67,8 +74,8 @@ describe("which step the preview offers", () => {
     expect(reviewNeed(pv(kind()), [review(o)]).kind).toBe("different");
   });
   it("only confirmation reviews of the same kind count; an adjustment waiting for review does not approve a confirmation", () => {
-    expect(reviewNeed(pv(kind()), [review({ source: "adjustment" })]).kind).toBe("send");
-    expect(reviewNeed(pv(kind()), [review({ leave_kind: "recovery", leave_type_code: "recovery" })]).kind).toBe("send");
+    expect(reviewNeed(pv(loss()), [review({ source: "adjustment" })]).kind).toBe("send");
+    expect(reviewNeed(pv(loss()), [review({ leave_kind: "recovery", leave_type_code: "recovery" })]).kind).toBe("send");
   });
   it("when the owner has switched the second-reviewer rule off (forward recovery) the plain Confirm button is offered again", () => {
     expect(parseReviews({ waiting: [], recent: [], other_reviewer_exists: false, second_reviewer_required: false })!.secondReviewerRequired).toBe(false);
@@ -76,7 +83,7 @@ describe("which step the preview offers", () => {
     expect(reviewNeed(pv(kind()), [], false)).toEqual({ kind: "none" });
   });
   it("two kinds: one already prepared by someone else, the other new: the new one is sent first", () => {
-    const rec = kind({ kind: "recovery", title: "Recovery Leave", current: 2, hrFigure: 3, difference: 1, mode: null });
+    const rec = kind({ kind: "recovery", title: "Recovery Leave", current: 2, hrFigure: 1, difference: -1, mode: null });
     const n = reviewNeed(pv(kind(), rec), [review()]);
     expect(n.kind === "send" && n.changed.map((p) => p.kind)).toEqual(["recovery"]);
   });
@@ -92,9 +99,11 @@ describe("the words on the card", () => {
     expect(describeReview(review({ current_figure: -4, proposed_figure: 0, difference: 4, advance_outstanding: 4 }))).toMatch(/The balance before this change is 4 days of advance leave outstanding, not a zero balance\.$/);
   });
   it("the next step depends on who is looking", () => {
-    expect(reviewNextStep(review({ viewer_is_preparer: true }), true)).toMatch(/^Waiting for a second reviewer: another HR Admin of this company must check it\. Nothing has been posted/);
-    expect(reviewNextStep(review({ viewer_is_preparer: true }), false)).toMatch(/no other HR Admin is set up for this company\. A system administrator can grant the HR Admin role/);
-    expect(reviewNextStep(review(), true)).toMatch(/^You are the second reviewer\. To approve, check the figure against the record named in the reference, then enter the same figure below/);
+    const loss = { current_figure: 18, proposed_figure: 16, difference: -2 };
+    expect(reviewNextStep(review({ ...loss, viewer_is_preparer: true }), true)).toMatch(/^This takes days away, so it waits for the employee to confirm it\..*another HR Admin reviews it.*Nothing has been posted/);
+    expect(reviewNextStep(review({ ...loss, viewer_is_preparer: true }), false)).toMatch(/you can refer it to a CEO or CTO/);
+    expect(reviewNextStep(review({ viewer_is_preparer: true, preparer_may_post: true }), true)).toMatch(/^You can post this now/);
+    expect(reviewNextStep(review(), true)).toMatch(/^You can review this\. To approve, check the figure against the record named in the reference, then enter the same figure below/);
     expect(reviewNextStep(review({ source: "adjustment" }), true)).toMatch(/then approve or reject it\. Approving posts it once/);
     expect(reviewNextStep(review({ viewer_is_employee: true }), true)).toBe("This is your own balance, so another HR Admin of your company must decide it.");
   });

@@ -24,6 +24,9 @@ describe.each([
     if (before) await db.setupBefore(FIX);
     else await db.setup();
     await fx.setupDatabase();
+    // Round A decision 3 (row 114): a change that takes time away from an existing entry is now held for the employee's review. This suite proves the
+    // ledger arithmetic once a change is made, so that hold is switched off here; the hold itself is proved in hr_attendance_hold.rls.test.ts.
+    if (!before) await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     hr = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
     ceo = await newPerson(COMPANY_AE, "AE", ["ceo"]);
     await db.seed(`
@@ -237,6 +240,31 @@ describe.each([
       expect(await balance(person)).toBe(0.5);
       const surviving = await db.seed(`select expiry_date::text as e from comp_day_ledger where employee_id = '${person.employeeId}' and entry_type = 'earned' and days > 0`);
       expect(surviving.rows.every((r) => r.e === original)).toBe(true);
+    });
+
+    it.skipIf(before)("with the hold on, 0.5 -> 1 -> 0.5 -> 1: the reduction waits for the employee and the later increase posts at once", async () => {
+      await db.seed(`update hr_integrity_switches set enabled = true where key = 'correction_employee_review'`);
+      try {
+        const { person, sessionId } = await start(5);
+        const reviewed = async (hours: number) => {
+          await setClock(plusSeconds(SAT, 30 * H));
+          return (await asCommit<{ r: string }>(hr, "select hr_correct_attendance_reviewed($1, $2, $3, 'Fictional correction') as r", [sessionId, SAT, plusSeconds(SAT, hours * H)]))[0]!.r;
+        };
+        expect(await reviewed(7)).toBe("applied");
+        await approve((await requests(person)).find((r) => r.event_type === "window_top_up")!.id);
+        expect(await reviewed(5)).toBe("held");
+        expect((await requests(person)).some((r) => r.event_type === "window_reduction")).toBe(false);
+        expect(await balance(person)).toBe(1);
+        const { rows } = await db.seed(`select n.id, n.revision, c.id as change_id from hr_correction_notices n join hr_attendance_changes c on c.id = n.subject_id where c.employee_id = '${person.employeeId}'`);
+        await asCommit(person, "select hr_correction_respond($1, $2, 'confirm')", [rows[0].id, rows[0].revision]);
+        await asCommit(hr, "select hr_attendance_change_apply($1)", [rows[0].change_id]);
+        await approve((await requests(person)).find((r) => r.event_type === "window_reduction")!.id);
+        expect(await balance(person)).toBe(0.5);
+        expect(await reviewed(7)).toBe("applied");
+        expect((await requests(person)).filter((r) => r.event_type === "window_top_up")).toHaveLength(2);
+      } finally {
+        await db.seed(`update hr_integrity_switches set enabled = false where key = 'correction_employee_review'`);
+      }
     });
 
     it.skipIf(before)("a third change (back to 7 h) raises a new top-up instead of failing; a repeat recalculation creates nothing more", async () => {

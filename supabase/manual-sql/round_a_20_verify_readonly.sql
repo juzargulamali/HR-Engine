@@ -1,0 +1,30 @@
+-- Round A. READ ONLY. After each row: that row's lines say OK (later rows say NOT YET until installed).
+with f as (
+  select (select count(*) from pg_proc where proname = 'leave_hr_final_reasons') > 0 as h113, to_regclass('public.hr_correction_notices') is not null as h114,
+         to_regclass('public.pay_term_authorities') is not null as h115, to_regprocedure('public.hr_exit_correction_notice()') is not null as h116
+), off as (
+  select coalesce(string_agg(key, ', ' order by key), '') as keys from hr_integrity_switches where not enabled and key in ('leave_manager_then_hr', 'correction_employee_review', 'pay_founder_authority', 'exit_correction_executive', 'first_salary_check')
+)
+select 113 as row_no, 'row 113: manager confirms, then one HR decision' as check_name, case when not h113 then 'NOT YET'
+  when (select count(*) from pg_trigger where tgname = 'leave_hr_item_order_guard' and tgenabled = 'O') = 3 and has_function_privilege('authenticated', 'public.leave_hr_final_waiting()', 'execute')
+   and not has_function_privilege('anon', 'public.leave_hr_final_waiting()', 'execute') then 'OK' else 'FAIL' end as result from f
+union all select 114, 'row 114: corrections reviewed by the employee; reminders not scheduled', case when not h114 then 'NOT YET'
+  when (select bool_and(c.relrowsecurity) from pg_class c where c.relname in ('hr_correction_notices', 'hr_correction_events', 'hr_reminder_log', 'hr_attendance_gaps', 'hr_attendance_changes'))
+   and (select count(*) from pg_trigger where tgname = 'hr_attendance_hold_guard' and tgenabled = 'O') = 2
+   and exists (select 1 from pg_trigger where tgname = 'hr_attendance_first_absence_notice' and tgenabled = 'O') and not has_table_privilege('authenticated', 'public.hr_attendance_changes', 'select')
+   and not has_function_privilege('anon', 'public.hr_attention_items()', 'execute')
+   and not has_table_privilege('authenticated', 'public.hr_attendance_gaps', 'select') and not has_function_privilege('anon', 'public.hr_attendance_gap_list()', 'execute')
+   and not has_table_privilege('authenticated', 'public.hr_correction_notices', 'select') and not has_function_privilege('authenticated', 'public.hr_run_reminders(timestamptz)', 'execute')
+   and exists (select 1 from pg_trigger where tgname = 'hr_balance_review_independence' and tgenabled = 'O') then 'OK' else 'FAIL' end from f
+union all select 115, 'row 115: founder authority, then Finance', case when not h115 then 'NOT YET'
+  when has_function_privilege('authenticated', 'public.pay_change_authorise(uuid, text)', 'execute') and not has_table_privilege('authenticated', 'public.pay_term_authorities', 'select')
+   and exists (select 1 from pg_trigger where tgname = 'approvals_payroll_first_salary_guard' and tgenabled = 'O') and not has_table_privilege('authenticated', 'public.payroll_first_salary_checks', 'select')
+   and (select count(*) from pg_trigger where tgname in ('payroll_first_salary_send_guard', 'payroll_first_salary_file_guard') and tgenabled = 'O') = 2
+   and not has_table_privilege('authenticated', 'public.payroll_prior_pay_evidence', 'select') and not has_function_privilege('anon', 'public.payroll_prior_pay_confirm(uuid, uuid, text)', 'execute')
+   and not has_function_privilege('anon', 'public.payroll_first_salary_list(uuid)', 'execute') then 'OK' else 'FAIL' end from f
+union all select 116, 'row 116: CEO or CTO approves a corrected last day', case when not h116 then 'NOT YET'
+  when exists (select 1 from pg_trigger where tgname = 'hr_exit_correction_notice' and tgenabled = 'O') then 'OK' else 'FAIL' end from f
+union all select 200, 'new rules switched off by the owner (empty = all on)', keys from off
+union all select 201, 'balance changes waiting without an employee notice (should be 0 after row 114)', (select case when to_regclass('public.hr_correction_notices') is null then 'NOT YET'
+  else (xpath('/row/n/text()', query_to_xml('select count(*) as n from leave_balance_change_reviews r where r.status = ''waiting'' and not exists (select 1 from hr_correction_notices x where x.kind = ''leave_balance'' and x.subject_id = r.id)', false, true, '')))[1]::text end)
+order by 1;

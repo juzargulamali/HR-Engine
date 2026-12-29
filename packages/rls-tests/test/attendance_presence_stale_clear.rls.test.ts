@@ -44,6 +44,10 @@ describe.each([
   const move = (sessionId: string) =>
     db.asUserCommit(hr.userId, async (q) => q("select hr_correct_attendance_session($1, $2, $3, 'Fictional: clocked on the wrong day')", [sessionId, D2_START, plusSeconds(D2_START, 1.5 * H)]));
 
+  // Round A decision 3 (row 114): moving a shift can lose paid time, so it is now held (hr_attendance_hold.rls.test.ts). The presence cleanup after an applied
+  // move is unchanged and is proved here with that switch off.
+  beforeAll(async () => { if (!before) await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`); });
+
   it("the Part B case: the self-clock row of the vacated date is cleared (before: it stays present / self_clock / 1.5 h)", async () => {
     const { person, sessionId } = await shift();
     expect(await record(person, "2027-01-05")).toMatchObject({ status: "present", source: "self_clock", hours: 1.5 });

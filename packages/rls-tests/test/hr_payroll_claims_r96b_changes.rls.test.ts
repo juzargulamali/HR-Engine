@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { payrollDecideSql } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, payrollDecideSql } from "../src/payrollFixtures";
 import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2, row 96 part B (QA round 2, section 2, R0E Q24/Q25/Q27): a change of the records between generating the draft,
@@ -90,6 +90,7 @@ beforeAll(async () => {
       ('${E.hand}', '2024-01-01', 5000, '{}', 'AED', true, '${U.hr}'), ('${E.fixed}', '2024-01-01', 3000, '{}', 'AED', true, '${U.hr}'),
       ('${E.late}', '2024-01-01', 2900, '{}', 'AED', true, '${U.hr}'), ('${E.exit}', '2024-01-01', 2700, '{}', 'AED', true, '${U.hr}'),
       ('${E.sched}', '2024-01-01', 2600, '{}', 'AED', true, '${U.hr}'), ('${E.staff}', '2024-01-01', 2500, '{}', 'AED', true, '${U.hr}');`);
+  await db.seed(RECORD_PAID_BEFORE);
 }, 180_000);
 afterAll(async () => { await db.teardown(); });
 

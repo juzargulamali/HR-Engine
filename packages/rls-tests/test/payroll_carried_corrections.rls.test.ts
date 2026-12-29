@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { RECORD_PAID_BEFORE } from "../src/payrollFixtures";
 
 // Late leave payroll corrections (migrations 20270126000600 and 20270126000800; correction of 24 December 2026), against a real Postgres.
 // Fictional data only. What is proved here, through the functions the app calls and through direct signed-in writes:
@@ -97,6 +98,7 @@ beforeAll(async () => {
       select e.id, '2024-01-01', 3000 + 100 * row_number() over (order by e.employee_number), '{}', 'AED', true, case when e.id = '${E.hr}' then '${U.sys}'::uuid else '${U.hr}'::uuid end
         from employees e where e.company_id in ('${CO}', '${OTHER}');
   `);
+  await db.seed(RECORD_PAID_BEFORE);
 }, 180_000);
 afterAll(async () => { await db.teardown(); });
 
