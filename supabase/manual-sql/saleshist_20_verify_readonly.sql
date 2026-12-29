@@ -14,4 +14,12 @@ union all select 5, 'asking for approval records a withdrawn request on the time
 union all select 6, 'signed-in users can still ask for approval; anon cannot',
        case when has_function_privilege('authenticated', 'public.crm_quote_request_approval(uuid)', 'execute')
                  and not has_function_privilege('anon', 'public.crm_quote_request_approval(uuid)', 'execute') then 'OK' else 'WRONG PRIVILEGES' end
+-- Catalogue only: the sequence is found through the id column it belongs to; no number is read or used.
+union all select 7, 'the history id counter is closed to PUBLIC, anon and signed-in users',
+       coalesce((select case when exists (select 1 from unnest(array['public', 'anon', 'authenticated']) as who(r) where has_sequence_privilege(who.r, s.oid, 'usage, select, update'))
+                             then 'WRONG PRIVILEGES' else 'OK' end
+                   from pg_attribute a
+                   join pg_depend d on d.refclassid = 'pg_class'::regclass and d.refobjid = a.attrelid and d.refobjsubid = a.attnum and d.classid = 'pg_class'::regclass and d.deptype = 'i'
+                   join pg_class s on s.oid = d.objid and s.relkind = 'S'
+                  where a.attrelid = to_regclass('public.crm_file_request_history') and a.attname = 'id'), 'COUNTER NOT CONFIRMED')
 order by 1;

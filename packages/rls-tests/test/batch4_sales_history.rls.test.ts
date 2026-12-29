@@ -12,6 +12,16 @@ const pack = (f: string) => readFileSync(path.join(__dirname, "../../../supabase
 const id = () => randomUUID();
 const CO = id(), OTHER = id();
 const U = { founder: id(), sara: id(), omar: id(), outsider: id() };
+const SEQUENCE = "public.crm_file_request_history_id_seq";
+const VERIFIED = [
+  [1, "history table exists with row security", "OK"],
+  [2, "signed-in users can read it (under row security) and cannot write it; anon has nothing", "OK"],
+  [3, "the recording trigger is on the checklist and enabled", "OK"],
+  [4, "the recording function cannot be called by a person", "OK"],
+  [5, "asking for approval records a withdrawn request on the timeline", "OK"],
+  [6, "signed-in users can still ask for approval; anon cannot", "OK"],
+  [7, "the history id counter is closed to PUBLIC, anon and signed-in users", "OK"],
+];
 
 describe("Sales file and approval history", () => {
   const db = new RlsTestDatabase();
@@ -53,16 +63,23 @@ describe("Sales file and approval history", () => {
     before = (await admin<{ h: string }>(`select md5((select string_agg(r::text, ',' order by r.id) from crm_file_requests r) || (select string_agg(a::text, ',' order by a.id) from crm_approvals a) || (select count(*) from crm_opportunity_events)::text) h`))[0]!.h;
     const pre = (await db.seed(pack("saleshist_00_preflight_readonly.sql"))).rows as { row_no: number; result: string }[];
     preexisting = pre.map((r) => r.result).join("|");
+    // A hosted project's default privileges give every new sequence to these roles (simulated here; tables and functions keep the fixtures' own rights).
+    await db.seed(`alter default privileges in schema public grant all on sequences to anon, authenticated, service_role`);
     await db.applyMigration(MIGRATION);
     await db.applyMigration(MIGRATION);
   }, 240_000);
   afterAll(async () => { await db.teardown(); });
 
+  const verify = async () => ((await db.seed(pack("saleshist_20_verify_readonly.sql"))).rows as { row_no: number; check_name: string; result: string }[]).map((r) => [r.row_no, r.check_name, r.result]);
+  /** Effective rights on the history counter; PUBLIC's own count towards every role. */
+  const counterRights = () => admin<{ r: string; usage: boolean; read: boolean; write: boolean }>(`select r, has_sequence_privilege(r, '${SEQUENCE}', 'usage') as usage, has_sequence_privilege(r, '${SEQUENCE}', 'select') as read, has_sequence_privilege(r, '${SEQUENCE}', 'update') as write from unnest(array['public', 'anon', 'authenticated']) as t(r) order by 1`);
+  const CLOSED = ["anon", "authenticated", "public"].map((r) => ({ r, usage: false, read: false, write: false }));
+
   it("upgrades populated data without rewriting or inventing anything, and the owner pack verifies", async () => {
     expect(preexisting).toBe("OK|false|1|1");
     expect((await admin<{ h: string }>(`select md5((select string_agg(r::text, ',' order by r.id) from crm_file_requests r) || (select string_agg(a::text, ',' order by a.id) from crm_approvals a) || (select count(*) from crm_opportunity_events)::text) h`))[0]!.h).toBe(before);
     expect(await admin(`select 1 from crm_file_request_history`)).toEqual([]);
-    expect(((await db.seed(pack("saleshist_20_verify_readonly.sql"))).rows as { result: string }[]).map((r) => r.result)).toEqual(["OK", "OK", "OK", "OK", "OK", "OK"]);
+    expect(await verify()).toEqual(VERIFIED);
   });
 
   it("O3: link, Needs revision, replacement and removal keep the earlier file, who and when; a repeat or a refusal adds nothing", async () => {
@@ -128,5 +145,41 @@ describe("Sales file and approval history", () => {
     await db.applyMigration(MIGRATION);
     await save("Old row", "received", fileB);
     expect(Number(await count())).toBe(Number(kept) + 1);
+  });
+
+  it("the history counter is closed; an authorised change still records once; the verifier tells the open state apart and reapplying closes it without touching rows or numbering", async () => {
+    const entries = () => admin<{ id: string; line: string }>(`select id::text, h::text as line from crm_file_request_history h order by id`);
+    const position = async () => (await admin<{ v: string }>(`select last_value::text as v from ${SEQUENCE}`))[0]!.v;
+    expect(await counterRights()).toEqual(CLOSED);
+    await add("Counter");
+    const seen = await row("Counter");
+    await save("Counter", "received", fileA);
+    await commit(U.sara, `select crm_file_request_save('${seen.id}', ${seen.revision}, 'received', null, '${fileA}')`); // retried after a lost reply
+    const recorded = [{ action: "linked", file_id: fileA, previous_file_id: null, actor_id: U.sara, state_after: "received" }];
+    expect(await history("Counter")).toEqual(recorded);
+    expect((await as(U.omar, `select id from crm_file_request_history where request_label = 'Counter'`)).length).toBe(1);
+    await expect(commit(U.founder, `delete from crm_file_request_history`)).rejects.toThrow(/permission denied/);
+    await expect(as(U.sara, `select nextval('${SEQUENCE}')`)).rejects.toThrow(/permission denied/);
+
+    const rows = await entries(); const at = await position();
+    await db.seed(`grant all on sequence ${SEQUENCE} to anon, authenticated`); // as it was before the restriction
+    expect(await verify()).toEqual([...VERIFIED.slice(0, 6), [7, VERIFIED[6]![1], "WRONG PRIVILEGES"]]);
+    expect(await position()).toBe(at); // the check reads nothing from the counter
+    await db.applyMigration(MIGRATION);
+    expect(await counterRights()).toEqual(CLOSED);
+    expect(await verify()).toEqual(VERIFIED);
+    expect(await entries()).toEqual(rows);
+    expect(await position()).toBe(at);
+
+    await db.seed(pack("saleshist_90_rollback.sql"));
+    expect(await counterRights()).toEqual(CLOSED);
+    expect(await entries()).toEqual(rows);
+    await db.applyMigration(MIGRATION);
+    await save("Counter", "needs_revision", null, U.founder);
+    const after = await entries();
+    expect(after.slice(0, rows.length)).toEqual(rows);
+    expect(after).toHaveLength(rows.length + 1);
+    expect(Number(after.at(-1)!.id)).toBeGreaterThan(Number(rows.at(-1)!.id));
+    expect(await counterRights()).toEqual(CLOSED);
   });
 });

@@ -8,6 +8,11 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-29 (Row 107: history id counter closed to application roles) | follow-up to merged PR #150 (`29a964c6`) | `20270126001900` edited while not installed; no new migration
+* The counter behind `crm_file_request_history.id` is no longer usable or readable by PUBLIC, anon or signed-in users. Recording, reading the history, the checklist save and quotation approval are unchanged; identity numbering and existing rows are untouched on re-run.
+* `saleshist_20_verify_readonly.sql` adds row 7 for the counter (catalogue only). Preflight and recovery files unchanged.
+* **Status:** local, not pushed; required CI not run; hosted not installed, verification pending; Production not verified. PR #150 itself is merged, which supersedes the "not pushed" wording of the two entries below (kept as written).
+
 ### 2026-12-29 (Batch 4 pause and resume of exit processing) | PR #150 (draft; not pushed) | **owner packs only: no migration or app change**
 * Before: the only switch-off (`hrb1_r93_90`) replaced the access helpers, removing the exit cutoff, rehire-review and (row 109) internship holds while in force, and had no safe way back from row 105 on.
 * Now: `hrb1_r93_91` / `_92` pause and resume automatic exit processing on the schema through row 111 only, leaving those holds in place; they act only on exactly recognised definitions. `hrb1_r93_90` refuses from row 105 on. `hrb1_r93_20` row 1 distinguishes PAUSED, an unsupported switch-off and a lost row 105 exit preview. The row 105, 108 and 109 preflights stop while processing is off.
