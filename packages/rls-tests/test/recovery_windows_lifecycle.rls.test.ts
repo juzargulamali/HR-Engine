@@ -548,7 +548,7 @@ describe("Recovery windows — approvals, corrections, ledger, access", () => {
       // another recording for the same person that the first would overlap
       await seedSessions(person, [{ start: plusSeconds(SAT, 10 * H), end: plusSeconds(SAT, 12 * H) }]);
       await asFails(hr1, "select hr_correct_attendance_session($1, $2, $3, 'x')", [session!.id, SAT, plusSeconds(SAT, 11 * H)], /overlaps another recorded work segment/);
-      await asFails(hr1, "select hr_add_missing_attendance($1, $2, $3, 'office', null, null, 'x')", [person.employeeId, plusSeconds(SAT, 11 * H), plusSeconds(SAT, 13 * H)], /overlaps another recorded work segment/);
+      await asFails(hr1, "select hr_add_missing_attendance($1, $2, $3, 'office', null, null, 'x')", [person.employeeId, plusSeconds(SAT, 11 * H), plusSeconds(SAT, 13 * H)], /already recorded and overlaps these times/);
     });
 
     it("'Add missing attendance' is recorded by HR, needs a reason, never looks like a live clock-in, and is calculated like any evidence", async () => {
