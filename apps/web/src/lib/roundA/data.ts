@@ -19,7 +19,7 @@ export const parseHrFinalLeave = (v: unknown): HrFinalLeave[] | null => {
 export interface CorrectionNotice {
   id: string; revision: number; kind: "leave_balance" | "attendance" | "exit_date"; employee_name: string; mine: boolean | null; reason: string | null; effect: string;
   adverse: boolean; effective: boolean; status: string; changed_by: string | null; changed_at: string; response_note: string | null; response_suggestion: string | null;
-  resolution_note: string | null; resolved_by: string | null; can_withdraw?: boolean; subject_id?: string; facts?: { by: string | null; note: string }[]; can_apply?: boolean | null; can_add_facts?: boolean | null; can_respond: boolean | null; can_record_answer: boolean | null; can_resolve: boolean; can_refer: boolean | null;
+  resolution_note: string | null; resolved_by: string | null; old?: Obj | null; new?: Obj | null; time_zone?: string | null; work_date?: string | null; change_kind?: string | null; superseded?: boolean; can_withdraw?: boolean; subject_id?: string; facts?: { by: string | null; note: string }[]; can_apply?: boolean | null; can_add_facts?: boolean | null; can_respond: boolean | null; can_record_answer: boolean | null; can_resolve: boolean; can_refer: boolean | null;
 }
 export const parseCorrectionNotices = (v: unknown): CorrectionNotice[] | null => {
   const rows = list<Obj>(v, ["id", "kind", "effect", "status", "employee_name"]);
@@ -49,10 +49,16 @@ export const parseAttentionItems = (v: unknown): AttentionItem[] | null => list<
 export interface AttendanceGap {
   id: string; employee_name: string; work_date: string; from_time: string; to_time: string; work_mode: string; project_name: string | null; facts: string; status: string;
   reviewer_name: string | null; reviewer_role: string; route_note: string | null; reviewer_answer: string | null; resolution_note: string | null; mine: boolean | null; can_respond: boolean | null; can_resolve: boolean;
+  next_names?: string[] | null; next_role?: string | null;
 }
 export const parseAttendanceGaps = (v: unknown): AttendanceGap[] | null => list<Obj>(v, ["id", "employee_name", "work_date", "status", "reviewer_role"]) as unknown as AttendanceGap[] | null;
 const GAP_ROLE: Record<string, string> = { site_lead: "Site lead", project_manager: "Project Manager", line_manager: "Line manager", hr: "HR" };
-/** Who it is waiting for, by name and role where one person is assigned. */
-export const gapWaiting = (g: AttendanceGap): string =>
-  g.status === "waiting_reviewer" ? `Waiting for ${g.reviewer_name ?? "the assigned person (name not available)"} · ${GAP_ROLE[g.reviewer_role] ?? "Reviewer"}`
-    : g.status === "waiting_hr" ? "Waiting for HR" : g.status === "recorded" ? "Recorded by HR" : "Declined by HR";
+/** Who is next, by name and role, and what they do. "Could not check" and "nobody available" are said as such. */
+export const gapWaiting = (g: AttendanceGap): string => {
+  if (g.status === "recorded") return "Recorded by HR";
+  if (g.status === "declined") return "Declined by HR";
+  if (!Array.isArray(g.next_names) || !g.next_role) return "We could not check who is next. Reload the page.";
+  const role = GAP_ROLE[g.next_role] ?? "Reviewer";
+  if (g.next_names.length === 0) return g.next_role === "hr" ? "No HR Admin is available to decide this. Someone with authority has to assign one." : `No ${role} is available.`;
+  return `Waiting for ${g.next_names.join(" or ")} · ${role} to ${g.next_role === "hr" ? "record or decline it" : "confirm the facts"}`;
+};

@@ -2554,7 +2554,7 @@ export interface Database {
         Args: { p_employee_id: string };
         Returns: string | null;
       };
-      hr_attendance_gap_report: { Args: { p_work_date: string; p_from: string; p_to: string; p_work_mode: string; p_project_id: string | null; p_facts: string }; Returns: string };
+      hr_attendance_gap_report: { Args: { p_work_date: string; p_from: string; p_to: string; p_work_mode: string; p_project_id: string | null; p_facts: string }; Returns: unknown };
       hr_attendance_gap_respond: { Args: { p_id: string; p_confirm: boolean; p_note: string | null }; Returns: string };
       hr_attendance_gap_resolve: { Args: { p_id: string; p_record: boolean; p_note: string }; Returns: string };
       hr_attendance_gap_list: { Args: never; Returns: unknown };
@@ -2562,11 +2562,11 @@ export interface Database {
       hr_record_attendance_register_reviewed: { Args: { p_work_date: string; p_rows: unknown }; Returns: { attendance_employee_id: string; held: boolean; credited: boolean; reversed: boolean; needs_policy_review: boolean; unchanged: boolean }[] };
       hr_remove_attendance_reviewed: { Args: { p_record_id: string; p_reason: string }; Returns: string };
       hr_correct_attendance_reviewed: { Args: { p_session_id: string; p_clock_in_at: string; p_clock_out_at: string; p_reason: string }; Returns: string };
-      hr_attendance_change_apply: { Args: { p_change_id: string }; Returns: string };
-      hr_attendance_change_withdraw: { Args: { p_change_id: string }; Returns: string };
+      hr_attendance_change_apply: { Args: { p_change_id: string; p_notice_id: string; p_revision: number }; Returns: string };
+      hr_attendance_change_withdraw: { Args: { p_change_id: string; p_notice_id: string; p_revision: number }; Returns: string };
       hr_correction_add_facts: { Args: { p_notice_id: string; p_revision: number; p_note: string }; Returns: undefined };
       payroll_first_salary_list: { Args: { p_run_id: string }; Returns: unknown };
-      payroll_prior_pay_confirm: { Args: { p_run_id: string; p_employee_id: string; p_evidence_ref: string }; Returns: undefined };
+      payroll_prior_pay_confirm: { Args: { p_run_id: string; p_employee_id: string; p_terms_key: string; p_period_start: string; p_evidence_ref: string }; Returns: undefined };
       payroll_first_salary_check: { Args: { p_run_id: string; p_employee_id: string; p_terms_key: string; p_base_salary: number; p_currency: string; p_effective_from: string; p_evidence_ref: string; p_proration_reason: string | null }; Returns: undefined };
       hr_run_reminders: { Args: { p_now?: string }; Returns: unknown };
       hr_attention_items: { Args: Record<string, never>; Returns: unknown };

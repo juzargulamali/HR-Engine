@@ -41,7 +41,7 @@ export function FirstSalaryForm({ runId, row }: { runId: string; row: FirstSalar
 }
 
 /** Only where the recorded history cannot tell: Finance says what shows this person was already paid. It records history, not a salary check. */
-export function PaidBeforeForm({ runId, employeeId, name }: { runId: string; employeeId: string; name: string }) {
+export function PaidBeforeForm({ runId, employeeId, name, termsKey, periodStart }: { runId: string; employeeId: string; name: string; termsKey: string; periodStart: string }) {
   const [state, submit, pending] = useSafeForm(confirmPaidBefore, "this record");
   const [evidence, setEvidence] = useState("");
   return (
@@ -50,6 +50,8 @@ export function PaidBeforeForm({ runId, employeeId, name }: { runId: string; emp
       <form onSubmit={submit} className="space-y-2 pt-2">
         <input type="hidden" name="runId" value={runId} />
         <input type="hidden" name="employeeId" value={employeeId} />
+        <input type="hidden" name="termsKey" value={termsKey} />
+        <input type="hidden" name="periodStart" value={periodStart} />
         <div className="space-y-1">
           <Label htmlFor={`paid-${employeeId}`}>What shows it (for example an earlier payslip or bank record)</Label>
           <Input id={`paid-${employeeId}`} name="evidenceRef" required value={evidence} onChange={(e) => setEvidence(e.target.value)} />

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { reportAttendanceGap } from "@/lib/actions/roundA";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,6 +43,7 @@ export function ReportGapForm({ projects }: { projects: { id: string; name: stri
         <Label htmlFor="gap-facts">What you were working on</Label>
         <Textarea required maxLength={1000} {...bind("facts")} />
         {state.error ? <p role="alert" className="text-sm text-destructive">{state.error}</p> : null}
+        {state.conflict ? <Link href="/approvals" className="inline-flex min-h-11 items-center text-sm text-accent underline underline-offset-2">Open the report you already sent</Link> : null}
         {state.done ? <p role="status" className="text-sm text-muted-foreground">{state.done}</p> : null}
         <Button type="submit" className="min-h-11 w-full sm:w-auto" disabled={pending}>{pending ? "Saving…" : "Report it"}</Button>
       </form>

@@ -257,7 +257,7 @@ describe.each([
         expect(await balance(person)).toBe(1);
         const { rows } = await db.seed(`select n.id, n.revision, c.id as change_id from hr_correction_notices n join hr_attendance_changes c on c.id = n.subject_id where c.employee_id = '${person.employeeId}'`);
         await asCommit(person, "select hr_correction_respond($1, $2, 'confirm')", [rows[0].id, rows[0].revision]);
-        await asCommit(hr, "select hr_attendance_change_apply($1)", [rows[0].change_id]);
+        await asCommit(hr, "select hr_attendance_change_apply($1, $2, $3)", [rows[0].change_id, rows[0].id, rows[0].revision]);
         await approve((await requests(person)).find((r) => r.event_type === "window_reduction")!.id);
         expect(await balance(person)).toBe(0.5);
         expect(await reviewed(7)).toBe("applied");

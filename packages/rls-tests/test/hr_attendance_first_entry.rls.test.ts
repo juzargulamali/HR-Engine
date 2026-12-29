@@ -58,9 +58,14 @@ const downstream = async (date: string) => {
 const confirmAndApply = async (date: string) => {
   const n = (await notices("emp", date)).find((x) => !x.effective)!;
   await as("emp", `select hr_correction_respond('${n.id}', ${n.revision}, 'confirm')`);
-  await as("hr", `select hr_attendance_change_apply('${(await change(date)).id}')`);
+  await as("hr", `select hr_attendance_change_apply(${await ref((await change(date)).id)})`);
 };
 
+/** The revision on screen travels with Apply and Withdraw: the latest notice of this proposal. */
+const ref = async (changeId: string) => {
+  const [n] = await read(`select id, revision from hr_correction_notices where subject_id = '${changeId}' order by revision desc limit 1`);
+  return `'${changeId}', '${n!.id}', ${n!.revision}`;
+};
 describe("first entries", () => {
   it("an absence on a scheduled day with no approved leave is held: no entry exists and nothing downstream moves until confirmed, then HR records it once", async () => {
     const before = await downstream("2026-03-02");
@@ -91,8 +96,8 @@ describe("first entries", () => {
     expect((await notices("lead", "2026-03-14"))[0]).toMatchObject({ status: "disputed", can_add_facts: true, can_resolve: false, can_apply: false });
     expect(await notices("pm", "2026-03-14")).toHaveLength(0);
     await as("lead", `select hr_correction_add_facts('${n.id}', ${n.revision}, 'They were on the crew until six')`);
-    await refused("lead", `select hr_attendance_change_apply('${(await change("2026-03-14")).id}')`);
-    await refused("hr", `select hr_attendance_change_apply('${(await change("2026-03-14")).id}')`, /not confirmed/);
+    await refused("lead", `select hr_attendance_change_apply(${await ref((await change("2026-03-14")).id)})`);
+    await refused("hr", `select hr_attendance_change_apply(${await ref((await change("2026-03-14")).id)})`, /not confirmed/);
     expect(await entry("2026-03-14")).toBeUndefined();
   });
 
@@ -167,7 +172,7 @@ describe("register corrections with Recovery behind them, hold on", () => {
     expect(await entry("2026-03-23")).toBeTruthy();
     const n = (await notices("emp", "2026-03-23")).find((x) => !x.effective)!;
     await as("emp", `select hr_correction_respond('${n.id}', ${n.revision}, 'confirm')`);
-    await as("hr", `select hr_attendance_change_apply('${(await change("2026-03-23")).id}')`);
+    await as("hr", `select hr_attendance_change_apply(${await ref((await change("2026-03-23")).id)})`);
     expect(await entry("2026-03-23")).toBeUndefined();
 
     await as("hr", save("2026-03-28", "present", 8, ""));

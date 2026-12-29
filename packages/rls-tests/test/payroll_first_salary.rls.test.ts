@@ -142,10 +142,34 @@ describe("first salary check in the payroll review", () => {
     const rows = await list(U.fin, july);
     expect(rows.find((r) => r.employee_id === delayed)).toMatchObject({ history_unclear: false });
     expect(rows.find((r) => r.employee_id === before)).toMatchObject({ history_unclear: true });
-    const confirm = (who: string, e: string) => as(who, `select payroll_prior_pay_confirm($1, $2, 'Fictional 2029 bank statement')`, [july, e]);
+    // the form carries what was on screen: the employment period and the terms
+    const shown = async (e: string) => (await list(U.fin, july)).find((r) => r.employee_id === e)!;
+    const send = (who: string, e: string, row: { terms_key: string; period_start: string }) =>
+      as(who, `select payroll_prior_pay_confirm($1, $2, $3, $4, 'Fictional 2029 bank statement')`, [july, e, row.terms_key, row.period_start]);
+    const confirm = async (who: string, e: string) => send(who, e, await shown(e));
     await expect(confirm(U.fin, delayed)).rejects.toThrow(/history covers this period/);
     await expect(confirm(U.hr, before)).rejects.toThrow(/Only Finance/);
-    await confirm(U.fin, before);
+    const old = await shown(before);
+    const stored = async () => (await admin(`select 1 from payroll_prior_pay_evidence where employee_id = '${before}'`)).length;
+    // rehired (a new employment period) after the form was opened
+    await db.seed(`update employees set hire_date = '2029-05-01' where id = '${before}'`);
+    await expect(send(U.fin, before, old)).rejects.toThrow(/changed after you opened it/);
+    await db.seed(`update employees set hire_date = '2019-03-01' where id = '${before}'`);
+    // converted after the form was opened
+    await db.seed(`set session_replication_role = replica; insert into internship_cases (employee_id, company_id, kind, status, recommended_by, recommended_note, effective_date, applied_at)
+      values ('${before}', '${C}', 'convert', 'applied', '${U.hr}', 'Fictional conversion', '2029-07-01', now()); set session_replication_role = origin;`);
+    await expect(send(U.fin, before, old)).rejects.toThrow(/changed after you opened it/);
+    await db.seed(`set session_replication_role = replica; delete from internship_cases where employee_id = '${before}'; set session_replication_role = origin;`);
+    // new pay terms after the form was opened
+    await db.seed(`insert into compensation_details (employee_id, effective_from, base_salary, currency, is_current, created_by) values ('${before}', '2030-07-01', 2200, 'AED', false, '${U.hr}')`);
+    await expect(send(U.fin, before, old)).rejects.toThrow(/changed after you opened it/);
+    expect(await stored()).toBe(0);
+    await db.seed(`set session_replication_role = replica; delete from compensation_details where employee_id = '${before}' and base_salary = 2200; set session_replication_role = origin;`);
+    await expect(as(U.fin, `select payroll_prior_pay_confirm($1, $2, 'Older page')`, [july, before])).rejects.toThrow(/does not exist/);
+    const fresh = await shown(before);
+    await send(U.fin, before, fresh);
+    await send(U.fin, before, fresh);
+    expect(await stored()).toBe(1);
     expect((await list(U.fin, july)).map((r) => r.employee_id)).not.toContain(before);
     expect(await admin(`select 1 from payroll_first_salary_checks where employee_id = '${before}'`)).toHaveLength(0);
   });
@@ -188,6 +212,29 @@ describe("first salary check in the payroll review", () => {
     const last = await step(sep, 2);
     await db.seed(`update approvals set approver_id = '${cto}' where id = '${last.id}'`);
     await expect(decidePayrollStep(db, cto, last.id)).rejects.toThrow(/another CEO or CTO decides it|You checked a first salary/);
+  });
+
+  it("a covering CEO or CTO who records that someone was paid before cannot also give that run its final decision; another one can", async () => {
+    const e = randomUUID(), cover = randomUUID();
+    await db.seed(`insert into auth.users (id, email) values ('${cover}', '${cover}@example.test'); update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Second Cover' where id = '${cover}';
+      insert into user_roles (user_id, role) values ('${cover}', 'cto'); insert into user_roles (user_id, role, company_id) values ('${cover}', 'finance', '${C}');
+      insert into employees (id, employee_number, company_id, country_code, first_name, last_name, hire_date) values ('${e}', 'F-8', '${C}', 'AE', 'Fictional', 'Longserving', '2019-03-01');
+      insert into compensation_details (employee_id, effective_from, base_salary, currency, is_current, created_by, created_at) values ('${e}', '2019-03-01', 1900, 'AED', true, '${U.hr}', '2019-03-01')`);
+    const oct = await newRun(10);
+    const row = (await list(cover, oct)).find((r) => r.employee_id === e)! as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(row).toMatchObject({ history_unclear: true, can_check: true });
+    await as(cover, `select payroll_prior_pay_confirm($1, $2, $3, $4, 'Fictional 2029 bank statement')`, [oct, e, row.terms_key, row.period_start]);
+    for (const r of await list(U.fin, oct)) if (!(r as Record<string, unknown>).checked_at) await as(U.fin, `select payroll_first_salary_check($1, $2, $3, $4, 'AED', $5, 'Fictional offer', 'Fictional')`,
+      [oct, r.employee_id, r.terms_key, r.terms.base_salary, r.terms.effective_from]);
+    await as(U.hr, `select submit_payroll_run($1)`, [oct]);
+    const first = await step(oct, 1);
+    await decidePayrollStep(db, first.approver_id, first.id);
+    const last = await step(oct, 2);
+    await db.seed(`update approvals set approver_id = '${cover}' where id = '${last.id}'`);
+    await expect(decidePayrollStep(db, cover, last.id)).rejects.toThrow(/another CEO or CTO decides it/);
+    await db.seed(`update approvals set approver_id = '${U.ceo}' where id = '${last.id}'`);
+    await decidePayrollStep(db, U.ceo, last.id);
+    expect((await admin(`select status::text as s from payroll_export_runs where id = '${oct}'`))[0]).toEqual({ s: "approved" });
   });
 
   it("switched off, approvals behave as before", async () => {

@@ -5,6 +5,8 @@ import { LoadError } from "@/components/workspace/states";
 import { leaveTypeLabel } from "@/lib/leave/type-label";
 import { logServerError } from "@/lib/log";
 import { NOTICE_STATUS, gapWaiting, parseAttendanceGaps, type AttendanceGap, parseCorrectionNotices, parseHrFinalLeave, parsePayProgress, parseAttentionItems, waitingSince, type AttentionItem, type CorrectionNotice, type HrFinalLeave, type PayProgress } from "@/lib/roundA/data";
+import { NoticeComparison } from "./notice-comparison";
+import { localDateTime } from "@/lib/roundA/comparison";
 import { DecisionButtons } from "./decision-buttons";
 import { ApplyChangeForm, WithdrawChangeForm, AuthorisePayForm, FactsForm, CorrectionAnswerForm, CorrectionReviewForm, GapAnswerForm } from "./round-a-controls";
 
@@ -47,7 +49,7 @@ export function attentionNext(r: AttentionItem): { words: string; href?: string;
   if (r.problem === "calendar_missing") return { words: `An HR Admin for ${r.country} confirms the working calendar; the age is then counted from the original date.`, href: "/holidays", link: "Open Holidays" };
   if (r.problem === "no_reviewer") {
     if (r.kind === "record_change") return { words: "The employee cannot answer in the app. Record their written answer below, with its evidence." };
-    if (r.kind === "attendance_report") return { words: "The person asked to confirm has no active account. Record or decline the report below." };
+    if (r.kind === "attendance_report") return { words: "Nobody can confirm the facts of this report, so it is with HR. Record or decline it below." };
     return { words: "No active reviewer holds this step. A System Administrator restores the account or arranges authorised cover.", href: "/people-access", link: "Open people and access" };
   }
   if (r.kind === "payroll") return { words: "Ask the named reviewer, or arrange authorised cover.", href: `/payroll/${r.ref_id}`, link: "Open the run" };
@@ -174,6 +176,7 @@ export function RoundASections({ load }: { load: RoundALoad }) {
                   <p>{g.facts}</p>
                   <p className="text-muted-foreground">{gapWaiting(g)}</p>
                   {g.route_note ? <p className="text-warning">{g.route_note}</p> : null}
+                  {g.reviewer_answer?.startsWith("Not confirmed") ? <p className="text-warning">The reviewer did not confirm this report.</p> : null}
                   {g.reviewer_answer ? <p><span className="text-muted-foreground">Answer: </span>{g.reviewer_answer}</p> : null}
                   {g.resolution_note ? <p><span className="text-muted-foreground">HR: </span>{g.resolution_note}</p> : null}
                   {g.can_respond ? <GapAnswerForm gapId={g.id} canRespond /> : g.can_resolve ? <GapAnswerForm gapId={g.id} canRespond={false} /> : null}
@@ -200,15 +203,16 @@ export function CorrectionNotices({ load }: { load: Load<CorrectionNotice> }) {
         <ul className="space-y-4">
           {load.rows.map((n) => (
             <li key={n.id} id={`change-${n.id}`} className="scroll-mt-16 space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
-              <p><strong>{n.mine ? "Your record" : n.employee_name}</strong> <span className="text-muted-foreground">· changed by {n.changed_by ?? "HR"} on {n.changed_at.slice(0, 10)}</span></p>
+              <p><strong>{n.mine ? "Your record" : n.employee_name}</strong> <span className="text-muted-foreground">· {n.effective ? "changed" : "proposed"} by {n.changed_by ?? "HR"} on {localDateTime(n.changed_at, n.time_zone)}</span></p>
               <p>{n.effect}</p>
+              <NoticeComparison notice={n} />
               {n.reason ? <p><span className="text-muted-foreground">Reason: </span>{n.reason}</p> : null}
               <p className="text-muted-foreground">{NOTICE_STATUS[n.status] ?? n.status}{n.resolved_by ? ` · decided by ${n.resolved_by}` : ""}</p>
               {n.response_note ? <p><span className="text-muted-foreground">Concern: </span>{n.response_note}{n.response_suggestion ? ` Suggested: ${n.response_suggestion}` : ""}</p> : null}
               {n.resolution_note ? <p><span className="text-muted-foreground">Outcome: </span>{n.resolution_note}</p> : null}
               {(n.facts ?? []).map((f, i) => <p key={i}><span className="text-muted-foreground">Facts from {f.by ?? "a colleague"}: </span>{f.note}</p>)}
-              {n.can_apply && n.subject_id ? <ApplyChangeForm changeId={n.subject_id} /> : null}
-              {n.can_withdraw && n.subject_id ? <WithdrawChangeForm changeId={n.subject_id} /> : null}
+              {n.can_apply && n.subject_id ? <ApplyChangeForm changeId={n.subject_id} noticeId={n.id} revision={n.revision} /> : null}
+              {n.can_withdraw && n.subject_id ? <WithdrawChangeForm changeId={n.subject_id} noticeId={n.id} revision={n.revision} /> : null}
               {n.can_add_facts ? <FactsForm noticeId={n.id} revision={n.revision} /> : null}
               {n.can_respond || n.can_record_answer ? <CorrectionAnswerForm noticeId={n.id} revision={n.revision} offline={!!n.can_record_answer} /> : null}
               {(n.can_resolve || n.can_refer) && (n.status === "disputed" || n.status === "needs_review" || n.status === "referred" || (n.adverse && !n.effective)) ? (

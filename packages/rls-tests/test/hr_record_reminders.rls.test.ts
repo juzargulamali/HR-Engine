@@ -80,14 +80,28 @@ describe("record reminders", () => {
     await db.seed(`update hr_correction_notices set status = 'withdrawn' where id = '${id}'`);
   });
 
-  it("an undeliverable reminder is not marked sent and goes out on a later run; a superseded or closed case is never chased", async () => {
+  it("an unreachable recipient at 48 hours leaves no mark; restoring them alone delivers exactly one on the next pass", async () => {
+    const p = await person();
+    const id = await create(p, "2027-07-05 10:00+04");
+    const mark = async () => (await read(`select (select reminded_at is not null from hr_correction_notices where id = '${id}') as marked, (select count(*)::int from hr_reminder_log where key = 'notice48:${id}') as logged`))[0];
+    await db.seed(`update profiles set is_active = false where id = '${p.userId}'`);
+    await run("'2027-07-07 10:00+04'");
+    expect([await mark(), await sent(p, "correction_reminder")]).toEqual([{ marked: false, logged: 0 }, 0]);
+    await db.seed(`update profiles set is_active = true where id = '${p.userId}'`);
+    await run("'2027-07-07 12:00+04'");
+    await run("'2027-07-07 13:00+04'");
+    expect([await mark(), await sent(p, "correction_reminder")]).toEqual([{ marked: true, logged: 1 }, 1]);
+  });
+
+  it("still retried after the case moves to review while the answer is owed; a superseded or closed version is never chased", async () => {
     const p = await person();
     const id = await create(p, "2027-07-05 10:00+04");
     await db.seed(`update profiles set is_active = false where id = '${p.userId}'`);
-    await run("'2027-07-07 11:00+04'");
+    await run("'2027-07-12 10:00+04'");
+    expect(await status(id)).toBe("needs_review");
     await db.seed(`update profiles set is_active = true where id = '${p.userId}'`);
-    await db.seed(`update hr_correction_notices set reminded_at = null where id = '${id}' and not exists (select 1 from hr_reminder_log where key = 'notice48:${id}')`);
-    await run("'2027-07-07 12:00+04'");
+    await run("'2027-07-13 10:00+04'");
+    await run("'2027-07-14 10:00+04'");
     expect(await sent(p, "correction_reminder")).toBe(1);
     const q = await person();
     const old = await create(q, "2027-07-05 10:00+04");
@@ -176,6 +190,25 @@ describe("record reminders", () => {
     expect((await attention(hr)).find((r) => r.ref_id === uuid(21))).toBeUndefined();
   });
 
+  it("a leave step whose calendar cannot be counted is flagged once, and recovers its true age without a second flag or a decision", async () => {
+    const staff = await person("PL");
+    const boss = await fx.newPerson(COMPANY_AE, "AE", ["line_manager"]);
+    await step(uuid(31), staff, boss, "(now() - interval '30 days')", "(current_date + 60)");
+    await db.seed(`delete from policy_versions where country_code = 'PL' and policy_type = 'leave_rules';
+      insert into policy_versions (country_code, policy_type, version_no, status, effective_from, payload, created_by) values ('PL', 'leave_rules', 101, 'active', '2020-01-01', '{}'::jsonb, '${hr.userId}')`);
+    const item = async () => (await attention(hr)).find((r) => r.ref_id === uuid(31));
+    expect(await item()).toMatchObject({ problem: "calendar_missing", working_days: null });
+    const flags = async () => (await read(`select count(*)::int as n from hr_reminder_log where key like 'step4:%' and key = 'step4:' || (select id from approvals where entity_id = '${uuid(31)}')`))[0]!.n;
+    await run("now()");
+    await run("now()");
+    expect(await flags()).toBe(1);
+    await db.seed(`delete from policy_versions where country_code = 'PL' and policy_type = 'leave_rules'`);
+    await run("now()");
+    expect((await item())!.working_days).toBeGreaterThanOrEqual(10);
+    expect(await item()).toMatchObject({ problem: "overdue" });
+    expect([await flags(), (await read(`select decision from approvals where entity_id = '${uuid(31)}'`))[0]!.decision]).toEqual([1, "pending"]);
+  });
+
   it("imminent leave and a month whose payroll is open surface before the ordinary two and four days", async () => {
     const staff = await person();
     const boss = await fx.newPerson(COMPANY_AE, "AE", ["line_manager"]);
@@ -194,6 +227,7 @@ describe("record reminders", () => {
       set session_replication_role = origin`);
     expect((await attention(hr)).find((r) => r.ref_id === uuid(25))).toMatchObject({ kind: "payroll", problem: "urgent" });
     const reminded = await sent(fin, "approval_reminder");
+    await run("now()");
     await run("now()");
     expect(await sent(fin, "approval_reminder")).toBe(reminded + 1);
     expect((await read(`select decision from approvals where entity_id = '${uuid(25)}'`))[0]!.decision).toBe("pending");

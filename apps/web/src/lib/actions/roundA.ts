@@ -3,16 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { gapWaiting, parseAttendanceGaps } from "@/lib/roundA/data";
 
-export type RoundAState = { error: string | null; done: string | null; stale?: boolean };
+export type RoundAState = { error: string | null; done: string | null; stale?: boolean; conflict?: boolean };
 
 const id = z.string().uuid();
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = z.string().trim().max(1000).optional();
 const revision = z.coerce.number().int().positive();
 const refresh = () => { revalidatePath("/approvals"); revalidatePath("/leave"); revalidatePath("/payroll"); };
 // A refusal does not re-render the list: the item the person answered would leave the page together with the reason. They read it, then reload.
 const answer = (error: { message: string; hint?: string } | null, done: string): RoundAState => {
-  if (error) return { error: error.message, done: null, stale: error.hint === "notice_revision_changed" };
+  if (error) return { error: error.message, done: null, stale: error.hint === "notice_revision_changed" || error.hint === "gap_waiting_reviewer", conflict: error.hint === "gap_already_reported" };
   refresh();
   return { error: null, done };
 };
@@ -47,9 +49,16 @@ export async function reportAttendanceGap(_prev: RoundAState, form: FormData): P
   const parsed = z.object({ workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), from: time, to: time, workMode: z.enum(["office", "wfh", "site_work", "client_meeting", "business_travel"]), projectId: z.union([id, z.literal("")]).optional(), facts: z.string().trim().min(3).max(1000) }).safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: "Give the date, start and finish times and what you were working on. Nothing was saved.", done: null };
   const d = parsed.data;
-  const { error } = await (await createClient()).rpc("hr_attendance_gap_report", { p_work_date: d.workDate, p_from: d.from, p_to: d.to, p_work_mode: d.workMode, p_project_id: d.projectId || null, p_facts: d.facts });
+  const db = await createClient();
+  const { data, error } = await db.rpc("hr_attendance_gap_report", { p_work_date: d.workDate, p_from: d.from, p_to: d.to, p_work_mode: d.workMode, p_project_id: d.projectId || null, p_facts: d.facts });
+  if (error) return answer(error, "");
   revalidatePath("/attendance-clock");
-  return answer(error, "Reported. It is not attendance until HR records it; see Approvals for who it is waiting for.");
+  const saved = isObj(data) ? data : {};
+  const listed = await db.rpc("hr_attendance_gap_list");
+  const row = parseAttendanceGaps(listed.data)?.find((g) => g.id === saved.id);
+  const next = row ? `${gapWaiting(row)}.` : "We could not check who is next; see Approvals.";
+  if (saved.replayed === true) return answer(null, `This is the report you already sent, so there is still only one. ${row?.status === "recorded" ? "HR has recorded it." : next}`);
+  return answer(null, `Reported. It is not attendance until HR records it. ${next}`);
 }
 
 export async function answerAttendanceGap(_prev: RoundAState, form: FormData): Promise<RoundAState> {
@@ -65,12 +74,13 @@ export async function answerAttendanceGap(_prev: RoundAState, form: FormData): P
 
 /** HR applies an agreed attendance change, or withdraws the proposal. */
 export async function actOnAttendanceChange(_prev: RoundAState, form: FormData): Promise<RoundAState> {
-  const parsed = z.object({ changeId: id, action: z.enum(["apply", "withdraw"]) }).safeParse(Object.fromEntries(form));
-  if (!parsed.success) return invalid;
+  const parsed = z.object({ changeId: id, noticeId: id, revision, action: z.enum(["apply", "withdraw"]) }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: "This page is out of date. Reload it. Nothing was saved.", done: null, stale: true };
+  const d = parsed.data;
   const db = await createClient();
-  const { error } = await db.rpc(parsed.data.action === "apply" ? "hr_attendance_change_apply" : "hr_attendance_change_withdraw", { p_change_id: parsed.data.changeId });
-  revalidatePath("/attendance");
-  return answer(error, parsed.data.action === "apply" ? "Applied." : "Withdrawn. Nothing was changed.");
+  const { error } = await db.rpc(d.action === "apply" ? "hr_attendance_change_apply" : "hr_attendance_change_withdraw", { p_change_id: d.changeId, p_notice_id: d.noticeId, p_revision: d.revision });
+  if (!error) revalidatePath("/attendance");
+  return answer(error, d.action === "apply" ? "Applied." : "Withdrawn. Nothing was changed.");
 }
 
 export async function addCorrectionFacts(_prev: RoundAState, form: FormData): Promise<RoundAState> {
@@ -91,15 +101,15 @@ export async function checkFirstSalary(_prev: RoundAState, form: FormData): Prom
     p_run_id: d.runId, p_employee_id: d.employeeId, p_terms_key: d.termsKey, p_base_salary: d.baseSalary, p_currency: d.currency,
     p_effective_from: d.effectiveFrom, p_evidence_ref: d.evidenceRef, p_proration_reason: d.prorationReason || null,
   });
-  revalidatePath(`/payroll/${d.runId}`);
+  if (!error) revalidatePath(`/payroll/${d.runId}`);
   return answer(error, "Checked against the approved terms.");
 }
 
 export async function confirmPaidBefore(_prev: RoundAState, form: FormData): Promise<RoundAState> {
-  const parsed = z.object({ runId: id, employeeId: id, evidenceRef: z.string().trim().min(3).max(500) }).safeParse(Object.fromEntries(form));
+  const parsed = z.object({ runId: id, employeeId: id, termsKey: z.string().min(1), periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), evidenceRef: z.string().trim().min(3).max(500) }).safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: "Say what shows they were paid before. Nothing was saved.", done: null };
   const d = parsed.data;
-  const { error } = await (await createClient()).rpc("payroll_prior_pay_confirm", { p_run_id: d.runId, p_employee_id: d.employeeId, p_evidence_ref: d.evidenceRef });
-  revalidatePath(`/payroll/${d.runId}`);
+  const { error } = await (await createClient()).rpc("payroll_prior_pay_confirm", { p_run_id: d.runId, p_employee_id: d.employeeId, p_terms_key: d.termsKey, p_period_start: d.periodStart, p_evidence_ref: d.evidenceRef });
+  if (!error) revalidatePath(`/payroll/${d.runId}`);
   return answer(error, "Recorded. No salary check is needed for this person.");
 }

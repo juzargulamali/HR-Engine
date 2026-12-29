@@ -23,13 +23,13 @@ describe("round A forms", () => {
   });
   it("withdrawing asks first and sends the withdraw action once", async () => {
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    render(<WithdrawChangeForm changeId="c1" />);
+    render(<WithdrawChangeForm changeId="c1" noticeId="n2" revision={2} />);
     fireEvent.click(screen.getByRole("button", { name: "Withdraw the change" }));
     expect(actOnAttendanceChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Withdraw the change" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Withdrawn."));
     const form = vi.mocked(actOnAttendanceChange).mock.calls[0]![1];
-    expect([form.get("changeId"), form.get("action")]).toEqual(["c1", "withdraw"]);
+    expect([form.get("changeId"), form.get("noticeId"), form.get("revision"), form.get("action")]).toEqual(["c1", "n2", "2", "withdraw"]);
     ask.mockRestore();
   });
 });

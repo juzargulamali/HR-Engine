@@ -47,7 +47,7 @@ export async function FirstSalarySection({ runId }: { runId: string }) {
                 {r.stale ? <p role="status">The pay record or the amounts changed after the last check, so it has to be checked again.</p> : null}
                 {r.history_unclear ? <p>The payroll history here does not go back to {r.period_start}, so it cannot show whether they were paid before.</p> : null}
                 {r.can_check ? <FirstSalaryForm runId={runId} row={r} /> : <p>Waiting for a Finance person who did not enter the pay, prepare or send the run, and is not the person paid.</p>}
-                {r.can_check && r.history_unclear ? <PaidBeforeForm runId={runId} employeeId={r.employee_id} name={r.employee_name} /> : null}
+                {r.can_check && r.history_unclear ? <PaidBeforeForm runId={runId} employeeId={r.employee_id} name={r.employee_name} termsKey={r.terms_key} periodStart={r.period_start} /> : null}
               </>
             )}
           </div>

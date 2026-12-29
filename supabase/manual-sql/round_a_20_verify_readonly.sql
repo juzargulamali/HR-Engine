@@ -15,12 +15,16 @@ union all select 114, 'row 114: corrections reviewed by the employee; reminders 
    and not has_function_privilege('anon', 'public.hr_attention_items()', 'execute')
    and not has_table_privilege('authenticated', 'public.hr_attendance_gaps', 'select') and not has_function_privilege('anon', 'public.hr_attendance_gap_list()', 'execute')
    and not has_table_privilege('authenticated', 'public.hr_correction_notices', 'select') and not has_function_privilege('authenticated', 'public.hr_run_reminders(timestamptz)', 'execute')
-   and exists (select 1 from pg_trigger where tgname = 'hr_balance_review_independence' and tgenabled = 'O') then 'OK' else 'FAIL' end from f
+   and exists (select 1 from pg_trigger where tgname = 'hr_balance_review_independence' and tgenabled = 'O')
+   and to_regprocedure('public.hr_attendance_change_apply(uuid)') is null and to_regprocedure('public.hr_attendance_change_withdraw(uuid)') is null
+   and to_regprocedure('public.hr_attendance_change_apply(uuid, uuid, integer)') is not null and to_regprocedure('public.hr_attendance_change_withdraw(uuid, uuid, integer)') is not null
+   and to_regprocedure('public._hr_attendance_gap_route(uuid, date, uuid)') is null
+   and coalesce((select pg_get_function_result(p.oid) from pg_proc p where p.oid = to_regprocedure('public.hr_attendance_gap_report(date, time without time zone, time without time zone, text, uuid, text)')), '') = 'jsonb' then 'OK' else 'FAIL' end from f
 union all select 115, 'row 115: founder authority, then Finance', case when not h115 then 'NOT YET'
   when has_function_privilege('authenticated', 'public.pay_change_authorise(uuid, text)', 'execute') and not has_table_privilege('authenticated', 'public.pay_term_authorities', 'select')
    and exists (select 1 from pg_trigger where tgname = 'approvals_payroll_first_salary_guard' and tgenabled = 'O') and not has_table_privilege('authenticated', 'public.payroll_first_salary_checks', 'select')
    and (select count(*) from pg_trigger where tgname in ('payroll_first_salary_send_guard', 'payroll_first_salary_file_guard') and tgenabled = 'O') = 2
-   and not has_table_privilege('authenticated', 'public.payroll_prior_pay_evidence', 'select') and not has_function_privilege('anon', 'public.payroll_prior_pay_confirm(uuid, uuid, text)', 'execute')
+   and not has_table_privilege('authenticated', 'public.payroll_prior_pay_evidence', 'select') and to_regprocedure('public.payroll_prior_pay_confirm(uuid, uuid, text)') is null and not has_function_privilege('anon', 'public.payroll_prior_pay_confirm(uuid, uuid, text, date, text)', 'execute')
    and not has_function_privilege('anon', 'public.payroll_first_salary_list(uuid)', 'execute') then 'OK' else 'FAIL' end from f
 union all select 116, 'row 116: CEO or CTO approves a corrected last day', case when not h116 then 'NOT YET'
   when exists (select 1 from pg_trigger where tgname = 'hr_exit_correction_notice' and tgenabled = 'O') then 'OK' else 'FAIL' end from f

@@ -139,6 +139,33 @@ describe("corrected last day", () => {
     expect((await scalar<{ n: number }>(`select count(*)::int as n from hr_correction_notices where employee_id = '${p.employeeId}' and kind = 'exit_date'`)).n).toBe(1);
   });
 
+  it("an approved correction moves payroll and settlement to the new cutoff, keeps attendance, and a rehire starts a separate period", async () => {
+    const p = await employee();
+    await db.seed(`set session_replication_role = replica; update employees set employment_status = 'terminated', termination_date = '2026-03-31', hire_date = '2024-01-01' where id = '${p.employeeId}';
+      insert into attendance_records (employee_id, work_date, status, hours_worked, work_mode) values ('${p.employeeId}', '2026-03-31', 'present', 8, 'office'), ('${p.employeeId}', '2026-04-01', 'present', 8, 'office');
+      set session_replication_role = origin`);
+    const runs: string[] = [];
+    for (const m of [3, 4]) { const r = randomUUID(); runs.push(r); await db.seed(`set session_replication_role = replica; insert into payroll_export_runs (id, company_id, period_month, period_year, status, generated_by) values ('${r}', '${COMPANY_AE}', ${m}, 2026, 'draft', '${hr.userId}'); set session_replication_role = origin`); }
+    const facts = (run: string) => db.seed(`select outcome, reason_codes[1] as why, period_facts->>'left_on' as left_on from payroll_run_inclusion_facts('${run}') where employee_id = '${p.employeeId}'`).then((r) => r.rows[0]);
+    const read = async () => {
+      const att = ((await run(hr, `select rpt_report('attendance', '2026-03-31', '2026-04-03', '{"employee":"${p.employeeId}"}'::jsonb, 'screen', 50, 0) as v`))[0] as { v: { rows: { date: string; hours: number }[] } }).v.rows;
+      const s = ((await run(hr, "select final_settlement_view($1) as v", [p.employeeId]))[0] as { v: { live: { inputs: { employee: { termination_date: string | null; period_start: string } } } } }).v.live.inputs.employee;
+      return { march: await facts(runs[0]!), april: await facts(runs[1]!), attendance: att.map((r) => [r.date, Number(r.hours)]), through: [s.period_start, s.termination_date] };
+    };
+    const attendance = [["2026-03-31", 8], ["2026-04-01", 8]];
+    const before = { march: { outcome: "needs_review", why: "left_during_period", left_on: "2026-03-31" }, april: { outcome: "excluded", why: "left_before_period", left_on: "2026-03-31" }, attendance, through: ["2024-01-01", "2026-03-31"] };
+    expect(await read()).toEqual(before);
+    await run(hr, "select hr_request_exit_correction($1, '2026-04-02', 'Fictional: handover ran longer')", [p.employeeId]);
+    expect(await read()).toEqual(before); // prepared, not yet approved
+    const id = (await scalar<{ id: string }>(`select id from employment_exit_corrections where employee_id = '${p.employeeId}'`)).id;
+    await run(ceo, "select hr_decide_exit_correction($1, true, null)", [id]);
+    expect(await read()).toEqual({ march: { outcome: "needs_review", why: "left_after_period", left_on: null }, april: { outcome: "needs_review", why: "left_during_period", left_on: "2026-04-02" }, attendance, through: ["2024-01-01", "2026-04-02"] });
+    await run(hr, "select hr_rehire_employee($1, '2026-05-01', 'Fictional return')", [p.employeeId]);
+    const rehired = await read();
+    expect([rehired.through, rehired.attendance]).toEqual([["2026-05-01", null], attendance]);
+    expect((await scalar<{ n: number }>(`select count(*)::int as n from employment_exit_corrections where employee_id = '${p.employeeId}' and status = 'approved' and proposed_last_day = '2026-04-02'`)).n).toBe(1);
+  });
+
   it("a former employee without access: HR records the written answer with where it is kept; a concern goes to review and the date changes only as approved", async () => {
     const p = await employee();
     await db.seed(`update employees set employment_status = 'terminated', termination_date = current_date - 10, hire_date = '2024-01-01' where id = '${p.employeeId}'`);

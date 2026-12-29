@@ -359,8 +359,10 @@ begin
 end $$;
 
 -- Where the recorded history cannot tell: Finance records the evidence that this person was already paid for this employment period. It says nothing about
--- amounts and is not a salary check.
-create or replace function payroll_prior_pay_confirm(p_run_id uuid, p_employee_id uuid, p_evidence_ref text)
+-- amounts and is not a salary check. It names what was on screen (the employment period and the terms), so a form opened before a rehire, conversion or
+-- change of terms cannot attach its evidence to the new ones. The earlier three-argument form named neither and is removed.
+drop function if exists payroll_prior_pay_confirm(uuid, uuid, text);
+create or replace function payroll_prior_pay_confirm(p_run_id uuid, p_employee_id uuid, p_terms_key text, p_period_start date, p_evidence_ref text)
 returns void language plpgsql security definer set search_path = public as $$
 declare r payroll_export_runs%rowtype; f record;
 begin
@@ -368,7 +370,14 @@ begin
   if r.id is null or not pay_session_active() or not has_role('finance', r.company_id) then raise exception 'Only Finance of the company records this.' using errcode = '42501'; end if;
   if r.status::text not in ('draft', 'submitted', 'pending_approval', 'approved') or r.sent_at is not null then raise exception 'This run is already closed.' using errcode = '55000'; end if;
   select * into f from _payroll_first_salaries(p_run_id) x where x.employee_id = p_employee_id;
-  if f.employee_id is null then return; end if;
+  if f.employee_id is null then
+    -- the same record sent again is harmless; anything else means the page is out of date
+    if exists (select 1 from payroll_prior_pay_evidence w where w.employee_id = p_employee_id and w.company_id = r.company_id and w.period_start = p_period_start) then return; end if;
+    raise exception 'This person, their employment period or their terms changed after you opened it. Reload and check again. Nothing was saved.' using errcode = 'P0001', hint = 'first_salary_changed';
+  end if;
+  if f.terms_key is distinct from p_terms_key or f.period_start is distinct from p_period_start then
+    raise exception 'This person, their employment period or their terms changed after you opened it. Reload and check again. Nothing was saved.' using errcode = 'P0001', hint = 'first_salary_changed';
+  end if;
   if not f.history_unclear then raise exception 'The payroll history covers this period and shows no earlier salary, so the terms have to be checked.' using errcode = '23514', hint = 'first_salary_history_clear'; end if;
   if not _payroll_first_salary_may_check(p_run_id, p_employee_id, f.entered_by) then
     raise exception 'Another Finance person records this: not the person paid, who entered the pay, or who prepared or sent the run.' using errcode = '42501';
@@ -398,9 +407,11 @@ begin
     raise exception 'Finance has not yet checked the first salary of % against the approved terms (or the terms changed since). Nothing was approved.',
       case when v_n = 1 then '1 person' else v_n || ' people' end using errcode = '23514', hint = 'first_salary_unchecked';
   end if;
-  -- a founder who made one of these checks cannot also give the run its final decision
-  if auth.uid() is not null and exists (select 1 from payroll_export_runs r, lateral _payroll_first_salaries(r.id) f, lateral _payroll_first_salary_checked(f.employee_id, f.terms_key) k
-                                          where r.id = new.entity_id and k.checked_by = auth.uid() and payroll_is_founder(r.company_id)) then
+  -- a founder who made one of these checks, or recorded on this run that someone was paid before (covering Finance), cannot also give the final decision
+  if auth.uid() is not null and (exists (select 1 from payroll_export_runs r, lateral _payroll_first_salaries(r.id) f, lateral _payroll_first_salary_checked(f.employee_id, f.terms_key) k
+                                          where r.id = new.entity_id and k.checked_by = auth.uid() and payroll_is_founder(r.company_id))
+      or exists (select 1 from payroll_prior_pay_evidence w join payroll_export_runs r on r.id = w.run_id
+                  where w.run_id = new.entity_id and w.confirmed_by = auth.uid() and payroll_is_founder(r.company_id))) then
     raise exception 'You checked a first salary on this run, so another CEO or CTO decides it. Nothing was approved.' using errcode = '42501', hint = 'first_salary_checker';
   end if;
   return new;
@@ -433,8 +444,8 @@ drop trigger if exists payroll_first_salary_file_guard on payroll_run_exports;
 create trigger payroll_first_salary_file_guard before insert on payroll_run_exports for each row execute function payroll_first_salary_run_guard();
 
 revoke all on function payroll_first_salary_list(uuid) from public, anon;
-revoke all on function payroll_prior_pay_confirm(uuid, uuid, text) from public, anon;
-grant execute on function payroll_prior_pay_confirm(uuid, uuid, text) to authenticated;
+revoke all on function payroll_prior_pay_confirm(uuid, uuid, text, date, text) from public, anon;
+grant execute on function payroll_prior_pay_confirm(uuid, uuid, text, date, text) to authenticated;
 revoke all on function payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) from public, anon;
 grant execute on function payroll_first_salary_list(uuid), payroll_first_salary_check(uuid, uuid, text, numeric, text, date, text, text) to authenticated;
 revoke all on function payroll_first_salary_guard() from public, anon, authenticated;

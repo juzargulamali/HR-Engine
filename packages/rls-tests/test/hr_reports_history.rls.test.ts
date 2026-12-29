@@ -175,7 +175,7 @@ describe("row 111: statements reconcile with history", () => {
       expect(await day()).toEqual([8, 0]);
       const n = ((await rpc(who, "hr_correction_notices_list()")) as unknown as Json[]).find((x) => x.can_respond && x.effect.includes("2026-06-16"))!;
       await rpc(who, "hr_correction_respond($1,$2,'confirm')", [n.id, n.revision]);
-      await rpc(U.hr, "hr_attendance_change_apply($1)", [n.subject_id]);
+      await rpc(U.hr, "hr_attendance_change_apply($1, $2, $3)", [n.subject_id, n.id, n.revision]);
       expect(await day()).toEqual([6, 1]);
     } finally {
       await db.seed(`update hr_integrity_switches set enabled = false where key = 'correction_employee_review'`);

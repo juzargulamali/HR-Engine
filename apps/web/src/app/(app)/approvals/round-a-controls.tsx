@@ -103,11 +103,21 @@ export function GapAnswerForm({ gapId, canRespond }: { gapId: string; canRespond
   );
 }
 
-export function ApplyChangeForm({ changeId }: { changeId: string }) {
+type ChangeRef = { changeId: string; noticeId: string; revision: number };
+/** The proposal and the exact revision on screen travel together; the database refuses if a newer one has replaced it. */
+const Ref = ({ changeId, noticeId, revision }: ChangeRef) => (
+  <>
+    <input type="hidden" name="changeId" value={changeId} />
+    <input type="hidden" name="noticeId" value={noticeId} />
+    <input type="hidden" name="revision" value={revision} />
+  </>
+);
+
+export function ApplyChangeForm(ref: ChangeRef) {
   const [state, submit, pending] = useSafeForm(actOnAttendanceChange, "this change");
   return (
     <form onSubmit={submit} className="space-y-2">
-      <input type="hidden" name="changeId" value={changeId} />
+      <Ref {...ref} />
       <Outcome state={state} />
       <Button type="submit" name="action" value="apply" size="sm" className={button} disabled={pending}>{pending ? "Saving…" : "Apply the change"}</Button>
     </form>
@@ -130,11 +140,11 @@ export function FactsForm({ noticeId, revision }: { noticeId: string; revision: 
 }
 
 /** HR takes back its own waiting proposal. It changes nothing on the record; it is not a decision on anyone's concern. */
-export function WithdrawChangeForm({ changeId }: { changeId: string }) {
+export function WithdrawChangeForm(ref: ChangeRef) {
   const [state, submit, pending] = useSafeForm(actOnAttendanceChange, "the withdrawal", "Withdraw this proposed change? The record stays as it is now.");
   return (
     <form onSubmit={submit} className="space-y-2">
-      <input type="hidden" name="changeId" value={changeId} />
+      <Ref {...ref} />
       <Outcome state={state} />
       <Button type="submit" name="action" value="withdraw" size="sm" variant="outline" className={button} disabled={pending}>{pending ? "Saving…" : "Withdraw the change"}</Button>
     </form>

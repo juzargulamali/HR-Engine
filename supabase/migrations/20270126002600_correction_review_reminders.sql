@@ -169,7 +169,7 @@ begin
   end if;
   if n.status = v_status and n.responded_at is not null then return jsonb_build_object('id', n.id, 'status', n.status, 'replayed', true); end if;
   if n.status not in ('awaiting_employee', 'needs_review', 'referred') or n.responded_at is not null then
-    raise exception 'This version has already been answered or resolved. New evidence goes to HR, who can open it again.' using errcode = 'P0001', hint = 'notice_resolved';
+    raise exception 'This version has already been answered or resolved, and that outcome stays on record. Tell HR about new evidence: HR can withdraw a change that is not applied yet, or propose or make a further correction, which you are asked about again.' using errcode = 'P0001', hint = 'notice_resolved';
   end if;
   if v_status = 'disputed' and v_note is null then raise exception 'Say what is wrong, so it can be checked.' using errcode = '23514'; end if;
   if length(coalesce(v_note, '')) > 1000 or length(coalesce(p_suggestion, '')) > 1000 or length(coalesce(p_evidence, '')) > 500 then raise exception 'Keep the text shorter.' using errcode = '22023'; end if;
@@ -246,7 +246,10 @@ begin
   return coalesce((
     select jsonb_agg(jsonb_build_object(
       'id', n.id, 'revision', n.revision, 'kind', n.kind, 'subject_id', n.subject_id, 'employee_id', n.employee_id, 'employee_name', btrim(e.first_name || ' ' || e.last_name),
-      'mine', e.user_id = auth.uid(), 'old', n.old_values, 'new', n.new_values, 'reason', n.reason, 'effect', n.effect, 'adverse', n.adverse, 'effective', n.effective, 'status', n.status,
+      'mine', e.user_id = auth.uid(), 'old', n.old_values, 'new', n.new_values, 'reason', n.reason, 'time_zone', public.country_timezone(e.country_code),
+      'work_date', case when n.kind = 'attendance' then coalesce((select c.work_date::text from public.hr_attendance_changes c where c.id = n.subject_id), n.new_values ->> 'date') end,
+      'change_kind', case when n.kind = 'attendance' then (select c.kind from public.hr_attendance_changes c where c.id = n.subject_id) end,
+      'superseded', exists (select 1 from public.hr_correction_notices m where m.kind = n.kind and m.subject_id = n.subject_id and m.revision > n.revision), 'effect', n.effect, 'adverse', n.adverse, 'effective', n.effective, 'status', n.status,
       'changed_by', public.hr_person_name(n.prepared_by), 'changed_at', n.created_at,
       'response_note', n.response_note, 'response_suggestion', n.response_suggestion, 'resolution_note', n.resolution_note,
       'resolved_by', public.hr_person_name(n.resolved_by),
@@ -255,7 +258,8 @@ begin
           and (public.has_role('finance', e.company_id) or exists (select 1 from public.employees m where m.id = e.manager_id and m.user_id = auth.uid())
                or (n.kind = 'attendance' and coalesce(public._hr_att_site_reviewer(e.id, (select c.work_date from public.hr_attendance_changes c where c.id = n.subject_id)) = auth.uid(), false))),
       'can_withdraw', n.kind = 'attendance' and n.status <> 'withdrawn' and e.user_id is distinct from auth.uid() and public.has_role('hr_admin', e.company_id, e.country_code)
-          and exists (select 1 from public.hr_attendance_changes c where c.id = n.subject_id and c.status = 'waiting'),
+          and exists (select 1 from public.hr_attendance_changes c where c.id = n.subject_id and c.status = 'waiting')
+          and n.revision = (select max(m.revision) from public.hr_correction_notices m where m.kind = 'attendance' and m.subject_id = n.subject_id),
       'can_apply', n.kind = 'attendance' and n.status in ('confirmed', 'cleared') and e.user_id is distinct from auth.uid() and public.has_role('hr_admin', e.company_id, e.country_code)
           and exists (select 1 from public.hr_attendance_changes c where c.id = n.subject_id and c.status = 'waiting')
           and n.revision = (select max(m.revision) from public.hr_correction_notices m where m.kind = 'attendance' and m.subject_id = n.subject_id),
@@ -294,13 +298,20 @@ begin
     perform public._hr_notice_add(v_emp, 'attendance', (j ->> 'id')::uuid,
       jsonb_build_object('status', v_old ->> 'status', 'hours', v_old -> 'hours_worked'), jsonb_build_object('status', v_new ->> 'status', 'hours', v_new -> 'hours_worked', 'date', v_new ->> 'work_date'),
       v_new ->> 'reason', 'Your attendance for ' || (v_new ->> 'work_date') || ' was changed by hand. It is in effect.', v_adverse, true, auth.uid());
+  elsif tg_table_name = 'attendance_session_corrections' and j ->> 'kind' = 'add_missing' then
+    -- the one notice for a shift HR added: there was no record before, and HR's own reason is here
+    perform public._hr_notice_add(v_emp, 'attendance', (j ->> 'id')::uuid, '{}'::jsonb,
+      jsonb_build_object('clock_in', j -> 'corrected_clock_in_at', 'clock_out', j -> 'corrected_clock_out_at'),
+      j ->> 'reason', 'Attendance was added for you by hand. It is in effect.', false, true, auth.uid());
   elsif tg_table_name = 'attendance_session_corrections' then
     perform public._hr_notice_add(v_emp, 'attendance', (j ->> 'id')::uuid,
       jsonb_build_object('clock_in', j -> 'original_clock_in_at', 'clock_out', j -> 'original_clock_out_at'), jsonb_build_object('clock_in', j -> 'corrected_clock_in_at', 'clock_out', j -> 'corrected_clock_out_at'),
       j ->> 'reason', 'A clock time on your attendance was corrected. It is in effect.', v_adverse, true, auth.uid());
   else
+    if tg_op = 'INSERT' and (j ->> 'recorded_by_hr')::boolean then return null; end if;   -- its add_missing record sends the notice
     v_effect := case when tg_op = 'INSERT' then 'Attendance was added for you by hand. It is in effect.' else 'A missing clock-out was entered for you. It is in effect.' end;
-    perform public._hr_notice_add(v_emp, 'attendance', (j ->> 'id')::uuid, '{}'::jsonb,
+    -- closing a shift: the earlier record had this clock-in and no clock-out
+    perform public._hr_notice_add(v_emp, 'attendance', (j ->> 'id')::uuid, case when tg_op = 'UPDATE' then jsonb_build_object('clock_in', j -> 'clock_in_at', 'clock_out', null) else '{}'::jsonb end,
       jsonb_build_object('clock_in', j -> 'clock_in_at', 'clock_out', j -> 'clock_out_at'), coalesce(j ->> 'hr_closed_reason', 'Recorded by HR'), v_effect, false, true, auth.uid());
   end if;
   return null;
@@ -587,24 +598,31 @@ declare
   v_age int; v_who uuid[]; v_urgent boolean;
 begin
   for n in select x.*, e.user_id, e.country_code from public.hr_correction_notices x join public.employees e on e.id = x.employee_id
-            where x.status = 'awaiting_employee' and x.responded_at is null and (x.adverse or not x.effective) for update of x skip locked loop
+            where x.status in ('awaiting_employee', 'needs_review', 'referred') and x.responded_at is null and (x.adverse or not x.effective) for update of x skip locked loop
     begin
     if n.reminded_at is null and p_now >= n.created_at + interval '48 hours' then
-      update public.hr_correction_notices set reminded_at = p_now where id = n.id;
-      if public._hr_remind_once('notice48:' || n.id, array[n.user_id], 'correction_reminder', 'A change to your record is waiting for your answer.', jsonb_build_object('notice_id', n.id)) then v_reminded := v_reminded + 1; end if;
+      -- Marked only when it was delivered: an unreachable recipient or a failed delivery is tried again on the next pass while the answer is outstanding.
+      if public._hr_remind_once('notice48:' || n.id, array[n.user_id], 'correction_reminder', 'A change to your record is waiting for your answer.', jsonb_build_object('notice_id', n.id)) then
+        update public.hr_correction_notices set reminded_at = p_now where id = n.id;
+        v_reminded := v_reminded + 1;
+      end if;
     end if;
     -- A change already in effect is never routed or held because nobody replied.
-    if n.adverse and not n.effective then
+    if n.adverse and not n.effective and n.status = 'awaiting_employee' then
       -- Three whole working days of the employee's calendar have ENDED (today does not count until it is over).
       v_age := public.hr_working_days_between(n.country_code, n.created_at, p_now - interval '1 day');
       if v_age is null then v_unknown := v_unknown + 1;
       elsif v_age >= 3 then
         update public.hr_correction_notices set status = 'needs_review' where id = n.id;
         insert into public.hr_correction_events (notice_id, event, note) values (n.id, 'no_answer_routed', 'No answer after three working days. Silence is not agreement.');
-        perform public._hr_remind_once('notice3d:' || n.id, array(select ur.user_id from public.user_roles ur where ur.role = 'hr_admin' and ur.revoked_at is null and ur.user_id <> n.prepared_by
-            and (ur.company_id is null or ur.company_id = n.company_id)) || n.prepared_by, 'correction_needs_review', 'A correction has no answer and needs an independent review.', jsonb_build_object('notice_id', n.id));
         v_routed := v_routed + 1;
+        n.status := 'needs_review';
       end if;
+    end if;
+    -- The independent-review message is likewise logged only once delivered (its own key, its own clock).
+    if n.adverse and not n.effective and n.status = 'needs_review' then
+      perform public._hr_remind_once('notice3d:' || n.id, array(select ur.user_id from public.user_roles ur where ur.role = 'hr_admin' and ur.revoked_at is null and ur.user_id <> n.prepared_by
+          and (ur.company_id is null or ur.company_id = n.company_id)) || n.prepared_by, 'correction_needs_review', 'A correction has no answer and needs an independent review.', jsonb_build_object('notice_id', n.id));
     end if;
     exception when others then v_failed := v_failed + 1; raise warning 'reminder for correction % failed: %', n.id, sqlstate;
     end;
@@ -713,9 +731,10 @@ begin
        and e.user_id is distinct from auth.uid() and public.has_role('hr_admin', e.company_id, e.country_code)
     union all
     select 'attendance_report', g.id, btrim(e.first_name || ' ' || e.last_name), g.created_at, public.hr_working_days_between(e.country_code, g.created_at, now()),
-           case when g.status = 'waiting_reviewer' and not public.user_is_active(g.reviewer_id) then 'no_reviewer' end,
-           e.country_code, null, g.work_date::text
+           case when g.reviewer_answered_at is null and r.reviewer is null then 'no_reviewer' end,
+           e.country_code, case when g.reviewer_answered_at is null and r.reviewer is not null then public.hr_person_name(r.reviewer) else array_to_string(public._hr_gap_hr_names(e.id), ' or ') end, g.work_date::text
       from public.hr_attendance_gaps g join public.employees e on e.id = g.employee_id
+      cross join lateral public._hr_attendance_gap_route(g.employee_id, g.work_date, g.project_id, g.work_mode) r
      where g.status in ('waiting_reviewer', 'waiting_hr') and e.user_id is distinct from auth.uid() and public.has_role('hr_admin', e.company_id, e.country_code)
   )
   select case when not public.pay_session_active() then '[]'::jsonb else
@@ -822,7 +841,7 @@ language plpgsql stable security definer set search_path = public as $$
 declare v_project uuid := _hr_att_site_project(p_employee, p_date); v_who uuid;
 begin
   if v_project is null then return null; end if;
-  select r.reviewer into v_who from _hr_attendance_gap_route(p_employee, p_date, v_project) r;
+  select r.reviewer into v_who from _hr_attendance_gap_route(p_employee, p_date, v_project, 'site_work') r;
   return v_who;
 end $$;
 revoke all on function _hr_att_site_reviewer(uuid, date) from public, anon, authenticated;
@@ -960,8 +979,10 @@ begin
   if e.user_id = auth.uid() then raise exception 'Nobody changes their own attendance. Another HR Admin does it.' using errcode = '42501'; end if;
   perform pg_advisory_xact_lock(hashtext('attendance_change:' || p_target::text));
   select * into c from hr_attendance_changes where kind = p_kind and target_id = p_target and status = 'waiting' for update;
-  if c.id is not null and c.payload = p_payload then return c.id; end if;
   v_before := case when p_kind = 'first' then jsonb_build_object('status', 'no record') else _hr_att_current(p_kind, p_target) end;
+  -- A true retry: the same figures, the same reason, against the same entry. Anything else is a new revision that needs a fresh answer.
+  if c.id is not null and jsonb_strip_nulls(c.payload - 'reason') = jsonb_strip_nulls(p_payload - 'reason') and btrim(c.reason) = btrim(p_reason)
+     and c.before_values = v_before then return c.id; end if;
   if c.id is null then
     insert into hr_attendance_changes (employee_id, company_id, kind, target_id, work_date, payload, before_values, reason, prepared_by)
       values (p_employee, e.company_id, p_kind, p_target, p_date, p_payload, v_before, btrim(p_reason), auth.uid()) returning * into c;
@@ -975,8 +996,8 @@ begin
   exception when sqlstate 'RA001' then null;
   end;
   perform set_config('enginious.apply_attendance', '', true);
-  v_new := case p_kind when 'delete' then jsonb_build_object('removed', true) when 'register' then jsonb_build_object('status', p_payload ->> 'status', 'hours', p_payload -> 'hours_worked')
-                      when 'first' then jsonb_build_object('status', p_payload ->> 'status', 'hours', p_payload -> 'hours_worked', 'date', p_date) else p_payload end;
+  v_new := case p_kind when 'delete' then jsonb_build_object('removed', true) when 'register' then jsonb_build_object('status', p_payload ->> 'status', 'hours', p_payload -> 'hours_worked', 'work_mode', p_payload ->> 'work_mode')
+                      when 'first' then jsonb_build_object('status', p_payload ->> 'status', 'hours', p_payload -> 'hours_worked', 'work_mode', p_payload ->> 'work_mode', 'date', p_date) else p_payload end;
   v_effect := case p_kind when 'delete' then 'Your attendance entry for ' || p_date || ' would be removed.'
                           when 'first' then 'You would be recorded as ' || replace(p_payload ->> 'status', '_', ' ') || coalesce(' ' || nullif(p_payload ->> 'hours_worked', '') || ' h', '') || ' on ' || p_date || '. There is no entry now. '
                                                || coalesce(_hr_att_first_risk(p_employee, p_date, p_payload ->> 'status', nullif(p_payload ->> 'hours_worked', '')::numeric), '')
@@ -1052,8 +1073,11 @@ begin
   return 'applied';
 end $$;
 
--- HR applies an agreed proposal, once, only for the revision the employee confirmed or a reviewer cleared, and only if the entry has not changed since.
-create or replace function hr_attendance_change_apply(p_change_id uuid) returns text
+-- HR applies an agreed proposal, once, only for the revision that was on screen, that the employee confirmed or a reviewer cleared, and only if the
+-- entry has not changed since. The earlier one-argument forms are dropped: they named no revision.
+drop function if exists hr_attendance_change_apply(uuid);
+drop function if exists hr_attendance_change_withdraw(uuid);
+create or replace function hr_attendance_change_apply(p_change_id uuid, p_notice_id uuid, p_revision integer) returns text
 language plpgsql security definer set search_path = public as $$
 declare c hr_attendance_changes%rowtype; e employees%rowtype; n hr_correction_notices%rowtype;
 begin
@@ -1062,9 +1086,12 @@ begin
   if c.id is null or not session_account_active() or not has_role('hr_admin', e.company_id, e.country_code) or e.user_id = auth.uid() then
     raise exception 'Only an HR Admin, not the employee, applies this.' using errcode = '42501';
   end if;
+  select * into n from hr_correction_notices where kind = 'attendance' and subject_id = c.id order by revision desc limit 1 for update;
+  if p_notice_id is null or p_revision is null or n.id is distinct from p_notice_id or n.revision is distinct from p_revision then
+    raise exception 'This proposal changed after you opened it. Reload and review the latest version. Nothing was changed.' using errcode = 'P0001', hint = 'notice_revision_changed';
+  end if;
   if c.status = 'applied' then return 'applied'; end if;
-  if c.status <> 'waiting' then raise exception 'This proposal is no longer open. Reload the page.' using errcode = '55000'; end if;
-  select * into n from hr_correction_notices where kind = 'attendance' and subject_id = c.id order by revision desc limit 1;
+  if c.status <> 'waiting' then raise exception 'This proposal is no longer open. Reload the page.' using errcode = '55000', hint = 'notice_revision_changed'; end if;
   if n.status not in ('confirmed', 'cleared') then
     raise exception 'The employee has not confirmed this and no reviewer has cleared it. Nothing was changed.' using errcode = '42501', hint = 'correction_awaiting_employee';
   end if;
@@ -1091,16 +1118,25 @@ end $$;
 drop trigger if exists hr_attendance_change_close on hr_correction_notices;
 create trigger hr_attendance_change_close after update of status on hr_correction_notices for each row execute function hr_attendance_change_close();
 
-create or replace function hr_attendance_change_withdraw(p_change_id uuid) returns text
+create or replace function hr_attendance_change_withdraw(p_change_id uuid, p_notice_id uuid, p_revision integer) returns text
 language plpgsql security definer set search_path = public as $$
-declare c hr_attendance_changes%rowtype; e employees%rowtype;
+declare c hr_attendance_changes%rowtype; e employees%rowtype; n hr_correction_notices%rowtype;
 begin
   select * into c from hr_attendance_changes where id = p_change_id for update;
   select * into e from employees where id = c.employee_id;
-  if c.id is null or not session_account_active() or not has_role('hr_admin', e.company_id, e.country_code) then raise exception 'Only HR Admin withdraws this.' using errcode = '42501'; end if;
-  if c.status <> 'waiting' then raise exception 'This proposal is no longer open. Reload the page.' using errcode = '55000'; end if;
+  if c.id is null or not session_account_active() or not has_role('hr_admin', e.company_id, e.country_code) or e.user_id = auth.uid() then
+    raise exception 'Only an HR Admin, not the employee, withdraws this.' using errcode = '42501';
+  end if;
+  select * into n from hr_correction_notices where kind = 'attendance' and subject_id = c.id order by revision desc limit 1 for update;
+  if p_notice_id is null or p_revision is null or n.id is distinct from p_notice_id or n.revision is distinct from p_revision then
+    raise exception 'This proposal changed after you opened it. Reload and review the latest version. Nothing was changed.' using errcode = 'P0001', hint = 'notice_revision_changed';
+  end if;
+  if c.status = 'withdrawn' then return 'withdrawn'; end if;
+  -- Only a change that was never applied; the record it would have changed is left exactly as it is now.
+  if c.status <> 'waiting' then raise exception 'This proposal is no longer open. Reload the page.' using errcode = '55000', hint = 'notice_revision_changed'; end if;
   update hr_attendance_changes set status = 'withdrawn', decided_at = now(), decided_by = auth.uid() where id = c.id;
   update hr_correction_notices set status = 'withdrawn', resolved_at = now() where kind = 'attendance' and subject_id = c.id and status <> 'withdrawn';
+  insert into hr_correction_events (notice_id, event, actor_id) values (n.id, 'withdrawn', auth.uid());
   return 'withdrawn';
 end $$;
 
@@ -1125,7 +1161,7 @@ do $$
 declare f text;
 begin
   foreach f in array array['hr_record_attendance_register_reviewed(date, jsonb)', 'hr_remove_attendance_reviewed(uuid, text)', 'hr_correct_attendance_reviewed(uuid, timestamptz, timestamptz, text)',
-    'hr_attendance_change_apply(uuid)', 'hr_attendance_change_withdraw(uuid)', 'hr_correction_add_facts(uuid, integer, text)'] loop
+    'hr_attendance_change_apply(uuid, uuid, integer)', 'hr_attendance_change_withdraw(uuid, uuid, integer)', 'hr_correction_add_facts(uuid, integer, text)'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;
@@ -1207,40 +1243,53 @@ create unique index if not exists uq_hr_attendance_gaps_open on hr_attendance_ga
 alter table hr_attendance_gaps enable row level security;
 revoke all on table hr_attendance_gaps from public, anon, authenticated;
 
-create or replace function _hr_attendance_gap_route(p_employee uuid, p_date date, p_project uuid, out reviewer uuid, out reviewer_role text, out note text)
+-- May this account act for someone now: an active, not deactivated sign-in that does not belong to an ended or removed employee.
+create or replace function _hr_gap_can_act(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select p_user is not null and exists (select 1 from profiles p where p.id = p_user and p.is_active and p.account_status <> 'deactivated')
+     and not exists (select 1 from employees x where x.user_id = p_user and (x.employment_status = 'terminated' or x.deleted_at is not null))
+$$;
+revoke all on function _hr_gap_can_act(uuid) from public, anon, authenticated;
+
+-- Who confirms the facts, by the TYPE of work and the assignment on that date. Ordinary work: the line manager, even when a project is named. Site work:
+-- the site lead assigned for that date (any team), otherwise that project's Project Manager. Never the applicant. No eligible person, or more than one
+-- lead, is a stated fallback to HR.
+drop function if exists _hr_attendance_gap_route(uuid, date, uuid);
+create or replace function _hr_attendance_gap_route(p_employee uuid, p_date date, p_project uuid, p_work_mode text, out reviewer uuid, out reviewer_role text, out note text)
 language plpgsql stable security definer set search_path = public as $$
 declare e employees%rowtype; v_leads uuid[]; v_pm uuid;
 begin
   select * into e from employees where id = p_employee;
-  if p_project is null then
-    select m.user_id into reviewer from employees m join profiles p on p.id = m.user_id and p.is_active
-     where m.id = e.manager_id and m.deleted_at is null and m.employment_status = 'active' and m.user_id is distinct from e.user_id;
+  if p_work_mode is distinct from 'site_work' or p_project is null then
+    select m.user_id into reviewer from employees m
+     where m.id = e.manager_id and m.deleted_at is null and m.employment_status = 'active' and m.user_id is distinct from e.user_id and _hr_gap_can_act(m.user_id);
     reviewer_role := 'line_manager';
-    if reviewer is null then note := 'No active line manager is recorded.'; end if;
+    if reviewer is null then note := 'No line manager can confirm this: none is recorded, or they cannot sign in.'; end if;
   else
     select array_agg(distinct i.owner_id) into v_leads
       from proj_plan_items i join proj_site_crew c on c.plan_item_id = i.id and c.user_id = e.user_id
      where i.project_id = p_project and i.owner_id is not null and i.owner_id is distinct from e.user_id
        and p_date between coalesce(i.start_date, i.starts_at::date) and coalesce(i.end_date, i.ends_at::date, i.start_date, i.starts_at::date);
+    select array_agg(l) into v_leads from unnest(v_leads) l where _hr_gap_can_act(l);
     if cardinality(v_leads) = 1 then
       reviewer := v_leads[1]; reviewer_role := 'site_lead';
     elsif cardinality(v_leads) > 1 then
       note := 'More than one site lead is assigned for that date.';
     else
       select pm_user_id into v_pm from proj_projects where id = p_project;
-      reviewer := v_pm; reviewer_role := 'project_manager';
-    end if;
-    if reviewer is not null and (reviewer = e.user_id or not exists (select 1 from profiles p where p.id = reviewer and p.is_active)) then
-      reviewer := null; note := 'The person leading that work cannot confirm it.';
+      if v_pm is distinct from e.user_id and _hr_gap_can_act(v_pm) then reviewer := v_pm; reviewer_role := 'project_manager';
+      else note := 'No site lead or Project Manager can confirm that work: none is assigned, they cannot sign in, or it is the person reporting.'; end if;
     end if;
   end if;
   if reviewer is null then reviewer_role := 'hr'; end if;
 end $$;
-revoke all on function _hr_attendance_gap_route(uuid, date, uuid) from public, anon, authenticated;
+revoke all on function _hr_attendance_gap_route(uuid, date, uuid, text) from public, anon, authenticated;
 
+-- The result says whether a new report was made (replayed = false) or the identical one already stored was returned.
+drop function if exists hr_attendance_gap_report(date, time, time, text, uuid, text);
 create or replace function hr_attendance_gap_report(p_work_date date, p_from time, p_to time, p_work_mode text, p_project_id uuid, p_facts text)
-returns uuid language plpgsql security definer set search_path = public as $$
-declare v_emp uuid := current_employee_id(); e employees%rowtype; r record; v_id uuid; v_today date;
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_emp uuid := current_employee_id(); e employees%rowtype; r record; v_id uuid; v_today date; g hr_attendance_gaps%rowtype;
 begin
   if v_emp is null then raise exception 'Only a signed-in employee reports their own missing attendance.' using errcode = '42501'; end if;
   select * into e from employees where id = v_emp;
@@ -1252,35 +1301,47 @@ begin
   if p_project_id is not null and not exists (select 1 from proj_projects p where p.id = p_project_id and p.company_id = e.company_id) then
     raise exception 'That project is not in your company.' using errcode = '42501';
   end if;
-  select * into r from _hr_attendance_gap_route(v_emp, p_work_date, p_project_id);
+  select * into r from _hr_attendance_gap_route(v_emp, p_work_date, p_project_id, p_work_mode);
   begin
     insert into hr_attendance_gaps (employee_id, work_date, from_time, to_time, work_mode, project_id, facts, reviewer_id, reviewer_role, route_note, status)
       values (v_emp, p_work_date, p_from, p_to, p_work_mode, p_project_id, btrim(p_facts), r.reviewer, r.reviewer_role, r.note,
               case when r.reviewer is null then 'waiting_hr' else 'waiting_reviewer' end) returning id into v_id;
   exception when unique_violation then
-    select id into v_id from hr_attendance_gaps where employee_id = v_emp and work_date = p_work_date and status in ('waiting_reviewer', 'waiting_hr', 'recorded');
-    return v_id;  -- already reported: the same item, never a second one
+    -- (a simultaneous submission waits here until the first one commits)
+    select * into g from hr_attendance_gaps x where x.employee_id = v_emp and x.work_date = p_work_date and x.status in ('waiting_reviewer', 'waiting_hr', 'recorded');
+    if g.from_time = p_from and g.to_time = p_to and g.work_mode = p_work_mode and g.project_id is not distinct from p_project_id
+       and regexp_replace(btrim(g.facts), '\s+', ' ', 'g') = regexp_replace(btrim(p_facts), '\s+', ' ', 'g') then
+      return jsonb_build_object('id', g.id, 'status', g.status, 'replayed', true);  -- the same submission again: one item
+    end if;
+    raise exception 'You already reported % (% to %), and it is %. Your new details were not saved. %', p_work_date, to_char(g.from_time, 'HH24:MI'), to_char(g.to_time, 'HH24:MI'),
+      case g.status when 'recorded' then 'recorded' else 'still open' end,
+      case g.status when 'recorded' then 'To correct the recorded entry, open Approvals, Changes to records, and use "Something is wrong?", or ask HR.'
+        else 'To change it, ask the person it is waiting for to note what is different; HR can then decline that report and you report the day again.' end
+      using errcode = '23505', hint = 'gap_already_reported';
   end;
   if r.reviewer is not null then insert into notifications (user_id, type, payload) values (r.reviewer, 'attendance_gap_to_confirm', jsonb_build_object('gap_id', v_id, 'text', 'A colleague reported missing attendance and needs you to confirm whether they were there.')); end if;
-  return v_id;
+  return jsonb_build_object('id', v_id, 'status', case when r.reviewer is null then 'waiting_hr' else 'waiting_reviewer' end, 'replayed', false);
 end $$;
 
 create or replace function hr_attendance_gap_respond(p_id uuid, p_confirm boolean, p_note text)
 returns text language plpgsql security definer set search_path = public as $$
-declare g hr_attendance_gaps%rowtype;
+declare g hr_attendance_gaps%rowtype; r record;
 begin
   select * into g from hr_attendance_gaps where id = p_id for update;
-  if not found or g.reviewer_id is distinct from auth.uid() or not public._hr_session_open() then raise exception 'This item is not waiting for you.' using errcode = '42501'; end if;
-  if g.status <> 'waiting_reviewer' then raise exception 'This was already answered. Reload the page.' using errcode = '55000'; end if;
+  if found then select * into r from _hr_attendance_gap_route(g.employee_id, g.work_date, g.project_id, g.work_mode); end if;
+  if g.id is null or not public._hr_session_open() or (r.reviewer is distinct from auth.uid() and g.reviewer_answered_by is distinct from auth.uid()) then
+    raise exception 'This item is not waiting for you.' using errcode = '42501';
+  end if;
+  if g.reviewer_answered_at is not null or g.status not in ('waiting_reviewer', 'waiting_hr') then raise exception 'This was already answered. Reload the page.' using errcode = '55000'; end if;
   if p_confirm is null or (not p_confirm and length(btrim(coalesce(p_note, ''))) < 3) then raise exception 'Say what is different.' using errcode = '23514'; end if;
-  update hr_attendance_gaps set status = 'waiting_hr', reviewer_answered_by = auth.uid(), reviewer_answered_at = now(),
+  update hr_attendance_gaps set status = 'waiting_hr', reviewer_id = auth.uid(), reviewer_role = r.reviewer_role, route_note = null, reviewer_answered_by = auth.uid(), reviewer_answered_at = now(),
     reviewer_answer = case when p_confirm then 'Confirmed' else 'Not confirmed' end || coalesce(': ' || nullif(btrim(p_note), ''), '') where id = p_id;
   return 'waiting_hr';
 end $$;
 
 create or replace function hr_attendance_gap_resolve(p_id uuid, p_record boolean, p_note text)
 returns text language plpgsql security definer set search_path = public as $$
-declare g hr_attendance_gaps%rowtype; e employees%rowtype; v_tz text; v_in timestamptz; v_out timestamptz; v_lead uuid; v_project text; v_session uuid;
+declare g hr_attendance_gaps%rowtype; e employees%rowtype; r record; v_tz text; v_in timestamptz; v_out timestamptz; v_lead uuid; v_project text; v_session uuid; v_why text;
 begin
   select * into g from hr_attendance_gaps where id = p_id for update;
   if found then select * into e from employees where id = g.employee_id; end if;
@@ -1289,15 +1350,29 @@ begin
   if g.status in ('recorded', 'declined') then raise exception 'This was already resolved. Reload the page.' using errcode = '55000'; end if;
   if length(btrim(coalesce(p_note, ''))) < 3 then raise exception 'Give the reason for your decision.' using errcode = '23514'; end if;
   if p_record is null then raise exception 'Choose record or decline.' using errcode = '22023'; end if;
+  -- While an eligible reviewer still owes the answer, HR neither records nor declines (checked now, so an older page cannot get round it).
+  select * into r from _hr_attendance_gap_route(g.employee_id, g.work_date, g.project_id, g.work_mode);
+  if g.reviewer_answered_at is null and r.reviewer is not null then
+    raise exception 'This report is waiting for % (%) to confirm the facts. Record or decline it after they answer. Nothing was saved.', coalesce(hr_person_name(r.reviewer), 'the assigned person'),
+      case r.reviewer_role when 'site_lead' then 'Site lead' when 'project_manager' then 'Project Manager' else 'Line manager' end using errcode = '55000', hint = 'gap_waiting_reviewer';
+  end if;
+  v_why := case when g.reviewer_answer like 'Not confirmed%' then 'Missing attendance reported by the employee (the reviewer did not confirm it): '
+                when g.reviewer_answered_at is null then 'Missing attendance reported by the employee (no reviewer could confirm it): '
+                else 'Missing attendance reported by the employee: ' end;
   if p_record then
     v_tz := country_timezone(e.country_code);
     v_in := (g.work_date + g.from_time) at time zone v_tz;
     v_out := (g.work_date + g.to_time + case when g.to_time <= g.from_time then interval '1 day' else interval '0' end) at time zone v_tz;
     if g.project_id is not null then
       select p.name into v_project from proj_projects p where p.id = g.project_id;
-      select m.id into v_lead from employees m where m.user_id = coalesce(g.reviewer_id, (select pm_user_id from proj_projects where id = g.project_id)) and m.deleted_at is null limit 1;
     end if;
-    v_session := hr_add_missing_attendance(g.employee_id, v_in, v_out, g.work_mode, v_project, v_lead, 'Missing attendance reported by the employee: ' || btrim(p_note));
+    if g.work_mode = 'site_work' then
+      -- the person who answered, else the Project Manager; only an active employee of the company can be named on the entry
+      select m.id into v_lead from employees m, lateral (values (1, g.reviewer_answered_by), (2, (select pm_user_id from proj_projects where id = g.project_id))) w(n, u)
+       where m.user_id = w.u and m.company_id = e.company_id and m.employment_status = 'active' and m.deleted_at is null and m.id <> e.id order by w.n limit 1;
+      if v_lead is null then raise exception 'No active lead or Project Manager can be named for this site work. Set a Project Manager on the project, then record it. Nothing was saved.' using errcode = '23514', hint = 'gap_lead_missing'; end if;
+    end if;
+    v_session := hr_add_missing_attendance(g.employee_id, v_in, v_out, g.work_mode, v_project, v_lead, v_why || btrim(p_note));
   end if;
   update hr_attendance_gaps set status = case when p_record then 'recorded' else 'declined' end, resolution_note = btrim(p_note), resolved_by = auth.uid(), resolved_at = now(),
     session_id = v_session where id = p_id;
@@ -1305,20 +1380,47 @@ begin
   return case when p_record then 'recorded' else 'declined' end;
 end $$;
 
+-- Eligible HR Admins for a report about this employee (never the employee).
+create or replace function _hr_gap_hr_names(p_employee uuid) returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(distinct coalesce(hr_person_name(ur.user_id), 'HR Admin') order by coalesce(hr_person_name(ur.user_id), 'HR Admin')), '{}')
+    from employees e join user_roles ur on ur.role = 'hr_admin' and ur.revoked_at is null
+         and (ur.company_id is null or ur.company_id = e.company_id) and (ur.country_code is null or ur.country_code = e.country_code)
+   where e.id = p_employee and ur.user_id is distinct from e.user_id and _hr_gap_can_act(ur.user_id)
+$$;
+revoke all on function _hr_gap_hr_names(uuid) from public, anon, authenticated;
+
 -- The signed-in person's own reports, the ones waiting for them, and (HR) the ones in their company. Names, the date, times and the project's name only.
+-- While unanswered, the reviewer is worked out now (not as stored), so the screen names the person the decision will accept.
+drop function if exists hr_attendance_gap_list();
 create or replace function hr_attendance_gap_list()
 returns table(id uuid, employee_name text, work_date date, from_time time, to_time time, work_mode text, project_name text, facts text, status text,
-              reviewer_name text, reviewer_role text, route_note text, reviewer_answer text, resolution_note text, mine boolean, can_respond boolean, can_resolve boolean)
+              reviewer_name text, reviewer_role text, route_note text, reviewer_answer text, resolution_note text, mine boolean, can_respond boolean, can_resolve boolean,
+              next_names text[], next_role text)
 language sql stable security definer set search_path = public as $$
-  select g.id, concat_ws(' ', e.first_name, e.last_name), g.work_date, g.from_time, g.to_time, g.work_mode, p.name, g.facts, g.status,
-         case when g.reviewer_id is not null then hr_person_name(g.reviewer_id) end, g.reviewer_role, g.route_note, g.reviewer_answer, g.resolution_note,
-         e.user_id = auth.uid(), g.status = 'waiting_reviewer' and g.reviewer_id = auth.uid(),
-         g.status in ('waiting_reviewer', 'waiting_hr') and e.user_id is distinct from auth.uid() and has_role('hr_admin', e.company_id, e.country_code)
-  from hr_attendance_gaps g join employees e on e.id = g.employee_id left join proj_projects p on p.id = g.project_id
-  where public._hr_session_open()
-    and (e.user_id = auth.uid() or g.reviewer_id = auth.uid() or has_role('hr_admin', e.company_id, e.country_code))
-    and (g.status in ('waiting_reviewer', 'waiting_hr') or g.resolved_at > now() - interval '30 days')
-  order by g.created_at desc;
+  with x as (
+    select g.*, e.user_id as person, e.company_id, e.country_code, concat_ws(' ', e.first_name, e.last_name) as who, p.name as project,
+           g.status in ('waiting_reviewer', 'waiting_hr') as open,
+           r.reviewer as now_reviewer, r.reviewer_role as now_role, r.note as now_note
+      from hr_attendance_gaps g join employees e on e.id = g.employee_id left join proj_projects p on p.id = g.project_id
+      cross join lateral _hr_attendance_gap_route(g.employee_id, g.work_date, g.project_id, g.work_mode) r
+     where public._hr_session_open() and (g.status in ('waiting_reviewer', 'waiting_hr') or g.resolved_at > now() - interval '30 days')
+  ), y as (
+    select x.*, x.open and x.reviewer_answered_at is null and x.now_reviewer is not null as owes from x
+  )
+  select y.id, y.who, y.work_date, y.from_time, y.to_time, y.work_mode, y.project, y.facts,
+         case when not y.open then y.status when y.owes then 'waiting_reviewer' else 'waiting_hr' end,
+         case when y.owes then hr_person_name(y.now_reviewer) when y.reviewer_answered_by is not null then hr_person_name(y.reviewer_answered_by) end,
+         case when y.owes then y.now_role else y.reviewer_role end,
+         case when y.open and not y.owes and y.reviewer_answered_at is null then y.now_note end,
+         y.reviewer_answer, y.resolution_note,
+         y.person = auth.uid(), y.owes and y.now_reviewer = auth.uid(),
+         y.open and not y.owes and y.person is distinct from auth.uid() and has_role('hr_admin', y.company_id, y.country_code),
+         case when not y.open then null when y.owes then array[coalesce(hr_person_name(y.now_reviewer), 'the assigned person (name not available)')] else _hr_gap_hr_names(y.employee_id) end,
+         case when not y.open then null when y.owes then y.now_role else 'hr' end
+    from y
+   where y.person = auth.uid() or y.reviewer_answered_by = auth.uid() or (y.owes and y.now_reviewer = auth.uid()) or has_role('hr_admin', y.company_id, y.country_code)
+   order by y.created_at desc;
 $$;
 
 revoke all on function hr_attendance_gap_report(date, time, time, text, uuid, text) from public, anon;

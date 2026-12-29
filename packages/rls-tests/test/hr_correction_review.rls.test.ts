@@ -116,6 +116,15 @@ describe("Round A decision 3 (row 114): one HR Admin prepares, the employee revi
     expect(await balance(p)).toBe(12);
   });
 
+  it("a held reduction is listed to the employee with the balance before and after, and nothing has moved", async () => {
+    const p = await staff();
+    await db.seed(`insert into leave_ledger (employee_id, leave_type_code, txn_date, entry_type, amount_days, created_by) values ('${p.employeeId}', 'annual', '2026-01-01', 'accrual', 10, '${hr1.userId}')`);
+    await prepareAdjustment(hr1, p, -3);
+    const mine = ((await asCommit(p, "select hr_correction_notices_list() as l"))[0]!.l as Row[]).find((n) => n.kind === "leave_balance")!;
+    expect(mine).toMatchObject({ mine: true, can_respond: true, adverse: true, effective: false, superseded: false, old: { days: 10, balance: "annual" }, new: { days: 7, balance: "annual" } });
+    expect(await balance(p)).toBe(10);
+  });
+
   it("a reduction is held: nothing posts until the employee confirms; then the preparer applies it once", async () => {
     const p = await staff();
     await confirmAnnual(hr1, p, 12);
