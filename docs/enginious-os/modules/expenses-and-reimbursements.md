@@ -1,6 +1,6 @@
 # Expenses, reimbursements and their approvals (Round B, rows 117 to 119)
 
-**Status (30 December 2026, Dubai): DRAFT, pull request #153** (`claude/round-b-qa` into the frozen Round A head `abaeda2`, draft PR #152). Both stay drafts. Not merged, not applied to any hosted database, Production unchanged. Sections below describe the corrected version after independent review; it was verified locally with fictional data, and the automatic check results for its exact head are recorded on the pull request, not here.
+**Status (30 December 2026, Dubai): DRAFT, pull request #153** (`claude/round-b-qa` into the frozen Round A head `abaeda2`, draft PR #152). Both stay drafts. Not merged, not applied to any hosted database, Production unchanged. Sections below describe the corrected version after independent review; it was verified locally with fictional data (including the follow-up on report shares, preparation controls, upload recovery and amounts), and the automatic check results for its exact head are recorded on the pull request, not here.
 
 Source: `supabase/migrations/20270126002900` (entry, routing), `20270126003000` (decisions, money), `20270126003100` (readers, import, reminders); `apps/web/src/app/(app)/reimbursements/`; `apps/web/src/lib/expenses/`, `lib/actions/expenses.ts`, `lib/actions/expense-batch.ts`; `app/api/reimbursements/`; `components/budget/employee-costs.tsx`.
 
@@ -48,8 +48,8 @@ Decided from the facts at decision time (`expense_operational`, `expense_clearer
 | EXP-11 | Send to the project manager (unlisted job) | Finance | `expense_route_job` |
 | EXP-12 | Clear for payment (with receipt exception, late and duplicate notes), Return, Reject. Outside an approved budget the button reads **Send for an exception decision** (note optional) | Independent Finance or named cover | `expense_finance_decide` |
 | EXP-13 | Authorise the exception / Refuse | Independent authorised approver | `expense_founder_decide` |
-| EXP-14 | Record the conversion; per-project rate | Independent Finance | `expense_convert` |
-| EXP-15 | Split across jobs and overhead (parts must equal the total; each part of a divided cost says what it covers on the receipt). Changed parts are checked again; unchanged parts keep their check | Independent Finance or cover, who then cannot also clear it | `expense_split` |
+| EXP-14 | Record or correct the conversion and each project rate. Shown to whoever may prepare the case, also after they have prepared it, and listed under "Waiting for you" as **Record the rate** | Company Finance or named cover, never the claimant or payer | `expense_convert`, `expense_can_prepare`, `expense_rate_missing` |
+| EXP-15 | Split across jobs and overhead (parts must equal the total; each part of a divided cost says what it covers on the receipt). Changed parts are checked again; unchanged parts keep their check | Company Finance or named cover (not the claimant or payer), who then cannot clear it | `expense_split` |
 | EXP-16 | Record a direct reimbursement: date, amount, reference and a **proof of payment file** (separate from the receipt); the payee is shown. Reverse it (history kept). View proof of payment | Company Finance (not cover), not for their own; reversal by another Finance person. Sends no money | `attachProof`, `expense_record_payment`, `expense_reverse_payment`, `expense_proof_path` |
 | EXP-17 | Paper original received | Finance or HR, not the claimant | `expense_record_original` |
 | EXP-18 | Name a cover reviewer (purpose check) or Authorise Finance cover (global CEO or CTO, with an end date) | HR or company Finance, never for their own expense | `expense_cover_candidates`, `expense_set_cover` |
@@ -66,7 +66,11 @@ Decided from the facts at decision time (`expense_operational`, `expense_clearer
 | EXP-28 | Add new evidence (on a cleared, rejected or committed expense); Record the review | Claimant, recorder or Finance adds; independent Finance records the outcome. Nothing is paid, unpaid or reopened by adding it | `attachProof`, `expense_add_evidence`, `expense_resolve_evidence` |
 | EXP-29 | "I have new evidence: send it again" on a rejected expense | Claimant or recorder | `expense_save` with `linked_claim_id`; the rejection stays; one live linked expense per original |
 
-Coverage total: 29 entries (EXP-01 to EXP-29).
+| EXP-30 | Unused uploads (on My Reimbursements and the import page): files the person uploaded that nothing refers to, older than an hour; Remove these files asks first | Own uploads only | `expense_unused_uploads`, `expense_discard_upload`, the private file store |
+| EXP-31 | Discard an unfinished import (saved batch); rows already sent stay, files of the others are checked and removed | Batch owner | `expense_batch_discard`, `expense_discard_upload` |
+| EXP-32 | Reports & Statements, Reimbursements: a split cost shows a reader with only the team relationship the parts they check, labelled "(your part)", or nothing; money that never goes through payroll has its own status filter and total captions | Existing report rights; downloads unchanged | `_rpt_claim_share`, `_rpt_rows`, `rpt_report`; restrictive policies `reimbursement_split_share`, `reimbursement_lines_split_share` |
+
+Coverage total: 32 entries (EXP-01 to EXP-32).
 
 ### What a purpose checker of one part sees
 
@@ -77,7 +81,8 @@ Lists, the approvals page, the expense page, history notes and notices show only
 * A person, payment method or file name the sheet gives but the screen cannot match stays **pending**, with the sheet's words shown and a control in the row. It is never filled with a default. Shared values fill only blank cells.
 * Two different files with one name are both kept; the row says which is its own.
 * Each row is checked against the job and person allowed on **its own expense date** (`expense_row_problem`). After an edit the matches, route and permissions are read again by themselves; Send waits for that. Send reads them once more, and if anything differs from what was shown it says so and sends nothing.
-* After a lost response the screen reads which rows are already saved and shows them as sent; pressing Send again does not enter them twice. A file already uploaded for a row is reused. It is removed only when the row is dropped or given another file and nothing refers to it (`expense_upload_unlinked`).
+* After a lost response the screen reads which rows are already saved and shows them as sent; pressing Send again does not enter them twice. A file already uploaded for a row is reused. It is removed only when the row is dropped, given another file or the import is discarded, and nothing refers to it (`expense_discard_upload`).
+* Totals use each currency's own decimals (KWD 1.001 + 2.002 = KWD 3.003) and never add currencies together.
 * After reloading a saved batch, files not yet sent must be chosen again (they stay on the device).
 
 ## 4. Actions that change data
@@ -100,7 +105,9 @@ Every action below takes the expense version shown on screen where it has one, a
 
 * One expense can be on payroll **or** recorded as reimbursed directly, never both (`expense_payroll_guard`, `claim_not_owed_reason`). A company card, company bill or cash advance creates no payment to the employee.
 * Payroll takes a cleared expense in the company currency at the recorded conversion; the original amount and currency are kept.
-* A cost linked into a project's final expenses cannot be entered there a second time (`expense_actual_link_guard`).
+* A cost linked into a project's final expenses cannot be entered there a second time (`expense_actual_link_guard`). A final-expenses line paid from an advance is linked to the matching receipt entered as "Cash advance" (same project, person and amount), so the project counts that spend once and the advance balance is unchanged.
+* Personal money above an advance is entered as its own expense and linked as "Already in an employee claim": it is then paid once, by payroll or direct reimbursement, and project settlement owes nothing more for it.
+* A split amount is private to the claimant, whoever entered it, Finance, an exception approver and existing company-wide HR, Finance, CEO or CTO readers. The team relationship shows only the reader's own parts, in the receipt's currency with no made-up conversion, in the report and not at all on the claim tables.
 * Reopening a project settlement needs Finance (`pbx_reopen_settlement`, row 118); the executive title alone no longer reopens one.
 * All parts of one expense on a project count together against its budget, and two clearances on the same budget take turns. A cost only partly linked into final expenses keeps its remainder counted. No over-budget limit is delegated to Finance anywhere in the system (a policy gap for the owner).
 * "Owed" and "paid" come from records: waiting for a payroll run, on a run, sent, reimbursed directly with proof, paid by company card or from an advance, or billed to the company (never called paid; supplier payment is not tracked). An employee's personal excess over an advance is claimed as its own expense for the excess only.
@@ -111,8 +118,9 @@ Every action below takes the expense version shown on screen where it has one, a
 * No amount threshold sends a cost to a founder. Without an approved budget to cover it, every project cost goes to one.
 * A project's checker sees the receipt only when the cost is not split.
 * A job can be chosen for a date the person was on its team, booked or on its site crew (company calendar); the job's manager and Finance may enter it for other dates. Otherwise use "The job is not listed".
-* A file uploaded on the single-expense form for an expense that was never saved is not removed.
 * A committed payment is corrected by reversal or a new entry, and later evidence is reviewed; the sent run is never changed.
-* **Open owner point.** The part-only view is the purpose checker's. Someone who is also the claimant's reporting manager keeps the existing Reports & Statements right to see their team's reimbursement rows, which show the whole claim amount (screen only; team rows cannot be downloaded). Changing that report rule is an owner decision.
-* Uploads from an import are removed only when their row is dropped or given another file. A batch that is simply left unfinished keeps its files and its saved rows; nothing sweeps them on a schedule.
-* Not verified: hosted database, Production, real phones, a hosted scheduler.
+* No retention period has been decided, so nothing is removed by age: unused files and unfinished imports stay until their owner removes them. In Microsoft-only file mode an unused upload is listed by its stored reference, not its original name.
+* Removing an unused file that the store refuses to delete leaves it in place; it is listed again.
+* A claim that has not been converted keeps two decimals in the older claim columns; the expense itself keeps the receipt's exact amount and is what screens and reports show. No company currently pays in a three-decimal currency.
+* The advance match uses project, person and amount; a final-expenses line that groups several advance receipts is not matched to any of them.
+* Not verified: removal of an unused upload in Microsoft-only file mode (built on the same removal call as other private files, not run); hosted database, Production, real phones, a hosted scheduler.

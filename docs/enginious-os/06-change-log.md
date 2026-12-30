@@ -8,6 +8,13 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-30 (Round B follow-up: report shares, preparation, uploads, amounts) | draft PR #153 | rows 118 and 119 changed before any installation
+* Reports: a manager with only the team relationship sees only the parts of a split cost they check (decision 19); the claim tables give away no split total. Money that never goes through payroll has its own captions, apart from amounts on an approved payroll run.
+* A Finance preparer keeps the split and rate controls and still cannot clear; unfinished rates are listed as waiting; the exception button matches who may actually decide.
+* Unused uploads can be listed and removed by their owner, and an unfinished import discarded. Nothing is removed by age.
+* Amounts use each currency's own decimals. A final-expenses advance line is linked to its receipt, so a project counts it once.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
 ### 2026-12-30 (Round B corrections after independent review) | draft PR #153 | rows 117 to 119 changed before any installation
 * Import keeps unmatched people, payment methods and same-name files pending; checks each row on its own date; stops on a changed preview; a lost response does not enter a row twice; edits are not overwritten by the re-check; the template's receipt column now matches by itself.
 * A purpose checker of one part sees only that part. Decisions are tied to the facts shown.
