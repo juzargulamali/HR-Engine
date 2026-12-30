@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { discardBatch, discardUnusedReceipt, prepareExpenseReceipt, saveExpense } from "@/lib/actions/expenses";
 import { totalsByCurrency } from "@/lib/expenses/money";
@@ -17,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 
-type Props = { self: { name: string; employee_number: string }; jobs: ExpenseJob[]; people: Colleague[]; saved: { id: string; file_name: string | null; created_at: string; rows: number }[]; currency: string; today: string; open: string | null };
+type Props = { self: { name: string; employee_number: string }; jobs: ExpenseJob[]; people: Colleague[]; saved: { id: string; file_name: string | null; created_at: string; rows: number; version: number }[]; currency: string; today: string; open: string | null };
 type Sheet = { headers: string[]; rows: { source: number; cells: string[] }[]; fileName: string };
 type Result = { state: "sent" | "failed" | "sending"; text?: string; claimId?: string };
 type Check = { matches: Record<string, number>; routes: Record<string, string>; problems: Record<string, string>; failed: boolean; sig: string };
@@ -43,6 +44,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
   const [done, setDone] = useState<Record<string, SavedRow>>({});
   const [results, setResults] = useState<Record<string, Result>>({});
   const [check, setCheck] = useState<Check | null>(null);
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const batch = useRef<{ id: string | null; version: number | null }>({ id: null, version: null });
@@ -134,12 +136,13 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
     // stored first, so the saved batch no longer names the file when the database checks that nothing does
     if (old) void store(next).then((stored) => (stored.data ? discardUnusedReceipt(old) : undefined)).catch(() => undefined);
   };
-  async function discard(id: string) {
+  async function discard(id: string, version: number) {
     if (!window.confirm("Discard this unfinished import? Rows already sent stay. Files held by the other rows are removed.")) return;
     setBusy(true); setError(null);
-    const done = await discardBatch(id).catch(() => ({ error: "We couldn't confirm that. Reload the page to check." }));
+    const done = await discardBatch(id, version).catch(() => ({ error: "We couldn't confirm that. Reload the page to check." }));
     setBusy(false);
-    if (done.error) setError(done.error); else setDiscarded((all) => [...all, id]);
+    if (done.error) { setError(done.error); router.refresh(); } // the list is read again; nothing is discarded again by itself
+    else setDiscarded((all) => [...all, id]);
   }
 
   const ready = (rows ?? []).filter((r) => r.include && !isDone(r) && !problemOf(r));
@@ -222,7 +225,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
           <div className="space-y-1.5"><Label htmlFor="workbook">Workbook (.xlsx, up to 200 rows)</Label><Input id="workbook" type="file" accept=".xlsx" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFileName(f.name); void readWorkbook(f); } }} /></div>
           {saved.length > 0 && !rows && !sheet ? (
             <div className="text-sm"><p className="font-medium">Continue an earlier import</p>
-              <ul>{saved.filter((b) => !discarded.includes(b.id)).map((b) => <li key={b.id} className="flex flex-wrap items-center gap-3"><Link className="inline-flex min-h-[40px] items-center text-accent underline" href={`/reimbursements/import?batch=${b.id}`}>{b.file_name || "Import"} · {b.rows} rows · {b.created_at.slice(0, 10)}</Link><Button type="button" variant="outline" size="sm" className="min-h-[40px]" disabled={busy} aria-label={`Discard ${b.file_name || "import"} of ${b.created_at.slice(0, 10)}`} onClick={() => void discard(b.id)}>Discard</Button></li>)}</ul>
+              <ul>{saved.filter((b) => !discarded.includes(b.id)).map((b) => <li key={b.id} className="flex flex-wrap items-center gap-3"><Link className="inline-flex min-h-[40px] items-center text-accent underline" href={`/reimbursements/import?batch=${b.id}`}>{b.file_name || "Import"} · {b.rows} rows · {b.created_at.slice(0, 10)}</Link><Button type="button" variant="outline" size="sm" className="min-h-[40px]" disabled={busy} aria-label={`Discard ${b.file_name || "import"} of ${b.created_at.slice(0, 10)}`} onClick={() => void discard(b.id, b.version)}>Discard</Button></li>)}</ul>
             </div>
           ) : null}
         </CardContent>

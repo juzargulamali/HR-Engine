@@ -1005,12 +1005,37 @@ describe("Round B expenses", () => {
     await put("interrupted.pdf", "0 seconds");
     await add(who, { receipt_path: path("interrupted.pdf") });
     // giving up the import frees its files, once
-    const freed = await rpc<string[]>(U[who], `expense_batch_discard($1)`, [batch.id]);
+    const seen = (await rpc<Json[]>(U[who], `expense_batch_list()`))[0]!.version as number;
+    const freed = await rpc<string[]>(U[who], `expense_batch_discard($1,$2)`, [batch.id, seen]);
     expect(freed.sort()).toEqual([path("in-flight.pdf"), path("shared.pdf")]);
-    expect(await rpc<string[]>(U[who], `expense_batch_discard($1)`, [batch.id])).toEqual([]);
+    await fails(rpc(U[who], `expense_batch_discard($1,$2)`, [batch.id, seen]), /changed in another tab/);
     expect([await discard("shared.pdf", false), await discard("in-flight.pdf", false)]).toEqual([true, true]);
     expect(await rpc<Json[]>(U[who], `expense_batch_list()`)).toEqual([]);
     await fails(db.asUser(U[who], (q) => q(`select * from expense_discarded_uploads`)), /permission denied/);
+  });
+
+  it("an import is discarded only in the version its owner saw: newer rows and receipts stay", async () => {
+    const who = await person("tabs", E.mgr);
+    const path = (n: string) => `${CO.ae}/${E[who]}/receipts/${n}`;
+    for (const n of ["tab-a.pdf", "tab-b.pdf"]) await admin(`insert into storage.objects (bucket_id, name, created_at) values ('receipts', '${path(n)}', now() - interval '2 hours')`);
+    const save = (id: string | null, version: number | null, rows: Json[]) => rpc<Json>(U[who], `expense_batch_save($1, $2, null, 'import', 'fictional.csv', $3::jsonb)`, [id, version, JSON.stringify(rows)]);
+    const list = () => rpc<Json[]>(U[who], `expense_batch_list()`);
+    const first = await save(null, null, [{ key: "a", uploadedPath: path("tab-a.pdf") }]);
+    const seenByA = (await list())[0]!.version as number;
+    await save(first.id as string, first.version as number, [{ key: "a", uploadedPath: path("tab-a.pdf") }, { key: "b", uploadedPath: path("tab-b.pdf") }]); // tab B
+    const discard = (version: number, by: keyof typeof U = who) => rpc<string[]>(U[by], `expense_batch_discard($1,$2)`, [first.id, version]);
+    await fails(discard(seenByA), /changed in another tab/);
+    const latest = (await list())[0]!;
+    expect(latest.rows).toBe(2);
+    expect((await rpc<Json>(U[who], `expense_batch_get($1)`, [first.id])).rows.map((r: Json) => r.key)).toEqual(["a", "b"]);
+    expect(await rpc<boolean>(U[who], `expense_discard_upload($1,false)`, [path("tab-b.pdf")])).toBe(false);
+    await fails(discard(latest.version as number, "emp"), /not found/);
+    await fails(rpc(U[who], `expense_batch_discard($1)`, [first.id]), /does not exist/);
+    expect((await discard(latest.version as number)).sort()).toEqual([path("tab-a.pdf"), path("tab-b.pdf")]);
+    // a repeat of either request leaves a newer import alone
+    const next = await save(null, null, [{ key: "c", note: "newer" }]);
+    await fails(discard(latest.version as number), /changed in another tab/);
+    expect((await list()).map((b) => b.id)).toEqual([next.id]);
   });
 
   const actualsFor = async (pm: keyof typeof U, budget: string, lines: Json[], submission?: string) => {
@@ -1036,7 +1061,7 @@ describe("Round B expenses", () => {
     const receipt = await add(holder, { kind: "project", project_id: job, amount: 80, paid_by: "advance" });
     await send(holder, receipt);
     expect(await clear("fin", await at(receipt.claim_id))).toBe("cleared");
-    const actuals = await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder] }]);
+    const actuals = await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder], claim_id: receipt.claim_id }]);
     await rpc(U.fin, `pbx_record_payment($1,'return',$2,20,$3,'cash','RET-1',null,$4)`, [budget, U[holder], today, randomUUID()]);
     let f = await settled(budget);
     expect([f.advance_spent, f.returned, f.advance_to_return, f.reimbursement_owed, f.reimbursement_outstanding].map(Number)).toEqual([80, 20, 0, 0, 0]);
@@ -1053,11 +1078,91 @@ describe("Round B expenses", () => {
     expect(await clear("fin", await at(late.claim_id))).toBe("cleared");
     await rpc(U.fin, `pbx_return_approved_actuals($1,'Add the late cost')`, [actuals]);
     const revised = await rpc<string>(U[holder], `pbx_revise_actuals($1)`, [actuals]);
-    await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder] }, { actual_amount: "7", paid_via: "existing_claim", claim_id: late.claim_id }], revised);
+    await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder], claim_id: receipt.claim_id }, { actual_amount: "7", paid_via: "existing_claim", claim_id: late.claim_id }], revised);
     f = await settled(budget);
     expect([f.advance_to_return, f.reimbursement_outstanding].map(Number)).toEqual([0, 0]);
     await close(budget);
     expect((await admin<{ s: string }>(`select settlement_status as s from pbx_budgets where id = '${budget}'`))[0]!.s).toBe("closed");
+  });
+
+  /** An advance holder on their own job with an approved budget, and receipts paid from that advance. */
+  const advanceJob = async (tag: string, budgetTotal: number) => {
+    const holder = await person(tag, E.mgr);
+    const job = await project(holder, [], `F-${tag.toUpperCase()}`, budgetTotal);
+    const budget = await budgetOf(job);
+    await fund(budget, holder, 500);
+    const receipt = async (amount: number, o: Json = {}) => {
+      const x = await add(holder, { kind: "project", project_id: job, amount, paid_by: "advance", ...o });
+      await send(holder, x, "Two separate fictional purchases");
+      return x;
+    };
+    const line = (amount: number, claim_id: string | null = null) => ({ actual_amount: String(amount), paid_via: "advance", paid_by_user_id: U[holder], claim_id });
+    const linked = async () => (await admin<{ c: string | null; a: string }>(`select r.claim_id as c, r.actual_amount::text as a from pbx_actual_rows r
+      join pbx_actual_submissions s on s.id = r.submission_id where s.budget_id = '${budget}' and s.status <> 'returned' and r.actual_amount > 0 order by r.actual_amount, r.claim_id`)).map((r) => [r.c, Number(r.a)]);
+    const costs = async (claim: string) => (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [job])).filter((c) => c.claim_id === claim)
+      .map((c) => [c.currency, Number(c.amount), Number(c.counted), c.state, c.budget]);
+    return { holder, job, budget, receipt, line, linked, costs };
+  };
+
+  it("one advance purchase is one demand on the budget, whether the final expenses are approved before or after clearance", async () => {
+    const t = await advanceJob("once", 100);
+    const x = await t.receipt(80);
+    await actualsFor(t.holder, t.budget, [t.line(80, x.claim_id)]); // approved before the receipt is cleared
+    expect(await t.linked()).toEqual([[x.claim_id, 80]]);
+    expect((await view("fin", x.claim_id)).allocations[0].budget).toBe("within");
+    expect(await clear("fin", await at(x.claim_id))).toBe("cleared");
+    expect(await t.costs(x.claim_id)).toEqual([["AED", 80, 80, "in_final_expenses", "within"]]);
+    await rpc(U.fin, `pbx_record_payment($1,'return',$2,420,$3,'cash','RET-2',null,$4)`, [t.budget, U[t.holder], today, randomUUID()]);
+    const f = await settled(t.budget);
+    expect([f.advance_spent, f.advance_to_return, f.reimbursement_owed].map(Number)).toEqual([80, 0, 0]);
+    const run = randomUUID();
+    await db.asUserCommit(U.hr, (q) => q(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 10, 2033, $3)`, [run, CO.ae, U.hr]));
+    await db.asUserCommit(U.hr, (q) => q(`select count(*) from generate_payroll_export_lines($1)`, [run]));
+    expect(await admin(`select 1 from payroll_export_lines where source_reference_id = '${x.claim_id}'`)).toEqual([]);
+  });
+
+  it("an advance line never takes a receipt nobody chose: two purchases of one amount are two demands", async () => {
+    const t = await advanceJob("two", 100);
+    const x = await t.receipt(80);
+    await actualsFor(t.holder, t.budget, [t.line(80)]); // recorded as a separate purchase
+    expect(await t.linked()).toEqual([[null, 80]]);
+    await fails(clear("fin", await at(x.claim_id)), /already show a payment of this amount/);
+    expect((await view("fin", x.claim_id)).actual_match).toBe(true);
+    expect(await clear("fin", await at(x.claim_id), { match_note: "Two different fictional purchases" })).toBe("waiting_founder");
+    expect(await t.costs(x.claim_id)).toEqual([["AED", 80, 0, "pending", "over"]]);
+  });
+
+  it("of two receipts that tie, the one chosen is the one linked, and a partial link leaves only the rest to count", async () => {
+    const t = await advanceJob("tie", 200);
+    const first = await t.receipt(80), later = await t.receipt(80, { expense_date: await day(0) });
+    const sub = await actualsFor(t.holder, t.budget, [t.line(80, later.claim_id), t.line(50, first.claim_id)]);
+    expect(await t.linked()).toEqual([[first.claim_id, 50], [later.claim_id, 80]]);
+    const separate = { match_note: "Two separate fictional purchases" };
+    expect(await clear("fin", await at(first.claim_id), separate)).toBe("cleared"); // 130 approved + the 30 left of this one = 160 of 200
+    expect(await clear("fin", await at(later.claim_id), separate)).toBe("cleared");
+    expect(await t.costs(first.claim_id)).toEqual([["AED", 80, 50, "cleared", "within"]]);
+    await rpc(U.fin, `pbx_return_approved_actuals($1,'Correct the fictional lines')`, [sub]);
+    await rpc(U[t.holder], `pbx_revise_actuals($1)`, [sub]); // the links are carried into the correction
+    expect((await t.linked()).sort()).toEqual([[first.claim_id, 50], [later.claim_id, 80]].sort());
+  });
+
+  it("a link must be the right receipt: not a grouped amount, another person's, an own-money one, or one without its rate", async () => {
+    const t = await advanceJob("bad", 1000);
+    const x = await t.receipt(80);
+    const usd = await t.receipt(20, { currency: "USD" });
+    const own = await add(t.holder, { kind: "project", project_id: t.job, amount: 33 });
+    await send(t.holder, own);
+    const other = await advanceJob("oth", 1000);
+    const theirs = await other.receipt(80);
+    const save = (l: Json) => actualsFor(t.holder, t.budget, [l]);
+    await fails(save(t.line(160, x.claim_id)), /more than that receipt/);
+    await fails(save(t.line(80, theirs.claim_id)), /not one of this project|not charged to this project/);
+    await fails(save(t.line(33, own.claim_id)), /paid from the advance/);
+    await fails(save(t.line(20, usd.claim_id)), /rate/i);
+    await fails(save({ actual_amount: "80", paid_via: "existing_claim", claim_id: x.claim_id }), /advance line/);
+    const offered = await rpc<Json[]>(U[t.holder], `expense_advance_receipts($1)`, [t.job]);
+    expect(offered.map((r) => [r.claim_id, r.amount === null ? null : Number(r.amount)]).sort()).toEqual([[x.claim_id, 80], [usd.claim_id, null]].sort());
+    expect(await rpc(U.outsider, `expense_advance_receipts($1)`, [t.job])).toBeNull();
   });
 
   it("advance 100, spent 120: the personal 20 is one claim, settled once", async () => {

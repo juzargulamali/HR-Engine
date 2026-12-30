@@ -208,6 +208,7 @@ begin
     'fx', case when i.fx_rate is not null and v_full then jsonb_build_object('rate', i.fx_rate, 'source', i.fx_source, 'date', i.fx_date) end,
     'duplicate_reason', case when v_full then i.duplicate_reason end,
     'duplicates', case when v_full then (select count(*) from public.expense_possible_duplicates(p_claim)) else 0 end,
+    'actual_match', case when v_full then public.expense_actual_matches(p_claim) else false end,
     'confirmed_note', case when v_full then i.confirmed_note end,
     'allocations', coalesce((select jsonb_agg(jsonb_build_object('seq', a.seq, 'project_id', a.project_id,
          'job', coalesce((select p.reference || ' · ' || p.name from public.proj_projects p where p.id = a.project_id), 'Company overhead'),
@@ -251,21 +252,42 @@ $$;
 
 -- Employee costs on one project for Finance: pending, cleared and already counted in the final expenses, each cost once.
 create or replace function public.expense_project_costs(p_project uuid) returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare v_company uuid;
+declare v_company uuid; v_currency text;
 begin
   perform public._exp_require_session();
   select company_id into v_company from public.proj_projects where id = p_project;
   if v_company is null or not (public.pbx_can_view_company(v_company) or public.expense_is_finance(auth.uid(), v_company)) then return null; end if;
+  select currency into v_currency from public.pbx_budgets where project_id = p_project;
+  -- A part without its rate stays in the currency it was paid in; what the final expenses hold is in the budget's currency only.
   return coalesce((select jsonb_agg(jsonb_build_object('claim_id', i.claim_id, 'claimant', x.first_name || ' ' || x.last_name, 'purpose', i.purpose, 'date', i.expense_date,
-      'currency', coalesce(a.project_currency, i.orig_currency), 'amount', coalesce(a.project_amount, a.amount),
-      'counted', f.counted,
-      'state', case when f.counted >= (select sum(coalesce(y.project_amount, y.amount)) from public.expense_allocations y where y.claim_id = i.claim_id and y.project_id = p_project) then 'in_final_expenses'
+      'currency', case when a.project_amount is null then i.orig_currency else a.project_currency end, 'amount', coalesce(a.project_amount, a.amount),
+      'counted', case when (case when a.project_amount is null then i.orig_currency else a.project_currency end) = v_currency then f.counted else 0 end,
+      'state', case when f.counted >= (select case when bool_and(y.project_amount is not null or i.orig_currency = v_currency) then sum(coalesce(y.project_amount, y.amount)) end
+                                         from public.expense_allocations y where y.claim_id = i.claim_id and y.project_id = p_project) then 'in_final_expenses'
                     when i.stage = 'cleared' then 'cleared' else 'pending' end,
       'budget', public.expense_budget_state(i.claim_id, a.seq)) order by i.expense_date, i.claim_id)
     from public.expense_allocations a join public.expense_items i on i.claim_id = a.claim_id join public.employees x on x.id = i.employee_id
     cross join lateral (select coalesce(sum(r.actual_amount), 0) as counted from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
                           join public.pbx_budgets b on b.id = s.budget_id where r.claim_id = i.claim_id and b.project_id = p_project and s.status = 'approved') f
    where a.project_id = p_project and i.stage not in ('draft', 'rejected', 'withdrawn')), '[]'::jsonb);
+end;
+$$;
+
+-- The receipts paid from an advance on this project, for whoever writes its final expenses to say which one a line is. A receipt whose rate into the
+-- project's currency is not recorded has no amount yet; one that was rejected or withdrawn is listed only so that an old link can be shown.
+create or replace function public.expense_advance_receipts(p_project uuid) returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_company uuid; v_currency text;
+begin
+  perform public._exp_require_session();
+  select company_id into v_company from public.proj_projects where id = p_project;
+  if v_company is null or not (public.proj_is_pm(p_project) or public.pbx_can_view_company(v_company) or public.expense_is_finance(auth.uid(), v_company)) then return null; end if;
+  select currency into v_currency from public.pbx_budgets where project_id = p_project;
+  return coalesce((select jsonb_agg(jsonb_build_object('claim_id', i.claim_id, 'user_id', e.user_id, 'claimant', e.first_name || ' ' || e.last_name, 'date', i.expense_date,
+      'purpose', i.purpose, 'currency', v_currency, 'amount', t.amount, 'eligible', i.stage not in ('draft', 'rejected', 'withdrawn')) order by i.expense_date, i.claim_id)
+    from public.expense_items i join public.employees e on e.id = i.employee_id
+    join lateral (select count(*) as parts, case when bool_and(a.project_amount is not null or i.orig_currency = v_currency) then sum(coalesce(a.project_amount, a.amount)) end as amount
+                    from public.expense_allocations a where a.claim_id = i.claim_id and a.project_id = p_project) t on t.parts > 0
+   where i.paid_by = 'advance'), '[]'::jsonb);
 end;
 $$;
 
@@ -422,7 +444,7 @@ create or replace function public.expense_batch_get(p_batch uuid) returns jsonb 
 $$;
 
 create or replace function public.expense_batch_list() returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'file_name', b.file_name, 'created_at', b.created_at, 'rows', jsonb_array_length(b.rows)) order by b.updated_at desc), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'file_name', b.file_name, 'created_at', b.created_at, 'rows', jsonb_array_length(b.rows), 'version', b.version) order by b.updated_at desc), '[]'::jsonb)
     from (select * from public.expense_batches where created_by = auth.uid() and jsonb_array_length(rows) > 0 order by updated_at desc limit 10) b where public.pay_session_active();
 $$;
 
@@ -448,10 +470,10 @@ grant execute on function public.expense_can_view(uuid), public.expense_can_view
 revoke all on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_row_problem(uuid, uuid, date) from public, anon;
 grant execute on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_row_problem(uuid, uuid, date) to authenticated;
 revoke all on function public.expense_receipt_path(uuid), public.expense_may_read_object(text), public.expense_list(), public.expense_my_queue(), public.expense_view(uuid),
-  public.expense_project_costs(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
+  public.expense_project_costs(uuid), public.expense_advance_receipts(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
   public.expense_route_preview(text, uuid, uuid), public.expense_classify(uuid, text, uuid, text), public.expense_cover_candidates(uuid) from public, anon;
 grant execute on function public.expense_receipt_path(uuid), public.expense_may_read_object(text), public.expense_list(), public.expense_my_queue(), public.expense_view(uuid),
-  public.expense_project_costs(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
+  public.expense_project_costs(uuid), public.expense_advance_receipts(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
   public.expense_route_preview(text, uuid, uuid), public.expense_classify(uuid, text, uuid, text), public.expense_cover_candidates(uuid) to authenticated;
 
 -- ------------------------------------------------------------------------------------------------ one manager's share (decision 19)
@@ -611,17 +633,21 @@ create trigger expense_refuse_discarded before insert or update on public.expens
 
 -- Giving up an unfinished import: its saved rows are cleared (rows already sent, and any draft already saved, stay as expenses). The files the rows
 -- held are returned so each can be checked and removed.
-create or replace function public.expense_batch_discard(p_batch uuid) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+drop function if exists public.expense_batch_discard(uuid);
+create or replace function public.expense_batch_discard(p_batch uuid, p_version int) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare b public.expense_batches%rowtype; v_paths jsonb;
 begin
   perform public._exp_require_session();
   select * into b from public.expense_batches where id = p_batch and created_by = auth.uid() for update;
   if b.id is null then raise exception 'That batch was not found.' using errcode = 'P0002'; end if;
+  if b.version is distinct from p_version then
+    raise exception 'This import changed in another tab. Review the latest version before discarding it.' using errcode = 'P0001';
+  end if;
   select coalesce(jsonb_agg(distinct r ->> 'uploadedPath'), '[]'::jsonb) into v_paths from jsonb_array_elements(b.rows) r where coalesce(r ->> 'uploadedPath', '') <> '';
   update public.expense_batches set rows = '[]'::jsonb, version = version + 1, updated_at = now() where id = p_batch;
   return v_paths;
 end;
 $$;
 revoke all on function public._exp_upload_referenced(text), public._exp_own_uploads(), public._exp_refuse_discarded() from public, anon, authenticated;
-revoke all on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid) from public, anon;
-grant execute on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid) to authenticated;
+revoke all on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid, int) from public, anon;
+grant execute on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid, int) to authenticated;

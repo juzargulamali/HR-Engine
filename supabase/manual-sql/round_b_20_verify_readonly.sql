@@ -19,5 +19,8 @@ select check_name, case when ok then 'OK' else 'STOP' end as result from (values
      and exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'rpt_report' and prosrc like '%your part only%')),
   (11, 'the team relationship cannot read a split claim whole', (select count(*) from pg_policies where schemaname = 'public' and policyname in ('reimbursement_split_share', 'reimbursement_lines_split_share') and permissive = 'RESTRICTIVE') = 2),
   (12, 'a discarded upload cannot be linked afterwards', (select count(*) from pg_trigger where not tgisinternal and tgname = 'expense_refuse_discarded') = 3),
-  (13, 'an advance line may name the receipt entered for it', exists (select 1 from pg_constraint where conname = 'pbx_actual_rows_claim' and pg_get_constraintdef(oid) like '%advance%'))
+  (13, 'an advance line may name the receipt entered for it', exists (select 1 from pg_constraint where conname = 'pbx_actual_rows_claim' and pg_get_constraintdef(oid) like '%advance%')),
+  (14, 'the final-expenses save keeps the chosen receipt and nothing is linked by itself', pg_get_functiondef('public.pbx_save_actuals_draft(uuid,integer,jsonb,jsonb)'::regprocedure) like '%v_via is distinct from ''advance''%'
+     and to_regprocedure('public.expense_actual_matches(uuid)') is not null and to_regprocedure('public.expense_advance_receipts(uuid)') is not null),
+  (15, 'an unfinished import is discarded only in the version that was seen', to_regprocedure('public.expense_batch_discard(uuid,integer)') is not null and to_regprocedure('public.expense_batch_discard(uuid)') is null)
 ) as t(n, check_name, ok) order by n;

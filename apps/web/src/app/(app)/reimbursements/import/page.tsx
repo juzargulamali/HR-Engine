@@ -27,7 +27,7 @@ export default async function ImportExpensesPage({ searchParams }: { searchParam
       <h1 className="text-2xl font-semibold">Add several expenses</h1>
       {!session.employeeId ? <p>No employee record is linked to your account.</p>
         : jobs.error || people.error || batches.error || !currency ? <LoadError what="your jobs, people and saved imports" retryHref="/reimbursements/import" />
-        : <ImportExpenses self={{ name: `${me!.first_name} ${me!.last_name}`, employee_number: me!.employee_number }} jobs={jobs.data as ExpenseJob[]} people={people.data as Colleague[]} saved={(batches.data ?? []) as { id: string; file_name: string | null; created_at: string; rows: number }[]}
+        : <ImportExpenses self={{ name: `${me!.first_name} ${me!.last_name}`, employee_number: me!.employee_number }} jobs={jobs.data as ExpenseJob[]} people={people.data as Colleague[]} saved={(batches.data ?? []) as { id: string; file_name: string | null; created_at: string; rows: number; version: number }[]}
             currency={currency} today={await companyToday(supabase, session.employeeId)} open={(await searchParams).batch ?? null} />}
       {!session.employeeId ? null : unused.error ? <LoadError what="your unused uploads" retryHref="/reimbursements/import" /> : <UnusedUploads files={(unused.data ?? []) as UnusedUpload[]} />}
     </div>

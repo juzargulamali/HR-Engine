@@ -135,6 +135,20 @@ begin
 end;
 $$;
 
+-- ------------------------------------------------------------------------------------------------ a final-expenses line that may be this expense
+-- Only a question for Finance: an unlinked line of the same amount by the same person, paid the same way. Nothing is ever linked from it.
+create or replace function public.expense_actual_matches(p_claim uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.expense_items i
+                   join public.employees e on e.id = i.employee_id
+                   join public.expense_allocations x on x.claim_id = i.claim_id
+                   join public.pbx_budgets b on b.project_id = x.project_id
+                   join public.pbx_actual_rows r on r.budget_id = b.id and r.claim_id is null and r.paid_by_user_id = e.user_id
+                        and r.paid_via = case i.paid_by when 'employee' then 'personal' when 'advance' then 'advance' end
+                   join public.pbx_actual_submissions s on s.id = r.submission_id and s.status <> 'returned'
+                  where i.claim_id = p_claim and r.actual_amount = coalesce(x.project_amount, case when i.orig_currency = b.currency then x.amount end));
+$$;
+revoke all on function public.expense_actual_matches(uuid) from public, anon, authenticated;
+
 -- ------------------------------------------------------------------------------------------------ budget position of an allocation
 create or replace function public.expense_budget_state(p_claim uuid, p_seq int) returns text language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare a public.expense_allocations%rowtype; i public.expense_items%rowtype; b public.pbx_budgets%rowtype; v_approved numeric; v_used numeric; v_this numeric; v_unrated boolean;
@@ -147,16 +161,20 @@ begin
   if b.settlement_status = 'closed' then return 'closed'; end if;
   select coalesce(sum(total), 0) into v_approved from public.pbx_budget_versions where budget_id = b.id and status = 'approved';
   if not exists (select 1 from public.pbx_budget_versions where budget_id = b.id and status = 'approved' and kind = 'original') then return 'not_approved'; end if;
-  -- all the parts of this expense on this job are one demand on its budget
-  select sum(coalesce(x.project_amount, case when i.orig_currency = b.currency then x.amount end)),
-         bool_or(x.project_amount is null and i.orig_currency is distinct from b.currency)
-    into v_this, v_unrated from public.expense_allocations x where x.claim_id = p_claim and x.project_id = a.project_id;
+  -- All the parts of this expense on this job are one demand on its budget. Amounts are counted only in the budget's own currency.
+  select sum(t.part), bool_or(t.part is null) into v_this, v_unrated
+    from (select coalesce(x.project_amount, case when i.orig_currency = b.currency then x.amount end) as part
+            from public.expense_allocations x where x.claim_id = p_claim and x.project_id = a.project_id) t;
   if v_unrated then return 'needs_project_rate'; end if;
+  -- what approved final expenses already hold of this expense is in the total below, so only the rest is added
+  v_this := greatest(0, v_this - coalesce((select sum(r.actual_amount) from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
+                                            where r.claim_id = p_claim and s.budget_id = b.id and s.status = 'approved'), 0));
   select coalesce((select sum(r.actual_amount) from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
                     where s.budget_id = b.id and s.status = 'approved'), 0)
        + coalesce((select sum(greatest(0, t.part - coalesce((select sum(r.actual_amount) from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
                                                                where r.claim_id = t.claim_id and s.budget_id = b.id and s.status = 'approved'), 0)))
-                     from (select x.claim_id, sum(coalesce(x.project_amount, x.amount)) as part from public.expense_allocations x join public.expense_items o on o.claim_id = x.claim_id
+                     from (select x.claim_id, sum(coalesce(x.project_amount, case when o.orig_currency = b.currency then x.amount end)) as part
+                             from public.expense_allocations x join public.expense_items o on o.claim_id = x.claim_id
                             where x.project_id = a.project_id and o.stage = 'cleared' and o.claim_id <> p_claim group by x.claim_id) t), 0)
     into v_used;
   return case when v_used + v_this > v_approved then 'over' else 'within' end;
@@ -290,12 +308,8 @@ begin
   if (select count(*) from public.expense_possible_duplicates(p_claim)) > 0 and v_match is null then
     raise exception 'A similar expense exists. Check it and record why this is a separate cost, or reject it.' using errcode = '23514';
   end if;
-  if exists (select 1 from public.expense_allocations x join public.pbx_budgets b on b.project_id = x.project_id
-               join public.pbx_actual_rows r on r.budget_id = b.id and r.claim_id is null and r.paid_via = 'personal'
-               join public.pbx_actual_submissions s on s.id = r.submission_id and s.status <> 'returned'
-               join public.employees e on e.id = i.employee_id and e.user_id = r.paid_by_user_id
-              where x.claim_id = p_claim and r.actual_amount = coalesce(x.project_amount, x.amount)) and v_match is null then
-    raise exception 'The project''s final expenses already show a personal payment of this amount by this person. Link it there, or record why this is a separate cost.' using errcode = '23514';
+  if public.expense_actual_matches(p_claim) and v_match is null then
+    raise exception 'The project''s final expenses already show a payment of this amount by this person. Link it there, or record why this is a separate cost.' using errcode = '23514';
   end if;
   -- Two clearances of the same project budget take turns, so the second one sees what the first used.
   perform 1 from public.pbx_budgets b where b.project_id in (select x.project_id from public.expense_allocations x where x.claim_id = p_claim) order by b.id for update;
@@ -578,34 +592,54 @@ $$;
 
 -- ------------------------------------------------------------------------------------------------ the project budget shows each cost once
 create or replace function public.expense_actual_link_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
-declare v_project uuid; v_limit numeric; v_used numeric;
+declare v_project uuid; v_currency text; i public.expense_items%rowtype; v_limit numeric; v_unrated boolean; v_used numeric; v_carried boolean;
 begin
-  select b.project_id into v_project from public.pbx_budgets b where b.id = new.budget_id;
-  -- An advance line is where the advance is accounted for; the same spend entered as an expense paid from the advance is linked to it, so the
-  -- project counts it once. The line stays an advance line, so the advance balance is unchanged.
-  if new.paid_via = 'advance' and new.claim_id is null and coalesce(new.actual_amount, 0) > 0 then
-    select i.claim_id into new.claim_id from public.expense_items i join public.employees e on e.id = i.employee_id and e.user_id = new.paid_by_user_id
-      join lateral (select sum(coalesce(a.project_amount, a.amount)) as part from public.expense_allocations a where a.claim_id = i.claim_id and a.project_id = v_project) p on p.part = new.actual_amount
-     where i.paid_by = 'advance' and i.stage not in ('draft', 'rejected', 'withdrawn')
-       and not exists (select 1 from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
-                        where s.budget_id = new.budget_id and r.claim_id = i.claim_id and r.id is distinct from new.id and (s.status <> 'returned' or s.id = new.submission_id))
-     order by i.expense_date, i.claim_id limit 1;
-  end if;
-  if new.claim_id is not null and exists (select 1 from public.expense_items i where i.claim_id = new.claim_id) then
-    select sum(coalesce(a.project_amount, a.amount)) into v_limit from public.expense_allocations a where a.claim_id = new.claim_id and a.project_id = v_project;
-    if v_limit is null then raise exception 'That expense is not charged to this project.' using errcode = '23514'; end if;
+  select b.project_id, b.currency into v_project, v_currency from public.pbx_budgets b where b.id = new.budget_id;
+  if new.claim_id is not null then select * into i from public.expense_items where claim_id = new.claim_id; end if;
+  if i.claim_id is not null then
+    select sum(t.part), bool_or(t.part is null) into v_limit, v_unrated
+      from (select coalesce(a.project_amount, case when i.orig_currency = v_currency then a.amount end) as part
+              from public.expense_allocations a where a.claim_id = new.claim_id and a.project_id = v_project) t;
+    if v_unrated is null then raise exception 'That expense is not charged to this project.' using errcode = '23514'; end if;
+    if v_unrated then raise exception 'Finance records the rate into the project''s currency before this expense is linked.' using errcode = '23514'; end if;
+    -- a link already in the final expenses being corrected is carried over as it was
+    v_carried := exists (select 1 from public.pbx_actual_submissions c join public.pbx_actual_rows r on r.submission_id = c.parent_submission_id
+                          where c.id = new.submission_id and r.claim_id = new.claim_id);
+    if new.paid_via = 'advance' then
+      if i.paid_by <> 'advance' then raise exception 'That expense was not paid from the advance.' using errcode = '23514'; end if;
+      if not exists (select 1 from public.employees e where e.id = i.employee_id and e.user_id = new.paid_by_user_id) then
+        raise exception 'That receipt belongs to another person than the one who paid this line.' using errcode = '23514';
+      end if;
+      if i.stage in ('draft', 'rejected', 'withdrawn') and not v_carried then raise exception 'That receipt is not sent or cleared, so it cannot be linked.' using errcode = '23514'; end if;
+    elsif i.paid_by = 'advance' and not v_carried then
+      raise exception 'That expense was paid from the advance: enter it on an advance line and choose its receipt there.' using errcode = '23514';
+    end if;
     select coalesce(sum(r.actual_amount), 0) into v_used from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
      where s.budget_id = new.budget_id and r.claim_id = new.claim_id and r.id is distinct from new.id and (s.status <> 'returned' or s.id = new.submission_id);
-    if v_used + coalesce(new.actual_amount, 0) > v_limit then raise exception 'That expense is already counted in these final expenses.' using errcode = '23514'; end if;
-  elsif new.paid_via = 'personal' and exists (
-      select 1 from public.expense_items i join public.expense_allocations a on a.claim_id = i.claim_id and a.project_id = v_project
-        join public.employees e on e.id = i.employee_id and e.user_id = new.paid_by_user_id
-       where i.stage not in ('draft', 'rejected', 'withdrawn') and i.paid_by = 'employee' and coalesce(a.project_amount, a.amount) = new.actual_amount) then
+    if v_used + coalesce(new.actual_amount, 0) > v_limit then
+      raise exception 'That expense is already counted in these final expenses, or the line is more than that receipt has left. Use separate lines for separate receipts.' using errcode = '23514';
+    end if;
+  elsif new.claim_id is null and new.paid_via = 'personal' and exists (
+      select 1 from public.expense_items o join public.expense_allocations a on a.claim_id = o.claim_id and a.project_id = v_project
+        join public.employees e on e.id = o.employee_id and e.user_id = new.paid_by_user_id
+       where o.stage not in ('draft', 'rejected', 'withdrawn') and o.paid_by = 'employee'
+         and coalesce(a.project_amount, case when o.orig_currency = v_currency then a.amount end) = new.actual_amount) then
     raise exception 'This personal payment matches an expense already entered for this project. Choose "Already in an employee claim" and link it, so it is paid once.' using errcode = '23514';
   end if;
   return new;
 end;
 $$;
+do $keep$
+declare
+  def text := pg_get_functiondef('public.pbx_save_actuals_draft(uuid,integer,jsonb,jsonb)'::regprocedure);
+  old constant text := E'    else\n      v_claim := null;\n    end if;\n    v_foreign';
+  new constant text := E'    elsif v_via is distinct from ''advance'' or coalesce(v_amount, 0) <= 0 then\n      v_claim := null;  -- an advance line may name the receipt entered for it; the link guard checks it\n    end if;\n    v_foreign';
+begin
+  if position(new in def) > 0 then return; end if;
+  if position(old in def) = 0 then raise exception 'The final-expenses save function is not as expected; nothing was changed.'; end if;
+  execute replace(def, old, new);
+end
+$keep$;
 alter table public.pbx_actual_rows drop constraint if exists pbx_actual_rows_claim;
 alter table public.pbx_actual_rows add constraint pbx_actual_rows_claim check (claim_id is null or paid_via in ('existing_claim', 'advance'));
 drop trigger if exists expense_actual_link_guard on public.pbx_actual_rows;

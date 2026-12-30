@@ -8,6 +8,12 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-30 (Round B: advance purchases counted once; import discard) | draft PR #153 | rows 118 and 119 changed before any installation
+* Final expenses: an advance line is linked only to the receipt the person chooses; the automatic match by project, person and amount is removed. The installed save function (`pbx_save_actuals_draft`, `20261210000300`) is patched by row 118 to keep that link.
+* The budget counts approved final expenses plus only what is left of each expense, the one being decided included. Unrated parts stay in their own currency.
+* Discarding an unfinished import applies to the version the list showed; a newer version is kept. The one-argument function is dropped.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
 ### 2026-12-30 (Round B follow-up: report shares, preparation, uploads, amounts) | draft PR #153 | rows 118 and 119 changed before any installation
 * Reports: a manager with only the team relationship sees only the parts of a split cost they check (decision 19); the claim tables give away no split total. Money that never goes through payroll has its own captions, apart from amounts on an approved payroll run.
 * A Finance preparer keeps the split and rate controls and still cannot clear; unfinished rates are listed as waiting; the exception button matches who may actually decide.

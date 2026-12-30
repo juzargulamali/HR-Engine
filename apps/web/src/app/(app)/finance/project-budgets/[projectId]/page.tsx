@@ -6,6 +6,7 @@ import { LoadError } from "@/components/workspace/states";
 import { EmployeeCosts } from "@/components/budget/employee-costs";
 import { getCurrentSession } from "@/lib/auth/session";
 import { loadOwnClaims } from "@/lib/budget/claims";
+import { loadAdvanceReceipts } from "@/lib/budget/receipts";
 import { loadBudgetView } from "@/lib/budget/data";
 
 export const metadata = { title: "Project budget" };
@@ -29,11 +30,12 @@ export default async function FinanceProjectBudgetPage({ params, searchParams }:
   if (loaded.state === "error") return <div className="space-y-4">{back}<LoadError what="this budget" retryHref={`/finance/project-budgets/${projectId}`} /></div>;
   const view = loaded.view;
   const ownClaims = view.viewer.is_pm ? await loadOwnClaims(session.userId) : { claims: [], failed: false };
+  const advance = view.viewer.is_pm ? await loadAdvanceReceipts(projectId) : undefined;
   const initial = SECTIONS.find((s) => s === section) as BudgetTab | undefined;
   return (
     <div className="space-y-4">
       {back}
-      <BudgetWorkspace view={view} claims={ownClaims.claims} claimsFailed={ownClaims.failed} claimsRetryHref={`/finance/project-budgets/${projectId}?section=actuals`} initialTab={initial} projectHeader />
+      <BudgetWorkspace view={view} claims={ownClaims.claims} claimsFailed={ownClaims.failed} advance={advance} claimsRetryHref={`/finance/project-budgets/${projectId}?section=actuals`} initialTab={initial} projectHeader />
       <EmployeeCosts projectId={projectId} />
     </div>
   );

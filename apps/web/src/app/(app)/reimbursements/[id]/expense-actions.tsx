@@ -114,7 +114,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
             <p className="text-sm">Outside the approved budget. No over-budget limit is set for Finance, so this goes to an authorised approver and stays pending until they decide.</p>
             <Field id="budget_note" label="Note for the approver (optional)" />
           </>) : null}
-          {x.duplicates > 0 ? <Field id="match_note" label={`${x.duplicates} similar expense(s) exist. Why is this a separate cost?`} /> : null}
+          {x.duplicates > 0 || x.actual_match ? <Field id="match_note" label={`${x.duplicates > 0 ? `${x.duplicates} similar expense(s) exist.` : ""}${x.actual_match ? " The project’s final expenses already show a payment of this amount by this person." : ""} Why is this a separate cost?`.trim()} /> : null}
           <Button type="submit" disabled={busy}>{needsBudget && !x.founder_done ? "Send for an exception decision" : "Clear for payment"}</Button>
           {reasonBox}
           <div className="flex flex-wrap gap-2">

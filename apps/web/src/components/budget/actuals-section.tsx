@@ -13,6 +13,8 @@ import { Panel, Muted } from "@/components/projects/parts";
 import { LoadError } from "@/components/workspace/states";
 import { decideActuals, returnApprovedActuals, reviseActuals, saveActualsDraft, startActuals, submitActuals } from "@/lib/actions/projectBudget";
 import type { PbxActualRow, PbxActuals, PbxBudgetView } from "@/types/budget";
+import { receiptChoice, SEPARATE } from "./advance-receipts";
+import type { AdvanceReceipts } from "@/lib/budget/receipts";
 import { effectivePayment, followsDefault, inheritWhereSame, initialDefault, type PaymentDefault } from "./payment-defaults";
 import { ActionMessage, Field, HoldAlert, RouteLine, StatusPill, cleanDecimal, money, stamp, useAction } from "./shared";
 
@@ -106,12 +108,15 @@ export function ActualsTable({ rows, currency, approvedTotal, actualTotal }: { r
   );
 }
 
-function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref }: { view: PbxBudgetView; submission: PbxActuals; claims: ClaimOption[]; claimsFailed: boolean; claimsRetryHref?: string }) {
+/** A saved line carries no mark for "a separate purchase", so the answer is kept for as long as the page is open: saving a draft does not ask again. */
+const answerKey = (l: Line) => `${l.budget_row_id ?? ""}|${l.line_no}|${l.description}|${amountOf(l.actual)}`;
+
+function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref, advance, separate }: { view: PbxBudgetView; submission: PbxActuals; claims: ClaimOption[]; claimsFailed: boolean; claimsRetryHref?: string; advance: AdvanceReceipts; separate: Set<string> }) {
   const currency = view.budget!.currency;
   // "How paid" and "Who paid" are asked once for the list (the person entering is the default payer) and repeated on a line only when it differs.
   const viewerId = view.viewer.user_id;
   const [start] = useState(() => {
-    const all = toLines(submission, view.categories);
+    const all = toLines(submission, view.categories).map((l) => (!l.claim_id && separate.has(answerKey(l)) ? { ...l, claim_id: SEPARATE } : l));
     const d = initialDefault(all, view.people.some((p) => p.id === viewerId) ? viewerId : "");
     return { lines: inheritWhereSame(all, d), def: d };
   });
@@ -134,7 +139,8 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const update = (key: string, patch: Partial<Line>) => { setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l))); touch(); };
+  // Changing how or by whom a line was paid drops what was linked to it: the link belongs to the old answer.
+  const update = (key: string, patch: Partial<Line>) => { setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch, ...("paid_via" in patch || "paid_by" in patch ? { claim_id: "" } : {}) } : l))); touch(); };
   const approvedTotal = view.baseline;
   const entered = lines.map((l) => amountOf(l.actual));
   const actualTotal = sumMoney(entered, currency);
@@ -155,13 +161,28 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
   };
   const remove = (key: string) => { setLines((ls) => ls.filter((l) => l.key !== key)); touch(); };
 
+  const paidOf = (l: Line, i: number) => ((entered[i] ?? 0) > 0 ? effectivePayment(l, def) : { via: l.paid_via, by: l.paid_by });
+  const choiceOf = (l: Line, i: number) => {
+    const pay = paidOf(l, i);
+    const value = entered[i] ?? 0;
+    if (pay.via !== "advance" || value <= 0) return null;
+    const others = lines.flatMap((o, j) => (o.key !== l.key && paidOf(o, j).via === "advance" ? [{ claim_id: o.claim_id, amount: entered[j] ?? 0 }] : []));
+    return receiptChoice(advance.receipts, { claim_id: l.claim_id, amount: value, payer: pay.by }, others);
+  };
+  const unanswered = lines.filter((l, i) => choiceOf(l, i)?.needsAnswer).length;
+  const claimToSend = (l: Line, i: number, via: string) => {
+    if (l.claim_id === SEPARATE) return null;
+    if (via === "existing_claim") return l.claim_id || null;
+    if (via !== "advance") return null;
+    // while the receipts cannot be read, a link already saved is left as it is
+    return l.claim_id && (advance.failed || choiceOf(l, i)?.options.some((o) => o.id === l.claim_id)) ? l.claim_id : null;
+  };
   const rowsPayload = () => lines.map((l, i) => {
     // A line with an amount is saved with its effective payment (its own, or the default), exactly as if it had been entered on the line.
-    const pay = (entered[i] ?? 0) > 0 ? effectivePayment(l, def) : { via: l.paid_via, by: l.paid_by };
-    return { ...l, pay };
-  }).map(({ pay, ...l }) => ({
+    return { ...l, pay: paidOf(l, i), claim: claimToSend(l, i, paidOf(l, i).via) };
+  }).map(({ pay, claim, ...l }) => ({
     budget_row_id: l.budget_row_id, category_id: l.category_id || null, description: l.description, actual_amount: l.actual === "" ? null : l.actual, paid_via: pay.via || null,
-    paid_by_user_id: pay.by || null, claim_id: l.claim_id || null, foreign_currency: l.foreign_currency, foreign_note: l.foreign_note || null, note: l.note || null,
+    paid_by_user_id: pay.by || null, claim_id: claim, foreign_currency: l.foreign_currency, foreign_note: l.foreign_note || null, note: l.note || null,
   }));
   const header = { projectId: view.project.id, submissionId: submission.id, completeConfirmed: confirmed, varianceNote: varianceNote || null };
   const doSave = () => save.run(() => saveActualsDraft({ ...header, expected: rv, rows: rowsPayload() }), (r) => { if (r.version !== undefined) setRv(r.version); setDirty(false); }, "Draft saved.");
@@ -207,6 +228,7 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
           const eff = effectivePayment(l, def);
           const inherits = followsDefault(l, def);
           const needsPerson = eff.via !== "" && PAID_VIA_NEEDS_PERSON[eff.via];
+          const choice = choiceOf(l, i);
           const nameOfPerson = (id: string) => view.people.find((p) => p.id === id)?.name ?? "";
           const base = `${l.key}`;
           return (
@@ -273,6 +295,21 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
                       </Select>
                     </Field>
                   ) : null}
+                  {eff.via === "advance" && advance.failed ? (
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <LoadError what="the receipts paid from this advance" retryHref={claimsRetryHref} note={l.claim_id ? "The receipt already linked to this line is kept." : "A receipt entered for this purchase cannot be linked until this loads."} />
+                    </div>
+                  ) : choice && choice.options.length > 0 ? (
+                    <Field label="Which receipt is this?" htmlFor={`${base}-receipt`} className="sm:col-span-2 lg:col-span-3" help="Choose the receipt entered for this purchase, so the project counts it once.">
+                      <Select id={`${base}-receipt`} value={l.claim_id} disabled={busy} onChange={(e) => { update(l.key, { claim_id: e.target.value }); if (e.target.value === SEPARATE) separate.add(answerKey(l)); else separate.delete(answerKey(l)); }}>
+                        <option value="">Choose…</option>
+                        <option value={SEPARATE}>None of these: a separate purchase</option>
+                        {choice.options.map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
+                      </Select>
+                    </Field>
+                  ) : choice?.noneCovers ? (
+                    <p className="text-os-ui text-muted-foreground sm:col-span-2 lg:col-span-3">No single receipt covers this amount. If it is several receipts, give each its own line with “Split into another payment”.</p>
+                  ) : null}
                   <Field label="Note (optional)" htmlFor={`${base}-note`} className="sm:col-span-2 lg:col-span-1"><Input id={`${base}-note`} value={l.note} maxLength={500} disabled={busy} onChange={(e) => update(l.key, { note: e.target.value })} /></Field>
                   <div className="space-y-1 sm:col-span-2 lg:col-span-3">
                     <label className="flex min-h-8 items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4" checked={l.foreign_currency} disabled={busy} onChange={(e) => update(l.key, { foreign_currency: e.target.checked })} />This was paid in another currency</label>
@@ -318,11 +355,12 @@ function ActualsEditor({ view, submission, claims, claimsFailed, claimsRetryHref
           <div>Approved budget <strong className="tabular-nums">{money(approvedTotal, currency)}</strong></div>
           <div>Actual expenses <strong className="tabular-nums">{money(actualTotal, currency)}</strong> · <span className={differenceTone(actualTotal, approvedTotal, currency)}>{varianceLabel(actualTotal, approvedTotal, currency)}</span></div>
           {blank > 0 ? <div className="text-os-ui text-[hsl(var(--os-amber))]">{blank} line{blank === 1 ? " is" : "s are"} not entered yet. An empty line is not counted as zero.</div> : null}
+          {unanswered > 0 ? <div className="text-os-ui text-[hsl(var(--os-amber))]">{unanswered === 1 ? "One advance line" : `${unanswered} advance lines`}: say which receipt it is</div> : null}
           {dirty ? <div className="text-os-ui text-muted-foreground">Unsaved changes</div> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="outline" onClick={doSave} disabled={busy}>{save.pending ? "Saving…" : "Save draft"}</Button>
-          <Button type="button" onClick={doSubmit} disabled={busy || blank > 0 || !confirmed || (needNote && varianceNote.trim() === "")} title={blank > 0 ? "Enter every line (0 if nothing was spent)" : !confirmed ? "Confirm the expenses are complete" : needNote && varianceNote.trim() === "" ? "Explain the difference" : undefined}>
+          <Button type="button" onClick={doSubmit} disabled={busy || blank > 0 || unanswered > 0 || !confirmed || (needNote && varianceNote.trim() === "")} title={blank > 0 ? "Enter every line (0 if nothing was spent)" : unanswered > 0 ? "Say which receipt each advance line is" : !confirmed ? "Confirm the expenses are complete" : needNote && varianceNote.trim() === "" ? "Explain the difference" : undefined}>
             {submit.pending ? "Submitting…" : "Submit final expenses"}
           </Button>
         </div>
@@ -379,7 +417,8 @@ function ReturnApproved({ view, s }: { view: PbxBudgetView; s: PbxActuals }) {
 }
 
 /** Actual expenses: manual totals entered by the Project Manager after the project, compared with the approved budget, decided by the routed approver (Finance, or the CEO / CTO when the submitter holds Finance access). */
-export function ActualsSection({ view, claims, claimsFailed = false, claimsRetryHref }: { view: PbxBudgetView; claims: ClaimOption[]; claimsFailed?: boolean; claimsRetryHref?: string }) {
+export function ActualsSection({ view, claims, claimsFailed = false, claimsRetryHref, advance = { receipts: [], failed: false } }: { view: PbxBudgetView; claims: ClaimOption[]; claimsFailed?: boolean; claimsRetryHref?: string; advance?: AdvanceReceipts }) {
+  const [separate] = useState(() => new Set<string>());
   const a = useAction();
   const budget = view.budget!;
   const currency = budget.currency;
@@ -407,7 +446,7 @@ export function ActualsSection({ view, claims, claimsFailed = false, claimsRetry
 
       {current && current.status === "draft" && isPm ? (
         <Panel title="Actual expenses (draft)" description={`Compared with the approved budget of ${money(view.baseline, currency)}. Nothing is sent for approval until you submit.`}>
-          <ActualsEditor key={`${current.id}:${current.row_version}`} view={view} submission={current} claims={claims} claimsFailed={claimsFailed} claimsRetryHref={claimsRetryHref} />
+          <ActualsEditor key={`${current.id}:${current.row_version}`} view={view} submission={current} claims={claims} claimsFailed={claimsFailed} claimsRetryHref={claimsRetryHref} advance={advance} separate={separate} />
         </Panel>
       ) : null}
 

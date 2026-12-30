@@ -87,9 +87,9 @@ export async function removeUnusedUploads(paths: string[]): Promise<{ removed: n
   return { removed, asked: list.length };
 }
 
-export async function discardBatch(batch: string): Promise<{ error: string | null }> {
-  if (!z.string().uuid().safeParse(batch).success) return { error: "That batch was not found." };
-  const done = await run<string[]>("expense_batch_discard", { p_batch: batch });
+export async function discardBatch(batch: string, version: number): Promise<{ error: string | null }> {
+  if (!z.string().uuid().safeParse(batch).success || !Number.isInteger(version)) return { error: "That batch was not found." };
+  const done = await run<string[]>("expense_batch_discard", { p_batch: batch, p_version: version });
   if (done.error || !Array.isArray(done.data)) return { error: refusal(done.error) };
   for (const p of done.data) await discardOne(p, false);
   revalidatePath("/reimbursements/import");

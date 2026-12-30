@@ -67,10 +67,11 @@ Decided from the facts at decision time (`expense_operational`, `expense_clearer
 | EXP-29 | "I have new evidence: send it again" on a rejected expense | Claimant or recorder | `expense_save` with `linked_claim_id`; the rejection stays; one live linked expense per original |
 
 | EXP-30 | Unused uploads (on My Reimbursements and the import page): files the person uploaded that nothing refers to, older than an hour; Remove these files asks first | Own uploads only | `expense_unused_uploads`, `expense_discard_upload`, the private file store |
-| EXP-31 | Discard an unfinished import (saved batch); rows already sent stay, files of the others are checked and removed | Batch owner | `expense_batch_discard`, `expense_discard_upload` |
+| EXP-31 | Discard an unfinished import (saved batch); rows already sent stay, files of the others are checked and removed. Only the version the list showed is discarded: if it changed since, nothing is removed, a message says so and the list is read again | Batch owner | `expense_batch_discard(batch, version)`, `expense_discard_upload` |
 | EXP-32 | Reports & Statements, Reimbursements: a split cost shows a reader with only the team relationship the parts they check, labelled "(your part)", or nothing; money that never goes through payroll has its own status filter and total captions | Existing report rights; downloads unchanged | `_rpt_claim_share`, `_rpt_rows`, `rpt_report`; restrictive policies `reimbursement_split_share`, `reimbursement_lines_split_share` |
+| EXP-33 | Final expenses, a line paid from an advance: **Which receipt is this?** offers the payer's receipts that cover the whole line, with amount, currency and reference, or **None of these: a separate purchase**. Nothing is preselected; Submit waits for the answer. Shown only when such a receipt exists. A grouped figure is told to use one line per receipt | The person writing the final expenses (PM) | `expense_advance_receipts`, `pbx_save_actuals_draft`, `expense_actual_link_guard` |
 
-Coverage total: 32 entries (EXP-01 to EXP-32).
+Coverage total: 33 entries (EXP-01 to EXP-33).
 
 ### What a purpose checker of one part sees
 
@@ -105,7 +106,7 @@ Every action below takes the expense version shown on screen where it has one, a
 
 * One expense can be on payroll **or** recorded as reimbursed directly, never both (`expense_payroll_guard`, `claim_not_owed_reason`). A company card, company bill or cash advance creates no payment to the employee.
 * Payroll takes a cleared expense in the company currency at the recorded conversion; the original amount and currency are kept.
-* A cost linked into a project's final expenses cannot be entered there a second time (`expense_actual_link_guard`). A final-expenses line paid from an advance is linked to the matching receipt entered as "Cash advance" (same project, person and amount), so the project counts that spend once and the advance balance is unchanged.
+* A cost linked into a project's final expenses cannot be entered there a second time (`expense_actual_link_guard`). A final-expenses line paid from an advance is linked only to the receipt the person chooses (EXP-33): project, payer, paid from the advance, a sent or cleared expense, the project's currency (its rate recorded first) and no more than is left of it. Nothing is matched by amount, date or order. An approved budget then holds the approved final expenses plus only what is left of each expense, including the one being decided (`expense_budget_state`). Where an unlinked line of the same amount by the same person exists, Finance is asked why the expense is separate (`expense_actual_matches`).
 * Personal money above an advance is entered as its own expense and linked as "Already in an employee claim": it is then paid once, by payroll or direct reimbursement, and project settlement owes nothing more for it.
 * A split amount is private to the claimant, whoever entered it, Finance, an exception approver and existing company-wide HR, Finance, CEO or CTO readers. The team relationship shows only the reader's own parts, in the receipt's currency with no made-up conversion, in the report and not at all on the claim tables.
 * Reopening a project settlement needs Finance (`pbx_reopen_settlement`, row 118); the executive title alone no longer reopens one.
@@ -122,5 +123,6 @@ Every action below takes the expense version shown on screen where it has one, a
 * No retention period has been decided, so nothing is removed by age: unused files and unfinished imports stay until their owner removes them. In Microsoft-only file mode an unused upload is listed by its stored reference, not its original name.
 * Removing an unused file that the store refuses to delete leaves it in place; it is listed again.
 * A claim that has not been converted keeps two decimals in the older claim columns; the expense itself keeps the receipt's exact amount and is what screens and reports show. No company currently pays in a three-decimal currency.
-* The advance match uses project, person and amount; a final-expenses line that groups several advance receipts is not matched to any of them.
+* The patched final-expenses save function and the widened check stay if Round B's web build is withdrawn; both are harmless to the older build.
+* "A separate purchase" is not stored on the line: it is remembered while the page is open and asked again after a reload. The screen requires the answer; the database accepts an unlinked line, which counts it as its own spend and has Finance asked about it at clearance.
 * Not verified: removal of an unused upload in Microsoft-only file mode (built on the same removal call as other private files, not run); hosted database, Production, real phones, a hosted scheduler.
