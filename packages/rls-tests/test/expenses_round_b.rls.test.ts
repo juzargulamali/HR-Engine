@@ -95,7 +95,7 @@ describe("Round B expenses", () => {
 
   it("installs twice; the new tables have no API access and internal functions are closed", async () => {
     for (const m of MIGRATIONS) await db.applyMigration(m);
-    for (const t of ["expense_items", "expense_allocations", "expense_events", "expense_payments", "expense_batches", "expense_settings"]) {
+    for (const t of ["expense_items", "expense_allocations", "expense_events", "expense_payments", "expense_batches", "expense_settings", "expense_discarded_uploads"]) {
       await fails(db.asUser(U.fin, (q) => q(`select * from ${t}`)), /permission denied/);
     }
     expect(await admin(`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_exp_advance','_exp_end','_exp_open','expense_operational','expense_clearers','claim_not_owed_reason')
@@ -551,6 +551,40 @@ describe("Round B expenses", () => {
     expect((await send("pm", moved)).stage).toBe("waiting_confirmation"); // a different day is a material change
     expect((await view("fin", late.claim_id)).late_days).toBeNull();
     expect((await view("fin", late.claim_id)).original_received_at).toBeNull();
+
+    // a changed conversion on the same job
+    const fx = await add("emp", { kind: "project", project_id: A, amount: 6, currency: "USD" });
+    await send("emp", fx);
+    await review("pm", await at(fx.claim_id));
+    const convert = async (rate: number, version: number) => rpc(U.fin, `expense_convert($1,$2,$3,'Fictional card statement',$4,1)`, [fx.claim_id, version, rate, today]);
+    await convert(3.6725, (await at(fx.claim_id)).version as number);
+    const seenRate = await at(fx.claim_id);
+    await convert(3.7, seenRate.version as number);
+    await fails(clear("finEmp", seenRate), /changed since/);
+    await fails(convert(3.75, seenRate.version as number), /changed since/);
+
+    // a new job under the same project manager
+    const B = randomUUID();
+    await approvedBudget(B, 1000, "F-013");
+    const unlisted = await add("helper", { kind: "project", job_reference: "Fictional unlisted job", amount: 12 });
+    await send("helper", unlisted);
+    await rpc(U.fin, `expense_route_job($1,$2,'Matched to the order')`, [unlisted.claim_id, A]);
+    const onA = await at(unlisted.claim_id);
+    await split("fin", unlisted.claim_id, [{ project_id: B, amount: 12, covers: "All of it" }]);
+    await fails(review("pm", onA), /changed since/);
+    expect((await view("fin", unlisted.claim_id)).allocations.map((a: Json) => a.verified_by)).toEqual([null]);
+
+    // a replaced receipt after it was returned
+    const receipts = (name: string) => `${CO.ae}/${E.emp}/receipts/${name}`;
+    const re = await add("emp", { amount: 12.5, receipt_path: receipts("one.pdf") });
+    await send("emp", re);
+    await review("mgr", re);
+    const old = await at(re.claim_id);
+    await clear("fin", old, { reason: "Unreadable" }, "return");
+    const fixed = await rpc(U.emp, `expense_save($1::jsonb)`, [JSON.stringify({ claim_id: re.claim_id, version: await version(re.claim_id), kind: "internal", amount: 12.5, category: "travel",
+      purpose: (await view("emp", re.claim_id)).purpose, expense_date: today, receipt_path: receipts("two.pdf") })]);
+    expect((await send("emp", fixed)).stage).toBe("waiting_review");
+    await fails(review("mgr", old), /changed since/);
   });
 
   it("Finance cover: one explicitly authorised global CEO or CTO can clear; nobody with a hand in the case can, and a title alone gives nothing", async () => {
@@ -837,5 +871,264 @@ describe("Round B expenses", () => {
     expect(await offered()).not.toContain(U.outsider);
     await fails(rpc(U.hr, `expense_set_cover($1,$2,'Country role only', $3::date)`, [x.claim_id, U.outsider, await day(2)]), /global CEO or CTO/);
     await fails(clear("outsider", x), /not yours|cannot|not available|Another Finance person/i);
+  });
+
+  /** A person with their own account, reporting to whoever is given, so their totals hold nothing from other cases. */
+  async function person(name: string, manager: string | null) {
+    const user = randomUUID(), employee = randomUUID();
+    const key = name as keyof typeof U;
+    U[key] = user; E[key] = employee;
+    await admin(`insert into auth.users (id, email) values ('${user}', '${name}@example.test');
+      update profiles set is_active = true, account_status = 'active', full_name = 'Fictional ${name}' where id = '${user}';
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, manager_id)
+        values ('${employee}', '${user}', 'X-${name}', '${CO.ae}', 'AE', 'Fictional', '${name}', '2024-01-01', 'active', ${manager ? `'${manager}'` : "null"});
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${user}', '${CO.ae}', '{}')`);
+    return key;
+  }
+  async function project(pm: keyof typeof U, members: (keyof typeof U)[], ref: string, total = 1000, currency = "AED") {
+    const id = randomUUID();
+    await admin(`insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${id}', '${CO.ae}', '${ref}', 'Fictional ${ref}', 'internal', '${U[pm]}', '${U[pm]}');
+      ${[pm, ...members].map((m, i) => `insert into proj_project_members (project_id, user_id, role, added_at) values ('${id}', '${U[m]}', '${i === 0 ? "pm" : "member"}', now() - interval '400 days');`).join("")}
+      insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by) values ('${id}', '${CO.ae}', '${currency}', '${ref}', 'Fictional ${ref}', '${U[pm]}');
+      insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+        select b.id, b.company_id, b.project_id, 'original', 1, 'approved', ${total}, '${U[pm]}', '${U.fin}', now() from pbx_budgets b where b.project_id = '${id}'`);
+    return id;
+  }
+
+  it("a reporting manager sees only the parts they check, once, and nothing where they check none (decision 19)", async () => {
+    const boss = await person("boss", null), solo = await person("solo", E.mgr), both = await person("both", null), none = await person("none", null);
+    await admin(`update employees set manager_id = '${E[boss]}' where id in ('${E[solo]}', '${E[both]}', '${E[none]}')`);
+    const sixty = await project(boss, [solo, both], "F-S60"), thirty = await project("pm2", [solo, both, none], "F-S30"), other = await project("pm", [none], "F-S00");
+    const make = async (who: keyof typeof U, parts: Json[]) => {
+      const x = await add(who, { kind: "project", project_id: thirty, amount: 100 });
+      await send(who, x);
+      await split("fin", x.claim_id, parts);
+      return x;
+    };
+    // one part only: 60 is the manager's job, the other 40 is someone else's
+    const one = await make(solo, [{ project_id: sixty, amount: 60, covers: "Stand" }, { project_id: thirty, amount: 40, covers: "Transport" }]);
+    // two parts: the job and, as the reporting manager, the overhead
+    const two = await make(both, [{ project_id: sixty, amount: 60, covers: "Stand" }, { project_id: thirty, amount: 30, covers: "Transport" }, { amount: 10, covers: "Office" }]);
+    // no part: two other managers' jobs
+    const zero = await make(none, [{ project_id: other, amount: 60, covers: "Stand" }, { project_id: thirty, amount: 40, covers: "Transport" }]);
+
+    const report = async (by: keyof typeof U, who: keyof typeof U, format = "screen", limit = 200, offset = 0) =>
+      rpc<Json>(U[by], `rpt_report('reimbursements', $1, $2, jsonb_build_object('employee', $3::text), $4, $5, $6)`, [await day(-30), await day(1), E[who], format, limit, offset]);
+    const shown = async (by: keyof typeof U, who: keyof typeof U) => {
+      const r = await report(by, who);
+      return { rows: (r.rows as Json[] ?? []).map((x) => [Number(x.amount), x.currency, x.status]), totals: (r.totals as Json[] ?? []).map((t) => [t.group, Number(t.values.amount)]) };
+    };
+    expect(await shown(boss, solo)).toEqual({ rows: [[60, "AED", "Submitted (your part)"]], totals: [["waiting for a decision (your part only)", 60]] });
+    expect(await shown(boss, both)).toEqual({ rows: [[70, "AED", "Submitted (your part)"]], totals: [["waiting for a decision (your part only)", 70]] });
+    expect(await shown(boss, none)).toEqual({ rows: [], totals: [] });
+    expect((await report(boss, none)).total_rows ?? 0).toBe(0);
+    expect(await shown("fin", both)).toEqual({ rows: [[100, "AED", "Submitted"]], totals: [["waiting for a decision", 100]] });
+    expect(await shown(both, both)).toEqual({ rows: [[100, "AED", "Submitted"]], totals: [["waiting for a decision", 100]] });
+    // team filter and paging count the scoped rows only; downloads are no wider than before
+    const team = await rpc<Json>(U[boss], `rpt_report('reimbursements', $1, $2, jsonb_build_object('manager', $3::text), 'screen', 1, 1)`, [await day(-30), await day(1), E[boss]]);
+    expect([team.total_rows, team.rows.length, (team.totals as Json[]).map((t) => Number(t.values.amount))]).toEqual([2, 1, [130]]);
+    for (const format of ["excel", "pdf"]) expect((await report(boss, both, format)).refused).toBe(true);
+    // the claim tables give away no split total to the team relationship; unsplit claims and company rights are as before
+    const direct = async (by: keyof typeof U) => (await db.asUser(U[by], async (q) => (await q(
+      `select c.id, (select count(*)::int from reimbursement_claim_lines l where l.claim_id = c.id) as lines from reimbursement_claims c where c.id = any($1::uuid[])`, [[one.claim_id, two.claim_id, zero.claim_id]])).rows));
+    expect(await direct(boss)).toEqual([]);
+    for (const by of ["fin", "hr"] as const) expect((await direct(by)).length).toBe(3);
+    expect((await direct(both)).map((r) => r.id)).toEqual([two.claim_id]);
+    const whole = await add(solo, { amount: 17 });
+    await send(solo, whole);
+    expect((await db.asUser(U[boss], async (q) => (await q(`select total_amount from reimbursement_claims where id = $1`, [whole.claim_id])).rows)).length).toBe(1);
+    // a part in another currency stays in that currency: no conversion is made up
+    const usd = await add(both, { kind: "project", project_id: sixty, amount: 9, currency: "USD" });
+    await send(both, usd);
+    await split("fin", usd.claim_id, [{ project_id: sixty, amount: 5, covers: "Stand" }, { project_id: thirty, amount: 4, covers: "Transport" }]);
+    expect((await report(boss, both)).rows.map((x: Json) => [Number(x.amount), x.currency])).toContainEqual([5, "USD"]);
+  });
+
+  it("the Finance preparer keeps the preparation controls and can never clear; one eligible cover clears once", async () => {
+    await FIN_ONLY();
+    const claimant = await person("fx", E.mgr);
+    const eur = await project("pm", [claimant], "F-EUR", 1000, "EUR"), aed = await project("pm2", [claimant], "F-AED");
+    const x = await add(claimant, { kind: "project", project_id: eur, amount: 100, currency: "USD" });
+    await send(claimant, x);
+    await split("fin", x.claim_id, [{ project_id: eur, amount: 60, covers: "Stand" }, { project_id: aed, amount: 40, covers: "Transport" }]);
+    let v = await view("fin", x.claim_id);
+    expect([v.can.convert, v.can.split, v.can.clear]).toEqual([true, true, false]); // still waiting for the project managers
+    await review("pm", await at(x.claim_id));
+    await review("pm2", await at(x.claim_id));
+    v = await view("fin", x.claim_id);
+    expect([v.stage, v.can.convert, v.can.clear]).toEqual(["waiting_finance", true, false]);
+    expect(v.step.next).toMatch(/rate is recorded first/);
+    expect((await rpc<Json[]>(U.fin, `expense_my_queue()`)).find((r) => r.claim_id === x.claim_id)?.action).toBe("Record the rate");
+    const seq = (i: number) => v.allocations[i].seq as number;
+    const rate = async (r: number, s: number | null) => rpc(U.fin, `expense_convert($1,$2,$3,'Fictional card statement',$4,$5)`, [x.claim_id, await version(x.claim_id), r, today, s]);
+    await rate(3.6725, null);
+    await rate(0.91, seq(0));
+    await rate(3.6725, seq(1));
+    v = await view("fin", x.claim_id); // the refresh
+    expect([v.can.convert, v.can.clear, v.allocations.map((a: Json) => Number(a.project_amount))]).toEqual([true, false, [54.6, 146.9]]);
+    await rate(0.92, seq(0)); // a correction, still by the same preparer
+    await fails(clear("fin", await at(x.claim_id)), /did not split|Another Finance person|prepared|not the person/i);
+    await rpc(U.fin, `expense_set_cover($1,$2,'The preparer cannot clear',$3)`, [x.claim_id, U.exec, today]);
+    for (const m of ["pm", "pm2"] as const) await review(m, await at(x.claim_id)).catch(() => undefined);
+    expect(await queue("exec")).toContain(x.claim_id);
+    v = await view("exec", x.claim_id);
+    expect([v.can.clear, v.can.convert]).toEqual([true, true]);
+    const seen = await at(x.claim_id);
+    expect(await clear("exec", seen)).toBe("cleared");
+    expect(await clear("exec", seen)).toBe("cleared");
+    expect((await admin<{ n: number }>(`select count(*)::int n from expense_events where claim_id = '${x.claim_id}' and action like 'cleared%'`))[0]!.n).toBe(1);
+  });
+
+  it("unused uploads: an interrupted save is offered after an hour, a shared or linked file never, and repeating the cleanup changes nothing", async () => {
+    const who = await person("files", E.mgr);
+    const path = (n: string) => `${CO.ae}/${E[who]}/receipts/${n}`;
+    const put = (n: string, age = "2 hours") => admin(`insert into storage.objects (bucket_id, name, created_at) values ('receipts', '${path(n)}', now() - interval '${age}')`);
+    const unused = async (by: keyof typeof U = who) => (await rpc<Json[]>(U[by], `expense_unused_uploads()`)).map((u) => u.path);
+    const discard = (n: string, recovery = true, by: keyof typeof U = who) => rpc<boolean>(U[by], `expense_discard_upload($1,$2)`, [path(n), recovery]);
+    for (const n of ["interrupted.pdf", "linked.pdf", "shared.pdf"]) await put(n);
+    await put("in-flight.pdf", "1 minute");
+    await add(who, { receipt_path: path("linked.pdf") }); // a saved draft
+    const batch = await rpc<Json>(U[who], `expense_batch_save(null, null, null, 'import', 'fictional.csv', $1::jsonb)`, [JSON.stringify([
+      { key: "a", uploadedPath: path("shared.pdf") }, { key: "b", uploadedPath: path("shared.pdf") }, { key: "c", uploadedPath: path("in-flight.pdf") }])]);
+    expect(await unused()).toEqual([path("interrupted.pdf")]);
+    expect(await unused("emp")).not.toContain(path("interrupted.pdf"));
+    expect(await discard("interrupted.pdf", true, "emp")).toBe(false); // not theirs
+    expect([await discard("linked.pdf"), await discard("shared.pdf"), await discard("in-flight.pdf", false)]).toEqual([false, false, false]);
+    // one row gives the shared file up: the other still holds it
+    await rpc(U[who], `expense_batch_save($1, $2, null, 'import', 'fictional.csv', $3::jsonb)`, [batch.id, batch.version, JSON.stringify([{ key: "b", uploadedPath: path("shared.pdf") }, { key: "c", uploadedPath: path("in-flight.pdf") }])]);
+    expect(await discard("shared.pdf")).toBe(false);
+    expect([await discard("interrupted.pdf"), await discard("interrupted.pdf")]).toEqual([true, true]);
+    // the interrupted save retried late cannot link a file that is being removed; choosing the file again can
+    await fails(add(who, { receipt_path: path("interrupted.pdf") }), /removed as unused/);
+    await admin(`delete from storage.objects where name = '${path("interrupted.pdf")}'`);
+    expect(await unused()).toEqual([]);
+    await put("interrupted.pdf", "0 seconds");
+    await add(who, { receipt_path: path("interrupted.pdf") });
+    // giving up the import frees its files, once
+    const freed = await rpc<string[]>(U[who], `expense_batch_discard($1)`, [batch.id]);
+    expect(freed.sort()).toEqual([path("in-flight.pdf"), path("shared.pdf")]);
+    expect(await rpc<string[]>(U[who], `expense_batch_discard($1)`, [batch.id])).toEqual([]);
+    expect([await discard("shared.pdf", false), await discard("in-flight.pdf", false)]).toEqual([true, true]);
+    expect(await rpc<Json[]>(U[who], `expense_batch_list()`)).toEqual([]);
+    await fails(db.asUser(U[who], (q) => q(`select * from expense_discarded_uploads`)), /permission denied/);
+  });
+
+  const actualsFor = async (pm: keyof typeof U, budget: string, lines: Json[], submission?: string) => {
+    const sub = submission ?? (await rpc<string>(U[pm], `pbx_start_actuals($1)`, [budget]));
+    const [category] = await admin<{ id: string }>(`select id from pbx_categories where is_active and company_id is null order by id limit 1`);
+    const [{ v }] = await admin<{ v: number }>(`select row_version as v from pbx_actual_submissions where id = '${sub}'`) as [{ v: number }];
+    const next = await rpc<number>(U[pm], `pbx_save_actuals_draft($1,$2,$3::jsonb,$4::jsonb)`, [sub, v, JSON.stringify({ complete_confirmed: true, variance_note: "Fictional difference" }),
+      JSON.stringify(lines.map((l) => ({ category_id: category!.id, description: "Fictional spend", ...l })))]);
+    await rpc(U[pm], `pbx_submit_actuals($1,$2,$3)`, [sub, next, randomUUID()]);
+    await rpc(U.fin, `pbx_decide_actuals($1,'approve')`, [sub]);
+    return sub;
+  };
+  const budgetOf = async (projectId: string) => (await admin<{ id: string }>(`select id from pbx_budgets where project_id = '${projectId}'`))[0]!.id;
+  const settled = async (budget: string) => (await admin<{ f: Json }>(`select pbx_settlement_figures('${budget}') as f`))[0]!.f;
+  const fund = (budget: string, who: keyof typeof U, amount: number) => rpc(U.fin, `pbx_record_funding($1,$2,$3,$4,'cash',null,null,null,$5)`, [budget, U[who], today, amount, randomUUID()]);
+  const close = async (budget: string) => { await rpc(U.fin, `pbx_record_receipts($1,'received')`, [budget]); await rpc(U.fin, `pbx_close_settlement($1)`, [budget]); };
+
+  it("advance 100, spent 80, returned 20: nothing outstanding and nothing for payroll; a late cost reopens, clears and closes again", async () => {
+    const holder = await person("adv", E.mgr);
+    const job = await project(holder, [], "F-ADV", 100);
+    const budget = await budgetOf(job);
+    await fund(budget, holder, 100);
+    const receipt = await add(holder, { kind: "project", project_id: job, amount: 80, paid_by: "advance" });
+    await send(holder, receipt);
+    expect(await clear("fin", await at(receipt.claim_id))).toBe("cleared");
+    const actuals = await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder] }]);
+    await rpc(U.fin, `pbx_record_payment($1,'return',$2,20,$3,'cash','RET-1',null,$4)`, [budget, U[holder], today, randomUUID()]);
+    let f = await settled(budget);
+    expect([f.advance_spent, f.returned, f.advance_to_return, f.reimbursement_owed, f.reimbursement_outstanding].map(Number)).toEqual([80, 20, 0, 0, 0]);
+    await fails(rpc(U.fin, `pbx_record_payment($1,'reimbursement',$2,1,$3,'cash','X-1',null,$4)`, [budget, U[holder], today, randomUUID()]), /more than the reimbursement still owed/);
+    const costs = async () => (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [job])).map((c) => [Number(c.amount), Number(c.counted), c.state]);
+    expect(await costs()).toEqual([[80, 80, "in_final_expenses"]]); // the receipt and the advance line are one spend
+    expect((await admin(`select 1 from reimbursement_claims c where c.id = '${receipt.claim_id}' and claim_not_owed_reason(c.id) = 'advance'`)).length).toBe(1);
+    await close(budget);
+
+    const late = await add(holder, { kind: "project", project_id: job, amount: 7 });
+    await send(holder, late);
+    await fails(clear("fin", await at(late.claim_id)), /settled/);
+    await rpc(U.fin, `pbx_reopen_settlement($1,'A late fictional receipt')`, [budget]);
+    expect(await clear("fin", await at(late.claim_id))).toBe("cleared");
+    await rpc(U.fin, `pbx_return_approved_actuals($1,'Add the late cost')`, [actuals]);
+    const revised = await rpc<string>(U[holder], `pbx_revise_actuals($1)`, [actuals]);
+    await actualsFor(holder, budget, [{ actual_amount: "80", paid_via: "advance", paid_by_user_id: U[holder] }, { actual_amount: "7", paid_via: "existing_claim", claim_id: late.claim_id }], revised);
+    f = await settled(budget);
+    expect([f.advance_to_return, f.reimbursement_outstanding].map(Number)).toEqual([0, 0]);
+    await close(budget);
+    expect((await admin<{ s: string }>(`select settlement_status as s from pbx_budgets where id = '${budget}'`))[0]!.s).toBe("closed");
+  });
+
+  it("advance 100, spent 120: the personal 20 is one claim, settled once", async () => {
+    const holder = await person("over", E.mgr);
+    const job = await project(holder, [], "F-OVR", 200);
+    const budget = await budgetOf(job);
+    await fund(budget, holder, 100);
+    const excess = await add(holder, { kind: "project", project_id: job, amount: 20 });
+    await send(holder, excess);
+    expect(await clear("fin", await at(excess.claim_id))).toBe("cleared");
+    await actualsFor(holder, budget, [{ actual_amount: "100", paid_via: "advance", paid_by_user_id: U[holder] }, { actual_amount: "20", paid_via: "existing_claim", claim_id: excess.claim_id }]);
+    const f = await settled(budget);
+    expect([f.approved_actual_total, f.advance_spent, f.existing_claim_spent, f.advance_to_return, f.reimbursement_owed].map(Number)).toEqual([120, 100, 20, 0, 0]);
+    await fails(rpc(U.fin, `pbx_record_payment($1,'reimbursement',$2,20,$3,'cash','X-2',null,$4)`, [budget, U[holder], today, randomUUID()]), /more than the reimbursement still owed/);
+    const run = randomUUID();
+    await db.asUserCommit(U.hr, (q) => q(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 7, 2033, $3)`, [run, CO.ae, U.hr]));
+    await db.asUserCommit(U.hr, (q) => q(`select count(*) from generate_payroll_export_lines($1)`, [run]));
+    expect((await admin<{ a: string }>(`select amount::text a from payroll_export_lines where run_id = '${run}' and employee_id = '${E[holder]}'`)).map((l) => Number(l.a))).toEqual([20]);
+    await fails(pay("fin", excess.claim_id, 20, "TT-OVR"), /payroll/i);
+    await close(budget);
+  });
+
+  it("the payroll generator and a direct reimbursement of the same claim take turns: it is paid one way only", async () => {
+    for (const [first, month] of [["direct", 8], ["payroll", 9]] as const) {
+      const holder = await person(`race${month}`, E.mgr);
+      const x = await add(holder, { amount: 55 + month });
+      await send(holder, x);
+      await review("mgr", x);
+      expect(await clear("fin", await at(x.claim_id))).toBe("cleared");
+      const run = randomUUID();
+      await db.asUserCommit(U.hr, (q) => q(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, 2033, $4)`, [run, CO.ae, month, U.hr]));
+      const generate = () => db.asUserCommit(U.hr, (q) => q(`select count(*) from generate_payroll_export_lines($1)`, [run]));
+      const direct = () => pay("fin", x.claim_id, 55 + month, `TT-R${month}`);
+      const result = first === "direct"
+        ? await overlapping((q) => q(`select expense_record_payment($1,$2,$3,'AED',$4,null,$5)`, [x.claim_id, today, 55 + month, "TT-R8", proof("fin", "TT-R8")]), U.fin, generate)
+        : await overlapping((q) => q(`select count(*) from generate_payroll_export_lines($1)`, [run]), U.hr, direct);
+      expect(result.waited).toBe(true);
+      const lines = (await admin<{ n: number }>(`select count(*)::int n from payroll_export_lines where source_reference_id = '${x.claim_id}'`))[0]!.n;
+      const payments = (await admin<{ n: number }>(`select count(*)::int n from expense_payments where claim_id = '${x.claim_id}'`))[0]!.n;
+      expect([lines, payments]).toEqual(first === "direct" ? [0, 1] : [1, 0]);
+    }
+  });
+
+  it("a new project manager takes over the review and its reminder; a job of another company the claimant works on is reviewed there and cleared once here", async () => {
+    const holder = await person("moved", E.mgr);
+    const job = await project("pm", [holder], "F-MOV");
+    await admin(`insert into proj_project_members (project_id, user_id, role, added_at) values ('${job}', '${U.pm2}', 'member', now() - interval '400 days')`);
+    const x = await add(holder, { kind: "project", project_id: job, amount: 13 });
+    await send(holder, x);
+    const reminded = async (u: string) => (await admin<{ n: number }>(`select count(*)::int n from notifications where type = 'approval_reminder' and user_id = '${u}' and payload ->> 'claim_id' = '${x.claim_id}'`))[0]!.n;
+    await admin(`update proj_project_members set role = 'member' where project_id = '${job}' and user_id = '${U.pm}';
+      update proj_project_members set role = 'pm' where project_id = '${job}' and user_id = '${U.pm2}';
+      update proj_projects set pm_user_id = '${U.pm2}' where id = '${job}'`);
+    await admin(`select expense_run_reminders(now() + interval '6 days')`);
+    expect([await reminded(U.pm), await reminded(U.pm2)]).toEqual([0, 1]);
+    await fails(review("pm", await at(x.claim_id)), /not yours to review/);
+    expect(await review("pm2", await at(x.claim_id))).toBe("waiting_finance");
+
+    const abroad = randomUUID();
+    const lead = await person("lead", null);
+    await admin(`update employees set company_id = '${CO.sa}', country_code = 'SA' where id = '${E[lead]}';
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U[lead]}', '${CO.sa}', '{}'), ('${U[holder]}', '${CO.sa}', '{}') on conflict do nothing;
+      insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${abroad}', '${CO.sa}', 'F-SAX', 'Fictional abroad', 'internal', '${U[lead]}', '${U[lead]}');
+      insert into proj_project_members (project_id, user_id, role, added_at) values ('${abroad}', '${U[lead]}', 'pm', now() - interval '400 days'), ('${abroad}', '${U[holder]}', 'member', now() - interval '400 days');
+      insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by) values ('${abroad}', '${CO.sa}', 'AED', 'F-SAX', 'Fictional abroad', '${U[lead]}');
+      insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+        select id, company_id, project_id, 'original', 1, 'approved', 500, '${U[lead]}', '${U.fin}', now() from pbx_budgets where project_id = '${abroad}'`);
+    const y = await add(holder, { kind: "project", project_id: abroad, amount: 14 });
+    await send(holder, y);
+    expect(await review(lead, await at(y.claim_id))).toBe("waiting_finance");
+    expect(await clear("fin", await at(y.claim_id))).toBe("cleared");
+    expect((await admin<{ n: number }>(`select count(*)::int n from expense_events where claim_id = '${y.claim_id}' and action like 'cleared%'`))[0]!.n).toBe(1);
   });
 });

@@ -1,9 +1,9 @@
 -- Round B (rows 117 to 119). READ ONLY. Run after applying. Every row must say OK.
 select check_name, case when ok then 'OK' else 'STOP' end as result from (values
-  (1, 'the seven expense tables exist with row level security on',
-     (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relname in ('expense_settings', 'expense_batches', 'expense_items', 'expense_allocations', 'expense_events', 'expense_payments', 'expense_evidence') and relrowsecurity) = 7),
+  (1, 'the eight expense tables exist with row level security on',
+     (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relname in ('expense_settings', 'expense_batches', 'expense_items', 'expense_allocations', 'expense_events', 'expense_payments', 'expense_evidence', 'expense_discarded_uploads') and relrowsecurity) = 8),
   (2, 'signed-in and anonymous roles have no direct access to them',
-     not exists (select 1 from (values ('expense_settings'), ('expense_batches'), ('expense_items'), ('expense_allocations'), ('expense_events'), ('expense_payments'), ('expense_evidence')) t(n), (values ('anon'), ('authenticated')) r(role)
+     not exists (select 1 from (values ('expense_settings'), ('expense_batches'), ('expense_items'), ('expense_allocations'), ('expense_events'), ('expense_payments'), ('expense_evidence'), ('expense_discarded_uploads')) t(n), (values ('anon'), ('authenticated')) r(role)
                   where has_table_privilege(r.role, 'public.' || t.n, 'select') or has_table_privilege(r.role, 'public.' || t.n, 'insert') or has_table_privilege(r.role, 'public.' || t.n, 'update') or has_table_privilege(r.role, 'public.' || t.n, 'delete'))),
   (3, 'internal functions are closed', not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace
      and proname in ('_exp_advance', '_exp_end', '_exp_open', 'expense_operational', 'expense_clearers', 'claim_not_owed_reason', 'expense_run_reminders')
@@ -14,5 +14,10 @@ select check_name, case when ok then 'OK' else 'STOP' end as result from (values
      and (policyname = 'receipts_select_expense' or (policyname in ('receipts_keep_proof_delete', 'receipts_keep_proof_update') and permissive = 'RESTRICTIVE'))) = 3),
   (7, 'a new claim must be classified (switch on)', coalesce((select classification_required from public.expense_settings limit 1), false)),
   (8, 'only Finance reopens a settlement', pg_get_functiondef('public.pbx_reopen_settlement(uuid,text)'::regprocedure) like '%Only Finance of this company can reopen settlement%'),
-  (9, 'the claim position function knows direct and company payments', pg_get_functiondef('public.claim_payroll_positions(uuid[])'::regprocedure) like '%claim_not_owed_reason%')
+  (9, 'the claim position function knows direct and company payments', pg_get_functiondef('public.claim_payroll_positions(uuid[])'::regprocedure) like '%claim_not_owed_reason%'),
+  (10, 'the reimbursements report scopes a split cost and keeps non-payroll money apart', exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = '_rpt_rows' and prosrc like '%_rpt_claim_share%' and prosrc like '%claim_not_owed_reason%')
+     and exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'rpt_report' and prosrc like '%your part only%')),
+  (11, 'the team relationship cannot read a split claim whole', (select count(*) from pg_policies where schemaname = 'public' and policyname in ('reimbursement_split_share', 'reimbursement_lines_split_share') and permissive = 'RESTRICTIVE') = 2),
+  (12, 'a discarded upload cannot be linked afterwards', (select count(*) from pg_trigger where not tgisinternal and tgname = 'expense_refuse_discarded') = 3),
+  (13, 'an advance line may name the receipt entered for it', exists (select 1 from pg_constraint where conname = 'pbx_actual_rows_claim' and pg_get_constraintdef(oid) like '%advance%'))
 ) as t(n, check_name, ok) order by n;

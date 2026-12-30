@@ -581,6 +581,16 @@ create or replace function public.expense_actual_link_guard() returns trigger la
 declare v_project uuid; v_limit numeric; v_used numeric;
 begin
   select b.project_id into v_project from public.pbx_budgets b where b.id = new.budget_id;
+  -- An advance line is where the advance is accounted for; the same spend entered as an expense paid from the advance is linked to it, so the
+  -- project counts it once. The line stays an advance line, so the advance balance is unchanged.
+  if new.paid_via = 'advance' and new.claim_id is null and coalesce(new.actual_amount, 0) > 0 then
+    select i.claim_id into new.claim_id from public.expense_items i join public.employees e on e.id = i.employee_id and e.user_id = new.paid_by_user_id
+      join lateral (select sum(coalesce(a.project_amount, a.amount)) as part from public.expense_allocations a where a.claim_id = i.claim_id and a.project_id = v_project) p on p.part = new.actual_amount
+     where i.paid_by = 'advance' and i.stage not in ('draft', 'rejected', 'withdrawn')
+       and not exists (select 1 from public.pbx_actual_rows r join public.pbx_actual_submissions s on s.id = r.submission_id
+                        where s.budget_id = new.budget_id and r.claim_id = i.claim_id and r.id is distinct from new.id and (s.status <> 'returned' or s.id = new.submission_id))
+     order by i.expense_date, i.claim_id limit 1;
+  end if;
   if new.claim_id is not null and exists (select 1 from public.expense_items i where i.claim_id = new.claim_id) then
     select sum(coalesce(a.project_amount, a.amount)) into v_limit from public.expense_allocations a where a.claim_id = new.claim_id and a.project_id = v_project;
     if v_limit is null then raise exception 'That expense is not charged to this project.' using errcode = '23514'; end if;
@@ -596,6 +606,8 @@ begin
   return new;
 end;
 $$;
+alter table public.pbx_actual_rows drop constraint if exists pbx_actual_rows_claim;
+alter table public.pbx_actual_rows add constraint pbx_actual_rows_claim check (claim_id is null or paid_via in ('existing_claim', 'advance'));
 drop trigger if exists expense_actual_link_guard on public.pbx_actual_rows;
 create trigger expense_actual_link_guard before insert or update on public.pbx_actual_rows for each row execute function public.expense_actual_link_guard();
 
@@ -641,7 +653,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
          or public.has_role('ceo'::app_role, e.company_id) or public.has_role('cto'::app_role, e.company_id));
 $$;
 
--- The final settlement's claim list and the reimbursements report: patched in place, and refused if the text they are patched at has moved.
+-- The final settlement's claim list: patched in place, and refused if the text they are patched at has moved.
 do $patch$
 declare v_oid oid; v_def text; v_new text;
 begin
@@ -655,17 +667,6 @@ begin
     execute v_new;
   end if;
 
-  select p.oid into v_oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and p.prosrc like '%On an approved payroll run%';
-  if v_oid is null then raise exception 'Row 118: the reimbursements report was not found'; end if;
-  v_def := pg_get_functiondef(v_oid);
-  if position('claim_not_owed_reason' in v_def) = 0 then
-    v_new := replace(v_def, 'else ''outstanding'' end as bucket', 'when public.claim_not_owed_reason(r.id) is not null then ''reconciled'' else ''outstanding'' end as bucket');
-    v_new := replace(v_new, 'case when q.bucket = ''reconciled'' then ''On an approved payroll run''',
-      'case when q.bucket = ''reconciled'' then case public.claim_not_owed_reason(q.id) when ''paid_directly'' then ''Reimbursed directly'' when ''company_card'' then ''Company card: nothing owed to the employee'' when ''company_bill'' then ''Billed to the company: nothing owed to the employee'' when ''advance'' then ''From a cash advance: nothing owed to the employee'' else ''On an approved payroll run'' end');
-    if v_new = v_def then raise exception 'Row 118: the reimbursements report could not be patched'; end if;
-    execute v_new;
-  end if;
 end
 $patch$;
 

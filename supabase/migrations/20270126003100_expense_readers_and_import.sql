@@ -46,14 +46,6 @@ create or replace function public.expense_object_kept(p_name text) returns boole
       or exists (select 1 from public.expense_evidence v where v.file_path = p_name);
 $$;
 
--- Whether an upload of the signed-in person is linked to nothing at all, so it can be discarded after a save that did not happen.
-create or replace function public.expense_upload_unlinked(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
-  select exists (select 1 from public.employees e where e.user_id = auth.uid() and e.deleted_at is null and p_name like '%/' || e.id::text || '/receipts/%')
-     and not exists (select 1 from public.reimbursement_claim_lines l where l.receipt_file_path = p_name)
-     and not exists (select 1 from public.expense_payments p where p.evidence_path = p_name)
-     and not exists (select 1 from public.expense_evidence v where v.file_path = p_name);
-$$;
-
 create or replace function public.expense_may_read_object(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from public.reimbursement_claim_lines l join public.expense_items i on i.claim_id = l.claim_id where l.receipt_file_path = p_name and public.expense_can_view_receipt(l.claim_id))
       or exists (select 1 from (select claim_id, evidence_path as path from public.expense_payments union all select claim_id, file_path from public.expense_evidence) x
@@ -65,6 +57,18 @@ drop policy if exists receipts_keep_proof_delete on storage.objects;
 create policy receipts_keep_proof_delete on storage.objects as restrictive for delete to authenticated using (bucket_id <> 'receipts' or not public.expense_object_kept(name));
 drop policy if exists receipts_keep_proof_update on storage.objects;
 create policy receipts_keep_proof_update on storage.objects as restrictive for update to authenticated using (bucket_id <> 'receipts' or not public.expense_object_kept(name));
+
+-- Preparation (split, rates) is open to anyone acting as Finance for the expense who is not its claimant or payer, including someone who has already
+-- prepared it. It is wider than final clearance on purpose.
+create or replace function public.expense_can_prepare(p_claim uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select public.expense_finance_acts(auth.uid(), p_claim) and not exists (select 1 from public.expense_items i join public.employees e on e.id in (i.employee_id, i.incurred_by)
+    where i.claim_id = p_claim and e.user_id = auth.uid());
+$$;
+create or replace function public.expense_rate_missing(p_claim uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.expense_items i join public.companies c on c.id = i.company_id where i.claim_id = p_claim and (
+       (i.fx_rate is null and i.orig_currency <> c.default_currency)
+    or exists (select 1 from public.expense_allocations a join public.pbx_budgets b on b.project_id = a.project_id where a.claim_id = p_claim and a.project_amount is null and b.currency <> i.orig_currency)));
+$$;
 
 -- Who holds the current step, by name and role, and what is missing when nobody does.
 create or replace function public.expense_step(p_claim uuid) returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -95,7 +99,7 @@ begin
        where o.needed and a.reviewed_version is distinct from i.version group by o.seq, o.basis having count(o.user_id) = 0 limit 1;
     when 'waiting_finance' then
       select array_agg(public.pbx_name(u) || case when exists (select 1 from public.user_roles r where r.user_id = u and r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)) then ' (Finance)' else ' (Finance cover)' end) into v_people from public.expense_clearers(p_claim) u;
-      v_next := 'Finance checks and clears it.';
+      v_next := case when public.expense_rate_missing(p_claim) then 'The exchange rate is recorded first; then someone in Finance who did not record it, or a Finance cover, checks and clears it.' else 'Finance checks and clears it.' end;
       if v_people is null then v_blocker := 'Nobody acting as Finance is independent of this expense. HR or Finance authorises the global CEO or CTO as Finance cover, or a System Administrator gives the Finance role to another person.'; end if;
     when 'waiting_founder' then
       select array_agg(public.pbx_name(u) || ' (authorised approver)') into v_people from public.expense_founder_deciders(p_claim) u;
@@ -125,7 +129,7 @@ begin
     'job', case when v_parts > 1 then 'Split across jobs' when i.kind = 'internal' then 'Internal company' else coalesce((select p.reference || ' · ' || p.name from public.proj_projects p where p.id = i.project_id), 'Unlisted job: ' || i.job_reference) end,
     'purpose', i.purpose, 'category', i.category, 'expense_date', i.expense_date,
     'currency', i.orig_currency, 'amount', i.orig_amount,
-    'payable_currency', c.currency, 'payable_amount', c.total_amount, 'paid_by', i.paid_by,
+    'payable_currency', c.currency, 'payable_amount', case when c.currency = i.orig_currency then i.orig_amount else c.total_amount end, 'paid_by', i.paid_by,
     'not_owed', public.claim_not_owed_reason(i.claim_id),
     'late_days', case when i.days_after_expense > 15 then i.days_after_expense end,
     'batch_id', i.batch_id, 'step', public.expense_step(i.claim_id))
@@ -164,6 +168,8 @@ begin
           when i.stage = 'held_job' and e.user_id is distinct from auth.uid() and public.expense_finance_acts(auth.uid(), i.claim_id) then 'Identify the job'
           when i.stage = 'waiting_finance' and auth.uid() in (select public.expense_clearers(i.claim_id)) then 'Clear'
           when i.stage = 'waiting_founder' and auth.uid() in (select public.expense_founder_deciders(i.claim_id)) then 'Decide exception'
+          when i.stage in ('waiting_review', 'waiting_finance') and public.expense_can_prepare(i.claim_id) and public.expense_rate_missing(i.claim_id)
+               and (i.stage = 'waiting_finance' or exists (select 1 from public.expense_events v where v.claim_id = i.claim_id and v.actor = auth.uid() and v.action in ('split', 'converted', 'project amount recorded', 'job identified'))) then 'Record the rate'
           when i.stage = 'cleared' and e.user_id is distinct from auth.uid() and i.recorded_by <> auth.uid() and public.expense_finance_acts(auth.uid(), i.claim_id)
                and exists (select 1 from public.expense_evidence v where v.claim_id = i.claim_id and v.resolved_at is null) then 'Review new evidence'
         end as action) q
@@ -225,9 +231,10 @@ begin
       'confirm_offline', i.stage = 'waiting_confirmation' and e.user_id is null and (i.recorded_by = auth.uid() or v_fin),
       'review', i.stage = 'waiting_review' and e.user_id is distinct from auth.uid() and exists (select 1 from public.expense_allocations a where a.claim_id = p_claim and a.seq = any(v_review) and a.reviewed_version is distinct from i.version),
       'clear', i.stage = 'waiting_finance' and auth.uid() in (select public.expense_clearers(p_claim)),
-      'founder', i.stage = 'waiting_founder' and public.pbx_has_capability(i.company_id, 'executive_approver') and e.user_id is distinct from auth.uid() and i.recorded_by <> auth.uid(),
+      'founder', i.stage = 'waiting_founder' and auth.uid() in (select public.expense_founder_deciders(p_claim)),
+      'convert', public.expense_can_prepare(p_claim) and i.stage in ('held_job', 'waiting_review', 'waiting_finance'),
       'route_job', i.stage = 'held_job' and v_fin and e.user_id is distinct from auth.uid(),
-      'split', v_fin and e.user_id is distinct from auth.uid() and i.stage in ('held_job', 'waiting_review', 'waiting_finance'),
+      'split', public.expense_can_prepare(p_claim) and i.stage in ('held_job', 'waiting_review', 'waiting_finance'),
       'cover', (public.expense_is_finance(auth.uid(), i.company_id) or public.has_role('hr_admin', i.company_id)) and e.user_id is distinct from auth.uid() and i.stage in ('held_job', 'waiting_review', 'waiting_finance'),
       'add_evidence', i.stage = 'cleared' and (e.user_id = auth.uid() or i.recorded_by = auth.uid()),
       'resolve_evidence', v_fin and e.user_id is distinct from auth.uid() and i.recorded_by <> auth.uid() and exists (select 1 from public.expense_evidence v where v.claim_id = p_claim and v.resolved_at is null),
@@ -416,7 +423,7 @@ $$;
 
 create or replace function public.expense_batch_list() returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
   select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'file_name', b.file_name, 'created_at', b.created_at, 'rows', jsonb_array_length(b.rows)) order by b.updated_at desc), '[]'::jsonb)
-    from (select * from public.expense_batches where created_by = auth.uid() order by updated_at desc limit 10) b where public.pay_session_active();
+    from (select * from public.expense_batches where created_by = auth.uid() and jsonb_array_length(rows) > 0 order by updated_at desc limit 10) b where public.pay_session_active();
 $$;
 
 -- Existing expenses of a person that a new row could repeat: shown in the preview, never merged by the system.
@@ -438,11 +445,183 @@ $$;
 
 revoke all on function public.expense_can_view(uuid), public.expense_can_view_receipt(uuid), public.expense_step(uuid), public._exp_row(public.expense_items), public.expense_sees_all(uuid) from public, anon, authenticated;
 grant execute on function public.expense_can_view(uuid), public.expense_can_view_receipt(uuid) to authenticated;
-revoke all on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_upload_unlinked(text), public.expense_row_problem(uuid, uuid, date) from public, anon;
-grant execute on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_upload_unlinked(text), public.expense_row_problem(uuid, uuid, date) to authenticated;
+revoke all on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_row_problem(uuid, uuid, date) from public, anon;
+grant execute on function public.expense_proof_path(uuid), public.expense_object_kept(text), public.expense_row_problem(uuid, uuid, date) to authenticated;
 revoke all on function public.expense_receipt_path(uuid), public.expense_may_read_object(text), public.expense_list(), public.expense_my_queue(), public.expense_view(uuid),
   public.expense_project_costs(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
   public.expense_route_preview(text, uuid, uuid), public.expense_classify(uuid, text, uuid, text), public.expense_cover_candidates(uuid) from public, anon;
 grant execute on function public.expense_receipt_path(uuid), public.expense_may_read_object(text), public.expense_list(), public.expense_my_queue(), public.expense_view(uuid),
   public.expense_project_costs(uuid), public.expense_batch_save(uuid, int, uuid, text, text, jsonb), public.expense_batch_get(uuid), public.expense_batch_list(), public.expense_matches(uuid, numeric, text, date),
   public.expense_route_preview(text, uuid, uuid), public.expense_classify(uuid, text, uuid, text), public.expense_cover_candidates(uuid) to authenticated;
+
+-- ------------------------------------------------------------------------------------------------ one manager's share (decision 19)
+-- A split expense is shown whole to its claimant, whoever entered it, anyone acting as Finance, an exception approver, and the reader's existing
+-- company-wide report right. The team relationship alone shows only the parts that reader checks, in the currency of the receipt, or nothing.
+create or replace function public._rpt_claim_share(p_claim uuid, p_wide boolean)
+returns table (visible boolean, share numeric, share_currency text, full_amount numeric)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare i public.expense_items%rowtype;
+begin
+  select * into i from public.expense_items where claim_id = p_claim;
+  visible := true;
+  if i.claim_id is null then return next; return; end if;
+  if p_wide or public.expense_sees_all(p_claim) or (select count(*) from public.expense_allocations a where a.claim_id = p_claim) <= 1 then
+    select i.orig_amount into full_amount from public.reimbursement_claims c where c.id = p_claim and c.currency = i.orig_currency;
+    return next; return;
+  end if;
+  select sum(a.amount) into share from public.expense_allocations a
+   where a.claim_id = p_claim and (a.reviewed_by = auth.uid() or a.seq in (select o.seq from public.expense_operational(p_claim) o where o.user_id = auth.uid()));
+  visible := share is not null;
+  share_currency := case when visible then i.orig_currency end;
+  return next;
+end;
+$$;
+revoke all on function public._rpt_claim_share(uuid, boolean) from public, anon, authenticated, service_role;
+
+-- The reimbursements report, patched in place (refused if the text it is patched at has moved): rows are scoped before any total, and money that
+-- never goes through payroll is no longer counted or captioned as payroll.
+do $report$
+declare v_oid oid; v_def text; v_pair text[];
+begin
+  select p.oid into v_oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = '_rpt_rows';
+  if v_oid is null then raise exception 'Row 119: the report rows function was not found'; end if;
+  v_def := pg_get_functiondef(v_oid);
+  if position('_rpt_claim_share' in v_def) = 0 then
+    foreach v_pair slice 1 in array array[
+      array[$a$q.id::text, e.company_id, e.id, q.currency::text,$a$, $b$q.id::text, e.company_id, e.id, coalesce(q.share_currency, q.currency::text),$b$],
+      array[$a$'date', q.claim_date, 'currency', q.currency,$a$, $b$'date', q.claim_date, 'currency', coalesce(q.share_currency, q.currency::text),$b$],
+      array[$a$'amount', q.total_amount, 'status', initcap(q.bucket),$a$,
+            $b$'amount', coalesce(q.share_amount, q.exact_amount, q.total_amount), 'status', case when q.bucket in ('paid_directly', 'company_card', 'company_bill', 'advance') then 'Approved' else initcap(q.bucket) end || case when q.share_currency is not null then ' (your part)' else '' end,$b$],
+      array[$a$'reconciled', case when q.bucket = 'reconciled' then 'On an approved payroll run' when q.bucket = 'outstanding' then 'Not yet on an approved payroll run' end)$a$,
+            $b$'reconciled', case q.bucket when 'reconciled' then 'On an approved payroll run' when 'outstanding' then 'Not yet on an approved payroll run' when 'paid_directly' then 'Reimbursed directly, not on payroll'
+               when 'company_card' then 'Company card: nothing owed to the employee' when 'company_bill' then 'Billed to the company: not recorded as paid' when 'advance' then 'From a cash advance: nothing owed to the employee' end)
+             || case when q.share_currency is not null then jsonb_build_object('_share', true) else '{}'::jsonb end$b$],
+      array[$a$else 'outstanding' end as bucket$a$, $b$when public.claim_not_owed_reason(r.id) is not null then public.claim_not_owed_reason(r.id) else 'outstanding' end as bucket$b$],
+      array[$a$select r.*, case when r.status in ('submitted', 'pending_approval')$a$, $b$select r.*, s.share as share_amount, s.share_currency, s.full_amount as exact_amount, case when r.status in ('submitted', 'pending_approval')$b$],
+      array[$a$from public.reimbursement_claims r where r.employee_id = any(p_ids)$a$, $b$from public.reimbursement_claims r cross join lateral public._rpt_claim_share(r.id, r.employee_id = any(p_wide)) s where s.visible and r.employee_id = any(p_ids)$b$]
+    ] loop
+      if position(v_pair[1] in v_def) = 0 then raise exception 'Row 119: the reimbursements report could not be patched at: %', v_pair[1]; end if;
+      v_def := replace(v_def, v_pair[1], v_pair[2]);
+    end loop;
+    execute v_def;
+  end if;
+
+  select p.oid into v_oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'rpt_report';
+  if v_oid is null then raise exception 'Row 119: the report function was not found'; end if;
+  v_def := pg_get_functiondef(v_oid);
+  if position('your part only' in v_def) = 0 then
+    foreach v_pair slice 1 in array array[
+      array[$a$when 'outstanding' then 'approved, not yet on payroll'$a$,
+            $b$when 'outstanding' then 'approved, not yet on an approved payroll run' when 'paid_directly' then 'reimbursed directly, not on payroll' when 'company_card' then 'company card, nothing owed to the employee'
+               when 'company_bill' then 'billed to the company, not recorded as paid' when 'advance' then 'from a cash advance, nothing owed to the employee'$b$],
+      array[$a$when 'reconciled' then 'approved, on payroll' else r.status || ', not payable' end$a$,
+            $b$when 'reconciled' then 'approved, on an approved payroll run' else r.status || ', not payable' end || case when r.cells ? '_share' then ' (your part only)' else '' end$b$]
+    ] loop
+      if position(v_pair[1] in v_def) = 0 then raise exception 'Row 119: the report totals could not be patched at: %', v_pair[1]; end if;
+      v_def := replace(v_def, v_pair[1], v_pair[2]);
+    end loop;
+    execute v_def;
+  end if;
+end
+$report$;
+
+-- The same rule for the two claim tables themselves: the older team read policy shows a manager a team member's claim, which would give away a split total.
+create or replace function public.expense_claim_whole_visible(p_claim uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select (select count(*) from public.expense_allocations a where a.claim_id = p_claim) <= 1
+      or public.expense_sees_all(p_claim)
+      or exists (select 1 from public.reimbursement_claims c join public.employees e on e.id = c.employee_id where c.id = p_claim
+                  and (public.has_role('hr_admin', e.company_id) or public.has_role('finance', e.company_id) or public.has_role('ceo', e.company_id) or public.has_role('cto', e.company_id)));
+$$;
+revoke all on function public.expense_claim_whole_visible(uuid), public.expense_can_prepare(uuid), public.expense_rate_missing(uuid) from public, anon;
+grant execute on function public.expense_claim_whole_visible(uuid), public.expense_can_prepare(uuid), public.expense_rate_missing(uuid) to authenticated;
+drop policy if exists reimbursement_split_share on public.reimbursement_claims;
+create policy reimbursement_split_share on public.reimbursement_claims as restrictive for select to authenticated using (public.expense_claim_whole_visible(id));
+drop policy if exists reimbursement_lines_split_share on public.reimbursement_claim_lines;
+create policy reimbursement_lines_split_share on public.reimbursement_claim_lines as restrictive for select to authenticated using (public.expense_claim_whole_visible(claim_id));
+
+-- ------------------------------------------------------------------------------------------------ uploads nothing refers to
+-- No retention period has been decided, so nothing is removed by age. A person sees their own unused uploads and removes them on request; a discard
+-- is recorded first, so a file being discarded can never be linked afterwards (a fresh upload of it can).
+create table if not exists public.expense_discarded_uploads (
+  path text primary key,
+  discarded_by uuid not null,
+  discarded_at timestamptz not null default now()
+);
+alter table public.expense_discarded_uploads enable row level security;
+revoke all on table public.expense_discarded_uploads from anon, authenticated, public;
+
+-- Referenced by any claim line (drafts included), payment record, later evidence or saved import row. A key listed from a Microsoft reference is matched
+-- on its submission id, the only part of the key that reference keeps.
+create or replace function public._exp_upload_referenced(p_name text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  with k as (select case when p_name like '%-upload' then '%/receipts/' || substring(p_name from '/receipts/([0-9a-f-]{36})-') || '-%' end as like_key)
+  select exists (select 1 from public.reimbursement_claim_lines l, k where l.receipt_file_path = p_name or l.receipt_file_path like k.like_key)
+      or exists (select 1 from public.expense_payments p, k where p.evidence_path = p_name or p.evidence_path like k.like_key)
+      or exists (select 1 from public.expense_evidence v, k where v.file_path = p_name or v.file_path like k.like_key)
+      or exists (select 1 from public.expense_batches b cross join lateral jsonb_array_elements(b.rows) r, k where r ->> 'uploadedPath' = p_name or r ->> 'uploadedPath' like k.like_key);
+$$;
+
+create or replace function public._exp_own_uploads() returns table (path text, uploaded_at timestamptz) language sql stable security definer set search_path = public, pg_temp as $$
+  with me as (select e.id, e.company_id from public.employees e where e.user_id = auth.uid() and e.deleted_at is null and public.pay_session_active() limit 1)
+  select o.name, o.created_at from storage.objects o, me where o.bucket_id = 'receipts' and o.name like me.company_id || '/' || me.id || '/receipts/%'
+  union all
+  select me.company_id || '/' || me.id || '/receipts/' || f.record_id || '-upload', f.created_at from public.file_private_refs f, me
+   where f.family = 'hr_receipt' and f.state = 'confirmed' and f.created_by = auth.uid() and f.company_id = me.company_id and f.destination like me.company_id || '/' || me.id || '/%';
+$$;
+
+-- The dry run. An hour's grace keeps a save that is still going, or about to be retried, out of the list.
+create or replace function public.expense_unused_uploads() returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('path', u.path, 'uploaded_at', u.uploaded_at) order by u.uploaded_at), '[]'::jsonb)
+    from (select * from public._exp_own_uploads() x where x.uploaded_at < now() - interval '1 hour' and not public._exp_upload_referenced(x.path) order by x.uploaded_at limit 50) u;
+$$;
+
+-- Checked again at the moment of removal, under the same lock a linking write takes. p_recovery applies the hour's grace.
+create or replace function public.expense_discard_upload(p_name text, p_recovery boolean default false) returns boolean
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform public._exp_require_session();
+  if not exists (select 1 from public.employees e where e.user_id = auth.uid() and e.deleted_at is null and p_name like e.company_id || '/' || e.id || '/receipts/%') then return false; end if;
+  perform pg_advisory_xact_lock(hashtextextended('exp_upload:' || p_name, 0));
+  if public._exp_upload_referenced(p_name) then return false; end if;
+  if p_recovery and not exists (select 1 from public._exp_own_uploads() u where u.path = p_name and u.uploaded_at < now() - interval '1 hour') then return false; end if;
+  insert into public.expense_discarded_uploads (path, discarded_by) values (p_name, auth.uid()) on conflict (path) do update set discarded_at = now(), discarded_by = auth.uid();
+  return true;
+end;
+$$;
+
+create or replace function public._exp_refuse_discarded() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_path text := to_jsonb(new) ->> tg_argv[0]; v_at timestamptz;
+begin
+  if v_path is null or (tg_op = 'UPDATE' and v_path is not distinct from to_jsonb(old) ->> tg_argv[0]) then return new; end if;
+  perform pg_advisory_xact_lock(hashtextextended('exp_upload:' || v_path, 0));
+  select d.discarded_at into v_at from public.expense_discarded_uploads d where d.path = v_path;
+  if v_at is not null
+     and not exists (select 1 from storage.objects o where o.bucket_id = 'receipts' and o.name = v_path and o.created_at > v_at)
+     and not exists (select 1 from public.file_private_refs f where f.family = 'hr_receipt' and f.state = 'confirmed' and f.record_id::text = substring(v_path from '/receipts/([0-9a-f-]{36})-') and f.created_at > v_at) then
+    raise exception 'That file was removed as unused. Choose it again.' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists expense_refuse_discarded on public.reimbursement_claim_lines;
+create trigger expense_refuse_discarded before insert or update on public.reimbursement_claim_lines for each row execute function public._exp_refuse_discarded('receipt_file_path');
+drop trigger if exists expense_refuse_discarded on public.expense_payments;
+create trigger expense_refuse_discarded before insert or update on public.expense_payments for each row execute function public._exp_refuse_discarded('evidence_path');
+drop trigger if exists expense_refuse_discarded on public.expense_evidence;
+create trigger expense_refuse_discarded before insert or update on public.expense_evidence for each row execute function public._exp_refuse_discarded('file_path');
+
+-- Giving up an unfinished import: its saved rows are cleared (rows already sent, and any draft already saved, stay as expenses). The files the rows
+-- held are returned so each can be checked and removed.
+create or replace function public.expense_batch_discard(p_batch uuid) returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare b public.expense_batches%rowtype; v_paths jsonb;
+begin
+  perform public._exp_require_session();
+  select * into b from public.expense_batches where id = p_batch and created_by = auth.uid() for update;
+  if b.id is null then raise exception 'That batch was not found.' using errcode = 'P0002'; end if;
+  select coalesce(jsonb_agg(distinct r ->> 'uploadedPath'), '[]'::jsonb) into v_paths from jsonb_array_elements(b.rows) r where coalesce(r ->> 'uploadedPath', '') <> '';
+  update public.expense_batches set rows = '[]'::jsonb, version = version + 1, updated_at = now() where id = p_batch;
+  return v_paths;
+end;
+$$;
+revoke all on function public._exp_upload_referenced(text), public._exp_own_uploads(), public._exp_refuse_discarded() from public, anon, authenticated;
+revoke all on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid) from public, anon;
+grant execute on function public.expense_unused_uploads(), public.expense_discard_upload(text, boolean), public.expense_batch_discard(uuid) to authenticated;
