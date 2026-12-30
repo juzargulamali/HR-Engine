@@ -64,6 +64,15 @@ describe("first salary check", () => {
     expect(screen.getAllByTestId("salary-split")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Record the check" })).toHaveLength(2);
   });
+  it("names the employment each part belongs to once the later one has ended too (a second rehire)", async () => {
+    const done = { ...split, earlier_to: "2026-10-15", new_from: "2026-10-28", new_to: "2026-11-15", new_is_current: false, recorded: true, earlier_basic: 967.74, earlier_allowance: 0, recorded_by: "Fictional Finance", note: "attendance" };
+    answer = { data: [part("earlier", 2000, 967.74, { split: done }), part("current", 3100, 400, { split: done })], error: null };
+    render(await FirstSalarySection({ runId: "r1" }));
+    expect(screen.getByText(/Part for the employment from 2024-01-01 to 2026-10-15/)).toBeTruthy();
+    expect(screen.getByText(/Part for the employment from 2026-10-28 to 2026-11-15/)).toBeTruthy();
+    expect(screen.queryByText(/current employment/)).toBeNull();
+    expect(screen.getByTestId("salary-split").textContent).toContain("the next from 2026-10-28 to 2026-11-15");
+  });
   it("keeps a split that leaves nothing to check visible, and offers no form on a sent run", async () => {
     const done = { ...split, recorded: true, earlier_basic: 1367.74, earlier_allowance: 0, recorded_by: "Fictional Finance", note: "attendance" };
     answer = { data: [{ ...row, terms_key: null, terms: null, period_start: null, can_check: false, run_sent: true, split: done }], error: null };

@@ -8,6 +8,11 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Round A: independent final approval, and shared months after a second rehire) | local, not published | row 115 changed before any installation
+* A CEO or CTO who also held Finance for one company could record a salary split and then give the run's final approval. Now whoever recorded a split, checked a first salary or recorded earlier payment on a run does not give its final approval.
+* After a second rehire, a refreshed and re-entered earlier month was read as one employment, so an earlier employment's salary could be checked on, and counted as payment of, the next one. Shared months are now read from the whole employment history.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
 ### 2026-12-31 (Round B: expense dates after a late exit; a retry never overwrites) | local, not published | rows 117 to 119 changed before any installation
 * A cost dated after an approved last day was accepted and moved to review while exit processing was overdue. It is now refused at save and Submit, and an item already in the process cannot move forward, be paid or go on payroll. An earlier cost can still be reported late. Money already cleared for a person with no recorded last day stays payable.
 * A retry after a lost answer wrote the old screen over a draft changed elsewhere and sent it, and sent a returned claim again. It now recovers only an unchanged attempt; otherwise nothing is written or sent and the saved expense is offered. The spreadsheet import follows the same rule.
