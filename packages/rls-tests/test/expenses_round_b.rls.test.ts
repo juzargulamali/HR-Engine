@@ -765,17 +765,19 @@ describe("Round B expenses", () => {
 
   it("one set of records: released statement, exports, history, project costs and final settlement agree with an independent sum", async () => {
     const who = "stmt" as keyof typeof U;
+    const S = randomUUID(); // its own job and budget, so earlier cases' spending cannot change the outcome
     U[who] = randomUUID(); E[who] = randomUUID();
     await admin(`insert into auth.users (id, email) values ('${U[who]}', 'stmt@example.test');
       update profiles set is_active = true, account_status = 'active', full_name = 'Fictional stmt' where id = '${U[who]}';
       insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, manager_id)
         values ('${E[who]}', '${U[who]}', 'X-stmt', '${CO.ae}', 'AE', 'Fictional', 'stmt', '2024-01-01', 'active', '${E.mgr}');
-      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U[who]}', '${CO.ae}', '{}');
-      insert into proj_project_members (project_id, user_id, role, added_at) values ('${P.a}', '${U[who]}', 'member', now() - interval '400 days')`);
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U[who]}', '${CO.ae}', '{}')`);
+    await approvedBudget(S, 1000, "F-090");
+    await admin(`insert into proj_project_members (project_id, user_id, role, added_at) values ('${S}', '${U[who]}', 'member', now() - interval '400 days')`);
     const amounts = { payroll1: 40.1, direct: 25.2, card: 33.3, waiting: 11.4, payroll2: 50.5 };
     const made: Record<string, Json> = {};
     for (const [k, amount] of Object.entries(amounts)) {
-      made[k] = await add(who, { kind: "project", project_id: P.a, amount, ...(k === "card" ? { paid_by: "company_card" } : {}) });
+      made[k] = await add(who, { kind: "project", project_id: S, amount, ...(k === "card" ? { paid_by: "company_card" } : {}) });
       await send(who, made[k]!);
       if (k === "waiting") continue;
       await review("pm", made[k]!);
@@ -815,7 +817,7 @@ describe("Round B expenses", () => {
     const history = await rpc<Json[]>(U[who], `expense_list()`);
     expect(history.filter((r) => r.mine !== false).map((r) => Number(r.amount)).sort((a, b) => a - b)).toEqual(Object.values(amounts).sort((a, b) => a - b));
     // project actuals: every cost on the project in one state each, whoever paid it
-    const costs = (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [P.a])).filter((c) => c.claimant === "Fictional stmt");
+    const costs = (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [S])).filter((c) => c.claimant === "Fictional stmt");
     expect(costs.reduce((t, c) => t + Number(c.amount), 0)).toBeCloseTo(sum(["payroll1", "payroll2", "direct", "card", "waiting"]), 2);
     expect(costs.filter((c) => c.state === "pending").map((c) => Number(c.amount))).toEqual([11.4]);
     // the final settlement names the sent run beside what is on it, so it is not paid again, and never lists what was settled another way
@@ -824,5 +826,16 @@ describe("Round B expenses", () => {
     for (const k of ["payroll1", "payroll2"]) expect(byId.get(made[k]!.claim_id)!.run).toMatchObject({ id: run, period_month: 6, period_year: 2033, status: "approved" });
     for (const k of ["direct", "card"]) expect(byId.has(made[k]!.claim_id)).toBe(false);
     expect((await admin(`select count(*)::int as n from report_download_log where actor = '${U[who]}' and report = 'payroll'`))[0]!.n).toBeGreaterThanOrEqual(3);
+  });
+
+  it("Finance cover: a CEO or CTO limited to one country is not a global one", async () => {
+    const x = await add("emp", { amount: 71.27 });
+    await send("emp", x); await review("mgr", x);
+    await admin(`insert into user_roles (user_id, role, country_code) values ('${U.outsider}', 'cto', 'AE')`);
+    const offered = async () => db.asUser(U.hr, async (q) => (await q(`select user_id from expense_cover_candidates($1)`, [x.claim_id])).rows.map((r) => r.user_id));
+    expect(await offered()).toContain(U.exec);
+    expect(await offered()).not.toContain(U.outsider);
+    await fails(rpc(U.hr, `expense_set_cover($1,$2,'Country role only', $3::date)`, [x.claim_id, U.outsider, await day(2)]), /global CEO or CTO/);
+    await fails(clear("outsider", x), /not yours|cannot|not available|Another Finance person/i);
   });
 });

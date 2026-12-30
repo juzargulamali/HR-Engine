@@ -87,14 +87,14 @@ begin
         select distinct string_agg(distinct public.pbx_name(o.user_id) || ' (' || o.basis || ')', ' or ') as who
           from public.expense_operational(p_claim) o join public.expense_allocations a on a.claim_id = p_claim and a.seq = o.seq
          where o.needed and o.user_id is not null and a.reviewed_version is distinct from i.version group by o.seq) g;
-      v_next := 'The purpose is verified.';
+      v_next := 'Next, they check what it was for.';
       v_all := coalesce(cardinality(v_people), 0) > 1;
       select case when o.basis = 'project manager' then 'The project has no project manager with an active account. Operations assigns one, or HR or Finance names a cover.'
                   else 'No reporting manager with an active account is recorded. HR records one, or names a cover.' end into v_blocker
         from public.expense_operational(p_claim) o join public.expense_allocations a on a.claim_id = p_claim and a.seq = o.seq
        where o.needed and a.reviewed_version is distinct from i.version group by o.seq, o.basis having count(o.user_id) = 0 limit 1;
     when 'waiting_finance' then
-      select array_agg(public.pbx_name(u) || ' (Finance)') into v_people from public.expense_clearers(p_claim) u;
+      select array_agg(public.pbx_name(u) || case when exists (select 1 from public.user_roles r where r.user_id = u and r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)) then ' (Finance)' else ' (Finance cover)' end) into v_people from public.expense_clearers(p_claim) u;
       v_next := 'Finance checks and clears it.';
       if v_people is null then v_blocker := 'Nobody acting as Finance is independent of this expense. HR or Finance authorises the global CEO or CTO as Finance cover, or a System Administrator gives the Finance role to another person.'; end if;
     when 'waiting_founder' then
@@ -303,7 +303,7 @@ begin
   if i.claim_id is null or not (public.has_role('hr_admin', i.company_id) or public.expense_is_finance(auth.uid(), i.company_id)) then return; end if;
   if i.stage in ('waiting_finance', 'held_job') then
     return query select p.id, coalesce(p.full_name, 'Unnamed') from public.profiles p
-      where exists (select 1 from public.user_roles r where r.user_id = p.id and r.role in ('ceo', 'cto') and r.company_id is null and r.revoked_at is null)
+      where exists (select 1 from public.user_roles r where r.user_id = p.id and r.role in ('ceo', 'cto') and r.company_id is null and r.country_code is null and r.revoked_at is null)
         and public.expense_person_ok(p.id) and p.id <> auth.uid() and p.id not in (select public.expense_participants(p_claim)) order by 2;
     return;
   end if;

@@ -274,7 +274,7 @@ create or replace function public.expense_finance_acts(p_user uuid, p_claim uuid
      where i.claim_id = p_claim and (
           public.expense_is_finance(p_user, i.company_id)
        or (i.finance_cover_user = p_user and public.expense_person_ok(p_user) and i.finance_cover_until >= public.leave_local_today(co.country_code)
-           and exists (select 1 from public.user_roles r where r.user_id = p_user and r.role in ('ceo', 'cto') and r.company_id is null and r.revoked_at is null))));
+           and exists (select 1 from public.user_roles r where r.user_id = p_user and r.role in ('ceo', 'cto') and r.company_id is null and r.country_code is null and r.revoked_at is null))));
 $$;
 
 -- Everyone who has had a hand in this expense: the claimant, the payer, whoever entered it, anyone who checked its purpose, chose its job, divided or

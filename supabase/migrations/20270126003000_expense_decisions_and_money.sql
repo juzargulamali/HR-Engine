@@ -478,7 +478,7 @@ begin
   if v_finance and p_user is not null then
     select public.leave_local_today(c.country_code) into v_today from public.companies c where c.id = i.company_id;
     if p_user = auth.uid() then raise exception 'Somebody else authorises your cover.' using errcode = '42501'; end if;
-    if not exists (select 1 from public.user_roles r where r.user_id = p_user and r.role in ('ceo', 'cto') and r.company_id is null and r.revoked_at is null) then
+    if not exists (select 1 from public.user_roles r where r.user_id = p_user and r.role in ('ceo', 'cto') and r.company_id is null and r.country_code is null and r.revoked_at is null) then
       raise exception 'Finance cover is the global CEO or CTO.' using errcode = '42501';
     end if;
     if p_user in (select public.expense_participants(p_claim)) then raise exception 'That person already had a hand in this expense, so cannot clear it.' using errcode = '42501'; end if;
