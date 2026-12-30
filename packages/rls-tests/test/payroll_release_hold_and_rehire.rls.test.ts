@@ -478,6 +478,24 @@ describe("a shared month keeps each employment's pay after a second rehire", () 
     expect(await t.detail(nov)).toEqual([["nothing to check"]]);
   });
 
+  it("approved and checked before the second rehire: the proof still stands, so export, send and statement release stay open", async () => {
+    const t = await history(false);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 1367.74);
+    await t.split(oct, 967.74);
+    await t.pass(oct, "earlier", 2000, "2024-01-01");
+    await t.pass(oct, "current", 3100, "2026-10-28");
+    expect(await t.approveForReal(oct)).toBe("approved");
+    await t.secondRehire();
+    expect(await t.open(oct)).toBe(0);
+    // the export guard answers before the table's own checks: reaching the missing-column refusal means no first-salary hold stopped the file
+    await expect(db.seed(`insert into payroll_run_exports (run_id) values ('${oct}')`)).rejects.toThrow(/null value in column/);
+    await db.seed(`update payroll_export_runs set sent_at = now() where id = '${oct}'`);
+    const v = (await as(t.U.fin, `select payroll_run_version('${oct}') as v`).catch(async () => admin(`select payroll_run_version('${oct}') as v`)))[0]!.v;
+    expect((await as(t.U.fin, `select payroll_release_statements($1, $2, null) as r`, [oct, v]))[0]!.r).toBeTruthy();
+    expect((await admin(`select count(*)::int as n from payroll_statement_releases where run_id = '${oct}' and employee_id = '${t.emp}'`))[0]!.n).toBe(1);
+  });
+
   it("a different amount on re-entry holds only that person for a new split", async () => {
     const t = await history(false);
     const oct = await t.run(10, 2026);
