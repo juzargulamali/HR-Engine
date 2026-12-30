@@ -21,12 +21,13 @@ import type { ActionState } from "./companies";
  * caller exactly why, and that correcting the day's status instead is the
  * right next step.
  */
-export async function deleteAttendanceRecord(recordId: string, employeeId: string): Promise<{ error: string | null }> {
+export async function deleteAttendanceRecord(recordId: string, employeeId: string, reason: string): Promise<{ error: string | null; held?: boolean }> {
   const supabase = await createClient();
-  const { error } = await supabase.rpc("delete_attendance_record", { p_record_id: recordId });
+  // Database update 114: removing an entry that could cost pay or days is proposed to the employee instead of done at once.
+  const { data, error } = await supabase.rpc("hr_remove_attendance_reviewed", { p_record_id: recordId, p_reason: reason });
   revalidatePath(`/employees/${employeeId}`);
   revalidatePath("/attendance");
-  return { error: error?.message ?? null };
+  return { error: error?.message ?? null, held: data === "held" };
 }
 
 const bulkRowSchema = z.object({
@@ -46,6 +47,8 @@ export interface BulkAttendanceResult {
   error: string | null;
   creditedCount: number;
   needsPolicyReviewCount: number;
+  /** Rows that could cost pay or days: proposed to the employee, not applied (database update 114). */
+  heldCount?: number;
 }
 
 /**
@@ -77,7 +80,7 @@ export async function bulkRecordAttendance(input: {
 
   // record_attendance_register (20270126001800) skips unchanged rows, keeps the old and new values with the reason, and then runs
   // record_attendance_and_recovery() for each changed row, all in one transaction.
-  const { data, error } = await supabase.rpc("record_attendance_register", {
+  const { data, error } = await supabase.rpc("hr_record_attendance_register_reviewed", {
     p_work_date: workDate,
     p_rows: rows.map((r) => ({
       employee_id: r.employeeId,
@@ -98,7 +101,7 @@ export async function bulkRecordAttendance(input: {
   // this, not "comp day(s) credited".
   const creditedCount = (data ?? []).filter((r) => r.credited).length;
   const needsPolicyReviewCount = (data ?? []).filter((r) => r.needs_policy_review).length;
-  return { error: null, creditedCount, needsPolicyReviewCount };
+  return { error: null, creditedCount, needsPolicyReviewCount, heldCount: (data ?? []).filter((r) => r.held).length };
 }
 
 const recordOvernightRecoveryCreditSchema = z.object({

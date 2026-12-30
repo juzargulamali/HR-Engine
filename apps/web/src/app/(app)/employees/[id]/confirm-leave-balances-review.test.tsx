@@ -42,17 +42,17 @@ function previewFor(over: Partial<LeaveBalancePreview> = {}): LeaveBalancePrevie
   return {
     confirmedThrough: facts.confirmed_through, evidenceToken: "tok-1", reasonRequired: false, reasonWhy: null, exceptions: [],
     deductionStatement: "Leave already deducted for approved future absences is not subtracted again: only the difference is posted.", facts,
-    annual: { kind: "annual", title: "Annual Leave", current: 18, hrFigure: 20, difference: 2, effectiveDate: facts.confirmed_through, resultingBalance: 18, alreadyDeducted: 2, grantDue: null, entitlementCovered: 60, basisMissingReason: null, mode: "imported_balance", notes: [], automationNext: "" },
+    annual: { kind: "annual", title: "Annual Leave", current: 18, hrFigure: 16, difference: -2, effectiveDate: facts.confirmed_through, resultingBalance: 18, alreadyDeducted: 2, grantDue: null, entitlementCovered: 60, basisMissingReason: null, mode: "imported_balance", notes: [], automationNext: "" },
     recovery: null,
     basis: { id: "11111111-aaaa-4aaa-8aaa-111111111111", expiresAt: "2026-12-19T12:00:00Z" },
-    payload: { employeeId: facts.employee.id, confirmedThrough: facts.confirmed_through, annual: { figure: 20, mode: "imported_balance" }, recovery: null },
+    payload: { employeeId: facts.employee.id, confirmedThrough: facts.confirmed_through, annual: { figure: 16, mode: "imported_balance" }, recovery: null },
     reviewed: { annual: { difference: 2, resultingBalance: 18, entitlementCovered: 60, grantDue: 0 }, recovery: null },
     ...over,
   } as LeaveBalancePreview;
 }
 const waitingRow = (o: Record<string, unknown> = {}) => ({
   id: "rv-1", employee_id: facts.employee.id, source: "confirmation", leave_kind: "annual", leave_type_code: "annual", effective_date: facts.confirmed_through, mode: "imported_balance",
-  current_figure: 18, proposed_figure: 20, difference: 2, request: null, leave_request_id: null, reason: "Fictional reason", reference: "Fictional leave card 12", status: "waiting",
+  current_figure: 18, proposed_figure: 16, difference: -2, request: null, leave_request_id: null, reason: "Fictional reason", reference: "Fictional leave card 12", status: "waiting",
   prepared_by: "u-1", prepared_at: "2027-01-10T08:00:00Z", prepared_by_name: "Fictional Preparer", decided_by: null, decided_at: null, decided_by_name: null, decision_note: null,
   viewer_is_preparer: false, viewer_is_employee: false, advance_outstanding: null, ...o,
 });
@@ -74,16 +74,17 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("a changed figure is sent to a second reviewer; the person who typed it cannot confirm it", () => {
-  it("the preview offers Send to a second reviewer (no Confirm button), needs a reason and a reference, and sends exactly the previewed figures", async () => {
+// Database update 114 (Round A decision 3): a second HR Admin is no longer required. A loss of days is sent for the employee's review; an increase is confirmed directly.
+describe("a figure that takes days away is sent for review; the person who typed it cannot post it yet", () => {
+  it("the preview offers Send for the employee's review (no Confirm button), needs a reason and a reference, and sends exactly the previewed figures", async () => {
     renderCard();
     await toPreview();
-    expect(T("review-needed").textContent).toMatch(/Annual Leave: \+2 days against the ledger\..*prepared by one HR Admin and approved by another.*Sending posts nothing/);
+    expect(T("review-needed").textContent).toMatch(/Annual Leave: .2 days against the ledger\..*takes days away, so the employee reviews it.*Sending posts nothing/);
     expect(Q("confirm-submit")).toBeNull();
     fireEvent.click(T("confirm-understood"));
     fireEvent.click(T("confirm-send-review"));
     expect(T("confirm-error").textContent).toMatch(/A reason is required/);
-    fireEvent.change(T("confirm-reason"), { target: { value: "Fictional: card shows 20" } });
+    fireEvent.change(T("confirm-reason"), { target: { value: "Fictional: card shows 16" } });
     fireEvent.click(T("confirm-send-review"));
     expect(T("confirm-error").textContent).toMatch(/A reference is required/);
     expect(prepare).not.toHaveBeenCalled();
@@ -91,9 +92,9 @@ describe("a changed figure is sent to a second reviewer; the person who typed it
     fireEvent.click(T("confirm-send-review"));
     await waitFor(() => expect(T("confirm-sent-for-review")).toBeTruthy());
     expect(prepare).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[0]![0]).toMatchObject({ employeeId: facts.employee.id, confirmedThrough: facts.confirmed_through, annual: { figure: 20, mode: "imported_balance" }, recovery: null, reason: "Fictional: card shows 20", reference: "Fictional leave card 12", evidenceToken: "tok-1" });
+    expect(prepare.mock.calls[0]![0]).toMatchObject({ employeeId: facts.employee.id, confirmedThrough: facts.confirmed_through, annual: { figure: 16, mode: "imported_balance" }, recovery: null, reason: "Fictional: card shows 16", reference: "Fictional leave card 12", evidenceToken: "tok-1" });
     expect(confirm).not.toHaveBeenCalled();           // nothing is confirmed or posted by the person who prepared it
-    expect(T("confirm-sent-for-review").textContent).toMatch(/second reviewer/i);
+    expect(T("confirm-sent-for-review").textContent).toMatch(/employee's review/i);
   });
 
   it("a refused send keeps everything typed and shows the refusal", async () => {
@@ -120,17 +121,17 @@ describe("a changed figure is sent to a second reviewer; the person who typed it
 
   it("the preparer sees their own change waiting on the same card and cannot confirm it", async () => {
     renderCard({ reviews: reviews([waitingRow({ viewer_is_preparer: true })]) });
-    expect(T("balance-review-what").textContent).toBe("Annual Leave balance confirmed at 20 days: 18 to 20 days (+2 days).");
-    expect(T("balance-review-next").textContent).toMatch(/^Waiting for a second reviewer/);
+    expect(T("balance-review-what").textContent).toBe("Annual Leave balance confirmed at 16 days: 18 to 16 days (−2 days).");
+    expect(T("balance-review-next").textContent).toMatch(/^This takes days away, so it waits for the employee to confirm it/);
     await toPreview();
-    expect(T("review-own").textContent).toMatch(/a different HR Admin must review and confirm it/);
+    expect(T("review-own").textContent).toMatch(/waiting for the employee to confirm it, or for an independent review/);
     expect(Q("confirm-submit")).toBeNull();
     expect(Q("confirm-send-review")).toBeNull();
   });
 
   it("the second reviewer confirming the same figures approves them", async () => {
     renderCard({ reviews: reviews([waitingRow()]) });
-    expect(T("balance-review-next").textContent).toMatch(/^You are the second reviewer/);
+    expect(T("balance-review-next").textContent).toMatch(/^You can review this/);
     await toPreview();
     expect(T("review-approving").textContent).toMatch(/Fictional Preparer prepared this Annual Leave figure \(reason: Fictional reason; reference: Fictional leave card 12\)/);
     await waitFor(() => expect(T("confirm-submit").textContent).toBe("Approve and confirm")); // "Saving…" while the preview call is still settling
@@ -158,5 +159,13 @@ describe("could not load is never shown as nothing waiting", () => {
     renderCard();
     expect(Q("balance-review-what")).toBeNull();
     expect(Q("balance-reviews-load-failed")).toBeNull();
+  });
+
+  it("an increase is confirmed by the one HR Admin, with no review step", async () => {
+    preview.mockResolvedValue({ error: null, preview: previewFor({ annual: { ...previewFor().annual!, hrFigure: 20, difference: 2 } }) });
+    renderCard();
+    await toPreview();
+    expect(Q("review-needed")).toBeNull();
+    await waitFor(() => expect(T("confirm-submit").textContent).toBe("Confirm leave balances"));
   });
 });

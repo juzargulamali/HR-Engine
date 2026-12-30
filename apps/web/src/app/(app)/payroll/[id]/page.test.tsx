@@ -24,7 +24,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
     // CHANGED (payroll roles): what the page offers comes from payroll_run_state. Unless a test says otherwise the reader holds both the
     // HR and the Finance side of a run of their company, so the earlier expectations about each button still describe one page.
-    const base = fakeSupabase(tables, { payroll_run_state: stateAnswer, payroll_statement_state: { data: null, error: { code: "PGRST202", message: "not installed" } }, ...rpcs });
+    const base = fakeSupabase(tables, { payroll_run_state: stateAnswer, payroll_statement_state: { data: null, error: { code: "PGRST202", message: "not installed" } }, payroll_first_salary_list: { data: [], error: null }, ...rpcs });
     return { ...base, from: (t: string) => (tables[t] === undefined ? base.from("__down__") : base.from(t)) };
   },
 }));

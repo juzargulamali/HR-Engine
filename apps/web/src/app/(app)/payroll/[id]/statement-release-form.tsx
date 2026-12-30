@@ -15,7 +15,7 @@ export function ReleaseForm({ runId, version, count }: { runId: string; version:
       <input type="hidden" name="version" value={version} />
       {state.error ? <Alert variant="destructive" role="alert">{state.error}</Alert> : null}
       {state.ok ? <Alert variant="success" role="status">{state.ok}</Alert> : null}
-      <Button type="submit" className="min-h-11" disabled={pending}>{pending ? "Releasing…" : `Release ${count} statement${count === 1 ? "" : "s"} to employees`}</Button>
+      {count > 0 ? <Button type="submit" className="min-h-11" disabled={pending}>{pending ? "Releasing…" : `Release ${count} statement${count === 1 ? "" : "s"} to employees`}</Button> : null}
     </form>
   );
 }

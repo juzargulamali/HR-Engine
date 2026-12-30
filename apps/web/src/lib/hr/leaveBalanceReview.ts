@@ -25,6 +25,8 @@ export interface BalanceChangeReview {
   decisionNote: string | null;
   viewerIsPreparer: boolean;
   viewerIsEmployee: boolean;
+  /** The preparer may post it: an increase nobody disputes, or confirmed by the employee or cleared by an independent reviewer. */
+  preparerMayPost?: boolean;
   /** Annual only, when the balance before the change is below zero: the advance leave outstanding. */
   advanceOutstanding: number | null;
 }
@@ -77,6 +79,7 @@ export function parseReview(raw: unknown): BalanceChangeReview | null {
     decisionNote: str(r.decision_note),
     viewerIsPreparer: r.viewer_is_preparer === true,
     viewerIsEmployee: r.viewer_is_employee === true,
+    preparerMayPost: r.preparer_may_post === true,
     advanceOutstanding: num(r.advance_outstanding),
   };
 }
@@ -119,11 +122,11 @@ export function typedChange(p: KindPreview | null): number {
 export type ReviewNeed =
   /** Nothing is being changed: one person confirms. */
   | { kind: "none" }
-  /** A changed figure with no waiting review: this person sends it to a second reviewer. */
+  /** A figure that takes days away, with no waiting review: it is sent for the employee's review first. */
   | { kind: "send"; changed: KindPreview[] }
   /** A different person prepared exactly these figures: confirming approves them. */
   | { kind: "approve"; reviews: BalanceChangeReview[] }
-  /** The viewer prepared the waiting change: someone else must confirm it. */
+  /** The viewer prepared the waiting change and it still waits for the employee or an independent reviewer. */
   | { kind: "own"; reviews: BalanceChangeReview[] }
   /** A waiting change from someone else has different figures: it must be rejected (or matched) first. */
   | { kind: "different"; reviews: BalanceChangeReview[] };
@@ -142,9 +145,11 @@ export function reviewNeed(preview: Pick<LeaveBalancePreview, "annual" | "recove
   const different = others.filter((x) => !matches(x.p, x.r!)).map((x) => x.r!);
   if (different.length > 0) return { kind: "different", reviews: different };
   const unmatched = pairs.filter((x) => !x.r).map((x) => x.p);
-  if (unmatched.length > 0) return { kind: "send", changed: unmatched };
-  if (own.length > 0) return { kind: "own", reviews: own };
-  return { kind: "approve", reviews: others.map((x) => x.r!) };
+  // An increase is applied by one HR Admin and reviewed by the employee afterwards; only a loss of days is sent ahead.
+  if (unmatched.some((p) => typedChange(p) < 0)) return { kind: "send", changed: unmatched.filter((p) => typedChange(p) < 0) };
+  if (own.some((r) => !r.preparerMayPost)) return { kind: "own", reviews: own.filter((r) => !r.preparerMayPost) };
+  const approve = pairs.filter((x) => x.r).map((x) => x.r!);
+  return approve.length > 0 ? { kind: "approve", reviews: approve } : { kind: "none" };
 }
 
 /** One sentence for a review row: what would change, in days, with the advance outstanding named when the balance is below zero. */
@@ -164,18 +169,21 @@ export function describeReview(r: BalanceChangeReview): string {
 export function reviewNextStep(r: BalanceChangeReview, otherReviewerExists: boolean): string {
   if (r.viewerIsEmployee) return "This is your own balance, so another HR Admin of your company must decide it.";
   if (r.viewerIsPreparer) {
-    return otherReviewerExists
-      ? "Waiting for a second reviewer: another HR Admin of this company must check it. Nothing has been posted. You can withdraw it."
-      : "Waiting for a second reviewer, but no other HR Admin is set up for this company. A system administrator can grant the HR Admin role in People & Access. Nothing has been posted.";
+    if (r.preparerMayPost) return "You can post this now. The employee is told and can raise a concern. You can also withdraw it.";
+    return r.difference < 0
+      ? `This takes days away, so it waits for the employee to confirm it. If they disagree or do not answer, ${otherReviewerExists ? "another HR Admin reviews it, or " : ""}you can refer it to a CEO or CTO. Nothing has been posted. You can withdraw it.`
+      : "The employee raised a concern, so someone other than you decides it. Nothing has been posted. You can withdraw it.";
   }
   return r.source === "confirmation"
-    ? "You are the second reviewer. To approve, check the figure against the record named in the reference, then enter the same figure below, preview and confirm. To refuse, reject it with a reason."
-    : "You are the second reviewer. Check it against the record named in the reference, then approve or reject it. Approving posts it once.";
+    ? "You can review this. To approve, check the figure against the record named in the reference, then enter the same figure below, preview and confirm. To refuse, reject it with a reason."
+    : "You can review this. Check it against the record named in the reference, then approve or reject it. Approving posts it once.";
 }
 
 const OWN_MESSAGES: RegExp[] = [
   /second reviewer must approve it first/i,
   /You prepared this change/i,
+  /takes days away/i,
+  /takes [\d.]+ day\(s\) from the/i,
   /cannot (confirm or change|prepare, approve or post a change to|post a change to) your own leave balance/i,
   /is not what was sent for review/i,
   /already waiting for a second reviewer/i,

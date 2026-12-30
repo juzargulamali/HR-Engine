@@ -8,6 +8,103 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Round B: a stranded delegated expense can be resolved) | local, not published | rows 117 to 119 changed before any installation
+* A delegated expense waiting for confirmation, whose date a corrected last day put outside employment, offered only **Record confirmation**, which always failed, and nobody could return or withdraw it once both the payer and whoever entered it were gone. Independent Finance of the company now sees **Resolve expense** and can reject it with a reason through the ordinary audited rejection. It is offered only while every condition holds, and rechecked when pressed (EXP-34).
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
+### 2026-12-31 (Round A: independent final approval, and shared months after a second rehire) | local, not published | row 115 changed before any installation
+* A CEO or CTO who also held Finance for one company could record a salary split and then give the run's final approval. Now whoever recorded a split, checked a first salary or recorded earlier payment on a run does not give its final approval.
+* After a second rehire, a refreshed and re-entered earlier month was read as one employment, so an earlier employment's salary could be checked on, and counted as payment of, the next one. Shared months are now read from the whole employment history.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
+### 2026-12-31 (Round B: expense dates after a late exit; a retry never overwrites) | local, not published | rows 117 to 119 changed before any installation
+* A cost dated after an approved last day was accepted and moved to review while exit processing was overdue. It is now refused at save and Submit, and an item already in the process cannot move forward, be paid or go on payroll. An earlier cost can still be reported late. Money already cleared for a person with no recorded last day stays payable.
+* A retry after a lost answer wrote the old screen over a draft changed elsewhere and sent it, and sent a returned claim again. It now recovers only an unchanged attempt; otherwise nothing is written or sent and the saved expense is offered. The spreadsheet import follows the same rule.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
+### 2026-12-31 (Round A: a rehire month keeps each employment's pay apart) | local, not published | row 115 changed before any installation
+* Before: after leaving and returning in one month, the earlier employment's salary in that month counted as proof that the new terms had been paid and checked. Now Finance records how the month divides; each part is checked against its own terms, once.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
+### 2026-12-30 (Round B: the person shown is the person saved) | local, not published | no migration
+* Before: after a duplicate warning or a lost answer, another person could be chosen on the form while the stored draft, with its first person, was what got sent. Now the person is fixed once a draft exists or may exist, with a way to open it or start a separate entry. Late search results are ignored, and the next claim is for Myself.
+* **Status:** local commit; not pushed, CI not run.
+
+### 2026-12-30 (Round B: a payer who has left can be reimbursed) | local, not published | rows 117 to 119 changed before any installation
+* A cost a former employee paid can be entered (by their PM on the PM's own job, or company Finance) and confirmed. Before this, an expense of a person who had completed their exit could only be withdrawn: they could not confirm, and nobody could record their answer.
+* One rule, `expense_offline_payer`: no sign-in, or ended with the last day passed and the account deactivated. Recording the confirmation makes that person a participant, so they cannot clear or except the claim. My queue, the next actor, the notice and the reminder go to the recorder, or company Finance.
+* Former employees are found only by exact name or employee number; a cost must be dated within their employment. No access is restored.
+* **Status:** local commit on top of draft PR #153's head; not pushed, CI not run, hosted not applied. The local owner sequence was rerun with the adjusted rows 117 to 119; earlier rehearsal results for the previous files do not carry over.
+
+### 2026-12-30 (Round B: the receipt answer follows the payer) | published to draft PR #153 | no migration
+* Final expenses: changing the payer or payment method, on a line or for the whole list, clears the receipt or "separate purchase" answer on the lines it moves, so it cannot be sent for another person. While the receipts cannot be read, an unanswered advance line can be saved but not submitted.
+* **Status:** published to draft PR #153; not merged, hosted not applied. _(The earlier "local, not pushed" wording was written before publication.)_
+
+### 2026-12-30 (Round B: advance purchases counted once; import discard) | draft PR #153 | rows 118 and 119 changed before any installation
+* Final expenses: an advance line is linked only to the receipt the person chooses; the automatic match by project, person and amount is removed. The installed save function (`pbx_save_actuals_draft`, `20261210000300`) is patched by row 118 to keep that link.
+* The budget counts approved final expenses plus only what is left of each expense, the one being decided included. Unrated parts stay in their own currency.
+* Discarding an unfinished import applies to the version the list showed; a newer version is kept. The one-argument function is dropped.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
+### 2026-12-30 (Round B follow-up: report shares, preparation, uploads, amounts) | draft PR #153 | rows 118 and 119 changed before any installation
+* Reports: a manager with only the team relationship sees only the parts of a split cost they check (decision 19); the claim tables give away no split total. Money that never goes through payroll has its own captions, apart from amounts on an approved payroll run.
+* A Finance preparer keeps the split and rate controls and still cannot clear; unfinished rates are listed as waiting; the exception button matches who may actually decide.
+* Unused uploads can be listed and removed by their owner, and an unfinished import discarded. Nothing is removed by age.
+* Amounts use each currency's own decimals. A final-expenses advance line is linked to its receipt, so a project counts it once.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
+### 2026-12-30 (Round B corrections after independent review) | draft PR #153 | rows 117 to 119 changed before any installation
+* Import keeps unmatched people, payment methods and same-name files pending; checks each row on its own date; stops on a changed preview; a lost response does not enter a row twice; edits are not overwritten by the re-check; the template's receipt column now matches by itself.
+* A purpose checker of one part sees only that part. Decisions are tied to the facts shown.
+* Finance independence covers payer, recorder, checker and preparer. A CEO or CTO not limited to a company or country can cover one expense when named, until a date.
+* Budget parts count together; outside an approved budget only an authorised approver can decide. Direct reimbursement needs its own proof; later evidence is added and reviewed without rewriting history.
+* Job eligibility follows the expense date. Withdrawal of the classification rule is a guarded step with a matching restore file.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
+### 2026-12-30 (Batch 4 Round B: expenses, reimbursements and approvals) | first published in draft PR #153 | rows 117 to 119
+* One history in My Reimbursements; project or internal cost; routed to the project or reporting manager, then independent Finance; payer confirmation for delegated entry; split, conversion, direct reimbursement; spreadsheet and multi-receipt import.
+* No double payment across payroll, direct reimbursement and project final expenses. Reopening a settlement is Finance only.
+* Expense reminders are added to the reminder route, off by default and on no schedule.
+* Detail: `modules/expenses-and-reimbursements.md`. **Status when written (history):** local only. Now superseded by the entry above.
+
+### 2026-12-29 (PR #152 finishing pass: two payroll safeguards and one attendance fix) | draft PR #152 | rows 114 and 115 changed before any installation
+* A statement is not released while that person's first-salary check is outstanding; eligible colleagues are released and the held count is shown.
+* After a rehire, a payroll month of the earlier employment reaches Finance review with that period's pay, instead of "Joins after this period".
+* HR cannot record one shift twice through the report and manual routes, or decline a report whose times are already recorded.
+* Detail: `modules/people-hr.md`, "Finishing corrections for PR #152". The status line of the next entry is dated history.
+* **Status:** published to draft PR #152 with the entry below; see the PR for required CI on its head. Not merged, hosted not applied, Production not verified.
+
+### 2026-12-29 (PR #152 review: five corrections and remaining Round A checks) | LOCAL, not in draft PR #152 | rows 114 and 115 changed before any installation
+* The employee sees the before and after of the exact revision they are asked to confirm; a corrected last day shows both dates; an HR-added shift sends one notice.
+* Apply and Withdraw need the revision on screen. Missing-attendance reviewers are re-checked at action time, HR waits for an available one, and different details for a reported day are refused rather than dropped.
+* Reminders are recorded only when delivered. The earlier-payment record is bound to the period and terms shown, and its recorder cannot give that run its final decision.
+* Coverage row HR-201. Detail: `modules/people-hr.md`, "Corrections after the independent review of PR #152".
+* **Status:** local only; required CI not run on these commits; hosted not applied; Production not verified. Draft PR #152 remains at `f44198e`.
+
+_Publication note (2026-12-29): the three entries below were published together in draft PR #152; their "local, not pushed" wording is dated history._
+
+### 2026-12-29 (Round A closure) | no pull request (LOCAL) | rows 114 and 115 changed before any installation
+* A first manual attendance entry is judged by its effect: supported work posts, a first Absent only with evidence of no adverse impact, a possible loss is held whole.
+* First salary follows approved payroll history, not the install date or joining age; runs approved and unsent are held until settled; Finance records earlier payment where history is missing.
+* Approvals shows **Needs attention** (missing calendar, nobody able to act, overdue, urgent) to the responsible person without any job.
+* HR can withdraw its own waiting attendance change; refusals and lost connections stay on the Round A forms with the typed text.
+* Coverage rows HR-199 and HR-200.
+* **Status:** local, not pushed; required CI not run; hosted not applied; Production not verified.
+
+### 2026-12-29 (Round A corrections after review) | no pull request (LOCAL) | rows 114 and 115 changed before any installation
+* Attendance changes that could cost pay or days are now held for the employee's review on every register, removal and session route, not only notified.
+* A new starter's first salary is checked against the approved terms inside the payroll review before the run can be approved.
+* Reminders have a default-off route on no schedule; undeliverable ones are retried; an unanswered change goes to review after three whole working days.
+* Notices and reminders are listed on Approvals; overdue leave decisions are listed for HR. Coverage rows HR-183 to HR-198.
+
+### 2026-12-29 (Round A: HR and Finance approvals) | no pull request (LOCAL) | rows 113 to 116 (`20270126002500` to `…2800`); row 112 held
+* Leave that is advance Annual, in probation, more than seven days late or over the Recovery limit: manager confirms cover, then one HR decision. Old: HR agreed first and the manager approved.
+* Manual balance corrections no longer need a second HR Admin: an increase is applied by one HR with a private notice; a decrease waits for the employee or a CEO or CTO reviewer.
+* Missing attendance can be reported; the site lead, Project Manager or line manager confirms and HR records it.
+* Raised or changed pay needs a CEO or CTO for all companies, then Finance. A corrected last day needs a CEO or CTO.
+* Approval-step reminders at two working days and flags at four exist as a function; nothing schedules it.
+* **Status:** local, not pushed; required CI not run; hosted not applied; Production not verified.
+
 ### 2026-12-29 (Row 107: history id counter closed to application roles) | follow-up to merged PR #150 (`29a964c6`) | `20270126001900` edited while not installed; no new migration
 * The counter behind `crm_file_request_history.id` is no longer usable or readable by PUBLIC, anon or signed-in users. Recording, reading the history, the checklist save and quotation approval are unchanged; identity numbering and existing rows are untouched on re-run.
 * `saleshist_20_verify_readonly.sql` adds row 7 for the counter (catalogue only). Preflight and recovery files unchanged.

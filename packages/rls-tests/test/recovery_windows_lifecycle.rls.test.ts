@@ -27,6 +27,9 @@ describe("Recovery windows — approvals, corrections, ledger, access", () => {
   beforeAll(async () => {
     await db.setup();
     await fx.setupDatabase();
+    // Round A decision 3 (row 114): a downward clock correction is now held for the employee's review. The Recovery arithmetic after an applied correction is
+    // unchanged and is proved here with that switch off; the held and applied path is its own case.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     hr1 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
     hr2 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
     ceo = await newPerson(COMPANY_AE, "AE", ["ceo"]);
@@ -427,6 +430,28 @@ describe("Recovery windows — approvals, corrections, ledger, access", () => {
       expect(await balance(person)).toBe(1);
     });
 
+    it("with the hold on, a reduction keeps the credit until the employee confirms; then it is applied through the same arithmetic", async () => {
+      await db.seed(`update hr_integrity_switches set enabled = true where key = 'correction_employee_review'`);
+      try {
+        const { person, rs } = await shiftWithLead(7 * H, [], { lead: "self" });
+        await approveFully(person, rs[0]!.id);
+        const [session] = await sessionIds(person);
+        await setClock(plusSeconds(SAT, 30 * H));
+        const args = [session!.id, SAT, plusSeconds(SAT, 5 * H)];
+        await asFails(hr1, "select hr_correct_attendance_session($1, $2, $3, 'Fictional reduction')", args, /could cost pay/);
+        expect((await as<{ r: string }>(hr1, "select hr_correct_attendance_reviewed($1, $2, $3, 'Fictional reduction') as r", args))[0]).toEqual({ r: "held" });
+        expect((await requests(person)).some((r) => r.event_type === "window_reduction")).toBe(false);
+        expect(await balance(person)).toBe(1);
+        const { rows } = await db.seed(`select n.id, n.revision, c.id as change_id from hr_correction_notices n join hr_attendance_changes c on c.id = n.subject_id where c.employee_id = '${person.employeeId}'`);
+        await as(person, "select hr_correction_respond($1, $2, 'confirm')", [rows[0]!.id, rows[0]!.revision]);
+        expect(await balance(person)).toBe(1);
+        await as(hr1, "select hr_attendance_change_apply($1, $2, $3)", [rows[0]!.change_id, rows[0]!.id, rows[0]!.revision]);
+        expect((await requests(person)).find((r) => r.event_type === "window_reduction")).toMatchObject({ days: 0.5, status: "submitted" });
+      } finally {
+        await db.seed(`update hr_integrity_switches set enabled = false where key = 'correction_employee_review'`);
+      }
+    });
+
     it("a downward correction BEFORE any use reverses and re-earns the remainder, keeping the original dates", async () => {
       const { person, rs } = await shiftWithLead(7 * H, [], { lead: "self" });
       await approveFully(person, rs[0]!.id);
@@ -523,7 +548,7 @@ describe("Recovery windows — approvals, corrections, ledger, access", () => {
       // another recording for the same person that the first would overlap
       await seedSessions(person, [{ start: plusSeconds(SAT, 10 * H), end: plusSeconds(SAT, 12 * H) }]);
       await asFails(hr1, "select hr_correct_attendance_session($1, $2, $3, 'x')", [session!.id, SAT, plusSeconds(SAT, 11 * H)], /overlaps another recorded work segment/);
-      await asFails(hr1, "select hr_add_missing_attendance($1, $2, $3, 'office', null, null, 'x')", [person.employeeId, plusSeconds(SAT, 11 * H), plusSeconds(SAT, 13 * H)], /overlaps another recorded work segment/);
+      await asFails(hr1, "select hr_add_missing_attendance($1, $2, $3, 'office', null, null, 'x')", [person.employeeId, plusSeconds(SAT, 11 * H), plusSeconds(SAT, 13 * H)], /already recorded and overlaps these times/);
     });
 
     it("'Add missing attendance' is recorded by HR, needs a reason, never looks like a live clock-in, and is calculated like any evidence", async () => {

@@ -59,6 +59,9 @@ describe("Phase 4 row-level security: projects, reimbursements, timesheets, atte
 
   beforeAll(async () => {
     await db.setup();
+    // Round A decision 3 (row 114): a change that takes time away from an existing entry is now held for the employee's review. This suite proves the
+    // earlier rules that apply once a change is made, so that hold is switched off here; the hold itself is proved in hr_attendance_hold.rls.test.ts.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
 
     await db.seed(`
       insert into auth.users (id, email) values

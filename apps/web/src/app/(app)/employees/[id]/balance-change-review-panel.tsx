@@ -71,7 +71,7 @@ export function BalanceChangeReviewPanel({
 
   return (
     <section className="space-y-3 rounded-md border border-warning/50 bg-warning/5 p-3" aria-label="Balance changes waiting for a second reviewer" data-testid="balance-reviews">
-      {reviews.waiting.length > 0 ? <h3 className="text-sm font-semibold">Waiting for a second reviewer</h3> : null}
+      {reviews.waiting.length > 0 ? <h3 className="text-sm font-semibold">Balance changes not yet posted</h3> : null}
       {reviews.waiting.map((r) => (
         <div key={r.id} className="space-y-2 text-sm" data-testid={`balance-review-${r.id}`}>
           <p className="font-medium" data-testid="balance-review-what">{describeReview(r)}</p>
@@ -83,7 +83,14 @@ export function BalanceChangeReviewPanel({
           </dl>
           <p data-testid="balance-review-next">{reviewNextStep(r, reviews.otherReviewerExists)}</p>
           {r.viewerIsEmployee ? null : r.viewerIsPreparer ? (
+            <div className="flex flex-col gap-2 sm:flex-row">
+            {r.preparerMayPost ? (
+              r.source === "confirmation"
+                ? (onUseFigures ? <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} onClick={() => onUseFigures(r)} data-testid="balance-review-use">Use these figures</Button> : null)
+                : <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} onClick={() => act(r, "approve")} data-testid="balance-review-approve">{pending ? "Saving…" : `Post ${leaveKindName(r.leaveTypeCode)} change`}</Button>
+            ) : null}
             <Button type="button" size="sm" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={pending} onClick={() => act(r, "withdraw")} data-testid="balance-review-withdraw">Withdraw</Button>
+            </div>
           ) : rejecting === r.id ? (
             <div className="space-y-2">
               <Label htmlFor={`reject-${r.id}`}>Why is this rejected? (the preparer sees this)</Label>

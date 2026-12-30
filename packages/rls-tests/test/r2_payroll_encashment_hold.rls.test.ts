@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -60,6 +60,7 @@ function suite(patched: boolean) {
           ('${EMP}', 'EH-001', '${CO}', 'AE', 'Fictional', 'Enc', '2024-01-01', 'Technician');
         insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values ('${EMP}', '2024-01-01', 6000, '{}', 'AED', '${U.fin}');
       `);
+      await db.seed(RECORD_PAID_BEFORE);
     }, 180_000);
     afterAll(async () => { await db.teardown(); });
     beforeEach(async () => { await admin(`update profiles set is_active = true, account_status = 'active'`); });

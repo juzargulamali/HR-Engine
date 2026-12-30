@@ -15,6 +15,7 @@ export async function releaseStatements(_prev: ReleaseState, formData: FormData)
   const { data, error } = await supabase.rpc("payroll_release_statements" as never, { p_run_id: parsed.data.runId, p_expected_version: parsed.data.version } as never);
   if (error) return { error: plainError(error, "The release could not be confirmed. Reload the page to see what is released before trying again.") };
   revalidatePath(`/payroll/${parsed.data.runId}`);
-  const r = data as unknown as { released: number; already: number; own_excluded: string[] };
-  return { error: null, ok: `${r.released} released${r.already ? `, ${r.already} already released` : ""}.${r.own_excluded.length ? " Your own statement was left out: another authorised person releases it." : ""}` };
+  const r = data as unknown as { released: number; already: number; own_excluded: string[]; held?: string[] };
+  const held = r.held ?? [];
+  return { error: null, ok: `${r.released} released${r.already ? `, ${r.already} already released` : ""}.${r.own_excluded.length ? " Your own statement was left out: another authorised person releases it." : ""}${held.length ? ` ${held.length} held and not released (${held.join(", ")}): Finance has not checked the first salary against the approved terms. Another Finance person records that check under First salary on this page, then release again.` : ""}` };
 }

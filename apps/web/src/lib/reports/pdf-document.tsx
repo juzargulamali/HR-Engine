@@ -36,11 +36,11 @@ export function ReportDocument({ header, data }: { header: FileHeader; data: Rep
         <Text style={styles.meta}>{header.company}</Text>
         <Text style={styles.meta}>Period: {header.period}. Generated: {header.generated}.</Text>
         <View style={styles.head} fixed>{data.columns.map((c) => cell(c, c.label, c.key))}</View>
-        {data.rows.map((row, i) => <View key={i} style={styles.row} wrap={false}>{data.columns.map((c) => cell(c, cellText(c, row[c.key] as string | null), c.key))}</View>)}
+        {data.rows.map((row, i) => <View key={i} style={styles.row} wrap={false}>{data.columns.map((c) => cell(c, cellText(c, row[c.key] as string | null, row.currency as string | null), c.key))}</View>)}
         {data.rows.length === 0 ? <Text style={styles.meta}>No records for this period and these filters.</Text> : null}
         {data.totals.map((t, i) => (
           <View key={`t${i}`} style={styles.total} wrap={false}>
-            {data.columns.map((c, n) => cell(c, n === 0 ? `Total: ${totalLabel(t)}` : c.sum && t.values[c.key] !== null && t.values[c.key] !== undefined ? cellText(c, t.values[c.key]!) : "", c.key))}
+            {data.columns.map((c, n) => cell(c, n === 0 ? `Total: ${totalLabel(t)}` : c.sum && t.values[c.key] !== null && t.values[c.key] !== undefined ? cellText(c, t.values[c.key]!, t.currency) : "", c.key))}
           </View>
         ))}
         <View style={styles.footer} fixed>

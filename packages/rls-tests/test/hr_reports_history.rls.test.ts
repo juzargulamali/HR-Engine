@@ -23,6 +23,9 @@ describe("row 111: statements reconcile with history", () => {
 
   beforeAll(async () => {
     await db.setup();
+    // Round A decision 3 (row 114): a change that takes time away from an existing entry is now held for the employee's review. This suite proves the
+    // earlier rules that apply once a change is made, so that hold is switched off here; the hold itself is proved in hr_attendance_hold.rls.test.ts.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     const person = (id: string, n: string, company: string, country: string, hired: string) => `('${id}', '${n}1', '${company}', '${country}', '${n}', 'Person', '${hired}')`;
     await db.seed(`
       insert into auth.users (id, email) values ('${U.hr}', 'hr@example.test'), ('${U.founder}', 'founder@example.test');
@@ -156,6 +159,27 @@ describe("row 111: statements reconcile with history", () => {
     const marked = (await rows("attendance", E.night, "2026-06-01", "2026-06-30")).filter((r) => r.exceptions).map((r) => r.date);
     const counted = ((await report("summary", "2026-06-01", "2026-06-30", { employee: E.night })).rows as Json[]).find((r) => r.section === "Attendance")!;
     expect([marked, Number(counted.value)]).toEqual([["2026-06-09", "2026-06-12"], 2]);
+  });
+
+  it("with the hold on, a downward register correction leaves the statement as it was until it is confirmed and applied, then is counted once", async () => {
+    await db.seed(`update hr_integrity_switches set enabled = true where key = 'correction_employee_review'`);
+    const who = randomUUID();
+    await fixture(`insert into auth.users (id, email) values ('${who}', 'night@example.test'); insert into profiles (id, email, full_name, is_active, account_status) values ('${who}', 'night@example.test', 'Nia Person', true, 'active') on conflict (id) do update set is_active = true, account_status = 'active';
+      update employees set user_id = '${who}' where id = '${E.night}'`);
+    try {
+      const save = (hours: number, reason: string) => db.asUserCommit(U.hr, async (q) => (await q(`select held from hr_record_attendance_register_reviewed('2026-06-16', $1::jsonb)`,
+        [JSON.stringify([{ employee_id: E.night, status: "present", work_mode: "office", hours_worked: hours, reason }])])).rows[0] as Json);
+      const day = async () => { const r = (await rows("attendance", E.night, "2026-06-16", "2026-06-16"))[0]!; return [Number(r.hours), Number(r.corrections)]; };
+      expect((await save(8, "")).held).toBe(false);
+      expect((await save(6, "Fictional correction")).held).toBe(true);
+      expect(await day()).toEqual([8, 0]);
+      const n = ((await rpc(who, "hr_correction_notices_list()")) as unknown as Json[]).find((x) => x.can_respond && x.effect.includes("2026-06-16"))!;
+      await rpc(who, "hr_correction_respond($1,$2,'confirm')", [n.id, n.revision]);
+      await rpc(U.hr, "hr_attendance_change_apply($1, $2, $3)", [n.subject_id, n.id, n.revision]);
+      expect(await day()).toEqual([6, 1]);
+    } finally {
+      await db.seed(`update hr_integrity_switches set enabled = false where key = 'correction_employee_review'`);
+    }
   });
 
   it("counts attendance exception days as the statement marks them: none is zero, and one per person and date", async () => {

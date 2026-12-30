@@ -222,7 +222,7 @@ export function ConfirmLeaveBalancesCard({
   const sendForReview = () => {
     if (submitting.current || !frozen) return;
     if (!understood) return setError("Tick the box to confirm you have checked the figures.");
-    if (reason.trim().length < 3) return setError("A reason is required: say why the balance is being changed. The second reviewer reads it.");
+    if (reason.trim().length < 3) return setError("A reason is required: say why the balance is being changed. The employee reads it.");
     if (reference.trim().length < 2) return setError("A reference is required: name the record this figure comes from (for example the leave card, payslip or case number).");
     const pv = frozen.preview;
     submitting.current = true;
@@ -242,7 +242,7 @@ export function ConfirmLeaveBalancesCard({
         });
       } catch {
         // The reply was lost: it may have been sent. The same frozen preview and key are kept, so pressing again never makes a second one.
-        setError(connectionLostMessage("Send to a second reviewer"));
+        setError(connectionLostMessage("Send for the employee's review"));
         submitting.current = false;
         return;
       }
@@ -327,7 +327,7 @@ export function ConfirmLeaveBalancesCard({
           <BalanceStatusBadge status={facts.annual.status} label="Annual" testId="summary-annual" />
           <BalanceStatusBadge status={facts.recovery.status} label="Recovery" testId="summary-recovery" />
           {nextKind ? <span data-testid="next-balance">Next: {BALANCE_KIND_LABEL[nextKind]}</span> : null}
-          {waitingCount > 0 ? <span className="font-medium text-warning" data-testid="summary-waiting-review">Waiting for a second reviewer</span> : null}
+          {waitingCount > 0 ? <span className="font-medium text-warning" data-testid="summary-waiting-review">Balance change not yet posted</span> : null}
         </span>
       </summary>
       <div className="mt-3 space-y-4">
@@ -374,7 +374,7 @@ export function ConfirmLeaveBalancesCard({
         {step === "sent" ? (
           <div className="space-y-3" data-testid="confirm-sent-for-review">
             <Alert variant="success">
-              Sent to a second reviewer{sentFor.length > 0 ? ` (${sentFor.join(" and ")})` : ""}. Nothing has been posted and the balance is unchanged. Another HR Admin of {companyName} must check it and confirm the same figure; you will see the result on this card.
+              Sent for the employee&apos;s review{sentFor.length > 0 ? ` (${sentFor.join(" and ")})` : ""}. Nothing has been posted and the balance is unchanged. It takes effect after the employee confirms it, or an independent reviewer at {companyName} clears it; you will see the result on this card.
             </Alert>
             <Button type="button" size="sm" className="min-h-11 w-full sm:w-auto" onClick={() => { edited(); setAnnualFigure(""); setRecoveryFigure(""); setMode(""); setRows([emptyRow()]); setUnclassified(false); setReason(""); setReference(""); setStep("edit"); reloadFacts(date); }}>Done</Button>
           </div>
@@ -406,14 +406,14 @@ export function ConfirmLeaveBalancesCard({
             ))}
             {need?.kind === "send" ? (
               <Alert variant="warning" data-testid="review-needed">
-                {need.changed.map((p) => `${p.title}: ${signed(typedChange(p))} days against the ledger.`).join(" ")} A change to a balance is prepared by one HR Admin and approved by another, so this is sent to a second reviewer. Sending posts nothing.
+                {need.changed.map((p) => `${p.title}: ${signed(typedChange(p))} days against the ledger.`).join(" ")} This takes days away, so the employee reviews it before it takes effect. Sending posts nothing.
               </Alert>
             ) : need?.kind === "approve" ? (
               <Alert variant="default" data-testid="review-approving">
-                {need.reviews.map((r) => `${r.preparedByName ?? "Another HR Admin"} prepared this ${leaveKindName(r.leaveTypeCode)} figure (reason: ${r.reason}; reference: ${r.reference}).`).join(" ")} You are the second reviewer: confirming approves it and posts the difference once.
+                {need.reviews.map((r) => `${r.preparedByName ?? "Another HR Admin"} prepared this ${leaveKindName(r.leaveTypeCode)} figure (reason: ${r.reason}; reference: ${r.reference}).`).join(" ")} Confirming posts the difference once.
               </Alert>
             ) : need?.kind === "own" ? (
-              <Alert variant="warning" data-testid="review-own">You prepared this change, so a different HR Admin must review and confirm it. It is waiting for a second reviewer; nothing has been posted.</Alert>
+              <Alert variant="warning" data-testid="review-own">This takes days away and is waiting for the employee to confirm it, or for an independent review. Nothing has been posted.</Alert>
             ) : need?.kind === "different" ? (
               <Alert variant="warning" data-testid="review-different">
                 {need.reviews.map((r) => `${r.preparedByName ?? "Another HR Admin"} sent a different ${leaveKindName(r.leaveTypeCode)} figure for review (${days(r.proposedFigure)} through ${fmtDate(r.effectiveDate)}).`).join(" ")} Use those figures to approve them, or reject that change at the top of this card before entering another.
@@ -429,7 +429,7 @@ export function ConfirmLeaveBalancesCard({
             {need?.kind === "send" ? (
               <div className="space-y-1.5">
                 <Label htmlFor={`${uid}-reference`}>Reference (required): the record this figure comes from</Label>
-                <p className="text-sm text-muted-foreground">For example the leave card, payslip or case number. The second reviewer checks the figure against it.</p>
+                <p className="text-sm text-muted-foreground">For example the leave card, payslip or case number. The employee and any reviewer check the figure against it.</p>
                 <Input id={`${uid}-reference`} value={reference} onChange={(e) => setReference(e.target.value)} maxLength={200} className="h-11" data-testid="confirm-reference" />
               </div>
             ) : null}
@@ -446,7 +446,7 @@ export function ConfirmLeaveBalancesCard({
             ) : (
               <div className="flex flex-col gap-2 sm:flex-row">
                 {need?.kind === "send" ? (
-                  <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-send-review">{pending ? "Sending…" : "Send to a second reviewer"}</Button>
+                  <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-send-review">{pending ? "Sending…" : "Send for the employee's review"}</Button>
                 ) : need?.kind === "own" || need?.kind === "different" ? null : (
                   <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="confirm-submit">{pending ? "Saving…" : need?.kind === "approve" ? "Approve and confirm" : "Confirm leave balances"}</Button>
                 )}

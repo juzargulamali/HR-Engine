@@ -64,3 +64,16 @@ export async function payrollDecideSql(db: Pick<SeedDb, "seed">, approvalId: str
   const call = `select decide_leave_approval('${approvalId}', '${decision}'::approval_decision, ${lit(why)})`;
   return step ? `select payroll_decide_prepare('${step.run}', '${step.stage}', '${decision}', ${lit(why)}, '${step.version}'); ${call}` : call;
 }
+
+/**
+ * The people a suite starts with are ESTABLISHED staff who were paid before the system held their payroll: record that, the way Finance records it for an
+ * unclear history (row 115). Without it their first run is rightly held for a first-salary check. It records history only, never a check, and leaves the rule on:
+ * anyone added afterwards is still held. Run it after the employees are inserted.
+ */
+export const RECORD_PAID_BEFORE = `do $fixture$ begin
+  if to_regclass('public.payroll_prior_pay_evidence') is null then return; end if;   -- a suite that starts on an earlier schema
+  insert into public.payroll_prior_pay_evidence (employee_id, company_id, period_start, evidence_ref, confirmed_by)
+    select e.id, e.company_id, e.hire_date, 'Fixture: fictional earlier payroll record', (select id from auth.users order by id limit 1)
+      from public.employees e where e.hire_date is not null
+    on conflict do nothing;
+end $fixture$`;

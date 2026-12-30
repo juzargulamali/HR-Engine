@@ -15,7 +15,7 @@ export function ReportTable({ data }: { data: ReportData }) {
             <TableRow key={i} data-testid="report-row">
               {data.columns.map((c, n) => (
                 <TableCell key={c.key} data-label={c.label} className="break-words">
-                  {cellText(c, row[c.key] as string | number | null)}
+                  {cellText(c, row[c.key] as string | number | null, row.currency as string | null)}
                   {n === 0 && row._pending ? <Badge variant="outline" className="ml-2">Not yet approved</Badge> : null}
                 </TableCell>
               ))}
@@ -29,7 +29,7 @@ export function ReportTable({ data }: { data: ReportData }) {
           {data.totals.map((t, i) => (
             <p key={i}>
               <span className="font-medium">{totalLabel(t)}: </span>
-              {sums.filter((c) => t.values[c.key] !== null && t.values[c.key] !== undefined).map((c) => `${c.label} ${cellText(c, t.values[c.key]!)}`).join("; ")}
+              {sums.filter((c) => t.values[c.key] !== null && t.values[c.key] !== undefined).map((c) => `${c.label} ${cellText(c, t.values[c.key]!, t.currency)}`).join("; ")}
             </p>
           ))}
         </section>

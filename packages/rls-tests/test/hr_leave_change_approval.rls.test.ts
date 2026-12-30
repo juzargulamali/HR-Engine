@@ -525,14 +525,14 @@ describe("Q14 / Q20 / LEAVE-09: after the start, the manager confirms unused day
     // HR cannot return more than the manager confirmed
     expect((await failure(prepare(hr, p, 2, id)))?.hint).toBe("manager_confirmation_smaller");
     const review = await prepare(hr, p, 1.5, id);
-    // the preparer does not approve their own preparation (existing rule); a different HR Admin does, once
-    expect(await failure(decideReview(hr, review.review.id))).not.toBeNull();
+    // Database update 114 (Round A decision 3): days coming back to the person need no second HR Admin. The manager's confirmation above is still required.
+    // Old rule: the preparer was refused and a second HR Admin approved. New rule: the preparer posts once; a repeat by anyone adds nothing.
     expect(await net(id)).toBe(-4);
-    await decideReview(hr2, review.review.id);
-    await decideReview(hr2, review.review.id); // repeat: nothing more
+    await decideReview(hr, review.review.id);
+    await decideReview(hr, review.review.id); // repeat: nothing more
     const rows = await ledgerOf(id);
     expect(rows.map((r) => [r.entry_type, r.amount, r.reference_type])).toEqual([["deduction", -4, "leave_request"], ["reversal", 1.5, "balance_change_review"]]);
-    expect(rows[1]).toMatchObject({ reversal_of_id: ded, created_by: hr2.userId });
+    expect(rows[1]).toMatchObject({ reversal_of_id: ded, created_by: hr.userId });
     expect((await changes(id))[0]).toMatchObject({ status: "applied", days_returned: 1.5, remaining_charge: 2.5 });
     expect(await state(p, id)).toMatchObject({ original_days: 4, returned_days: 1.5, remaining_charge: 2.5, open_change: null });
     // with the ask closed, HR cannot return more without a new confirmation

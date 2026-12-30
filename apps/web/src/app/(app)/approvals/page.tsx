@@ -1,3 +1,5 @@
+import { loadExpenseList } from "@/lib/expenses/data";
+import { ExpenseCards } from "../reimbursements/expense-table";
 import Link from "next/link";
 import { claimAmount } from "@/lib/format/claim-amount";
 import { getCurrentSession } from "@/lib/auth/session";
@@ -10,6 +12,7 @@ import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import { parseLeaveRequestImpact, sentLateLine, type LeaveRequestImpact } from "@/lib/leave/requestPreview";
 import { LeaveImpactLines } from "@/components/leave/leave-impact-lines";
 import { DecisionButtons } from "./decision-buttons";
+import { RoundASections, loadRoundA, roundAWaiting } from "./round-a-sections";
 import { RecoveryCreditDecisionForm } from "./recovery-credit-decision-form";
 import { WorkOnLeaveConfirmations } from "./work-on-leave-confirmations";
 import { parseManagerLeaveDayWork } from "@/lib/attendance/leave-day-review";
@@ -30,6 +33,7 @@ import { LeavePayDifferences, loadLeavePayDifferences } from "./leave-pay-differ
 import { PayrollSendExceptions, loadPayrollSendExceptions, type PayrollSendExceptionsLoad } from "./payroll-send-exceptions-section";
 import { ExecutiveLeaveNotices, loadExecutiveLeaveNotices } from "./executive-leave-notices";
 import { ResignationNotices, loadResignationNotices } from "./resignation-notices";
+import { RecordNotices, loadRecordNotices } from "./record-notices";
 import { LeaveAdvanceRechecksForHr, loadLeaveAdvanceRechecksForHr } from "./leave-advance-recheck-section";
 import { RecoveryCreditsWaitingOnHr, loadRecoveryCreditsWaitingOnHr } from "./recovery-credits-waiting";
 import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from "./leave-change-section";
@@ -428,11 +432,16 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // Round 2 (Q13): this person's unread notices that an all-companies CEO or CTO's own leave was processed when sent. For information only.
   const executiveLeaveNotices = await loadExecutiveLeaveNotices(supabase, session.userId);
   const resignationNotices = await loadResignationNotices(supabase, session.userId);
+  const recordNotices = await loadRecordNotices(supabase, session.userId);
   const leaveAdvanceRechecks = await loadLeaveAdvanceRechecksForHr(supabase);
   // Round 2: Recovery Leave days of the HR Admin's companies that cannot be used or expire until HR has reviewed them (on hold, or with no date).
   const recoveryCreditsWaiting = await loadRecoveryCreditsWaitingOnHr(supabase);
+  // Round A: HR's final leave decisions, changes to records, pay authorisations and corrected last days.
+  const roundA = await loadRoundA(supabase, (session.grants ?? []).some((g) => (g.role === "ceo" || g.role === "cto") && g.companyId === null && g.countryCode === null));
   // HR Batch 1 round 2 (owner answer 14): changes to approved leave (cancel, new dates, unused days) that this person decides, or that wait on HR.
   const leaveChanges = await loadLeaveChangesToActOn(supabase);
+  const expenseQueue = await loadExpenseList(supabase, "expense_my_queue");
+  track("expenses", expenseQueue === null ? { message: "failed" } : null);
 
   const requestById = new Map((requests ?? []).map((r) => [r.id, r]));
   const claimById = new Map((claims ?? []).map((c) => [c.id, c]));
@@ -464,7 +473,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       .map((s) => [`${s.workflow_id}:${s.step_order}`, s.approver_type.replace("role_queue:", "")]),
   );
 
-  const leaveApprovals = (approvals ?? []).filter((a) => a.entity_type === "leave_request" && requestById.has(a.entity_id));
+  // A leave step with no named approver is HR's final decision: it has its own card above and is never listed as a manager's step.
+  const leaveApprovals = (approvals ?? []).filter((a) => a.entity_type === "leave_request" && a.approver_id !== null && requestById.has(a.entity_id));
   const claimApprovals = (approvals ?? []).filter((a) => a.entity_type === "reimbursement_claim" && claimById.has(a.entity_id));
   const timesheetApprovals = (approvals ?? []).filter((a) => a.entity_type === "timesheet" && timesheetById.has(a.entity_id));
   const letterApprovals = (approvals ?? []).filter((a) => a.entity_type === "generated_letter" && letterById.has(a.entity_id));
@@ -580,9 +590,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
   // Pay changes waiting for a second authorised person, in the companies where this person holds HR Admin or Finance (HR Batch 1 round 2). Not read for anyone else.
   const payChanges = session!.grants.some((g) => g.role === "hr_admin" || g.role === "finance") ? await loadPayChangeApprovals(supabase) : null;
   const nothingPending =
+    !roundAWaiting(roundA) &&
     (personalCorrections.state === "absent" || (personalCorrections.state === "ok" && personalCorrections.mine.length === 0)) &&
     (leaveWaitingOnHr.state === "absent" || (leaveWaitingOnHr.state === "ok" && leaveWaitingOnHr.rows.length === 0)) &&
     executiveLeaveNotices.state === "ok" && // a failed read of the notices is said on the page, never beside "Nothing waiting"
+    recordNotices.state === "ok" &&
+    recordNotices.rows.length === 0 &&
     resignationNotices.state === "ok" &&
     (recoveryCreditsWaiting.state === "absent" || (recoveryCreditsWaiting.state === "ok" && recoveryCreditsWaiting.rows.length === 0)) &&
     leaveChangesEmpty(leaveChanges) &&
@@ -592,7 +605,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     letterApprovals.length === 0 &&
     payrollToDecide !== null && payrollToDecide.length === 0 &&
     recoveryApprovals.length === 0 &&
-    workToConfirm.length === 0;
+    workToConfirm.length === 0 &&
+    expenseQueue !== null && expenseQueue.length === 0;
   // An empty queue for a DEACTIVATED account is not "nothing waiting": the database hides the queue from a session that survived deactivation. Only read the
   // caller's own status when the list is empty (one small read); a read that fails is reported as such, never shown as active.
   let accountInactive: "active" | "inactive" | "unknown" = "active";
@@ -651,6 +665,13 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       ) : null}
 
       {/* Corrections an HR or Finance colleague asked for on their own record: drawn only when this person has a part in one (or the read failed). */}
+      {expenseQueue && expenseQueue.length > 0 ? (
+        <Card data-testid="approvals-expenses">
+          <CardHeader><CardTitle>Expenses</CardTitle></CardHeader>
+          <CardContent><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
+        </Card>
+      ) : null}
+      <RoundASections load={roundA} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />
       {payChanges ? <PayChangeApprovalsCard load={payChanges.state === "ok" ? { state: "ok", approvals: payChanges.approvals.filter((a) => a.status === "waiting") } : payChanges} showEmployee retryHref="/approvals" /> : null}
@@ -659,6 +680,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
       <LeavePayDifferences load={leavePayDifferences} />
       <PayrollSendExceptions load={payrollSendExceptions} />
       <ExecutiveLeaveNotices load={executiveLeaveNotices} />
+      <RecordNotices load={recordNotices} />
+
       <ResignationNotices load={resignationNotices} />
       <LeaveAdvanceRechecksForHr load={leaveAdvanceRechecks} />
       <RecoveryCreditsWaitingOnHr load={recoveryCreditsWaiting} />
@@ -732,7 +755,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         </div>
                       </TableCell>
                       <TableCell>
-                        <DecisionButtons approvalId={a.id} reasonRequired />
+                        <DecisionButtons approvalId={a.id} reasonRequired coverOnly={(waitingById.get(a.entity_id)?.step?.hrReasons?.length ?? 0) > 0} />
                       </TableCell>
                     </TableRow>
                   );

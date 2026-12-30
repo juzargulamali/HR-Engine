@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, ALSO_HR_ADMIN, payrollDecideSql } from "../src/payrollFixtures";
 
 // Payroll edge checks (fictional data): (1) a leave entry recorded AFTER a draft was generated; (2) a legacy edited quantity on an automatic encashment line.
 const GRANTS = readFileSync(path.resolve(__dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8");
@@ -41,7 +41,7 @@ describe("payroll edge checks", () => {
     insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values ('${E.a}', '2024-01-01', 6000, '{}', 'AED', '${U.fin}'), ('${E.b}', '2024-01-01', 5000, '{}', 'AED', '${U.finB}');`;
 
   describe("AFTER (current schema)", () => {
-    beforeAll(async () => { db = new RlsTestDatabase(); await db.setup(); await admin(seedBase); }, 180_000);
+    beforeAll(async () => { db = new RlsTestDatabase(); await db.setup(); await admin(seedBase); await db.seed(RECORD_PAID_BEFORE); }, 180_000);
     afterAll(async () => { await db.teardown(); });
 
     it("a leave entry recorded after generation: submission is refused, nothing advances; re-check adds the line exactly once and the run stays held; no duplicate on repeat", async () => {
@@ -134,7 +134,7 @@ describe("payroll edge checks", () => {
   });
 
   describe("UPGRADE from the previous schema (source present, line missing; legacy edited line)", () => {
-    beforeAll(async () => { db = new RlsTestDatabase(); await db.setupBefore(HOLD); await db.seed(GRANTS); await db.applyMigration(STAGE_C); await admin(seedBase); }, 180_000);
+    beforeAll(async () => { db = new RlsTestDatabase(); await db.setupBefore(HOLD); await db.seed(GRANTS); await db.applyMigration(STAGE_C); await admin(seedBase); await db.seed(RECORD_PAID_BEFORE); }, 180_000);
     afterAll(async () => { await db.teardown(); });
     it("in-flight rows are not rewritten by the migration; afterwards the late source blocks advancing, re-check adds it exactly once, and the legacy edited value stays as stored", async () => {
       const miss = await run(); await gen(U.fin, miss.r); await hrEntry(E.a, miss.y, miss.m);

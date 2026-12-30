@@ -82,6 +82,7 @@ export async function loadMyWaitingRequests(supabase: Client, employeeId: string
         if (st.entity_type !== APPROVAL_ENTITY[k] || !mine.has(st.entity_id)) continue;
         if (st.approver_id) who.add(names.get(st.approver_id) ?? "an approver");
         else if (st.queue_roles && st.queue_roles.length > 0) who.add(queueLabel(st.queue_roles));
+        else if (st.entity_type === "leave_request") who.add("HR");
       }
       if (who.size === 1) res.with = [...who][0]!;
       else if (who.size > 1) res.with = `${who.size} different approvers`;

@@ -13,7 +13,7 @@ const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? 
 
 /**
  * HR Admin, on an approved leave request that has already started: return unused days to the balance (for example the person came back early, or worked a verified
- * half-day). It is prepared here with a reason and a reference and posts only after a different HR Admin approves it on the Confirm leave balances card. The database
+ * half-day). It is prepared here with a reason and a reference and is posted from the Confirm leave balances card; the employee is told and can raise a concern. The database
  * links the return to the original deduction and never returns more than is still charged, so the same time cannot come back twice. The request itself stays as it was.
  */
 export function ReturnUnusedLeave({ employeeId, requestId, leaveTypeCode, totalDays }: { employeeId: string; requestId: string; leaveTypeCode: string; totalDays: number }) {
@@ -30,7 +30,7 @@ export function ReturnUnusedLeave({ employeeId, requestId, leaveTypeCode, totalD
   // One key per opened form: pressing the button twice, or again after a lost reply, never prepares a second return.
   const key = useRef(newKey());
 
-  if (sent) return <p className="text-sm text-muted-foreground" data-testid="return-unused-sent">Sent to a second reviewer. Nothing is returned until another HR Admin approves it on the Confirm leave balances card.</p>;
+  if (sent) return <p className="text-sm text-muted-foreground" data-testid="return-unused-sent">Prepared. Nothing is returned until another HR Admin approves it on the Confirm leave balances card.</p>;
   if (!open) {
     return <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => setOpen(true)} data-testid="return-unused-open">Return unused days</Button>;
   }
@@ -62,7 +62,7 @@ export function ReturnUnusedLeave({ employeeId, requestId, leaveTypeCode, totalD
 
   return (
     <form noValidate className="space-y-3 rounded-md border border-border p-3 text-left" onSubmit={(e) => { e.preventDefault(); send(); }} data-testid="return-unused-form">
-      <p className="text-sm">Return unused days of this leave to the balance. The employee asks for them from My Leave and the manager confirms the days on Approvals first; you can return no more than the manager confirmed. The request stays as it is; a second HR Admin approves the return before anything is posted.</p>
+      <p className="text-sm">Return unused days of this leave to the balance. The employee asks for them from My Leave and the manager confirms the days on Approvals first; you can return no more than the manager confirmed. The request stays as it is; the return is then posted from the Confirm leave balances card, and the employee is told.</p>
       <div className="space-y-1.5">
         <Label htmlFor={`${uid}-days`}>Days to return (of {totalDays})</Label>
         <Input id={`${uid}-days`} inputMode="decimal" value={daysText} onChange={(e) => setDaysText(e.target.value)} className="h-11" data-testid="return-unused-days" />
@@ -77,7 +77,7 @@ export function ReturnUnusedLeave({ employeeId, requestId, leaveTypeCode, totalD
       </div>
       {error ? <Alert variant="destructive" data-testid="return-unused-error">{error}</Alert> : null}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="return-unused-send">{pending ? "Sending…" : "Send to a second reviewer"}</Button>
+        <Button type="submit" size="sm" className="min-h-11 w-full sm:w-auto" disabled={pending} data-testid="return-unused-send">{pending ? "Sending…" : "Prepare the return"}</Button>
         <Button type="button" size="sm" variant="outline" className="min-h-11 w-full sm:w-auto" disabled={pending} onClick={() => { setOpen(false); setError(null); }}>Close</Button>
       </div>
     </form>

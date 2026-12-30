@@ -19,6 +19,7 @@ import { LoadError } from "@/components/workspace/states";
 import { basisLines, changedCaseWords, noteWords, reasonWords, type ChangedCase, type InclusionBasis } from "@/lib/payroll/inclusion-reasons";
 import { ReviewDecisionForm } from "./review-decision-form";
 import { StatementRelease } from "./statement-release";
+import { FirstSalarySection } from "./first-salary";
 import { RunDecision } from "./run-decision";
 import { ReleaseExceptionCard } from "./release-exception-card";
 import { parseExceptionView } from "@/lib/payroll/release-exception";
@@ -368,6 +369,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           </CardContent>
         </Card>
       ) : null}
+
+      <FirstSalarySection runId={run.id} />
 
       <StatementRelease runId={run.id} approved={isApproved} />
 

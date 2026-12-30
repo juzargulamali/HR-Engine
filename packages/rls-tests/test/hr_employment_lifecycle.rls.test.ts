@@ -230,7 +230,11 @@ describe("employment lifecycle (row 108)", () => {
     const mine = await one(U.emp2, t.id);
     expect(mine.message).toMatch(/HR will take you/);
     expect(JSON.stringify(mine)).not.toMatch(/restructure|rationale|events|reviewed/);
-    await rpc(U.emp2, `lc_employee_answer($1,$2,'refused','I do not agree with the terms')`, [mine.id, mine.rev]);
+    // A receipt is its own answer: recorded as received, not as agreement, and the employee can still refuse.
+    await rpc(U.emp2, `lc_employee_answer($1,$2,'acknowledged')`, [mine.id, mine.rev]);
+    expect((await admin(`select employee_response as r from employment_cases where id = '${mine.id}'`))[0]!.r).toBe("acknowledged");
+    const received = await one(U.emp2, t.id);
+    await rpc(U.emp2, `lc_employee_answer($1,$2,'refused','I do not agree with the terms')`, [received.id, received.rev]);
     c = await one(U.hr, t.id);
     expect(c.not_ready).toBeNull(); // refusal does not block an authorised exit
     await rpc(U.hr, `lc_schedule($1,$2)`, [c.id, c.rev]);
@@ -412,7 +416,18 @@ describe("employment lifecycle (row 108)", () => {
     expect(await annual(e)).toBe(4);
   });
 
+  // The company's own "today" for Saudi Arabia and Poland at one instant: the UAE date `day` uses is already tomorrow for them late in the evening.
+  const localToday = async (at: string) => (await admin<{ ae: string; sa: string; pl: string }>(
+    `select leave_local_today('AE', '${at}')::text as ae, leave_local_today('SA', '${at}')::text as sa, leave_local_today('PL', '${at}')::text as pl`))[0]!;
+  const addDays = (date: string, offset: number) => new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+
   it("Saudi Arabia and Poland: the company's own weekend and half-day rules apply to a return, a missing calendar holds it, and cutoffs follow local midnight", async () => {
+    // the dates below are chosen per country: just after Dubai's midnight the other two are still on the day before; by day all three agree
+    expect(await localToday("2026-12-29T20:40:00Z")).toEqual({ ae: "2026-12-30", sa: "2026-12-29", pl: "2026-12-29" });
+    expect(await localToday("2026-12-29T09:00:00Z")).toEqual({ ae: "2026-12-29", sa: "2026-12-29", pl: "2026-12-29" });
+    const now = await localToday((await admin<{ at: string }>(`select now()::text as at`))[0]!.at);
+    const saDay = (offset: number) => addDays(now.sa, offset);
+    const plDay = (offset: number) => addDays(now.pl, offset);
     await admin(`insert into policy_versions (country_code, policy_type, version_no, effective_from, status, payload, created_by) values ('SA', 'leave_rules', 92, '2020-01-01', 'active', '{"deduction_mode":"workingDays"}', '${U.hr}'), ('PL', 'leave_rules', 93, '2020-01-01', 'active', '{"deduction_mode":"workingDays"}', '${U.hr}') on conflict do nothing;
       insert into countries (code, name, default_currency, working_weekdays, week_start_day) values ('PL', 'Poland', 'PLN', array[1,2,3,4,5], 1) on conflict (code) do nothing;`);
     await admin(`insert into policy_leave_types (policy_version_id, leave_type_code, name, accrual_method) select id, c, c, 'annual_grant' from policy_versions, unnest(array['annual','recovery']) c where version_no in (92, 93) on conflict do nothing`);
@@ -420,9 +435,9 @@ describe("employment lifecycle (row 108)", () => {
     await admin(`insert into companies (id, legal_name, country_code, default_currency) values ('${poland}', 'Fictional Lifecycle PL', 'PL', 'PLN');
       insert into user_roles (user_id, role, company_id) values ('${U.hr}', 'hr_admin', '${poland}'), ('${U.hr}', 'hr_admin', '${CO.sa}') on conflict do nothing;`);
     const pl = await person({ company: poland, country: "PL", manager: null });
-    const r = await booking(pl, await day(-6), await day(4), 6);
-    expect(await rpc(U.hr, `lc_report_return($1,$2,true,'Back for half a day')`, [r, await day(-1)])).toMatchObject({ routed_to_hr: true });
-    await rpc(U.hr, `lc_report_return($1,$2,true,'Back for half a day')`, [r, await day(-1)]);
+    const r = await booking(pl, plDay(-6), plDay(4), 6);
+    expect(await rpc(U.hr, `lc_report_return($1,$2,true,'Back for half a day')`, [r, plDay(-1)])).toMatchObject({ routed_to_hr: true });
+    await rpc(U.hr, `lc_report_return($1,$2,true,'Back for half a day')`, [r, plDay(-1)]);
     const hours = (await rpc(U.hr, `lc_return_queue()`)).hours_for_hr as Json[];
     expect(hours).toHaveLength(1);
     expect(await admin(`select returned_last_day, returned_half from leave_requests where id = '${r}'`)).toEqual([{ returned_last_day: null, returned_half: false }]);
@@ -430,9 +445,9 @@ describe("employment lifecycle (row 108)", () => {
     await rpc(U.hr, `lc_record_return_hours($1,'Handled in the timesheet')`, [hours[0]!.id]);
     expect((await rpc(U.hr, `lc_return_queue()`)).hours_for_hr).toEqual([]);
     const sa = await person({ company: CO.sa, country: "SA", manager: null });
-    const rs = await booking(sa, await day(-6), await day(8), 9);
-    const back = await day(0);
-    const expected = Number((await admin(`select count(*) as n from generate_series('${back}'::date, '${await day(8)}'::date, interval '1 day') d where extract(dow from d) not in (5, 6)`))[0]!.n);
+    const rs = await booking(sa, saDay(-6), saDay(8), 9);
+    const back = saDay(0);
+    const expected = Number((await admin(`select count(*) as n from generate_series('${back}'::date, '${saDay(8)}'::date, interval '1 day') d where extract(dow from d) not in (5, 6)`))[0]!.n);
     const rep = await rpc(U.hr, `lc_report_return($1,$2,false,'Seen at the site')`, [rs, back]).catch((e: Error) => ({ error: e.message }));
     // either the SA calendar is confirmed for these dates and only Sunday to Thursday count, or the return is held with the next step named
     if ("error" in rep) expect(rep.error).toMatch(/holiday calendar for these dates is not confirmed/);
@@ -440,13 +455,13 @@ describe("employment lifecycle (row 108)", () => {
 
     // the access cutoff is the end of the last day in the company's own zone, not the server's
     const e = await person({ company: CO.sa, country: "SA", manager: null });
-    const last = await day(12);
-    const t = await rpc(U.hr, `lc_record_external_resignation($1, $2, 'Letter', 'HR file', $3, null)`, [e, await day(-1), last]);
+    const last = saDay(12);
+    const t = await rpc(U.hr, `lc_record_external_resignation($1, $2, 'Letter', 'HR file', $3, null)`, [e, saDay(-1), last]);
     const c = (await cases(U.hr, e))[0]!;
     await terms(U.hr, c, last);
     const c2 = await agreed((await cases(U.hr, e))[0]!.id);
     await rpc(U.hr, `lc_schedule($1,$2)`, [c2.id, c2.rev]);
-    expect((await admin(`select to_char(access_cutoff_at at time zone 'Asia/Riyadh', 'YYYY-MM-DD HH24:MI') as at, time_zone from employment_exits where employee_id = '${e}'`))[0]).toEqual({ at: `${await day(13)} 00:00`, time_zone: "Asia/Riyadh" });
+    expect((await admin(`select to_char(access_cutoff_at at time zone 'Asia/Riyadh', 'YYYY-MM-DD HH24:MI') as at, time_zone from employment_exits where employee_id = '${e}'`))[0]).toEqual({ at: `${saDay(13)} 00:00`, time_zone: "Asia/Riyadh" });
     expect(t.id).toBeTruthy();
 
     // one person in HR for several companies sees each case once; another company's HR sees none of them

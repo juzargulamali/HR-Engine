@@ -21,6 +21,9 @@ describe("Recovery windows — processor, alerts, visibility, read models", () =
   beforeAll(async () => {
     await db.setup();
     await fx.setupDatabase();
+    // Round A decision 3 (row 114): a downward clock correction is now held for the employee's review. The Recovery arithmetic after an applied correction is
+    // unchanged and is proved here with that switch off; the held and applied path is its own case.
+    await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`);
     hr1 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
     hrOther = await newPerson(COMPANY_OTHER, "AE", ["hr_admin"]);
     ceo = await newPerson(COMPANY_AE, "AE", ["ceo"]);

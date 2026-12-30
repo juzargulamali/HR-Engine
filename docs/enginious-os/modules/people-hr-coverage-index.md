@@ -114,7 +114,7 @@
 | HR-57 | Review panel, facts: "Work on approved leave: name, date", original charge for that date, funding source, recorded time on that date (zone shown), related Recovery credit information ("this recorded time is not proof of an earned credit"); read-only load by `hr_get_leave_day_review`; a failed load says "Could not load this review. Try again." with Try again | `/attendance` | HR Admin of the company | R 20.1 | none (read only) | `Unit`; `DB` (`leave_day_review.rls.test.ts`) |
 | HR-58 | Review panel, decision: Keep / Restore half (0.5 day) / Restore one day, required reason (up to 500), Continue, Confirm or Back, Cancel; result "Saved." with Done; a repeat says "Already recorded"; a decided day says a decision cannot be changed | `/attendance` | HR Admin of the company | R 20.2 | `people.leave.day_review` | `Unit`; `DB` |
 | HR-59 | Review-only wording: "Review only — no change can be made here" with plain reasons (Recovery Leave, half day, holiday, mixed funding, open clock, overlapping or edited records, already adjusted, nothing left to restore); open-clock cue "Open clock (5h 00m so far, not counted as worked hours) on approved Annual Leave" | `/attendance` | HR Admin of the company | R 20.1 | none | `Unit` |
-| HR-60 | Add missing attendance after Resolve: the chosen date is prefilled and editable (Clock-in date and Clock-out date, zone shown), times blank, hint "No times are filled in for you"; after a successful add the optional dates are re-read (overnight coverage included) and the saved Resolve panel says "The session is now closed."; a clock closed exactly at midnight also offers the next day (QA pass, row HR-62) | `/attendance` | HR Admin of the company | R 20.3 | none (reuses `hr_add_missing_attendance`) | `Unit` (register table) |
+| HR-60 | Add missing attendance after Resolve: the chosen date is prefilled and editable (Clock-in date and Clock-out date, zone shown), times blank, hint "No times are filled in for you"; times overlapping a recorded shift are refused; after a successful add the optional dates are re-read (overnight coverage included) and the saved Resolve panel says "The session is now closed."; a clock closed exactly at midnight also offers the next day (QA pass, row HR-62) | `/attendance` | HR Admin of the company | R 20.3 | none (reuses `hr_add_missing_attendance`) | `Unit` (register table) |
 | HR-61 | Register row after HR decides a review: "Reviewed: kept (no leave restored)" / "Reviewed: restored half a day" / "Reviewed: restored one day" shown before the overlap sentence; that day leaves Needs review for that reason only (other reasons and alerts stay); one batched read of the review rows for the visible requests; a failed read shows the page alert "Could not load review status for work on leave days. Those days still show as needing a decision; refresh to try again." and per row "Could not load review status for this day." | `/attendance` | HR Admin of the company (the review rows are readable by HR only) | R 20.1 | none (read only) | `Unit` (`lib/attendance/leave-review-status.test.ts`, `register-table.test.tsx`); browser: see the PR; hosted not run |
 | HR-62 | Optional dates after Resolve use the real overlap of each recorded segment with the employee's local days, with an exclusive end: a clock closed exactly at 00:00 on the 15th covers none of the 15th, so the 15th is offered if otherwise eligible; a stale `self_clock` row that was reset to "not recorded" does not hide a real gap, while a manual record, approved leave, a public holiday and a rest day still do; the gap heading is hidden when no dates remain | `/attendance` | HR Admin of the company | R 20.1 | none (read only) | `Unit` (`lib/actions/recoveryWindows.gap.test.ts`, `lib/attendance/open-session.test.ts` `segmentLocalDates`); hosted not run |
 | HR-63 | Review panel, review-only wording added in the QA pass: "This day is a public holiday, so it can only be reviewed, not changed.", "Recovery credit for this work is still open, pending or unresolved.", "Recovery credit may already cover this work, or it cannot be tied to this day alone."; a decision on stale evidence is refused ("The evidence for this day has changed since you opened it. Reload it and review again." and "Reload this day before deciding: the evidence reference is missing.") | `/attendance` | HR Admin of the company | R 20.2 | `people.leave.day_review` | `Unit`; `DB` (`leave_day_review_safety.rls.test.ts`) |
@@ -287,3 +287,35 @@
 | HR-182 | Older Annual Leave figure stated by HR | `/employees/[id]` | HR Admin | `people-hr-internships-and-reports.md` | local DB and browser |
 
 **Counts after this section.** 10 rows, HR-173 to HR-182. **180 rows in the whole file** (170 before).
+
+## Round A (rows 113 to 116; local proposal)
+
+Detail: `people-hr.md`, "Round A approvals"; actions: the catalogue's Round A sections.
+
+| # | Screen or control | Where | Who | Reference | Evidence |
+|---|---|---|---|---|---|
+| HR-183 | Manager step: **Confirm cover** / **Reject** | `/approvals` | assigned manager | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-184 | **Leave waiting for HR's decision**: Approve / Reject | `/approvals` | HR Admin, not own | `people-hr.md`, Round A | `DB`; local browser |
+| HR-185 | **Needs attention** card (missing calendar, nobody can act, overdue, urgent; next step and link) | `/approvals` | the responsible HR, Finance, CEO or CTO | `people-hr.md`, Round A | `DB`; local browser; web test |
+| HR-186 | **Changes to records**: Confirm / Raise a concern / Record the written answer | `/approvals` | the employee; HR records offline | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-187 | Review: stands / uphold / refer to CEO or CTO | `/approvals` | HR or Finance; CEO or CTO when referred | `people-hr.md`, Round A | `DB` |
+| HR-188 | **Add facts** on a disputed change | `/approvals` | line manager; Finance | `people-hr.md`, Round A | `DB` |
+| HR-189 | **Apply the change** (held attendance) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; local browser |
+| HR-190 | Held outcome on manual daily entry, Remove and session correction | `/attendance`, `/employees/[id]` | HR Admin | `people-hr.md`, Round A | `DB`; register only in local browser |
+| HR-191 | **Report it** (missing attendance) | `/attendance-clock` | the employee | `people-hr.md`, Round A | `DB`; local browser |
+| HR-192 | **Missing attendance**: confirm / record / decline | `/approvals` | assigned person; HR | `people-hr.md`, Round A | `DB`; local browser |
+| HR-193 | **New pay terms**: Authorise | `/approvals` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
+| HR-194 | Finance check of a pay change | `/approvals` | Finance, not the preparer | `people-hr.md`, Round A | `DB`; local browser |
+| HR-195 | Corrected last day: executive decision | `/employees/[id]` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
+| HR-196 | **First salary check** card, with the shared-month split (**Record the split**, **Change the split**) | `/payroll/[id]` | Finance (rules above); others read | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-197 | **Notices and reminders** card, Mark as read | `/approvals` | own rows only | `people-hr.md`, Round A | local browser |
+| HR-198 | Reminder route (no screen) | `GET /api/cron/record-reminders` | secret, and server variable | `people-hr.md`, Round A | `Code`; `DB`; local call |
+| HR-199 | **Withdraw the change** (waiting attendance proposal, asked first) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; web test; local browser |
+| HR-200 | "Already paid before this payroll history": evidence and record | `/payroll/[id]` | Finance (first-salary checker rule) | `people-hr.md`, Round A | `DB`; web test; local browser |
+| HR-201 | **Open the report you already sent** (after different details for a day already reported) | `/attendance-clock` | the employee | `people-hr.md`, Round A | local browser |
+
+**Counts after this section.** 19 rows, HR-183 to HR-201. **199 rows in the whole file** (180 before).
+
+## Expenses (Round B, local proposal, 30 December 2026)
+
+Expense screens, controls and actions (EXP-01 to EXP-27), including the project "Add expense" link and the employee costs panel on project budgets, are indexed once, in [`expenses-and-reimbursements.md`](./expenses-and-reimbursements.md); they are not counted in this file's totals. Local proposal.

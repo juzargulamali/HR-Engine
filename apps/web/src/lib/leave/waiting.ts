@@ -17,6 +17,11 @@ export interface LeaveWaitingStep {
   canBeNamed: boolean | null;
   /** What happens next, in the database's own plain words. */
   nextAction: string | null;
+  /** Database update 113: who the step is with in words, since when, and why HR decides after the manager. Absent or empty on an older installation. */
+  role?: string | null;
+  since?: string | null;
+  hrReasons?: string[];
+  hrNames?: string | null;
 }
 export interface LeaveWaitingAdvance { days: number; status: "requested" | "agreed" | "declined"; note: string | null }
 export interface LeaveWaitingException { status: "requested" | "approved" | "declined"; reason: string; recoveryDays: number; usualLimit: number; note: string | null }
@@ -112,6 +117,8 @@ export function parseLeaveWaitingState(raw: unknown): LeaveWaitingState | null {
     step = {
       approvalId, state, reviewerName: str(raw.step.reviewer_name), reason: str(raw.step.reason),
       owner, reviewerRule, canBeNamed: typeof raw.step.can_be_named === "boolean" ? raw.step.can_be_named : null, nextAction: str(raw.step.next_action),
+      role: str(raw.step.role), since: str(raw.step.since), hrNames: str(raw.step.hr_names),
+      hrReasons: Array.isArray(raw.step.hr_reasons) ? raw.step.hr_reasons.flatMap((r) => (isObj(r) && str(r.label) ? [str(r.label)!] : [])) : [],
     };
   }
 
@@ -245,9 +252,24 @@ export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester
       ? { text: `${audience === "requester" ? "Your request is with HR now, not with a reviewer." : "This request is with HR now, not with a reviewer."}${why ? ` ${why}` : ""} ${state.step.nextAction}`, tone: "warning" }
       : { text: `Waiting for reassignment: HR can arrange it.${state.step.reason ? ` ${state.step.reason}` : ""} Your request is kept.`, tone: "warning" });
   } else if (state.step?.state === "with_reviewer" && state.step.owner === "reviewer" && audience === "requester") {
-    lines.push({ text: `Now with ${state.step.reviewerName ?? "its reviewer"}, who decides it.`, tone: "info" });
+    lines.push({ text: state.step.role
+      ? `Waiting for ${state.step.reviewerName ?? "a reviewer (name not available)"} · ${state.step.role}${state.step.since ? `, since ${state.step.since.slice(0, 10)}` : ""}.`
+      : `Now with ${state.step.reviewerName ?? "its reviewer"}, who decides it.`, tone: "info" });
   }
-  if (state.advance?.status === "requested") {
+  // Database update 113: when HR reasons apply, the manager confirms cover first and HR makes one final decision. The separate "HR must agree first" lines do not apply.
+  const hrReasons = state.step?.hrReasons ?? [];
+  const managerFirst = hrReasons.length > 0;
+  if (managerFirst) {
+    const why = hrReasons.join("; ");
+    const names = state.step?.hrNames ?? "HR (nobody is available yet: HR access must be given in People & Access)";
+    lines.push({
+      text: state.step?.role === "HR"
+        ? audience === "requester" ? `The manager has confirmed cover. HR makes the final decision because: ${why}.` : `Cover is confirmed. One HR decision settles this: ${why}.`
+        : audience === "requester" ? `The manager first confirms team cover; then ${names} makes the final decision because: ${why}.` : `Confirm team cover or the absence. This does not approve the leave: HR (${names}) decides afterwards because: ${why}.`,
+      tone: "info",
+    });
+  }
+  if (state.advance?.status === "requested" && !managerFirst) {
     lines.push({
       text: audience === "requester"
         ? `Waiting for HR to agree to the advance (${days(state.advance.days)} of advance Annual Leave). Your manager also decides the request.`
@@ -266,6 +288,7 @@ export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester
   }
   // Remaining corrections (Q11, Q12): what else the request needs before it can be approved. The reviewer alone is not enough.
   for (const r of state.reviews) {
+    if (managerFirst && r.reviewerRole === "hr_admin" && r.status === "requested" && r.kind !== "pl_part_day") continue;
     const who = r.reviewerRole === "finance" ? "Finance" : "HR";
     if (r.kind === "pl_part_day" && r.status !== "agreed") {
       lines.push({
@@ -294,7 +317,7 @@ export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester
     }
   }
   const x = state.recoveryException;
-  if (x?.status === "requested") {
+  if (x?.status === "requested" && !managerFirst) {
     lines.push({
       text: audience === "requester"
         ? `Waiting for HR to decide the Recovery Leave exception (${days(x.recoveryDays)} in this break; the usual limit is ${days(x.usualLimit)}).`

@@ -253,6 +253,8 @@ Evidence: `DB` `hr_leave_requests_trusted_boundary.rls.test.ts`, `hr_leave_routi
 
 ## 18. Change a leave balance (two HR Admins), and return unused days
 
+**Changed by Round A (row 114, local proposal, not installed):** once row 114 is installed, one HR Admin prepares the change. A change that adds days can be applied by the same HR Admin; one that takes days away, or whose effect is unknown, waits for the employee's confirmation or an independent review. The steps below describe the database without row 114.
+
 1. HR Admin opens the person's Leave tab, the Confirm leave balances card, types the figures and previews.
 2. If a typed figure differs from the records, the button is **Send to a second reviewer**; a reason and a reference are required. Nothing is posted.
 3. A different HR Admin of the same company opens the card (badge **Waiting for a second reviewer**), presses **Use these figures**, reads the preview and presses **Approve and confirm**. It posts once. The preparer can **Withdraw**.

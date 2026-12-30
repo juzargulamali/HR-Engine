@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
-import { decidePayrollStep } from "../src/payrollFixtures";
+import { RECORD_PAID_BEFORE, decidePayrollStep } from "../src/payrollFixtures";
 import { agreedCaseForEveryExit } from "../src/exit-case-fixture";
 
 // HR Batch 1 round 2, QA section 4 ("letters and claim visibility"), re-proved at the database with two companies:
@@ -74,6 +74,7 @@ beforeAll(async () => {
     ${claimSql(C.a1Sent, E.a1, 150, "2026-02-03")}
     ${claimSql(C.b1Free, E.b1, 90, "2026-02-04")}
   `);
+  await db.seed(RECORD_PAID_BEFORE);
 }, 180_000);
 afterAll(async () => { await db.teardown(); });
 

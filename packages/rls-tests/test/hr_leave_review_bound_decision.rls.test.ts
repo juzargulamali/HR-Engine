@@ -77,6 +77,9 @@ async function confirmedAnnual(p: Person, figure: number) {
 
 beforeAll(async () => {
   await db.setup();
+  // Row 113 changed the order (manager confirms, then one HR decision), proved in hr_leave_manager_then_hr.rls.test.ts. This suite proves the rules underneath,
+  // and HR agreements recorded before row 113, so it runs with the owner's forward-recovery switch off.
+  await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('leave_manager_then_hr', false, 'test: earlier order') on conflict (key) do update set enabled = false`);
   await fx.setupDatabase();
   hr = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);
   hr2 = await newPerson(COMPANY_AE, "AE", ["hr_admin"]);

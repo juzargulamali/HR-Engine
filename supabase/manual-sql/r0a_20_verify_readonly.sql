@@ -62,20 +62,24 @@ select case
          n_i, coalesce(fi, 'none'), i_shape, coalesce(i_acl, ''), i_api, c_d, c_i, c_r, weak_callers) as detail
 from v
 -- r0a-state:end
+), s2 as (
+  -- Database update 113 replaced the internal decision function (leave: manager then HR). The shared block above describes rows up to 112 and is left as it is
+  -- (the files that change the database still refuse such a database). These read-only files report that exact later version as corrected.
+  select case when s.state = 'UNRECOGNISED' and (select md5(regexp_replace(p.prosrc, '\s+', ' ', 'g')) from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) = 'b87ac1f8cd51d5ed0601fad055a17482' then 'CORRECTED' else s.state end as state, s.detail from s
 )
 select 1 as row_no, 'check' as kind, 'the three approval functions are in a recognised, coherent state' as check_name,
-       case when state in ('ORIGINAL', 'CONTAINED', 'CORRECTED') then 'OK: ' || state else 'FAIL: UNRECOGNISED' end as result from s
+       case when state in ('ORIGINAL', 'CONTAINED', 'CORRECTED') then 'OK: ' || state else 'FAIL: UNRECOGNISED' end as result from s2
 union all select 2, 'check', 'anon cannot execute decide_leave_approval',
-       case when not has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then 'OK' when (select state from s) = 'ORIGINAL' then 'NOT YET (original state)' else 'FAIL' end
+       case when not has_function_privilege('anon', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then 'OK' when (select state from s2) = 'ORIGINAL' then 'NOT YET (original state)' else 'FAIL' end
 union all select 3, 'check', 'PUBLIC holds no EXECUTE on decide_leave_approval',
        case when (select not exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where a.grantee = 0 and a.privilege_type = 'EXECUTE') from pg_proc p where p.oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)')) then 'OK'
-            when (select state from s) = 'ORIGINAL' then 'NOT YET (original state)' else 'FAIL' end
+            when (select state from s2) = 'ORIGINAL' then 'NOT YET (original state)' else 'FAIL' end
 union all select 4, 'check', 'signed-in people (authenticated) can execute decide_leave_approval',
        case when has_function_privilege('authenticated', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute') then 'OK' else 'FAIL' end
 union all select 5, 'check', 'the corrected definitions are installed exactly (all three fingerprints, owners, security settings and callers)',
-       case when (select state from s) = 'CORRECTED' then 'OK' when (select state from s) in ('ORIGINAL', 'CONTAINED') then 'NOT YET (migration not installed)' else 'FAIL' end
+       case when (select state from s2) = 'CORRECTED' then 'OK' when (select state from s2) in ('ORIGINAL', 'CONTAINED') then 'NOT YET (migration not installed)' else 'FAIL' end
 union all select 6, 'check', 'the internal decision function is executable by its owner only (anon, authenticated and service_role: no)',
-       case when to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)') is null and (select state from s) in ('ORIGINAL', 'CONTAINED') then 'NOT YET (migration not installed)'
+       case when to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)') is null and (select state from s2) in ('ORIGINAL', 'CONTAINED') then 'NOT YET (migration not installed)'
             when to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)') is not null and not has_function_privilege('anon', 'public.approval_decide_internal(uuid, approval_decision, text, uuid, text)', 'execute') and not has_function_privilege('authenticated', 'public.approval_decide_internal(uuid, approval_decision, text, uuid, text)', 'execute') and not has_function_privilege('service_role', 'public.approval_decide_internal(uuid, approval_decision, text, uuid, text)', 'execute')
                  and (select p.proacl::text = '{postgres=X/postgres}' from pg_proc p where p.oid = to_regprocedure('public.approval_decide_internal(uuid, approval_decision, text, uuid, text)')) then 'OK' else 'FAIL' end
 union all select 7, 'check', 'the Recovery route and the functions that reach it are not executable by anon or authenticated',
@@ -86,5 +90,5 @@ union all select 8, 'check', 'the existing protections are still present (active
                   and tgname in ('approvals_decision_active_session', 'approvals_source_guard', 'approvals_payroll_run_guard', 'approvals_payroll_encashment_hold', 'audit_approvals')) = 5 then 'OK' else 'FAIL: an earlier migration is missing' end
 union all select 9, 'information', 'effective EXECUTE on decide_leave_approval: service_role (not changed by any R0A file except where it existed only through PUBLIC)', has_function_privilege('service_role', 'public.decide_leave_approval(uuid, approval_decision, text)', 'execute')::text
 union all select 10, 'information', 'access list of decide_leave_approval as stored', (select coalesce(p.proacl::text, '(default)') from pg_proc p where p.oid = to_regprocedure('public.decide_leave_approval(uuid, approval_decision, text)'))
-union all select 11, 'information', 'facts behind row 1', (select detail from s)
+union all select 11, 'information', 'facts behind row 1', (select detail from s2)
 order by 1;

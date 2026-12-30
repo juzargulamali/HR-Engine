@@ -40,4 +40,18 @@ describe("manual register", () => {
     const sent = (save.mock.calls[0]![0] as { rows: { employeeId: string; reason?: string }[] }).rows;
     expect(sent.map((r) => [r.employeeId, r.reason])).toEqual([["e1", "Manager confirmed"], ["e2", undefined]]);
   });
+
+  it("a first entry recording an absence asks for a reason, keeps what was typed, and sends it", async () => {
+    form();
+    set("Status for Fictional Two", "absent");
+    fireEvent.click(screen.getByText("Save all"));
+    expect(screen.getByText(/Give the reason for recording an absence/)).toBeTruthy();
+    expect((screen.getByLabelText("Status for Fictional Two") as HTMLSelectElement).value).toBe("absent");
+    expect(save).not.toHaveBeenCalled();
+    set("Reason for the entry of Fictional Two", "Weekend roster check");
+    fireEvent.click(screen.getByText("Save all"));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect((save.mock.calls[0]![0] as { rows: { employeeId: string; reason?: string }[] }).rows).toMatchObject([{ employeeId: "e2", reason: "Weekend roster check" }]);
+  });
+
 });

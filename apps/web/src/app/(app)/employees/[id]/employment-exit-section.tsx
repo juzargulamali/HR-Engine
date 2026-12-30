@@ -35,11 +35,11 @@ interface PeriodRow {
 }
 
 /** Who may work with the end of employment on this profile. The database decides again on every call; this only chooses what to show. */
-export function exitViewer(grants: readonly RoleGrant[], companyId: string, isSelf: boolean): { canManage: boolean; canReview: boolean; canSee: boolean } {
+export function exitViewer(grants: readonly RoleGrant[], companyId: string, isSelf: boolean): { canManage: boolean; canReview: boolean; canSee: boolean; isFounder: boolean } {
   const hr = hasRole(grants, "hr_admin", { companyId });
   const executive = hasRole(grants, "ceo", { companyId }) || hasRole(grants, "cto", { companyId });
   // Nobody schedules, cancels, corrects, reviews or processes their own exit (the database refuses it too), so none of it is offered on a person's own profile.
-  return { canManage: hr && !isSelf, canReview: (hr || executive) && !isSelf, canSee: (hr || executive) && !isSelf };
+  return { canManage: hr && !isSelf, canReview: (hr || executive) && !isSelf, canSee: (hr || executive) && !isSelf, isFounder: !isSelf && grants.some((g) => (g.role === "ceo" || g.role === "cto") && g.companyId === null && g.countryCode === null) };
 }
 
 const PERIOD_COLUMNS = "id, period_no, start_date, end_date, rehire_start_date, annual_balance_at_rehire, recovery_forfeited_days, annual_balance_status, access_review_required, access_reviewed_at";
@@ -59,7 +59,7 @@ const days = (n: number) => `${n} ${Math.abs(n) === 1 ? "day" : "days"}`;
  */
 export async function EmploymentExitSection({ employee, viewer, viewerUserId, today, now = new Date().toISOString(), canSeeSettlement, canSeeLeave, canSeeAssets, canOpenAccess }: {
   employee: SectionEmployee;
-  viewer: { canManage: boolean; canReview: boolean };
+  viewer: { canManage: boolean; canReview: boolean; isFounder?: boolean };
   viewerUserId: string;
   /** Today's calendar day in the employee's country. */
   today: string;
@@ -273,9 +273,9 @@ export async function EmploymentExitSection({ employee, viewer, viewerUserId, to
                 <p className="text-muted-foreground">You prepared this correction, so someone else must decide it: another HR Admin, the CEO or the CTO of this company.</p>
                 <WithdrawCorrectionButton employeeId={employee.id} correctionId={pending.id} />
               </>
-            ) : viewer.canReview ? (
+            ) : viewer.isFounder ? (
               <DecideCorrectionForm employeeId={employee.id} correctionId={pending.id} />
-            ) : null}
+            ) : <p className="text-muted-foreground" data-testid="correction-waiting-executive">Waiting for a CEO or CTO for all companies to approve it. A second HR Admin is not needed.</p>}
           </section>
         ) : null}
 

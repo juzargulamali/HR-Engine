@@ -113,10 +113,13 @@ export default async function ProjectLayout({ children, params }: { children: Re
         }
       >
         {chat.state === "ready" ? <ProjectChatButton groupId={chat.groupId} unread={chatUnread} unreadUnknown={chatUnreadUnknown} compact className="min-h-9 border-transparent px-2 text-muted-foreground hover:text-foreground max-sm:min-w-10 max-sm:justify-center max-sm:px-2.5" /> : null}
+        {view.level === "details" ? <Link href={`/reimbursements?project=${id}#add`} className="inline-flex min-h-9 items-center px-2 text-sm text-muted-foreground hover:text-foreground max-sm:hidden">Add expense</Link> : null}
         {view.level === "details" ? (
           <ManageMenu projectId={id} projectName={project.name} items={items} editable={editable} moves={moves} currentStatusLabel={projectStatusLabel(project.status)} />
         ) : null}
       </ProjectHeader>
+      {/* On a phone the header's controls sit behind "Details"; adding an expense stays one tap away. */}
+      {view.level === "details" ? <Link href={`/reimbursements?project=${id}#add`} className="inline-flex min-h-[40px] items-center text-sm font-medium text-accent underline sm:hidden">Add expense for this job</Link> : null}
       {view.level === "summary" ? (
         <Alert role="status">
           Summary only. Details, tasks, chat and files are for the people working on this project; the Project Manager can add you if you should take part.

@@ -37,6 +37,10 @@ describe("register correction history and the rejection reason (row 106)", () =>
   }, 240_000);
   afterAll(async () => { await db.teardown(); });
 
+  // Round A decision 3 (row 114): a reduction is now held for the employee's review (hr_attendance_hold.rls.test.ts). The history rules below are the ones
+  // underneath, so they run with that switch off.
+  beforeAll(async () => { await db.seed(`insert into hr_integrity_switches (key, enabled, note) values ('correction_employee_review', false, 'test: earlier rule') on conflict (key) do update set enabled = false`); });
+
   it("installs twice; a first entry needs no reason and leaves no correction history", async () => {
     await db.applyMigration(FIX);
     await save(U.hr, [row(E.a, "present", 8), row(E.b, "present", 8)]);

@@ -10,6 +10,8 @@ import { effectiveEnd, leaveCovers } from "@/lib/leave/effective";
 
 export interface RecoveryActionResult {
   error: string | null;
+  /** True when the change was proposed to the employee instead of applied (database update 114). */
+  held?: boolean;
 }
 
 const WORK_MODES = ["office", "wfh", "site_work", "client_meeting", "business_travel"] as const;
@@ -58,14 +60,15 @@ export async function correctAttendanceSession(input: z.input<typeof correctSche
   const clockOut = localDateTimeToUtcIso(timeZone, d.clockOutLocal);
   if (!clockIn || !clockOut) return { error: `That time does not exist in ${timeZone} (a daylight-saving gap). Pick another time.` };
 
-  const { error } = await supabase.rpc("hr_correct_attendance_session", {
+  // Database update 114: a change that shortens or moves recorded time is proposed to the employee instead of applied.
+  const { data, error } = await supabase.rpc("hr_correct_attendance_reviewed", {
     p_session_id: d.sessionId,
     p_clock_in_at: clockIn,
     p_clock_out_at: clockOut,
     p_reason: d.reason,
   });
   revalidateRecoveryPages();
-  return { error: error?.message ?? null };
+  return { error: error?.message ?? null, held: data === "held" };
 }
 
 const addMissingSchema = z.object({

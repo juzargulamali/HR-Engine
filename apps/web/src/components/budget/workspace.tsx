@@ -7,6 +7,7 @@ import { OsBadge } from "@/components/os/pills";
 import { cn } from "@/lib/utils";
 import type { PbxBudgetView } from "@/types/budget";
 import { ActualsSection, type ClaimOption } from "./actuals-section";
+import type { AdvanceReceipts } from "@/lib/budget/receipts";
 import { BudgetSection } from "./budget-section";
 import { FundsSection } from "./funds-section";
 import { RatesPanel } from "./rates-panel";
@@ -92,7 +93,7 @@ function ProjectFacts({ view }: { view: PbxBudgetView }) {
  * the Finance area, so both work on the same records: there is no second approval form anywhere. What each person can do is decided by the database; the
  * page only hides what it already knows is not theirs.
  */
-export function BudgetWorkspace({ view, claims, claimsFailed = false, claimsRetryHref, initialTab, projectHeader = false }: { view: PbxBudgetView; claims: ClaimOption[]; claimsFailed?: boolean; claimsRetryHref?: string; initialTab?: BudgetTab; projectHeader?: boolean }) {
+export function BudgetWorkspace({ view, claims, claimsFailed = false, claimsRetryHref, advance, initialTab, projectHeader = false }: { view: PbxBudgetView; claims: ClaimOption[]; claimsFailed?: boolean; claimsRetryHref?: string; advance?: AdvanceReceipts; initialTab?: BudgetTab; projectHeader?: boolean }) {
   const hasBudget = !!view.budget;
   const full = view.viewer.is_full_reader;
   const tabs: BudgetTab[] = hasBudget ? (full ? ["budget", "funds", "actuals", "settlement"] : ["budget", "actuals"]) : ["budget"];
@@ -165,7 +166,7 @@ export function BudgetWorkspace({ view, claims, claimsFailed = false, claimsRetr
           </div>
         ) : null}
         {tab === "funds" && hasBudget ? <FundsSection view={view} /> : null}
-        {tab === "actuals" && hasBudget ? <ActualsSection view={view} claims={claims} claimsFailed={claimsFailed} claimsRetryHref={claimsRetryHref} /> : null}
+        {tab === "actuals" && hasBudget ? <ActualsSection view={view} claims={claims} claimsFailed={claimsFailed} claimsRetryHref={claimsRetryHref} advance={advance} /> : null}
         {tab === "settlement" && hasBudget ? <SettlementSection view={view} /> : null}
       </div>
     </div>

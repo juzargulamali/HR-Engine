@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { ActionState } from "./companies";
@@ -24,27 +23,6 @@ async function currentEmployee(supabase: Awaited<ReturnType<typeof createClient>
     .is("deleted_at", null)
     .maybeSingle();
   return employee ? { ...employee, userId: user.id } : null;
-}
-
-const createClaimSchema = z.object({ currency: z.string().length(3, "3-letter currency code, e.g. AED") });
-
-export async function createDraftClaim(_prevState: ActionState, formData: FormData): Promise<ActionState> {
-  const parsed = createClaimSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
-
-  const supabase = await createClient();
-  const employee = await currentEmployee(supabase);
-  if (!employee) return { error: "No employee record is linked to your account." };
-
-  const { data, error } = await supabase
-    .from("reimbursement_claims")
-    .insert({ employee_id: employee.id, currency: parsed.data.currency.toUpperCase() })
-    .select("id")
-    .single();
-  if (error || !data) return { error: error?.message ?? "Could not create the claim." };
-
-  revalidatePath("/reimbursements");
-  redirect(`/reimbursements/${data.id}`);
 }
 
 const addLineSchema = z.object({

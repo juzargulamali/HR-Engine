@@ -12,8 +12,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Alert } from "@/components/ui/alert";
 import type { Colleague, SessionDetail } from "./register-types";
 
-function Result({ error, ok }: { error: string | null; ok: boolean }) {
+function Result({ error, ok, held }: { error: string | null; ok: boolean; held?: boolean }) {
   if (error) return <Alert variant="destructive">{error}</Alert>;
+  if (held) return <Alert variant="success">Not applied yet: this could cost pay or days, so it was sent for the employee&apos;s review.</Alert>;
   if (ok) return <Alert variant="success">Saved. The register will refresh.</Alert>;
   return null;
 }
@@ -30,6 +31,7 @@ export function CorrectSessionForm({ session, timeZone }: { session: SessionDeta
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
+  const [held, setHeld] = useState(false);
   const isOpen = session.status === "open";
 
   return (
@@ -43,6 +45,7 @@ export function CorrectSessionForm({ session, timeZone }: { session: SessionDeta
             ? await closeMissingClockOut({ sessionId: session.id, clockOutLocal: clockOut, reason })
             : await correctAttendanceSession({ sessionId: session.id, clockInLocal: clockIn, clockOutLocal: clockOut, reason });
           setError(result.error);
+          setHeld(!!result.held);
           setOk(!result.error);
           if (!result.error) setReason("");
         });
@@ -68,7 +71,7 @@ export function CorrectSessionForm({ session, timeZone }: { session: SessionDeta
       <Button type="submit" size="sm" disabled={pending || reason.trim().length === 0}>
         {pending ? "Saving…" : isOpen ? "Close session" : "Save correction"}
       </Button>
-      <Result error={error} ok={ok} />
+      <Result error={error} ok={ok} held={held} />
     </form>
   );
 }

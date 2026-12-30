@@ -1,3 +1,5 @@
+import { formatAmount } from "../expenses/money";
+
 // The shapes and words shared by the report screen, the print view and the files. All figures and all access decisions come from the database (row 111).
 
 export const REPORTS = {
@@ -60,9 +62,9 @@ export function periodFor(preset: Preset, today: string, from?: string, to?: str
 }
 
 /** One cell as words. A figure the system does not hold is said to be unrecorded, never shown as zero. */
-export function cellText(column: Column, value: string | number | boolean | null | undefined): string {
+export function cellText(column: Column, value: string | number | boolean | null | undefined, currency?: string | null): string {
   if (value === null || value === undefined || value === "") return column.type === "text" || column.type === "date" ? "" : "Not recorded";
-  if (column.type === "money") return Number(value).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (column.type === "money") return formatAmount(currency, value as number);
   if (column.type === "days" || column.type === "number") return String(Math.round(Number(value) * 100) / 100);
   return String(value);
 }
