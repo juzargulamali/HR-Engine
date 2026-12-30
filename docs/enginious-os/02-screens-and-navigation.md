@@ -254,6 +254,6 @@ No route, menu entry or redirect was added. The task page (`/projects/[id]/work/
 
 **Correction pass.** Still no new page. Approvals gains **Needs attention** and **Notices and reminders**; the payroll run page gains **First salary check**; `/api/cron/record-reminders` is a server route with no screen.
 
-## Expenses (Round B, local proposal, 30 December 2026)
+## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Routes: `/reimbursements`, `/reimbursements/<id>`, `/reimbursements/import`, `/api/reimbursements/template`, `/api/reimbursements/import`. The project header has "Add expense". Approvals has an Expenses section. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.

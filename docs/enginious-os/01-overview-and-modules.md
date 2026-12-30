@@ -137,6 +137,6 @@ Items below are from the owner's release notes and the spec register; the code w
 
 **Stale in older docs:** spec 4.3.1 says `/inventory` redirects to `/inventory/mine`; now `/inventory` is "Today" for grantees and redirects only people without a grant (`inventory/page.tsx` line 41). `docs/01-architecture.md` describes Edge Functions and SSO as future; not re-checked.
 
-## Expenses (Round B, local proposal, 30 December 2026)
+## Expenses (Round B, draft PR #153, 30 December 2026)
 
 Reimbursements now cover project and internal costs with one history, spreadsheet import, direct reimbursement records and project cost visibility. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
