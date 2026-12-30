@@ -41,6 +41,8 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState(false);
+  // the saved expense no longer matches this screen: what was typed stays, and the saved one opens beside it
+  const [conflict, setConflict] = useState<string | null>(null);
   const [done, setDone] = useState<{ claimId: string; next: string | null } | null>(null);
   // The same keys are sent on every retry of this expense, so a lost answer never creates a second one. A new expense gets new ones.
   const keys = useRef({ clientKey: "", submissionId: "", claimId: initial?.claimId ?? null, version: initial?.version ?? null, receiptPath: null as string | null, uploaded: "" });
@@ -74,7 +76,7 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
   function dropSearch() { search_.current++; setFinding(false); setFindNote(null); }
   /** Back to a blank entry for Myself with new keys, so nothing (the person, the file, the keys) carries over from the one before. */
   function newEntry() {
-    dropSearch(); setForWhom(""); setExact(""); setFound([]); setHeld(null); setDate(today);
+    dropSearch(); setForWhom(""); setExact(""); setFound([]); setHeld(null); setConflict(null); setDate(today);
     keys.current = { clientKey: "", submissionId: "", claimId: null, version: null, receiptPath: null, uploaded: "" }; setForm((n) => n + 1);
   }
 
@@ -125,6 +127,8 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
     }
     setBusy(false);
     keys.current.claimId = result.claimId; keys.current.version = result.version;
+    setConflict(result.conflict ?? null);
+    if (result.conflict && !initial) setHeld({ claimId: result.conflict, name: held?.name ?? sentFor });
     if (result.receiptPath && file) { keys.current.receiptPath = result.receiptPath; keys.current.uploaded = `${file.name}:${file.size}`; }
     if (result.startAgain) keys.current.submissionId = "";
     if (result.error) {
@@ -223,7 +227,15 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
         </details>
 
         {initial?.claimant ? <p className="text-sm" data-testid="expense-claimant">This expense is for <strong>{initial.claimant}</strong>. It cannot be moved to someone else.</p> : null}
-        {held ? (
+        {conflict ? (
+          <Alert data-testid="expense-conflict">
+            <p>What you typed is still here. Open the saved expense to see what it holds now before you send anything again.</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <a href={`/reimbursements/${conflict}`} target="_blank" rel="noopener" className="inline-flex min-h-[40px] items-center font-medium underline">Open the saved expense (new tab)</a>
+              {held ? <Button type="button" variant="outline" className="min-h-[40px]" disabled={busy} onClick={() => { newEntry(); setError(null); setDuplicate(false); }}>Start a separate entry</Button> : null}
+            </div>
+          </Alert>
+        ) : held ? (
           <Alert data-testid="expense-held">
             <p>{held.claimId ? <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</> : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">

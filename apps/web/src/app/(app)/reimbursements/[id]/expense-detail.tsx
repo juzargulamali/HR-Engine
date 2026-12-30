@@ -19,7 +19,8 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
   ]);
   const jobs = jobsRead.error ? null : ((jobsRead.data ?? []) as ExpenseJob[]);
   let payroll: string | null = null;
-  if (x.stage === "cleared" && !x.not_owed) {
+  // a cleared expense whose date no longer fits still says where it stands: it may already be on a run or paid
+  if (x.stage === "cleared" && (!x.not_owed || x.not_owed === "outside_employment")) {
     const { data, error } = await supabase.rpc("claim_payroll_positions", { p_claim_ids: [x.claim_id] });
     payroll = claimPayrollText(((data ?? []) as ClaimPosition[])[0], Boolean(error));
   }
@@ -50,6 +51,14 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
         </p>
         {open && x.stage !== "draft" ? <p className="text-sm text-muted-foreground">{waitedDays(x.step.since)} days at this step, {waitedDays(x.step.submitted_at)} days in total.</p> : null}
       </div>
+      {x.date_problem ? (
+        <Alert variant="destructive" data-testid="expense-date-problem">
+          {x.date_problem}{" "}
+          {x.stage === "cleared" ? "It is not paid from here: Finance reopens and returns it. Anything already paid stays as recorded and needs Finance to look at it."
+            : x.stage === "draft" || x.stage === "returned" ? "Change the date, then send it."
+            : "It cannot go forward: return or withdraw it so that the date can be corrected."}
+        </Alert>
+      ) : null}
       {x.step.blocker && open ? <Alert variant="destructive">{x.step.blocker}</Alert> : null}
       {(x.stage === "returned" || x.stage === "rejected") && returned ? <Alert data-testid="expense-reason">{returned.who}: {returned.note}</Alert> : null}
 

@@ -52,7 +52,9 @@ revoke all on table public.expense_evidence from anon, authenticated, public;
 create or replace function public.claim_not_owed_reason(p_claim uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
   select case
     when exists (select 1 from public.expense_payments p where p.claim_id = p_claim and p.reversed_at is null) then 'paid_directly'
-    else (select i.paid_by from public.expense_items i where i.claim_id = p_claim and i.paid_by <> 'employee')   -- company_card, company_bill or advance
+    else coalesce(
+      (select i.paid_by from public.expense_items i where i.claim_id = p_claim and i.paid_by <> 'employee'),   -- company_card, company_bill or advance
+      (select 'outside_employment' from public.expense_items i where i.claim_id = p_claim and public.expense_date_problem(i.employee_id, i.expense_date, true) is not null))
   end;
 $$;
 
@@ -67,13 +69,39 @@ begin
   if v_reason is null then return new; end if;
   if new.is_manual then
     raise exception '%', case when v_reason = 'paid_directly' then 'This expense was already reimbursed directly, so it cannot be put on payroll.'
-      when v_reason = 'not_cleared' then 'This expense has not been cleared by Finance.' else 'This cost was not paid with the employee''s own money, so nothing is owed to the employee.' end using errcode = '23514';
+      when v_reason = 'not_cleared' then 'This expense has not been cleared by Finance.'
+      when v_reason = 'outside_employment' then 'The date of this cost is outside the person''s employment. Finance reopens and returns it.' else 'This cost was not paid with the employee''s own money, so nothing is owed to the employee.' end using errcode = '23514';
   end if;
   return null;   -- the run generator passes over it
 end;
 $$;
 drop trigger if exists expense_payroll_guard on public.payroll_export_lines;
 create trigger expense_payroll_guard before insert on public.payroll_export_lines for each row execute function public.expense_payroll_guard();
+
+-- A claim line already on a run that has not been sent is checked again before the run moves on: the employment records may have been corrected since.
+create or replace function public.expense_run_date_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_run uuid; v_n integer;
+begin
+  if tg_table_name = 'payroll_export_runs' then
+    if not ((new.status::text in ('submitted', 'pending_approval', 'approved') and old.status is distinct from new.status) or (new.sent_at is not null and old.sent_at is null)) then return new; end if;
+    v_run := new.id;
+  else
+    if exists (select 1 from public.payroll_export_runs r where r.id = new.run_id and r.sent_at is not null) then return new; end if;
+    v_run := new.run_id;
+  end if;
+  select count(*) into v_n from public.payroll_export_lines l join public.expense_items i on i.claim_id = l.source_reference_id
+   where l.run_id = v_run and l.source_reference_type = 'reimbursement_claim' and public.expense_date_problem(i.employee_id, i.expense_date, true) is not null;
+  if v_n > 0 then
+    raise exception 'This run carries % dated outside the person''s employment. Prepare the run again (a draft: Re-check for new lines; otherwise return it first) and it is left off. Nothing was changed.',
+      case when v_n = 1 then '1 expense' else v_n || ' expenses' end using errcode = '23514', hint = 'expense_outside_employment';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists expense_run_date_guard on public.payroll_export_runs;
+create trigger expense_run_date_guard before update of status, sent_at on public.payroll_export_runs for each row execute function public.expense_run_date_guard();
+drop trigger if exists expense_file_date_guard on public.payroll_run_exports;
+create trigger expense_file_date_guard before insert on public.payroll_run_exports for each row execute function public.expense_run_date_guard();
 
 -- A file that proves something about an expense: one the signed-in person uploaded to their own folder, and not the purchase receipt again.
 create or replace function public._exp_own_file(p_claim uuid, p_path text, p_sha text, p_missing text) returns void
@@ -107,6 +135,10 @@ begin
   if public.claim_not_owed_reason(p_claim) = 'paid_directly' then raise exception 'A reimbursement is already recorded for this expense.' using errcode = '23505'; end if;
   if exists (select 1 from public.payroll_export_lines l where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = p_claim) then
     raise exception 'This expense is already on a payroll run, so it is not paid a second time. Reject that run first if it has not been approved.' using errcode = '23514';
+  end if;
+  if exists (select 1 from public.expense_items i where i.claim_id = p_claim and public.expense_date_problem(i.employee_id, i.expense_date, true) is not null) then
+    raise exception 'The date of this cost is outside the person''s employment, so it is not reimbursed. Reopen it and return it so that the date can be corrected. Nothing was recorded.'
+      using errcode = '23514', hint = 'expense_outside_employment';
   end if;
   if p_amount is distinct from c.total_amount or upper(p_currency) is distinct from c.currency then raise exception 'The amount owed is % %.', c.currency, c.total_amount using errcode = '22023'; end if;
   if p_paid_on is null or p_paid_on > public.leave_local_today((select country_code from public.companies where id = e.company_id)) then raise exception 'Enter the date it was paid; it cannot be in the future.' using errcode = '22023'; end if;
@@ -707,7 +739,7 @@ begin
 end
 $patch$;
 
-revoke all on function public.claim_not_owed_reason(uuid), public.expense_payroll_guard(), public.expense_budget_state(uuid, int), public._exp_end(uuid, text, text, int), public.expense_actual_link_guard(),
+revoke all on function public.claim_not_owed_reason(uuid), public.expense_payroll_guard(), public.expense_run_date_guard(), public.expense_budget_state(uuid, int), public._exp_end(uuid, text, text, int), public.expense_actual_link_guard(),
   public.expense_chargeable(uuid, uuid), public._exp_own_file(uuid, text, text, text) from public, anon, authenticated;
 do $grants$
 declare f text;

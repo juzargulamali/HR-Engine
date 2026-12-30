@@ -16,20 +16,35 @@ const ok = (data: unknown) => ({ data, error: null });
 beforeEach(() => rpc.mockReset());
 
 describe("saveExpense after a lost answer", () => {
-  it("writes what is on screen to the draft the key found, then sends that version", async () => {
-    rpc.mockResolvedValueOnce(ok({ claim_id: CLAIM, version: 1, stage: "draft", replayed: true }))
-      .mockResolvedValueOnce(ok({ claim_id: CLAIM, version: 2, stage: "draft", replayed: false }))
-      .mockResolvedValueOnce(ok({ stage: "waiting_confirmation" }));
-    expect((await saveExpense(input)).stage).toBe("waiting_confirmation");
-    const calls = rpc.mock.calls as [string, Record<string, never>][];
-    expect(calls.map((c) => c[0])).toEqual(["expense_save", "expense_save", "expense_submit"]);
-    expect(calls[1]![1].p).toMatchObject({ claim_id: CLAIM, version: 1, amount: 25 });
-    expect(calls[2]![1]).toMatchObject({ p_claim: CLAIM, p_version: 2 });
-  });
-  it("leaves an expense that was already sent as it is", async () => {
-    rpc.mockResolvedValueOnce(ok({ claim_id: CLAIM, version: 1, stage: "waiting_finance", replayed: true }));
+  const found = (stage: string, same: boolean) => ok({ claim_id: CLAIM, version: 4, stage, replayed: true, same, saved: { amount: 55, currency: "AED", expense_date: "2026-12-12", purpose: "Fictional changed" } });
+  it("sends the stored draft only when it is exactly what is on screen", async () => {
+    rpc.mockResolvedValueOnce(found("draft", true)).mockResolvedValueOnce(ok({ stage: "waiting_finance" }));
     expect((await saveExpense(input)).stage).toBe("waiting_finance");
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["expense_save", "expense_submit"]);
+  });
+  it("writes and sends nothing when the stored draft differs, and adopts neither its id nor its version", async () => {
+    rpc.mockResolvedValueOnce(found("draft", false));
+    const out = await saveExpense(input);
     expect(rpc).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ claimId: null, version: null, conflict: CLAIM });
+    expect(out.error).toContain("AED 55");
+  });
+  it("never sends a returned expense again by itself, even when nothing differs", async () => {
+    rpc.mockResolvedValueOnce(found("returned", true));
+    const out = await saveExpense(input);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ claimId: null, conflict: CLAIM });
+    expect(out.error).toContain("returned");
+  });
+  it("reports a completed send as what it is, and says so when the screen differs", async () => {
+    rpc.mockResolvedValueOnce(found("waiting_finance", true));
+    expect(await saveExpense(input)).toMatchObject({ error: null, stage: "waiting_finance", claimId: CLAIM });
+    rpc.mockResolvedValueOnce(found("waiting_finance", false));
+    expect((await saveExpense(input)).error).toContain("already sent with different details");
+  });
+  it("points to the current version when an edit is out of date", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { message: "This expense was returned after you opened it.", code: "P0001" } });
+    expect(await saveExpense({ ...input, claimId: CLAIM, version: 1 })).toMatchObject({ conflict: CLAIM, uncertain: false });
   });
   it("says the save is unknown only when the database did not answer", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { message: "" } });

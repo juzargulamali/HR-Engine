@@ -47,6 +47,8 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The claim and version this screen's own saves returned. A version read back from the server is for display only: it never says the person saw it.
+  const mine = useRef<Record<string, { claimId: string; version: number }>>({});
   const batch = useRef<{ id: string | null; version: number | null }>({ id: null, version: null });
   const saving = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -191,15 +193,16 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
               if (problem) { report(r.key, { state: "failed", text: problem }); continue; }
               receipt = { submissionId, name: file.name, type: file.type, size: file.size, attemptId: evidence.attemptId ?? "", sha256: evidence.sha256 };
             }
-            const before = known[r.key];
-            const out = await saveExpense({ claimId: before?.claim_id, version: before?.version, clientKey: r.key, employeeId: r.employeeId || null, kind: r.kind, projectId: r.kind === "project" ? r.projectId : null,
+            const before = mine.current[r.key];
+            const out = await saveExpense({ claimId: before?.claimId, version: before?.version, clientKey: r.key, employeeId: r.employeeId || null, kind: r.kind, projectId: r.kind === "project" ? r.projectId : null,
               expenseDate: r.date, amount: Number(r.amount), currency: r.currency, purpose: r.purpose, category: r.category, paidBy: r.paidBy || undefined, missingReceiptReason: r.reason || undefined,
               duplicateReason: r.duplicateReason || undefined, batchId: batch.current.id, receipt, receiptPath: receipt ? null : uploaded, sharedReceipt: (shares.get(shareKey(r)) ?? 0) > 1 });
             if (out.receiptPath) uploaded = out.receiptPath;
+            if (out.claimId && out.version) mine.current[r.key] = { claimId: out.claimId, version: out.version };
             // stored but not on a saved expense: kept with the row so the retry uses it, and removed if the row is dropped
             patch(r.key, { uploadedPath: !out.claimId && out.receiptPath ? out.receiptPath : "" });
             if (out.claimId) setDone((all) => ({ ...all, [r.key]: { claim_id: out.claimId!, client_key: r.key, stage: out.stage ?? "draft", version: out.version ?? 1 } }));
-            report(r.key, out.error ? { state: "failed", text: out.error, claimId: out.claimId ?? undefined } : { state: "sent", claimId: out.claimId! });
+            report(r.key, out.error ? { state: "failed", text: out.error, claimId: out.claimId ?? out.conflict } : { state: "sent", claimId: out.claimId! });
           } catch {
             report(r.key, { state: "failed", text: "We couldn't confirm this row. Press Send again: it will not be entered twice." });
           }
@@ -304,6 +307,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
                     </div>
                     {!sent && r.include && problem ? <p className="text-sm text-destructive">Needs attention: {problem}</p> : null}
                     {!sent && result?.state === "failed" ? <p className="text-sm text-destructive">{result.text}</p> : null}
+                    {!sent && result?.state === "failed" && result.claimId ? <a href={`/reimbursements/${result.claimId}`} target="_blank" rel="noopener" className="inline-flex min-h-[40px] items-center text-sm font-medium underline">Open the saved expense (new tab)</a> : null}
                     {result?.state === "sending" ? <p className="text-sm text-muted-foreground">Sending…</p> : null}
                     {!sent && r.include ? (
                       <details open={Boolean(problem)}>

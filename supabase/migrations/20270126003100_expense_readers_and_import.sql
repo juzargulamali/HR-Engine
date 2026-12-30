@@ -117,6 +117,7 @@ begin
         when 'company_card' then 'Paid by company card: nothing is owed to the claimant.'
         when 'company_bill' then 'Billed to the company: nothing is owed to the claimant. Paying the supplier is not tracked here.'
         when 'advance' then 'Paid from a cash advance: nothing is owed to the claimant.'
+        when 'outside_employment' then 'The date is outside the person''s employment: Finance reopens it and returns it. Nothing is paid meanwhile.'
         else coalesce((select format('On the %s/%s payroll run%s.', r.period_month, r.period_year, case when r.sent_at is null then ', not sent yet' else ', marked as sent' end)
                          from public.payroll_export_lines l join public.payroll_export_runs r on r.id = l.run_id
                         where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = p_claim limit 1), 'Waiting for a payroll run to pick it up.') end;
@@ -177,6 +178,9 @@ begin
           when i.stage = 'waiting_founder' and auth.uid() in (select public.expense_founder_deciders(i.claim_id)) then 'Decide exception'
           when i.stage in ('waiting_review', 'waiting_finance') and public.expense_can_prepare(i.claim_id) and public.expense_rate_missing(i.claim_id)
                and (i.stage = 'waiting_finance' or exists (select 1 from public.expense_events v where v.claim_id = i.claim_id and v.actor = auth.uid() and v.action in ('split', 'converted', 'project amount recorded', 'job identified'))) then 'Record the rate'
+          -- cleared, or already paid, and the employment records no longer cover the date: Finance looks; nothing paid is changed
+          when i.stage = 'cleared' and e.user_id is distinct from auth.uid() and public.expense_finance_acts(auth.uid(), i.claim_id)
+               and public.expense_date_problem(i.employee_id, i.expense_date, true) is not null then 'Check the date'
           when i.stage = 'cleared' and e.user_id is distinct from auth.uid() and i.recorded_by <> auth.uid() and public.expense_finance_acts(auth.uid(), i.claim_id)
                and exists (select 1 from public.expense_evidence v where v.claim_id = i.claim_id and v.resolved_at is null) then 'Review new evidence'
         end as action) q
@@ -199,6 +203,7 @@ begin
   return v_out || jsonb_build_object(
     'company_currency', (select default_currency from public.companies where id = i.company_id),
     'founder_done', i.founder_by is not null,
+    'date_problem', case when i.stage not in ('rejected', 'withdrawn') then public.expense_date_problem(i.employee_id, i.expense_date, true) end,
     'recorded_by', case when i.recorded_by is distinct from e.user_id then public.pbx_name(i.recorded_by) end,
     'incurred_by', (select x.first_name || ' ' || x.last_name from public.employees x where x.id = i.incurred_by),
     'project_id', i.project_id, 'job_reference', i.job_reference,
@@ -522,10 +527,10 @@ begin
       array[$a$q.id::text, e.company_id, e.id, q.currency::text,$a$, $b$q.id::text, e.company_id, e.id, coalesce(q.share_currency, q.currency::text),$b$],
       array[$a$'date', q.claim_date, 'currency', q.currency,$a$, $b$'date', q.claim_date, 'currency', coalesce(q.share_currency, q.currency::text),$b$],
       array[$a$'amount', q.total_amount, 'status', initcap(q.bucket),$a$,
-            $b$'amount', coalesce(q.share_amount, q.exact_amount, q.total_amount), 'status', case when q.bucket in ('paid_directly', 'company_card', 'company_bill', 'advance') then 'Approved' else initcap(q.bucket) end || case when q.share_currency is not null then ' (your part)' else '' end,$b$],
+            $b$'amount', coalesce(q.share_amount, q.exact_amount, q.total_amount), 'status', case when q.bucket = 'outside_employment' then 'Held: date outside employment' when q.bucket in ('paid_directly', 'company_card', 'company_bill', 'advance') then 'Approved' else initcap(q.bucket) end || case when q.share_currency is not null then ' (your part)' else '' end,$b$],
       array[$a$'reconciled', case when q.bucket = 'reconciled' then 'On an approved payroll run' when q.bucket = 'outstanding' then 'Not yet on an approved payroll run' end)$a$,
             $b$'reconciled', case q.bucket when 'reconciled' then 'On an approved payroll run' when 'outstanding' then 'Not yet on an approved payroll run' when 'paid_directly' then 'Reimbursed directly, not on payroll'
-               when 'company_card' then 'Company card: nothing owed to the employee' when 'company_bill' then 'Billed to the company: not recorded as paid' when 'advance' then 'From a cash advance: nothing owed to the employee' end)
+               when 'company_card' then 'Company card: nothing owed to the employee' when 'company_bill' then 'Billed to the company: not recorded as paid' when 'advance' then 'From a cash advance: nothing owed to the employee' when 'outside_employment' then 'Held: the date is outside employment' end)
              || case when q.share_currency is not null then jsonb_build_object('_share', true) else '{}'::jsonb end$b$],
       array[$a$else 'outstanding' end as bucket$a$, $b$when public.claim_not_owed_reason(r.id) is not null then public.claim_not_owed_reason(r.id) else 'outstanding' end as bucket$b$],
       array[$a$select r.*, case when r.status in ('submitted', 'pending_approval')$a$, $b$select r.*, s.share as share_amount, s.share_currency, s.full_amount as exact_amount, case when r.status in ('submitted', 'pending_approval')$b$],
@@ -544,7 +549,7 @@ begin
     foreach v_pair slice 1 in array array[
       array[$a$when 'outstanding' then 'approved, not yet on payroll'$a$,
             $b$when 'outstanding' then 'approved, not yet on an approved payroll run' when 'paid_directly' then 'reimbursed directly, not on payroll' when 'company_card' then 'company card, nothing owed to the employee'
-               when 'company_bill' then 'billed to the company, not recorded as paid' when 'advance' then 'from a cash advance, nothing owed to the employee'$b$],
+               when 'company_bill' then 'billed to the company, not recorded as paid' when 'advance' then 'from a cash advance, nothing owed to the employee' when 'outside_employment' then 'held, date outside employment'$b$],
       array[$a$when 'reconciled' then 'approved, on payroll' else r.status || ', not payable' end$a$,
             $b$when 'reconciled' then 'approved, on an approved payroll run' else r.status || ', not payable' end || case when r.cells ? '_share' then ' (your part only)' else '' end$b$]
     ] loop

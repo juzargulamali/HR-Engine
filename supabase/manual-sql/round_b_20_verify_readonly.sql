@@ -28,5 +28,16 @@ select check_name, case when ok then 'OK' else 'STOP' end as result from (values
      and coalesce((select bool_and(pg_get_functiondef(f::regprocedure) like m) from (values
             ('public.expense_confirm_offline(uuid,integer,text)', '%expense_offline_payer%'),
             ('public.expense_participants(uuid)', '%payer confirmation recorded offline%'),
-            ('public.expense_run_reminders(timestamp with time zone)', '%expense_confirmers%')) t(f, m)), false))
+            ('public.expense_run_reminders(timestamp with time zone)', '%expense_confirmers%')) t(f, m)), false)),
+  (17, 'a cost outside employment is refused at sending and at every later step, however late the exit is processed',
+     to_regprocedure('public.expense_date_problem(uuid,date,boolean)') is not null
+     and (select count(distinct tgname) from pg_trigger where not tgisinternal and tgname in ('expense_date_guard', 'expense_run_date_guard')) = 2
+     and coalesce((select bool_and(pg_get_functiondef(f::regprocedure) like m) from (values
+            ('public.expense_submit(uuid,integer,text)', '%expense_date_problem%'),
+            ('public.claim_not_owed_reason(uuid)', '%outside_employment%')) t(f, m)), false)),
+  (18, 'a retry is matched against what is stored, and the matching functions are closed',
+     to_regprocedure('public._exp_same(public.expense_items,jsonb)') is not null
+     and pg_get_functiondef('public.expense_save(jsonb)'::regprocedure) like '%_exp_replay%'
+     and not exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_exp_same', '_exp_replay', 'expense_date_problem', 'expense_date_guard', 'expense_run_date_guard')
+                     and (has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute'))))
 ) as t(n, check_name, ok) order by n;

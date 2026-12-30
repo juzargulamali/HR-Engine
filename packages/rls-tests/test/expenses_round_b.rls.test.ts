@@ -1349,4 +1349,145 @@ describe("Round B expenses", () => {
       expect(await offline("pm", y)).toBe("waiting_finance");
     });
   });
+
+  // ---- late exit processing. Seeded setup (not a journey): a person, and an approved, still-current exit that processing has not reached.
+  async function leaver(lastDay: string) {
+    const user = randomUUID(), emp = randomUUID(), tag = emp.slice(0, 8);
+    await db.seed(`insert into auth.users (id, email) values ('${user}', 'l${tag}@example.test');
+      update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Leaver' where id = '${user}';
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, manager_id)
+        values ('${emp}', '${user}', 'L-${tag}', '${CO.ae}', 'AE', 'Fictional', 'Leaver', '2024-01-01', 'active', '${E.mgr}');
+      set session_replication_role = replica;
+      insert into employment_exits (employee_id, company_id, last_day, access_cutoff_at, time_zone, reason, scheduled_by)
+        values ('${emp}', '${CO.ae}', '${lastDay}', now() + interval '1 day', 'Asia/Dubai', 'Fictional: leaving', '${U.hr}');
+      set session_replication_role = origin;`);
+    (U as Record<string, string>)[tag] = user;
+    (E as Record<string, string>)[tag] = emp;
+    return { key: tag as keyof typeof U, emp, user };
+  }
+
+  it("late exit: a cost dated after the approved last day does not proceed while processing is overdue", async () => {
+    const who = await leaver(await day(-15));
+    await fails(add(who.key, { expense_date: await day(-13) }), /last day/);
+  });
+
+  const processExit = async (emp: string, lastDay: string) => {
+    await db.seed(`set session_replication_role = replica;
+      update employees set employment_status = 'terminated', termination_date = '${lastDay}' where id = '${emp}';
+      update employment_exits set status = 'effective', effect_applied_at = now() where employee_id = '${emp}';
+      set session_replication_role = origin;`);
+  };
+  const payable = async (claim: string) => (await admin<{ n: number }>(`select ((select count(*) from expense_payments where claim_id = '${claim}') + (select count(*) from payroll_export_lines where source_reference_id = '${claim}'))::int as n`))[0]!.n;
+
+  it("late exit: the same answer before and after processing, and a late report of an earlier cost still goes through", async () => {
+    const last = await day(-15);
+    const who = await leaver(last);
+    for (const offset of [-16, -15]) {
+      const x = await add(who.key, { expense_date: await day(offset) });
+      expect((await send(who.key, x)).stage).toBe("waiting_review");
+    }
+    await fails(add(who.key, { expense_date: await day(-13) }), /last day was/);
+    await processExit(who.emp, last);
+    expect((await admin<{ v: string }>(`select expense_date_problem('${who.emp}', '${await day(-13)}') as v`))[0]!.v).toMatch(/has left/);
+    expect((await admin<{ v: string | null }>(`select expense_date_problem('${who.emp}', '${await day(-16)}') as v`))[0]!.v).toBeNull();
+  });
+
+  it("late exit: a proposal, a cancelled exit and an exit closed by a rehire do not restrict a date", async () => {
+    const problem = async (emp: string, offset: number) => (await admin<{ v: string | null }>(`select expense_date_problem('${emp}', '${await day(offset)}') as v`))[0]!.v;
+    const who = await leaver(await day(-15));
+    expect(await problem(who.emp, -13)).toMatch(/last day/);
+    await db.seed(`set session_replication_role = replica; update employment_exits set status = 'cancelled', cancelled_at = now() where employee_id = '${who.emp}'; set session_replication_role = origin;`);
+    expect(await problem(who.emp, -13)).toBeNull();
+    // only a proposed correction: the approved last day still stands, the proposed one is ignored
+    const other = await leaver(await day(-15));
+    await db.seed(`set session_replication_role = replica;
+      insert into employment_exit_corrections (employee_id, company_id, exit_id, original_last_day, proposed_last_day, reason, prepared_by)
+        select employee_id, company_id, id, last_day, last_day + 5, 'Fictional: proposed only', '${U.hr}' from employment_exits where employee_id = '${other.emp}';
+      set session_replication_role = origin;`);
+    expect(await problem(other.emp, -13)).toMatch(/last day/);
+    // rehired: the exit is closed, the earlier period and the new one are valid, the days between are not
+    await db.seed(`set session_replication_role = replica;
+      update employment_exits set status = 'effective', effect_applied_at = now(), closed_by_rehire_at = now() where employee_id = '${other.emp}';
+      insert into employment_periods (employee_id, company_id, period_no, start_date, end_date, rehire_start_date, rehire_reason, rehired_by, annual_balance_at_rehire, recovery_balance_at_rehire, annual_balance_status)
+        values ('${other.emp}', '${CO.ae}', 1, '2024-01-01', '${await day(-15)}', '${await day(-2)}', 'Fictional return', '${U.hr}', 0, 0, 'none');
+      update employees set hire_date = '${await day(-2)}', termination_date = null, employment_status = 'active' where id = '${other.emp}';
+      set session_replication_role = origin;`);
+    expect(await problem(other.emp, -15)).toBeNull();
+    expect(await problem(other.emp, -13)).toMatch(/between two employments/);
+    expect(await problem(other.emp, -1)).toBeNull();
+    await fails(add(other.key, { expense_date: await day(-13) }), /between two employments/);
+  });
+
+  it("late exit: a corrected last day stops a pending expense at review, clearance, payment and payroll, and keeps it correctable", async () => {
+    const who = await leaver(await day(-10));
+    const pending = await add(who.key, { expense_date: await day(-13), amount: 31 });
+    await send(who.key, pending);
+    const toPay = await add(who.key, { expense_date: await day(-13), amount: 32 });
+    await send(who.key, toPay);
+    await review("mgr", toPay);
+    await clear("fin", toPay, { late_note: "Fictional: checked" });
+    expect(await stage(toPay.claim_id)).toBe("cleared");
+    const run = randomUUID();
+    await db.seed(`insert into payroll_export_runs (id, company_id, period_month, period_year, status, generated_by) values ('${run}', '${CO.ae}', 6, 2031, 'draft', '${U.hr}');
+      insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id) values ('${run}', '${who.emp}', 'reimbursement', 32, 'AED', 'reimbursement_claim', '${toPay.claim_id}')`);
+    // the approved last day is corrected to before both costs
+    await db.seed(`set session_replication_role = replica; update employment_exits set last_day = '${await day(-15)}' where employee_id = '${who.emp}'; set session_replication_role = origin;`);
+
+    await fails(review("mgr", pending), /last day was.*Return or withdraw/);
+    expect(await stage(pending.claim_id)).toBe("waiting_review");
+    await fails(db.seed(`update payroll_export_runs set status = 'approved' where id = '${run}'`), /dated outside/);
+    await fails(db.seed(`insert into payroll_run_exports (run_id) values ('${run}')`), /dated outside/);
+    await db.seed(`delete from payroll_export_lines where run_id = '${run}'`);
+    await fails(pay("fin", toPay.claim_id, 32, "LATE-1"), /outside the person's employment/);
+    await fails(db.seed(`insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, is_manual, source_reference_type, source_reference_id) values ('${run}', '${who.emp}', 'reimbursement', 32, 'AED', true, 'reimbursement_claim', '${toPay.claim_id}')`), /outside the person's employment/);
+    expect(await payable(toPay.claim_id)).toBe(0);
+    expect((await queue("fin")).includes(toPay.claim_id)).toBe(true);
+    expect((await view("fin", toPay.claim_id)).date_problem).toMatch(/last day/);
+
+    // return keeps everything; correcting the date lets it go again
+    await review("mgr", pending, "return", "Fictional: date is after the last day");
+    const back = await view(who.key, pending.claim_id);
+    expect(back).toMatchObject({ stage: "returned", has_receipt: true });
+    await rpc(U.fin, `expense_reopen($1,$2)`, [toPay.claim_id, "Fictional: last day corrected"]);
+    expect(await stage(toPay.claim_id)).toBe("waiting_finance");
+    const again = await rpc(U[who.key], `expense_save($1::jsonb)`, [JSON.stringify({ claim_id: pending.claim_id, version: back.version, kind: "internal", expense_date: await day(-16), amount: 31, category: "travel", purpose: back.purpose })]);
+    expect((await send(who.key, again)).stage).toBe("waiting_review");
+    expect((await admin<{ n: number }>(`select count(*)::int as n from reimbursement_claims where employee_id = '${who.emp}'`))[0]!.n).toBe(2);
+  });
+
+  // ---- a retry after a lost answer: the same key, and only an unchanged expense counts as the same attempt
+  const payload = (key: string, o: Json = {}) => ({ client_key: key, kind: "internal", expense_date: today, amount: 40, category: "travel", purpose: "Fictional retry", ...o });
+  const save = (p: Json) => rpc(U.emp, `expense_save($1::jsonb)`, [JSON.stringify(p)]);
+  const count = async (claim: string) => (await admin<{ n: number }>(`select count(*)::int as n from expense_events where claim_id = '${claim}'`))[0]!.n;
+
+  it("retry: a draft changed elsewhere is reported as different and left exactly as it is", async () => {
+    const first = payload(randomUUID());
+    const x = await save(first);
+    expect(await save(first)).toMatchObject({ claim_id: x.claim_id, replayed: true, same: true, stage: "draft" });
+    await save({ ...first, claim_id: x.claim_id, version: x.version, amount: 55, purpose: "Fictional retry changed" });
+    const before = await count(x.claim_id);
+    expect(await save(first)).toMatchObject({ replayed: true, same: false, saved: { amount: 55, purpose: "Fictional retry changed" } });
+    // a receipt added elsewhere is a difference too
+    const second = payload(randomUUID(), { amount: 41 });
+    const y = await save(second);
+    await save({ ...second, claim_id: y.claim_id, version: y.version, receipt_path: `${CO.ae}/${E.emp}/receipts/retry.pdf` });
+    expect(await save(second)).toMatchObject({ same: false });
+    expect(await count(x.claim_id)).toBe(before);
+    await fails(save({ ...first, claim_id: x.claim_id, version: x.version }), /changed since you opened it/);
+  });
+
+  it("retry: a sent expense answers the same screen once, and a returned one is never sent by the old screen", async () => {
+    const first = payload(randomUUID(), { amount: 42, purpose: "Fictional retry sent", receipt_path: `${CO.ae}/${E.emp}/receipts/sent.pdf` });
+    const x = await save(first);
+    await rpc(U.emp, `expense_submit($1,$2,null)`, [x.claim_id, x.version]);
+    const before = await count(x.claim_id);
+    expect(await save(first)).toMatchObject({ replayed: true, same: true, stage: "waiting_review" });
+    expect(await save({ ...first, claim_id: x.claim_id, version: x.version })).toMatchObject({ replayed: true, stage: "waiting_review" });
+    await fails(save({ ...first, claim_id: x.claim_id, version: x.version, amount: 43 }), /being reviewed/);
+    expect(await count(x.claim_id)).toBe(before);
+    await review("mgr", x, "return", "Fictional: which meeting");
+    expect(await save(first)).toMatchObject({ replayed: true, stage: "returned" });
+    await fails(save({ ...first, claim_id: x.claim_id, version: x.version }), /returned after you opened it/);
+    expect(await stage(x.claim_id)).toBe("returned");
+  });
 });

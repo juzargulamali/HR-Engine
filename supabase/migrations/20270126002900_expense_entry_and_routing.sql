@@ -199,6 +199,33 @@ create or replace function public.expense_can_enter_for_others() returns boolean
     or exists (select 1 from public.proj_projects pr where pr.status <> 'archived' and auth.uid() in (select public.expense_project_leads(pr.id))));
 $$;
 
+-- One decision on whether a cost date can stand for this person: why not, or null. It reads the employment records, not the account: an approved exit
+-- that is still current counts from its last day even before processing marks the person ended. A cancelled exit, one closed by a rehire and a
+-- correction that is only proposed do not. Dates are compared as entered; "today" elsewhere is the company's.
+create or replace function public.expense_date_problem(p_employee uuid, p_on date, p_known_only boolean default false) returns text language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare e public.employees%rowtype; v_last date;
+begin
+  select * into e from public.employees where id = p_employee;
+  if e.id is null or p_on is null then return null; end if;
+  if exists (select 1 from public.employment_periods p where p.employee_id = e.id and p_on between p.start_date and p.end_date) then return null; end if;
+  -- p_known_only: for money already in the process, where "no last day recorded" is not evidence that the date was outside employment
+  if e.employment_status = 'terminated' and not (p_known_only and e.termination_date is null) then
+    if public.expense_employed_on(e.id, p_on) then return null; end if;
+    return case when e.termination_date is null then 'This person has left and no last day is recorded. HR records it first.'
+                else format('This person has left. Choose a date within their employment (%s to %s).', to_char(e.hire_date, 'DD Mon YYYY'), to_char(e.termination_date, 'DD Mon YYYY')) end;
+  end if;
+  select max(x.last_day) into v_last from public.employment_exits x
+   where x.employee_id = e.id and x.status in ('scheduled', 'effective') and x.cancelled_at is null and x.closed_by_rehire_at is null and x.last_day < p_on;
+  if v_last is not null then
+    return format('This person''s last day was %s. Choose a date within their employment.', to_char(v_last, 'DD Mon YYYY'));
+  end if;
+  if p_on < e.hire_date and exists (select 1 from public.employment_periods p where p.employee_id = e.id and p.start_date <= p_on) then
+    return 'That date falls between two employments of this person. Choose a date within one of them.';
+  end if;
+  return null;
+end;
+$$;
+
 -- Why this cost of this person cannot be put on this job by this signed-in person, or null when it can. One rule for the preview and for saving.
 create or replace function public.expense_job_problem(p_actor uuid, p_employee uuid, p_project uuid, p_on date) returns text
 language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -206,11 +233,8 @@ declare e public.employees%rowtype; v_company uuid; v_lead boolean := false;
 begin
   select * into e from public.employees where id = p_employee and deleted_at is null;
   if e.id is null then return 'That person was not found.'; end if;
-  -- a cost entered after somebody left has to be from a day they were employed
-  if e.employment_status = 'terminated' and not public.expense_employed_on(e.id, p_on) then
-    return case when e.termination_date is null then 'This person has left and no last day is recorded. HR records it first.'
-                else format('This person has left. Choose a date within their employment (%s to %s).', to_char(e.hire_date, 'DD Mon YYYY'), to_char(e.termination_date, 'DD Mon YYYY')) end;
-  end if;
+  -- a cost has to be from a day they were employed
+  if public.expense_date_problem(e.id, p_on) is not null then return public.expense_date_problem(e.id, p_on); end if;
   if p_project is not null then
     select company_id into v_company from public.proj_projects where id = p_project;
     v_lead := p_actor in (select public.expense_project_leads(p_project));
@@ -411,6 +435,31 @@ $$;
 
 -- ------------------------------------------------------------------------------------------------ entry
 -- Creates or changes one expense (draft, or one that was returned). Retry-safe on p.client_key; a change needs the version the person was looking at.
+-- Is what a screen is sending exactly what is stored? A retry may only be treated as the same attempt on this evidence, never on a version it has just
+-- been told. A first attempt (no claim id) must match the receipt too; an edit that sends no file keeps the stored one.
+create or replace function public._exp_same(i public.expense_items, p jsonb) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select (i.orig_amount, i.orig_currency, i.expense_date, i.paid_by, i.kind, i.purpose, i.category, i.missing_receipt_reason)
+         is not distinct from
+         (nullif(p ->> 'amount', '')::numeric(14,3),
+          coalesce(upper(nullif(btrim(coalesce(p ->> 'currency', '')), '')), (select c.default_currency from public.companies c where c.id = i.company_id))::text,
+          nullif(p ->> 'expense_date', '')::date, coalesce(nullif(p ->> 'paid_by', ''), 'employee'), p ->> 'kind',
+          nullif(btrim(coalesce(p ->> 'purpose', '')), ''), coalesce(nullif(btrim(coalesce(p ->> 'category', '')), ''), 'other'),
+          nullif(btrim(coalesce(p ->> 'missing_receipt_reason', '')), ''))
+     and (p ->> 'kind' = 'internal' or (i.project_id is not distinct from nullif(p ->> 'project_id', '')::uuid
+          and i.job_reference is not distinct from case when nullif(p ->> 'project_id', '') is null then nullif(btrim(coalesce(p ->> 'job_reference', '')), '') end))
+     and (i.original_required or not coalesce((p ->> 'original_required')::boolean, false))
+     and (i.employee_id = coalesce(nullif(p ->> 'employee_id', '')::uuid, (select e.id from public.employees e where e.user_id = auth.uid() and e.deleted_at is null limit 1))
+          or nullif(p ->> 'claim_id', '') is not null)
+     and ((nullif(p ->> 'receipt_path', '') is null and nullif(p ->> 'claim_id', '') is not null)
+          or nullif(p ->> 'receipt_path', '') is not distinct from (select l.receipt_file_path from public.reimbursement_claim_lines l where l.claim_id = i.claim_id order by l.line_no limit 1))
+$$;
+
+-- What a retry is told about the expense its attempt already made.
+create or replace function public._exp_replay(i public.expense_items, p jsonb) returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object('claim_id', i.claim_id, 'version', i.version, 'stage', i.stage, 'replayed', true, 'same', public._exp_same(i, p),
+    'saved', jsonb_build_object('amount', i.orig_amount, 'currency', i.orig_currency, 'expense_date', i.expense_date, 'purpose', i.purpose))
+$$;
+
 create or replace function public.expense_save(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -442,10 +491,8 @@ begin
   perform public._exp_require_session();
   select * into v_self from public.employees where user_id = v_uid and deleted_at is null limit 1;
   if v_claim is null and v_key is not null then
-    select claim_id into v_claim from public.expense_items where recorded_by = v_uid and client_key = v_key;
-    if v_claim is not null then
-      return (select jsonb_build_object('claim_id', claim_id, 'version', version, 'stage', stage, 'replayed', true) from public.expense_items where claim_id = v_claim);
-    end if;
+    select * into i from public.expense_items where recorded_by = v_uid and client_key = v_key;
+    if i.claim_id is not null then return public._exp_replay(i, p); end if;
   end if;
 
   if v_claim is not null then
@@ -453,8 +500,18 @@ begin
     if i.claim_id is null then raise exception 'That expense was not found.' using errcode = 'P0002'; end if;
     select * into e from public.employees where id = i.employee_id;
     if not (v_uid = i.recorded_by or v_uid = e.user_id) then raise exception 'That expense was not found.' using errcode = 'P0002'; end if;
-    if i.stage not in ('draft', 'returned') then raise exception 'This expense is being reviewed, so it cannot be changed. Withdraw it first.' using errcode = '23514'; end if;
-    if nullif(p ->> 'version', '')::int is distinct from i.version then raise exception 'This expense changed since you opened it. Reload and try again.' using errcode = 'P0001'; end if;
+    if i.stage not in ('draft', 'returned') then
+      -- the same screen sent again after its answer was lost: nothing to write, and it is told where the expense now stands
+      if i.stage in ('waiting_confirmation', 'held_job', 'waiting_review', 'waiting_finance', 'waiting_founder', 'cleared')
+         and nullif(p ->> 'version', '')::int is not distinct from i.version and public._exp_same(i, p) then
+        return public._exp_replay(i, p);
+      end if;
+      raise exception 'This expense is being reviewed, so it cannot be changed. Withdraw it first.' using errcode = '23514';
+    end if;
+    if nullif(p ->> 'version', '')::int is distinct from i.version then
+      raise exception '%', case when i.stage = 'returned' then 'This expense was returned after you opened it. Open it to read why before sending it again. Nothing was saved.'
+                                else 'This expense changed since you opened it. Open the current version and try again. Nothing was saved.' end using errcode = 'P0001';
+    end if;
   else
     select * into e from public.employees where id = coalesce(nullif(p ->> 'employee_id', '')::uuid, v_self.id) and deleted_at is null;
     if e.id is null then raise exception 'No employee record is linked to this expense.' using errcode = '23514'; end if;
@@ -568,8 +625,8 @@ begin
   if i.claim_id is null or not (auth.uid() = i.recorded_by or auth.uid() = e.user_id) then raise exception 'That expense was not found.' using errcode = 'P0002'; end if;
   if i.stage not in ('draft', 'returned') then return jsonb_build_object('stage', i.stage, 'replayed', true); end if;
   if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Check the current details and try again.' using errcode = 'P0001'; end if;
-  if e.employment_status = 'terminated' and not public.expense_employed_on(e.id, i.expense_date) then
-    raise exception 'This person has left, and the date of this cost is outside their employment. Check the date.' using errcode = '23514';
+  if public.expense_date_problem(e.id, i.expense_date) is not null then
+    raise exception '% Nothing was sent.', public.expense_date_problem(e.id, i.expense_date) using errcode = '23514', hint = 'expense_outside_employment';
   end if;
   if not exists (select 1 from public.reimbursement_claim_lines where claim_id = p_claim and receipt_file_path is not null) and coalesce(length(i.missing_receipt_reason), 0) < 3 then
     raise exception 'Add the receipt, or say why there is none.' using errcode = '23514';
@@ -597,6 +654,23 @@ begin
   return jsonb_build_object('stage', v_stage, 'replayed', false);
 end;
 $$;
+
+-- A date that stopped being valid after sending (a last day recorded or corrected) stops the next step forward, whichever call makes it. Return, reject,
+-- withdraw and Finance reopening stay open, so the draft, receipt, reason and history are kept and somebody can put it right.
+create or replace function public.expense_date_guard() returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare v text;
+begin
+  if new.stage is not distinct from old.stage or new.stage not in ('waiting_confirmation', 'held_job', 'waiting_review', 'waiting_finance', 'waiting_founder', 'cleared')
+     or (old.stage = 'cleared' and new.stage = 'waiting_finance') then
+    return new;
+  end if;
+  v := public.expense_date_problem(new.employee_id, new.expense_date, true);
+  if v is null then return new; end if;
+  raise exception '% Nothing was changed. Return or withdraw it so that the date can be corrected.', v using errcode = '23514', hint = 'expense_outside_employment';
+end;
+$$;
+drop trigger if exists expense_date_guard on public.expense_items;
+create trigger expense_date_guard before update of stage on public.expense_items for each row execute function public.expense_date_guard();
 
 create or replace function public.expense_withdraw(p_claim uuid) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -740,7 +814,7 @@ revoke all on function public._exp_writing(), public._exp_open(), public._exp_re
 revoke all on function public.expense_person_ok(uuid), public.expense_is_finance(uuid, uuid), public.expense_project_leads(uuid), public.expense_may_use_job(uuid, uuid, date),
   public.expense_operational(uuid), public.expense_clearers(uuid), public.expense_possible_duplicates(uuid),
   public.expense_job_problem(uuid, uuid, uuid, date), public.expense_finance_acts(uuid, uuid), public.expense_participants(uuid), public.expense_founder_deciders(uuid), public._exp_bump(uuid),
-  public.expense_offline_payer(uuid), public.expense_employed_on(uuid, date), public.expense_confirmers(uuid) from public, anon, authenticated;
+  public.expense_offline_payer(uuid), public.expense_employed_on(uuid, date), public._exp_same(public.expense_items, jsonb), public._exp_replay(public.expense_items, jsonb), public.expense_date_problem(uuid, date, boolean), public.expense_date_guard(), public.expense_confirmers(uuid) from public, anon, authenticated;
 revoke all on function public.expense_claim_delete_guard(), public.expense_no_legacy_step() from public, anon, authenticated;
 revoke all on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() from public, anon;
 grant execute on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() to authenticated;

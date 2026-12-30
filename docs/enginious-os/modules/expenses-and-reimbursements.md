@@ -82,7 +82,7 @@ Lists, the approvals page, the expense page, history notes and notices show only
 * A person, payment method or file name the sheet gives but the screen cannot match stays **pending**, with the sheet's words shown and a control in the row. It is never filled with a default. Shared values fill only blank cells.
 * Two different files with one name are both kept; the row says which is its own.
 * Each row is checked against the job and person allowed on **its own expense date** (`expense_row_problem`). After an edit the matches, route and permissions are read again by themselves; Send waits for that. Send reads them once more, and if anything differs from what was shown it says so and sends nothing.
-* After a lost response the screen reads which rows are already saved and shows them as sent; pressing Send again does not enter them twice. A file already uploaded for a row is reused. It is removed only when the row is dropped, given another file or the import is discarded, and nothing refers to it (`expense_discard_upload`).
+* After a lost response the screen reads which rows are already saved and shows them as sent; pressing Send again does not enter them twice. A claim version read back from the server is used for display only: a resend carries only a version this screen's own save returned, so a row changed or returned meanwhile is refused and the row links to the saved expense. A file already uploaded for a row is reused. It is removed only when the row is dropped, given another file or the import is discarded, and nothing refers to it (`expense_discard_upload`).
 * Totals use each currency's own decimals (KWD 1.001 + 2.002 = KWD 3.003) and never add currencies together.
 * After reloading a saved batch, files not yet sent must be chosen again (they stay on the device).
 
@@ -117,7 +117,7 @@ Every action below takes the expense version shown on screen where it has one, a
 ### The person shown is the person saved (EXP-04)
 
 * A saved claim never changes person: `expense_save` takes the employee from the stored row. The form therefore fixes **Entering for** once a draft exists, or may exist after a lost answer, and offers **Open the saved draft** or **Start a separate entry** (blank, for Myself, new keys; the draft keeps its details and receipt).
-* After a lost answer the retry uses the same key: the current details are written to the draft it finds, then that version is sent (`saveExpense`).
+* After a lost answer the retry uses the same key and recovers only the same attempt. The database compares what the screen sends with what is stored (`_exp_same`: amount, currency, date, payer, job, purpose, category, reason, person, receipt). Unchanged: a draft is sent once, and a sent expense is reported as sent. Different, returned, rejected or withdrawn: nothing is written or sent, the typed values stay on screen, and **Open the saved expense (new tab)** is offered; the person reads the current version there and sends from it. A version that moved is refused in the same way, with its own wording for a returned expense.
 * A search result that arrives after another choice, a changed query or a new entry is ignored; Submit waits for a search in progress; a successful send returns the form to Myself.
 * Editing a saved or returned claim names whose it is.
 
@@ -127,7 +127,15 @@ Every action below takes the expense version shown on screen where it has one, a
 * No account or access is restored and nobody is rehired. The employee stays the payee; a direct reimbursement with proof pays them.
 * Dates: a cost of a person whose employment has ended must fall within it (`expense_employed_on`, the corrected last day included, and earlier periods closed by a rehire). The job and short-notice rules are unchanged.
 * Who records it: the queue, notice and reminder go to the recorder while their account is active (otherwise company Finance). The button and the database also accept company Finance while the recorder is active.
-* Exit processing: entry does not wait for it, confirmation does (the account must be deactivated). The within-employment date check applies once processing has marked the employee ended; until then they are an ordinary employee to the save, and the date is not checked again at confirmation or clearance (read from source).
+* Exit processing: entry does not wait for it, the former payer's confirmation does (the account must be deactivated).
+
+### The date of a cost against employment (PEOPLE-14, EXP-04, EXP-09)
+
+* One function, `expense_date_problem` (row 117). A date inside a recorded employment period is fine. A scheduled or effective exit that is not cancelled or closed by a rehire limits dates to its last day **even while processing is overdue** and the account is still active. A proposed, cancelled or rehire-closed exit limits nothing. A date in the gap before a rehire is refused. The submission date does not matter: an earlier cost may be reported late.
+* Checked at save, preview and import (`expense_job_problem`), at Submit, at every forward stage (trigger `expense_date_guard`), at direct payment, and on payroll lines, run progress and run files (row 118). So an approved correction of the last day also stops an item already in the process. Return, Reject, Withdraw and Finance reopening stay open; the draft, receipt, reason and history are kept.
+* After sending, only a date **known** to be outside employment blocks. A person marked as left with no recorded last day still cannot have a new cost saved or sent, but money already cleared stays payable.
+* Already paid or sent history is never changed. Finance sees **Check the date** on a cleared item, and the report and claim position say the date is outside employment.
+* Limits: a former payer's item waiting for confirmation whose date becomes invalid, where the recorder's account is inactive, has no one who can withdraw it; company Finance cannot either. A paid item keeps its flag while the mismatch exists (there is no dismiss). Saving a draft without changing its date succeeds; Submit refuses.
 * Limits: spreadsheet import does not offer former employees, so their rows are held and are entered on the form. A PM may enter for them only on a job that PM leads (the existing short-notice rule); Finance within its company.
 
 

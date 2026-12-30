@@ -52,7 +52,7 @@ const expenseSchema = z.object({
   receipt: receiptSchema.nullish(), receiptPath: z.string().max(500).nullish(), sharedReceipt: z.boolean().optional(), linkedClaimId: z.string().uuid().nullish(),
 });
 export type ExpenseInput = z.input<typeof expenseSchema>;
-export type ExpenseResult = { error: string | null; claimId: string | null; version: number | null; stage: string | null; duplicate?: boolean; receiptPath?: string | null; startAgain?: boolean; uncertain?: boolean };
+export type ExpenseResult = { error: string | null; claimId: string | null; version: number | null; stage: string | null; duplicate?: boolean; receiptPath?: string | null; startAgain?: boolean; uncertain?: boolean; conflict?: string };
 
 /** Reads an uploaded file back from private storage before anything refers to it. The path is rebuilt from the signed-in person, never taken from the browser. */
 async function storedUpload(receipt: z.infer<typeof receiptSchema>): Promise<{ path: string; sha: string | null; error: null } | { path: null; sha: null; error: string; startAgain?: boolean }> {
@@ -97,6 +97,18 @@ export async function discardBatch(batch: string, version: number): Promise<{ er
   return { error: null };
 }
 
+type Saved = { claim_id: string; version: number; stage: string; replayed?: boolean; same?: boolean; saved?: { amount: number; currency: string; expense_date: string; purpose: string | null } };
+
+/** What an earlier attempt saved, in words, when it is not what is on screen (or a decision has been taken on it since). */
+function savedElsewhere(found: Saved): string {
+  const s = found.saved;
+  const what = s ? `${s.currency} ${s.amount}, dated ${s.expense_date}${s.purpose ? `, “${s.purpose}”` : ""}` : "";
+  if (found.stage === "returned") return "This was already saved and sent, and has since been returned. Nothing on this screen was saved or sent. Open it to read why, then send it again from there.";
+  if (found.stage === "rejected" || found.stage === "withdrawn") return `This was already saved and has since been ${found.stage}. Nothing on this screen was saved or sent. Open it to check.`;
+  if (found.stage === "draft") return `An earlier attempt is saved as a draft with different details: ${what}. Nothing was changed or sent. Open it to check, then send it from there.`;
+  return `This was already sent with different details: ${what}. Nothing on this screen was saved. Open it to check.`;
+}
+
 /** One button: the expense is saved (retry-safe on its client key) and sent. A refusal at sending leaves the saved draft, which the next press reuses. */
 export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
   const none = { claimId: raw.claimId ?? null, version: raw.version ?? null, stage: null };
@@ -112,7 +124,7 @@ export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
     path = stored.path;
     sha = stored.sha;
   }
-  const write = (claimId: string | null, version: number | null) => run<{ claim_id: string; version: number; stage: string; replayed?: boolean }>("expense_save", {
+  const write = (claimId: string | null, version: number | null) => run<Saved>("expense_save", {
     p: {
       claim_id: claimId, version, client_key: d.clientKey, employee_id: d.employeeId ?? null, kind: d.kind, project_id: d.projectId ?? null,
       job_reference: d.jobReference ?? null, expense_date: d.expenseDate, amount: d.amount, currency: d.currency, category: d.category ?? null, purpose: d.purpose ?? null,
@@ -120,14 +132,14 @@ export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
       receipt_path: path, receipt_sha256: sha, batch_id: d.batchId ?? null, shared_receipt: d.sharedReceipt ? "true" : null, linked_claim_id: d.linkedClaimId ?? null,
     },
   });
-  let saved = await write(d.claimId ?? null, d.version ?? null);
-  // The same key found the draft of an attempt whose answer was lost: what is on screen now is written to it before it is sent. Its person does not change.
-  if (!d.claimId && saved.data?.replayed && ["draft", "returned"].includes(saved.data.stage)) {
-    const draft = saved.data;
-    saved = await write(draft.claim_id, draft.version);
-    if (!saved.data) return { claimId: draft.claim_id, version: draft.version, stage: "draft", receiptPath: path, error: refusal(saved.error) };
+  const saved = await write(d.claimId ?? null, d.version ?? null);
+  // The same key found the expense an earlier attempt made and its answer was lost. It goes on only if it is exactly what is on screen; the version
+  // just read is no proof the person saw it. Otherwise nothing is written or sent, and they open what was saved.
+  const found = saved.data;
+  if (!d.claimId && found?.replayed && (!found.same || ["returned", "rejected", "withdrawn"].includes(found.stage))) {
+    return { ...none, receiptPath: path, stage: found.stage, error: savedElsewhere(found), conflict: found.claim_id };
   }
-  if (!saved.data) return { ...none, error: refusal(saved.error), receiptPath: path, uncertain: !(saved.error && databaseAnswered(saved.error)) };
+  if (!saved.data) return { ...none, error: refusal(saved.error), receiptPath: path, uncertain: !(saved.error && databaseAnswered(saved.error)), conflict: d.claimId && saved.error?.code === "P0001" ? d.claimId : undefined };
   const at = { claimId: saved.data.claim_id, version: saved.data.version, receiptPath: path };
   if (!["draft", "returned"].includes(saved.data.stage)) { refresh(at.claimId); return { ...at, stage: saved.data.stage, error: null }; }
   const sent = await run<{ stage: string }>("expense_submit", { p_claim: at.claimId, p_version: at.version, p_duplicate_reason: d.duplicateReason ?? null });

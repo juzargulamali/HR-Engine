@@ -22,7 +22,7 @@ export type ExpenseDetail = ExpenseRow & {
   company_currency: string; recorded_by: string | null; incurred_by: string | null; project_id: string | null; job_reference: string | null;
   missing_receipt_reason: string | null; receipt_exception_note: string | null; has_receipt: boolean; can_view_receipt: boolean;
   original_required: boolean; original_received_at: string | null; fx: { rate: number; source: string; date: string } | null;
-  duplicate_reason: string | null; duplicates: number; actual_match?: boolean; confirmed_note: string | null; allocations: ExpenseAllocation[];
+  date_problem?: string | null; duplicate_reason: string | null; duplicates: number; actual_match?: boolean; confirmed_note: string | null; allocations: ExpenseAllocation[];
   events: { at: string; who: string | null; action: string; note: string | null; version: number }[];
   payments: { id: string; paid_on: string; amount: number; currency: string; reference: string; payee: string; reversed_at: string | null; reversal_reason: string | null }[];
   evidence: { id: string; note: string; added_by: string | null; added_at: string; resolved_at: string | null; resolution: string | null }[];
