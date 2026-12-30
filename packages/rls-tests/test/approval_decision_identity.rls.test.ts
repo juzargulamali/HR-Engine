@@ -7,6 +7,7 @@ import { RlsTestDatabase } from "../src/harness";
 import { COMPANY_AE, COMPANY_OTHER, H, createRecoveryFixtures, plusSeconds, type Person } from "../src/recoveryFixtures";
 import { ALSO_HR_ADMIN, decidePayrollStep, MARK_PAYROLL_RUN_CHECKED } from "../src/payrollFixtures";
 import { CONFIRM_ANNUAL_BALANCES_SQL } from "../src/leaveConfirmFixtures";
+import { allowUnclassifiedClaims } from "../src/legacyClaims";
 
 // R0A approval integrity (audit FOUND-01 and NEW-V3): 20270126000200_approval_decision_identity.sql and the owner pack r0a_*.sql.
 // Everything here is fictional. Part 1 runs on a database with every migration applied. Part 2 builds the database as it stood BEFORE
@@ -359,6 +360,7 @@ describe.each(STARTING_STATES)("R0A: an approval is decided only by an identifie
     }
     await db.seed(readFileSync(path.join(REPO, "supabase/tests/grant-authenticated-access.sql"), "utf8"));
     await db.applyMigration("20270119000300_employee_private_columns_restrict.sql");
+    await allowUnclassifiedClaims(db);
   }
   const deductions = (requestId: string) =>
     t.admin<{ amount: number; created_by: string }>(`select amount_days::float8 as amount, created_by from leave_ledger where reference_id = '${requestId}' and entry_type = 'deduction'`);

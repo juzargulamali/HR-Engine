@@ -8,7 +8,7 @@ import { failing, fakeSupabase, row, rows, type FakeResult } from "@/test/fake-s
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/reimbursements", redirect: vi.fn() }));
-vi.mock("./new-claim-form", () => ({ NewClaimForm: ({ defaultCurrency }: { defaultCurrency: string }) => <form data-currency={defaultCurrency}>Start claim</form> }));
+vi.mock("./expense-form", () => ({ ExpenseForm: ({ defaultCurrency }: { defaultCurrency: string }) => <form data-currency={defaultCurrency}>Add expense</form> }));
 vi.mock("./delete-draft-claim-button", () => ({ DeleteDraftClaimButton: () => null }));
 vi.mock("@/components/workspace/list-memory", () => ({ RememberList: () => null }));
 
@@ -42,18 +42,18 @@ describe("My reimbursements", () => {
     tables = { ...tables, reimbursement_claims: failing() };
     const html = await render();
     expect(html).toContain("Could not load your claims");
-    expect(html).not.toContain("No claims yet");
+    expect(html).not.toContain("No earlier claims");
   });
   it("a failed company read never pre-fills a made-up AED", async () => {
     tables = { ...tables, companies: failing() };
     const html = await render();
     expect(html).toContain("Could not load your company");
     expect(html).not.toContain('data-currency="AED"');
-    expect(html).not.toContain("Start claim");
+    expect(html).not.toContain("data-currency");
   });
   it("a successful read with no claims still says so", async () => {
     tables = { ...tables, reimbursement_claims: rows([]) };
-    expect(await render()).toContain("No claims yet");
+    expect(await render()).toContain("No earlier claims");
   });
 });
 

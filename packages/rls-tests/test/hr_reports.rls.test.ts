@@ -82,7 +82,7 @@ describe("row 111: reports and statements", () => {
     expect(new Set([...first.rows, ...second.rows].map((r: Json) => r.date)).size).toBe(34);
     // 34 claims of 1..34 (595): number 1 was rejected, number 2 is waiting, the other 32 are approved (592) and none is on a payroll run yet
     const byGroup = (r: Json) => Object.fromEntries((r.totals as Json[]).map((t) => [`${t.currency} ${t.group}`, Number(t.values.amount)]));
-    const expected = { "AED approved, not yet on payroll": 592, "AED waiting for a decision": 2, "AED rejected, not payable": 1 };
+    const expected = { "AED approved, not yet on an approved payroll run": 592, "AED waiting for a decision": 2, "AED rejected, not payable": 1 };
     expect([byGroup(first), byGroup(second)]).toEqual([expected, expected]); // every page carries the totals of all rows
     expect([592 + 2 + 1, (first.totals as Json[]).filter((t) => !t.pending).length]).toEqual([595, 2]);
     const loans = (await report(U.fin!, "loans")).rows[0];
@@ -109,7 +109,7 @@ describe("row 111: reports and statements", () => {
       set local session_replication_role = origin; commit;`);
     const r = (await report(U.hr!, "reimbursements", {}, "screen", 200, 0, "2028-01-01", "2028-01-31")) as Json;
     const rows = Object.fromEntries((r.totals as Json[]).map((t) => [`${t.currency} ${t.group}`, Number(t.values.amount)]));
-    expect(rows).toMatchObject({ "USD approved, on payroll": 40, "USD approved, not yet on payroll": 25, "USD cancelled, not payable": 9 });
+    expect(rows).toMatchObject({ "USD approved, on an approved payroll run": 40, "USD approved, not yet on an approved payroll run": 25, "USD cancelled, not payable": 9 });
     expect(Object.keys(rows).some((k) => k.startsWith("AED approved"))).toBe(false);
 
 

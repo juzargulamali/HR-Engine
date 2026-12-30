@@ -38,3 +38,9 @@ export function effectivePayment(l: PayLine, def: PaymentDefault): { via: PaidVi
 
 /** True when the line takes the default for the source (it sets no source of its own). */
 export const followsDefault = (l: PayLine, def: PaymentDefault) => def.via !== "" && l.paid_via === "";
+
+/** A receipt, or "a separate purchase", was answered for one method and one payer. When a line's actual method or payer changes, the answer goes. */
+export function keepChoice<T extends PayLine & { claim_id: string }>(was: PayLine, wasDef: PaymentDefault, is: T, isDef: PaymentDefault): T {
+  const a = effectivePayment(was, wasDef), b = effectivePayment(is, isDef);
+  return a.via === b.via && a.by === b.by ? is : { ...is, claim_id: "" };
+}

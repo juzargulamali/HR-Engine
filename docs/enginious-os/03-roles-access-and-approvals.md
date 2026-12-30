@@ -625,3 +625,7 @@ Detail and sources: [`modules/people-hr.md`](./modules/people-hr.md) section 22.
 | See items needing attention (missing calendar, nobody able to act, overdue, urgent) | the responsible HR or Finance, or a CEO or CTO, in their own scope | `hr_attention_items` (row 114) |
 
 Cover is by role: no account gets a role or a fallback automatically. A CEO or CTO covering HR or Finance needs that role or the existing explicit grant.
+
+## Expenses (Round B, draft PR #153, 30 December 2026)
+
+Expense review is decided from current facts, not an approval row: project manager or reporting manager, then an independent Finance person (never the payer, recorder, checker or preparer of that expense). A CEO or CTO limited to no company or country may act as Finance on one expense only when HR or company Finance names them until a date; no title alone grants it. Settlement reopening is Finance only. A delegated expense that nobody can confirm, correct or withdraw, whose date is outside employment, is rejected with a reason by active Finance of the claim's company with no part in it (`expense_resolve_stranded`, EXP-34); recording an offline confirmation does not give this. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.

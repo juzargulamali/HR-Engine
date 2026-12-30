@@ -4,12 +4,13 @@ import { z } from "zod";
 import { canManageLetters, canViewEmployeeDocuments, canViewIdentityDocuments, canViewInsurance, isFinance, isHrAdmin } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
-import { msLookup, msOpen, type HrBucket } from "@/lib/m365/hr-private";
+import { companyOfPath, msLookup, msOpen, type HrBucket } from "@/lib/m365/hr-private";
+import { expenseRpc } from "@/lib/expenses/data";
 
 /** How long a document link works after it is issued. Long enough to open the file, short enough that a copied link is soon useless. */
 const DOCUMENT_LINK_SECONDS = 60;
 
-const input = z.object({ store: z.enum(["employee", "identity", "letter", "insurance", "receipt"]), documentId: z.string().uuid() });
+const input = z.object({ store: z.enum(["employee", "identity", "letter", "insurance", "receipt", "expense", "expense-proof"]), documentId: z.string().uuid() });
 const NOT_AVAILABLE = "This document is not available to you, or it no longer exists.";
 
 export type DocumentLinkResult = { url: string; error: null } | { url: null; error: string };
@@ -43,6 +44,20 @@ export async function openDocumentLink(store: string, documentId: string): Promi
     const inMs = await microsoftCopy("letters", letter.file_path, subject!.company_id);   // authorised just above; Microsoft first, and an unreadable answer is never "read Supabase instead"
     if (inMs) return inMs;
     const { data: link, error: linkError } = await supabase.storage.from("letters").createSignedUrl(letter.file_path, DOCUMENT_LINK_SECONDS);
+    if (linkError || !link?.signedUrl) return { url: null, error: "The file link could not be made. Try again." };
+    return { url: link.signedUrl, error: null };
+  }
+  if (parsed.data.store === "expense" || parsed.data.store === "expense-proof") {
+    // An expense's receipt for whoever may see it (claimant, the person who entered it, Finance, a reviewer of an unsplit cost): the database decides, by claim.
+    // A proof of payment or later evidence is named by its own record; only those who see the whole expense get it.
+    const { data: path, error: pathError } = parsed.data.store === "expense-proof"
+      ? await expenseRpc(supabase, "expense_proof_path", { p_id: parsed.data.documentId })
+      : await expenseRpc(supabase, "expense_receipt_path", { p_claim: parsed.data.documentId });
+    if (pathError) return { url: null, error: "The file could not be loaded. Try again." };
+    if (typeof path !== "string" || !path) return { url: null, error: NOT_AVAILABLE };
+    const inMs = await microsoftCopy("receipts", path, companyOfPath(path));
+    if (inMs) return inMs;
+    const { data: link, error: linkError } = await supabase.storage.from("receipts").createSignedUrl(path, DOCUMENT_LINK_SECONDS);
     if (linkError || !link?.signedUrl) return { url: null, error: "The file link could not be made. Try again." };
     return { url: link.signedUrl, error: null };
   }

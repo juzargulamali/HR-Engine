@@ -11,6 +11,16 @@ export function claimPayrollText(position: ClaimPosition | undefined, failed: bo
   switch (position.payroll_position) {
     case "not_on_a_run":
       return "Approved. Not on a payroll run yet.";
+    case "paid_directly":
+      return "Cleared and reimbursed directly. It is not on payroll.";
+    case "company_card":
+      return "Cleared. Paid by company card, so nothing is owed to you.";
+    case "company_bill":
+      return "Cleared. Billed to the company, so nothing is owed to you. Paying the supplier is not tracked here.";
+    case "advance":
+      return "Cleared. Paid from a cash advance, so nothing is owed to you.";
+    case "outside_employment":
+      return "Cleared, but the date is outside employment, so it is not paid. Finance reopens and returns it.";
     case "on_a_run_not_sent":
       return `Approved. Included in the ${period(position)} payroll run (${(position.run_status ?? "").replace(/_/g, " ") || "status unknown"}, not sent yet).`;
     case "on_a_sent_run":
@@ -23,5 +33,10 @@ export function claimPayrollText(position: ClaimPosition | undefined, failed: bo
 export const CLAIM_POSITION_SHORT: Record<string, string> = {
   not_on_a_run: "Not on a run",
   on_a_run_not_sent: "On a run, not sent",
+  paid_directly: "Reimbursed directly",
+  company_card: "Company card",
+  company_bill: "Billed to the company",
+  advance: "From an advance",
+  outside_employment: "Held: date outside employment",
   on_a_sent_run: "On a sent run (not proof of payment)",
 };

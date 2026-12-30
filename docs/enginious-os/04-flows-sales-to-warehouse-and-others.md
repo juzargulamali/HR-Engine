@@ -128,6 +128,7 @@ Screen: `/projects/[id]/budget` (PM, Finance, view grantees); Finance inbox `/fi
 | B4 | Additions | `pbx_request_addition`, `pbx_revise_budget` | Needs an approved original first |
 | B5 | Funding | `pbx_record_funding` (instalments, `is_advance`), `pbx_reverse_funding` | Finance declares; reversible with a reason; card allocations are not advances |
 | B6 | Actual expenses | `pbx_start_actuals`, `pbx_save_actuals_draft`, `pbx_submit_actuals`, `pbx_decide_actuals`, `pbx_return_approved_actuals` | Same independence and routing; "paid via" per line (advance, company card, direct, personal, existing claim). An existing-claim line counts as expense but sits outside every balance |
+| B6a | Advance receipt on a line | `expense_advance_receipts`, `expense_actual_link_guard` (rows 117-119, draft) | The writer names the receipt of an advance line or says it is separate; the project counts the spend once |
 | B7 | Settlement | `pbx_record_receipts`, `pbx_confirm_receipts`, `pbx_record_payment` (money returned or reimbursed), `pbx_close_settlement`, `pbx_reopen_settlement`; figures from `pbx_settlement_summary` | **Advance to return**: advance balance = advances given minus advance-funded actuals minus returned. Close only when actuals are approved, receipts received (or an exception with reason, and independently confirmed on the executive route), every advance balance is zero, no reimbursement outstanding, nothing awaiting a decision |
 | B8 | My Day | `pbx_inbox`, `pbx_decisions_waiting_count` | Deciders see budgets/final expenses/settlements waiting (`budgets`); the PM sees returned budgets (`budget-projects`); what a person submitted waits under "Waiting on others". Finance needs no Projects access |
 
@@ -655,3 +656,7 @@ Hire (contract notice and probation recorded) → resignation or confidential te
 **Round B interface.** A waiting item is: kind, subject id, current step, eligible holders (names and role), step start, submitted time, and whether the viewer can act (`leave_hr_final_waiting`, `_leave_waiting_state`). Reminders write one `hr_reminder_log` row per item and stage. Claim routing is unchanged.
 
 **Correction pass (rows 114, 115).** Attendance: a harmful change → one proposal and notice → employee confirms or disputes → review if needed → HR applies (or withdraws). Payroll: HR prepares → Finance settles each first salary with no earlier approved payroll (check, or evidence of earlier payment where history is missing) → forwards → CEO or CTO approves → Finance marks sent (sent is not paid). Reminders: `/api/cron/record-reminders` (off by default, unscheduled) → `hr_run_reminders` → private notices on Approvals.
+
+## Expenses (Round B, draft PR #153, 30 December 2026)
+
+Flow: enter, payer confirms (delegated only), purpose check, Finance clears (an authorised approver first when no approved budget covers it), then payroll or a direct reimbursement recorded with proof; linked once into project final expenses. Detail: [`modules/expenses-and-reimbursements.md`](./modules/expenses-and-reimbursements.md). Not hosted or Production verified.
