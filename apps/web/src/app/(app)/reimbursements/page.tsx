@@ -107,12 +107,13 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
   if (currencyFailed) defaultCurrency = null;
 
   // Classified expenses (own and entered for others) with what waits for this person; a failed read says so.
-  const [expenses, waiting, jobsRead, colleagueRead, unusedRead] = await Promise.all([
+  const [expenses, waiting, jobsRead, colleagueRead, unusedRead, othersRead] = await Promise.all([
     loadExpenseList(supabase, "expense_list"),
     loadExpenseList(supabase, "expense_my_queue"),
     expenseRpc(supabase, "expense_jobs", { p_query: null }),
     expenseRpc(supabase, "expense_colleagues", { p_query: null }),
     expenseRpc(supabase, "expense_unused_uploads"),
+    expenseRpc(supabase, "expense_can_enter_for_others"),
   ]);
   const jobs = jobsRead.error ? null : ((jobsRead.data ?? []) as ExpenseJob[]);
   const colleagues = (colleagueRead.data ?? []) as Colleague[];
@@ -144,7 +145,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
         </CardHeader>
         <CardContent>
           {defaultCurrency === null ? <LoadError what="your company's currency" retryHref="/reimbursements" note="This is a problem loading the information, so the form is not shown with a guessed currency." />
-            : <ExpenseForm jobs={jobs} colleagues={colleagues} defaultCurrency={defaultCurrency} today={today} projectId={projectId} />}
+            : <ExpenseForm jobs={jobs} colleagues={colleagues} canFindOthers={othersRead.data === true} defaultCurrency={defaultCurrency} today={today} projectId={projectId} />}
           {unusedRead.error ? <LoadError what="your unused uploads" retryHref="/reimbursements" /> : <UnusedUploads files={(unusedRead.data ?? []) as UnusedUpload[]} />}
         </CardContent>
       </Card>

@@ -80,8 +80,14 @@ begin
     when 'draft' then v_next := 'Send it for review.';
     when 'returned' then v_next := 'Fix what was asked and send it again.';
     when 'waiting_confirmation' then
-      v_people := array[e.first_name || ' ' || e.last_name || ' (who paid)']; v_next := 'The person who paid confirms the details.';
-      if e.user_id is null then v_blocker := 'This person cannot sign in: whoever entered it records how they confirmed.'; end if;
+      if public.expense_offline_payer(e.id) then
+        select array_agg(public.pbx_name(u) || case when u = i.recorded_by then ' (entered it)' else ' (Finance)' end) into v_people from public.expense_confirmers(p_claim) u;
+        v_next := 'They record how the person who paid confirmed the details.';
+        v_blocker := case when v_people is null then 'This person cannot sign in, and nobody who could record their confirmation has an active account. HR or a System Administrator gives the Finance role to somebody.'
+                          else 'The person who paid cannot sign in, so their confirmation is recorded for them.' end;
+      else
+        v_people := array[e.first_name || ' ' || e.last_name || ' (who paid)']; v_next := 'The person who paid confirms the details.';
+      end if;
     when 'held_job' then
       select array_agg(public.pbx_name(u) || ' (Finance)') into v_people from (select distinct r.user_id u from public.user_roles r where r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id) and public.expense_person_ok(r.user_id)) x;
       v_next := 'Finance identifies the job and sends it to its project manager.';
@@ -162,6 +168,7 @@ begin
       from public.expense_items i join public.employees e on e.id = i.employee_id
       cross join lateral (select case
           when i.stage = 'waiting_confirmation' and e.user_id = auth.uid() then 'Confirm'
+          when i.stage = 'waiting_confirmation' and auth.uid() in (select public.expense_confirmers(i.claim_id)) then 'Record confirmation'
           when i.stage = 'returned' and (e.user_id = auth.uid() or i.recorded_by = auth.uid()) then 'Fix'
           when i.stage = 'waiting_review' and e.user_id is distinct from auth.uid() and exists (select 1 from public.expense_operational(i.claim_id) o
                  join public.expense_allocations a on a.claim_id = i.claim_id and a.seq = o.seq where o.needed and o.user_id = auth.uid() and a.reviewed_version is distinct from i.version) then 'Review'
@@ -229,7 +236,7 @@ begin
       'edit', i.stage in ('draft', 'returned') and (e.user_id = auth.uid() or i.recorded_by = auth.uid()),
       'withdraw', i.stage not in ('cleared', 'rejected', 'withdrawn') and (e.user_id = auth.uid() or i.recorded_by = auth.uid()),
       'confirm', i.stage = 'waiting_confirmation' and e.user_id = auth.uid(),
-      'confirm_offline', i.stage = 'waiting_confirmation' and e.user_id is null and (i.recorded_by = auth.uid() or v_fin),
+      'confirm_offline', i.stage = 'waiting_confirmation' and public.expense_offline_payer(e.id) and (i.recorded_by = auth.uid() or public.expense_is_finance(auth.uid(), i.company_id)),
       'review', i.stage = 'waiting_review' and e.user_id is distinct from auth.uid() and exists (select 1 from public.expense_allocations a where a.claim_id = p_claim and a.seq = any(v_review) and a.reviewed_version is distinct from i.version),
       'clear', i.stage = 'waiting_finance' and auth.uid() in (select public.expense_clearers(p_claim)),
       'founder', i.stage = 'waiting_founder' and auth.uid() in (select public.expense_founder_deciders(p_claim)),
@@ -352,7 +359,9 @@ begin
             where i.stage like 'waiting%' or i.stage = 'held_job' loop
     begin
       v_age := public.hr_working_days_between(r.country_code, r.stage_since, p_now);
-      if r.stage = 'waiting_confirmation' then v_who := array[coalesce(r.user_id, r.recorded_by)];
+      if r.stage = 'waiting_confirmation' then
+        v_who := array(select public.expense_confirmers(r.claim_id));
+        if cardinality(v_who) = 0 and r.user_id is not null and public.expense_person_ok(r.user_id) then v_who := array[r.user_id]; end if;
       elsif r.stage = 'waiting_review' then
         v_who := array(select distinct o.user_id from public.expense_operational(r.claim_id) o join public.expense_allocations a on a.claim_id = r.claim_id and a.seq = o.seq
                         where o.needed and o.user_id is not null and a.reviewed_version is distinct from r.version);

@@ -75,6 +75,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
       ) : null}
       {x.can.confirm_offline ? (
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void run("confirmOffline", { ...base, p_how: values(e.currentTarget).how }); }}>
+          <p className="text-sm">The person who paid cannot sign in. Check the amount, date and receipt shown here with them, then record it. Do not record it without their answer.</p>
           <Field id="how" label="How and when did they confirm?" required minLength={10} />
           <Button type="submit" variant="outline" disabled={busy}>Record their confirmation</Button>
         </form>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { jobsOn, prepareExpenseReceipt, routePreview, saveExpense, type ExpenseInput } from "@/lib/actions/expenses";
+import { findColleague, jobsOn, prepareExpenseReceipt, routePreview, saveExpense, type ExpenseInput } from "@/lib/actions/expenses";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
 import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import type { Colleague, ExpenseJob } from "@/lib/expenses/data";
@@ -17,15 +17,20 @@ export type ExpenseInitial = {
   currency: string; purpose: string; category: string; paidBy: string; missingReceiptReason: string; hasReceipt: boolean;
 };
 
-type Props = { jobs: ExpenseJob[] | null; colleagues?: Colleague[]; defaultCurrency: string; today: string; projectId?: string | null; initial?: ExpenseInitial; linkedClaimId?: string };
+type Props = { jobs: ExpenseJob[] | null; colleagues?: Colleague[]; canFindOthers?: boolean; defaultCurrency: string; today: string; projectId?: string | null; initial?: ExpenseInitial; linkedClaimId?: string };
 
 /** One compact form for one receipt. Project or Internal company, the receipt, date, amount and what it was for; everything else stays behind "More options". */
-export function ExpenseForm({ jobs: todaysJobs, colleagues = [], defaultCurrency, today, projectId = null, initial, linkedClaimId }: Props) {
+export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers = false, defaultCurrency, today, projectId = null, initial, linkedClaimId }: Props) {
   const [kind, setKind] = useState<"project" | "internal">(initial?.kind ?? (projectId ? "project" : "internal"));
   const [job, setJob] = useState(initial?.projectId ?? projectId ?? "");
   const [search, setSearch] = useState("");
   const [unlisted, setUnlisted] = useState(Boolean(initial?.jobReference && !initial.projectId));
   const [forWhom, setForWhom] = useState("");
+  const [exact, setExact] = useState("");
+  const [found, setFound] = useState<Colleague[]>([]);
+  const [findNote, setFindNote] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
+  const people = [...colleagues, ...found.filter((f) => !colleagues.some((c) => c.employee_id === f.employee_id))];
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +64,18 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], defaultCurrency
     void (ask ? routePreview(kind, kind === "project" && !unlisted ? job || null : null, forWhom || null) : Promise.resolve(null)).then((v) => { if (live) setNext(v); }).catch(() => { if (live) setNext(null); });
     return () => { live = false; };
   }, [kind, job, unlisted, forWhom]);
+
+  async function find() {
+    if (finding || !exact.trim()) return;
+    setFinding(true); setFindNote(null);
+    const result = await findColleague(exact).catch(() => null);
+    setFinding(false);
+    if (result === null) { setFindNote("The search could not be made. Try Find again."); return; }
+    if (result.length === 0) { setFindNote("Nobody you can enter for has exactly that name or employee number."); return; }
+    setFound((f) => [...f.filter((x) => !result.some((r) => r.employee_id === x.employee_id)), ...result]);
+    if (result.length === 1) { setForWhom(result[0]!.employee_id); setFindNote(`Entering for ${result[0]!.name}.`); }
+    else setFindNote("More than one person matches. Choose one under Entering for.");
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -162,14 +179,22 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], defaultCurrency
               </div>
               <div className="space-y-1.5"><Label htmlFor="category">Category</Label><Input id="category" name="category" placeholder="travel, meals, materials" defaultValue={initial?.category} maxLength={60} /></div>
             </div>
-            {!initial && colleagues.length > 0 ? (
+            {!initial && (people.length > 0 || canFindOthers) ? (
               <div className="space-y-1.5">
                 <Label htmlFor="forWhom">Entering for</Label>
                 <Select id="forWhom" value={forWhom} onChange={(e) => setForWhom(e.target.value)}>
                   <option value="">Myself</option>
-                  {colleagues.map((c) => <option key={c.employee_id} value={c.employee_id}>{`${c.name} (${c.employee_number})`}</option>)}
+                  {people.map((c) => <option key={c.employee_id} value={c.employee_id}>{`${c.name} (${c.employee_number})`}</option>)}
                 </Select>
-                {forWhom ? <p className="text-sm text-muted-foreground">If they paid with their own money, they confirm it before Finance sees it. If you paid, leave this as Myself.</p> : null}
+                {forWhom ? <p className="text-sm text-muted-foreground">If they paid with their own money, they confirm it before Finance sees it. If they have left and cannot sign in, you record how they confirmed. If you paid, leave this as Myself.</p> : null}
+                {canFindOthers ? (<>
+                  <Label htmlFor="findPerson">Not in the list, or they have left? Exact name or employee number</Label>
+                  <div className="flex flex-wrap gap-2">
+                    <Input id="findPerson" className="min-h-[40px] min-w-0 flex-1" value={exact} maxLength={200} onChange={(e) => setExact(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void find(); } }} />
+                    <Button type="button" variant="outline" className="min-h-[40px]" disabled={finding || !exact.trim()} onClick={() => void find()}>{finding ? "Finding…" : "Find"}</Button>
+                  </div>
+                  {findNote ? <p className="text-sm text-muted-foreground" role="status">{findNote}</p> : null}
+                </>) : null}
               </div>
             ) : null}
             <label className="flex min-h-[40px] items-center gap-2 text-sm"><input type="checkbox" name="originalRequired" />The paper original must be handed in</label>

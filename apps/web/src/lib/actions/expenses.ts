@@ -1,5 +1,6 @@
 "use server";
 
+import type { Colleague } from "@/lib/expenses/data";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -148,6 +149,20 @@ export async function jobsOn(date: string, employeeId: string | null): Promise<E
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const { data, error } = await run<ExpenseJob[]>("expense_jobs", { p_query: null, p_on: date, p_for_employee: employeeId });
   return error ? null : data ?? [];
+}
+
+/**
+ * One person found by their exact name or employee number, for an entry on their behalf: the only way to reach somebody who has left, who is never
+ * listed. The database decides who may be found. `null` = the search could not be made.
+ */
+export async function findColleague(query: string): Promise<Colleague[] | null> {
+  const q = String(query ?? "").trim();
+  if (!q || q.length > 200) return [];
+  const { data, error } = await run<Colleague[]>("expense_colleagues", { p_query: q });
+  if (error) return null;
+  const wanted = q.toLowerCase();
+  // only exact matches are offered here; the listed people are already in the list
+  return (data ?? []).filter((c) => c.employee_number.toLowerCase() === wanted || c.name.toLowerCase().split(", left ")[0] === wanted);
 }
 
 export async function routePreview(kind: "project" | "internal", projectId: string | null, employeeId: string | null): Promise<string | null> {

@@ -225,16 +225,19 @@ begin
 end;
 $$;
 
--- For someone with no account: Finance, or whoever entered it, records how the person confirmed this exact version.
+-- For someone who cannot confirm themselves (expense_offline_payer): Finance, or whoever entered it, records how the person confirmed this exact version.
+-- Their account is left as it is. Whoever records this gives neither the clearance nor the independent exception (expense_participants).
 create or replace function public.expense_confirm_offline(p_claim uuid, p_version int, p_how text) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare i public.expense_items%rowtype; e public.employees%rowtype;
 begin
   perform public._exp_require_session();
   select * into i from public.expense_items where claim_id = p_claim for update;
-  select * into e from public.employees where id = i.employee_id;
+  -- read at save, and held until it commits, so restored access or a rehire cannot slip in between
+  select * into e from public.employees where id = i.employee_id for share;
+  perform 1 from public.profiles where id = e.user_id for share;
   if i.claim_id is null or not (i.recorded_by = auth.uid() or public.expense_is_finance(auth.uid(), i.company_id)) then raise exception 'Not yours to record.' using errcode = '42501'; end if;
-  if e.user_id is not null then raise exception 'This person can sign in, so they confirm it themselves.' using errcode = '23514'; end if;
+  if not public.expense_offline_payer(e.id) then raise exception 'This person can sign in, so they confirm it themselves.' using errcode = '23514'; end if;
   if i.stage <> 'waiting_confirmation' then return i.stage; end if;
   if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Check the current details and decide again.' using errcode = 'P0001'; end if;
   if coalesce(length(btrim(p_how)), 0) < 10 then raise exception 'Say how and when the person confirmed it.' using errcode = '22023'; end if;

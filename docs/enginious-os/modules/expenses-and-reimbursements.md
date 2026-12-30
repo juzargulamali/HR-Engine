@@ -38,12 +38,12 @@ Decided from the facts at decision time (`expense_operational`, `expense_clearer
 | EXP-01 | My Reimbursements, `/reimbursements` | Any employee; Finance without an employee record sees the company list only | `expense_list`, `expense_my_queue`, `claim_payroll_positions` |
 | EXP-02 | "Waiting for you" card | Whoever the item waits for | `expense_my_queue` |
 | EXP-03 | "Add expense" form: Internal company or Project, job (search by name, code or PM), "The job is not listed", receipt, date, amount, currency, purpose, "Goes to", Submit | Employee | `expense_jobs`, `expense_route_preview`, `expense_save`, `expense_submit`, private `receipts` upload |
-| EXP-04 | "More options": no-receipt reason, who paid, category, entering for, paper original | Employee; "entering for" only where `expense_colleagues` returns people | `expense_save` |
+| EXP-04 | "More options": no-receipt reason, who paid, category, entering for, paper original. Under "Entering for", a PM or Finance also has **Not in the list, or they have left?** with **Find**: exact name or employee number only | Employee; "entering for" where `expense_colleagues` returns people or `expense_can_enter_for_others` is true. A former employee is never listed; only the exact lookup finds them, for Finance or a PM of their company, and the save then needs the PM's own job or company Finance and a date within their employment | `expense_save`, `expense_colleagues` |
 | EXP-05 | "My expenses" (status, who it is with, days at step) and "Earlier claims" | Own | `expense_list`; older claims by RLS |
 | EXP-06 | Project page "Add expense" (job preselected) | People who see project details | `/reimbursements?project=` |
 | EXP-07 | Expense page `/reimbursements/<id>`: status, who, what happens next, blocker, waiting times, details, receipt, parts, "View progress" | Claimant, recorder, Finance, founder; a part's checker sees their part, not the total or (when split) the receipt | `expense_view`, `expense_receipt_path` |
 | EXP-08 | Confirm, I paid this / Send back | The payer | `expense_confirm` |
-| EXP-09 | Record their confirmation (offline) | Recorder, when the payer cannot sign in | `expense_confirm_offline` |
+| EXP-09 | Record their confirmation (offline), saying how and when | Recorder or company Finance, when the payer has no sign-in, or has completed their exit (ended, last day passed) with the account deactivated. Whoever records it gives neither the clearance nor the exception on that claim. My queue shows **Record confirmation**; if the recorder can no longer act, company Finance | `expense_confirm_offline` |
 | EXP-10 | Approve purpose / Return to fix / Reject (reason needed for the last two) | The purpose checker | `expense_review` |
 | EXP-11 | Send to the project manager (unlisted job) | Finance | `expense_route_job` |
 | EXP-12 | Clear for payment (with receipt exception, late and duplicate notes), Return, Reject. Outside an approved budget the button reads **Send for an exception decision** (note optional) | Independent Finance or named cover | `expense_finance_decide` |
@@ -114,12 +114,21 @@ Every action below takes the expense version shown on screen where it has one, a
 * "Owed" and "paid" come from records: waiting for a payroll run, on a run, sent, reimbursed directly with proof, paid by company card or from an advance, or billed to the company (never called paid; supplier payment is not tracked). An employee's personal excess over an advance is claimed as its own expense for the excess only.
 * Late: more than 15 full calendar days after the expense date on the company calendar asks Finance for a review note. It never forfeits the claim.
 
+### A payer who has left (EXP-04, EXP-09)
+
+* Eligibility is one function, `expense_offline_payer` (row 117), read at save with the employee and profile rows locked. A suspended account of somebody still employed, an ended employment whose account is still active, or any unclear state is not eligible: that person confirms personally, and nothing is inferred from silence.
+* No account or access is restored and nobody is rehired. The employee stays the payee; a direct reimbursement with proof pays them.
+* Dates: a cost of a person whose employment has ended must fall within it (`expense_employed_on`, the corrected last day included, and earlier periods closed by a rehire). The job and short-notice rules are unchanged.
+* Limits: spreadsheet import does not offer former employees, so their rows are held and are entered on the form. A PM may enter for them only on a job that PM leads (the existing short-notice rule); Finance within its company.
+
+
 ## 6. Limits and open points
 
 * No amount threshold sends a cost to a founder. Without an approved budget to cover it, every project cost goes to one.
 * A project's checker sees the receipt only when the cost is not split.
 * A job can be chosen for a date the person was on its team, booked or on its site crew (company calendar); the job's manager and Finance may enter it for other dates. Otherwise use "The job is not listed".
 * A committed payment is corrected by reversal or a new entry, and later evidence is reviewed; the sent run is never changed.
+* Owner check after installation, with fictional people only: enter a cost for a person who has left, record the confirmation, have a different Finance person clear it and record the direct reimbursement; confirm the account stays deactivated.
 * No retention period has been decided, so nothing is removed by age: unused files and unfinished imports stay until their owner removes them. In Microsoft-only file mode an unused upload is listed by its stored reference, not its original name.
 * Removing an unused file that the store refuses to delete leaves it in place; it is listed again.
 * A claim that has not been converted keeps two decimals in the older claim columns; the expense itself keeps the receipt's exact amount and is what screens and reports show. No company currently pays in a three-decimal currency.

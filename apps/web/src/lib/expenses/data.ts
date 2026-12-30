@@ -34,7 +34,7 @@ export type ExpenseJob = { project_id: string; reference: string; name: string; 
 export type Colleague = { employee_id: string; name: string; employee_number: string };
 
 export const STAGE_LABEL: Record<ExpenseStage, string> = {
-  draft: "Draft", held_job: "Job to be identified", waiting_confirmation: "Waiting for the payer", waiting_review: "Waiting for review", waiting_finance: "Waiting for Finance",
+  draft: "Draft", held_job: "Job to be identified", waiting_confirmation: "Waiting for confirmation", waiting_review: "Waiting for review", waiting_finance: "Waiting for Finance",
   waiting_founder: "Waiting for an exception decision", cleared: "Cleared", returned: "Returned to fix", rejected: "Rejected", withdrawn: "Withdrawn",
 };
 

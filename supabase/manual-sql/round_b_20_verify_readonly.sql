@@ -22,5 +22,11 @@ select check_name, case when ok then 'OK' else 'STOP' end as result from (values
   (13, 'an advance line may name the receipt entered for it', exists (select 1 from pg_constraint where conname = 'pbx_actual_rows_claim' and pg_get_constraintdef(oid) like '%advance%')),
   (14, 'the final-expenses save keeps the chosen receipt and nothing is linked by itself', pg_get_functiondef('public.pbx_save_actuals_draft(uuid,integer,jsonb,jsonb)'::regprocedure) like '%v_via is distinct from ''advance''%'
      and to_regprocedure('public.expense_actual_matches(uuid)') is not null and to_regprocedure('public.expense_advance_receipts(uuid)') is not null),
-  (15, 'an unfinished import is discarded only in the version that was seen', to_regprocedure('public.expense_batch_discard(uuid,integer)') is not null and to_regprocedure('public.expense_batch_discard(uuid)') is null)
+  (15, 'an unfinished import is discarded only in the version that was seen', to_regprocedure('public.expense_batch_discard(uuid,integer)') is not null and to_regprocedure('public.expense_batch_discard(uuid)') is null),
+  (16, 'a person who has left can be reimbursed: the rule is in the save, the confirmation, the participants and the reminders',
+     to_regprocedure('public.expense_offline_payer(uuid)') is not null and to_regprocedure('public.expense_can_enter_for_others()') is not null
+     and coalesce((select bool_and(pg_get_functiondef(f::regprocedure) like m) from (values
+            ('public.expense_confirm_offline(uuid,integer,text)', '%expense_offline_payer%'),
+            ('public.expense_participants(uuid)', '%payer confirmation recorded offline%'),
+            ('public.expense_run_reminders(timestamp with time zone)', '%expense_confirmers%')) t(f, m)), false))
 ) as t(n, check_name, ok) order by n;

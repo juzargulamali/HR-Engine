@@ -1236,4 +1236,117 @@ describe("Round B expenses", () => {
     expect(await clear("fin", await at(y.claim_id))).toBe("cleared");
     expect((await admin<{ n: number }>(`select count(*)::int n from expense_events where claim_id = '${y.claim_id}' and action like 'cleared%'`))[0]!.n).toBe(1);
   });
+
+  // A former employee who paid with their own money is reimbursed without being rehired and without getting access back.
+  describe("former payer", () => {
+    const GONE = { user: randomUUID(), emp: randomUUID(), job: randomUUID(), checker: randomUUID() };
+    const offline = (by: keyof typeof U, x: Json, how = "Confirmed by phone today, signed slip kept in the file", version = x.version) =>
+      rpc<string>(U[by], `expense_confirm_offline($1,$2,$3)`, [x.claim_id, version, how]);
+    const lookup = async (by: keyof typeof U, q: string | null) => (await db.asUserCommit(U[by], (c) => c(`select employee_id, name from expense_colleagues($1)`, [q]))).rows as Json[];
+    const account = (status: "active" | "deactivated") => db.seed(`update profiles set account_status = '${status}', is_active = ${status === "active"} where id = '${GONE.user}'`);
+    const employment = (ended: number | null) => db.seed(ended === null
+      ? `update employees set employment_status = 'active', termination_date = null where id = '${GONE.emp}'`
+      : `update employees set employment_status = 'terminated', termination_date = leave_local_today('AE') + ${ended} where id = '${GONE.emp}'`);
+    const leave = async () => { await employment(-10); await account("deactivated"); };
+    const comeBack = async () => { await employment(null); await account("active"); };
+    const enter = async (by: keyof typeof U, o: Json = {}) => add(by, { kind: "project", project_id: GONE.job, employee_id: GONE.emp, expense_date: await day(-15), ...o });
+
+    beforeAll(async () => {
+      await db.seed(`
+        insert into auth.users (id, email) values ('${GONE.user}', 'gone@example.test');
+        update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Gone' where id = '${GONE.user}';
+        insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, manager_id)
+          values ('${GONE.emp}', '${GONE.user}', 'X-gone', '${CO.ae}', 'AE', 'Fictional', 'Gone', '2024-01-01', 'active', '${E.mgr}');
+        insert into auth.users (id, email) values ('${GONE.checker}', 'checker@example.test');
+        update profiles set is_active = true, account_status = 'active', full_name = 'Fictional checker' where id = '${GONE.checker}';
+        insert into user_roles (user_id, role, company_id) values ('${GONE.checker}', 'finance', '${CO.ae}');
+        insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${GONE.job}', '${CO.ae}', 'F-009', 'Fictional Farewell', 'internal', '${U.pm}', '${U.pm}');
+        insert into proj_project_members (project_id, user_id, role) values ('${GONE.job}', '${U.pm}', 'pm'), ('${GONE.job}', '${GONE.user}', 'member');
+        insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by) values ('${GONE.job}', '${CO.ae}', 'AED', 'F-009', 'Fictional Farewell', '${U.pm}');
+        insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+          select id, company_id, project_id, 'original', 1, 'approved', 5000, '${U.pm}', '${U.fin}', now() from pbx_budgets where project_id = '${GONE.job}';
+      `);
+    });
+
+    it("lets a claim that was already waiting be confirmed by its recorder, who is then barred from clearing it", async () => {
+      await comeBack();
+      const x = await enter("pm");
+      expect((await send("pm", x)).stage).toBe("waiting_confirmation");
+      await fails(offline("pm", x), /confirm it themselves/); // an active payer confirms personally
+      await leave();
+      expect(await queue("pm")).toContain(x.claim_id);
+      const v = await view("pm", x.claim_id);
+      expect(v.can.confirm_offline).toBe(true);
+      expect(v.step.people.join()).toContain("Fictional pm");
+      await db.seed(`select expense_run_reminders(now() + interval '6 days')`);
+      expect((await admin<{ u: string }>(`select user_id as u from notifications where type = 'approval_reminder' and payload ->> 'claim_id' = '${x.claim_id}'`)).map((r) => r.u)).toEqual([U.pm]);
+      await fails(offline("emp", x), /Not yours/);
+      await fails(offline("pm2", x), /Not yours/);
+      await fails(offline("pm", x, "ok"), /how and when/);
+      await fails(offline("pm", x, "Confirmed by phone today, signed slip kept", x.version + 1), /changed since you opened/);
+      expect(await offline("pm", x)).toBe("waiting_finance"); // the PM's purpose check is kept
+      expect(await offline("pm", x)).toBe("waiting_finance"); // a repeat records nothing
+      expect((await admin<{ n: number }>(`select count(*)::int as n from expense_events where claim_id = '${x.claim_id}' and action = 'payer confirmation recorded offline'`))[0]!.n).toBe(1);
+      expect(await clear("fin", x)).toBe("cleared");
+      expect((await admin<{ a: boolean }>(`select is_active as a from profiles where id = '${GONE.user}'`))[0]!.a).toBe(false);
+    });
+
+    it("never lets the person who recorded the confirmation give the clearance or the exception", async () => {
+      await comeBack();
+      const x = await enter("pm");
+      await send("pm", x);
+      await leave();
+      expect(await offline("fin", x)).toBe("waiting_finance");
+      await fails(clear("fin", x), /Another Finance person/);
+      expect((await admin<{ u: string }>(`select u from expense_participants('${x.claim_id}') u`)).map((r) => r.u)).toContain(U.fin);
+      expect(await rpc(GONE.checker, `expense_finance_decide($1,$2,'approve','{}')`, [x.claim_id, x.version])).toBe("cleared");
+    });
+
+    it("refuses while the person can sign in again, is only suspended, or has no completed exit", async () => {
+      await comeBack();
+      const x = await enter("pm");
+      await send("pm", x);
+      await account("deactivated"); // suspended, still employed
+      await fails(offline("pm", x), /confirm it themselves/);
+      await account("active");
+      await employment(-10); // ended, account not yet closed
+      await fails(offline("pm", x), /confirm it themselves/);
+      await account("deactivated");
+      expect((await view("pm", x.claim_id)).can.confirm_offline).toBe(true);
+      await comeBack(); // access restored before the save
+      await fails(offline("pm", x), /confirm it themselves/);
+      expect((await view("pm", x.claim_id)).can.confirm_offline).toBe(false);
+      expect(await stage(x.claim_id)).toBe("waiting_confirmation");
+    });
+
+    it("accepts a new cost after the exit only by exact lookup, on their own job, dated within the employment", async () => {
+      await leave();
+      for (const q of [null, "Gon", "X-go"]) expect((await lookup("pm", q)).map((r) => r.employee_id)).not.toContain(GONE.emp);
+      for (const by of ["pm", "fin"] as const) for (const q of ["x-gone", "fictional gone"]) expect((await lookup(by, q)).map((r) => r.employee_id)).toContain(GONE.emp);
+      expect((await lookup("pm", "X-gone"))[0]!.name).toContain("left");
+      for (const by of ["emp", "mgr", "outsider"] as const) expect(await lookup(by, "X-gone")).toEqual([]);
+      await fails(enter("pm", { expense_date: await day(-5) }), /within their employment/);
+      await fails(enter("pm", { expense_date: "2023-12-31" }), /within their employment/);
+      await fails(enter("pm", { kind: "internal", project_id: null }), /cannot enter an expense for that person/);
+      await fails(enter("pm2"), /cannot enter|not one that can be used/);
+      await fails(enter("emp"), /cannot enter|not one that can be used/);
+      const onLastDay = await enter("pm", { expense_date: await day(-10) });
+      expect((await send("pm", onLastDay)).stage).toBe("waiting_confirmation");
+      expect((await view("pm", onLastDay.claim_id)).can.confirm_offline).toBe(true);
+      expect(await offline("pm", onLastDay)).toBe("waiting_finance");
+    });
+
+    it("asks for a fresh confirmation after a material change", async () => {
+      await leave();
+      const x = await enter("pm");
+      await send("pm", x);
+      await offline("pm", x);
+      await clear("fin", x, { reason: "Fictional: check the amount" }, "return");
+      const now = await view("pm", x.claim_id);
+      const y = await enter("pm", { claim_id: x.claim_id, version: now.version, amount: 77 });
+      expect((await send("pm", y)).stage).toBe("waiting_confirmation");
+      await fails(offline("pm", y, "Confirmed by phone today, second call", x.version), /changed since you opened/);
+      expect(await offline("pm", y)).toBe("waiting_finance");
+    });
+  });
 });

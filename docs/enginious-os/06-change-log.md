@@ -8,9 +8,15 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
-### 2026-12-30 (Round B: the receipt answer follows the payer) | local, not published | no migration
+### 2026-12-30 (Round B: a payer who has left can be reimbursed) | local, not published | rows 117 to 119 changed before any installation
+* A cost a former employee paid can be entered (by their PM on the PM's own job, or company Finance) and confirmed. Before this, an expense of a person who had completed their exit could only be withdrawn: they could not confirm, and nobody could record their answer.
+* One rule, `expense_offline_payer`: no sign-in, or ended with the last day passed and the account deactivated. Recording the confirmation makes that person a participant, so they cannot clear or except the claim. My queue, the next actor, the notice and the reminder go to the recorder, or company Finance.
+* Former employees are found only by exact name or employee number; a cost must be dated within their employment. No access is restored.
+* **Status:** local commit on top of draft PR #153's head; not pushed, CI not run, hosted not applied. The local owner sequence was rerun with the adjusted rows 117 to 119; earlier rehearsal results for the previous files do not carry over.
+
+### 2026-12-30 (Round B: the receipt answer follows the payer) | published to draft PR #153 | no migration
 * Final expenses: changing the payer or payment method, on a line or for the whole list, clears the receipt or "separate purchase" answer on the lines it moves, so it cannot be sent for another person. While the receipts cannot be read, an unanswered advance line can be saved but not submitted.
-* **Status:** local commit on top of draft PR #153's head; not pushed, CI not run, hosted not applied.
+* **Status:** published to draft PR #153; not merged, hosted not applied. _(The earlier "local, not pushed" wording was written before publication.)_
 
 ### 2026-12-30 (Round B: advance purchases counted once; import discard) | draft PR #153 | rows 118 and 119 changed before any installation
 * Final expenses: an advance line is linked only to the receipt the person chooses; the automatic match by project, person and amount is removed. The installed save function (`pbx_save_actuals_draft`, `20261210000300`) is patched by row 118 to keep that link.

@@ -167,6 +167,38 @@ create or replace function public.expense_may_use_job(p_user uuid, p_project uui
       or public.expense_is_finance(p_user, pr.company_id)));
 $$;
 
+-- The person cannot confirm for themselves and never will: no sign-in at all, or a completed exit (ended, last day passed) with the linked account
+-- closed. A suspended account of somebody still employed, an ended employment whose account is still open, or anything uncertain is NOT this.
+create or replace function public.expense_offline_payer(p_employee uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from public.employees e join public.companies c on c.id = e.company_id
+     where e.id = p_employee and e.deleted_at is null and (
+          e.user_id is null
+       or (e.employment_status = 'terminated' and e.termination_date is not null and e.termination_date <= public.leave_local_today(c.country_code)
+           and exists (select 1 from public.profiles p where p.id = e.user_id and p.account_status = 'deactivated'))));
+$$;
+
+-- Was this person employed on that day: the current or last employment as corrected, or an earlier period closed by a rehire.
+create or replace function public.expense_employed_on(p_employee uuid, p_on date) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.employees e where e.id = p_employee and e.termination_date is not null and p_on between e.hire_date and e.termination_date)
+      or exists (select 1 from public.employment_periods p where p.employee_id = p_employee and p_on between p.start_date and p.end_date);
+$$;
+
+-- Who records how such a person confirmed: whoever entered it while they can still act, otherwise Finance of the company.
+create or replace function public.expense_confirmers(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select i.recorded_by from public.expense_items i where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and public.expense_person_ok(i.recorded_by)
+  union
+  select r.user_id from public.expense_items i join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
+   where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and not public.expense_person_ok(i.recorded_by) and public.expense_person_ok(r.user_id);
+$$;
+
+-- Whether to offer the exact lookup on the entry form: Finance, or somebody leading a job.
+create or replace function public.expense_can_enter_for_others() returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select public.expense_person_ok(auth.uid()) and (
+       exists (select 1 from public.user_roles r where r.user_id = auth.uid() and r.role = 'finance' and r.revoked_at is null)
+    or exists (select 1 from public.proj_projects pr where pr.status <> 'archived' and auth.uid() in (select public.expense_project_leads(pr.id))));
+$$;
+
 -- Why this cost of this person cannot be put on this job by this signed-in person, or null when it can. One rule for the preview and for saving.
 create or replace function public.expense_job_problem(p_actor uuid, p_employee uuid, p_project uuid, p_on date) returns text
 language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -174,6 +206,11 @@ declare e public.employees%rowtype; v_company uuid; v_lead boolean := false;
 begin
   select * into e from public.employees where id = p_employee and deleted_at is null;
   if e.id is null then return 'That person was not found.'; end if;
+  -- a cost entered after somebody left has to be from a day they were employed
+  if e.employment_status = 'terminated' and not public.expense_employed_on(e.id, p_on) then
+    return case when e.termination_date is null then 'This person has left and no last day is recorded. HR records it first.'
+                else format('This person has left. Choose a date within their employment (%s to %s).', to_char(e.hire_date, 'DD Mon YYYY'), to_char(e.termination_date, 'DD Mon YYYY')) end;
+  end if;
   if p_project is not null then
     select company_id into v_company from public.proj_projects where id = p_project;
     v_lead := p_actor in (select public.expense_project_leads(p_project));
@@ -212,6 +249,7 @@ end;
 $$;
 
 -- People the signed-in person may enter expenses for: Finance, the companies it covers; a PM, the people on their own jobs, or anyone named exactly (a short-notice helper).
+-- Somebody who has left is never listed or found by part of a name: only the exact name or employee number finds them, for Finance or a PM of their company.
 create or replace function public.expense_colleagues(p_query text default null)
 returns table (employee_id uuid, name text, employee_number text)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
@@ -219,15 +257,20 @@ declare v_q text := btrim(coalesce(p_query, ''));
 begin
   perform public._exp_require_session();
   return query
-    select e.id, e.first_name || ' ' || e.last_name, e.employee_number
+    select e.id, e.first_name || ' ' || e.last_name || case when e.employment_status = 'terminated' then ', left ' || to_char(e.termination_date, 'DD Mon YYYY') else '' end, e.employee_number
       from public.employees e
-     where e.deleted_at is null and e.employment_status <> 'terminated' and e.user_id is distinct from auth.uid()
-       and (public.expense_is_finance(auth.uid(), e.company_id)
-            or exists (select 1 from public.proj_projects pr where auth.uid() in (select public.expense_project_leads(pr.id)) and e.user_id is not null
-                        and public.expense_may_use_job(e.user_id, pr.id, current_date) and pr.company_id = e.company_id)
-            or (exists (select 1 from public.proj_projects pr where auth.uid() in (select public.expense_project_leads(pr.id)) and pr.company_id = e.company_id)
-                and (lower(e.employee_number) = lower(v_q) or lower(e.first_name || ' ' || e.last_name) = lower(v_q))))
-       and (v_q = '' or (e.first_name || ' ' || e.last_name) ilike '%' || v_q || '%' or e.employee_number ilike '%' || v_q || '%')
+     where e.deleted_at is null and e.user_id is distinct from auth.uid()
+       and ((e.employment_status <> 'terminated'
+             and (public.expense_is_finance(auth.uid(), e.company_id)
+                  or exists (select 1 from public.proj_projects pr where auth.uid() in (select public.expense_project_leads(pr.id)) and e.user_id is not null
+                              and public.expense_may_use_job(e.user_id, pr.id, current_date) and pr.company_id = e.company_id)
+                  or (exists (select 1 from public.proj_projects pr where auth.uid() in (select public.expense_project_leads(pr.id)) and pr.company_id = e.company_id)
+                      and (lower(e.employee_number) = lower(v_q) or lower(e.first_name || ' ' || e.last_name) = lower(v_q))))
+             and (v_q = '' or (e.first_name || ' ' || e.last_name) ilike '%' || v_q || '%' or e.employee_number ilike '%' || v_q || '%'))
+         or (e.employment_status = 'terminated' and e.termination_date is not null
+             and (lower(e.employee_number) = lower(v_q) or lower(e.first_name || ' ' || e.last_name) = lower(v_q))
+             and (public.expense_is_finance(auth.uid(), e.company_id)
+                  or exists (select 1 from public.proj_projects pr where auth.uid() in (select public.expense_project_leads(pr.id)) and pr.company_id = e.company_id))))
      order by 2 limit 50;
 end;
 $$;
@@ -287,7 +330,7 @@ create or replace function public.expense_participants(p_claim uuid) returns set
     union select i.recorded_by from public.expense_items i where i.claim_id = p_claim
     union select a.reviewed_by from public.expense_allocations a where a.claim_id = p_claim
     union select v.actor from public.expense_events v where v.claim_id = p_claim
-      and v.action in ('purpose verified', 'job identified', 'split', 'converted', 'project amount recorded', 'exception authorised')
+      and v.action in ('purpose verified', 'payer confirmation recorded offline', 'job identified', 'split', 'converted', 'project amount recorded', 'exception authorised')
   ) x where u is not null;
 $$;
 
@@ -341,7 +384,12 @@ begin
     if i.finance_cover_user is not null and public.expense_finance_acts(i.finance_cover_user, p_claim) then v_who := v_who || i.finance_cover_user; end if;
     v_text := 'An expense names a job that needs to be identified.';
   elsif i.recorded_by is distinct from e.user_id and i.paid_by = 'employee' and i.confirmed_version is distinct from i.version then
-    v_stage := 'waiting_confirmation'; v_who := array[e.user_id]; v_text := 'An expense was entered for you. Check it and confirm.';
+    v_stage := 'waiting_confirmation';
+    if public.expense_offline_payer(e.id) then
+      v_who := array(select public.expense_confirmers(p_claim)); v_text := 'Record how the person who paid confirmed an expense: they cannot sign in.';
+    else
+      v_who := array[e.user_id]; v_text := 'An expense was entered for you. Check it and confirm.';
+    end if;
   elsif exists (select 1 from public.expense_operational(p_claim) o join public.expense_allocations a on a.claim_id = p_claim and a.seq = o.seq
                  where o.needed and a.reviewed_version is distinct from i.version) then
     v_stage := 'waiting_review';
@@ -520,6 +568,9 @@ begin
   if i.claim_id is null or not (auth.uid() = i.recorded_by or auth.uid() = e.user_id) then raise exception 'That expense was not found.' using errcode = 'P0002'; end if;
   if i.stage not in ('draft', 'returned') then return jsonb_build_object('stage', i.stage, 'replayed', true); end if;
   if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Check the current details and try again.' using errcode = 'P0001'; end if;
+  if e.employment_status = 'terminated' and not public.expense_employed_on(e.id, i.expense_date) then
+    raise exception 'This person has left, and the date of this cost is outside their employment. Check the date.' using errcode = '23514';
+  end if;
   if not exists (select 1 from public.reimbursement_claim_lines where claim_id = p_claim and receipt_file_path is not null) and coalesce(length(i.missing_receipt_reason), 0) < 3 then
     raise exception 'Add the receipt, or say why there is none.' using errcode = '23514';
   end if;
@@ -688,7 +739,8 @@ create trigger expense_no_legacy_step before insert on public.approvals for each
 revoke all on function public._exp_writing(), public._exp_open(), public._exp_require_session(), public._exp_log(uuid, text, text, int), public._exp_notify(uuid[], uuid, text), public._exp_advance(uuid) from public, anon, authenticated;
 revoke all on function public.expense_person_ok(uuid), public.expense_is_finance(uuid, uuid), public.expense_project_leads(uuid), public.expense_may_use_job(uuid, uuid, date),
   public.expense_operational(uuid), public.expense_clearers(uuid), public.expense_possible_duplicates(uuid),
-  public.expense_job_problem(uuid, uuid, uuid, date), public.expense_finance_acts(uuid, uuid), public.expense_participants(uuid), public.expense_founder_deciders(uuid), public._exp_bump(uuid) from public, anon, authenticated;
+  public.expense_job_problem(uuid, uuid, uuid, date), public.expense_finance_acts(uuid, uuid), public.expense_participants(uuid), public.expense_founder_deciders(uuid), public._exp_bump(uuid),
+  public.expense_offline_payer(uuid), public.expense_employed_on(uuid, date), public.expense_confirmers(uuid) from public, anon, authenticated;
 revoke all on function public.expense_claim_delete_guard(), public.expense_no_legacy_step() from public, anon, authenticated;
-revoke all on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid) from public, anon;
-grant execute on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid) to authenticated;
+revoke all on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() from public, anon;
+grant execute on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() to authenticated;
