@@ -1490,4 +1490,132 @@ describe("Round B expenses", () => {
     await fails(save({ ...first, claim_id: x.claim_id, version: x.version }), /returned after you opened it/);
     expect(await stage(x.claim_id)).toBe("returned");
   });
+
+  // A delegated expense that nobody can confirm, correct or withdraw. Seeded setup: the people, the Finance roles and the completed exit. Under test through
+  // the application's own functions: entry, sending, HR's last-day correction and its approval, the queue, the screen, reminders and the decision.
+  describe("stranded delegated expense", () => {
+    const R = { user: randomUUID(), emp: randomUUID(), saFin: randomUUID() };
+    const resolve = (by: keyof typeof U, x: Json, reason = "Fictional: dated after the corrected last day", version = x.version) =>
+      rpc<string>(U[by], `expense_resolve_stranded($1,$2,$3)`, [x.claim_id, version, reason]);
+    const can = async (by: keyof typeof U, x: Json) => (await view(by, x.claim_id)).can as Record<string, boolean>;
+    const item = async (by: keyof typeof U, x: Json) => (await rpc<Json[]>(U[by], `expense_my_queue()`)).find((r) => r.claim_id === x.claim_id);
+    const account = (user: string, status: "active" | "deactivated") => db.seed(`update profiles set account_status = '${status}', is_active = ${status === "active"} where id = '${user}'`);
+    const rejections = async (claim: string) => (await admin<{ n: number }>(`select count(*)::int as n from expense_events where claim_id = '${claim}' and action = 'rejected'`))[0]!.n;
+    const rKey = "stranded_recorder" as keyof typeof U;
+    const saKey = "stranded_sa_finance" as keyof typeof U;
+    let x: Json, who: Awaited<ReturnType<typeof leaver>>;
+
+    beforeAll(async () => {
+      (U as Record<string, string>)[rKey] = R.user;
+      (E as Record<string, string>)[rKey] = R.emp;
+      (U as Record<string, string>)[saKey] = R.saFin;
+      await db.seed(`
+        insert into auth.users (id, email) values ('${R.user}', 'recorder@example.test'), ('${R.saFin}', 'safin@example.test');
+        update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Recorder' where id = '${R.user}';
+        update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Other Company' where id = '${R.saFin}';
+        insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status)
+          values ('${R.emp}', '${R.user}', 'X-rec', '${CO.ae}', 'AE', 'Fictional', 'Recorder', '2024-01-01', 'active');
+        insert into user_roles (user_id, role, company_id) values ('${R.user}', 'finance', '${CO.ae}'), ('${R.saFin}', 'finance', '${CO.sa}');
+      `);
+      who = await leaver(await day(-10));
+      await processExit(who.emp, await day(-10));
+      await account(who.user, "deactivated");
+      x = await add(rKey, { employee_id: who.emp, amount: 48, expense_date: await day(-15) });
+      expect((await send(rKey, x)).stage).toBe("waiting_confirmation");
+    });
+
+    it("is not resolvable while the date is valid or only a correction is proposed, or while whoever entered it can act", async () => {
+      await account(R.user, "deactivated");
+      // the date is inside the recorded employment: Finance records the confirmation as before
+      expect(await item("fin", x)).toMatchObject({ action: "Record confirmation" });
+      expect(await can("fin", x)).toMatchObject({ resolve: false, confirm_offline: true });
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      // HR proposes an earlier last day: nothing changes until it is approved
+      const req = await rpc(U.hr, `hr_request_exit_correction($1,$2,$3)`, [who.emp, await day(-19), "Fictional: last day was entered wrongly"]);
+      expect(await can("fin", x)).toMatchObject({ resolve: false, confirm_offline: true });
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      await account(R.user, "active");
+      expect(await rpc(U.founder, `hr_decide_exit_correction($1,true,$2)`, [req.correction_id, "Checked"])).toMatchObject({ status: "approved" });
+      // the date is now outside employment, but whoever entered it can still return or withdraw it
+      expect(await can("fin", x)).toMatchObject({ resolve: false });
+      expect(await can(rKey, x)).toMatchObject({ withdraw: true, resolve: false });
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      await account(R.user, "deactivated");
+    });
+
+    it("offers it to independent Finance of the company only, and to nobody by title, another company or a part in the expense", async () => {
+      expect(await item("fin", x)).toMatchObject({ action: "Resolve expense" });
+      expect(await can("fin", x)).toMatchObject({ resolve: true, confirm_offline: false });
+      const v = await view("fin", x.claim_id);
+      expect(v.date_problem).toMatch(/has left/);
+      expect(v.step.next).toMatch(/Finance resolves it/);
+      expect(v.step.people.join()).toContain("Fictional fin (Finance)");
+      expect(v.step.people.join()).not.toContain("Recorder");
+      for (const by of ["founder", "exec", "hr", "mgr", "emp", saKey] as const) {
+        await fails(resolve(by, x), /Only Finance of this company/);
+        expect(await queue(by)).not.toContain(x.claim_id);
+      }
+      await account(R.user, "active");
+      await fails(resolve(rKey, x), /Only Finance of this company/); // it was entered by them
+      await account(R.user, "deactivated");
+      await fails(resolve("fin", x, ""), /Give the reason/);
+      await fails(resolve("fin", x, "Fictional: opened before a change", x.version + 1), /changed since you opened/);
+      await fails(db.asUser(U.fin, (q) => q(`select expense_stranded('${x.claim_id}')`)), /permission denied/);
+      await db.seed(`select expense_run_reminders(now() + interval '6 days')`);
+      const reminded = (await admin<{ u: string }>(`select user_id as u from notifications where type = 'approval_reminder' and payload ->> 'claim_id' = '${x.claim_id}'`)).map((r) => r.u);
+      expect(reminded).toContain(U.fin);
+      for (const u of [R.user, who.user, U.founder]) expect(reminded).not.toContain(u);
+      expect(await stage(x.claim_id)).toBe("waiting_confirmation");
+    });
+
+    it("says so when nobody independent is available, without widening who may do it", async () => {
+      await db.seed(`update user_roles set revoked_at = now() where role = 'finance' and revoked_at is null and user_id <> '${R.user}' and (company_id is null or company_id = '${CO.ae}')`);
+      try {
+        const step = (await admin<{ s: Json }>(`select expense_step('${x.claim_id}') as s`))[0]!.s;
+        expect(step.people).toEqual([]);
+        expect(step.blocker).toMatch(/No Finance person independent of this expense/);
+      } finally {
+        await db.seed(`update user_roles set revoked_at = null where role = 'finance' and user_id <> '${R.user}'`);
+      }
+    });
+
+    it("rechecks at the moment of deciding when access or the dates are restored after the screen was opened", async () => {
+      expect((await can("fin", x)).resolve).toBe(true);
+      await account(R.user, "active");
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      await account(R.user, "deactivated");
+      await account(who.user, "active"); // the payer can sign in again and confirms or sends it back personally
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      await account(who.user, "deactivated");
+      await db.seed(`set session_replication_role = replica; update employees set termination_date = '${await day(-10)}' where id = '${who.emp}'; set session_replication_role = origin;`);
+      await fails(resolve("fin", x), /no longer needs resolving/);
+      await db.seed(`set session_replication_role = replica; update employees set termination_date = null where id = '${who.emp}'; set session_replication_role = origin;`);
+      await fails(resolve("fin", x), /no longer needs resolving/); // no last day recorded: uncertain, not proven
+      await db.seed(`set session_replication_role = replica; update employees set termination_date = '${await day(-19)}' where id = '${who.emp}'; set session_replication_role = origin;`);
+      expect(await stage(x.claim_id)).toBe("waiting_confirmation");
+      expect(await rejections(x.claim_id)).toBe(0);
+    });
+
+    it("records one reasoned rejection, keeps the facts and the receipt, pays nothing and leaves the queue", async () => {
+      expect(await resolve("fin", x)).toBe("rejected");
+      expect(await resolve("fin", x, "Fictional: pressed twice")).toBe("rejected");
+      expect(await rejections(x.claim_id)).toBe(1);
+      const kept = (await admin<Json>(`select i.stage, i.orig_amount::text as amount, i.expense_date::text as dated, i.employee_id, i.recorded_by, c.status,
+          (select count(*)::int from reimbursement_claim_lines l where l.claim_id = i.claim_id and l.receipt_file_path is not null) as receipts
+          from expense_items i join reimbursement_claims c on c.id = i.claim_id where i.claim_id = '${x.claim_id}'`))[0]!;
+      expect(kept).toEqual({ stage: "rejected", amount: "48.000", dated: await day(-15), employee_id: who.emp, recorded_by: R.user, status: "rejected", receipts: 1 });
+      const event = (await view("fin", x.claim_id)).events.at(-1);
+      expect(event).toMatchObject({ action: "rejected", note: "Fictional: dated after the corrected last day" });
+      expect(event.who).toContain("fin");
+      expect(await item("fin", x)).toBeUndefined();
+      expect(await can("fin", x)).toMatchObject({ resolve: false, confirm_offline: false, pay: false, clear: false });
+      expect(await payable(x.claim_id)).toBe(0);
+      await fails(pay("fin", x.claim_id, 48, "STRANDED-1"), /./);
+      expect(await payable(x.claim_id)).toBe(0);
+      expect((await admin<{ n: number }>(`select count(*)::int as n from expense_allocations a join expense_items i on i.claim_id = a.claim_id where i.claim_id = '${x.claim_id}' and i.stage <> 'rejected'`))[0]!.n).toBe(0);
+      // the route for new evidence stays with the claimant once they can sign in
+      await account(who.user, "active");
+      expect((await can(who.key, x)).send_again).toBe(true);
+    });
+  });
 });

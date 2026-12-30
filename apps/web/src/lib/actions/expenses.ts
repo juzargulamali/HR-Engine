@@ -196,6 +196,7 @@ const ACTIONS = {
   withdraw: ["expense_withdraw", z.object({ p_claim: id })],
   confirm: ["expense_confirm", z.object({ p_claim: id, p_version: z.number(), p_accept: z.boolean(), p_note: note.nullish() })],
   confirmOffline: ["expense_confirm_offline", z.object({ p_claim: id, p_version: z.number(), p_how: note })],
+  resolveStranded: ["expense_resolve_stranded", z.object({ p_claim: id, p_version: z.number(), p_reason: note })],
   review: ["expense_review", z.object({ p_claim: id, p_version: z.number(), p_decision: z.enum(["approve", "return", "reject"]), p_reason: note.nullish() })],
   finance: ["expense_finance_decide", z.object({ p_claim: id, p_version: z.number(), p_decision: z.enum(["approve", "return", "reject"]), p: z.record(z.string(), z.union([z.string().max(500), z.boolean()])) })],
   founder: ["expense_founder_decide", z.object({ p_claim: id, p_version: z.number(), p_approve: z.boolean(), p_reason: note.nullish() })],

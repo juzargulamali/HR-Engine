@@ -184,14 +184,6 @@ create or replace function public.expense_employed_on(p_employee uuid, p_on date
       or exists (select 1 from public.employment_periods p where p.employee_id = p_employee and p_on between p.start_date and p.end_date);
 $$;
 
--- Who records how such a person confirmed: whoever entered it while they can still act, otherwise Finance of the company.
-create or replace function public.expense_confirmers(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
-  select i.recorded_by from public.expense_items i where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and public.expense_person_ok(i.recorded_by)
-  union
-  select r.user_id from public.expense_items i join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
-   where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and not public.expense_person_ok(i.recorded_by) and public.expense_person_ok(r.user_id);
-$$;
-
 -- Whether to offer the exact lookup on the entry form: Finance, or somebody leading a job.
 create or replace function public.expense_can_enter_for_others() returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select public.expense_person_ok(auth.uid()) and (
@@ -365,6 +357,48 @@ create or replace function public.expense_clearers(p_claim uuid) returns setof u
      where i.claim_id = p_claim
     union select i.finance_cover_user from public.expense_items i where i.claim_id = p_claim
   ) x where u is not null and public.expense_finance_acts(u, p_claim) and u not in (select public.expense_participants(p_claim));
+$$;
+
+-- This account will not act again as things stand: deactivated, or the employment has ended with its last day passed. A sign-in problem is not this.
+create or replace function public.expense_user_gone(p_user uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.profiles p where p.id = p_user and p.account_status = 'deactivated')
+      or exists (select 1 from public.employees e join public.companies c on c.id = e.company_id where e.user_id = p_user
+                  and (e.deleted_at is not null or (e.employment_status = 'terminated' and e.termination_date is not null and e.termination_date <= public.leave_local_today(c.country_code))));
+$$;
+
+-- Nobody can carry this delegated expense forward or correct it: it waits for a confirmation, its date is outside the person's employment on the
+-- recorded facts (nothing proposed or missing counts), neither the payer nor whoever entered it can act, and nothing has been paid or owed on it.
+-- (plpgsql: the payments table is created by the next file.)
+create or replace function public.expense_stranded(p_claim uuid) returns boolean language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  return exists (
+    select 1 from public.expense_items i join public.employees e on e.id = i.employee_id join public.reimbursement_claims c on c.id = i.claim_id
+     where i.claim_id = p_claim and i.stage = 'waiting_confirmation' and c.status = 'submitted'
+       and i.paid_by = 'employee' and i.recorded_by is distinct from e.user_id
+       and public.expense_offline_payer(e.id) and public.expense_user_gone(i.recorded_by)
+       and public.expense_date_problem(e.id, i.expense_date, true) is not null
+       and not exists (select 1 from public.employment_exit_corrections x where x.employee_id = e.id and x.status = 'pending')
+       and not exists (select 1 from public.expense_payments p where p.claim_id = p_claim and p.reversed_at is null)
+       and not exists (select 1 from public.payroll_export_lines l where l.source_reference_type = 'reimbursement_claim' and l.source_reference_id = p_claim));
+end;
+$$;
+
+-- Who may resolve such an expense: active Finance of its company who has had no hand in it. A title, Finance cover or another company gives nothing.
+create or replace function public.expense_resolvers(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select distinct r.user_id from public.expense_items i join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
+   where i.claim_id = p_claim and public.expense_is_finance(r.user_id, i.company_id) and r.user_id not in (select public.expense_participants(p_claim));
+$$;
+
+-- Who acts on a confirmation that the payer cannot give: whoever entered it while they can still act, otherwise Finance of the company; where nobody
+-- can carry it forward at all, those who may resolve it. The queue, the next-person names and the reminders all read this.
+create or replace function public.expense_confirmers(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select i.recorded_by from public.expense_items i where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and public.expense_person_ok(i.recorded_by)
+  union
+  select r.user_id from public.expense_items i join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
+   where i.claim_id = p_claim and public.expense_offline_payer(i.employee_id) and not public.expense_person_ok(i.recorded_by) and public.expense_person_ok(r.user_id)
+     and not public.expense_stranded(p_claim)
+  union
+  select u from public.expense_resolvers(p_claim) u where public.expense_stranded(p_claim);
 $$;
 
 -- Who may give the independent exception: an authorised approver of the company who has had no hand in this expense.
@@ -814,7 +848,7 @@ revoke all on function public._exp_writing(), public._exp_open(), public._exp_re
 revoke all on function public.expense_person_ok(uuid), public.expense_is_finance(uuid, uuid), public.expense_project_leads(uuid), public.expense_may_use_job(uuid, uuid, date),
   public.expense_operational(uuid), public.expense_clearers(uuid), public.expense_possible_duplicates(uuid),
   public.expense_job_problem(uuid, uuid, uuid, date), public.expense_finance_acts(uuid, uuid), public.expense_participants(uuid), public.expense_founder_deciders(uuid), public._exp_bump(uuid),
-  public.expense_offline_payer(uuid), public.expense_employed_on(uuid, date), public._exp_same(public.expense_items, jsonb), public._exp_replay(public.expense_items, jsonb), public.expense_date_problem(uuid, date, boolean), public.expense_date_guard(), public.expense_confirmers(uuid) from public, anon, authenticated;
+  public.expense_offline_payer(uuid), public.expense_employed_on(uuid, date), public._exp_same(public.expense_items, jsonb), public._exp_replay(public.expense_items, jsonb), public.expense_date_problem(uuid, date, boolean), public.expense_date_guard(), public.expense_confirmers(uuid), public.expense_user_gone(uuid), public.expense_stranded(uuid), public.expense_resolvers(uuid) from public, anon, authenticated;
 revoke all on function public.expense_claim_delete_guard(), public.expense_no_legacy_step() from public, anon, authenticated;
 revoke all on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() from public, anon;
 grant execute on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid), public.expense_can_enter_for_others() to authenticated;

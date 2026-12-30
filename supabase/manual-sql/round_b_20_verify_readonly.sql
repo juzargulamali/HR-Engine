@@ -28,7 +28,13 @@ select check_name, case when ok then 'OK' else 'STOP' end as result from (values
      and coalesce((select bool_and(pg_get_functiondef(f::regprocedure) like m) from (values
             ('public.expense_confirm_offline(uuid,integer,text)', '%expense_offline_payer%'),
             ('public.expense_participants(uuid)', '%payer confirmation recorded offline%'),
-            ('public.expense_run_reminders(timestamp with time zone)', '%expense_confirmers%')) t(f, m)), false)),
+            ('public.expense_run_reminders(timestamp with time zone)', '%expense_confirmers%'),
+            ('public.expense_confirmers(uuid)', '%expense_resolvers%'),
+            ('public.expense_resolve_stranded(uuid,integer,text)', '%expense_stranded%')) t(f, m)), false)
+     and has_function_privilege('authenticated', 'public.expense_resolve_stranded(uuid,integer,text)', 'execute')
+     and not has_function_privilege('anon', 'public.expense_resolve_stranded(uuid,integer,text)', 'execute')
+     and not has_function_privilege('authenticated', 'public.expense_stranded(uuid)', 'execute')
+     and not has_function_privilege('authenticated', 'public.expense_resolvers(uuid)', 'execute')),
   (17, 'a cost outside employment is refused at sending and at every later step, however late the exit is processed',
      to_regprocedure('public.expense_date_problem(uuid,date,boolean)') is not null
      and (select count(distinct tgname) from pg_trigger where not tgisinternal and tgname in ('expense_date_guard', 'expense_run_date_guard')) = 2

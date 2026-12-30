@@ -279,6 +279,30 @@ begin
 end;
 $$;
 
+-- The one way out of a delegated expense that nobody can confirm, correct or withdraw (expense_stranded): independent Finance rejects it with a
+-- reason, through the ordinary audited rejection. Everything is read again under lock at the moment of deciding.
+create or replace function public.expense_resolve_stranded(p_claim uuid, p_version int, p_reason text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare i public.expense_items%rowtype; e public.employees%rowtype;
+begin
+  perform public._exp_require_session();
+  select * into i from public.expense_items where claim_id = p_claim for update;
+  if i.claim_id is null or not public.expense_is_finance(auth.uid(), i.company_id) or auth.uid() in (select public.expense_participants(p_claim)) then
+    raise exception 'Only Finance of this company who had no part in this expense resolves it.' using errcode = '42501';
+  end if;
+  if i.stage <> 'waiting_confirmation' then return i.stage; end if;   -- already decided: a repeat records nothing
+  -- held until this commits, so restored access, a rehire or a corrected date cannot slip in between
+  select * into e from public.employees where id = i.employee_id for share;
+  perform 1 from public.profiles where id in (e.user_id, i.recorded_by) for share;
+  perform 1 from public.employees x where x.user_id = i.recorded_by for share;
+  if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Check the current details and decide again.' using errcode = 'P0001'; end if;
+  if not public.expense_stranded(p_claim) then
+    raise exception 'This expense no longer needs resolving here: someone can confirm or correct it, or the facts changed. Reload the page. Nothing was changed.' using errcode = '23514', hint = 'expense_not_stranded';
+  end if;
+  return public._exp_end(p_claim, 'reject', p_reason, null);
+end;
+$$;
+
 create or replace function public.expense_review(p_claim uuid, p_version int, p_decision text, p_reason text default null) returns text
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare i public.expense_items%rowtype; v_seqs int[]; s int;
@@ -747,7 +771,7 @@ begin
   foreach f in array array['expense_record_payment(uuid, date, numeric, text, text, text, text, text)', 'expense_add_evidence(uuid, text, text, text)', 'expense_resolve_evidence(uuid, text)', 'expense_reverse_payment(uuid, text)', 'expense_confirm(uuid, int, boolean, text)',
     'expense_confirm_offline(uuid, int, text)', 'expense_review(uuid, int, text, text)', 'expense_finance_decide(uuid, int, text, jsonb)', 'expense_founder_decide(uuid, int, boolean, text)',
     'expense_split(uuid, int, jsonb)', 'expense_convert(uuid, int, numeric, text, date, int)', 'expense_route_job(uuid, uuid, text)', 'expense_set_cover(uuid, uuid, text, date)',
-    'expense_record_original(uuid, text)', 'expense_reopen(uuid, text)'] loop
+    'expense_record_original(uuid, text)', 'expense_reopen(uuid, text)', 'expense_resolve_stranded(uuid, int, text)'] loop
     execute format('revoke all on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;

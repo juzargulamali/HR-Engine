@@ -81,6 +81,15 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
         </form>
       ) : null}
 
+      {x.can.resolve ? (
+        <form className="space-y-2" data-testid="resolve-expense" onSubmit={(e) => { e.preventDefault(); if (!needReason()) void run("resolveStranded", { ...base, p_reason: reason }); }}>
+          <h3 className="text-sm font-semibold">Resolve expense</h3>
+          <p className="text-sm">{x.date_problem} Neither the person who paid nor whoever entered it can act. Rejecting keeps the expense, its receipt and its history, and pays nothing. If the recorded dates are wrong, do not reject it: ask HR to correct them first.</p>
+          <Field id="resolveReason" label="Reason for rejecting" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
+          <Button type="submit" variant="outline" disabled={busy}>Reject expense</Button>
+        </form>
+      ) : null}
+
       {x.can.review ? (
         <section className="space-y-2">
           <Button disabled={busy} onClick={() => void run("review", { ...base, p_decision: "approve" })}>Approve purpose</Button>

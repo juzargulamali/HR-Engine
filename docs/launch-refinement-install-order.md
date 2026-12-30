@@ -359,7 +359,7 @@ Notes on rows 55a to 55c (and 55b2, 55b3): a single unrestricted migration run a
 
 ## Round B (rows 117 to 119): owner steps when authorised
 
-**Local correction, not published:** the files of rows 117 to 119 and `round_b_20` were changed locally after PR #153's published head (expense dates against employment; a retry after a lost answer). Install only the files of the commit that is finally reviewed, and deploy the web build from the same commit.
+**Local correction, not published:** the files of rows 117 to 119 and `round_b_20` were changed locally after PR #153's published head (expense dates against employment; a retry after a lost answer; Resolve expense for a stranded delegated claim). Install only the files of the commit that is finally reviewed, and deploy the web build from the same commit.
 
 **DRAFT (PR #153): not merged, nothing run on any hosted database, not authorised for installation.** Needs rows 113 to 116 first.
 

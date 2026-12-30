@@ -83,8 +83,13 @@ begin
       if public.expense_offline_payer(e.id) then
         select array_agg(public.pbx_name(u) || case when u = i.recorded_by then ' (entered it)' else ' (Finance)' end) into v_people from public.expense_confirmers(p_claim) u;
         v_next := 'They record how the person who paid confirmed the details.';
-        v_blocker := case when v_people is null then 'This person cannot sign in, and nobody who could record their confirmation has an active account. HR or a System Administrator gives the Finance role to somebody.'
+        if public.expense_stranded(p_claim) then
+          v_next := 'The date is outside the person''s employment and neither the person who paid nor whoever entered it can act: Finance resolves it.';
+          v_blocker := case when v_people is null then 'No Finance person independent of this expense is available. A System Administrator gives the Finance role for this company to another person.'
+                            else 'It cannot be confirmed or corrected, so it is waiting to be resolved.' end;
+        else v_blocker := case when v_people is null then 'This person cannot sign in, and nobody who could record their confirmation has an active account. HR or a System Administrator gives the Finance role to somebody.'
                           else 'The person who paid cannot sign in, so their confirmation is recorded for them.' end;
+        end if;
       else
         v_people := array[e.first_name || ' ' || e.last_name || ' (who paid)']; v_next := 'The person who paid confirms the details.';
       end if;
@@ -169,7 +174,8 @@ begin
       from public.expense_items i join public.employees e on e.id = i.employee_id
       cross join lateral (select case
           when i.stage = 'waiting_confirmation' and e.user_id = auth.uid() then 'Confirm'
-          when i.stage = 'waiting_confirmation' and auth.uid() in (select public.expense_confirmers(i.claim_id)) then 'Record confirmation'
+          when i.stage = 'waiting_confirmation' and auth.uid() in (select public.expense_confirmers(i.claim_id))
+               then case when public.expense_stranded(i.claim_id) then 'Resolve expense' else 'Record confirmation' end
           when i.stage = 'returned' and (e.user_id = auth.uid() or i.recorded_by = auth.uid()) then 'Fix'
           when i.stage = 'waiting_review' and e.user_id is distinct from auth.uid() and exists (select 1 from public.expense_operational(i.claim_id) o
                  join public.expense_allocations a on a.claim_id = i.claim_id and a.seq = o.seq where o.needed and o.user_id = auth.uid() and a.reviewed_version is distinct from i.version) then 'Review'
@@ -241,7 +247,8 @@ begin
       'edit', i.stage in ('draft', 'returned') and (e.user_id = auth.uid() or i.recorded_by = auth.uid()),
       'withdraw', i.stage not in ('cleared', 'rejected', 'withdrawn') and (e.user_id = auth.uid() or i.recorded_by = auth.uid()),
       'confirm', i.stage = 'waiting_confirmation' and e.user_id = auth.uid(),
-      'confirm_offline', i.stage = 'waiting_confirmation' and public.expense_offline_payer(e.id) and (i.recorded_by = auth.uid() or public.expense_is_finance(auth.uid(), i.company_id)),
+      'confirm_offline', i.stage = 'waiting_confirmation' and public.expense_offline_payer(e.id) and not public.expense_stranded(p_claim) and (i.recorded_by = auth.uid() or public.expense_is_finance(auth.uid(), i.company_id)),
+      'resolve', public.expense_stranded(p_claim) and auth.uid() in (select public.expense_resolvers(p_claim)),
       'review', i.stage = 'waiting_review' and e.user_id is distinct from auth.uid() and exists (select 1 from public.expense_allocations a where a.claim_id = p_claim and a.seq = any(v_review) and a.reviewed_version is distinct from i.version),
       'clear', i.stage = 'waiting_finance' and auth.uid() in (select public.expense_clearers(p_claim)),
       'founder', i.stage = 'waiting_founder' and auth.uid() in (select public.expense_founder_deciders(p_claim)),

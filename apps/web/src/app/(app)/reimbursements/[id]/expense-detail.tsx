@@ -56,6 +56,7 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
           {x.date_problem}{" "}
           {x.stage === "cleared" ? "It is not paid from here: Finance reopens and returns it. Anything already paid stays as recorded and needs Finance to look at it."
             : x.stage === "draft" || x.stage === "returned" ? "Change the date, then send it."
+            : x.can.resolve ? "Neither the person who paid nor whoever entered it can act, so it cannot be confirmed or corrected. Resolve it below."
             : "It cannot go forward: return or withdraw it so that the date can be corrected."}
         </Alert>
       ) : null}
