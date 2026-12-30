@@ -819,10 +819,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
     "summary": "Your expenses are on the My Reimbursements page. You send one receipt with one Submit, and the line under the form says who receives it.",
     "steps": [
       "Under Add expense choose Internal company or Project (tick The job is not listed if needed), add the receipt, date, amount, currency and what it was for, then press Submit. The line above the button says who gets it. Without a receipt, or for a company card, company bill or cash advance (which pay nothing to you), use More options.",
-      "For many receipts or a spreadsheet, press Several receipts or a spreadsheet: match the columns, check the preview, fix or leave out rows, then send.",
+      "For many receipts or a spreadsheet, press Several receipts or a spreadsheet. A name, payment method or file the screen cannot match waits for you to choose it in that row; the other rows can be sent. Send stops and shows you if anything changed since the preview. Files stay on your device, so choose them again if you come back later.",
       "My expenses shows the status and who it is with. A project cost is checked by the project manager and then Finance; an internal cost by your manager and then Finance. If it is returned, open it, fix what the reason asks and send it again. If someone else entered an expense you paid, open it and confirm it or send it back.",
-      "A cleared expense says where it stands on payroll, or that it was reimbursed directly; sent payroll is not proof of payment. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.",
-      "If the page says \"We couldn't confirm the change\", press the same button again, or refresh and read the status first."
+      "A cleared expense says where it stands on payroll, or that it was reimbursed directly with its proof; sent payroll is not proof of payment. Found something later? Use Add new evidence, or on a rejected expense send it again with the new evidence. Withdraw keeps the record. Claims sent before this change keep their old approval and Cancel claim; an older draft must be given a project or Internal company before sending.",
+      "If you check or clear expenses: a divided cost shows you only your part. Finance cannot clear an expense they paid, entered, checked, split or converted; HR or Finance can authorise a global CEO or CTO as Finance cover for it. Outside an approved budget it goes to an authorised approver. If the page says it could not confirm a change, refresh and read the status first."
     ],
     "links": [
       {

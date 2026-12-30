@@ -799,9 +799,11 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 
 ## Round B (rows 117 to 119): state and gaps
 
-**LOCAL PROPOSAL** (30 December 2026 Dubai; branch `claude/batch-4-round-b-expenses` from `abaeda2`): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed. Draft PR #152 is unchanged.
+**DRAFT, pull request #153** (30 December 2026 Dubai; `claude/round-b-qa` into `claude/round-a-qa`, draft PR #152). Both are drafts with auto-merge off. Not merged, not applied to any hosted database, Production not changed. The version described here includes the corrections after independent review; automatic check results for its exact head are on the pull request.
 
-* New tables: `expense_settings`, `expense_batches`, `expense_items`, `expense_allocations`, `expense_events`, `expense_payments`. One switch: `expense_settings.classification_required`.
-* Tests: `expenses_round_b`, `expenses_round_b_upgrade` (`packages/rls-tests/test/`), `lib/expenses/import.test.ts`, the reminder route test. Older claim suites switch classification off (`src/legacyClaims.ts`) because they test the older route.
-* Owner packs: `round_b_00`, `05`, `20`, `90` in `supabase/manual-sql`.
-* Gaps: see section 6 of `modules/expenses-and-reimbursements.md`.
+* New tables: `expense_settings`, `expense_batches`, `expense_items`, `expense_allocations`, `expense_events`, `expense_payments`, `expense_evidence`. One switch: `expense_settings.classification_required`. Rows 117 to 119 were corrected in place because none is installed anywhere.
+* Tests (local, fictional data): `expenses_round_b` (27 cases) and `expenses_round_b_upgrade` (4, grants set as on a hosted project; runs preflight, preservation and verify, then the withdrawal and restore steps), `lib/expenses/import.test.ts`, the reminder route test. Older claim suites switch classification off (`src/legacyClaims.ts`) because they test the older route; deactivation, direct writes and other-company access are asserted for the new route in `expenses_round_b`.
+* Browser checks (local production build, desktop and 390 px, not part of CI): spreadsheet import with held rows, changed preview, lost response and retry; divided-cost review; Finance independence; budget exception; payment proof; later evidence; Finance cover; an out-of-date screen; dated job list.
+* The fresh local browser stack applies a blanket test grant after the migrations, so verify row 2 reads STOP there only. In install order (grants first, as on a hosted project) every row reads OK, because each migration revokes its own tables.
+* Owner packs: `round_b_00`, `05`, `20`, `90` (withdraw, guarded) and `91` (restore) in `supabase/manual-sql`.
+* Gaps: see section 6 of `modules/expenses-and-reimbursements.md`. Open owner point: no over-budget amount is delegated to Finance anywhere, so every unbudgeted project cost goes to an authorised approver.

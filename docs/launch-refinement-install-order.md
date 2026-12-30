@@ -183,9 +183,9 @@ Applied after the 15, each with its own owner pack and guide. Row order is insta
 | 114 | `20270126002600_correction_review_reminders.sql` | `round_a` | none (local) | **LOCAL PROPOSAL.** Needs row 113. Correction notices and employee review, missing-attendance route, approval-step reminders (no job is scheduled). Same packs. |
 | 115 | `20270126002700_pay_authority_and_finance_check.sql` | `round_a` | none (local) | **LOCAL PROPOSAL.** Needs row 114. Raised or changed pay: CEO or CTO authority, then Finance. Same packs. |
 | 116 | `20270126002800_last_day_correction_executive.sql` | `round_a` | none (local) | **LOCAL PROPOSAL.** Needs row 115. A corrected last day is approved by a CEO or CTO for all companies. Same packs. |
-| 117 | `20270126002900_expense_entry_and_routing.sql` | `round_b` | none (local) | **LOCAL PROPOSAL.** Needs row 116. Expense tables, entry, routing and the classification switch. Packs: `round_b_00`, `05`, `20`, `90`. |
-| 118 | `20270126003000_expense_decisions_and_money.sql` | `round_b` | none (local) | **LOCAL PROPOSAL.** Needs row 117. Decisions, direct reimbursement, payroll guard, Finance-only settlement reopening. Packs: `round_b_00`, `05`, `20`, `90`. |
-| 119 | `20270126003100_expense_readers_and_import.sql` | `round_b` | none (local) | **LOCAL PROPOSAL.** Needs row 118. Scoped readers, receipt access, import batches, unscheduled reminders. Packs: `round_b_00`, `05`, `20`, `90`. |
+| 117 | `20270126002900_expense_entry_and_routing.sql` | `round_b` | none (local) | **DRAFT (PR #153).** Needs row 116. Expense tables, entry, routing and the classification switch. Packs: `round_b_00`, `05`, `20`, `90`, `91`. |
+| 118 | `20270126003000_expense_decisions_and_money.sql` | `round_b` | none (local) | **DRAFT (PR #153).** Needs row 117. Decisions, direct reimbursement, payroll guard, Finance-only settlement reopening. Packs: `round_b_00`, `05`, `20`, `90`, `91`. |
+| 119 | `20270126003100_expense_readers_and_import.sql` | `round_b` | none (local) | **DRAFT (PR #153).** Needs row 118. Scoped readers, receipt access, import batches, unscheduled reminders. Packs: `round_b_00`, `05`, `20`, `90`, `91`. |
 
 **Row 103 rollout, overlap and recovery (LOCAL PROPOSAL; nothing here has been run on a hosted database, and Claude runs none).**
 1. **Dependencies (read from the code, proved on a disposable database).** Row 103 needs row 92 and what row 92 itself needs (`file_act_as` from `20270124000500`, `file_cloud_enabled` from `20270126000100`, the row 92 functions). It does **not** need row 102: the function body calls nothing row 102 adds and row 102 changes no `fm1_` definition or right (`fm_privileges_packs.rls.test.ts` V3 installs 103 on a database at row 101 with 102 absent, then installs 102, and also runs file-name order). Supported order: **92, then 103, with 102 either before or after**. File-name order is 102 then 103; installing 103 while 102 is held is allowed by the dependency and remains an OWNER decision.
@@ -359,7 +359,7 @@ Notes on rows 55a to 55c (and 55b2, 55b3): a single unrestricted migration run a
 
 ## Round B (rows 117 to 119): owner steps when authorised
 
-**LOCAL PROPOSAL: not pushed, not merged, required CI not run, nothing run on any hosted database.** Needs rows 113 to 116 first.
+**DRAFT (PR #153): not merged, nothing run on any hosted database, not authorised for installation.** Needs rows 113 to 116 first.
 
 1. Pause expense submission and payroll work, and ask staff to close open tabs.
 2. Run `round_b_00_preflight_readonly.sql` (every row OK), then `round_b_05_preservation_readonly.sql` and keep the result.
@@ -367,5 +367,5 @@ Notes on rows 55a to 55c (and 55b2, 55b3): a single unrestricted migration run a
 4. Run `round_b_20_verify_readonly.sql` (every row OK) and `round_b_05` again (rows 1 to 8 identical).
 5. Deploy the web build from the same commit, then reopen. The previous web build cannot submit a new claim after row 117: the database refuses an unclassified one.
 6. Claims already submitted finish on their old route. Old drafts are classified by their owners.
-7. Recovery is forward only. `round_b_90_forward_recovery.sql` holds the one switch that lets the older Submit button work again; it removes nothing. Never replay row 93 or use the row 111 pause and resume files.
+7. Recovery is forward only and removes nothing. Only if the new web build must be withdrawn and the older Submit button has to work: pause data entry, run `round_b_05` and keep it; open `round_b_90_forward_recovery.sql`, replace `NOT CONFIRMED` with `WITHDRAW NEW EXPENSE SCREENS`, run the whole file and check the last result shows `false`; then withdraw the build. Run unchanged, the file stops and changes nothing. When the new build is back, run `round_b_91_restore_classification.sql`, then `round_b_20` (every row OK). Expenses already entered keep their own route and records throughout. Never replay row 93 or use the row 111 pause and resume files.
 8. Reminders need `HR_REMINDERS_ENABLED=true` and a schedule; neither is set up and activation is a separate decision.

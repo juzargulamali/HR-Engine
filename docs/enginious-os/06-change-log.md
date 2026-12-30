@@ -8,11 +8,19 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
-### 2026-12-30 (Batch 4 Round B: expenses, reimbursements and approvals) | no pull request (LOCAL) | rows 117 to 119
+### 2026-12-30 (Round B corrections after independent review) | draft PR #153 | rows 117 to 119 changed before any installation
+* Import keeps unmatched people, payment methods and same-name files pending; checks each row on its own date; stops on a changed preview; a lost response does not enter a row twice; edits are not overwritten by the re-check; the template's receipt column now matches by itself.
+* A purpose checker of one part sees only that part. Decisions are tied to the facts shown.
+* Finance independence covers payer, recorder, checker and preparer. A CEO or CTO not limited to a company or country can cover one expense when named, until a date.
+* Budget parts count together; outside an approved budget only an authorised approver can decide. Direct reimbursement needs its own proof; later evidence is added and reviewed without rewriting history.
+* Job eligibility follows the expense date. Withdrawal of the classification rule is a guarded step with a matching restore file.
+* **Status:** draft; not merged, hosted not applied, Production not verified.
+
+### 2026-12-30 (Batch 4 Round B: expenses, reimbursements and approvals) | first published in draft PR #153 | rows 117 to 119
 * One history in My Reimbursements; project or internal cost; routed to the project or reporting manager, then independent Finance; payer confirmation for delegated entry; split, conversion, direct reimbursement; spreadsheet and multi-receipt import.
 * No double payment across payroll, direct reimbursement and project final expenses. Reopening a settlement is Finance only.
 * Expense reminders are added to the reminder route, off by default and on no schedule.
-* Detail: `modules/expenses-and-reimbursements.md`. **Status:** local only; required CI not run; hosted not applied; Production not verified.
+* Detail: `modules/expenses-and-reimbursements.md`. **Status when written (history):** local only. Now superseded by the entry above.
 
 ### 2026-12-29 (PR #152 finishing pass: two payroll safeguards and one attendance fix) | draft PR #152 | rows 114 and 115 changed before any installation
 * A statement is not released while that person's first-salary check is outstanding; eligible colleagues are released and the held count is shown.
