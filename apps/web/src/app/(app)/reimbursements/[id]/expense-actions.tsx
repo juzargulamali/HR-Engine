@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { attachProof, expenseAction, prepareExpenseReceipt, type ExpenseActionName } from "@/lib/actions/expenses";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
 import { UPLOAD_ACCEPT } from "@/lib/upload-rules";
-import type { ExpenseDetail, ExpenseJob } from "@/lib/expenses/data";
+import { money, type ExpenseDetail, type ExpenseJob } from "@/lib/expenses/data";
+import { formatAmount, sumMoney } from "@/lib/expenses/money";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -131,7 +132,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
         </section>
       ) : null}
 
-      {x.can.clear && x.currency !== x.company_currency ? (
+      {x.can.convert && x.currency !== x.company_currency ? (
         <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">{x.fx ? "Change" : "Record"} the conversion to {x.company_currency}</summary>
           <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("convert", { ...base, p_rate: Number(v.rate), p_source: v.source, p_date: v.rateDate }); }}>
             <Field id="rate" label={`1 ${x.currency} in ${x.company_currency}`} type="number" step="0.000001" min="0" required />
@@ -141,13 +142,17 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
           </form>
         </details>
       ) : null}
-      {x.can.clear ? x.allocations.filter((a) => a.budget === "needs_project_rate").map((a) => (
-        <form key={a.seq} className="space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("convert", { ...base, p_rate: Number(v.prate), p_source: v.psource, p_date: v.pdate, p_seq: a.seq }); }}>
-          <p className="text-sm">{a.job}: record the rate into the project&apos;s currency.</p>
-          <Field id="prate" label="Rate" type="number" step="0.000001" min="0" required /><Field id="psource" label="Source" required /><Field id="pdate" label="Rate date" type="date" max={today} required />
-          <Button type="submit" variant="outline" disabled={busy}>Save project rate</Button>
-        </form>
-      )) : null}
+      {x.can.convert ? x.allocations.filter((a) => a.budget === "needs_project_rate" || a.project_amount != null).map((a) => {
+        const form = (
+          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("convert", { ...base, p_rate: Number(v[`prate${a.seq}`]), p_source: v[`psource${a.seq}`], p_date: v[`pdate${a.seq}`], p_seq: a.seq }); }}>
+            <p className="text-sm">{a.job}: {a.project_amount == null ? "record" : "correct"} the rate into the project&apos;s currency for {money(x.currency, a.amount)}.</p>
+            <Field id={`prate${a.seq}`} label="Rate" type="number" step="0.000001" min="0" required /><Field id={`psource${a.seq}`} label="Source" required /><Field id={`pdate${a.seq}`} label="Rate date" type="date" max={today} required />
+            <Button type="submit" variant="outline" disabled={busy}>Save project rate</Button>
+          </form>
+        );
+        return a.project_amount == null ? <div key={a.seq}>{form}</div> : <details key={a.seq}><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Change the project rate: {a.job}</summary>{form}</details>;
+      }) : null}
+      {x.can.convert && x.can.clear && (x.currency !== x.company_currency || x.allocations.some((a) => a.budget === "needs_project_rate" || a.project_amount != null)) ? <p className="text-sm text-muted-foreground">Recording or changing a rate or the split prepares the case: whoever does it cannot give the final clearance.</p> : null}
 
       {x.can.split ? (
         <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Split across jobs and overhead</summary>
@@ -162,7 +167,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
                 <Input aria-label={`Part ${i + 1} covers`} placeholder="What this part covers on the receipt" maxLength={200} value={p.covers} onChange={(e) => setParts(parts.map((q, j) => (j === i ? { ...q, covers: e.target.value } : q)))} className="w-full" />
               </div>
             ))}
-            <p className="text-sm text-muted-foreground">Total {parts.reduce((s, p) => s + Number(p.amount || 0), 0)} of {x.amount} {x.currency}</p>
+            <p className="text-sm text-muted-foreground">Total {formatAmount(x.currency, sumMoney(x.currency, parts.map((p) => p.amount)))} of {money(x.currency, x.amount)}</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={() => setParts([...parts, { project: "", amount: "", covers: "" }])}>Add a part</Button>
               <Button type="submit" variant="outline" disabled={busy}>Save split</Button>

@@ -7,6 +7,7 @@ import { loadQueuedRequestIds } from "@/lib/approvals/pending";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ExpenseForm } from "./expense-form";
+import { UnusedUploads, type UnusedUpload } from "./unused-uploads";
 import { ExpenseCards } from "./expense-table";
 import { companyToday, expenseRpc, loadExpenseList, type Colleague, type ExpenseJob } from "@/lib/expenses/data";
 import { DeleteDraftClaimButton } from "./delete-draft-claim-button";
@@ -106,11 +107,12 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
   if (currencyFailed) defaultCurrency = null;
 
   // Classified expenses (own and entered for others) with what waits for this person; a failed read says so.
-  const [expenses, waiting, jobsRead, colleagueRead] = await Promise.all([
+  const [expenses, waiting, jobsRead, colleagueRead, unusedRead] = await Promise.all([
     loadExpenseList(supabase, "expense_list"),
     loadExpenseList(supabase, "expense_my_queue"),
     expenseRpc(supabase, "expense_jobs", { p_query: null }),
     expenseRpc(supabase, "expense_colleagues", { p_query: null }),
+    expenseRpc(supabase, "expense_unused_uploads"),
   ]);
   const jobs = jobsRead.error ? null : ((jobsRead.data ?? []) as ExpenseJob[]);
   const colleagues = (colleagueRead.data ?? []) as Colleague[];
@@ -143,6 +145,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
         <CardContent>
           {defaultCurrency === null ? <LoadError what="your company's currency" retryHref="/reimbursements" note="This is a problem loading the information, so the form is not shown with a guessed currency." />
             : <ExpenseForm jobs={jobs} colleagues={colleagues} defaultCurrency={defaultCurrency} today={today} projectId={projectId} />}
+          {unusedRead.error ? <LoadError what="your unused uploads" retryHref="/reimbursements" /> : <UnusedUploads files={(unusedRead.data ?? []) as UnusedUpload[]} />}
         </CardContent>
       </Card>
 

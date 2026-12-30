@@ -1,3 +1,4 @@
+import { formatAmount } from "./money";
 import type { createClient } from "@/lib/supabase/server";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
@@ -47,7 +48,7 @@ export async function loadExpenseList(supabase: Supabase, fn: "expense_list" | "
   }
 }
 
-export const money = (currency: string, amount: number | string | null | undefined) => (amount == null ? "" : `${currency} ${Number(amount).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 3 })}`);
+export const money = (currency: string, amount: number | string | null | undefined) => (amount == null ? "" : `${currency} ${formatAmount(currency, amount)}`);
 export const waitedDays = (since: string | null | undefined, now = new Date()) => (since ? Math.max(0, Math.floor((now.getTime() - new Date(since).getTime()) / 86_400_000)) : 0);
 
 /** Today in the signed-in person's company calendar (falls back to UAE time only when it cannot be read; the database decides either way). */

@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { discardHrUpload, evidenceOf, readBackHrUpload, signHrUpload } from "@/lib/hr-upload-server";
+import { evidenceOf, readBackHrUpload, removeHrFile, signHrUpload } from "@/lib/hr-upload-server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { sanitizeForStoragePath, UPLOAD_PAGE_OUT_OF_DATE, validateUploadMeta, type PrepareUploadResult } from "@/lib/upload-rules";
 import { expenseRpc, type ExpenseJob } from "@/lib/expenses/data";
 import { callOnce, COULD_NOT_CONFIRM, databaseAnswered } from "./uncertain-outcome";
@@ -65,9 +66,34 @@ async function storedUpload(receipt: z.infer<typeof receiptSchema>): Promise<{ p
 
 /** Removes a file that was uploaded for an expense that was never saved. The database says whether anything at all refers to it; only then is it removed. */
 export async function discardUnusedReceipt(path: string): Promise<void> {
-  if (typeof path !== "string" || path.length > 500) return;
-  const { data } = await run<boolean>("expense_upload_unlinked", { p_name: path });
-  if (data === true) await discardHrUpload("receipts", path);
+  await discardOne(path, false);
+}
+
+/** The database checks again that nothing refers to the file and records the discard; only then is it removed, through the file store's own lifecycle. */
+async function discardOne(path: string, recovery: boolean): Promise<boolean> {
+  if (typeof path !== "string" || path.length > 500) return false;
+  const { data } = await run<boolean>("expense_discard_upload", { p_name: path, p_recovery: recovery });
+  if (data !== true) return false;
+  const supabase = createAdminClient();
+  return (await removeHrFile("receipts", path, () => supabase.storage.from("receipts")).catch(() => "left_in_place")) === "removed";
+}
+
+/** The person's own uploads that nothing refers to, removed when they ask. `removed` counts files actually removed. */
+export async function removeUnusedUploads(paths: string[]): Promise<{ removed: number; asked: number }> {
+  const list = (Array.isArray(paths) ? paths : []).slice(0, 50);
+  let removed = 0;
+  for (const p of list) if (await discardOne(p, true)) removed++;
+  refresh();
+  return { removed, asked: list.length };
+}
+
+export async function discardBatch(batch: string): Promise<{ error: string | null }> {
+  if (!z.string().uuid().safeParse(batch).success) return { error: "That batch was not found." };
+  const done = await run<string[]>("expense_batch_discard", { p_batch: batch });
+  if (done.error || !Array.isArray(done.data)) return { error: refusal(done.error) };
+  for (const p of done.data) await discardOne(p, false);
+  revalidatePath("/reimbursements/import");
+  return { error: null };
 }
 
 /** One button: the expense is saved (retry-safe on its client key) and sent. A refusal at sending leaves the saved draft, which the next press reuses. */
