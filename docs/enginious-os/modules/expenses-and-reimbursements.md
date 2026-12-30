@@ -114,11 +114,20 @@ Every action below takes the expense version shown on screen where it has one, a
 * "Owed" and "paid" come from records: waiting for a payroll run, on a run, sent, reimbursed directly with proof, paid by company card or from an advance, or billed to the company (never called paid; supplier payment is not tracked). An employee's personal excess over an advance is claimed as its own expense for the excess only.
 * Late: more than 15 full calendar days after the expense date on the company calendar asks Finance for a review note. It never forfeits the claim.
 
+### The person shown is the person saved (EXP-04)
+
+* A saved claim never changes person: `expense_save` takes the employee from the stored row. The form therefore fixes **Entering for** once a draft exists, or may exist after a lost answer, and offers **Open the saved draft** or **Start a separate entry** (blank, for Myself, new keys; the draft keeps its details and receipt).
+* After a lost answer the retry uses the same key: the current details are written to the draft it finds, then that version is sent (`saveExpense`).
+* A search result that arrives after another choice, a changed query or a new entry is ignored; Submit waits for a search in progress; a successful send returns the form to Myself.
+* Editing a saved or returned claim names whose it is.
+
 ### A payer who has left (EXP-04, EXP-09)
 
 * Eligibility is one function, `expense_offline_payer` (row 117), read at save with the employee and profile rows locked. A suspended account of somebody still employed, an ended employment whose account is still active, or any unclear state is not eligible: that person confirms personally, and nothing is inferred from silence.
 * No account or access is restored and nobody is rehired. The employee stays the payee; a direct reimbursement with proof pays them.
 * Dates: a cost of a person whose employment has ended must fall within it (`expense_employed_on`, the corrected last day included, and earlier periods closed by a rehire). The job and short-notice rules are unchanged.
+* Who records it: the queue, notice and reminder go to the recorder while their account is active (otherwise company Finance). The button and the database also accept company Finance while the recorder is active.
+* Exit processing: entry does not wait for it, confirmation does (the account must be deactivated). The within-employment date check applies once processing has marked the employee ended; until then they are an ordinary employee to the save, and the date is not checked again at confirmation or clearance (read from source).
 * Limits: spreadsheet import does not offer former employees, so their rows are held and are entered on the form. A PM may enter for them only on a job that PM leads (the existing short-notice rule); Finance within its company.
 
 

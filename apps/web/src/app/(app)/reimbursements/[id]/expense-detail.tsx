@@ -76,7 +76,7 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
         <Card>
           <CardHeader><CardTitle>{x.stage === "returned" ? "Fix and send again" : "Finish and send"}</CardTitle></CardHeader>
           <CardContent>
-            <ExpenseForm jobs={jobs} defaultCurrency={x.currency} today={today} initial={{ claimId: x.claim_id, version: x.version, kind: x.kind, projectId: x.project_id, jobReference: x.job_reference, expenseDate: x.expense_date,
+            <ExpenseForm jobs={jobs} defaultCurrency={x.currency} today={today} initial={{ claimant: x.claimant, delegated: x.claimant !== x.recorded_by, claimId: x.claim_id, version: x.version, kind: x.kind, projectId: x.project_id, jobReference: x.job_reference, expenseDate: x.expense_date,
               amount: Number(x.amount), currency: x.currency, purpose: x.purpose ?? "", category: x.category, paidBy: x.paid_by, missingReceiptReason: x.missing_receipt_reason ?? "", hasReceipt: x.has_receipt }} />
           </CardContent>
         </Card>
@@ -85,7 +85,7 @@ export async function ExpenseDetailView({ x, today }: { x: ExpenseDetail; today:
       {x.can.send_again ? (
         <details className="rounded-md border border-border p-3"><summary className="min-h-[24px] cursor-pointer text-sm font-medium">I have new evidence: send it again</summary>
           <p className="my-2 text-sm text-muted-foreground">This starts a new expense linked to this one. The rejection and its reason stay as they are.</p>
-          <ExpenseForm jobs={jobs} defaultCurrency={x.currency} today={today} linkedClaimId={x.claim_id} initial={{ claimId: null, version: null, kind: x.kind, projectId: x.project_id, jobReference: x.job_reference, expenseDate: x.expense_date,
+          <ExpenseForm jobs={jobs} defaultCurrency={x.currency} today={today} linkedClaimId={x.claim_id} initial={{ claimant: x.claimant, delegated: x.claimant !== x.recorded_by, claimId: null, version: null, kind: x.kind, projectId: x.project_id, jobReference: x.job_reference, expenseDate: x.expense_date,
             amount: Number(x.amount), currency: x.currency, purpose: x.purpose ?? "", category: x.category, paidBy: x.paid_by, missingReceiptReason: "", hasReceipt: false }} />
         </details>
       ) : null}

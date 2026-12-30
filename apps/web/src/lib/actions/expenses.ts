@@ -52,7 +52,7 @@ const expenseSchema = z.object({
   receipt: receiptSchema.nullish(), receiptPath: z.string().max(500).nullish(), sharedReceipt: z.boolean().optional(), linkedClaimId: z.string().uuid().nullish(),
 });
 export type ExpenseInput = z.input<typeof expenseSchema>;
-export type ExpenseResult = { error: string | null; claimId: string | null; version: number | null; stage: string | null; duplicate?: boolean; receiptPath?: string | null; startAgain?: boolean };
+export type ExpenseResult = { error: string | null; claimId: string | null; version: number | null; stage: string | null; duplicate?: boolean; receiptPath?: string | null; startAgain?: boolean; uncertain?: boolean };
 
 /** Reads an uploaded file back from private storage before anything refers to it. The path is rebuilt from the signed-in person, never taken from the browser. */
 async function storedUpload(receipt: z.infer<typeof receiptSchema>): Promise<{ path: string; sha: string | null; error: null } | { path: null; sha: null; error: string; startAgain?: boolean }> {
@@ -112,15 +112,22 @@ export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
     path = stored.path;
     sha = stored.sha;
   }
-  const saved = await run<{ claim_id: string; version: number; stage: string }>("expense_save", {
+  const write = (claimId: string | null, version: number | null) => run<{ claim_id: string; version: number; stage: string; replayed?: boolean }>("expense_save", {
     p: {
-      claim_id: d.claimId ?? null, version: d.version ?? null, client_key: d.clientKey, employee_id: d.employeeId ?? null, kind: d.kind, project_id: d.projectId ?? null,
+      claim_id: claimId, version, client_key: d.clientKey, employee_id: d.employeeId ?? null, kind: d.kind, project_id: d.projectId ?? null,
       job_reference: d.jobReference ?? null, expense_date: d.expenseDate, amount: d.amount, currency: d.currency, category: d.category ?? null, purpose: d.purpose ?? null,
       paid_by: d.paidBy ?? "employee", missing_receipt_reason: d.missingReceiptReason ?? null, original_required: d.originalRequired ?? false,
       receipt_path: path, receipt_sha256: sha, batch_id: d.batchId ?? null, shared_receipt: d.sharedReceipt ? "true" : null, linked_claim_id: d.linkedClaimId ?? null,
     },
   });
-  if (!saved.data) return { ...none, error: refusal(saved.error), receiptPath: path };
+  let saved = await write(d.claimId ?? null, d.version ?? null);
+  // The same key found the draft of an attempt whose answer was lost: what is on screen now is written to it before it is sent. Its person does not change.
+  if (!d.claimId && saved.data?.replayed && ["draft", "returned"].includes(saved.data.stage)) {
+    const draft = saved.data;
+    saved = await write(draft.claim_id, draft.version);
+    if (!saved.data) return { claimId: draft.claim_id, version: draft.version, stage: "draft", receiptPath: path, error: refusal(saved.error) };
+  }
+  if (!saved.data) return { ...none, error: refusal(saved.error), receiptPath: path, uncertain: !(saved.error && databaseAnswered(saved.error)) };
   const at = { claimId: saved.data.claim_id, version: saved.data.version, receiptPath: path };
   if (!["draft", "returned"].includes(saved.data.stage)) { refresh(at.claimId); return { ...at, stage: saved.data.stage, error: null }; }
   const sent = await run<{ stage: string }>("expense_submit", { p_claim: at.claimId, p_version: at.version, p_duplicate_reason: d.duplicateReason ?? null });

@@ -15,6 +15,8 @@ import { Select } from "@/components/ui/select";
 export type ExpenseInitial = {
   claimId: string | null; version: number | null; kind: "project" | "internal"; projectId: string | null; jobReference: string | null; expenseDate: string; amount: number;
   currency: string; purpose: string; category: string; paidBy: string; missingReceiptReason: string; hasReceipt: boolean;
+  /** Whose expense a saved or linked one is. It is never changed from this form. */
+  claimant?: string; delegated?: boolean;
 };
 
 type Props = { jobs: ExpenseJob[] | null; colleagues?: Colleague[]; canFindOthers?: boolean; defaultCurrency: string; today: string; projectId?: string | null; initial?: ExpenseInitial; linkedClaimId?: string };
@@ -30,6 +32,10 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
   const [found, setFound] = useState<Colleague[]>([]);
   const [findNote, setFindNote] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
+  // Only the latest search may answer: any other choice, a changed query or a new entry drops it.
+  const search_ = useRef(0);
+  // Once a draft exists, or may exist after a lost answer, it belongs to the person it was sent for. They cannot be changed here.
+  const [held, setHeld] = useState<{ claimId: string | null; name: string } | null>(null);
   const people = [...colleagues, ...found.filter((f) => !colleagues.some((c) => c.employee_id === f.employee_id))];
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,10 +71,19 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
     return () => { live = false; };
   }, [kind, job, unlisted, forWhom]);
 
+  function dropSearch() { search_.current++; setFinding(false); setFindNote(null); }
+  /** Back to a blank entry for Myself with new keys, so nothing (the person, the file, the keys) carries over from the one before. */
+  function newEntry() {
+    dropSearch(); setForWhom(""); setExact(""); setFound([]); setHeld(null); setDate(today);
+    keys.current = { clientKey: "", submissionId: "", claimId: null, version: null, receiptPath: null, uploaded: "" }; setForm((n) => n + 1);
+  }
+
   async function find() {
     if (finding || !exact.trim()) return;
+    const asked = ++search_.current;
     setFinding(true); setFindNote(null);
     const result = await findColleague(exact).catch(() => null);
+    if (asked !== search_.current) return;
     setFinding(false);
     if (result === null) { setFindNote("The search could not be made. Try Find again."); return; }
     if (result.length === 0) { setFindNote("Nobody you can enter for has exactly that name or employee number."); return; }
@@ -79,7 +94,9 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || finding) return;
+    const sentFor = forWhom ? people.find((c) => c.employee_id === forWhom)?.name ?? "the person chosen" : "yourself";
+    const hold = (claimId: string | null) => { if (!initial) setHeld((h) => ({ claimId: claimId ?? h?.claimId ?? null, name: h?.name ?? sentFor })); };
     const data = new FormData(event.currentTarget);
     const text = (n: string) => String(data.get(n) ?? "").trim();
     setBusy(true); setError(null); setDone(null);
@@ -103,16 +120,20 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
         duplicateReason: text("duplicateReason") || undefined, receipt, receiptPath: keys.current.receiptPath, linkedClaimId: linkedClaimId ?? null,
       });
     } catch {
+      hold(null);
       setError("We couldn't confirm the change. Press Submit again: it will not be entered twice."); setBusy(false); return;
     }
     setBusy(false);
     keys.current.claimId = result.claimId; keys.current.version = result.version;
     if (result.receiptPath && file) { keys.current.receiptPath = result.receiptPath; keys.current.uploaded = `${file.name}:${file.size}`; }
     if (result.startAgain) keys.current.submissionId = "";
-    if (result.error) { setError(result.error); setDuplicate(Boolean(result.duplicate)); return; }
+    if (result.error) {
+      if (result.claimId || result.uncertain) hold(result.claimId);
+      setError(result.error); setDuplicate(Boolean(result.duplicate)); return;
+    }
     setDone({ claimId: result.claimId!, next });
     setDuplicate(false);
-    if (!initial) { setDate(today); keys.current = { clientKey: "", submissionId: "", claimId: null, version: null, receiptPath: null, uploaded: "" }; setForm((n) => n + 1); }
+    if (!initial) newEntry();
   }
 
   return (
@@ -171,7 +192,7 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
               <div className="space-y-1.5">
                 <Label htmlFor="paidBy">Who paid?</Label>
                 <Select id="paidBy" name="paidBy" defaultValue={initial?.paidBy ?? "employee"}>
-                  <option value="employee">{forWhom ? "That person, with their own money" : "I did, with my own money"}</option>
+                  <option value="employee">{initial?.delegated ? `${initial.claimant}, with their own money` : forWhom ? "That person, with their own money" : "I did, with my own money"}</option>
                   <option value="company_card">Company card</option>
                   <option value="company_bill">Company bill or supplier invoice</option>
                   <option value="advance">Cash advance</option>
@@ -182,16 +203,16 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
             {!initial && (people.length > 0 || canFindOthers) ? (
               <div className="space-y-1.5">
                 <Label htmlFor="forWhom">Entering for</Label>
-                <Select id="forWhom" value={forWhom} onChange={(e) => setForWhom(e.target.value)}>
+                <Select id="forWhom" value={forWhom} disabled={busy || Boolean(held)} onChange={(e) => { dropSearch(); setForWhom(e.target.value); }}>
                   <option value="">Myself</option>
                   {people.map((c) => <option key={c.employee_id} value={c.employee_id}>{`${c.name} (${c.employee_number})`}</option>)}
                 </Select>
                 {forWhom ? <p className="text-sm text-muted-foreground">If they paid with their own money, they confirm it before Finance sees it. If they have left and cannot sign in, you record how they confirmed. If you paid, leave this as Myself.</p> : null}
-                {canFindOthers ? (<>
+                {canFindOthers && !held ? (<>
                   <Label htmlFor="findPerson">Not in the list, or they have left? Exact name or employee number</Label>
                   <div className="flex flex-wrap gap-2">
-                    <Input id="findPerson" className="min-h-[40px] min-w-0 flex-1" value={exact} maxLength={200} onChange={(e) => setExact(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void find(); } }} />
-                    <Button type="button" variant="outline" className="min-h-[40px]" disabled={finding || !exact.trim()} onClick={() => void find()}>{finding ? "Finding…" : "Find"}</Button>
+                    <Input id="findPerson" className="min-h-[40px] min-w-0 flex-1" value={exact} maxLength={200} disabled={busy} onChange={(e) => { dropSearch(); setExact(e.target.value); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void find(); } }} />
+                    <Button type="button" variant="outline" className="min-h-[40px]" disabled={busy || finding || !exact.trim()} onClick={() => void find()}>{finding ? "Finding…" : "Find"}</Button>
                   </div>
                   {findNote ? <p className="text-sm text-muted-foreground" role="status">{findNote}</p> : null}
                 </>) : null}
@@ -201,10 +222,20 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
           </div>
         </details>
 
+        {initial?.claimant ? <p className="text-sm" data-testid="expense-claimant">This expense is for <strong>{initial.claimant}</strong>. It cannot be moved to someone else.</p> : null}
+        {held ? (
+          <Alert data-testid="expense-held">
+            <p>{held.claimId ? <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</> : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              {held.claimId ? <Link href={`/reimbursements/${held.claimId}`} className="inline-flex min-h-[40px] items-center font-medium underline">Open the saved draft</Link> : null}
+              <Button type="button" variant="outline" className="min-h-[40px]" disabled={busy} onClick={() => { newEntry(); setError(null); setDuplicate(false); }}>Start a separate entry</Button>
+            </div>
+          </Alert>
+        ) : null}
         {duplicate ? <div className="space-y-1.5"><Label htmlFor="duplicateReason">If this is a separate purchase, say why</Label><Input id="duplicateReason" name="duplicateReason" minLength={3} maxLength={500} /></div> : null}
         {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
         {next ? <p className="text-sm text-muted-foreground" data-testid="goes-to">Goes to: {next}.</p> : null}
-        <Button type="submit" disabled={busy} className="min-h-[40px]">{busy ? "Sending…" : "Submit"}</Button>
+        <Button type="submit" disabled={busy || finding} className="min-h-[40px]">{busy ? "Sending…" : "Submit"}</Button>
       </form>
     </div>
   );

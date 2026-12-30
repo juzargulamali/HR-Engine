@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-30 (Round B: the person shown is the person saved) | local, not published | no migration
+* Before: after a duplicate warning or a lost answer, another person could be chosen on the form while the stored draft, with its first person, was what got sent. Now the person is fixed once a draft exists or may exist, with a way to open it or start a separate entry. Late search results are ignored, and the next claim is for Myself.
+* **Status:** local commit; not pushed, CI not run.
+
 ### 2026-12-30 (Round B: a payer who has left can be reimbursed) | local, not published | rows 117 to 119 changed before any installation
 * A cost a former employee paid can be entered (by their PM on the PM's own job, or company Finance) and confirmed. Before this, an expense of a person who had completed their exit could only be withdrawn: they could not confirm, and nobody could record their answer.
 * One rule, `expense_offline_payer`: no sign-in, or ended with the last day passed and the account deactivated. Recording the confirmation makes that person a participant, so they cannot clear or except the claim. My queue, the next actor, the notice and the reminder go to the recorder, or company Finance.
