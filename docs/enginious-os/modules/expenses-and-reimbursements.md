@@ -113,4 +113,6 @@ Every action below takes the expense version shown on screen where it has one, a
 * A job can be chosen for a date the person was on its team, booked or on its site crew (company calendar); the job's manager and Finance may enter it for other dates. Otherwise use "The job is not listed".
 * A file uploaded on the single-expense form for an expense that was never saved is not removed.
 * A committed payment is corrected by reversal or a new entry, and later evidence is reviewed; the sent run is never changed.
+* **Open owner point.** The part-only view is the purpose checker's. Someone who is also the claimant's reporting manager keeps the existing Reports & Statements right to see their team's reimbursement rows, which show the whole claim amount (screen only; team rows cannot be downloaded). Changing that report rule is an owner decision.
+* Uploads from an import are removed only when their row is dropped or given another file. A batch that is simply left unfinished keeps its files and its saved rows; nothing sweeps them on a schedule.
 * Not verified: hosted database, Production, real phones, a hosted scheduler.
