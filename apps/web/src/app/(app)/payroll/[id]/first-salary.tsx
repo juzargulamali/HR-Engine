@@ -5,6 +5,8 @@ import { FirstSalaryForm, PaidBeforeForm, SplitForm } from "./first-salary-form"
 
 export type SalarySplit = {
   key: string; basic_total: number; allowance_total: number; currency: string; earlier_from: string; earlier_to: string; new_from: string;
+  /** The later employment may itself have ended since (a second rehire), so it is not always the current one. */
+  new_to?: string | null; new_is_current?: boolean; employments?: number;
   recorded: boolean; earlier_basic: number | null; earlier_allowance: number | null; note: string | null; recorded_by: string | null; outdated: boolean; can_record: boolean;
 };
 type Terms = { period: string; base_salary: number; currency: string; allowances: Record<string, number>; effective_from: string; contract_version: number | null; contract_start: string | null; contract_type: string | null; basic_line: number; allowance_line: number; part?: "unsplit" | "earlier" | "current" };
@@ -15,7 +17,11 @@ export type FirstSalary = {
 };
 export type CheckableSalary = FirstSalary & { terms_key: string; period_start: string; terms: Terms };
 
-const PART: Record<string, string> = { earlier: "Part for the earlier employment", current: "Part for the current employment" };
+/** How the later employment of a shared month is named: "current" only while it is the current one. */
+const laterWords = (split: SalarySplit | null | undefined) => (split && split.new_is_current === false ? `employment from ${split.new_from} to ${split.new_to}` : "current employment");
+const partWords = (part: string | undefined, split: SalarySplit | null | undefined) =>
+  part === "earlier" ? (split?.new_is_current === false ? `Part for the employment from ${split.earlier_from} to ${split.earlier_to}` : "Part for the earlier employment")
+    : part === "current" ? `Part for the ${laterWords(split)}` : null;
 
 /** Round A decision 6: the first salary someone is paid (here, for this employment) is compared with the approved employment terms inside the payroll review. */
 export async function FirstSalarySection({ runId }: { runId: string }) {
@@ -36,7 +42,7 @@ export async function FirstSalarySection({ runId }: { runId: string }) {
         <p>These people have no earlier approved payroll for this employment. Finance compares each first salary with the approved employment terms. The run cannot be approved, sent or downloaded until every one is settled. Compare the contractual salary with the terms, not take-home pay.</p>
         {rows.map((r, i) => (
           <div key={r.terms_key ?? `split-${r.employee_id}`} className="space-y-2 rounded-md border border-border p-3">
-            <p className="font-medium">{r.employee_name}{r.terms?.part && PART[r.terms.part] ? `: ${PART[r.terms.part]}` : ""}</p>
+            <p className="font-medium">{r.employee_name}{partWords(r.terms?.part, r.split) ? `: ${partWords(r.terms?.part, r.split)}` : ""}</p>
             {/* the split is shown once, above the first of the person's rows */}
             {r.split && rows.findIndex((x) => x.employee_id === r.employee_id) === i ? <Split runId={runId} employeeId={r.employee_id} split={r.split} sent={Boolean(r.run_sent)} /> : null}
             {r.terms && r.terms.part !== "unsplit" ? <Check runId={runId} row={r as CheckableSalary} /> : null}
@@ -51,13 +57,15 @@ function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: 
   const money = (n: number | null) => `${split.currency} ${n ?? 0}`;
   return (
     <div className="space-y-2" data-testid="salary-split">
-      <p>Two employments in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? `, allowances ${money(split.allowance_total)}` : ""}.</p>
+      <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? `, allowances ${money(split.allowance_total)}` : ""}.</p>
       {split.recorded ? (
-        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, current employment {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? ` (allowances: earlier ${money(split.earlier_allowance)}, current ${money(Number(split.allowance_total) - Number(split.earlier_allowance))})` : ""}. {split.note}</p>
+        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? ` (allowances: earlier ${money(split.earlier_allowance)}, later ${money(Number(split.allowance_total) - Number(split.earlier_allowance))})` : ""}. {split.note}</p>
       ) : (
         <p role="status">{split.outdated ? "The amounts or dates changed after the split was recorded, so record it again." : "Finance has to record how much of this belongs to each employment before anything is checked."}</p>
       )}
-      {sent ? <p>This run has been sent, so nothing more is recorded on it. A later run asks for the check it still needs.</p> : split.can_record ? (
+      {sent ? <p>This run has been sent, so nothing more is recorded on it. A later run asks for the check it still needs.</p> : (split.employments ?? 2) > 2 ? (
+        <p role="status">The line cannot be divided here. Record &quot;no salary line&quot; for this person on this run with the reason, and pay it outside this run.</p>
+      ) : split.can_record ? (
         split.recorded ? (
           <details><summary className="min-h-11 cursor-pointer content-center">Change the split</summary><SplitForm runId={runId} employeeId={employeeId} split={split} /></details>
         ) : <SplitForm runId={runId} employeeId={employeeId} split={split} />

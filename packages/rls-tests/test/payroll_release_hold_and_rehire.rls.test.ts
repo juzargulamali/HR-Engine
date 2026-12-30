@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RlsTestDatabase } from "../src/harness";
+import { decidePayrollStep } from "../src/payrollFixtures";
 
 // Row 115: (1) a statement is not released while its first-salary check is outstanding; (2) a rehire does not hide salary of the earlier employment.
 // Fictional company, people and amounts. Each describe uses its own company.
@@ -296,5 +297,228 @@ describe("a month shared by two employments keeps each part with its own employm
     const jan = await t.run(1, 2027);
     expect(await t.summary(jan)).toEqual([["whole", 3100, 3100, false]]);
     await expect(t.approve(jan)).rejects.toThrow(held);
+  });
+});
+
+// Row 115: whoever recorded a split, checked a first salary or recorded that someone was paid before does not give that run's final approval,
+// whatever roles they hold and however they hold them. Exits and pay are seeded; every payroll action below is the function the app calls.
+describe("a participant in the first-salary work does not give the final approval", () => {
+  const person = async (name: string, C: string, executive: "ceo" | "cto", scope: "company" | "global") => {
+    const id = randomUUID();
+    await db.seed(`insert into auth.users (id, email) values ('${id}', '${id}@example.test');
+      update profiles set is_active = true, account_status = 'active', full_name = '${name}' where id = '${id}';
+      insert into user_roles (user_id, role, company_id, granted_at) values ('${id}', '${executive}', ${scope === "company" ? `'${C}'` : "null"}, now() - interval '30 days'), ('${id}', 'finance', '${C}', now() - interval '10 days')`);
+    return id;
+  };
+  const steps = (run: string) => admin(`select id, step_order, approver_id, decision::text from approvals where entity_id = '${run}' order by step_order`) as Promise<{ id: string; step_order: number; approver_id: string; decision: string }[]>;
+  const state = async (user: string, run: string) => (await as(user, `select payroll_run_state($1) as s`, [run]))[0]!.s as { status: string; next_people: string[]; viewer: { can_approve: boolean; approve_blocked_because: string | null } };
+  const snapshot = async (run: string) => (await admin(`select status::text, authorized_by, sent_at, (select count(*)::int from approvals a where a.entity_id = r.id and a.decision = 'approved') as approved from payroll_export_runs r where id = '${run}'`))[0];
+
+  /** One company, one person whose pay needs a first-salary action, the participant and the ordinary global CEO. */
+  async function prepared(route: "split" | "check" | "paid before", executive: "ceo" | "cto", scope: "company" | "global") {
+    const { C, U, staff } = await company(1);
+    const emp = staff[0]!.emp;
+    // global executives seeded by earlier cases would also be eligible everywhere, so they are withdrawn first
+    await db.seed(`update user_roles set revoked_at = now() where company_id is null and role in ('ceo', 'cto') and user_id <> '${U.ceo}' and revoked_at is null`);
+    const who = await person("Fictional Participant", C, executive, scope);
+    await db.seed(`update profiles set full_name = 'Fictional Other Executive' where id = '${U.ceo}'; update user_roles set granted_at = now() - interval '1 day' where user_id = '${U.ceo}'`);
+    if (route === "split") {
+      await paidBefore(C, U.hr, emp);
+      await replica(`insert into employment_periods (employee_id, company_id, period_no, start_date, end_date, rehire_start_date, rehire_reason, rehired_by, annual_balance_at_rehire, recovery_balance_at_rehire, annual_balance_status) values ('${emp}', '${C}', 1, '2024-01-01', '2026-03-15', '2026-03-23', 'Fictional return', '${U.hr}', 0, 0, 'none');
+        update employees set hire_date = '2026-03-23' where id = '${emp}'`);
+    }
+    const run = await newRun(C, U.hr, 3);
+    if (route === "split") await as(U.fin, `select payroll_record_review_decision($1, $2, 'pay_amount', 1900, 'Fictional: 1 to 15 March')`, [run, emp]);
+    const participate = async (by: string) => {
+      const row = ((await firstList(by, run)) as unknown as (First & { split: { key: string } | null })[])[0]!;
+      if (route === "split") await as(by, `select payroll_first_salary_split($1, $2, $3, 1900, 0, 'Fictional attendance record')`, [run, emp, row.split!.key]);
+      else if (route === "check") await check(by, run, row);
+      else await as(by, `select payroll_prior_pay_confirm($1, $2, $3, $4, 'Fictional payslip P-1')`, [run, emp, row.terms_key, row.period_start]);
+    };
+    return { C, U, emp, run, who, participate };
+  }
+
+  for (const [route, executive, scope] of [["split", "ceo", "company"], ["split", "cto", "company"], ["split", "ceo", "global"], ["check", "cto", "company"], ["paid before", "ceo", "company"]] as const) {
+    it(`${scope} ${executive} who holds Finance and recorded the ${route}: refused, the run is unchanged, another executive approves`, async () => {
+      const t = await prepared(route, executive, scope);
+      await t.participate(t.who);
+      await as(t.U.hr, `select submit_payroll_run($1)`, [t.run]);
+      let [finance] = await steps(t.run);
+      await db.seed(`update approvals set approver_id = '${t.U.fin}' where id = '${finance!.id}'`);
+      await decidePayrollStep(db, t.U.fin, finance!.id);                                   // ordinary independent Finance review is unaffected
+      const [, last] = await steps(t.run);
+      expect(last!.approver_id).toBe(t.U.ceo);                                             // the step is not routed to the participant
+      const theirs = await state(t.who, t.run);
+      expect(theirs.viewer.can_approve).toBe(false);
+      expect(theirs.viewer.approve_blocked_because).toMatch(/recorded or checked first salary information/);
+      expect(theirs.next_people).toEqual(["Fictional Other Executive"]);
+      const before = await snapshot(t.run);
+      await expect(decidePayrollStep(db, t.who, last!.id)).rejects.toThrow(/another CEO or CTO decides it.*It can be done by Fictional Other Executive/);
+      expect(await snapshot(t.run)).toEqual(before);
+      await decidePayrollStep(db, t.U.ceo, last!.id);
+      expect(await snapshot(t.run)).toMatchObject({ status: "approved", approved: 2 });
+    });
+  }
+
+  it("changing the participant's roles afterwards does not clear it", async () => {
+    const t = await prepared("split", "cto", "company");
+    await t.participate(t.who);
+    await db.seed(`update user_roles set revoked_at = now() where user_id = '${t.who}'; insert into user_roles (user_id, role, company_id) values ('${t.who}', 'ceo', '${t.C}')`);
+    expect((await admin(`select payroll_run_actor_block('${t.run}', 'executive', '${t.who}') as v`))[0]!.v).toMatch(/recorded or checked first salary information/);
+  });
+
+  it("with no other eligible executive the run is held with Finance and says who can arrange cover", async () => {
+    const t = await prepared("split", "ceo", "company");
+    await t.participate(t.who);
+    await db.seed(`update user_roles set revoked_at = now() where user_id = '${t.U.ceo}'`);
+    await as(t.U.hr, `select submit_payroll_run($1)`, [t.run]);
+    const [finance] = await steps(t.run);
+    await db.seed(`update approvals set approver_id = '${t.U.fin}' where id = '${finance!.id}'`);
+    await expect(decidePayrollStep(db, t.U.fin, finance!.id)).rejects.toThrow(/no CEO or CTO of this company can give the final approval.*System Administrator/);
+    expect(await snapshot(t.run)).toMatchObject({ status: "submitted", approved: 0 });
+  });
+
+  it("someone who takes part after the run reached them is moved off the step, so the queue names another executive", async () => {
+    const t = await prepared("check", "ceo", "company");
+    await t.participate(t.U.fin);                                                          // checked by ordinary Finance first
+    await as(t.U.hr, `select submit_payroll_run($1)`, [t.run]);
+    const [finance] = await steps(t.run);
+    await db.seed(`update approvals set approver_id = '${t.U.fin}' where id = '${finance!.id}'`);
+    await db.seed(`update user_roles set granted_at = now() - interval '90 days' where user_id = '${t.who}' and role = 'ceo'`);
+    await decidePayrollStep(db, t.U.fin, finance!.id);
+    expect((await steps(t.run))[1]!.approver_id).toBe(t.who);
+    await db.seed(`update compensation_details set base_salary = 4100 where employee_id = '${t.emp}'`);   // the terms change, so the check is open again
+    await t.participate(t.who);
+    expect((await steps(t.run))[1]!.approver_id).toBe(t.U.ceo);
+  });
+});
+
+// Row 115: a month shared by two employments stays shared after a second rehire. Period 1 ends 15 October on AED 2,000; period 2 runs 28 October to
+// 15 November on AED 3,100; period 3 begins 25 November on AED 4,200. Periods and pay records are seeded.
+describe("a shared month keeps each employment's pay after a second rehire", () => {
+  async function history(septemberPaid: boolean) {
+    const t = await shared(false);
+    const contract = (from: string, version: number, current: boolean) => db.seed(`update employment_contracts set is_current = false where employee_id = '${t.emp}';
+      insert into employment_contracts (employee_id, contract_type, start_date, version_no, is_current, created_by) values ('${t.emp}', (enum_range(null::contract_type))[1], '${from}', ${version}, ${current}, '${t.U.hr}')`);
+    const pay = (from: string, base: number) => db.seed(`update compensation_details set is_current = false where employee_id = '${t.emp}';
+      insert into compensation_details (employee_id, effective_from, base_salary, currency, is_current, created_by) values ('${t.emp}', '${from}', ${base}, 'AED', true, '${t.U.hr}')`);
+    const period = (no: number, from: string, to: string, back: string) => replica(`insert into employment_periods (employee_id, company_id, period_no, start_date, end_date, rehire_start_date, rehire_reason, rehired_by, annual_balance_at_rehire, recovery_balance_at_rehire, annual_balance_status) values ('${t.emp}', '${t.C}', ${no}, '${from}', '${to}', '${back}', 'Fictional return', '${t.U.hr}', 0, 0, 'none');
+      update employees set hire_date = '${back}' where id = '${t.emp}'`);
+    await contract("2024-01-01", 1, true);
+    if (septemberPaid) {
+      const sep = randomUUID();
+      await replica(`insert into payroll_export_runs (id, company_id, period_month, period_year, status, generated_by) values ('${sep}', '${t.C}', 9, 2026, 'approved', '${t.U.hr}');
+        insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency) values ('${sep}', '${t.emp}', 'basic_salary', 2000, 'AED')`);
+    }
+    await period(1, "2024-01-01", "2026-10-15", "2026-10-28");
+    await pay("2026-10-28", 3100); await contract("2026-10-28", 2, true);
+    const record = (run: string, amount: number) => as(t.U.fin, `select payroll_record_review_decision($1, $2, 'pay_amount', $3, 'Fictional part month')`, [run, t.emp, amount]);
+    const refresh = (run: string) => as(t.U.hr, `select count(*) from generate_payroll_export_lines($1)`, [run]);
+    const secondRehire = async () => { await period(2, "2026-10-28", "2026-11-15", "2026-11-25"); await pay("2026-11-25", 4200); await contract("2026-11-25", 3, true); };
+    const detail = async (run: string) => (await t.list(run)).map((r) => {
+      const x = r as unknown as { terms: { part?: string; base_salary: number; basic_line: number; contract_version: number | null; employment_from?: string; employment_to?: string | null } | null; checked_at: string | null };
+      return x.terms ? [x.terms.part ?? "whole", x.terms.base_salary, x.terms.basic_line, x.terms.contract_version, x.terms.employment_from ?? null, x.terms.employment_to ?? null, Boolean(x.checked_at)] : ["nothing to check"];
+    });
+    const stored = async (run: string) => admin(`select (select count(*)::int from payroll_salary_splits where run_id = '${run}') as splits, (select count(*)::int from payroll_first_salary_checks where run_id = '${run}') as checks,
+      (select string_agg(amount::text, ',') from payroll_export_lines where run_id = '${run}' and employee_id = '${t.emp}') as line`);
+    /** The real route: HR submits, Finance forwards, the CEO approves. */
+    const approveForReal = async (run: string) => {
+      await as(t.U.hr, `select submit_payroll_run($1)`, [run]);
+      for (const by of [t.U.fin, t.U.ceo]) {
+        const step = (await admin(`select id from approvals where entity_id = '${run}' and decision = 'pending' order by step_order limit 1`))[0]!.id as string;
+        await db.seed(`update approvals set approver_id = '${by}' where id = '${step}'`);
+        await decidePayrollStep(db, by, step);
+      }
+      return (await admin(`select status::text from payroll_export_runs where id = '${run}'`))[0]!.status;
+    };
+    return { ...t, record, refresh, secondRehire, detail, stored, approveForReal };
+  }
+  const unsplit = (line: number) => [["unsplit", 3100, line, 2, "2026-10-28", null, false]];
+
+  it("old-only AED 967.74: re-entered after the refresh, it is checked on the first period's terms, and November still asks for period 2", async () => {
+    const t = await history(false);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 967.74);
+    await t.secondRehire();
+    await t.refresh(oct);
+    expect((await t.stored(oct))[0]).toEqual({ splits: 0, checks: 0, line: null });                    // held for Finance, nothing carried over
+    await t.record(oct, 967.74);
+    expect(await t.detail(oct)).toEqual(unsplit(967.74));
+    await expect(t.approveForReal(oct)).rejects.toThrow(/first salary of 1 person/);
+    await t.split(oct, 967.74);
+    expect(await t.detail(oct)).toEqual([["earlier", 2000, 967.74, 1, "2024-01-01", "2026-10-15", false]]);
+    await expect(t.pass(oct, "earlier", 3100, "2026-10-28")).rejects.toThrow(/does not match the pay record/);
+    await t.pass(oct, "earlier", 2000, "2024-01-01");
+    const fin = (await admin(`select id from approvals where entity_id = '${oct}' and decision = 'pending'`))[0]!.id as string;
+    await decidePayrollStep(db, t.U.fin, fin);
+    await decidePayrollStep(db, t.U.ceo, (await admin(`select id from approvals where entity_id = '${oct}' and decision = 'pending'`))[0]!.id as string);
+    const nov = await t.run(11, 2026);
+    await t.record(nov, 1000);
+    await t.split(nov, 1000);                                                                          // all of it for period 2
+    expect(await t.detail(nov)).toEqual([["earlier", 3100, 1000, 2, "2026-10-28", "2026-11-15", false]]);  // October paid period 1 only
+  });
+
+  it("mixed AED 1,367.74 split and checked before the rehire: the same record holds again, only the AED 400 proves period 2, nothing is checked twice", async () => {
+    const t = await history(false);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 1367.74);                                                                     // Finance's own review decision
+    await t.split(oct, 967.74);
+    await t.pass(oct, "earlier", 2000, "2024-01-01");
+    await t.pass(oct, "current", 3100, "2026-10-28");
+    await t.secondRehire();
+    await t.refresh(oct);
+    expect((await t.stored(oct))[0]).toEqual({ splits: 1, checks: 2, line: null });                    // the audit trail is kept
+    await t.record(oct, 1367.74);
+    expect(await t.detail(oct)).toEqual([["earlier", 2000, 967.74, 1, "2024-01-01", "2026-10-15", true], ["current", 3100, 400, 2, "2026-10-28", null, true]]);
+    expect((await t.stored(oct))[0]).toEqual({ splits: 1, checks: 2, line: "1367.74" });
+    expect(await t.approveForReal(oct)).toBe("approved");
+    const nov = await t.run(11, 2026);
+    await t.record(nov, 1000);
+    await t.split(nov, 1000);
+    expect(await t.detail(nov)).toEqual([["nothing to check"]]);
+  });
+
+  it("a different amount on re-entry holds only that person for a new split", async () => {
+    const t = await history(false);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 1367.74);                                                                     // Finance's own review decision
+    await t.split(oct, 967.74);
+    await t.secondRehire();
+    await t.refresh(oct);
+    await t.record(oct, 1300);
+    expect(await t.detail(oct)).toEqual(unsplit(1300));
+    expect((await t.list(oct))[0]!.split).toMatchObject({ recorded: false, outdated: true });
+    expect((await t.stored(oct))[0]).toMatchObject({ splits: 1 });
+  });
+
+  it("September already paid: period 1 needs no check, period 2 still does in November", async () => {
+    const t = await history(true);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 967.74);
+    await t.secondRehire();
+    await t.refresh(oct);
+    await t.record(oct, 967.74);
+    expect(await t.detail(oct)).toEqual(unsplit(967.74));
+    await t.split(oct, 967.74);
+    expect(await t.detail(oct)).toEqual([["nothing to check"]]);
+    expect(await t.approveForReal(oct)).toBe("approved");
+    const nov = await t.run(11, 2026);
+    await t.record(nov, 1000);
+    await t.split(nov, 1000);
+    expect(await t.detail(nov)).toEqual([["earlier", 3100, 1000, 2, "2026-10-28", "2026-11-15", false]]);
+  });
+
+  it("three employments in one month are held, cannot be divided, and 'no salary line' clears the hold", async () => {
+    const t = await history(false);
+    await t.secondRehire();
+    await replica(`update employment_periods set end_date = '2026-10-05' where employee_id = '${t.emp}' and period_no = 1;
+      update employment_periods set start_date = '2026-10-10', end_date = '2026-10-20' where employee_id = '${t.emp}' and period_no = 2;
+      update employees set hire_date = '2026-10-25' where id = '${t.emp}'`);
+    const oct = await t.run(10, 2026);
+    await t.record(oct, 900);
+    expect((await t.list(oct)).map((r) => r.terms!.part)).toEqual(["unsplit"]);
+    await expect(t.split(oct, 400)).rejects.toThrow(/More than two employments/);
+    await as(t.U.fin, `select payroll_record_review_decision($1, $2, 'no_salary_line', null, 'Fictional: paid outside this run, reference F-2')`, [oct, t.emp]);
+    expect(await t.open(oct)).toBe(0);
   });
 });

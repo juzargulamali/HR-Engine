@@ -29,6 +29,11 @@ union all select 115, 'row 115: founder authority, then Finance', case when not 
    and to_regclass('public.payroll_salary_splits') is not null and not has_table_privilege('authenticated', 'public.payroll_salary_splits', 'select')
    and has_function_privilege('authenticated', 'public.payroll_first_salary_split(uuid, uuid, text, numeric, numeric, text)', 'execute') and not has_function_privilege('anon', 'public.payroll_first_salary_split(uuid, uuid, text, numeric, numeric, text)', 'execute')
    and not has_function_privilege('authenticated', 'public._payroll_shared_month(uuid, date)', 'execute')
+   and to_regprocedure('public._payroll_employments(uuid)') is not null and not has_function_privilege('authenticated', 'public._payroll_employments(uuid)', 'execute')
+   and not has_function_privilege('authenticated', 'public._payroll_month_employments(uuid, date)', 'execute')
+   and not has_function_privilege('authenticated', 'public._payroll_first_salary_participant(uuid, uuid)', 'execute') and not has_function_privilege('authenticated', 'public._payroll_move_final_step(uuid)', 'execute')
+   and not has_function_privilege('authenticated', 'public.payroll_run_actor_block(uuid, text, uuid)', 'execute')
+   and position('_payroll_first_salary_participant' in pg_get_functiondef(to_regprocedure('public.payroll_run_actor_block(uuid, text, uuid)'))) > 0
    and not has_table_privilege('authenticated', 'public.payroll_prior_pay_evidence', 'select') and to_regprocedure('public.payroll_prior_pay_confirm(uuid, uuid, text)') is null and not has_function_privilege('anon', 'public.payroll_prior_pay_confirm(uuid, uuid, text, date, text)', 'execute')
    and not has_function_privilege('anon', 'public.payroll_first_salary_list(uuid)', 'execute')
    and position('_payroll_statement_held' in pg_get_functiondef(to_regprocedure('public.payroll_release_statements(uuid, text, uuid[])'))) > 0

@@ -8,6 +8,11 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Round A: independent final approval, and shared months after a second rehire) | local, not published | row 115 changed before any installation
+* A CEO or CTO who also held Finance for one company could record a salary split and then give the run's final approval. Now whoever recorded a split, checked a first salary or recorded earlier payment on a run does not give its final approval.
+* After a second rehire, a refreshed and re-entered earlier month was read as one employment, so an earlier employment's salary could be checked on, and counted as payment of, the next one. Shared months are now read from the whole employment history.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
 ### 2026-12-31 (Round A: a rehire month keeps each employment's pay apart) | local, not published | row 115 changed before any installation
 * Before: after leaving and returning in one month, the earlier employment's salary in that month counted as proof that the new terms had been paid and checked. Now Finance records how the month divides; each part is checked against its own terms, once.
 * **Status:** local commit; not pushed, CI not run, applied to no hosted database.

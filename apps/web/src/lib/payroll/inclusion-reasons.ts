@@ -53,6 +53,7 @@ export type InclusionBasis = {
   pay?: Pay; pay_at_period_start?: Pay; current_pay_effective_from?: string;
   scheduled_last_day?: string; scheduled_pay_change_from?: string; pay_when_entered_by_hand?: Pay;
   earlier_period_start?: string; earlier_last_day?: string; rehired_from?: string; earlier_settlement_approved?: boolean;
+  also_in_period?: string;
 };
 
 const money = (p: Pay): string => {
@@ -69,6 +70,7 @@ export function basisLines(basis: InclusionBasis | null | undefined): string[] {
   if (b.hire_date) out.push(`Joined ${b.hire_date}`);
   if (b.termination_date) out.push(`Left ${b.termination_date}`);
   if (b.rehired_from) out.push(`Earlier employment ${b.earlier_period_start} to ${b.earlier_last_day}; rehired from ${b.rehired_from}. Pay shown is the pay record in force for this period`);
+  if (b.also_in_period) out.push(`Another employment also falls in this period: ${b.also_in_period}. Each keeps its own terms; the salary line is divided in the first salary check`);
   if (b.earlier_settlement_approved) out.push("A final settlement was approved for that exit. It does not by itself show that this period's salary was paid: check before recording an amount");
   if (b.employment_status && b.employment_status !== "active") out.push(`Status now: ${b.employment_status.replace(/_/g, " ")}`);
   if (b.pay_at_period_start) out.push(`Monthly pay at the start of the period: ${money(b.pay_at_period_start)} (from ${b.pay_at_period_start.effective_from ?? "an unknown date"})`);

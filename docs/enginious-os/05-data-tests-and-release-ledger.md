@@ -788,6 +788,8 @@ Tests added: `rls-tests` `hr_exit_leave_reconciliation`, `attendance_register_hi
 
 ## Round A (rows 113 to 116): state and gaps
 
+**Local, after PR #152's head (2026-12-31):** row 115 and the payroll screen are corrected locally for independent final approval and second-rehire shared months (see the change log). Not pushed, CI not run, applied to no hosted database. The draft PR does not contain these corrections.
+
 **Current (2026-12-29):** **draft PR #152** holds rows 113 to 116 including the review corrections and the finishing pass (rows 114 and 115 edited in place before any installation; no new row; row 112 unused). Not merged, not applied to any hosted database, Production not changed; required CI and the Vercel Preview are read from the PR head. Tests added by the finishing pass: `payroll_release_hold_and_rehire`, plus one case in `hr_attendance_gap`. Residual limits: see `modules/people-hr.md`, "Finishing corrections for PR #152". The paragraph below is the dated earlier description.
 
 **LOCAL PROPOSAL (branch `claude/batch-4-round-a-approvals` on merge `27cfde9` of PR #151): not pushed, no pull request, not merged, required CI not run, not applied to any hosted database, Production not changed.**

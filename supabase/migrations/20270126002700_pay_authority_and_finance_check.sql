@@ -287,13 +287,33 @@ create index if not exists payroll_salary_splits_lookup on payroll_salary_splits
 alter table payroll_salary_splits enable row level security;
 revoke all on table payroll_salary_splits from public, anon, authenticated;
 
--- The earlier employment period that ends inside a month in which the current one also begins.
-create or replace function _payroll_shared_month(p_employee uuid, p_month date)
-returns setof employment_periods language sql stable rows 1 security definer set search_path = public, pg_temp as $$
-  select p.* from employment_periods p join employees e on e.id = p.employee_id and e.company_id = p.company_id
-   where p.employee_id = p_employee and e.hire_date > p_month and e.hire_date < (p_month + interval '1 month')::date
-     and p.end_date >= p_month and p.end_date < e.hire_date
-   order by p.period_no desc limit 1
+-- Every employment this person has had with the company: each closed period, then the current one (its start as HR has it now, corrections included).
+create or replace function _payroll_employments(p_employee uuid)
+returns table(start_date date, end_date date, is_current boolean) language sql stable security definer set search_path = public, pg_temp as $$
+  select p.start_date, p.end_date, false from employment_periods p join employees e on e.id = p.employee_id and e.company_id = p.company_id where p.employee_id = p_employee
+  union all
+  select e.hire_date, case when e.employment_status = 'terminated' then e.termination_date end, true from employees e where e.id = p_employee
+$$;
+revoke all on function _payroll_employments(uuid) from public, anon, authenticated, service_role;
+
+-- Those that fall in a month, oldest first.
+create or replace function _payroll_month_employments(p_employee uuid, p_month date)
+returns table(n integer, total integer, start_date date, end_date date, is_current boolean) language sql stable security definer set search_path = public, pg_temp as $$
+  select (row_number() over (order by x.start_date))::int, (count(*) over ())::int, x.start_date, x.end_date, x.is_current
+    from _payroll_employments(p_employee) x
+   where x.start_date < (p_month + interval '1 month')::date and coalesce(x.end_date, 'infinity'::date) >= p_month
+$$;
+revoke all on function _payroll_month_employments(uuid, date) from public, anon, authenticated, service_role;
+
+-- A month in which one employment ended and the next began, read from the whole history, whichever employment is current today. "employments" is how
+-- many fall in the month: more than two cannot be divided between an earlier and a later part.
+drop function if exists _payroll_shared_month(uuid, date);
+create function _payroll_shared_month(p_employee uuid, p_month date)
+returns table(earlier_from date, earlier_to date, new_from date, new_to date, new_is_current boolean, employments integer)
+language sql stable rows 1 security definer set search_path = public, pg_temp as $$
+  select a.start_date, a.end_date, b.start_date, b.end_date, b.is_current, a.total
+    from _payroll_month_employments(p_employee, p_month) a join _payroll_month_employments(p_employee, p_month) b on b.n = a.n + 1
+   where a.n = 1
 $$;
 revoke all on function _payroll_shared_month(uuid, date) from public, anon, authenticated, service_role;
 
@@ -312,10 +332,10 @@ create or replace function _payroll_salary_split(p_run_id uuid, p_employee uuid)
 returns setof payroll_salary_splits language sql stable rows 1 security definer set search_path = public, pg_temp as $$
   select z.* from (select * from payroll_salary_splits s where s.run_id = p_run_id and s.employee_id = p_employee order by s.recorded_at desc, s.id desc limit 1) z
     join payroll_export_runs r on r.id = z.run_id
-    join employees e on e.id = z.employee_id
     join lateral _payroll_shared_month(z.employee_id, make_date(r.period_year, r.period_month, 1)) p on true
     join lateral _payroll_salary_lines(z.run_id, z.employee_id) l on true
-   where p.start_date = z.earlier_from and p.end_date = z.earlier_to and e.hire_date = z.new_from and l.basic = z.basic_total and l.allowance = z.allowance_total
+   where p.employments = 2 and p.earlier_from = z.earlier_from and p.earlier_to = z.earlier_to and p.new_from = z.new_from
+     and l.basic = z.basic_total and l.allowance = z.allowance_total
 $$;
 revoke all on function _payroll_salary_split(uuid, uuid) from public, anon, authenticated, service_role;
 
@@ -342,32 +362,33 @@ language sql stable security definer set search_path = public as $$
       from payroll_export_lines l where l.run_id = p_run_id group by l.employee_id
     having count(*) filter (where l.component_code = 'basic_salary') > 0
   ), parts as (
-    -- an ordinary month, including a month wholly of an earlier employment
-    select p.employee_id, null::text as part, o.start_date is not null as earlier, o.end_date as earlier_end, o.start_date as earlier_start,
-           (r.month + interval '1 month - 1 day')::date as pay_as_at, p.basic_line, p.allowance_line, p.line_currency
+    -- a month that holds one employment (or none): the line is that employment's
+    select p.employee_id, null::text as part, o.start_date is not null as earlier, coalesce(o.start_date, e.hire_date) as emp_start, o.end_date as emp_end,
+           o.end_date as emp_full_end, (r.month + interval '1 month - 1 day')::date as pay_as_at, o.start_date is null as is_current, p.basic_line, p.allowance_line, p.line_currency
       from paid p join employees e on e.id = p.employee_id join run r on r.company_id = e.company_id
-      left join lateral (select * from _payroll_earlier_employment(p.employee_id, r.month, (r.month + interval '1 month - 1 day')::date) x
-                          where e.hire_date > (r.month + interval '1 month - 1 day')::date) o on true
-     -- only the month of the current start date can be shared, which is tested first so the helper is not run for everyone else
-     where case when date_trunc('month', e.hire_date)::date = r.month then not exists (select 1 from _payroll_shared_month(p.employee_id, r.month)) else true end
+      left join lateral (select * from _payroll_month_employments(p.employee_id, r.month) x where x.total = 1 and not x.is_current) o on true
+     where not exists (select 1 from _payroll_shared_month(p.employee_id, r.month))
     union all
-    -- a shared month
-    select p.employee_id, v.part, v.part = 'earlier', case when v.part = 'earlier' then o.end_date end, case when v.part = 'earlier' then o.start_date end,
-           case when v.part = 'earlier' then o.end_date else (r.month + interval '1 month - 1 day')::date end, v.basic_line, v.allowance_line, p.line_currency
-      from paid p join employees e on e.id = p.employee_id join run r on r.company_id = e.company_id and date_trunc('month', e.hire_date)::date = r.month
+    -- a month shared by two employments, read from the history whichever employment is current today
+    select p.employee_id, v.part, v.part = 'earlier', v.emp_start, v.emp_end, v.emp_full_end, v.pay_as_at, v.is_current, v.basic_line, v.allowance_line, p.line_currency
+      from paid p join employees e on e.id = p.employee_id join run r on r.company_id = e.company_id
       join lateral _payroll_shared_month(p.employee_id, r.month) o on true
       left join lateral _payroll_salary_split(p_run_id, p.employee_id) s on true
-      cross join lateral (values ('unsplit', p.basic_line, p.allowance_line, s.id is null),
-                                 ('earlier', s.earlier_basic, s.earlier_allowance, s.earlier_basic > 0),
-                                 ('current', s.basic_total - s.earlier_basic, s.allowance_total - s.earlier_allowance, s.basic_total > s.earlier_basic)) v(part, basic_line, allowance_line, applies)
+      cross join lateral (select (r.month + interval '1 month - 1 day')::date as month_end) m
+      cross join lateral (values
+          ('unsplit', o.new_from, null::date, o.new_to, least(m.month_end, o.new_to), o.new_is_current, p.basic_line, p.allowance_line, s.id is null),
+          ('earlier', o.earlier_from, o.earlier_to, o.earlier_to, o.earlier_to, false, s.earlier_basic, s.earlier_allowance, s.earlier_basic > 0),
+          ('current', o.new_from, case when o.new_to <= m.month_end then o.new_to end, o.new_to, least(m.month_end, o.new_to), o.new_is_current,
+           s.basic_total - s.earlier_basic, s.allowance_total - s.earlier_allowance, s.basic_total > s.earlier_basic))
+        v(part, emp_start, emp_end, emp_full_end, pay_as_at, is_current, basic_line, allowance_line, applies)
      where v.applies
   ), started as (
     -- when this employment period, or the converted terms within it, began
-    -- for pay of an earlier employment, the period is that earlier one, so its check and evidence stay apart from the new one
-    select q.*, e.company_id, e.hire_date,
-           greatest(coalesce(q.earlier_start, e.hire_date), coalesce((select max(v.effective_date) from internship_cases v
-             where v.employee_id = q.employee_id and v.kind = 'convert' and v.status = 'applied' and (q.earlier_end is null or v.effective_date <= q.earlier_end)),
-             coalesce(q.earlier_start, e.hire_date))) as period_start
+    -- each employment keeps its own start, so its check and evidence stay apart from another's
+    select q.*, e.company_id,
+           greatest(q.emp_start, coalesce((select max(v.effective_date) from internship_cases v
+             where v.employee_id = q.employee_id and v.kind = 'convert' and v.status = 'applied' and (q.emp_full_end is null or v.effective_date <= q.emp_full_end)),
+             q.emp_start)) as period_start
       from parts q join employees e on e.id = q.employee_id
   )
   select s.employee_id, t.terms, md5(t.terms::text), c.created_by, s.period_start,
@@ -377,20 +398,20 @@ language sql stable security definer set search_path = public as $$
     join run r on true
     join lateral (select * from compensation_details c where c.employee_id = s.employee_id and c.effective_from <= s.pay_as_at
                    order by c.effective_from desc, c.created_at desc limit 1) c on true
+    -- the contract that started within this employment by then; for the current employment otherwise the current one, for a closed one the latest by then
     left join lateral (select * from employment_contracts k where k.employee_id = s.employee_id
-                        and (case when s.earlier then k.start_date <= s.pay_as_at else k.is_current end)
-                        order by k.start_date desc, k.version_no desc limit 1) k on true
+                        and (k.start_date between s.emp_start and s.pay_as_at or case when s.is_current then k.is_current else k.start_date <= s.pay_as_at end)
+                        order by (k.start_date between s.emp_start and s.pay_as_at) desc, k.start_date desc, k.version_no desc limit 1) k on true
     cross join lateral (select jsonb_build_object('period', to_char(r.month, 'YYYY-MM'), 'pay_record', c.id, 'base_salary', c.base_salary, 'currency', c.currency,
              'allowances', coalesce(c.allowances, '{}'::jsonb), 'effective_from', c.effective_from,
              'contract_version', k.version_no, 'contract_start', k.start_date, 'contract_type', k.contract_type,
              'basic_line', s.basic_line, 'allowance_line', s.allowance_line, 'line_currency', s.line_currency)
-           || case when s.part is null then '{}'::jsonb else jsonb_build_object('part', s.part, 'employment_from', coalesce(s.earlier_start, s.hire_date), 'employment_to', s.earlier_end) end as terms) t
+           || case when s.part is null then '{}'::jsonb else jsonb_build_object('part', s.part, 'employment_from', s.emp_start, 'employment_to', s.emp_end) end as terms) t
    where (s.part is not distinct from 'unsplit' or not exists (select 1 from payroll_export_lines o join payroll_export_runs x on x.id = o.run_id
                       where o.employee_id = s.employee_id and o.component_code = 'basic_salary' and x.company_id = r.company_id and x.id <> r.id and x.status = 'approved'
                         and make_date(x.period_year, x.period_month, 1) >= date_trunc('month', s.period_start)::date
                         and make_date(x.period_year, x.period_month, 1) < r.month
-                        and case when make_date(x.period_year, x.period_month, 1) = date_trunc('month', s.hire_date)::date
-                                 then _payroll_line_pays(x.id, s.employee_id, s.period_start) else true end))
+                        and _payroll_line_pays(x.id, s.employee_id, s.period_start)))
      and (s.part is not distinct from 'unsplit'
           or not exists (select 1 from payroll_prior_pay_evidence w where w.employee_id = s.employee_id and w.company_id = r.company_id and w.period_start = s.period_start))
 $$;
@@ -411,6 +432,50 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function _payroll_first_salary_may_check(uuid, uuid, uuid) from public, anon, authenticated;
 
+-- Who took part in this run's first-salary work: recorded a salary split, checked a first salary or recorded that someone was paid before. By the
+-- person, whatever roles they held then or hold now. Stops with the same switch as the rest of the check.
+create or replace function _payroll_first_salary_participant(p_run_id uuid, p_user_id uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select hr_integrity_enabled('first_salary_check') and (
+       exists (select 1 from payroll_salary_splits z where z.run_id = p_run_id and z.recorded_by = p_user_id)
+    or exists (select 1 from payroll_first_salary_checks c where c.run_id = p_run_id and c.checked_by = p_user_id)
+    or exists (select 1 from payroll_prior_pay_evidence w where w.run_id = p_run_id and w.confirmed_by = p_user_id)
+    -- a check made on another run that is what settles a person on this one
+    or (exists (select 1 from payroll_first_salary_checks c join payroll_export_lines l on l.run_id = p_run_id and l.employee_id = c.employee_id where c.checked_by = p_user_id)
+        and exists (select 1 from _payroll_first_salaries(p_run_id) f, lateral _payroll_first_salary_checked(f.employee_id, f.terms_key) k where k.checked_by = p_user_id)))
+$$;
+revoke all on function _payroll_first_salary_participant(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- Row 96's text with one rule added, marked ADDED (row 115): a participant does not give the final approval. Everything that says who may decide
+-- (the approval controls, the queue and next-person names, the routing and both guards) reads this one function.
+create or replace function public.payroll_run_actor_block(p_run_id uuid, p_stage text, p_user_id uuid)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select case
+    when r.generated_by = p_user_id then 'you prepared this payroll run'
+    when r.submitted_by = p_user_id then 'you submitted this payroll run'
+    when p_stage = 'executive' and (r.finance_checked_by = p_user_id
+           or exists (select 1 from public.approvals a join public.approval_workflow_steps s on s.workflow_id = a.workflow_id and s.step_order = a.step_order
+                       where a.entity_type = 'payroll_export_run' and a.entity_id = r.id and a.decision = 'approved' and s.approver_type = 'role:finance' and a.approver_id = p_user_id))
+      then 'you gave the Finance check on this payroll run'
+    when p_stage = 'executive' and public._payroll_first_salary_participant(r.id, p_user_id)   -- ADDED (row 115)
+      then 'you recorded or checked first salary information on this run, so another CEO or CTO decides it'
+    when public.payroll_run_personal_change(r.id, p_user_id) then 'this payroll run contains a change to your own pay'
+    else null end
+  from public.payroll_export_runs r where r.id = p_run_id;
+$$;
+
+-- A final step already waiting with somebody who has just taken part moves to the next person who may decide it, so the queue and reminders name
+-- somebody who can. With nobody eligible it stays where it is: the run page and reminders say who can arrange cover.
+create or replace function _payroll_move_final_step(p_run_id uuid) returns void
+language sql security definer set search_path = public, pg_temp as $$
+  update approvals a set approver_id = n.user_id
+    from approval_workflow_steps s, (select e.user_id from payroll_run_eligible(p_run_id, 'executive') e limit 1) n
+   where a.entity_type = 'payroll_export_run' and a.entity_id = p_run_id and a.decision = 'pending'
+     and s.workflow_id = a.workflow_id and s.step_order = a.step_order and s.approver_type = 'role:ceo'
+     and _payroll_first_salary_participant(p_run_id, a.approver_id)
+$$;
+revoke all on function _payroll_move_final_step(uuid) from public, anon, authenticated, service_role;
+
 create or replace function payroll_first_salary_list(p_run_id uuid) returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare v_company uuid;
@@ -423,17 +488,16 @@ begin
     with f as (select * from _payroll_first_salaries(p_run_id)),
     -- shared months on this run, with the split as recorded (if it still describes the run)
     sh as (
-      select q.employee_id, o.start_date as earlier_from, o.end_date as earlier_to, e.hire_date as new_from, l.basic, l.allowance, l.currency,
+      select q.employee_id, o.earlier_from, o.earlier_to, o.new_from, o.new_to, o.new_is_current, o.employments, l.basic, l.allowance, l.currency,
              s.earlier_basic, s.earlier_allowance, s.note, s.recorded_by, s.recorded_at,
              s.id is null and exists (select 1 from payroll_salary_splits z where z.run_id = p_run_id and z.employee_id = q.employee_id) as outdated,
-             md5(concat_ws('|', p_run_id, q.employee_id, l.basic, l.allowance, o.start_date, o.end_date, e.hire_date,
+             md5(concat_ws('|', p_run_id, q.employee_id, l.basic, l.allowance, o.earlier_from, o.earlier_to, o.new_from, o.employments,
                            (select z.id from payroll_salary_splits z where z.run_id = p_run_id and z.employee_id = q.employee_id order by z.recorded_at desc, z.id desc limit 1))) as split_key,
-             (select r.sent_at is null from payroll_export_runs r where r.id = p_run_id)
+             o.employments = 2 and (select r.sent_at is null from payroll_export_runs r where r.id = p_run_id)
                and _payroll_first_salary_may_check(p_run_id, q.employee_id, null)
                and not exists (select 1 from f where f.employee_id = q.employee_id and f.entered_by = auth.uid()) as can_record
         from (select distinct l.employee_id from payroll_export_lines l where l.run_id = p_run_id and l.component_code = 'basic_salary') q
-        join employees e on e.id = q.employee_id
-        join payroll_export_runs r on r.id = p_run_id and date_trunc('month', e.hire_date)::date = make_date(r.period_year, r.period_month, 1)
+        join payroll_export_runs r on r.id = p_run_id
         join lateral _payroll_shared_month(q.employee_id, make_date(r.period_year, r.period_month, 1)) o on true
         join lateral _payroll_salary_lines(p_run_id, q.employee_id) l on true
         left join lateral _payroll_salary_split(p_run_id, q.employee_id) s on true
@@ -450,7 +514,7 @@ begin
         'can_check', f.employee_id is not null and k.id is null and (f.terms ->> 'part') is distinct from 'unsplit' and _payroll_first_salary_may_check(p_run_id, f.employee_id, f.entered_by),
         'split', case when sh.employee_id is null then null else jsonb_build_object(
             'key', sh.split_key, 'basic_total', sh.basic, 'allowance_total', sh.allowance, 'currency', sh.currency, 'earlier_from', sh.earlier_from, 'earlier_to', sh.earlier_to,
-            'new_from', sh.new_from, 'recorded', sh.recorded_at is not null, 'earlier_basic', sh.earlier_basic, 'earlier_allowance', sh.earlier_allowance, 'note', sh.note,
+            'new_from', sh.new_from, 'new_to', sh.new_to, 'new_is_current', sh.new_is_current, 'employments', sh.employments, 'recorded', sh.recorded_at is not null, 'earlier_basic', sh.earlier_basic, 'earlier_allowance', sh.earlier_allowance, 'note', sh.note,
             'recorded_by', hr_person_name(sh.recorded_by), 'outdated', sh.outdated, 'can_record', sh.can_record) end) as item
       -- a shared month whose split leaves nothing to check is still listed, so it can be seen and corrected
       from (select f.employee_id, f.terms_key from f union all select sh.employee_id, null from sh where not exists (select 1 from f where f.employee_id = sh.employee_id)) ids
@@ -461,7 +525,7 @@ begin
 end $$;
 
 -- Finance records how much of a shared month's salary line belongs to the earlier employment. It changes no amount. The same people who may check may
--- record it, and the founder who records one does not also give the run's final decision.
+-- record it, and whoever records one does not also give the run's final approval (payroll_run_actor_block, below).
 create or replace function payroll_first_salary_split(p_run_id uuid, p_employee_id uuid, p_split_key text, p_earlier_basic numeric, p_earlier_allowance numeric, p_note text)
 returns void language plpgsql security definer set search_path = public as $$
 declare r payroll_export_runs%rowtype; v_item jsonb; v_split jsonb;
@@ -472,6 +536,9 @@ begin
   select x into v_item from jsonb_array_elements(payroll_first_salary_list(p_run_id)) x where x ->> 'employee_id' = p_employee_id::text and x -> 'split' <> 'null'::jsonb limit 1;
   v_split := v_item -> 'split';
   if v_split is null then raise exception 'This person has no month shared between two employments on this run. Reload the page.' using errcode = '55000'; end if;
+  if (v_split ->> 'employments')::int > 2 then
+    raise exception 'More than two employments fall in this month, so the line cannot be divided here. Record "no salary line" for this person on this run with the reason, and pay it outside this run. Nothing was saved.' using errcode = '23514';
+  end if;
   if not (v_split ->> 'can_record')::boolean or exists (select 1 from _payroll_first_salaries(p_run_id) f where f.employee_id = p_employee_id and f.entered_by = auth.uid()) then
     raise exception 'Another Finance person records this: not the person paid, who entered the pay, or who prepared or sent the run.' using errcode = '42501';
   end if;
@@ -485,6 +552,7 @@ begin
   insert into payroll_salary_splits (run_id, employee_id, earlier_from, earlier_to, new_from, basic_total, allowance_total, earlier_basic, earlier_allowance, note, recorded_by)
   values (p_run_id, p_employee_id, (v_split ->> 'earlier_from')::date, (v_split ->> 'earlier_to')::date, (v_split ->> 'new_from')::date,
           (v_split ->> 'basic_total')::numeric, (v_split ->> 'allowance_total')::numeric, p_earlier_basic, coalesce(p_earlier_allowance, 0), btrim(p_note), auth.uid());
+  perform _payroll_move_final_step(p_run_id);
 end $$;
 
 -- Finance states what the approved terms say. The figures must equal the pay record; a basic line other than the full contractual amount needs its proration reason.
@@ -517,6 +585,7 @@ begin
   if length(btrim(coalesce(p_evidence_ref, ''))) < 3 then raise exception 'Say which approved terms you compared it with.' using errcode = '23514'; end if;
   insert into payroll_first_salary_checks (run_id, employee_id, terms_key, terms, proration_reason, evidence_ref, checked_by)
   values (p_run_id, p_employee_id, f.terms_key, f.terms, nullif(btrim(coalesce(p_proration_reason, '')), ''), btrim(p_evidence_ref), auth.uid());
+  perform _payroll_move_final_step(p_run_id);
 end $$;
 
 -- Where the recorded history cannot tell: Finance records the evidence that this person was already paid for this employment period. It says nothing about
@@ -549,6 +618,7 @@ begin
   if length(btrim(coalesce(p_evidence_ref, ''))) < 3 then raise exception 'Say what shows they were paid before.' using errcode = '23514'; end if;
   insert into payroll_prior_pay_evidence (employee_id, company_id, period_start, run_id, evidence_ref, confirmed_by)
   values (p_employee_id, r.company_id, f.period_start, p_run_id, btrim(p_evidence_ref), auth.uid()) on conflict (employee_id, company_id, period_start) do nothing;
+  perform _payroll_move_final_step(p_run_id);
 end $$;
 
 create or replace function _payroll_first_salary_open(p_run_id uuid) returns integer
@@ -755,6 +825,9 @@ begin
       'earlier_period_start', v_prior.start_date,
       'earlier_last_day', v_prior.end_date,
       'rehired_from', v_prior.rehire_start_date,
+      'also_in_period', (select string_agg(x.start_date::text || ' to ' || x.end_date::text, ', ' order by x.start_date)   -- ADDED (row 115)
+          from public.employment_periods x where x.employee_id = e.id and x.company_id = e.company_id and v_prior.id is not null and x.id <> v_prior.id
+           and x.start_date <= v_end and x.end_date >= v_start),
       'earlier_settlement_approved', case when v_prior.id is not null and exists (select 1 from public.final_settlement_statements z
           where z.employee_id = e.id and z.status = 'approved' and z.period_end = v_prior.end_date) then true end,
       'pay_when_entered_by_hand', case when v_hand then coalesce(v_old.basis->'pay_when_entered_by_hand',
@@ -787,7 +860,8 @@ begin
       'pay_history_unclear', case when 'pay_history_unclear' = any(v_reasons) then true end,
       'hand_entered_pay_before_pay_change', case when v_hand then true end,
       'internship', v_intern,
-      'earlier_employment', case when v_prior.id is not null then v_prior.start_date::text || ' to ' || v_prior.end_date::text end));
+      'earlier_employment', case when v_prior.id is not null then (select string_agg(x.start_date::text || ' to ' || x.end_date::text, ', ' order by x.start_date)
+          from public.employment_periods x where x.employee_id = e.id and x.company_id = e.company_id and x.start_date <= v_end and x.end_date >= v_start) end));
     return next v_row;
   end loop;
   return;
