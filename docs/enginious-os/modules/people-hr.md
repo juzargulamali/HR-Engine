@@ -899,6 +899,17 @@ The controls: **Confirm cover / Reject** (manager), **Approve / Reject** under "
 
 **Reminders and overdue.** `/api/cron/record-reminders` is off unless `HR_REMINDERS_ENABLED` is `true`, and is not listed in `apps/web/vercel.json`. 48 elapsed hours: one reminder. Three whole working days of the employee's calendar: an unanswered held change goes to review. Two and four working days: leave step reminder and overdue flag, sooner when the leave starts within two days. With a daily schedule a reminder can be up to 24 hours late; hourly, up to one hour. **Needs attention** (a missing working calendar, nobody able to act, overdue or urgent leave, payroll, held record changes and attendance reports, each with the next step) and **Notices and reminders** appear on Approvals whether or not anything is scheduled (notices are written at once; reminders only by the job). Turning it on needs the owner's approval, the server variable, a schedule, and a check that the response reports no failed cases.
 
+### A month shared by two employments (2026-12-31; row 115; LOCAL, not published)
+
+* **Shared month:** one employment ended and the next began inside it (`_payroll_shared_month`, from `employment_periods` and the current hire date). Nothing else changes behaviour.
+* **Split:** the **First salary check** card shows both periods and the line totals. A Finance person who did not enter the pay, prepare or send the run, and is not paid, records the earlier employment's salary (and allowances, where the run has them) and what shows it: `payroll_first_salary_split`, stored append-only in `payroll_salary_splits`. No amount on the run changes and nothing is calculated. A founder who records one does not give that run's final decision.
+* **Until recorded** (or after the line totals or dates change) the person counts as unchecked: approval, the unsent file, Mark as sent and that person's statement are held.
+* **Once recorded:** the earlier part is checked against the pay record in force on the earlier last day, the current part against the current record, each only if that employment has no earlier approved pay or recorded evidence. Evidence belongs to one employment start.
+* **Later months:** a shared month proves payment only for the part recorded above zero. A sent month with no split proves neither, so the next run asks for the check; it is not rewritten.
+* **Screens and readers:** `payroll/[id]/first-salary.tsx`, `first-salary-form.tsx`, `recordSalarySplit`; `payroll_first_salary_list` now returns `split` and `part`.
+* **Verified locally:** `payroll_release_hold_and_rehire` (five shared-month cases), `payroll_first_salary`, `hr_payroll_claims_r96b`, `first-salary.test.tsx`.
+* **Limit:** after a second rehire, an unsent run of a middle employment's shared month is read as an ordinary month (source reading, not tested).
+
 ### Corrections after the independent review of PR #152 (2026-12-29; rows 114 and 115; LOCAL, not in the published draft)
 
 Draft PR #152 (head `f44198e`) does **not** contain the changes below.

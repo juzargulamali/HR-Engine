@@ -44,6 +44,16 @@ export async function authorisePayTerms(_prev: RoundAState, form: FormData): Pro
   return answer(error, "Authorised. Finance checks it before it takes effect.");
 }
 
+/** A month shared by two employments: how much of the salary line belongs to the earlier one. No amount on the run changes. */
+export async function recordSalarySplit(_prev: RoundAState, form: FormData): Promise<RoundAState> {
+  const money = z.string().trim().regex(/^\d{1,12}(\.\d{1,2})?$/);
+  const parsed = z.object({ runId: id, employeeId: id, splitKey: z.string().min(1), earlierBasic: money, earlierAllowance: money.optional(), note: z.string().trim().min(3).max(500) }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: "Give the amount for the earlier employment (0 if none) and what shows it. Nothing was saved.", done: null };
+  const d = parsed.data;
+  const { error } = await (await createClient()).rpc("payroll_first_salary_split", { p_run_id: d.runId, p_employee_id: d.employeeId, p_split_key: d.splitKey, p_earlier_basic: Number(d.earlierBasic), p_earlier_allowance: Number(d.earlierAllowance ?? 0), p_note: d.note });
+  return answer(error, "Recorded. Any part that needs a first salary check is listed below.");
+}
+
 export async function reportAttendanceGap(_prev: RoundAState, form: FormData): Promise<RoundAState> {
   const time = z.string().regex(/^\d{2}:\d{2}$/);
   const parsed = z.object({ workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), from: time, to: time, workMode: z.enum(["office", "wfh", "site_work", "client_meeting", "business_travel"]), projectId: z.union([id, z.literal("")]).optional(), facts: z.string().trim().min(3).max(1000) }).safeParse(Object.fromEntries(form));

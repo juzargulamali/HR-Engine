@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Round A: a rehire month keeps each employment's pay apart) | local, not published | row 115 changed before any installation
+* Before: after leaving and returning in one month, the earlier employment's salary in that month counted as proof that the new terms had been paid and checked. Now Finance records how the month divides; each part is checked against its own terms, once.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
 ### 2026-12-29 (PR #152 finishing pass: two payroll safeguards and one attendance fix) | draft PR #152 | rows 114 and 115 changed before any installation
 * A statement is not released while that person's first-salary check is outstanding; eligible colleagues are released and the held count is shown.
 * After a rehire, a payroll month of the earlier employment reaches Finance review with that period's pay, instead of "Joins after this period".

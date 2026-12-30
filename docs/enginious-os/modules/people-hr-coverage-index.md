@@ -307,7 +307,7 @@ Detail: `people-hr.md`, "Round A approvals"; actions: the catalogue's Round A se
 | HR-193 | **New pay terms**: Authorise | `/approvals` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
 | HR-194 | Finance check of a pay change | `/approvals` | Finance, not the preparer | `people-hr.md`, Round A | `DB`; local browser |
 | HR-195 | Corrected last day: executive decision | `/employees/[id]` | CEO or CTO | `people-hr.md`, Round A | `DB`; local browser |
-| HR-196 | **First salary check** card | `/payroll/[id]` | Finance (rules above); others read | `people-hr.md`, Round A | `Code`; `DB`; local browser |
+| HR-196 | **First salary check** card, with the shared-month split (**Record the split**, **Change the split**) | `/payroll/[id]` | Finance (rules above); others read | `people-hr.md`, Round A | `Code`; `DB`; local browser |
 | HR-197 | **Notices and reminders** card, Mark as read | `/approvals` | own rows only | `people-hr.md`, Round A | local browser |
 | HR-198 | Reminder route (no screen) | `GET /api/cron/record-reminders` | secret, and server variable | `people-hr.md`, Round A | `Code`; `DB`; local call |
 | HR-199 | **Withdraw the change** (waiting attendance proposal, asked first) | `/approvals` | HR Admin, not the employee | `people-hr.md`, Round A | `DB`; web test; local browser |

@@ -620,6 +620,7 @@ Detail and sources: [`modules/people-hr.md`](./modules/people-hr.md) section 22.
 | Approve a corrected last day | CEO or CTO for all companies | `hr_decide_exit_correction` |
 | Change recorded attendance so that it could cost pay or days | HR proposes; employee confirms or an independent review clears; HR applies (not own) | `hr_attendance_hold_guard`, `hr_attendance_change_apply` (row 114) |
 | Check a first salary (no earlier approved payroll for the employment), or record earlier payment where history is missing | Finance of the company who did not enter the pay, prepare or send the run, and is not paid | `payroll_first_salary_check`, `payroll_prior_pay_confirm`, the approval, send and file guards (row 115) |
+| Record how a month shared by two employments divides (row 115, local) | Finance of the company who did not enter the pay, prepare or send the run, and is not paid; a CEO or CTO who records it does not decide that run | `payroll_first_salary_split` |
 | See items needing attention (missing calendar, nobody able to act, overdue, urgent) | the responsible HR or Finance, or a CEO or CTO, in their own scope | `hr_attention_items` (row 114) |
 
 Cover is by role: no account gets a role or a fallback automatically. A CEO or CTO covering HR or Finance needs that role or the existing explicit grant.

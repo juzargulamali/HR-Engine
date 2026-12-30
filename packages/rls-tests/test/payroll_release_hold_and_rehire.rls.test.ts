@@ -140,3 +140,161 @@ describe("a rehire does not hide the earlier final salary", () => {
     expect(await balances()).toBe(before); // the new period's leave balances are untouched by any of this
   });
 });
+
+// A month shared by two employments: left 15 December, back 28 December. Fictional figures throughout: AED 2,000 before, AED 3,100 after, AED 967.74 for 1 to 15 December.
+type Split = { key: string; basic_total: number; earlier_basic: number | null; recorded: boolean; outdated: boolean; can_record: boolean };
+type Row = { employee_id: string; terms_key: string | null; checked_at: string | null; can_check: boolean; history_unclear: boolean | null; split: Split | null;
+  terms: { part?: string; base_salary: number; currency: string; effective_from: string; basic_line: number } | null };
+
+async function shared(establishedBefore: boolean) {
+  const { C, U, staff } = await company(1);
+  const emp = staff[0]!.emp;
+  const fin2 = randomUUID();
+  await db.seed(`insert into auth.users (id, email) values ('${fin2}', '${fin2}@example.test');
+    update profiles set is_active = true, account_status = 'active', full_name = 'Fictional Second Finance' where id = '${fin2}';
+    insert into user_roles (user_id, role, company_id) values ('${fin2}', 'finance', '${C}');
+    update compensation_details set base_salary = 2000 where employee_id = '${emp}'`);
+  const run = async (month: number, year: number) => {
+    const id = randomUUID();
+    await as(U.hr, `insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, $3, $4, $5)`, [id, C, month, year, U.hr]);
+    await as(U.hr, `select count(*) from generate_payroll_export_lines($1)`, [id]);
+    return id;
+  };
+  if (establishedBefore) {
+    const nov = randomUUID();
+    await replica(`insert into payroll_export_runs (id, company_id, period_month, period_year, status, generated_by) values ('${nov}', '${C}', 11, 2026, 'approved', '${U.hr}');
+      insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency) values ('${nov}', '${emp}', 'basic_salary', 2000, 'AED')`);
+  }
+  // the earlier employment ends and the next begins inside December
+  const rehire = () => replica(`insert into employment_periods (employee_id, company_id, period_no, start_date, end_date, rehire_start_date, rehire_reason, rehired_by, annual_balance_at_rehire, recovery_balance_at_rehire, annual_balance_status) values ('${emp}', '${C}', 1, '2024-01-01', '2026-12-15', '2026-12-28', 'Fictional return', '${U.hr}', 0, 0, 'none');
+    update employees set hire_date = '2026-12-28' where id = '${emp}'`);
+  const newTerms = () => db.seed(`update compensation_details set is_current = false where employee_id = '${emp}';
+    insert into compensation_details (employee_id, effective_from, base_salary, currency, is_current, created_by) values ('${emp}', '2026-12-28', 3100, 'AED', true, '${U.hr}')`);
+  // the December line, entered directly so that each case states exactly what is on the run
+  const line = async (runId: string, amount: number) => replica(`delete from payroll_export_lines where run_id = '${runId}' and employee_id = '${emp}' and component_code = 'basic_salary';
+    insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, is_manual) values ('${runId}', '${emp}', 'basic_salary', ${amount}, 'AED', true)`);
+  const list = async (runId: string) => ((await firstList(U.fin, runId)) as unknown as Row[]).filter((r) => r.employee_id === emp);
+  const open = async (runId: string) => (await admin(`select _payroll_first_salary_open('${runId}') as n`))[0]!.n as number;
+  const split = async (runId: string, earlier: number, by = U.fin) => {
+    const s = (await list(runId))[0]!.split!;
+    await as(by, `select payroll_first_salary_split($1, $2, $3, $4, 0, 'Fictional attendance to 15 December')`, [runId, emp, s.key, earlier]);
+  };
+  const pass = async (runId: string, part: string, base: number, from: string) => {
+    const r = (await list(runId)).find((x) => (x.terms?.part ?? "whole") === part)!;
+    await as(U.fin, `select payroll_first_salary_check($1, $2, $3, $4, 'AED', $5, 'Fictional signed terms', 'Fictional part month')`, [runId, emp, r.terms_key, base, from]);
+  };
+  // the status steps the gates watch
+  const approve = (runId: string) => db.seed(`update payroll_export_runs set status = 'approved' where id = '${runId}'`);
+  const summary = async (runId: string) => (await list(runId)).map((r) => [r.terms?.part ?? (r.terms ? "whole" : "nothing to check"), r.terms?.base_salary ?? null, r.terms?.basic_line ?? null, Boolean(r.checked_at)]);
+  return { C, U, emp, fin2, run, rehire, newTerms, line, list, open, split, pass, approve, summary };
+}
+const held = /Finance has not checked the first salary/;
+
+describe("a month shared by two employments keeps each part with its own employment", () => {
+  it("old-only December, new terms recorded first: split, then January is checked against the new terms before it can go on or be released", async () => {
+    const t = await shared(true);
+    await t.rehire();
+    await t.newTerms();
+    const dec = await t.run(12, 2026);
+    await t.line(dec, 967.74);
+    expect(await t.summary(dec)).toEqual([["unsplit", 3100, 967.74, false]]);
+    await expect(t.approve(dec)).rejects.toThrow(held);
+    await expect(t.pass(dec, "unsplit", 3100, "2026-12-28")).rejects.toThrow(/Record first how much/);
+    await expect(t.split(dec, 1000)).rejects.toThrow(/more than what is on the run/);
+    await expect(t.split(dec, 967.74, t.U.hr)).rejects.toThrow(/Only Finance/);
+    await replica(`update payroll_export_runs set generated_by = '${t.U.fin}' where id = '${dec}'`); // whoever prepared the run does not record it
+    await expect(t.split(dec, 967.74)).rejects.toThrow(/Another Finance person/);
+    await replica(`update payroll_export_runs set generated_by = '${t.U.hr}' where id = '${dec}'`);
+    await t.split(dec, 967.74);
+    await t.split(dec, 967.74); // the same again changes nothing
+    expect((await admin(`select count(*)::int as n from payroll_salary_splits where run_id = '${dec}'`))[0]!.n).toBe(1);
+    // the earlier employment was already paid in November, so nothing is left to check; the split stays visible
+    expect(await t.summary(dec)).toEqual([["nothing to check", null, null, false]]);
+    expect(await t.open(dec)).toBe(0);
+    await t.approve(dec);
+
+    const jan = await t.run(1, 2027);
+    expect(await t.summary(jan)).toEqual([["whole", 3100, 3100, false]]);
+    await expect(t.approve(jan)).rejects.toThrow(held);
+    await replica(`update payroll_export_runs set status = 'approved' where id = '${jan}'`); // approved before this update
+    await expect(db.seed(`update payroll_export_runs set sent_at = now() where id = '${jan}'`)).rejects.toThrow(held);
+    await expect(db.seed(`insert into payroll_run_exports (run_id) values ('${jan}')`)).rejects.toThrow(held);
+    expect((await admin(`select _payroll_statement_held('${jan}') as e`)).map((r) => r.e)).toEqual([t.emp]);
+    await t.pass(jan, "whole", 3100, "2026-12-28");
+    expect((await admin(`select _payroll_statement_held('${jan}') as e`))).toEqual([]);
+    expect((await admin(`select count(*)::int as n from payroll_statement_releases where run_id = '${jan}'`))[0]!.n).toBe(0); // the check releases nothing
+    await db.seed(`update payroll_export_runs set sent_at = now() where id = '${jan}'`);
+  });
+
+  it("December approved before the rehire was recorded: January still asks for the new terms, and the old history is not rewritten", async () => {
+    const t = await shared(true);
+    const dec = await t.run(12, 2026);
+    await t.line(dec, 967.74);
+    expect(await t.summary(dec)).toEqual([]); // at that time it was simply an employee already paid
+    await t.approve(dec);
+    await db.seed(`update payroll_export_runs set sent_at = now() where id = '${dec}'`);
+    await t.rehire();
+    await t.newTerms();
+    const jan = await t.run(1, 2027);
+    expect(await t.summary(jan)).toEqual([["whole", 3100, 3100, false]]); // a sent month with no split proves nothing about the new employment
+    await expect(t.approve(jan)).rejects.toThrow(held);
+    await expect(t.split(dec, 967.74)).rejects.toThrow(/already closed/);
+    await t.pass(jan, "whole", 3100, "2026-12-28");
+    await t.approve(jan);
+    expect((await admin(`select amount::text as a from payroll_export_lines where run_id = '${dec}' and employee_id = '${t.emp}'`))[0]!.a).toBe("967.74");
+  });
+
+  it("new-period pay checked in December is not checked again in January", async () => {
+    const t = await shared(true);
+    await t.rehire();
+    await t.newTerms();
+    const dec = await t.run(12, 2026);
+    await t.line(dec, 400);
+    await t.split(dec, 0);
+    expect(await t.summary(dec)).toEqual([["current", 3100, 400, false]]);
+    await t.pass(dec, "current", 3100, "2026-12-28");
+    await t.approve(dec);
+    expect(await t.summary(await t.run(1, 2027))).toEqual([]);
+  });
+
+  it("a mixed month: each part against its own terms, evidence for one is not evidence for the other, and a changed line starts again", async () => {
+    const t = await shared(false); // first payroll in this system, so the history cannot tell about either employment
+    await t.rehire();
+    await t.newTerms();
+    const dec = await t.run(12, 2026);
+    await t.line(dec, 1367.74);
+    await t.split(dec, 967.74);
+    expect(await t.summary(dec)).toEqual([["earlier", 2000, 967.74, false], ["current", 3100, 400, false]]);
+    const earlier = (await t.list(dec))[0]!;
+    await as(t.U.fin, `select payroll_prior_pay_confirm($1, $2, $3, '2024-01-01', 'Fictional earlier payslip')`, [dec, t.emp, earlier.terms_key]);
+    expect(await t.summary(dec)).toEqual([["current", 3100, 400, false]]);
+    await expect(t.approve(dec)).rejects.toThrow(held);
+    await expect(t.pass(dec, "current", 2000, "2024-01-01")).rejects.toThrow(/does not match the pay record/);
+    await t.pass(dec, "current", 3100, "2026-12-28");
+    expect(await t.open(dec)).toBe(0);
+    // the amount changes: the split no longer describes the run, so the check does not carry over
+    await t.line(dec, 1400);
+    expect(await t.summary(dec)).toEqual([["unsplit", 3100, 1400, false]]);
+    expect((await t.list(dec))[0]!.split).toMatchObject({ recorded: false, outdated: true });
+    await expect(t.approve(dec)).rejects.toThrow(held);
+    await t.split(dec, 967.74, t.fin2);
+    await t.pass(dec, "current", 3100, "2026-12-28");
+    await t.approve(dec);
+    expect(await t.summary(await t.run(1, 2027))).toEqual([]);
+  });
+
+  it("where the split gives December nothing for the new employment, the earlier part is still checked on the earlier terms", async () => {
+    const t = await shared(false);
+    await t.rehire();
+    await t.newTerms();
+    const dec = await t.run(12, 2026);
+    await t.line(dec, 967.74);
+    await t.split(dec, 967.74);
+    expect(await t.summary(dec)).toEqual([["earlier", 2000, 967.74, false]]);
+    await t.pass(dec, "earlier", 2000, "2024-01-01");
+    await t.approve(dec);
+    const jan = await t.run(1, 2027);
+    expect(await t.summary(jan)).toEqual([["whole", 3100, 3100, false]]);
+    await expect(t.approve(jan)).rejects.toThrow(held);
+  });
+});
