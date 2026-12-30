@@ -12,9 +12,11 @@ describe("which receipt is an advance line", () => {
     expect(c.options[0]!.label).toContain("AED 80.00 · ref aaaaaaaa · Stand · 2030-01-01");
     expect(receiptChoice([r("a", 80)], line(80, SEPARATE), []).needsAnswer).toBe(false);
     expect(receiptChoice([r("a", 80)], line(80, "a"), []).needsAnswer).toBe(false);
+    // an answer that is not among this payer's receipts is no answer
+    expect(receiptChoice([r("a", 80), r("b", 80, { user_id: "u2" })], line(80, "a", "u2"), [])).toMatchObject({ answer: "", needsAnswer: true });
   });
   it("never offers a single receipt to a grouped figure, and counts what other lines already took", () => {
-    expect(receiptChoice([r("a", 80), r("b", 80)], line(160), [])).toEqual({ options: [], needsAnswer: false, noneCovers: true });
+    expect(receiptChoice([r("a", 80), r("b", 80)], line(160), [])).toEqual({ options: [], answer: "", needsAnswer: false, noneCovers: true });
     expect(receiptChoice([r("a", 80)], line(50), [{ claim_id: "a", amount: 50 }]).options).toEqual([]);
     expect(receiptChoice([r("a", 80)], line(30), [{ claim_id: "a", amount: 50 }]).options).toHaveLength(1);
   });

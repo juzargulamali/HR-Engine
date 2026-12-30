@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-30 (Round B: the receipt answer follows the payer) | local, not published | no migration
+* Final expenses: changing the payer or payment method, on a line or for the whole list, clears the receipt or "separate purchase" answer on the lines it moves, so it cannot be sent for another person. While the receipts cannot be read, an unanswered advance line can be saved but not submitted.
+* **Status:** local commit on top of draft PR #153's head; not pushed, CI not run, hosted not applied.
+
 ### 2026-12-30 (Round B: advance purchases counted once; import discard) | draft PR #153 | rows 118 and 119 changed before any installation
 * Final expenses: an advance line is linked only to the receipt the person chooses; the automatic match by project, person and amount is removed. The installed save function (`pbx_save_actuals_draft`, `20261210000300`) is patched by row 118 to keep that link.
 * The budget counts approved final expenses plus only what is left of each expense, the one being decided included. Unrated parts stay in their own currency.

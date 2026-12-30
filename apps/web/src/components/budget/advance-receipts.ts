@@ -6,7 +6,8 @@ export type AdvanceReceipt = { claim_id: string; user_id: string | null; claiman
 /** Held in the form only: the person said this line is not one of the receipts. Nothing is sent for it. */
 export const SEPARATE = "separate";
 
-export type ReceiptChoice = { options: { id: string; label: string; disabled: boolean }[]; needsAnswer: boolean; noneCovers: boolean };
+/** `answer` is what the control shows and what is sent: "" (not answered), SEPARATE, or a receipt offered to this line's payer. */
+export type ReceiptChoice = { options: { id: string; label: string; disabled: boolean }[]; answer: string; needsAnswer: boolean; noneCovers: boolean };
 
 /**
  * The receipts this line could be. Nothing is ever picked for the person. A receipt is offered only to the payer it belongs to and only when what is left
@@ -23,5 +24,6 @@ export function receiptChoice(receipts: AdvanceReceipt[], line: { claim_id: stri
     const value = r.amount === null ? "rate into the project currency not recorded yet" : `${r.currency} ${formatAmount(r.currency, r.amount)}`;
     return [{ id: r.claim_id, label: `${value} · ref ${r.claim_id.slice(0, 8)} · ${r.purpose ?? "Receipt"} · ${r.date}`, disabled: r.amount === null && !current }];
   });
-  return { options, needsAnswer: options.length > 0 && line.claim_id === "", noneCovers: options.length === 0 && open > 0 };
+  const answer = line.claim_id === SEPARATE || options.some((o) => o.id === line.claim_id && !o.disabled) ? line.claim_id : "";
+  return { options, answer, needsAnswer: options.length > 0 && answer === "", noneCovers: options.length === 0 && open > 0 };
 }
