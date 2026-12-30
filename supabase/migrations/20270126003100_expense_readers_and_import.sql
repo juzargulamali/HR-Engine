@@ -185,6 +185,7 @@ begin
   v_out := public._exp_row(i);
   return v_out || jsonb_build_object(
     'company_currency', (select default_currency from public.companies where id = i.company_id),
+    'founder_done', i.founder_by is not null,
     'recorded_by', case when i.recorded_by is distinct from e.user_id then public.pbx_name(i.recorded_by) end,
     'incurred_by', (select x.first_name || ' ' || x.last_name from public.employees x where x.id = i.incurred_by),
     'project_id', i.project_id, 'job_reference', i.job_reference,

@@ -13,15 +13,19 @@ export type ExpenseRow = {
   claim_id: string; stage: ExpenseStage; version: number; kind: "project" | "internal"; claimant: string; job: string; purpose: string | null; category: string;
   expense_date: string; currency: string; amount?: number; payable_currency: string; payable_amount?: number; paid_by: string; not_owed: string | null;
   late_days: number | null; batch_id: string | null; step: ExpenseStep; mine?: boolean; action?: string;
+  /** The amount shown is only the reader's own part of a divided cost. */
+  share?: boolean;
 };
-export type ExpenseAllocation = { seq: number; project_id: string | null; job: string; amount: number; project_currency: string | null; project_amount: number | null; verified_by: string | null; budget: string | null };
+export type ExpenseAllocation = { seq: number; project_id: string | null; job: string; amount: number; project_currency: string | null; project_amount: number | null; verified_by: string | null; budget: string | null; covers: string | null; allocated_by: string | null };
 export type ExpenseDetail = ExpenseRow & {
   company_currency: string; recorded_by: string | null; incurred_by: string | null; project_id: string | null; job_reference: string | null;
   missing_receipt_reason: string | null; receipt_exception_note: string | null; has_receipt: boolean; can_view_receipt: boolean;
   original_required: boolean; original_received_at: string | null; fx: { rate: number; source: string; date: string } | null;
   duplicate_reason: string | null; duplicates: number; confirmed_note: string | null; allocations: ExpenseAllocation[];
   events: { at: string; who: string | null; action: string; note: string | null; version: number }[];
-  payments: { id: string; paid_on: string; amount: number; currency: string; reference: string; reversed_at: string | null; reversal_reason: string | null }[];
+  payments: { id: string; paid_on: string; amount: number; currency: string; reference: string; payee: string; reversed_at: string | null; reversal_reason: string | null }[];
+  evidence: { id: string; note: string; added_by: string | null; added_at: string; resolved_at: string | null; resolution: string | null }[];
+  founder_done: boolean; linked_claim_id: string | null; linked_from: string | null; finance_cover: { name: string; until: string; current: boolean } | null;
   payroll: { run_id: string; month: number; year: number; status: string; sent_at: string | null } | null;
   can: Record<string, boolean>;
 };

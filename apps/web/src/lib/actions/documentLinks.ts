@@ -10,7 +10,7 @@ import { expenseRpc } from "@/lib/expenses/data";
 /** How long a document link works after it is issued. Long enough to open the file, short enough that a copied link is soon useless. */
 const DOCUMENT_LINK_SECONDS = 60;
 
-const input = z.object({ store: z.enum(["employee", "identity", "letter", "insurance", "receipt", "expense"]), documentId: z.string().uuid() });
+const input = z.object({ store: z.enum(["employee", "identity", "letter", "insurance", "receipt", "expense", "expense-proof"]), documentId: z.string().uuid() });
 const NOT_AVAILABLE = "This document is not available to you, or it no longer exists.";
 
 export type DocumentLinkResult = { url: string; error: null } | { url: null; error: string };
@@ -47,10 +47,13 @@ export async function openDocumentLink(store: string, documentId: string): Promi
     if (linkError || !link?.signedUrl) return { url: null, error: "The file link could not be made. Try again." };
     return { url: link.signedUrl, error: null };
   }
-  if (parsed.data.store === "expense") {
+  if (parsed.data.store === "expense" || parsed.data.store === "expense-proof") {
     // An expense's receipt for whoever may see it (claimant, the person who entered it, Finance, a reviewer of an unsplit cost): the database decides, by claim.
-    const { data: path, error: pathError } = await expenseRpc(supabase, "expense_receipt_path", { p_claim: parsed.data.documentId });
-    if (pathError) return { url: null, error: "The receipt could not be loaded. Try again." };
+    // A proof of payment or later evidence is named by its own record; only those who see the whole expense get it.
+    const { data: path, error: pathError } = parsed.data.store === "expense-proof"
+      ? await expenseRpc(supabase, "expense_proof_path", { p_id: parsed.data.documentId })
+      : await expenseRpc(supabase, "expense_receipt_path", { p_claim: parsed.data.documentId });
+    if (pathError) return { url: null, error: "The file could not be loaded. Try again." };
     if (typeof path !== "string" || !path) return { url: null, error: NOT_AVAILABLE };
     const inMs = await microsoftCopy("receipts", path, companyOfPath(path));
     if (inMs) return inMs;

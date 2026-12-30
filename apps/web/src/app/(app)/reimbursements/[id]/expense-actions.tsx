@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { expenseAction, type ExpenseActionName } from "@/lib/actions/expenses";
+import { useRef, useState } from "react";
+import { attachProof, expenseAction, prepareExpenseReceipt, type ExpenseActionName } from "@/lib/actions/expenses";
+import { uploadChosenFile } from "@/lib/hr-upload-client";
+import { UPLOAD_ACCEPT } from "@/lib/upload-rules";
 import type { ExpenseDetail, ExpenseJob } from "@/lib/expenses/data";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +22,8 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const [parts, setParts] = useState(() => (x.allocations.length > 1 ? x.allocations.map((a) => ({ project: a.project_id ?? "", amount: String(a.amount) })) : [{ project: x.project_id ?? "", amount: "" }, { project: "", amount: "" }]));
+  const [parts, setParts] = useState(() => (x.allocations.length > 1 ? x.allocations.map((a) => ({ project: a.project_id ?? "", amount: String(a.amount), covers: a.covers ?? "" })) : [{ project: x.project_id ?? "", amount: "", covers: "" }, { project: "", amount: "", covers: "" }]));
+  const submissions = useRef<Record<string, string>>({});
   const base = { p_claim: x.claim_id, p_version: x.version };
   const run: Run = async (name, args) => {
     setBusy(true); setError(null);
@@ -33,6 +36,25 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
       return false;
     } finally { setBusy(false); }
   };
+  /** Upload, then record: the same submission id is reused on a retry, so a lost answer never stores the proof twice. */
+  async function withFile(form: HTMLFormElement, kind: "pay" | "evidence", rest: Record<string, string | number>) {
+    const file = (form.elements.namedItem("proof") as HTMLInputElement).files?.[0] ?? null;
+    if (!file) { setError("Attach the file first."); return; }
+    setBusy(true); setError(null);
+    const key = `${kind}:${file.name}:${file.size}:${file.lastModified}`;
+    submissions.current[key] ||= crypto.randomUUID();
+    let evidence = { attemptId: "" as string | null, sha256: "" };
+    const problem = await uploadChosenFile(file, (d) => prepareExpenseReceipt({ submissionId: submissions.current[key]!, ...d }), () => { submissions.current[key] = crypto.randomUUID(); }, (e) => { evidence = e; }, kind === "pay" ? "Record it" : "Add evidence");
+    if (problem) { setError(problem); setBusy(false); return; }
+    try {
+      const result = await attachProof({ kind, claimId: x.claim_id, ...rest, receipt: { submissionId: submissions.current[key]!, name: file.name, type: file.type, size: file.size, attemptId: evidence.attemptId ?? "", sha256: evidence.sha256 } } as Parameters<typeof attachProof>[0]);
+      if (result.error) setError(result.error); else form.reset();
+      if (result.startAgain) submissions.current[key] = "";
+    } catch {
+      setError("We couldn't confirm the change. Refresh to check the status before trying again.");
+    }
+    setBusy(false);
+  }
   const needReason = () => { if (reason.trim().length >= 3) return false; setError("Give the reason first."); return true; };
   const needsBudget = x.allocations.some((a) => ["no_budget", "not_approved", "over"].includes(a.budget ?? ""));
   const reasonBox = <Field id="reason" label="Reason (needed to return or reject)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />;
@@ -83,17 +105,16 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
           const v = values(e.currentTarget);
           const p: Record<string, string | boolean> = {};
           for (const k of ["receipt_exception_note", "late_note", "budget_note", "match_note"]) if (v[k]) p[k] = v[k]!;
-          if (v.needs_founder === "on") p.needs_founder = true;
           void run("finance", { ...base, p_decision: "approve", p });
         }}>
           {!x.has_receipt ? <Field id="receipt_exception_note" label={`No receipt: ${x.missing_receipt_reason ?? "no reason given"}. Why is it accepted?`} /> : null}
           {x.late_days ? <Field id="late_note" label={`Sent ${x.late_days} days after the expense date. Your review`} /> : null}
-          {needsBudget ? (<>
-            <Field id="budget_note" label="Outside the approved budget. Which approval or exception are you relying on?" />
-            <label className="flex min-h-[40px] items-center gap-2 text-sm"><input type="checkbox" name="needs_founder" />This is beyond my authority: send it to an authorised approver</label>
+          {needsBudget && !x.founder_done ? (<>
+            <p className="text-sm">Outside the approved budget. No over-budget limit is set for Finance, so this goes to an authorised approver and stays pending until they decide.</p>
+            <Field id="budget_note" label="Note for the approver (optional)" />
           </>) : null}
           {x.duplicates > 0 ? <Field id="match_note" label={`${x.duplicates} similar expense(s) exist. Why is this a separate cost?`} /> : null}
-          <Button type="submit" disabled={busy}>Clear for payment</Button>
+          <Button type="submit" disabled={busy}>{needsBudget && !x.founder_done ? "Send for an exception decision" : "Clear for payment"}</Button>
           {reasonBox}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={() => decide("finance", "return")}>Return to fix</Button>
@@ -130,7 +151,7 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
 
       {x.can.split ? (
         <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Split across jobs and overhead</summary>
-          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); void run("split", { ...base, p_parts: parts.filter((p) => p.amount).map((p) => ({ project_id: p.project || null, amount: Number(p.amount) })) }); }}>
+          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); void run("split", { ...base, p_parts: parts.filter((p) => p.amount).map((p) => ({ project_id: p.project || null, amount: Number(p.amount), covers: p.covers })) }); }}>
             {parts.map((p, i) => (
               <div key={i} className="flex flex-wrap gap-2">
                 <Select aria-label={`Part ${i + 1} job`} value={p.project} onChange={(e) => setParts(parts.map((q, j) => (j === i ? { ...q, project: e.target.value } : q)))} className="min-w-0 flex-1">
@@ -138,11 +159,12 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
                   {jobs.map((j) => <option key={j.project_id} value={j.project_id}>{`${j.reference} · ${j.name}`}</option>)}
                 </Select>
                 <Input aria-label={`Part ${i + 1} amount`} type="number" step="0.001" min="0" value={p.amount} onChange={(e) => setParts(parts.map((q, j) => (j === i ? { ...q, amount: e.target.value } : q)))} className="w-32" />
+                <Input aria-label={`Part ${i + 1} covers`} placeholder="What this part covers on the receipt" maxLength={200} value={p.covers} onChange={(e) => setParts(parts.map((q, j) => (j === i ? { ...q, covers: e.target.value } : q)))} className="w-full" />
               </div>
             ))}
             <p className="text-sm text-muted-foreground">Total {parts.reduce((s, p) => s + Number(p.amount || 0), 0)} of {x.amount} {x.currency}</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => setParts([...parts, { project: "", amount: "" }])}>Add a part</Button>
+              <Button type="button" variant="outline" onClick={() => setParts([...parts, { project: "", amount: "", covers: "" }])}>Add a part</Button>
               <Button type="submit" variant="outline" disabled={busy}>Save split</Button>
             </div>
           </form>
@@ -151,11 +173,12 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
 
       {x.can.pay ? (
         <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Record a direct reimbursement</summary>
-          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("pay", { p_claim: x.claim_id, p_paid_on: v.paidOn, p_amount: x.payable_amount, p_currency: x.payable_currency, p_reference: v.reference }); }}>
+          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void withFile(e.currentTarget, "pay", { paidOn: v.paidOn!, amount: Number(x.payable_amount), currency: x.payable_currency, reference: v.reference! }); }}>
             <p className="text-sm text-muted-foreground">This records a payment made outside the app. It sends no money, and keeps the expense off payroll.</p>
             <p className="text-sm">{x.payable_currency} {x.payable_amount} to {x.claimant}</p>
             <Field id="paidOn" label="Date paid" type="date" max={today} required />
             <Field id="reference" label="Bank or payment reference" required minLength={3} />
+            <div className="space-y-1.5"><Label htmlFor="proof">Proof of payment (not the purchase receipt)</Label><Input id="proof" name="proof" type="file" accept={UPLOAD_ACCEPT} required /></div>
             <Button type="submit" variant="outline" disabled={busy}>Record it</Button>
           </form>
         </details>
@@ -164,11 +187,29 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
         <div key={p.id} className="space-y-2">{reasonBox}<Button variant="outline" disabled={busy} onClick={() => { if (!needReason()) void run("reversePayment", { p_payment: p.id, p_reason: reason }); }}>Reverse the payment record {p.reference}</Button></div>
       )) : null}
 
+      {x.can.add_evidence ? (
+        <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Add new evidence</summary>
+          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void withFile(e.currentTarget, "evidence", { note: v.note! }); }}>
+            <p className="text-sm text-muted-foreground">Finance reviews it. The cleared amount, and anything already paid or on payroll, does not change by itself.</p>
+            <Field id="note" label="What does it show?" required minLength={3} maxLength={500} />
+            <div className="space-y-1.5"><Label htmlFor="proof">File</Label><Input id="proof" name="proof" type="file" accept={UPLOAD_ACCEPT} required /></div>
+            <Button type="submit" variant="outline" disabled={busy}>Add evidence</Button>
+          </form>
+        </details>
+      ) : null}
+      {x.can.resolve_evidence ? x.evidence.filter((v) => !v.resolved_at).map((v) => (
+        <form key={v.id} className="space-y-2" onSubmit={(e) => { e.preventDefault(); void run("resolveEvidence", { p_evidence: v.id, p_outcome: values(e.currentTarget).outcome }); }}>
+          <Field id="outcome" label={`Your decision on: ${v.note}`} required minLength={3} maxLength={500} />
+          <Button type="submit" variant="outline" disabled={busy}>Record the review</Button>
+        </form>
+      )) : null}
+
       {x.can.original ? <Button variant="outline" disabled={busy} onClick={() => void run("original", { p_claim: x.claim_id })}>{x.original_required ? "Paper original received and checked" : "Record that a paper original was received"}</Button> : null}
 
       {x.can.cover ? (
-        <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">Name a cover reviewer</summary>
-          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("cover", { p_claim: x.claim_id, p_user: v.user || null, p_reason: v.why }); }}>
+        <details><summary className="min-h-[24px] cursor-pointer text-sm font-medium">{x.stage === "waiting_review" ? "Name a cover reviewer" : "Authorise Finance cover (global CEO or CTO)"}</summary>
+          <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); const v = values(e.currentTarget); void run("cover", { p_claim: x.claim_id, p_user: v.user || null, p_reason: v.why, p_until: v.until || null }); }}>
+            {x.stage !== "waiting_review" ? <Field id="until" label="Cover applies until (this expense only)" type="date" min={today} /> : null}
             <div className="space-y-1.5"><Label htmlFor="user">Cover</Label><Select id="user" name="user"><option value="">No cover (remove)</option>{covers.map((c) => <option key={c.user_id} value={c.user_id}>{c.name}</option>)}</Select></div>
             <Field id="why" label="Why" required minLength={3} />
             <Button type="submit" variant="outline" disabled={busy}>Save</Button>

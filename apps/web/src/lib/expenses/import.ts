@@ -18,9 +18,19 @@ export type Mapping = Partial<Record<Field, number>>;
 export type DateOrder = "dmy" | "mdy" | "";
 export type ImportRow = {
   key: string; source: number; date: string; amount: string; currency: string; purpose: string; category: string; job: string; projectId: string; kind: "project" | "internal";
-  paidBy: "employee" | "company_card" | "company_bill" | "advance"; employeeId: string; receipt: string; reason: string; duplicateReason: string; include: boolean; problem: string;
+  /** "" = the sheet's value could not be understood: pending until chosen in the row. It is never filled in with a default. */
+  paidBy: "" | "employee" | "company_card" | "company_bill" | "advance";
+  /** "" = the person entering it; UNRESOLVED = the sheet names somebody who was not found, or two people. */
+  employeeId: string; receipt: string; reason: string; duplicateReason: string; include: boolean; problem: string;
+  /** What the sheet said, shown beside an unresolved choice. */
+  personText?: string; paidText?: string;
+  /** The chosen file when two different files share a name. */
+  fileKey?: string;
+  /** A file already stored for this row whose expense was not saved: reused on retry, discarded if the row is dropped. */
+  uploadedPath?: string;
 };
-export type Shared = { kind: "project" | "internal"; projectId: string; currency: string; category: string; paidBy: ImportRow["paidBy"]; employeeId: string };
+export const UNRESOLVED = "?";
+export type Shared = { kind: "project" | "internal"; projectId: string; currency: string; category: string; paidBy: Exclude<ImportRow["paidBy"], "">; employeeId: string };
 export type Job = { project_id: string; reference: string; name: string };
 export type Person = { employee_id: string; name: string; employee_number: string };
 
@@ -75,7 +85,9 @@ export function matchOne<T>(list: readonly T[], text: string, names: (x: T) => s
 const PAID: Record<string, ImportRow["paidBy"]> = { "": "employee", employee: "employee", me: "employee", own: "employee", cash: "employee", "company card": "company_card", card: "company_card", company_card: "company_card",
   "company bill": "company_bill", invoice: "company_bill", company_bill: "company_bill", advance: "advance", "cash advance": "advance" };
 
-export function buildRows(cells: { source: number; cells: string[] }[], mapping: Mapping, shared: Shared, jobs: readonly Job[], people: readonly Person[], order: DateOrder, keyBase: string): ImportRow[] {
+/** `self` lets a sheet name the person doing the import without that becoming an unknown name. Shared values fill only cells that are blank. */
+export function buildRows(cells: { source: number; cells: string[] }[], mapping: Mapping, shared: Shared, jobs: readonly Job[], people: readonly Person[], order: DateOrder, keyBase: string, self?: { name: string; employee_number: string }): ImportRow[] {
+  const known: readonly Person[] = self ? [...people, { employee_id: "", ...self }] : people;
   return cells.map(({ source, cells: line }, i) => {
     const get = (f: Field) => (mapping[f] === undefined ? "" : (line[mapping[f]!] ?? "").trim());
     const problems: string[] = [];
@@ -97,30 +109,61 @@ export function buildRows(cells: { source: number; cells: string[] }[], mapping:
     let employeeId = shared.employeeId;
     const who = get("person");
     if (who) {
-      const found = matchOne(people, who, (p) => [p.name, p.employee_number]);
+      const found = matchOne(known, who, (p) => [p.name, p.employee_number]);
       if (found && found !== "ambiguous") employeeId = found.employee_id;
-      else problems.push(found === "ambiguous" ? `“${who}” fits more than one person.` : `“${who}” was not found.`);
+      else { employeeId = UNRESOLVED; problems.push(found === "ambiguous" ? `“${who}” fits more than one person.` : `“${who}” was not found.`); }
     }
     const paid = get("paidBy"); const paidBy = paid ? PAID[norm(paid)] : shared.paidBy;
     if (!paidBy) problems.push(`Paid by “${paid}” is not clear.`);
     const purpose = get("purpose"); if (!purpose) problems.push("No purpose.");
     return { key: `${keyBase}:${i + 1}`, source, date: d.date, amount: a.amount, currency, purpose, category: get("category") || shared.category || "other", job, projectId, kind,
-      paidBy: paidBy ?? "employee", employeeId, receipt: get("receipt"), reason: "", duplicateReason: "", include: true, problem: problems.join(" ") };
+      paidBy: paidBy ?? "", employeeId, receipt: get("receipt"), reason: "", duplicateReason: "", include: true, problem: problems.join(" "), personText: who, paidText: paid, fileKey: "" };
   });
 }
 
-/** Whether a row can be sent now, checked again after every edit. */
-export function rowProblem(r: ImportRow, fileNames: ReadonlySet<string>): string {
+export const fileKeyOf = norm;
+/** Two different files with one name are both kept: the later ones get a suffix that no file name can contain. */
+const SEP = "\u0001";
+export const nameOfKey = (key: string) => key.split(SEP)[0]!;
+type ChosenFile = { name: string; size: number; lastModified: number };
+export function addFiles<F extends ChosenFile>(current: ReadonlyMap<string, F>, chosen: readonly F[]): Map<string, F> {
+  const next = new Map(current);
+  for (const f of chosen) {
+    const base = norm(f.name);
+    const same = [...next].find(([k, x]) => nameOfKey(k) === base && x.size === f.size && x.lastModified === f.lastModified);
+    if (same) { next.set(same[0], f); continue; }
+    let key = base;
+    for (let n = 2; next.has(key); n++) key = `${base}${SEP}${n}`;
+    next.set(key, f);
+  }
+  return next;
+}
+/** The file a row means: the chosen one, or the only one with the named name. */
+export function fileFor(r: ImportRow, keys: ReadonlySet<string>): string | "ambiguous" | null {
+  if (r.fileKey && keys.has(r.fileKey)) return r.fileKey;
+  if (!r.receipt) return null;
+  const found = [...keys].filter((k) => nameOfKey(k) === norm(r.receipt));
+  return found.length === 1 ? found[0]! : found.length > 1 ? "ambiguous" : null;
+}
+
+/** Whether a row can be sent now, checked again after every edit. `hasStored` = its receipt is already on the saved draft. */
+export function rowProblem(r: ImportRow, fileKeys: ReadonlySet<string>, hasStored = false): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return r.problem || "No date.";
   if (!(Number(r.amount) > 0)) return "No amount.";
   if (!/^[A-Z]{3}$/.test(r.currency)) return "Currency must be a 3-letter code.";
+  if (r.employeeId === UNRESOLVED) return `Choose the person: the sheet says “${r.personText ?? ""}”.`;
+  if (!r.paidBy) return `Choose who paid: the sheet says “${r.paidText ?? ""}”.`;
   if (r.kind === "project" && !r.projectId) return "Choose the job.";
   if (!r.purpose.trim()) return "No purpose.";
-  if (r.receipt && !fileNames.has(norm(r.receipt)) && !r.reason.trim()) return `Add the file “${r.receipt}”, or say why there is no receipt.`;
-  if (!r.receipt && !r.reason.trim()) return "No receipt. Attach one or say why.";
+  const file = fileFor(r, fileKeys);
+  if (file === "ambiguous") return `Two different files are named “${r.receipt}”. Choose which one is this row's.`;
+  if (file || hasStored) return "";
+  if (!r.reason.trim()) return r.receipt ? `Add the file “${r.receipt}”, or say why there is no receipt.` : "No receipt. Attach one or say why.";
   return "";
 }
-export const fileKeyOf = norm;
+
+/** The facts a preview's checks were made on. Any difference means the preview is out of date. */
+export const checkSignature = (rows: readonly ImportRow[]) => JSON.stringify(rows.filter((r) => r.include).map((r) => [r.key, r.employeeId, r.amount, r.currency, r.date, r.kind, r.projectId]));
 
 /** The same date, amount and currency for the same person twice in one batch: shown to the person, never merged. */
 export function repeatedInBatch(rows: readonly ImportRow[]): Set<string> {

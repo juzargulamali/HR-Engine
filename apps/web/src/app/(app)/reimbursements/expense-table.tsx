@@ -11,7 +11,7 @@ export function ExpenseCards({ rows, showClaimant = false }: { rows: ExpenseRow[
           <li key={r.claim_id} className="py-2" data-testid={`expense-${r.claim_id}`}>
             <Link href={`/reimbursements/${r.claim_id}`} className="flex min-h-[40px] flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-sm hover:bg-secondary/40">
               <span className="min-w-0 break-words font-medium">{showClaimant || r.mine === false ? `${r.claimant}: ` : ""}{r.purpose || r.category}</span>
-              <span className="whitespace-nowrap tabular-nums">{money(r.currency, r.amount)}</span>
+              <span className="whitespace-nowrap tabular-nums">{r.share ? "Your part " : ""}{money(r.currency, r.amount)}</span>
               <span className="w-full break-words text-sm text-muted-foreground">
                 {r.expense_date} · {r.job} · <strong className="font-medium text-foreground">{STAGE_LABEL[r.stage]}</strong>
                 {r.step.people.length > 0 && open ? ` · with ${r.step.people.join(r.step.all ? " and " : " or ")}` : ""}

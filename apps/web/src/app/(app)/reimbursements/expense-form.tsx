@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { prepareExpenseReceipt, routePreview, saveExpense, type ExpenseInput } from "@/lib/actions/expenses";
+import { jobsOn, prepareExpenseReceipt, routePreview, saveExpense, type ExpenseInput } from "@/lib/actions/expenses";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
 import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT } from "@/lib/upload-rules";
 import type { Colleague, ExpenseJob } from "@/lib/expenses/data";
@@ -13,14 +13,14 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 
 export type ExpenseInitial = {
-  claimId: string; version: number; kind: "project" | "internal"; projectId: string | null; jobReference: string | null; expenseDate: string; amount: number;
+  claimId: string | null; version: number | null; kind: "project" | "internal"; projectId: string | null; jobReference: string | null; expenseDate: string; amount: number;
   currency: string; purpose: string; category: string; paidBy: string; missingReceiptReason: string; hasReceipt: boolean;
 };
 
-type Props = { jobs: ExpenseJob[] | null; colleagues?: Colleague[]; defaultCurrency: string; today: string; projectId?: string | null; initial?: ExpenseInitial };
+type Props = { jobs: ExpenseJob[] | null; colleagues?: Colleague[]; defaultCurrency: string; today: string; projectId?: string | null; initial?: ExpenseInitial; linkedClaimId?: string };
 
 /** One compact form for one receipt. Project or Internal company, the receipt, date, amount and what it was for; everything else stays behind "More options". */
-export function ExpenseForm({ jobs, colleagues = [], defaultCurrency, today, projectId = null, initial }: Props) {
+export function ExpenseForm({ jobs: todaysJobs, colleagues = [], defaultCurrency, today, projectId = null, initial, linkedClaimId }: Props) {
   const [kind, setKind] = useState<"project" | "internal">(initial?.kind ?? (projectId ? "project" : "internal"));
   const [job, setJob] = useState(initial?.projectId ?? projectId ?? "");
   const [search, setSearch] = useState("");
@@ -35,6 +35,18 @@ export function ExpenseForm({ jobs, colleagues = [], defaultCurrency, today, pro
   const keys = useRef({ clientKey: "", submissionId: "", claimId: initial?.claimId ?? null, version: initial?.version ?? null, receiptPath: null as string | null, uploaded: "" });
   const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState(0);
+  // The jobs that can be used depend on the date of the cost and on who it is for: an ended assignment still counts for an earlier day.
+  const [date, setDate] = useState(initial?.expenseDate ?? today);
+  const [dated, setDated] = useState<{ key: string; jobs: ExpenseJob[] | null } | null>(null);
+  const datedKey = `${date}|${forWhom}`;
+  const firstKey = useRef(`${initial?.expenseDate ?? today}|`);
+  useEffect(() => {
+    if (kind !== "project" || datedKey === firstKey.current || !/^\d{4}-\d{2}-\d{2}\|/.test(datedKey)) return;
+    let live = true;
+    void jobsOn(date, forWhom || null).then((v) => { if (live) setDated({ key: datedKey, jobs: v }); }).catch(() => { if (live) setDated({ key: datedKey, jobs: null }); });
+    return () => { live = false; };
+  }, [kind, datedKey, date, forWhom]);
+  const jobs = dated?.key === datedKey ? dated.jobs : todaysJobs;
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -71,7 +83,7 @@ export function ExpenseForm({ jobs, colleagues = [], defaultCurrency, today, pro
         projectId: kind === "project" && !unlisted ? job || null : null, jobReference: kind === "project" && unlisted ? text("jobReference") : null,
         expenseDate: text("expenseDate"), amount: Number(text("amount")), currency: text("currency").toUpperCase(), purpose: text("purpose"), category: text("category") || "other",
         paidBy: (text("paidBy") || "employee") as "employee", missingReceiptReason: text("missingReceiptReason"), originalRequired: data.get("originalRequired") === "on",
-        duplicateReason: text("duplicateReason") || undefined, receipt, receiptPath: keys.current.receiptPath,
+        duplicateReason: text("duplicateReason") || undefined, receipt, receiptPath: keys.current.receiptPath, linkedClaimId: linkedClaimId ?? null,
       });
     } catch {
       setError("We couldn't confirm the change. Press Submit again: it will not be entered twice."); setBusy(false); return;
@@ -83,7 +95,7 @@ export function ExpenseForm({ jobs, colleagues = [], defaultCurrency, today, pro
     if (result.error) { setError(result.error); setDuplicate(Boolean(result.duplicate)); return; }
     setDone({ claimId: result.claimId!, next });
     setDuplicate(false);
-    if (!initial) { keys.current = { clientKey: "", submissionId: "", claimId: null, version: null, receiptPath: null, uploaded: "" }; setForm((n) => n + 1); }
+    if (!initial) { setDate(today); keys.current = { clientKey: "", submissionId: "", claimId: null, version: null, receiptPath: null, uploaded: "" }; setForm((n) => n + 1); }
   }
 
   return (
@@ -128,7 +140,7 @@ export function ExpenseForm({ jobs, colleagues = [], defaultCurrency, today, pro
           <p className="text-sm text-muted-foreground">{UPLOAD_LIMIT_TEXT}</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="space-y-1.5"><Label htmlFor="expenseDate">Date</Label><Input id="expenseDate" name="expenseDate" type="date" max={today} defaultValue={initial?.expenseDate ?? today} required /></div>
+          <div className="space-y-1.5"><Label htmlFor="expenseDate">Date</Label><Input id="expenseDate" name="expenseDate" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} required /></div>
           <div className="space-y-1.5"><Label htmlFor="amount">Amount</Label><Input id="amount" name="amount" type="number" inputMode="decimal" step="0.001" min="0.001" defaultValue={initial?.amount} required /></div>
           <div className="space-y-1.5"><Label htmlFor="currency">Currency</Label><Input id="currency" name="currency" maxLength={3} defaultValue={initial?.currency ?? defaultCurrency} required /></div>
         </div>

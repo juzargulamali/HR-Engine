@@ -15,16 +15,17 @@ export default async function ImportExpensesPage({ searchParams }: { searchParam
     expenseRpc(supabase, "expense_jobs", { p_query: null }),
     expenseRpc(supabase, "expense_colleagues", { p_query: null }),
     expenseRpc(supabase, "expense_batch_list"),
-    session.employeeId ? supabase.from("employees").select("companies(default_currency)").eq("id", session.employeeId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    session.employeeId ? supabase.from("employees").select("first_name, last_name, employee_number, companies(default_currency)").eq("id", session.employeeId).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
-  const currency = (company.data as { companies: { default_currency: string } | null } | null)?.companies?.default_currency;
+  const me = company.data as { first_name: string; last_name: string; employee_number: string; companies: { default_currency: string } | null } | null;
+  const currency = me?.companies?.default_currency;
   return (
     <div className="space-y-5">
       <BackLink section="reimbursements" fallback="/reimbursements">Back to reimbursements</BackLink>
       <h1 className="text-2xl font-semibold">Add several expenses</h1>
       {!session.employeeId ? <p>No employee record is linked to your account.</p>
         : jobs.error || people.error || batches.error || !currency ? <LoadError what="your jobs, people and saved imports" retryHref="/reimbursements/import" />
-        : <ImportExpenses jobs={jobs.data as ExpenseJob[]} people={people.data as Colleague[]} saved={(batches.data ?? []) as { id: string; file_name: string | null; created_at: string; rows: number }[]}
+        : <ImportExpenses self={{ name: `${me!.first_name} ${me!.last_name}`, employee_number: me!.employee_number }} jobs={jobs.data as ExpenseJob[]} people={people.data as Colleague[]} saved={(batches.data ?? []) as { id: string; file_name: string | null; created_at: string; rows: number }[]}
             currency={currency} today={await companyToday(supabase, session.employeeId)} open={(await searchParams).batch ?? null} />}
     </div>
   );

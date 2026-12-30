@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { prepareExpenseReceipt, saveExpense } from "@/lib/actions/expenses";
+import { discardUnusedReceipt, prepareExpenseReceipt, saveExpense } from "@/lib/actions/expenses";
 import { checkRows, getBatch, saveBatch, type SavedRow } from "@/lib/actions/expense-batch";
 import { uploadChosenFile } from "@/lib/hr-upload-client";
 import { UPLOAD_ACCEPT, UPLOAD_LIMIT_TEXT, validateUploadMeta } from "@/lib/upload-rules";
-import { buildRows, FIELDS, fileKeyOf, guessMapping, repeatedInBatch, rowProblem, type DateOrder, type ImportRow, type Mapping, type Shared } from "@/lib/expenses/import";
+import { addFiles, buildRows, checkSignature, FIELDS, fileFor, guessMapping, nameOfKey, repeatedInBatch, rowProblem, UNRESOLVED, type DateOrder, type ImportRow, type Mapping, type Shared } from "@/lib/expenses/import";
+import { fileSha256 } from "@/lib/file-evidence";
 import type { Colleague, ExpenseJob } from "@/lib/expenses/data";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,12 +16,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 
-type Props = { jobs: ExpenseJob[]; people: Colleague[]; saved: { id: string; file_name: string | null; created_at: string; rows: number }[]; currency: string; today: string; open: string | null };
+type Props = { self: { name: string; employee_number: string }; jobs: ExpenseJob[]; people: Colleague[]; saved: { id: string; file_name: string | null; created_at: string; rows: number }[]; currency: string; today: string; open: string | null };
 type Sheet = { headers: string[]; rows: { source: number; cells: string[] }[]; fileName: string };
 type Result = { state: "sent" | "failed" | "sending"; text?: string; claimId?: string };
+type Check = { matches: Record<string, number>; routes: Record<string, string>; problems: Record<string, string>; failed: boolean; sig: string };
+const PAID_BY = [["employee", "The person, with their own money"], ["company_card", "Company card"], ["company_bill", "Company bill"], ["advance", "Cash advance"]] as const;
+
+/** The same file in the same import always gets the same upload slot, so a retry after a lost answer finds the file instead of storing a second copy. */
+async function uploadSlot(batch: string, sha256: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${batch}|${sha256}`)));
+  const h = [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20)}`;
+}
 
 /** Spreadsheet, shared values, receipts, a preview that says what is wrong, then one confirmation. Rows are kept on the server, so a reload or a lost connection loses nothing. */
-export function ImportExpenses({ jobs, people, saved, currency, today, open }: Props) {
+export function ImportExpenses({ self, jobs, people, saved, currency, today, open }: Props) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [mapping, setMapping] = useState<Mapping>({});
   const [order, setOrder] = useState<DateOrder>("");
@@ -30,10 +40,22 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
   const [files, setFiles] = useState<Map<string, File>>(new Map());
   const [done, setDone] = useState<Record<string, SavedRow>>({});
   const [results, setResults] = useState<Record<string, Result>>({});
-  const [check, setCheck] = useState<{ matches: Record<string, number>; routes: Record<string, string>; failed: boolean } | null>(null);
+  const [check, setCheck] = useState<Check | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const batch = useRef<{ id: string | null; version: number | null }>({ id: null, version: null });
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** Saves of the rows take turns, so two quick edits never look like two windows. */
+  function store(next: ImportRow[]) {
+    const task = saving.current.then(async () => {
+      const stored = await saveBatch(batch.current.id, batch.current.version, fileName || sheet?.fileName || "", next);
+      if (stored.data) { batch.current = stored.data; window.history.replaceState(null, "", `/reimbursements/import?batch=${stored.data.id}`); }
+      return stored;
+    });
+    saving.current = task.catch(() => null);
+    return task;
+  }
 
   async function resume(id: string) {
     setError(null); setBusy(true);
@@ -60,23 +82,41 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
   }
 
   const fileNames = useMemo(() => new Set(files.keys()), [files]);
+  const hasStored = (r: ImportRow) => Boolean(done[r.key]?.has_receipt);
   const isDone = (r: ImportRow) => Boolean(done[r.key] && !["draft", "returned"].includes(done[r.key]!.stage)) || results[r.key]?.state === "sent";
   const repeated = useMemo(() => repeatedInBatch(rows ?? []), [rows]);
   const needsReason = (r: ImportRow) => repeated.has(r.key) || Boolean(check?.matches[r.key] && !done[r.key]) || Boolean(results[r.key]?.text?.includes("already"));
-  const problemOf = (r: ImportRow) => rowProblem(r, fileNames) || (r.date > today ? "The date is in the future." : "") || (needsReason(r) && r.duplicateReason.trim().length < 3 ? "Possibly the same as another expense. Say why it is separate, or leave it out." : "");
+  const problemOf = (r: ImportRow) => rowProblem(r, fileNames, hasStored(r)) || (r.date > today ? "The date is in the future." : "") || (done[r.key] ? "" : check?.problems[r.key] ?? "")
+    || (needsReason(r) && r.duplicateReason.trim().length < 3 ? "Possibly the same as another expense. Say why it is separate, or leave it out." : "");
+  const signature = useMemo(() => checkSignature(rows ?? []), [rows]);
+  const stale = Boolean(rows) && check?.sig !== signature;
 
   async function preview(next: ImportRow[]) {
     setRows(next); setError(null); setBusy(true);
+    const sig = checkSignature(next);
     try {
-      const stored = await saveBatch(batch.current.id, batch.current.version, fileName || sheet?.fileName || "", next);
+      const stored = await store(next);
       if (!stored.data) setError(stored.error);
-      else { batch.current = stored.data; window.history.replaceState(null, "", `/reimbursements/import?batch=${stored.data.id}`); }
-      setCheck(await checkRows(next.filter((r) => r.include)));
-    } catch { setError("We couldn't save the preview. Press Check again."); }
+      setCheck({ ...(await checkRows(next.filter((r) => r.include))), sig });
+    } catch {
+      setCheck({ matches: {}, routes: {}, problems: {}, failed: true, sig });
+      setError("We couldn't check the preview. Your rows are still here: press Check again.");
+    }
     setBusy(false);
   }
+  // After an edit the matches, route and permissions are read again; nothing extra to press.
+  useEffect(() => {
+    if (!rows || !stale || busy) return;
+    const timer = setTimeout(() => void preview(rows), 600);
+    return () => clearTimeout(timer);
+  }, [signature, stale, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = (key: string, value: Partial<ImportRow>) => setRows((all) => all!.map((r) => (r.key === key ? { ...r, ...value } : r)));
+  /** A file stored for a row that was never saved is removed when the row is dropped or given another file; the server removes it only if nothing refers to it. */
+  const drop = (r: ImportRow, value: Partial<ImportRow>) => {
+    if (r.uploadedPath && !done[r.key] && !(rows ?? []).some((o) => o.key !== r.key && o.uploadedPath === r.uploadedPath)) void discardUnusedReceipt(r.uploadedPath).catch(() => undefined);
+    patch(r.key, { ...value, uploadedPath: "" });
+  };
 
   const ready = (rows ?? []).filter((r) => r.include && !isDone(r) && !problemOf(r));
   const pending = (rows ?? []).filter((r) => r.include && !isDone(r) && problemOf(r));
@@ -91,15 +131,21 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
   async function send() {
     if (busy || !rows) return;
     setBusy(true); setError(null);
+    // What was shown is checked once more. If anything is different now, it is shown and nothing is sent; an unchanged batch needs no extra press.
+    const now = await checkRows(rows.filter((r) => r.include)).catch(() => null);
+    const shown = (c: Pick<Check, "matches" | "routes" | "problems">) => JSON.stringify(ready.map((r) => [c.matches[r.key] ?? 0, c.problems[r.key] ?? "", c.routes[`${r.kind}|${r.projectId}|${r.employeeId}`] ?? ""]));
+    if (!now || now.failed) { setError("The rows could not be checked, so nothing was sent. Try again."); setBusy(false); return; }
+    if (!check || shown(now) !== shown(check)) { setCheck({ ...now, sig: signature }); setError("Something changed since this preview. Look at the rows again, then press Send."); setBusy(false); return; }
     // The rows about to be sent are stored first; a batch changed in another window is refused here.
-    const stored = await saveBatch(batch.current.id, batch.current.version, fileName || sheet?.fileName || "", rows).catch(() => null);
+    const stored = await store(rows).catch(() => null);
     if (!stored?.data) { setError(stored?.error ?? "We couldn't save the preview. Try again."); setBusy(false); return; }
-    batch.current = stored.data;
+    const fileOf = (r: ImportRow) => { const k = fileFor(r, fileNames); return k && k !== "ambiguous" ? k : ""; };
+    const shareKey = (r: ImportRow) => fileOf(r) || (r.receipt ? `name:${r.receipt.toLowerCase()}` : "");
     const shares = new Map<string, number>();
-    for (const r of rows) if (r.include && r.receipt) shares.set(fileKeyOf(r.receipt), (shares.get(fileKeyOf(r.receipt)) ?? 0) + 1);
+    for (const r of rows) if (r.include && shareKey(r)) shares.set(shareKey(r), (shares.get(shareKey(r)) ?? 0) + 1);
     // Rows that share one file go one after another (the file is uploaded once); different files go three at a time.
     const groups = new Map<string, ImportRow[]>();
-    for (const r of ready) { const k = r.receipt ? fileKeyOf(r.receipt) : r.key; groups.set(k, [...(groups.get(k) ?? []), r]); }
+    for (const r of ready) { const k = fileOf(r) || r.key; groups.set(k, [...(groups.get(k) ?? []), r]); }
     const queue = [...groups.values()];
     const report = (key: string, value: Result) => setResults((all) => ({ ...all, [key]: value }));
     async function worker() {
@@ -108,10 +154,11 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
         for (const r of group) {
           report(r.key, { state: "sending" });
           try {
-            const file = r.receipt ? files.get(fileKeyOf(r.receipt)) ?? null : null;
+            const file = files.get(fileOf(r)) ?? null;
             let receipt = null;
-            let submissionId: string = crypto.randomUUID();
-            if (file && !uploaded) {
+            let submissionId = file ? await uploadSlot(batch.current.id ?? "", (await fileSha256(file)) ?? r.key) : "";
+            uploaded ??= r.uploadedPath || null;
+            if (file && !uploaded && !hasStored(r)) {
               let evidence = { attemptId: "" as string | null, sha256: "" };
               const problem = await uploadChosenFile(file, (d) => prepareExpenseReceipt({ submissionId, ...d }), () => { submissionId = crypto.randomUUID(); }, (e) => { evidence = e; }, "Send");
               if (problem) { report(r.key, { state: "failed", text: problem }); continue; }
@@ -119,9 +166,11 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
             }
             const before = done[r.key];
             const out = await saveExpense({ claimId: before?.claim_id, version: before?.version, clientKey: r.key, employeeId: r.employeeId || null, kind: r.kind, projectId: r.kind === "project" ? r.projectId : null,
-              expenseDate: r.date, amount: Number(r.amount), currency: r.currency, purpose: r.purpose, category: r.category, paidBy: r.paidBy, missingReceiptReason: r.reason || undefined,
-              duplicateReason: r.duplicateReason || undefined, batchId: batch.current.id, receipt, receiptPath: receipt ? null : uploaded, sharedReceipt: (shares.get(fileKeyOf(r.receipt)) ?? 0) > 1 });
+              expenseDate: r.date, amount: Number(r.amount), currency: r.currency, purpose: r.purpose, category: r.category, paidBy: r.paidBy || undefined, missingReceiptReason: r.reason || undefined,
+              duplicateReason: r.duplicateReason || undefined, batchId: batch.current.id, receipt, receiptPath: receipt ? null : uploaded, sharedReceipt: (shares.get(shareKey(r)) ?? 0) > 1 });
             if (out.receiptPath) uploaded = out.receiptPath;
+            // stored but not on a saved expense: kept with the row so the retry uses it, and removed if the row is dropped
+            patch(r.key, { uploadedPath: !out.claimId && out.receiptPath ? out.receiptPath : "" });
             if (out.claimId) setDone((all) => ({ ...all, [r.key]: { claim_id: out.claimId!, client_key: r.key, stage: out.stage ?? "draft", version: out.version ?? 1 } }));
             report(r.key, out.error ? { state: "failed", text: out.error, claimId: out.claimId ?? undefined } : { state: "sent", claimId: out.claimId! });
           } catch {
@@ -131,6 +180,7 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
       }
     }
     await Promise.all([worker(), worker(), worker()]);
+    setRows((all) => { if (all) void store(all).catch(() => null); return all; });
     setBusy(false);
   }
 
@@ -185,7 +235,7 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
               <div className="space-y-1.5"><Label htmlFor="s-order">Dates written like 03/04/2026 mean</Label>
                 <Select id="s-order" value={order} onChange={(e) => setOrder(e.target.value as DateOrder)}><option value="">Ask me</option><option value="dmy">Day / month</option><option value="mdy">Month / day</option></Select></div>
             </div>
-            <Button disabled={busy} onClick={() => void preview(buildRows(sheet.rows, mapping, shared, jobs, people, order, crypto.randomUUID()))}>Show the preview</Button>
+            <Button disabled={busy} onClick={() => void preview(buildRows(sheet.rows, mapping, shared, jobs, people, order, crypto.randomUUID(), self))}>Show the preview</Button>
           </CardContent>
         </Card>
       ) : null}
@@ -197,13 +247,15 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
             <div className="space-y-1.5">
               <Label htmlFor="receipts">Receipts (choose as many as you need)</Label>
               <Input id="receipts" type="file" multiple accept={UPLOAD_ACCEPT} onChange={(e) => {
-                const next = new Map(files); const refused: string[] = [];
-                for (const f of Array.from(e.target.files ?? [])) { const problem = validateUploadMeta(f); if (problem) refused.push(`${f.name}: ${problem}`); else next.set(fileKeyOf(f.name), f); }
+                const good: File[] = []; const refused: string[] = [];
+                for (const f of Array.from(e.target.files ?? [])) { const problem = validateUploadMeta(f); if (problem) refused.push(`${f.name}: ${problem}`); else good.push(f); }
+                const next = addFiles(files, good);
                 setFiles(next); setError(refused.length ? refused.join(" ") : null);
                 // A row with no file name takes a file whose name is the row number, so plainly numbered receipts need no typing.
-                setRows((all) => all!.map((r) => { if (r.receipt) return r; const found = [...next.keys()].find((k) => k.replace(/\.[^.]+$/, "") === String(r.source)); return found ? { ...r, receipt: next.get(found)!.name } : r; }));
+                setRows((all) => all!.map((r) => { if (r.receipt) return r; const found = [...next.keys()].find((k) => nameOfKey(k).replace(/\.[^.]+$/, "") === String(r.source)); return found ? { ...r, receipt: next.get(found)!.name } : r; }));
               }} />
               <p className="text-sm text-muted-foreground">{UPLOAD_LIMIT_TEXT} {files.size} chosen. Files are matched by the name in the sheet, or by row number (for example 7.pdf).</p>
+              {files.size === 0 && rows.some((r) => r.include && r.receipt && !isDone(r) && !hasStored(r)) ? <p className="text-sm">Your rows are saved; the files are not, because they stay on your device. Choose them again here.</p> : null}
             </div>
             <p className="text-sm" data-testid="import-counts" aria-live="polite">
               <strong>{ready.length}</strong> ready ({totals(ready)}) · <strong>{pending.length}</strong> need attention ({totals(pending)}) · <strong>{excluded.length}</strong> left out ({totals(excluded)}) · <strong>{accepted.length}</strong> sent ({totals(accepted)})
@@ -212,13 +264,15 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
             <ul className="divide-y divide-border">
               {rows.map((r) => {
                 const sent = isDone(r); const problem = sent ? "" : problemOf(r); const result = results[r.key]; const route = check?.routes[`${r.kind}|${r.projectId}|${r.employeeId}`];
+                const chosen = fileFor(r, fileNames);
+                const who = r.employeeId === UNRESOLVED ? "person?" : r.employeeId ? people.find((p) => p.employee_id === r.employeeId)?.name ?? "" : "me";
                 return (
                   <li key={r.key} className="space-y-2 py-2" data-testid="import-row">
                     <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
                       <span className="min-w-0 break-words"><strong>Row {r.source}</strong> · {r.date || "no date"} · {r.currency} {r.amount || "?"} · {r.purpose || "no purpose"} · {r.kind === "internal" ? "Internal" : jobName(r.projectId) || r.job || "job?"}
-                        {r.employeeId ? ` · ${people.find((p) => p.employee_id === r.employeeId)?.name ?? ""}` : ""}{route ? ` · goes to ${route}` : ""}</span>
+                        {` · for ${who} · ${PAID_BY.find(([k]) => k === r.paidBy)?.[1] ?? "who paid?"}`}{route ? ` · goes to ${route}` : ""}</span>
                       {sent ? <Link className="text-accent underline" href={`/reimbursements/${result?.claimId ?? done[r.key]!.claim_id}`}>Sent: open</Link>
-                        : <label className="flex min-h-[40px] items-center gap-2"><input type="checkbox" checked={r.include} onChange={(e) => patch(r.key, { include: e.target.checked })} />Include</label>}
+                        : <label className="flex min-h-[40px] items-center gap-2"><input type="checkbox" checked={r.include} onChange={(e) => (e.target.checked ? patch(r.key, { include: true }) : drop(r, { include: false }))} />Include</label>}
                     </div>
                     {!sent && r.include && problem ? <p className="text-sm text-destructive">Needs attention: {problem}</p> : null}
                     {!sent && result?.state === "failed" ? <p className="text-sm text-destructive">{result.text}</p> : null}
@@ -235,9 +289,20 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
                             <option value="">Internal company</option><option value="?">Choose the job</option>
                             {jobs.map((j) => <option key={j.project_id} value={j.project_id}>{`${j.reference} · ${j.name}`}</option>)}
                           </Select>
-                          <Select aria-label={`Row ${r.source} receipt`} value={fileNames.has(fileKeyOf(r.receipt)) ? fileKeyOf(r.receipt) : ""} onChange={(e) => patch(r.key, { receipt: files.get(e.target.value)?.name ?? "" })}>
-                            <option value="">{r.receipt && !fileNames.has(fileKeyOf(r.receipt)) ? `Waiting for ${r.receipt}` : "No receipt file"}</option>
-                            {[...files].map(([k, f]) => <option key={k} value={k}>{f.name}</option>)}
+                          <Select aria-label={`Row ${r.source} receipt`} value={chosen && chosen !== "ambiguous" ? chosen : ""} onChange={(e) => drop(r, { receipt: files.get(e.target.value)?.name ?? "", fileKey: e.target.value })}>
+                            <option value="">{chosen === "ambiguous" ? `Which ${r.receipt}?` : r.receipt && !chosen ? (hasStored(r) ? `${r.receipt} already saved` : `Waiting for ${r.receipt}`) : "No receipt file"}</option>
+                            {[...files].map(([k, f]) => <option key={k} value={k}>{k === nameOfKey(k) ? f.name : `${f.name} (another file, ${Math.ceil(f.size / 1024)} KB)`}</option>)}
+                          </Select>
+                          {people.length > 0 || r.employeeId ? (
+                            <Select aria-label={`Row ${r.source} person`} value={r.employeeId} onChange={(e) => patch(r.key, { employeeId: e.target.value })}>
+                              {r.employeeId === UNRESOLVED ? <option value={UNRESOLVED}>{`Who is “${r.personText}”?`}</option> : null}
+                              <option value="">Myself</option>
+                              {people.map((p) => <option key={p.employee_id} value={p.employee_id}>{`${p.name} (${p.employee_number})`}</option>)}
+                            </Select>
+                          ) : null}
+                          <Select aria-label={`Row ${r.source} who paid`} value={r.paidBy} onChange={(e) => patch(r.key, { paidBy: e.target.value as ImportRow["paidBy"] })}>
+                            {r.paidBy ? null : <option value="">{`Who paid? Sheet says “${r.paidText}”`}</option>}
+                            {PAID_BY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                           </Select>
                           <Input aria-label={`Row ${r.source} reason for no receipt`} placeholder="No receipt? Why" value={r.reason} onChange={(e) => patch(r.key, { reason: e.target.value })} />
                           {needsReason(r) ? <Input aria-label={`Row ${r.source} why separate`} placeholder="Why this is a separate cost" value={r.duplicateReason} onChange={(e) => patch(r.key, { duplicateReason: e.target.value })} /> : null}
@@ -249,7 +314,7 @@ export function ImportExpenses({ jobs, people, saved, currency, today, open }: P
               })}
             </ul>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={busy || ready.length === 0 || !check || check.failed} onClick={() => void send()}>{busy ? "Working…" : `Send ${ready.length} expense${ready.length === 1 ? "" : "s"}`}</Button>
+              <Button disabled={busy || ready.length === 0 || !check || check.failed || stale} onClick={() => void send()}>{busy ? "Working…" : stale ? "Checking the changes…" : `Send ${ready.length} expense${ready.length === 1 ? "" : "s"}`}</Button>
               <Button variant="outline" disabled={busy} onClick={() => void preview(rows)}>Check again</Button>
             </div>
           </CardContent>
