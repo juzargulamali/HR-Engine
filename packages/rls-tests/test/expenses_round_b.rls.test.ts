@@ -731,4 +731,98 @@ describe("Round B expenses", () => {
     expect(await queue("pm")).toContain(earlier.claim_id);
     expect(await db.asUser(U.pm, async (q) => (await q(`select 1 from proj_project_members where project_id = $1 and user_id = $2 and removed_at is null`, [J, U.intern])).rows)).toEqual([]);
   });
+
+  // What the older files prove for claims on the old route (they switch classification off), asserted here for the new route.
+  it("new route: a deactivated person can neither act nor be acted for, direct writes are refused, and another company's Finance sees nothing", async () => {
+    const x = await add("emp2", { kind: "project", project_id: P.a, amount: 61.19 });
+    await send("emp2", x);
+    const active = (u: string, on: boolean) => admin(`update profiles set is_active = ${on}, account_status = '${on ? "active" : "deactivated"}' where id = '${u}'`);
+    await active(U.pm, false);
+    await fails(review("pm", x), /active account/i);
+    expect(await stage(x.claim_id)).toBe("waiting_review");                 // held where it is, nothing decided for anyone
+    await active(U.pm, true);
+    await active(U.emp2, false);
+    await fails(rpc(U.emp2, `expense_withdraw($1)`, [x.claim_id]), /not|active/i);
+    await fails(add("emp2", {}), /not|active/i);
+    await active(U.emp2, true);
+    // the claimant cannot write the claim, its line or its record directly
+    for (const sql of [
+      `update reimbursement_claims set status = 'approved' where id = '${x.claim_id}'`,
+      `update reimbursement_claims set total_amount = 1 where id = '${x.claim_id}'`,
+      `update reimbursement_claim_lines set amount = 1 where claim_id = '${x.claim_id}'`,
+      `insert into reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount) values ('${x.claim_id}', 2, current_date, 'travel', 5)`,
+      `delete from reimbursement_claims where id = '${x.claim_id}'`,
+    ]) await db.asUserCommit(U.emp2, (q) => q(sql)).catch(() => undefined);
+    expect((await admin(`select c.status, c.total_amount::float8 as t, count(l.*)::int as n, sum(l.amount)::float8 as s from reimbursement_claims c join reimbursement_claim_lines l on l.claim_id = c.id where c.id = '${x.claim_id}' group by c.id`))[0])
+      .toMatchObject({ status: "submitted", n: 1, s: 61.19 });
+    // Finance of another company
+    await admin(`insert into user_roles (user_id, role, company_id) values ('${U.outsider}', 'finance', '${CO.sa}') on conflict do nothing`);
+    await review("pm", x);
+    expect(await view("outsider", x.claim_id)).toBeNull();
+    await fails(clear("outsider", x), /not yours|cannot|not available|Another Finance person/i);
+    expect(await stage(x.claim_id)).toBe("waiting_finance");
+  });
+
+  it("one set of records: released statement, exports, history, project costs and final settlement agree with an independent sum", async () => {
+    const who = "stmt" as keyof typeof U;
+    U[who] = randomUUID(); E[who] = randomUUID();
+    await admin(`insert into auth.users (id, email) values ('${U[who]}', 'stmt@example.test');
+      update profiles set is_active = true, account_status = 'active', full_name = 'Fictional stmt' where id = '${U[who]}';
+      insert into employees (id, user_id, employee_number, company_id, country_code, first_name, last_name, hire_date, employment_status, manager_id)
+        values ('${E[who]}', '${U[who]}', 'X-stmt', '${CO.ae}', 'AE', 'Fictional', 'stmt', '2024-01-01', 'active', '${E.mgr}');
+      insert into proj_company_grants (user_id, company_id, capabilities) values ('${U[who]}', '${CO.ae}', '{}');
+      insert into proj_project_members (project_id, user_id, role, added_at) values ('${P.a}', '${U[who]}', 'member', now() - interval '400 days')`);
+    const amounts = { payroll1: 40.1, direct: 25.2, card: 33.3, waiting: 11.4, payroll2: 50.5 };
+    const made: Record<string, Json> = {};
+    for (const [k, amount] of Object.entries(amounts)) {
+      made[k] = await add(who, { kind: "project", project_id: P.a, amount, ...(k === "card" ? { paid_by: "company_card" } : {}) });
+      await send(who, made[k]!);
+      if (k === "waiting") continue;
+      await review("pm", made[k]!);
+      expect(await clear("fin", made[k]!)).toBe("cleared");
+    }
+    await pay("fin", made.direct!.claim_id, 25.2, "TT-ST");
+    const sum = (keys: (keyof typeof amounts)[]) => Math.round(keys.reduce((t, k) => t + amounts[k], 0) * 100) / 100;
+    const owedOnPayroll = sum(["payroll1", "payroll2"]); // 90.60
+
+    const settlement = async () => (await admin<{ v: string }>(`select fss_collect('${E[who]}')::text as v`))[0]!.v;
+    let fss = await settlement();
+    expect(Object.fromEntries(Object.keys(amounts).map((k) => [k, fss.includes(made[k]!.claim_id)]))).toMatchObject({ payroll1: true, payroll2: true, direct: false, card: false });
+
+    const run = randomUUID();
+    await db.asUserCommit(U.hr, (q) => q(`insert into payroll_export_runs (id, company_id, period_month, period_year, generated_by) values ($1, $2, 6, 2033, $3)`, [run, CO.ae, U.hr]));
+    await db.asUserCommit(U.hr, (q) => q(`select count(*) from generate_payroll_export_lines($1)`, [run]));
+    await admin(`update payroll_export_runs set status = 'approved', sent_at = now() where id = '${run}'`);
+    const lines = await admin<{ a: string }>(`select amount::text as a from payroll_export_lines where run_id = '${run}' and employee_id = '${E[who]}' order by amount`);
+    expect(lines.map((l) => Number(l.a))).toEqual([40.1, 50.5]);
+
+    const report = async (by: keyof typeof U, name: string, from: string, to: string, format = "excel") =>
+      rpc<Json>(U[by], `rpt_report($1, $2, $3, jsonb_build_object('employee', $4::text), $5)`, [name, from, to, E[who], format]);
+    const paid = (r: Json) => (r.rows as Json[] ?? []).reduce((t, row) => t + Number(row.reimbursements ?? 0), 0);
+    // not released yet: the employee's own export holds nothing of the run; Finance already sees it, marked as such
+    expect((await report(who, "payroll", "2033-06-01", "2033-06-30")).rows ?? []).toEqual([]);
+    const before = await report("fin", "payroll", "2033-06-01", "2033-06-30");
+    expect([paid(before), (before.rows as Json[])[0]!.release]).toEqual([owedOnPayroll, "Not released"]);
+
+    const state = await rpc<Json>(U.fin, `payroll_statement_state($1)`, [run]);
+    expect(await rpc<Json>(U.fin, `payroll_release_statements($1,$2,$3::uuid[])`, [run, state.version, [E[who]]])).toMatchObject({ released: 1 });
+    for (const format of ["excel", "pdf"]) expect(paid(await report(who, "payroll", "2033-06-01", "2033-06-30", format))).toBeCloseTo(owedOnPayroll, 2);
+    expect(paid(await report("fin", "payroll", "2033-06-01", "2033-06-30"))).toBeCloseTo(owedOnPayroll, 2);
+
+    // the reimbursements export: every record once, the same amounts as the person's own history
+    const exported = (await report("fin", "reimbursements", await day(-30), await day(1))).rows as Json[];
+    expect(exported.map((r) => Number(r.amount)).sort((a, b) => a - b)).toEqual(Object.values(amounts).sort((a, b) => a - b));
+    const history = await rpc<Json[]>(U[who], `expense_list()`);
+    expect(history.filter((r) => r.mine !== false).map((r) => Number(r.amount)).sort((a, b) => a - b)).toEqual(Object.values(amounts).sort((a, b) => a - b));
+    // project actuals: every cost on the project in one state each, whoever paid it
+    const costs = (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [P.a])).filter((c) => c.claimant === "Fictional stmt");
+    expect(costs.reduce((t, c) => t + Number(c.amount), 0)).toBeCloseTo(sum(["payroll1", "payroll2", "direct", "card", "waiting"]), 2);
+    expect(costs.filter((c) => c.state === "pending").map((c) => Number(c.amount))).toEqual([11.4]);
+    // the final settlement names the sent run beside what is on it, so it is not paid again, and never lists what was settled another way
+    const claims = (JSON.parse(await settlement()) as { claims: Json[] }).claims;
+    const byId = new Map(claims.map((c) => [c.id, c]));
+    for (const k of ["payroll1", "payroll2"]) expect(byId.get(made[k]!.claim_id)!.run).toMatchObject({ id: run, period_month: 6, period_year: 2033, status: "approved" });
+    for (const k of ["direct", "card"]) expect(byId.has(made[k]!.claim_id)).toBe(false);
+    expect((await admin(`select count(*)::int as n from report_download_log where actor = '${U[who]}' and report = 'payroll'`))[0]!.n).toBeGreaterThanOrEqual(3);
+  });
 });

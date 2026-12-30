@@ -45,7 +45,8 @@ describe("Round B upgrade from row 116", () => {
   };
 
   beforeAll(async () => {
-    await db.setupBefore(MIGRATIONS[0]!);
+    // Grants as on the hosted project: every new table and function is open to the API roles at creation, so each migration's own revoke is what closes it.
+    await db.setupBefore(MIGRATIONS[0]!, { supabaseDefaults: "hosted" });
     await db.seed(readFileSync(path.resolve(import.meta.dirname, "../../../supabase/tests/grant-authenticated-access.sql"), "utf8"));
     await db.seed(`
       insert into auth.users (id, email) values ${Object.entries(U).map(([k, v]) => `('${v}', '${k}@example.test')`).join(",")};
@@ -80,13 +81,25 @@ describe("Round B upgrade from row 116", () => {
   }, 240_000);
   afterAll(async () => { await db.teardown(); });
 
+  const pack = (name: string) => readFileSync(path.resolve(import.meta.dirname, `../../../supabase/manual-sql/round_b_${name}.sql`), "utf8");
+  const results = async (name: string) => {
+    const out = (await db.seed(pack(name))) as unknown as { rows: Json[] } | { rows: Json[] }[];
+    return (Array.isArray(out) ? out.filter((r) => r.rows.length > 0).at(-1)!.rows : out.rows) as Json[];
+  };
+  const stops = async () => (await results("20_verify_readonly")).filter((r) => r.result !== "OK").map((r) => r.check_name);
+  let preserved: Json[];
+
   it("applies twice (an interrupted run can simply be run again) and changes no existing record", async () => {
+    expect((await results("00_preflight_readonly")).map((r) => r.result)).toEqual(["OK", "OK", "OK", "OK"]);
+    preserved = await results("05_preservation_readonly");
     await db.applyMigration(MIGRATIONS[0]!);
     await db.applyMigration(MIGRATIONS[0]!);
     for (const m of MIGRATIONS) await db.applyMigration(m);
     for (const m of MIGRATIONS) await db.applyMigration(m);
     expect(await snapshot()).toEqual(before);
     expect(await admin(`select * from expense_items`)).toEqual([]);
+    expect(await results("05_preservation_readonly")).toEqual(preserved);
+    expect(await stops()).toEqual([]); // every verify row is OK in this install order
   });
 
   it("a claim already submitted finishes on its original route; the sent run keeps its line; approved money is picked up once", async () => {
@@ -108,5 +121,39 @@ describe("Round B upgrade from row 116", () => {
     // a second classify (a repeated press or an old tab) changes nothing more
     await db.asUserCommit(U.emp, (q) => q(`select * from expense_classify($1, 'internal', null, null)`, [C.draft])).catch(() => undefined);
     expect(await admin(`select count(*)::int as n from expense_items`)).toEqual([{ n: 2 }]);
+  });
+
+  it("the documented withdrawal path changes nothing until confirmed, keeps every record, and can be reversed", async () => {
+    // a pending expense on the new route, with its proof
+    const item = (await admin<{ claim_id: string; version: number }>(`select i.claim_id, i.version from expense_items i join reimbursement_claim_lines l using (claim_id) where l.receipt_file_path is not null`))[0]!;
+    await rpc(U.emp, `expense_submit($1,$2,null)`, [item.claim_id, item.version]);
+    const kept = async () => ({ ...(await snapshot()), items: await admin(`select claim_id, stage, version, kind from expense_items order by claim_id`) });
+    const before90 = await kept();
+    const plain = randomUUID();
+    const oldDraft = async (id: string) => claim(id, [[12, null]], false);
+    await oldDraft(plain);
+    await expect(rpc(U.emp, `submit_reimbursement_claim($1)`, [plain])).rejects.toThrow(/which job or company/);
+    const withDraft = await kept();
+
+    // run exactly as shipped: it stops and changes nothing
+    await expect(db.seed(pack("90_forward_recovery"))).rejects.toThrow(/Nothing was changed/);
+    expect(await stops()).toEqual([]);
+    expect(await kept()).toEqual(withDraft);
+
+    const confirmed = pack("90_forward_recovery").replace("constant text := 'NOT CONFIRMED'", "constant text := 'WITHDRAW NEW EXPENSE SCREENS'");
+    await db.seed(confirmed);
+    expect(await stops()).toEqual(["a new claim must be classified (switch on)"]);
+    expect(await kept()).toEqual(withDraft);                                     // the switch is the only change
+    await rpc(U.emp, `submit_reimbursement_claim($1)`, [plain]);                 // the older Submit works again
+    expect((await admin(`select status from reimbursement_claims where id = '${plain}'`))[0]!.status).toBe("submitted");
+    await expect(rpc(U.emp, `submit_reimbursement_claim($1)`, [item.claim_id])).rejects.toThrow(); // an expense cannot be sent down the old route
+    await expect(db.seed(confirmed)).rejects.toThrow(/already off/);
+
+    await db.seed(pack("91_restore_classification"));
+    expect(await stops()).toEqual([]);
+    const after = await kept();
+    for (const k of ["items", "payroll", "runs", "accounts", "actuals"] as const) expect(after[k]).toEqual(before90[k]);
+    for (const c of before90.claims as Json[]) expect(after.claims).toContainEqual(c);
+    for (const l of before90.lines as Json[]) expect(after.lines).toContainEqual(l);
   });
 });
