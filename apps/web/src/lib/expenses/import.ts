@@ -11,7 +11,7 @@ export const FIELDS = [
   ["job", "Job (code or name, or Internal)", ["job", "project", "project code", "job code", "cost centre"]],
   ["paidBy", "Paid by", ["paid by", "payment method", "payer"]],
   ["person", "Person (name or employee number)", ["person", "employee", "claimant", "name", "employee number"]],
-  ["receipt", "Receipt file name", ["receipt", "receipt file", "file", "file name", "attachment"]],
+  ["receipt", "Receipt file name", ["receipt file name", "receipt", "receipt file", "file", "file name", "attachment"]],
 ] as const;
 export type Field = (typeof FIELDS)[number][0];
 export type Mapping = Partial<Record<Field, number>>;

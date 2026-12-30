@@ -66,8 +66,18 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
     setRows(got.data.rows as ImportRow[]); setFileName(got.data.file_name ?? ""); setSheet(null); setCheck(null); setResults({});
     setDone(Object.fromEntries(got.data.saved.map((s) => [s.client_key, s])));
   }
-  // The batch named in the address is loaded after the first paint.
-  useEffect(() => { if (open) void Promise.resolve().then(() => resume(open)); }, [open]);
+  /** Reads which rows are already saved, without touching the rows on screen: a lost answer must not make a row look like a duplicate of itself. */
+  async function reconcile(): Promise<Record<string, SavedRow>> {
+    if (!batch.current.id) return done;
+    const got = await getBatch(batch.current.id).catch(() => null);
+    if (!got?.data) return done;
+    const merged = { ...done, ...Object.fromEntries(got.data.saved.map((x) => [x.client_key, x])) };
+    setDone((all) => ({ ...all, ...merged }));
+    return merged;
+  }
+  // The batch named in the address is loaded after the first paint. Saving puts this screen's own batch in the address: a later refresh must not load
+  // the stored copy over the rows, choices and messages that are on screen.
+  useEffect(() => { if (open && open !== batch.current.id) void Promise.resolve().then(() => resume(open)); }, [open]);
 
   async function readWorkbook(file: File) {
     setError(null); setBusy(true);
@@ -91,8 +101,9 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
   const signature = useMemo(() => checkSignature(rows ?? []), [rows]);
   const stale = Boolean(rows) && check?.sig !== signature;
 
-  async function preview(next: ImportRow[]) {
-    setRows(next); setError(null); setBusy(true);
+  /** Saves the rows and reads their matches, route and permissions. It never writes the rows back: an edit made while it runs stays. */
+  async function recheck(next: ImportRow[]) {
+    setError(null); setBusy(true);
     const sig = checkSignature(next);
     try {
       const stored = await store(next);
@@ -104,12 +115,13 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
     }
     setBusy(false);
   }
-  // After an edit the matches, route and permissions are read again; nothing extra to press.
+  const preview = (next: ImportRow[]) => { setRows(next); return recheck(next); };
+  // Shortly after any edit the draft is saved, and the checks are read again if something they used has changed; nothing extra to press.
   useEffect(() => {
-    if (!rows || !stale || busy) return;
-    const timer = setTimeout(() => void preview(rows), 600);
+    if (!rows || busy) return;
+    const timer = setTimeout(() => { if (stale) void recheck(rows); else void store(rows).catch(() => null); }, 600);
     return () => clearTimeout(timer);
-  }, [signature, stale, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = (key: string, value: Partial<ImportRow>) => setRows((all) => all!.map((r) => (r.key === key ? { ...r, ...value } : r)));
   /** A file stored for a row that was never saved is removed when the row is dropped or given another file; the server removes it only if nothing refers to it. */
@@ -132,8 +144,12 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
     if (busy || !rows) return;
     setBusy(true); setError(null);
     // What was shown is checked once more. If anything is different now, it is shown and nothing is sent; an unchanged batch needs no extra press.
+    const known = await reconcile();
+    const sentAlready = (r: ImportRow) => Boolean(known[r.key] && !["draft", "returned"].includes(known[r.key]!.stage));
+    const toSend = ready.filter((r) => !sentAlready(r));
+    if (toSend.length === 0) { setBusy(false); return; }
     const now = await checkRows(rows.filter((r) => r.include)).catch(() => null);
-    const shown = (c: Pick<Check, "matches" | "routes" | "problems">) => JSON.stringify(ready.map((r) => [c.matches[r.key] ?? 0, c.problems[r.key] ?? "", c.routes[`${r.kind}|${r.projectId}|${r.employeeId}`] ?? ""]));
+    const shown = (c: Pick<Check, "matches" | "routes" | "problems">) => JSON.stringify(toSend.map((r) => [known[r.key] ? 0 : c.matches[r.key] ?? 0, c.problems[r.key] ?? "", c.routes[`${r.kind}|${r.projectId}|${r.employeeId}`] ?? ""]));
     if (!now || now.failed) { setError("The rows could not be checked, so nothing was sent. Try again."); setBusy(false); return; }
     if (!check || shown(now) !== shown(check)) { setCheck({ ...now, sig: signature }); setError("Something changed since this preview. Look at the rows again, then press Send."); setBusy(false); return; }
     // The rows about to be sent are stored first; a batch changed in another window is refused here.
@@ -145,7 +161,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
     for (const r of rows) if (r.include && shareKey(r)) shares.set(shareKey(r), (shares.get(shareKey(r)) ?? 0) + 1);
     // Rows that share one file go one after another (the file is uploaded once); different files go three at a time.
     const groups = new Map<string, ImportRow[]>();
-    for (const r of ready) { const k = fileOf(r) || r.key; groups.set(k, [...(groups.get(k) ?? []), r]); }
+    for (const r of toSend) { const k = fileOf(r) || r.key; groups.set(k, [...(groups.get(k) ?? []), r]); }
     const queue = [...groups.values()];
     const report = (key: string, value: Result) => setResults((all) => ({ ...all, [key]: value }));
     async function worker() {
@@ -158,13 +174,13 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
             let receipt = null;
             let submissionId = file ? await uploadSlot(batch.current.id ?? "", (await fileSha256(file)) ?? r.key) : "";
             uploaded ??= r.uploadedPath || null;
-            if (file && !uploaded && !hasStored(r)) {
+            if (file && !uploaded && !known[r.key]?.has_receipt) {
               let evidence = { attemptId: "" as string | null, sha256: "" };
               const problem = await uploadChosenFile(file, (d) => prepareExpenseReceipt({ submissionId, ...d }), () => { submissionId = crypto.randomUUID(); }, (e) => { evidence = e; }, "Send");
               if (problem) { report(r.key, { state: "failed", text: problem }); continue; }
               receipt = { submissionId, name: file.name, type: file.type, size: file.size, attemptId: evidence.attemptId ?? "", sha256: evidence.sha256 };
             }
-            const before = done[r.key];
+            const before = known[r.key];
             const out = await saveExpense({ claimId: before?.claim_id, version: before?.version, clientKey: r.key, employeeId: r.employeeId || null, kind: r.kind, projectId: r.kind === "project" ? r.projectId : null,
               expenseDate: r.date, amount: Number(r.amount), currency: r.currency, purpose: r.purpose, category: r.category, paidBy: r.paidBy || undefined, missingReceiptReason: r.reason || undefined,
               duplicateReason: r.duplicateReason || undefined, batchId: batch.current.id, receipt, receiptPath: receipt ? null : uploaded, sharedReceipt: (shares.get(shareKey(r)) ?? 0) > 1 });
@@ -180,6 +196,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
       }
     }
     await Promise.all([worker(), worker(), worker()]);
+    await reconcile(); // any row whose answer was lost shows its stored state now
     setRows((all) => { if (all) void store(all).catch(() => null); return all; });
     setBusy(false);
   }
@@ -315,7 +332,7 @@ export function ImportExpenses({ self, jobs, people, saved, currency, today, ope
             </ul>
             <div className="flex flex-wrap gap-2">
               <Button disabled={busy || ready.length === 0 || !check || check.failed || stale} onClick={() => void send()}>{busy ? "Working…" : stale ? "Checking the changes…" : `Send ${ready.length} expense${ready.length === 1 ? "" : "s"}`}</Button>
-              <Button variant="outline" disabled={busy} onClick={() => void preview(rows)}>Check again</Button>
+              <Button variant="outline" disabled={busy} onClick={() => void recheck(rows)}>Check again</Button>
             </div>
           </CardContent>
         </Card>
