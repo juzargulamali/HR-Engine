@@ -26,6 +26,9 @@ union all select 115, 'row 115: founder authority, then Finance', case when not 
   when has_function_privilege('authenticated', 'public.pay_change_authorise(uuid, text)', 'execute') and not has_table_privilege('authenticated', 'public.pay_term_authorities', 'select')
    and exists (select 1 from pg_trigger where tgname = 'approvals_payroll_first_salary_guard' and tgenabled = 'O') and not has_table_privilege('authenticated', 'public.payroll_first_salary_checks', 'select')
    and (select count(*) from pg_trigger where tgname in ('payroll_first_salary_send_guard', 'payroll_first_salary_file_guard') and tgenabled = 'O') = 2
+   and to_regclass('public.payroll_salary_splits') is not null and not has_table_privilege('authenticated', 'public.payroll_salary_splits', 'select')
+   and has_function_privilege('authenticated', 'public.payroll_first_salary_split(uuid, uuid, text, numeric, numeric, text)', 'execute') and not has_function_privilege('anon', 'public.payroll_first_salary_split(uuid, uuid, text, numeric, numeric, text)', 'execute')
+   and not has_function_privilege('authenticated', 'public._payroll_shared_month(uuid, date)', 'execute')
    and not has_table_privilege('authenticated', 'public.payroll_prior_pay_evidence', 'select') and to_regprocedure('public.payroll_prior_pay_confirm(uuid, uuid, text)') is null and not has_function_privilege('anon', 'public.payroll_prior_pay_confirm(uuid, uuid, text, date, text)', 'execute')
    and not has_function_privilege('anon', 'public.payroll_first_salary_list(uuid)', 'execute')
    and position('_payroll_statement_held' in pg_get_functiondef(to_regprocedure('public.payroll_release_statements(uuid, text, uuid[])'))) > 0

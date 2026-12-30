@@ -8,6 +8,10 @@ Maintenance rule (from `README.md`): any change to behaviour, access, navigation
 
 ## Launch-refinement release (owner-reported hosted state: migrations 1 to 15 applied and verified on V2)
 
+### 2026-12-31 (Round A: a rehire month keeps each employment's pay apart) | local, not published | row 115 changed before any installation
+* Before: after leaving and returning in one month, the earlier employment's salary in that month counted as proof that the new terms had been paid and checked. Now Finance records how the month divides; each part is checked against its own terms, once.
+* **Status:** local commit; not pushed, CI not run, applied to no hosted database.
+
 ### 2026-12-30 (Round B: the person shown is the person saved) | local, not published | no migration
 * Before: after a duplicate warning or a lost answer, another person could be chosen on the form while the stored draft, with its first person, was what got sent. Now the person is fixed once a draft exists or may exist, with a way to open it or start a separate entry. Late search results are ignored, and the next claim is for Myself.
 * **Status:** local commit; not pushed, CI not run.

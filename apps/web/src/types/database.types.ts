@@ -2565,6 +2565,10 @@ export interface Database {
       hr_attendance_change_apply: { Args: { p_change_id: string; p_notice_id: string; p_revision: number }; Returns: string };
       hr_attendance_change_withdraw: { Args: { p_change_id: string; p_notice_id: string; p_revision: number }; Returns: string };
       hr_correction_add_facts: { Args: { p_notice_id: string; p_revision: number; p_note: string }; Returns: undefined };
+      payroll_first_salary_split: {
+        Args: { p_run_id: string; p_employee_id: string; p_split_key: string; p_earlier_basic: number; p_earlier_allowance: number; p_note: string }
+        Returns: undefined
+      }
       payroll_first_salary_list: { Args: { p_run_id: string }; Returns: unknown };
       payroll_prior_pay_confirm: { Args: { p_run_id: string; p_employee_id: string; p_terms_key: string; p_period_start: string; p_evidence_ref: string }; Returns: undefined };
       payroll_first_salary_check: { Args: { p_run_id: string; p_employee_id: string; p_terms_key: string; p_base_salary: number; p_currency: string; p_effective_from: string; p_evidence_ref: string; p_proration_reason: string | null }; Returns: undefined };

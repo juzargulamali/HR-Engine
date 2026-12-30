@@ -1,23 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { checkFirstSalary, confirmPaidBefore } from "@/lib/actions/roundA";
+import { checkFirstSalary, confirmPaidBefore, recordSalarySplit } from "@/lib/actions/roundA";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useSafeForm } from "@/lib/roundA/useSafeForm";
-import type { FirstSalary } from "./first-salary";
+import type { CheckableSalary, SalarySplit } from "./first-salary";
 
 /** Finance types what the approved terms say; nothing is pre-filled, so the record cannot confirm itself. Inputs are kept after a refusal. */
-export function FirstSalaryForm({ runId, row }: { runId: string; row: FirstSalary }) {
+export function FirstSalaryForm({ runId, row }: { runId: string; row: CheckableSalary }) {
   const [state, submit, pending] = useSafeForm(checkFirstSalary, "your check");
   const [v, setV] = useState({ baseSalary: "", currency: "", effectiveFrom: "", evidenceRef: "", prorationReason: "" });
   const prorated = Number(row.terms.basic_line) !== Number(row.terms.base_salary);
   const field = (name: keyof typeof v, label: string, type = "text", required = true) => (
     <div className="space-y-1">
-      <Label htmlFor={`${name}-${row.employee_id}`}>{label}</Label>
-      <Input id={`${name}-${row.employee_id}`} name={name} type={type} step={type === "number" ? "0.01" : undefined} required={required} value={v[name]} onChange={(e) => setV({ ...v, [name]: e.target.value })} />
+      <Label htmlFor={`${name}-${row.terms_key}`}>{label}</Label>
+      <Input id={`${name}-${row.terms_key}`} name={name} type={type} step={type === "number" ? "0.01" : undefined} required={required} value={v[name]} onChange={(e) => setV({ ...v, [name]: e.target.value })} />
     </div>
   );
   return (
@@ -61,5 +61,31 @@ export function PaidBeforeForm({ runId, employeeId, name, termsKey, periodStart 
         <Button type="submit" size="sm" variant="outline" className="min-h-11 sm:min-h-9" disabled={pending}>{pending ? "Saving…" : "Record that they were paid before"}</Button>
       </form>
     </details>
+  );
+}
+
+/** A month shared by two employments: one line cannot show which it pays, so Finance says how much belongs to the earlier one. */
+export function SplitForm({ runId, employeeId, split }: { runId: string; employeeId: string; split: SalarySplit }) {
+  const [state, submit, pending] = useSafeForm(recordSalarySplit, "this split");
+  const [v, setV] = useState({ earlierBasic: "", earlierAllowance: "", note: "" });
+  const field = (name: keyof typeof v, label: string, type: "number" | "text") => (
+    <div className="space-y-1">
+      <Label htmlFor={`${name}-${employeeId}`}>{label}</Label>
+      <Input id={`${name}-${employeeId}`} name={name} type={type} inputMode={type === "number" ? "decimal" : undefined} step={type === "number" ? "0.01" : undefined} min={type === "number" ? "0" : undefined} required
+        value={v[name]} onChange={(e) => setV({ ...v, [name]: e.target.value })} />
+    </div>
+  );
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      <input type="hidden" name="runId" value={runId} />
+      <input type="hidden" name="employeeId" value={employeeId} />
+      <input type="hidden" name="splitKey" value={split.key} />
+      {field("earlierBasic", `Salary for the earlier employment, out of ${split.currency} ${split.basic_total} (0 if none)`, "number")}
+      {Number(split.allowance_total) > 0 ? field("earlierAllowance", `Allowances for the earlier employment, out of ${split.currency} ${split.allowance_total} (0 if none)`, "number") : null}
+      {field("note", "What shows how the month divides", "text")}
+      {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
+      {state.done ? <Alert variant="success">{state.done}</Alert> : null}
+      <Button type="submit" size="sm" className="min-h-11 sm:min-h-9" disabled={pending}>{pending ? "Saving…" : "Record the split"}</Button>
+    </form>
   );
 }
