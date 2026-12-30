@@ -39,7 +39,10 @@ describe("Round B expenses", () => {
   const queue = async (by: keyof typeof U) => (await rpc<Json[]>(U[by], `expense_my_queue()`)).map((r) => r.claim_id);
   const review = (by: keyof typeof U, x: Json, decision = "approve", reason: string | null = null) => rpc(U[by], `expense_review($1,$2,$3,$4)`, [x.claim_id, x.version, decision, reason]);
   const clear = (by: keyof typeof U, x: Json, p: Json = {}, decision = "approve") => rpc(U[by], `expense_finance_decide($1,$2,$3,$4::jsonb)`, [x.claim_id, x.version, decision, JSON.stringify(p)]);
-  const NOTE = { budget_note: "Agreed with the project budget holder" };
+  /** The separate proof a direct reimbursement needs, in the recording person's own folder. */
+  const proof = (by: keyof typeof U, name: string) => `${CO.ae}/${E[by]}/receipts/proof-${name}.pdf`;
+  const pay = (by: keyof typeof U, claim: string, amount: number, ref: string, path: string | null = proof(by, ref)) =>
+    rpc<string>(U[by], `expense_record_payment($1,$2,$3,'AED',$4,null,$5)`, [claim, today, amount, ref, path]);
 
   beforeAll(async () => {
     await db.setup();
@@ -63,6 +66,10 @@ describe("Round B expenses", () => {
         ('${P.c}', '${CO.ae}', 'F-003', 'Fictional Closed Job', 'internal', '${U.pm}', '${U.pm}');
       insert into proj_project_members (project_id, user_id, role) values ('${P.a}', '${U.pm}', 'pm'), ('${P.a}', '${U.emp}', 'member'), ('${P.a}', '${U.emp2}', 'member'), ('${P.a}', '${U.intern}', 'member'), ('${P.a}', '${U.pm2}', 'member'),
         ('${P.b}', '${U.pm2}', 'pm'), ('${P.b}', '${U.emp}', 'member'), ('${P.c}', '${U.emp}', 'member');
+      update proj_project_members set added_at = now() - interval '400 days';
+      insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by) values ('${P.a}', '${CO.ae}', 'AED', 'F-001', 'Fictional Pavilion', '${U.pm}');
+      insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+        select id, company_id, project_id, 'original', 1, 'approved', 5000, '${U.pm}', '${U.fin}', now() from pbx_budgets where project_id = '${P.a}';
     `);
     today = await day(0);
   }, 240_000);
@@ -131,9 +138,8 @@ describe("Round B expenses", () => {
     await fails(clear("pm", project), /Another Finance person/);
     await fails(clear("sys", project), /Another Finance person/);
     expect(await clear("fin", internal)).toBe("cleared");
-    await fails(clear("fin", project), /outside the approved budget/);
-    expect(await clear("fin", project, NOTE)).toBe("cleared");
-    expect(await clear("fin", project, NOTE)).toBe("cleared"); // a repeat after a lost reply changes nothing
+    expect(await clear("fin", project)).toBe("cleared");
+    expect(await clear("fin", project)).toBe("cleared"); // a repeat after a lost reply changes nothing
     expect(await queue("fin")).not.toContain(project.claim_id);
   });
 
@@ -166,7 +172,7 @@ describe("Round B expenses", () => {
     await admin(`insert into proj_project_members (project_id, user_id, role, acting_until) values ('${P.a}', '${U.acting}', 'acting_pm', current_date + 2)`);
     const x = await add("emp", { kind: "project", project_id: P.a });
     await send("emp", x);
-    expect((await view("emp", x.claim_id)).step.people.sort()).toEqual(["Fictional acting (project manager)", "Fictional pm (project manager)"]); // "or"
+    expect((await view("emp", x.claim_id)).step.people).toEqual(["Fictional acting (project manager) or Fictional pm (project manager)"]); // either one is enough
     await admin(`update proj_project_members set acting_until = current_date - 1 where user_id = '${U.acting}'`);
     await fails(review("acting", x), /not yours/);
     await rpc(U.hr, `expense_set_cover($1,$2,'PM away this week')`, [x.claim_id, U.emp2]);
@@ -190,10 +196,9 @@ describe("Round B expenses", () => {
     expect((await send("pm", pmPaid)).stage).toBe("waiting_finance");
     await fails(rpc(U.emp2, `expense_confirm($1,$2,true)`, [forEmp.claim_id, 1]), /Only the person who paid/);
     expect(await rpc(U.emp, `expense_confirm($1,$2,true)`, [forEmp.claim_id, 1])).toBe("waiting_finance"); // PM entry already verified the purpose
-    await clear("fin", forEmp, { ...NOTE }, "return").catch(() => undefined);
     await clear("fin", forEmp, { reason: "Amount looks wrong" }, "return");
-    const changed = await rpc(U.pm, `expense_save($1::jsonb)`, [JSON.stringify({ claim_id: forEmp.claim_id, version: 1, kind: "project", project_id: P.a, expense_date: today, amount: 77, category: "travel", purpose: "Corrected" })]);
-    expect(changed.version).toBe(2);
+    const changed = await rpc(U.pm, `expense_save($1::jsonb)`, [JSON.stringify({ claim_id: forEmp.claim_id, version: (await view("pm", forEmp.claim_id)).version, kind: "project", project_id: P.a, expense_date: today, amount: 77, category: "travel", purpose: "Corrected" })]);
+    expect(changed.version).toBe(3); // returned (2), then changed (3)
     expect((await send("pm", changed)).stage).toBe("waiting_confirmation");
     await fails(rpc(U.emp, `expense_confirm($1,$2,true)`, [forEmp.claim_id, 1]), /changed since/);
 
@@ -223,19 +228,39 @@ describe("Round B expenses", () => {
     await send("emp", neighbour);
     await review("pm2", neighbour, "return", "Add the venue name");
     await fails(rpc(U.fin, `expense_split($1,1,$2::jsonb)`, [x.claim_id, JSON.stringify([{ project_id: P.a, amount: 60 }])]), /add up to exactly/);
-    expect(await rpc(U.fin, `expense_split($1,1,$2::jsonb)`, [x.claim_id, JSON.stringify([{ project_id: P.a, amount: 60 }, { project_id: P.b, amount: 30 }, { amount: 10 }])])).toBe("waiting_review");
+    const parts = [{ project_id: P.a, amount: 60, covers: "Stand build lines" }, { project_id: P.b, amount: 30, covers: "Roadshow lines" }, { amount: 10, covers: "Office supplies" }];
+    await fails(rpc(U.fin, `expense_split($1,1,$2::jsonb)`, [x.claim_id, JSON.stringify(parts.map(({ covers: _c, ...p }) => p))]), /what each part covers/);
+    expect(await rpc(U.fin, `expense_split($1,1,$2::jsonb)`, [x.claim_id, JSON.stringify(parts)])).toBe("waiting_review");
+    expect(await rpc(U.fin, `expense_split($1,1,$2::jsonb)`, [x.claim_id, JSON.stringify(parts)])).toBe("waiting_review"); // the same split again changes nothing
     const pmView = await view("pm", x.claim_id);
     expect(pmView.allocations.map((a: Json) => Number(a.amount))).toEqual([60]);
-    expect(pmView.amount).toBeUndefined();
-    expect([pmView.job, pmView.step.all]).toEqual(["Split across jobs", true]); // every part has its own checker
+    expect([Number(pmView.amount), pmView.share, pmView.payable_amount]).toEqual([60, true, undefined]); // their part, not the receipt's total
+    expect([pmView.job, pmView.step.all]).toEqual(["F-001 · Fictional Pavilion with a deliberately long exhibition name", true]); // every part has its own checker
+    expect(pmView.allocations[0].covers).toBe("Stand build lines");
+    expect((await rpc<Json[]>(U.pm, `expense_my_queue()`)).filter((r) => r.claim_id === x.claim_id).map((r) => Number(r.amount))).toEqual([60]);
+    expect((await rpc<Json[]>(U.pm2, `expense_my_queue()`)).filter((r) => r.claim_id === x.claim_id).map((r) => Number(r.amount))).toEqual([30]);
+    expect((await rpc<Json[]>(U.mgr, `expense_my_queue()`)).filter((r) => r.claim_id === x.claim_id).map((r) => Number(r.amount))).toEqual([10]);
     expect(pmView.can_view_receipt).toBe(false);
     expect(await rpc(U.pm, `expense_receipt_path($1)`, [x.claim_id])).toBeNull();
-    await review("pm", x);
-    await review("pm2", x);
-    expect(await review("mgr", x)).toBe("waiting_finance");
-    await fails(clear("fin", x, NOTE), /conversion to AED/);
-    await rpc(U.fin, `expense_convert($1,1,3.6725,'Card statement',$2)`, [x.claim_id, today]);
-    expect(await clear("fin", x, NOTE)).toBe("cleared");
+    const after = { claim_id: x.claim_id, version: 2 };
+    await review("pm", after);
+    await review("pm2", after);
+    expect(await review("mgr", after)).toBe("waiting_finance");
+    await fails(clear("fin", after), /Another Finance person/); // fin divided it, so fin does not clear it
+    await fails(clear("finEmp", after), /conversion to AED/);
+    await rpc(U.finEmp, `expense_convert($1,2,3.6725,'Card statement',$2)`, [x.claim_id, today]);
+    await fails(clear("finEmp", { claim_id: x.claim_id, version: 4 }), /Another Finance person/); // and whoever converts does not clear either
+    await admin(`insert into user_roles (user_id, role, company_id) values ('${U.fin2}', 'finance', '${CO.ae}')`);
+    // project A's budget is in AED, so its part also needs the amount in that currency
+    await fails(clear("fin2", { claim_id: x.claim_id, version: 3 }), /rate into the project/);
+    await rpc(U.finEmp, `expense_convert($1,3,3.6725,'Card statement',$2,1)`, [x.claim_id, today]);
+    // part B has no budget yet: beyond anything Finance may approve, so it waits for the authorised approver
+    await admin(`insert into pbx_company_grants (user_id, company_id, capabilities, note) values ('${U.founder}', '${CO.ae}', '{executive_approver}', 'fictional owner setup') on conflict do nothing`);
+    expect(await clear("fin2", { claim_id: x.claim_id, version: 4 })).toBe("waiting_founder");
+    expect(await rpc(U.founder, `expense_founder_decide($1,4,true,'Agreed')`, [x.claim_id])).toBe("waiting_finance");
+    await fails(clear("founder", { claim_id: x.claim_id, version: 4 }), /Another Finance person/);
+    expect(await clear("fin2", { claim_id: x.claim_id, version: 4 })).toBe("cleared");
+    await admin(`delete from user_roles where user_id = '${U.fin2}' and role = 'finance'`);
     expect((await admin(`select currency, total_amount::float8 as t from reimbursement_claims where id = '${x.claim_id}'`))[0]).toEqual({ currency: "AED", t: 367.25 });
     expect(Number((await admin(`select sum(amount) as s from expense_allocations where claim_id = '${x.claim_id}'`))[0]!.s)).toBe(100);
     expect(await stage(neighbour.claim_id)).toBe("returned");
@@ -270,11 +295,11 @@ describe("Round B expenses", () => {
   });
 
   it("an exception beyond delegated authority goes to one independent authorised approver", async () => {
-    await admin(`insert into pbx_company_grants (user_id, company_id, capabilities, note) values ('${U.founder}', '${CO.ae}', '{executive_approver}', 'fictional owner setup')`);
+    await admin(`insert into pbx_company_grants (user_id, company_id, capabilities, note) values ('${U.founder}', '${CO.ae}', '{executive_approver}', 'fictional owner setup') on conflict do nothing`);
     const x = await add("emp", { kind: "project", project_id: P.a, amount: 9000 });
     await send("emp", x);
     await review("pm", x);
-    expect(await clear("fin", x, { needs_founder: true, budget_note: "Above what I may approve" })).toBe("waiting_founder");
+    expect(await clear("fin", x, { budget_note: "Above the approved budget" })).toBe("waiting_founder");
     await fails(rpc(U.fin, `expense_founder_decide($1,1,true)`, [x.claim_id]), /independent authorised approver/);
     expect(await queue("founder")).toContain(x.claim_id);
     expect(await rpc(U.founder, `expense_founder_decide($1,1,true,'Agreed')`, [x.claim_id])).toBe("waiting_finance");
@@ -286,10 +311,12 @@ describe("Round B expenses", () => {
     const direct = await add("emp2", { amount: 80 });
     const card = await add("emp2", { amount: 45, paid_by: "company_card" });
     for (const x of [onPayroll, direct, card]) { await send("emp2", x); await review("mgr", x); await clear("fin", x); }
-    await fails(rpc(U.fin, `expense_record_payment($1,$2,45,'AED','TT-1')`, [card.claim_id, today]), /company paid/);
-    await fails(rpc(U.fin, `expense_record_payment($1,$2,81,'AED','TT-2')`, [direct.claim_id, today]), /amount owed/);
-    const pay = await rpc<string>(U.fin, `expense_record_payment($1,$2,80,'AED','TT-2')`, [direct.claim_id, today]);
-    expect(await rpc(U.fin, `expense_record_payment($1,$2,80,'AED','TT-2')`, [direct.claim_id, today])).toBe(pay);
+    await fails(pay("fin", card.claim_id, 45, "TT-1"), /not paid with the employee's own money/);
+    await fails(pay("fin", direct.claim_id, 81, "TT-2"), /amount owed/);
+    await fails(pay("fin", direct.claim_id, 80, "TT-2", null), /proof of payment/);
+    await fails(pay("fin", direct.claim_id, 80, "TT-2", proof("emp2", "x")), /not one you uploaded/);
+    const paid = await pay("fin", direct.claim_id, 80, "TT-2");
+    expect(await pay("fin", direct.claim_id, 80, "TT-2")).toBe(paid);
     const run = (await admin<{ id: string }>(`insert into payroll_export_runs (company_id, period_month, period_year, generated_by) values ('${CO.ae}', 1, 2031, '${U.fin}') returning id`))[0]!.id;
     const line = (claim: string, amount: number, manual: boolean) => admin(`insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by)
       values ('${run}', '${E.emp2}', 'reimbursement', ${amount}, 'AED', 'reimbursement_claim', '${claim}', ${manual}, '${U.fin}')`);
@@ -298,11 +325,11 @@ describe("Round B expenses", () => {
     await line(onPayroll.claim_id, 120, false);
     expect((await admin(`select source_reference_id as c from payroll_export_lines where run_id = '${run}'`)).map((r) => r.c)).toEqual([onPayroll.claim_id]);
     await fails(line(direct.claim_id, 80, true), /already reimbursed directly/);
-    await fails(rpc(U.fin, `expense_record_payment($1,$2,120,'AED','TT-3')`, [onPayroll.claim_id, today]), /already on a payroll run/);
+    await fails(pay("fin", onPayroll.claim_id, 120, "TT-3"), /already on a payroll run/);
     await fails(rpc(U.fin, `expense_reopen($1,'Check again')`, [onPayroll.claim_id]), /already committed/);
     const positions = await db.asUser(U.emp2, async (q) => (await q(`select claim_id, payroll_position from claim_payroll_positions($1)`, [[onPayroll.claim_id, direct.claim_id, card.claim_id]])).rows);
-    expect(Object.fromEntries(positions.map((r) => [r.claim_id, r.payroll_position]))).toEqual({ [onPayroll.claim_id]: "on_a_run_not_sent", [direct.claim_id]: "paid_directly", [card.claim_id]: "company_paid" });
-    await rpc(U.fin, `expense_reverse_payment($1,'Bank returned it')`, [pay]);
+    expect(Object.fromEntries(positions.map((r) => [r.claim_id, r.payroll_position]))).toEqual({ [onPayroll.claim_id]: "on_a_run_not_sent", [direct.claim_id]: "paid_directly", [card.claim_id]: "company_card" });
+    await rpc(U.fin, `expense_reverse_payment($1,'Bank returned it')`, [paid]);
     expect((await view("emp2", direct.claim_id)).not_owed).toBeNull();
   });
 
@@ -311,13 +338,15 @@ describe("Round B expenses", () => {
       insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by, settlement_status, settlement_closed_at, settlement_closed_by)
       values ('${P.c}', '${CO.ae}', 'AED', 'F-003', 'Fictional Closed Job', '${U.pm}', 'closed', now(), '${U.fin}')`);
     const budget = (await admin<{ id: string }>(`select id from pbx_budgets where project_id = '${P.c}'`))[0]!.id;
+    await admin(`insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+      values ('${budget}', '${CO.ae}', '${P.c}', 'original', 1, 'approved', 500, '${U.pm}', '${U.fin}', now())`);
     const x = await add("emp", { kind: "project", project_id: P.c, amount: 33 });
     await send("emp", x);
     await review("pm", x);
-    await fails(clear("fin", x, NOTE), /settled/);
+    await fails(clear("fin", x), /settled/);
     await fails(rpc(U.founder, `pbx_reopen_settlement($1,'Late receipt')`, [budget]), /Only Finance/);
     await rpc(U.fin, `pbx_reopen_settlement($1,'Late receipt from the closed job')`, [budget]);
-    expect(await clear("fin", x, NOTE)).toBe("cleared");
+    expect(await clear("fin", x)).toBe("cleared");
     const costs = await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [P.c]);
     expect(costs.map((c) => [Number(c.amount), c.state])).toEqual([[33, "cleared"]]);
     expect(await rpc(U.outsider, `expense_project_costs($1)`, [P.c])).toBeNull();
@@ -392,12 +421,12 @@ describe("Round B expenses", () => {
       values ('${run}', '${E.emp2}', 'reimbursement', 64, 'AED', 'reimbursement_claim', '${x.claim_id}', false, '${U.fin}')`);
     const first = await makeRun(1);
     await line(first);
-    await fails(rpc(U.fin, `expense_record_payment($1,$2,64,'AED','TT-9')`, [x.claim_id, today]), /already on a payroll run/);
+    await fails(pay("fin", x.claim_id, 64, "TT-9"), /already on a payroll run/);
     // what a payroll rejection does: the run is rejected and its source lines are released
     await admin(`update payroll_export_runs set status = 'rejected' where id = '${first}'; delete from payroll_export_lines where run_id = '${first}'`);
     await admin(`update employees set employment_status = 'terminated' where id = '${E.emp2}'`);
     expect((await view("fin", x.claim_id)).stage).toBe("cleared");
-    await rpc(U.fin, `expense_record_payment($1,$2,64,'AED','TT-10')`, [x.claim_id, today]);
+    await pay("fin", x.claim_id, 64, "TT-10");
     const second = (await admin<{ id: string }>(`insert into payroll_export_runs (company_id, period_month, period_year, generated_by, replaces_run_id) values ('${CO.ae}', 1, 2032, '${U.fin}', '${first}') returning id`))[0]!.id;
     await fails(admin(`insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by)
       values ('${second}', '${E.emp2}', 'reimbursement', 64, 'AED', 'reimbursement_claim', '${x.claim_id}', true, '${U.fin}')`), /already reimbursed directly/);
@@ -426,12 +455,280 @@ describe("Round B expenses", () => {
   it("the reimbursements report says how a cleared expense was settled", async () => {
     const x = await add("emp2", { amount: 17 });
     await send("emp2", x); await review("mgr", x); await clear("fin", x);
-    await rpc(U.fin, `expense_record_payment($1,$2,17,'AED','TT-17')`, [x.claim_id, today]);
+    await pay("fin", x.claim_id, 17, "TT-17");
     const report = await rpc<Json>(U.fin, `rpt_report('reimbursements', $1::date - 30, $1::date + 1, jsonb_build_object('company', $2::text), 'screen', 500, 0)`, [today, CO.ae]);
     const text = JSON.stringify(report);
     expect(text).toContain("Reimbursed directly");
     // the final settlement's claim list no longer offers what was already paid
     const [fss] = await admin<{ v: string }>(`select fss_collect('${E.emp2}')::text as v`);
     expect(fss!.v).not.toContain(x.claim_id);
+  });
+
+  // ---------------------------------------------------------------- corrections after independent review
+  const FIN_ONLY = async () => admin(`update user_roles set revoked_at = now() where user_id = '${U.finEmp}' and role = 'finance' and revoked_at is null`);
+  const restoreFin = async () => admin(`insert into user_roles (user_id, role, company_id) values ('${U.finEmp}', 'finance', '${CO.ae}')`);
+  const version = async (claim: string) => (await admin<{ v: number }>(`select version as v from expense_items where claim_id = '${claim}'`))[0]!.v;
+  const at = async (claim: string) => ({ claim_id: claim, version: await version(claim) });
+  const split = async (by: keyof typeof U, claim: string, parts: Json[]) => rpc(U[by], `expense_split($1,$2,$3::jsonb)`, [claim, await version(claim), JSON.stringify(parts)]);
+  const approvedBudget = async (project: string, total: number, ref: string) => {
+    await admin(`insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${project}', '${CO.ae}', '${ref}', 'Fictional ${ref}', 'internal', '${U.pm}', '${U.pm}') on conflict do nothing;
+      insert into proj_project_members (project_id, user_id, role, added_at) values ('${project}', '${U.emp}', 'member', now() - interval '400 days'), ('${project}', '${U.emp2}', 'member', now() - interval '400 days') on conflict do nothing;
+      insert into pbx_budgets (project_id, company_id, currency, project_reference, project_name, created_by) values ('${project}', '${CO.ae}', 'AED', '${ref}', 'Fictional ${ref}', '${U.pm}') on conflict do nothing;
+      insert into pbx_budget_versions (budget_id, company_id, project_id, kind, seq, status, total, created_by, decided_by, decided_at)
+        select id, company_id, project_id, 'original', 1, 'approved', ${total}, '${U.pm}', '${U.fin}', now() from pbx_budgets where project_id = '${project}'`);
+  };
+  /** Runs `first`, keeps its transaction open until `second` is seen waiting for it, then commits: two real transactions, not two calls in a row. */
+  async function overlapping(first: (q: any) => Promise<unknown>, firstUser: string | null, second: () => Promise<unknown>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+    let go!: () => void; const gate = new Promise<void>((r) => { go = r; });
+    let held!: () => void; const isHeld = new Promise<void>((r) => { held = r; });
+    const body = async (q: any) => { const v = await first(q); held(); await gate; return v; }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const owner = async () => { // no signed-in user: the database owner's own transaction
+      const c = await (db as any).pool.connect(); // eslint-disable-line @typescript-eslint/no-explicit-any
+      try { await c.query("begin"); const v = await body(c.query.bind(c)); await c.query("commit"); return v; } catch (e) { await c.query("rollback"); throw e; } finally { c.release(); }
+    };
+    const a = firstUser ? db.asUserCommit(firstUser, body) : owner();
+    await Promise.race([isHeld, a]);
+    const b = second().then((v) => ({ ok: v }), (e: Error) => ({ error: e.message }));
+    let waited = false;
+    for (let i = 0; i < 100 && !waited; i++) {
+      waited = (await admin<{ n: number }>(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`))[0]!.n > 0;
+      if (!waited) await new Promise((r) => setTimeout(r, 50));
+    }
+    go();
+    return { first: await a, second: (await b) as { ok?: unknown; error?: string }, waited };
+  }
+
+  it("decisions are bound to what was shown: a re-split, a new conversion, a new job, a reopening and a replaced receipt stop older screens only", async () => {
+    const A = randomUUID();
+    await approvedBudget(A, 1000, "F-010");
+    const x = await add("emp", { kind: "project", project_id: A, amount: 90 });
+    await send("emp", x);
+    await split("fin", x.claim_id, [{ project_id: A, amount: 60, covers: "Build" }, { amount: 30, covers: "Office" }]);
+    const shown = await at(x.claim_id); // both checkers now see this
+    await review("pm", shown);
+    await split("fin", x.claim_id, [{ project_id: A, amount: 60, covers: "Build" }, { amount: 20, covers: "Office" }, { amount: 10, covers: "Parking" }]);
+    const kept = await view("pm", x.claim_id);
+    expect(kept.allocations.map((a: Json) => [Number(a.amount), a.verified_by])).toEqual([[60, "Fictional pm"]]); // unchanged part stays verified
+    await fails(review("mgr", shown), /changed since/); // the other checker saw 30
+    await split("fin", x.claim_id, [{ project_id: A, amount: 80, covers: "Build" }, { amount: 10, covers: "Parking" }]);
+    await fails(review("pm", shown), /changed since/); // 60 on screen, 80 now
+    expect((await view("pm", x.claim_id)).allocations.map((a: Json) => [Number(a.amount), a.verified_by])).toEqual([[80, null]]);
+    await review("pm", await at(x.claim_id));
+    await review("mgr", await at(x.claim_id));
+    expect(await stage(x.claim_id)).toBe("waiting_finance");
+
+    const beforeClear = await at(x.claim_id);
+    expect(await clear("finEmp", beforeClear)).toBe("cleared");
+    await rpc(U.finEmp, `expense_reopen($1,'Wrong cost centre suspected')`, [x.claim_id]);
+    await fails(clear("finEmp", beforeClear, {}, "reject"), /changed since/);
+    expect((await view("finEmp", x.claim_id)).events.find((e: Json) => e.action === "reopened by Finance").note).toMatch(/was cleared AED 90/);
+    expect(await clear("finEmp", await at(x.claim_id))).toBe("cleared");
+
+    // simultaneous approvals of the two parts: two overlapping transactions, one result each
+    const y = await add("emp", { kind: "project", project_id: A, amount: 40 });
+    await send("emp", y);
+    await split("fin", y.claim_id, [{ project_id: A, amount: 30, covers: "Build" }, { amount: 10, covers: "Office" }]);
+    const v = await at(y.claim_id);
+    const both = await overlapping((q) => q(`select expense_review($1,$2,'approve')`, [y.claim_id, v.version]), U.pm, () => review("mgr", v));
+    expect([both.waited, both.second]).toEqual([true, { ok: "waiting_finance" }]);
+    expect((await admin(`select count(*)::int n from expense_events where claim_id = '${y.claim_id}' and action = 'purpose verified'`))[0]).toEqual({ n: 2 });
+    expect(await review("pm", v)).toBe("waiting_finance"); // the exact retry: same answer, nothing added
+    expect((await admin(`select count(*)::int n from expense_events where claim_id = '${y.claim_id}' and action = 'purpose verified'`))[0]).toEqual({ n: 2 });
+
+    // a corrected date is counted from the first submission; adding a missing receipt keeps the payer's confirmation, replacing one does not keep the original check
+    const late = await add("pm", { employee_id: E.emp, kind: "project", project_id: A, amount: 21, expense_date: await day(-16), no_receipt: true, missing_receipt_reason: "Lost for now" });
+    await send("pm", late);
+    await rpc(U.emp, `expense_confirm($1,$2,true)`, [late.claim_id, late.version]);
+    expect((await view("fin", late.claim_id)).late_days).toBe(16);
+    await clear("fin", await at(late.claim_id), { reason: "Check the date" }, "return");
+    const edit = async (o: Json) => rpc(U.pm, `expense_save($1::jsonb)`, [JSON.stringify({ claim_id: late.claim_id, version: await version(late.claim_id), kind: "project", project_id: A, amount: 21, category: "travel", purpose: (await view("pm", late.claim_id)).purpose, ...o })]);
+    const receipt = `${CO.ae}/${E.pm}/receipts/found.pdf`;
+    const supplied = await edit({ expense_date: await day(-16), receipt_path: receipt });
+    expect((await send("pm", supplied)).stage).toBe("waiting_finance"); // nothing to confirm again
+    await rpc(U.fin, `expense_record_original($1,'Seen')`, [late.claim_id]);
+    await clear("fin", await at(late.claim_id), { reason: "Wrong day" }, "return");
+    const moved = await edit({ expense_date: await day(-15) });
+    expect((await send("pm", moved)).stage).toBe("waiting_confirmation"); // a different day is a material change
+    expect((await view("fin", late.claim_id)).late_days).toBeNull();
+    expect((await view("fin", late.claim_id)).original_received_at).toBeNull();
+  });
+
+  it("Finance cover: one explicitly authorised global CEO or CTO can clear; nobody with a hand in the case can, and a title alone gives nothing", async () => {
+    await FIN_ONLY();
+    await admin(`insert into pbx_company_grants (user_id, company_id, capabilities, note) values ('${U.founder}', '${CO.ae}', '{executive_approver}', 'fictional owner setup') on conflict do nothing`);
+    const own = await add("fin", { amount: 31 });
+    await send("fin", own);
+    await review("mgr", own);
+    let step = (await view("fin", own.claim_id)).step;
+    expect([step.people, step.blocker]).toEqual([[], expect.stringMatching(/CEO or CTO as Finance cover/)]);
+    await fails(clear("exec", own), /Another Finance person/); // the title alone
+    const cover = (by: keyof typeof U, claim: string, who: string | null, until: string | null = today) => rpc(U[by], `expense_set_cover($1,$2,'Finance holder cannot decide this',$3)`, [claim, who, until]);
+    await fails(cover("fin", own.claim_id, U.exec), /your own expense/);
+    await fails(cover("hr", own.claim_id, U.mgr), /global CEO or CTO/);
+    await fails(cover("hr", own.claim_id, U.exec, await day(-1)), /until which date/);
+    await fails(cover("outsider", own.claim_id, U.exec), /HR or Finance/);
+    await admin(`update user_roles set company_id = '${CO.sa}' where user_id = '${U.exec}' and role = 'cto'`);
+    await fails(cover("hr", own.claim_id, U.exec), /global CEO or CTO/); // another company's CTO
+    await admin(`update user_roles set company_id = null where user_id = '${U.exec}' and role = 'cto'`);
+    expect((await rpc<Json[]>(U.hr, `(select jsonb_agg(to_jsonb(c)) from expense_cover_candidates($1) c)`, [own.claim_id])).map((c) => c.user_id).sort()).toEqual([U.exec, U.founder].sort());
+    await cover("hr", own.claim_id, U.exec);
+    expect(await queue("exec")).toContain(own.claim_id);
+    // reminders reach whoever can act now, once each, also after the cover is changed
+    const reminded = async (u: string) => (await admin<{ n: number }>(`select count(*)::int n from notifications where type = 'approval_reminder' and user_id = '${u}' and payload ->> 'claim_id' = '${own.claim_id}'`))[0]!.n;
+    const run = () => admin(`select expense_run_reminders(now() + interval '6 days')`);
+    await run(); await run();
+    expect([await reminded(U.exec), await reminded(U.founder), await reminded(U.fin)]).toEqual([1, 0, 0]);
+    await cover("hr", own.claim_id, U.founder);
+    await run(); await run();
+    expect([await reminded(U.exec), await reminded(U.founder)]).toEqual([1, 1]);
+    await fails(clear("exec", own), /Another Finance person/); // withdrawn by the replacement
+    await admin(`update expense_items set finance_cover_until = finance_cover_until - 2 where claim_id = '${own.claim_id}'`);
+    await fails(clear("founder", own), /Another Finance person/); // expired
+    await cover("hr", own.claim_id, U.founder);
+    expect(await clear("founder", own)).toBe("cleared"); // the CEO alone is enough
+
+    const second = await add("fin", { amount: 32 });
+    await send("fin", second);
+    await review("mgr", second);
+    await cover("hr", second.claim_id, U.exec);
+    expect(await clear("exec", second)).toBe("cleared"); // and so is the CTO alone
+
+    // whoever gives an exception cannot also be the Finance cover, and a checker cannot give the exception
+    const A = randomUUID();
+    await approvedBudget(A, 10, "F-011");
+    const big = await add("emp", { kind: "project", project_id: A, amount: 41.37 });
+    await send("emp", big);
+    await review("pm", big);
+    expect(await clear("fin", big)).toBe("waiting_founder");
+    await fails(rpc(U.pm, `expense_founder_decide($1,$2,true)`, [big.claim_id, big.version]), /independent authorised approver/);
+    await rpc(U.founder, `expense_founder_decide($1,$2,true,'Agreed')`, [big.claim_id, big.version]);
+    await fails(cover("hr", big.claim_id, U.founder), /already had a hand/);
+    await fails(clear("founder", big), /Another Finance person/);
+    expect(await clear("fin", big)).toBe("cleared");
+
+    // a sole Finance person who divides a cost prepared it: the cover clears it
+    const s = await add("emp", { amount: 50 });
+    await send("emp", s);
+    await split("fin", s.claim_id, [{ amount: 20, covers: "One" }, { amount: 30, covers: "Two" }]);
+    await review("mgr", await at(s.claim_id));
+    await fails(clear("fin", await at(s.claim_id)), /Another Finance person/);
+    await admin(`insert into user_roles (user_id, role, company_id) values ('${U.fin}', 'hr_admin', '${CO.ae}')`); // a later role does not erase what was done
+    await fails(clear("fin", await at(s.claim_id)), /Another Finance person/);
+    await admin(`delete from user_roles where user_id = '${U.fin}' and role = 'hr_admin'`);
+    await cover("hr", s.claim_id, U.exec);
+    expect(await clear("exec", await at(s.claim_id))).toBe("cleared");
+    await restoreFin();
+  });
+
+  it("budget: the parts of one expense count together, two clearances take turns, and a partly linked cost keeps its remainder", async () => {
+    const A = randomUUID();
+    await approvedBudget(A, 100, "F-012");
+    const two = await add("emp", { kind: "project", project_id: A, amount: 120 });
+    await send("emp", two);
+    await split("fin", two.claim_id, [{ project_id: A, amount: 60, covers: "Day one" }, { project_id: A, amount: 60, covers: "Day two" }]);
+    await review("pm", await at(two.claim_id));
+    expect((await view("finEmp", two.claim_id)).allocations.map((a: Json) => a.budget)).toEqual(["over", "over"]); // 120 against 100, not 60 twice
+    expect(await clear("finEmp", await at(two.claim_id))).toBe("waiting_founder");
+    await rpc(U.emp, `expense_withdraw($1)`, [two.claim_id]);
+
+    const first = await add("emp", { kind: "project", project_id: A, amount: 60.01 });
+    const rival = await add("emp2", { kind: "project", project_id: A, amount: 60.02 });
+    for (const [by, x] of [["emp", first], ["emp2", rival]] as const) { await send(by, x); await review("pm", x); }
+    const race = await overlapping((q) => q(`select expense_finance_decide($1,$2,'approve','{}'::jsonb) v`, [first.claim_id, first.version]), U.fin, () => clear("finEmp", rival));
+    expect([race.waited, race.second]).toEqual([true, { ok: "waiting_founder" }]);
+    expect([await stage(first.claim_id), await stage(rival.claim_id)]).toEqual(["cleared", "waiting_founder"]);
+    await rpc(U.emp2, `expense_withdraw($1)`, [rival.claim_id]);
+
+    // 40.01 of the 60.01 is linked into approved final expenses: 40.01 counts there and 20 stays counted here
+    const budget = (await admin<{ id: string }>(`select id from pbx_budgets where project_id = '${A}'`))[0]!.id;
+    const sub = (await admin<{ id: string }>(`insert into pbx_actual_submissions (budget_id, company_id, project_id, seq, created_by) values ('${budget}', '${CO.ae}', '${A}', 1, '${U.pm}') returning id`))[0]!.id;
+    await admin(`insert into pbx_actual_rows (submission_id, budget_id, company_id, category_key, category_label, description, actual_amount, paid_via, claim_id, unplanned)
+      values ('${sub}', '${budget}', '${CO.ae}', 'travel', 'Travel', 'Part of it', 40.01, 'existing_claim', '${first.claim_id}', true)`);
+    await admin(`update pbx_actual_submissions set status = 'submitted' where id = '${sub}'`);
+    await admin(`update pbx_actual_submissions set status = 'approved', decided_by = '${U.fin}', decided_at = now() where id = '${sub}'`);
+    const costs = (await rpc<Json[]>(U.fin, `expense_project_costs($1)`, [A])).filter((c) => c.claim_id === first.claim_id);
+    expect(costs.map((c) => [Number(c.amount), Number(c.counted), c.state])).toEqual([[60.01, 40.01, "cleared"]]);
+    const next = await add("emp", { kind: "project", project_id: A, amount: 39.99 }); // 100 - 40.01 - 20.00
+    await send("emp", next);
+    expect((await admin<{ s: string }>(`select expense_budget_state('${next.claim_id}', 1) s`))[0]!.s).toBe("within");
+    const over = await add("emp", { kind: "project", project_id: A, amount: 39.98 });
+    await send("emp", over);
+    expect((await admin<{ s: string }>(`select expense_budget_state('${over.claim_id}', 1) s`))[0]!.s).toBe("within"); // next is not cleared yet
+    await review("pm", next);
+    expect(await clear("fin", next)).toBe("cleared");
+    expect((await admin<{ s: string }>(`select expense_budget_state('${over.claim_id}', 1) s`))[0]!.s).toBe("over");
+  });
+
+  it("owed and paid: proof for a payment, one effect when payment and payroll race, advances and company costs are never employee money", async () => {
+    const x = await add("emp2", { amount: 71 });
+    await send("emp2", x); await review("mgr", x); await clear("fin", x);
+    const run = (await admin<{ id: string }>(`insert into payroll_export_runs (company_id, period_month, period_year, generated_by) values ('${CO.ae}', 3, 2033, '${U.fin}') returning id`))[0]!.id;
+    const line = `insert into payroll_export_lines (run_id, employee_id, component_code, amount, currency, source_reference_type, source_reference_id, is_manual, created_by)
+      values ('${run}', '${E.emp2}', 'reimbursement', 71, 'AED', 'reimbursement_claim', '${x.claim_id}', false, '${U.fin}')`;
+    const race = await overlapping((q) => q(`select expense_record_payment($1,$2,71,'AED','TT-71',null,$3) v`, [x.claim_id, today, proof("fin", "TT-71")]), U.fin, () => admin(line));
+    expect(race.waited).toBe(true);
+    expect((await admin(`select (select count(*)::int from expense_payments where claim_id = '${x.claim_id}' and reversed_at is null) paid, (select count(*)::int from payroll_export_lines where source_reference_id = '${x.claim_id}') lines`))[0]).toEqual({ paid: 1, lines: 0 });
+    expect(await pay("fin", x.claim_id, 71, "TT-71")).toBeTruthy();
+    expect((await rpc<Json>(U.emp2, `expense_view($1)`, [x.claim_id])).payments.map((p: Json) => [p.payee, Number(p.amount), p.currency, p.reference])).toEqual([["Fictional emp2", 71, "AED", "TT-71"]]);
+    const reviewer = await view("mgr", x.claim_id);
+    expect([reviewer.payments, JSON.stringify(reviewer.events).includes("TT-71")]).toEqual([[], false]); // no payment reference for a checker
+
+    // the other order: a payroll line that is written first stops the direct payment
+    const y = await add("emp2", { amount: 72 });
+    await send("emp2", y); await review("mgr", y); await clear("fin", y);
+    const other = line.replace(x.claim_id, y.claim_id).replace(", 71,", ", 72,");
+    const race2 = await overlapping(async (q) => q(`select 1 from reimbursement_claims where id = $1`, [y.claim_id]).then(() => admin(other)), null, () => pay("fin", y.claim_id, 72, "TT-72"));
+    expect(race2.second.error).toMatch(/already on a payroll run/);
+
+    // 100 advanced: 80 spent from it and 20 handed back creates nothing owed; 120 spent leaves only the 20 paid from the person's own pocket
+    const fromAdvance = await add("emp2", { amount: 100.5, paid_by: "advance" });
+    const excess = await add("emp2", { amount: 20.5 });
+    const invoice = await add("emp2", { amount: 33.5, paid_by: "company_bill" });
+    for (const c of [fromAdvance, excess, invoice]) { await send("emp2", c); await review("mgr", c); await clear("fin", c); }
+    const positions = await db.asUser(U.emp2, async (q) => (await q(`select claim_id, payroll_position from claim_payroll_positions($1)`, [[fromAdvance.claim_id, excess.claim_id, invoice.claim_id]])).rows);
+    expect(Object.fromEntries(positions.map((r) => [r.claim_id, r.payroll_position]))).toEqual({ [fromAdvance.claim_id]: "advance", [excess.claim_id]: "not_on_a_run", [invoice.claim_id]: "company_bill" });
+    expect((await view("emp2", invoice.claim_id)).step.next).toMatch(/Billed to the company.*not tracked/);
+    expect((await view("emp2", excess.claim_id)).step.next).toBe("Waiting for a payroll run to pick it up.");
+    await fails(pay("fin", fromAdvance.claim_id, 100.5, "TT-100"), /own money/);
+
+    // later evidence opens a review and changes nothing; a rejected expense can only start a new, linked one
+    const added = `${CO.ae}/${E.emp2}/receipts/later.pdf`;
+    const ev = await rpc<string>(U.emp2, `expense_add_evidence($1,$2,null,'The hotel sent a corrected folio')`, [x.claim_id, added]);
+    expect(await rpc(U.emp2, `expense_add_evidence($1,$2,null,'The hotel sent a corrected folio')`, [x.claim_id, added])).toBe(ev);
+    expect((await rpc<Json[]>(U.fin, `expense_my_queue()`)).find((r) => r.claim_id === x.claim_id)?.action).toBe("Review new evidence");
+    expect([await stage(x.claim_id), (await admin(`select count(*)::int n from expense_payments where claim_id = '${x.claim_id}'`))[0]!.n]).toEqual(["cleared", 1]);
+    await fails(rpc(U.emp2, `expense_resolve_evidence($1,'fine')`, [ev]), /independent Finance/);
+    await rpc(U.fin, `expense_resolve_evidence($1,'Same total: no correction needed')`, [ev]);
+    expect((await rpc<Json[]>(U.fin, `expense_my_queue()`)).map((r) => r.claim_id)).not.toContain(x.claim_id);
+    expect((await admin(`select expense_object_kept('${added}') k, expense_object_kept('${proof("fin", "TT-71")}') p`))[0]).toEqual({ k: true, p: true });
+
+    const no = await add("emp2", { amount: 44.4 });
+    await send("emp2", no);
+    await review("mgr", no, "reject", "No proof of the purchase");
+    const again = await add("emp2", { amount: 44.4, linked_claim_id: no.claim_id, receipt_path: `${CO.ae}/${E.emp2}/receipts/proof-found.pdf` });
+    await expect(add("emp2", { amount: 44.4, linked_claim_id: no.claim_id })).rejects.toThrow(/uq_expense_items_linked|duplicate key/);
+    expect((await send("emp2", again)).stage).toBe("waiting_review");
+    expect([await stage(no.claim_id), (await view("emp2", no.claim_id)).events.some((e: Json) => e.note === "No proof of the purchase")]).toEqual(["rejected", true]);
+  });
+
+  it("eligibility follows the date of the cost on the job's calendar; working for a company gives no other company's job", async () => {
+    const [J, K] = [randomUUID(), randomUUID()];
+    await admin(`insert into proj_projects (id, company_id, reference, name, kind, pm_user_id, created_by) values ('${J}', '${CO.ae}', 'F-020', 'Fictional Ended Assignment', 'internal', '${U.pm}', '${U.pm}'), ('${K}', '${CO.sa}', 'F-021', 'Fictional Other Company Job', 'internal', '${U.pm2}', '${U.pm}');
+      insert into proj_project_members (project_id, user_id, role, added_at, removed_at) values ('${J}', '${U.intern}', 'member', '2026-03-01T00:00:00Z', '2026-03-10T21:30:00Z');
+      insert into proj_site_bookings (project_id, user_id, location, starts_at, ends_at, tz, state) values ('${J}', '${U.helper}', 'Fictional hall', '2026-04-04T20:30:00Z', '2026-04-04T21:30:00Z', 'Asia/Dubai', 'tentative')`);
+    const may = async (u: string, d: string, p = J) => (await admin<{ m: boolean }>(`select expense_may_use_job('${u}', '${p}', '${d}') m`))[0]!.m;
+    expect([await may(U.intern, "2026-02-28"), await may(U.intern, "2026-03-01"), await may(U.intern, "2026-03-11"), await may(U.intern, "2026-03-12")]).toEqual([false, true, true, false]); // removed 21:30 UTC is the 11th in Dubai
+    expect([await may(U.helper, "2026-04-04"), await may(U.helper, "2026-04-05"), await may(U.helper, "2026-04-06")]).toEqual([false, true, false]); // 00:30 to 01:30 on the 5th
+    expect(await may(U.fin, "2026-03-05", K)).toBe(false); // Finance of their own employer only
+    const jobs = async (d: string) => db.asUser(U.intern, async (q) => (await q(`select reference from expense_jobs(null, $1)`, [d])).rows.map((r) => r.reference));
+    expect(await jobs("2026-03-05")).toContain("F-020");
+    expect(await jobs("2026-03-20")).not.toContain("F-020");
+    const problem = (d: string) => rpc<string | null>(U.intern, `expense_row_problem(null,$1,$2)`, [J, d]);
+    expect([await problem("2026-03-05"), await problem("2026-03-20")]).toEqual([null, expect.stringMatching(/not one that can be used for this date/)]);
+    await fails(add("intern", { kind: "project", project_id: J, expense_date: "2026-03-20" }), /for this date/);
+    const earlier = await add("intern", { kind: "project", project_id: J, expense_date: "2026-03-05" }); // sent today for a day they were on it
+    expect((await send("intern", earlier)).stage).toBe("waiting_review");
+    expect(await queue("pm")).toContain(earlier.claim_id);
+    expect(await db.asUser(U.pm, async (q) => (await q(`select 1 from proj_project_members where project_id = $1 and user_id = $2 and removed_at is null`, [J, U.intern])).rows)).toEqual([]);
   });
 });

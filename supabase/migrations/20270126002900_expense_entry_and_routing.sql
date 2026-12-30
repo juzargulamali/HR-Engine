@@ -65,7 +65,12 @@ create table if not exists public.expense_items (
   budget_exception_by uuid,
   founder_required boolean not null default false,
   founder_by uuid,
-  cover_user_id uuid,
+  match_note text,                                             -- Finance's recorded answer to a possible duplicate
+  cover_user_id uuid,                                          -- purpose review only
+  finance_cover_user uuid,                                     -- an explicitly authorised global CEO or CTO, this expense only
+  finance_cover_until date,
+  finance_cover_by uuid,
+  linked_claim_id uuid references reimbursement_claims(id),    -- a new expense raised from a rejected one, which stays as it was
   batch_id uuid references expense_batches(id),
   client_key text,
   created_at timestamptz not null default now()
@@ -74,6 +79,7 @@ create unique index if not exists uq_expense_items_client_key on public.expense_
 create index if not exists idx_expense_items_stage on public.expense_items (company_id, stage);
 create index if not exists idx_expense_items_employee on public.expense_items (employee_id);
 create index if not exists idx_expense_items_project on public.expense_items (project_id);
+create unique index if not exists uq_expense_items_linked on public.expense_items (linked_claim_id) where linked_claim_id is not null and stage not in ('rejected', 'withdrawn');
 
 create table if not exists public.expense_allocations (
   claim_id uuid not null references expense_items(claim_id) on delete cascade,
@@ -83,6 +89,8 @@ create table if not exists public.expense_allocations (
   reviewed_by uuid,
   reviewed_at timestamptz,
   reviewed_version int,
+  covers text,                                                 -- for a split: what this part is on the receipt, shown to its checker
+  allocated_by uuid,
   primary key (claim_id, seq)
 );
 
@@ -141,37 +149,65 @@ create or replace function public.expense_project_leads(p_project uuid) returns 
   ) x where public.expense_person_ok(u);
 $$;
 
--- May this person put a cost of this date on this job? Current and dated team membership, site bookings and crew, the job's PM, or Finance of the job's company.
+-- May this person put a cost of this date on this job? The job's PM or acting PM, Finance of the job's company, or somebody who was on the team, a
+-- booking or the dated site crew on that day. Days are counted on the calendar of the job's company (a booking on its own recorded time zone).
 create or replace function public.expense_may_use_job(p_user uuid, p_project uuid, p_on date) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (
-    select 1 from public.proj_projects pr where pr.id = p_project and pr.status <> 'archived' and (
+    select 1 from public.proj_projects pr join public.companies co on co.id = pr.company_id where pr.id = p_project and pr.status <> 'archived' and (
          pr.pm_user_id = p_user
       or p_user in (select public.expense_project_leads(pr.id))
       or exists (select 1 from public.proj_project_members m where m.project_id = pr.id and m.user_id = p_user
-                  and m.added_at::date <= p_on + 1 and (m.removed_at is null or m.removed_at::date >= p_on))
+                  and public.leave_local_today(co.country_code, m.added_at) <= p_on
+                  and (m.removed_at is null or public.leave_local_today(co.country_code, m.removed_at) >= p_on))
       or exists (select 1 from public.proj_site_bookings b where b.project_id = pr.id and b.user_id = p_user and b.state <> 'cancelled'
-                  and p_on between b.starts_at::date - 1 and b.ends_at::date + 1)
-      or exists (select 1 from public.proj_site_crew c where c.project_id = pr.id and c.user_id = p_user)
-      or public.expense_is_finance(p_user, pr.company_id)
-      or public.expense_is_finance(p_user, (select e.company_id from public.employees e where e.user_id = p_user and e.deleted_at is null limit 1))));
+                  and p_on between (b.starts_at at time zone b.tz)::date and (b.ends_at at time zone b.tz)::date)
+      or exists (select 1 from public.proj_site_crew c join public.proj_plan_items pi on pi.id = c.plan_item_id
+                  where c.project_id = pr.id and c.user_id = p_user and pi.status <> 'cancelled'
+                  and p_on between coalesce(pi.start_date, (pi.starts_at at time zone pi.tz)::date) and coalesce(pi.end_date, pi.start_date, (pi.ends_at at time zone pi.tz)::date))
+      or public.expense_is_finance(p_user, pr.company_id)));
 $$;
 
--- Jobs the signed-in person may name: by name, code or PM. Nothing else about a project is returned.
+-- Why this cost of this person cannot be put on this job by this signed-in person, or null when it can. One rule for the preview and for saving.
+create or replace function public.expense_job_problem(p_actor uuid, p_employee uuid, p_project uuid, p_on date) returns text
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare e public.employees%rowtype; v_company uuid; v_lead boolean := false;
+begin
+  select * into e from public.employees where id = p_employee and deleted_at is null;
+  if e.id is null then return 'That person was not found.'; end if;
+  if p_project is not null then
+    select company_id into v_company from public.proj_projects where id = p_project;
+    v_lead := p_actor in (select public.expense_project_leads(p_project));
+    if not (public.expense_may_use_job(coalesce(e.user_id, p_actor), p_project, p_on) or v_lead
+            or (public.expense_is_finance(p_actor, e.company_id) and v_company = e.company_id)
+            or public.expense_is_finance(p_actor, v_company)) then
+      return 'That job is not one that can be used for this date. Give its reference instead and Finance will route it.';
+    end if;
+  end if;
+  if e.user_id is distinct from p_actor and not (public.expense_is_finance(p_actor, e.company_id) or v_lead) then
+    return 'You cannot enter an expense for that person.';
+  end if;
+  return null;
+end;
+$$;
+
+-- Jobs the signed-in person may name for a date: by name, code or PM. Nothing else about a project is returned.
 create or replace function public.expense_jobs(p_query text default null, p_on date default null, p_for_employee uuid default null)
 returns table (project_id uuid, reference text, name text, company text, pm_name text)
 language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare v_user uuid := auth.uid();
+declare v_user uuid := auth.uid(); v_on date;
 begin
   perform public._exp_require_session();
   if p_for_employee is not null then select e.user_id into v_user from public.employees e where e.id = p_for_employee and e.deleted_at is null; end if;
+  v_on := coalesce(p_on, (select public.leave_local_today(e.country_code) from public.employees e where e.user_id = auth.uid() and e.deleted_at is null limit 1), current_date);
   return query
     select pr.id, pr.reference, pr.name, c.legal_name, public.pbx_name(pr.pm_user_id)
       from public.proj_projects pr join public.companies c on c.id = pr.company_id
-     where (public.expense_may_use_job(auth.uid(), pr.id, coalesce(p_on, current_date))
-            or (v_user is not null and public.expense_may_use_job(v_user, pr.id, coalesce(p_on, current_date)) and auth.uid() in (select public.expense_project_leads(pr.id))))
+     where pr.status <> 'archived'
+       and (public.expense_may_use_job(auth.uid(), pr.id, v_on)
+            or (v_user is not null and public.expense_may_use_job(v_user, pr.id, v_on) and auth.uid() in (select public.expense_project_leads(pr.id))))
        and (p_query is null or length(btrim(p_query)) = 0
             or pr.name ilike '%' || btrim(p_query) || '%' or pr.reference ilike '%' || btrim(p_query) || '%' or public.pbx_name(pr.pm_user_id) ilike '%' || btrim(p_query) || '%')
-     order by pr.name, pr.reference limit 50;
+     order by pr.name, pr.reference limit 200;
 end;
 $$;
 
@@ -230,14 +266,55 @@ begin
 end;
 $$;
 
--- Who may clear it financially: Finance of the claimant's company, never the claimant, the person who entered it, or anyone who verified it.
+-- Finance for one expense: the company's Finance role, or the global CEO or CTO explicitly authorised for this expense until a date. A title alone
+-- gives nothing, and the authorisation ends by itself (date passed, role ended, account off) or when it is withdrawn.
+create or replace function public.expense_finance_acts(p_user uuid, p_claim uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from public.expense_items i join public.companies co on co.id = i.company_id
+     where i.claim_id = p_claim and (
+          public.expense_is_finance(p_user, i.company_id)
+       or (i.finance_cover_user = p_user and public.expense_person_ok(p_user) and i.finance_cover_until >= public.leave_local_today(co.country_code)
+           and exists (select 1 from public.user_roles r where r.user_id = p_user and r.role in ('ceo', 'cto') and r.company_id is null and r.revoked_at is null))));
+$$;
+
+-- Everyone who has had a hand in this expense: the claimant, the payer, whoever entered it, anyone who checked its purpose, chose its job, divided or
+-- converted it, or gave it an exception. Read from the permanent history, so a later role change or a new version does not erase it. None of them
+-- gives the final clearance or an independent exception.
+create or replace function public.expense_participants(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select u from (
+    select e.user_id as u from public.expense_items i join public.employees e on e.id = i.employee_id where i.claim_id = p_claim
+    union select e.user_id from public.expense_items i join public.employees e on e.id = i.incurred_by where i.claim_id = p_claim
+    union select i.recorded_by from public.expense_items i where i.claim_id = p_claim
+    union select a.reviewed_by from public.expense_allocations a where a.claim_id = p_claim
+    union select v.actor from public.expense_events v where v.claim_id = p_claim
+      and v.action in ('purpose verified', 'job identified', 'split', 'converted', 'project amount recorded', 'exception authorised')
+  ) x where u is not null;
+$$;
+
+-- Who may clear it financially: somebody acting as Finance for it who has had no hand in it.
 create or replace function public.expense_clearers(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
-  select distinct r.user_id
-    from public.expense_items i join public.employees e on e.id = i.employee_id
-    join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
-   where i.claim_id = p_claim and public.expense_person_ok(r.user_id)
-     and r.user_id is distinct from e.user_id and r.user_id is distinct from i.recorded_by
-     and not exists (select 1 from public.expense_allocations a where a.claim_id = i.claim_id and a.reviewed_by = r.user_id and a.reviewed_version = i.version);
+  select u from (
+    select r.user_id as u from public.expense_items i join public.user_roles r on r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id)
+     where i.claim_id = p_claim
+    union select i.finance_cover_user from public.expense_items i where i.claim_id = p_claim
+  ) x where u is not null and public.expense_finance_acts(u, p_claim) and u not in (select public.expense_participants(p_claim));
+$$;
+
+-- Who may give the independent exception: an authorised approver of the company who has had no hand in this expense.
+create or replace function public.expense_founder_deciders(p_claim uuid) returns setof uuid language sql stable security definer set search_path = public, pg_temp as $$
+  select u from public.expense_items i, lateral public.pbx_route_approvers(i.company_id, 'executive', array(select public.expense_participants(p_claim))) u
+   where i.claim_id = p_claim and public.expense_person_ok(u);
+$$;
+
+-- A change of facts that other people's open screens must not act on. The payer's confirmation and the purpose checks that still describe the
+-- current facts are carried to the new version.
+create or replace function public._exp_bump(p_claim uuid) returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare v int;
+begin
+  select version into v from public.expense_items where claim_id = p_claim;
+  update public.expense_items set version = v + 1, confirmed_version = case when confirmed_version = v then v + 1 else confirmed_version end where claim_id = p_claim;
+  update public.expense_allocations set reviewed_version = v + 1 where claim_id = p_claim and reviewed_version = v;
+end;
 $$;
 
 create or replace function public._exp_log(p_claim uuid, p_action text, p_note text default null, p_seq int default null) returns void
@@ -261,6 +338,7 @@ begin
   if i.kind = 'project' and i.project_id is null and not exists (select 1 from public.expense_allocations a where a.claim_id = p_claim and a.project_id is not null) then
     v_stage := 'held_job';
     select array_agg(distinct r.user_id) into v_who from public.user_roles r where r.role = 'finance' and r.revoked_at is null and (r.company_id is null or r.company_id = i.company_id);
+    if i.finance_cover_user is not null and public.expense_finance_acts(i.finance_cover_user, p_claim) then v_who := v_who || i.finance_cover_user; end if;
     v_text := 'An expense names a job that needs to be identified.';
   elsif i.recorded_by is distinct from e.user_id and i.paid_by = 'employee' and i.confirmed_version is distinct from i.version then
     v_stage := 'waiting_confirmation'; v_who := array[e.user_id]; v_text := 'An expense was entered for you. Check it and confirm.';
@@ -309,6 +387,9 @@ declare
   v_sha text := nullif(p ->> 'receipt_sha256', '');
   v_payable text;
   v_changed boolean;
+  v_replaced boolean;
+  v_linked uuid := nullif(p ->> 'linked_claim_id', '')::uuid;
+  v_problem text;
 begin
   perform public._exp_require_session();
   select * into v_self from public.employees where user_id = v_uid and deleted_at is null limit 1;
@@ -341,18 +422,15 @@ begin
   if v_paid not in ('employee', 'company_card', 'company_bill', 'advance') then raise exception 'Choose who paid.' using errcode = '22023'; end if;
   if v_kind = 'internal' then v_project := null; v_job := null; end if;
   if v_kind = 'project' and v_project is null and v_job is null then raise exception 'Choose the job, or give its reference if it is not listed.' using errcode = '22023'; end if;
-  if v_project is not null then
-    v_job := null;
-    -- the job must be one the claimant was on, or the person entering leads it, or is Finance of the claimant's company
-    if not (public.expense_may_use_job(coalesce(e.user_id, v_uid), v_project, v_date)
-            or v_uid in (select public.expense_project_leads(v_project)) or public.expense_is_finance(v_uid, e.company_id)) then
-      raise exception 'That job is not one you can use. Give its reference instead and Finance will route it.' using errcode = '42501';
-    end if;
+  if v_project is not null then v_job := null; end if;
+  -- the job must be usable for this claimant on the date of the cost; entering for someone else needs the job's PM or Finance of their company
+  if v_claim is null or v_project is distinct from i.project_id or v_date is distinct from i.expense_date then
+    v_problem := public.expense_job_problem(case when v_claim is null then v_uid else i.recorded_by end, e.id, v_project, v_date);
+    if v_problem is not null then raise exception '%', v_problem using errcode = '42501'; end if;
   end if;
-  -- entering for someone else: the PM of the job, or Finance of their company
-  if v_claim is null and e.user_id is distinct from v_uid
-     and not (public.expense_is_finance(v_uid, e.company_id) or (v_project is not null and v_uid in (select public.expense_project_leads(v_project)))) then
-    raise exception 'You cannot enter an expense for that person.' using errcode = '42501';
+  if v_claim is null and v_linked is not null
+     and not exists (select 1 from public.expense_items o where o.claim_id = v_linked and o.stage = 'rejected' and o.employee_id = e.id and (o.recorded_by = v_uid or e.user_id = v_uid)) then
+    raise exception 'New evidence starts a new expense only from your own rejected one.' using errcode = '23514';
   end if;
   if v_path is not null then
     -- only a file this person uploaded into their own private folder can be attached
@@ -370,33 +448,50 @@ begin
     insert into public.reimbursement_claim_lines (claim_id, line_no, expense_date, category, amount, description, receipt_file_path)
     values (v_claim, 1, v_date, v_category, v_amount, v_purpose, v_path);
     insert into public.expense_items (claim_id, company_id, employee_id, kind, project_id, job_reference, recorded_by, incurred_by, paid_by, expense_date, category, purpose,
-        orig_amount, orig_currency, missing_receipt_reason, receipt_sha256, original_required, batch_id, client_key)
+        orig_amount, orig_currency, missing_receipt_reason, receipt_sha256, original_required, batch_id, client_key, linked_claim_id)
     values (v_claim, e.company_id, e.id, v_kind, v_project, v_job, v_uid, coalesce(nullif(p ->> 'incurred_by', '')::uuid, e.id), v_paid, v_date, v_category, v_purpose,
-        v_amount, v_currency, v_missing, v_sha, coalesce((p ->> 'original_required')::boolean, false), nullif(p ->> 'batch_id', '')::uuid, v_key);
+        v_amount, v_currency, v_missing, v_sha, coalesce((p ->> 'original_required')::boolean, false), nullif(p ->> 'batch_id', '')::uuid, v_key, v_linked);
     insert into public.expense_allocations (claim_id, seq, project_id, amount) values (v_claim, 1, v_project, v_amount);
     perform public._exp_log(v_claim, 'created', null);
+    if v_linked is not null then
+      perform public._exp_log(v_claim, 'new evidence for a rejected expense', 'The rejected expense and its reason are kept: ' || v_linked);
+      perform public._exp_log(v_linked, 'sent again with new evidence', 'New expense: ' || v_claim);
+    end if;
   else
     select * into l from public.reimbursement_claim_lines where claim_id = v_claim order by line_no limit 1;
     v_path := coalesce(v_path, l.receipt_file_path);
     v_changed := (i.orig_amount, i.orig_currency, i.expense_date, i.paid_by, i.kind, i.project_id, i.job_reference, i.purpose, i.category)
                  is distinct from (v_amount, v_currency, v_date, v_paid, v_kind, v_project, v_job, v_purpose, v_category);
-    -- A material change invalidates the earlier confirmation and review; adding the missing receipt does not.
+    -- A material change invalidates the earlier confirmation and review. Adding the missing receipt keeps them; replacing a receipt they saw does not.
+    -- Either way the version moves, so a screen opened before cannot decide on what it did not show.
+    v_replaced := v_path is distinct from l.receipt_file_path and l.receipt_file_path is not null;
     if v_changed then
+      perform public._exp_log(v_claim, 'changed', format('was %s %s dated %s, %s, %s', i.orig_currency, i.orig_amount, i.expense_date, i.paid_by, coalesce(i.purpose, '')));
       update public.reimbursement_claims set currency = v_currency where id = v_claim;
       update public.reimbursement_claim_lines set expense_date = v_date, category = v_category, amount = v_amount, description = v_purpose where id = l.id;
       update public.expense_items set version = version + 1, kind = v_kind, project_id = v_project, job_reference = v_job, paid_by = v_paid, expense_date = v_date, category = v_category,
           purpose = v_purpose, orig_amount = v_amount, orig_currency = v_currency, fx_rate = null, fx_source = null, fx_date = null, founder_required = false, founder_by = null,
-          budget_exception_by = null, budget_exception_note = null
+          budget_exception_by = null, budget_exception_note = null, late_note = null, duplicate_reason = null, receipt_exception_by = null, receipt_exception_note = null,
+          original_received_by = null, original_received_at = null, match_note = null
        where claim_id = v_claim;
       delete from public.expense_allocations where claim_id = v_claim;
       insert into public.expense_allocations (claim_id, seq, project_id, amount) values (v_claim, 1, v_project, v_amount);
-      perform public._exp_log(v_claim, 'changed', null);
     end if;
     if v_path is distinct from l.receipt_file_path then
+      if not v_changed then
+        if v_replaced then
+          update public.expense_items set version = version + 1 where claim_id = v_claim;
+        else
+          perform public._exp_bump(v_claim);
+        end if;
+      end if;
       update public.reimbursement_claim_lines set receipt_file_path = v_path where id = l.id;
-      update public.expense_items set receipt_sha256 = v_sha, receipt_exception_by = null, receipt_exception_note = null where claim_id = v_claim;
-      perform public._exp_log(v_claim, 'receipt added', null);
+      update public.expense_items set receipt_sha256 = v_sha, receipt_exception_by = null, receipt_exception_note = null,
+          original_received_by = case when v_replaced then null else original_received_by end, original_received_at = case when v_replaced then null else original_received_at end
+       where claim_id = v_claim;
+      perform public._exp_log(v_claim, case when v_replaced then 'receipt replaced' else 'receipt added' end, null);
     end if;
+    update public.expense_items set original_required = original_required or coalesce((p ->> 'original_required')::boolean, false) where claim_id = v_claim;
     update public.expense_items set missing_receipt_reason = v_missing where claim_id = v_claim;
   end if;
   return (select jsonb_build_object('claim_id', claim_id, 'version', version, 'stage', stage, 'replayed', false) from public.expense_items where claim_id = v_claim);
@@ -424,7 +519,7 @@ begin
   select * into e from public.employees where id = i.employee_id;
   if i.claim_id is null or not (auth.uid() = i.recorded_by or auth.uid() = e.user_id) then raise exception 'That expense was not found.' using errcode = 'P0002'; end if;
   if i.stage not in ('draft', 'returned') then return jsonb_build_object('stage', i.stage, 'replayed', true); end if;
-  if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Reload and try again.' using errcode = 'P0001'; end if;
+  if p_version is distinct from i.version then raise exception 'This expense changed since you opened it. Check the current details and try again.' using errcode = 'P0001'; end if;
   if not exists (select 1 from public.reimbursement_claim_lines where claim_id = p_claim and receipt_file_path is not null) and coalesce(length(i.missing_receipt_reason), 0) < 3 then
     raise exception 'Add the receipt, or say why there is none.' using errcode = '23514';
   end if;
@@ -436,7 +531,8 @@ begin
   update public.expense_items set
       duplicate_reason = coalesce(nullif(btrim(coalesce(p_duplicate_reason, '')), ''), duplicate_reason),
       submitted_at = coalesce(submitted_at, now()),
-      days_after_expense = coalesce(days_after_expense, public.leave_local_today((select c.country_code from public.companies c where c.id = i.company_id)) - i.expense_date)
+      -- counted from the FIRST submission, against the expense date as it now stands: correcting the date corrects the lateness
+      days_after_expense = public.leave_local_today((select c.country_code from public.companies c where c.id = i.company_id), coalesce(submitted_at, now())) - i.expense_date
    where claim_id = p_claim;
   update public.reimbursement_claims set submitted_at = coalesce(submitted_at, now()) where id = p_claim;
   -- A PM who enters for colleagues on their own job has thereby verified the purpose.
@@ -591,7 +687,8 @@ create trigger expense_no_legacy_step before insert on public.approvals for each
 
 revoke all on function public._exp_writing(), public._exp_open(), public._exp_require_session(), public._exp_log(uuid, text, text, int), public._exp_notify(uuid[], uuid, text), public._exp_advance(uuid) from public, anon, authenticated;
 revoke all on function public.expense_person_ok(uuid), public.expense_is_finance(uuid, uuid), public.expense_project_leads(uuid), public.expense_may_use_job(uuid, uuid, date),
-  public.expense_operational(uuid), public.expense_clearers(uuid), public.expense_possible_duplicates(uuid) from public, anon, authenticated;
+  public.expense_operational(uuid), public.expense_clearers(uuid), public.expense_possible_duplicates(uuid),
+  public.expense_job_problem(uuid, uuid, uuid, date), public.expense_finance_acts(uuid, uuid), public.expense_participants(uuid), public.expense_founder_deciders(uuid), public._exp_bump(uuid) from public, anon, authenticated;
 revoke all on function public.expense_claim_delete_guard(), public.expense_no_legacy_step() from public, anon, authenticated;
 revoke all on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid) from public, anon;
 grant execute on function public.expense_jobs(text, date, uuid), public.expense_colleagues(text), public.expense_save(jsonb), public.expense_submit(uuid, int, text), public.expense_withdraw(uuid) to authenticated;
