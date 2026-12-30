@@ -23,6 +23,8 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  // a reason typed for a resolution that was refused stays readable when the action no longer applies and its form is gone
+  const [unsent, setUnsent] = useState("");
   const [parts, setParts] = useState(() => (x.allocations.length > 1 ? x.allocations.map((a) => ({ project: a.project_id ?? "", amount: String(a.amount), covers: a.covers ?? "" })) : [{ project: x.project_id ?? "", amount: "", covers: "" }, { project: "", amount: "", covers: "" }]));
   const submissions = useRef<Record<string, string>>({});
   const base = { p_claim: x.claim_id, p_version: x.version };
@@ -81,8 +83,10 @@ export function ExpenseActions({ x, jobs, covers, today }: { x: ExpenseDetail; j
         </form>
       ) : null}
 
+      {!x.can.resolve && unsent && error ? <p className="break-words text-sm" data-testid="unsent-reason">Your reason was not recorded: “{unsent}”</p> : null}
+
       {x.can.resolve ? (
-        <form className="space-y-2" data-testid="resolve-expense" onSubmit={(e) => { e.preventDefault(); if (!needReason()) void run("resolveStranded", { ...base, p_reason: reason }); }}>
+        <form className="space-y-2" data-testid="resolve-expense" onSubmit={(e) => { e.preventDefault(); if (!needReason()) { setUnsent(reason); void run("resolveStranded", { ...base, p_reason: reason }); } }}>
           <h3 className="text-sm font-semibold">Resolve expense</h3>
           <p className="text-sm">{x.date_problem} Neither the person who paid nor whoever entered it can act. Rejecting keeps the expense, its receipt and its history, and pays nothing. If the recorded dates are wrong, do not reject it: ask HR to correct them first.</p>
           <Field id="resolveReason" label="Reason for rejecting" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
