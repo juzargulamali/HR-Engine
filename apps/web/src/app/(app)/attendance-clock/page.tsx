@@ -40,7 +40,7 @@ function formatDuration(startIso: string, endIso: string | null): string {
 // silently use the latter, which is wrong for a traveling employee or an HR
 // Admin viewing someone else's session in a different country.
 function formatDateTimeInZone(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "short", timeStyle: "short" }).format(new Date(iso));
+  return new Intl.DateTimeFormat("en-GB", { timeZone, dateStyle: "medium", timeStyle: "short", hour12: true }).format(new Date(iso));
 }
 
 /**
