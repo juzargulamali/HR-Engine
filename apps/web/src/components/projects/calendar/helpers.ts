@@ -33,8 +33,8 @@ type SP = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /** Reads and clamps view, date, time zone and kinds from the query string. Anything invalid falls back to a safe default. */
-export function parseCalendarParams(sp: SP, today: string, knownKinds?: readonly string[]): CalendarParams {
-  const view = (CALENDAR_VIEWS as readonly string[]).includes(one(sp.view) ?? "") ? (one(sp.view) as CalendarView) : "month";
+export function parseCalendarParams(sp: SP, today: string, knownKinds?: readonly string[], fallbackView: CalendarView = "month"): CalendarParams {
+  const view = (CALENDAR_VIEWS as readonly string[]).includes(one(sp.view) ?? "") ? (one(sp.view) as CalendarView) : fallbackView;
   const rawDate = one(sp.date);
   const date = rawDate && isDateOnly(rawDate) && !Number.isNaN(Date.parse(`${rawDate}T00:00:00Z`)) && addDays(rawDate, 0) === rawDate ? rawDate : today;
   const rawTz = one(sp.tz);

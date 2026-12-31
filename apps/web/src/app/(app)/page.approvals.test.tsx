@@ -39,6 +39,12 @@ import DashboardPage from "./page";
 const render = async () => renderToStaticMarkup(await DashboardPage());
 const PENDING_NAMED = rows([{ id: "a1", entity_type: "timesheet", entity_id: "t1", created_at: "2026-10-30T09:00:00Z" }, { id: "a2", entity_type: "generated_letter", entity_id: "l1", created_at: "2026-10-31T09:00:00Z" }]);
 const plain = (html: string) => html.replace(/<[^>]*>/g, "");
+/** The "Approvals" quick action under the greeting: its visible count, "—" when unread, "" when nothing waits. */
+const approvalsQuick = (html: string) => {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const link = [...doc.querySelectorAll('nav[aria-label="Start here"] a')].find((a) => a.getAttribute("href") === "/approvals");
+  return link?.querySelector(".os-start-count")?.textContent?.replace(" waiting for you", "") ?? (link ? "" : null);
+};
 const EMPTY_INBOX: FakeResult = { data: { companies: [], budget_approvals: [], final_expense_approvals: [], outstanding_settlement: [], is_finance_anywhere: false, is_executive_anywhere: false }, error: null };
 const inboxWith = (over: Record<string, unknown>): FakeResult => ({ data: { ...(EMPTY_INBOX.data as object), ...over }, error: null });
 const budgetRow = (over: Record<string, unknown>) => ({ budget_id: "b1", project_id: "p1", reference: "P-1", name: "Expo", company_id: "c1", version_id: "v1", i_can_decide: true, on_hold: false, ...over });
@@ -55,22 +61,23 @@ beforeEach(() => {
 });
 
 describe("My Day approvals", () => {
-  it("healthy: the count, the primary button and the tile", async () => {
+  it("healthy: the count on the quick action, the first item as the one next action", async () => {
     const html = await render();
-    expect(html).toContain("Review approvals (2)");
+    expect(approvalsQuick(html)).toBe("2");
+    expect(html).toContain('data-testid="my-day-priority"');
     expect(plain(html)).toContain("Your updates for today: 2 items need your attention.");
     expect(html).toContain("Timesheet");
   });
 
-  it("a failed approvals read: tile '—', error row, honest greeting, no fall-back to 'Request leave'", async () => {
+  it("a failed approvals read: '—' on the quick action, error row, honest greeting, never 'clear'", async () => {
     tables = { ...tables, approvals: failing() };
     const html = await render();
     expect(html).toContain("Approvals could not be loaded");
     expect(html).toContain("Could not be loaded");
-    expect(html).toContain("Review approvals");
+    expect(approvalsQuick(html)).toBe("—");
     expect(html).not.toContain("Nothing needs your attention right now.");
+    expect(html).not.toContain("You’re clear");
     expect(plain(html)).toContain("could not be loaded: Approvals");
-    expect(html).not.toContain("Request leave");
   });
 
   it("a genuine zero still says nothing is waiting", async () => {
@@ -86,7 +93,7 @@ describe("My Day approvals", () => {
     // the queue steps this person decides now come from the database's own list (recovery_decider_inbox)
     rpcs = { ...rpcs, recovery_decider_inbox: rows([{ approval_id: "a1", approver_id: null, queue_roles: ["hr_admin"], id: "r1", employee_id: "e-other", company_id: "c1", approval_created_at: "2026-10-30T09:00:00Z" }]) };
     const html = await render();
-    expect(html).toContain("Review approvals (1)");
+    expect(approvalsQuick(html)).toBe("1");
     expect(html).not.toContain("Nothing needs your attention right now.");
   });
 
@@ -113,7 +120,7 @@ describe("My Day approvals", () => {
     // the decisions count is stated once, by the "Needs me" card, not repeated as a tile
     expect(html).not.toContain("Decisions waiting");
     expect(html).toContain("Needs me");
-    expect(html).toContain("Review approvals (2)");   // the approvals count is unchanged: budgets are their own row
+    expect(approvalsQuick(html)).toBe("2");   // the approvals count is unchanged: budgets are their own row
     expect(plain(html)).toContain("Your updates for today: 4 items need your attention.");
   });
 

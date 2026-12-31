@@ -49,9 +49,11 @@ export function CalendarToolbar(p: CalendarProps) {
             </Link>
           ))}
         </div>
-        <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /></Link>
-        <Link href={hrefFor(p, { date: p.today })} className={link}>Today</Link>
-        <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /></Link>
+        <div className="inline-flex gap-2">
+          <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /></Link>
+          <Link href={hrefFor(p, { date: p.today })} className={link}>Today</Link>
+          <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /></Link>
+        </div>
         <h2 className="ml-1 text-base font-semibold" aria-live="polite">{rangeTitle(p.params.view, p.params.date)}</h2>
         <InfoHint label="dates and time zones">
           <p>Deadlines are plain dates and never move with a time zone. Timed events show the site&apos;s own time first{p.timeZoneSelect ? `, and your chosen zone (${p.params.tz.replace(/_/g, " ")}) when it differs` : ""}.</p>

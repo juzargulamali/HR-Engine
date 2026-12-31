@@ -17,8 +17,8 @@ import { loadMyPendingApprovalItems } from "@/lib/approvals/pending";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentWeather } from "@/lib/weather";
 import { Alert } from "@/components/ui/alert";
-import { buttonVariants } from "@/components/ui/button";
-import { OsHero } from "@/components/os/hero";
+import { DayHero } from "@/components/my-day/day-hero";
+import { DisplaySettings } from "@/components/display/display-settings";
 import { OsScope } from "@/components/os/scope";
 import { OsStatCard } from "@/components/os/stat-card";
 import { AttentionLine } from "@/components/my-day/attention-line";
@@ -279,25 +279,18 @@ export default async function DashboardPage() {
     }
   }
 
-  // Real, permission-scoped, and role-prioritized — never a decorative
-  // default. "Approving" outranks everything else since it's blocking
-  // someone else's work; HR's own creation flow comes next; a plain
-  // employee's most common next step is requesting time off.
-  const primaryAction: { href: string; label: string; icon: LucideIcon } =
-    myPendingApprovals === "error"
-      ? { href: "/approvals", label: "Review approvals", icon: ClipboardCheck }
-      : myPendingApprovals > 0
-      ? { href: "/approvals", label: `Review approvals (${myPendingApprovals})`, icon: ClipboardCheck }
-      : canAddEmployee
-        ? { href: "/employees/new", label: "Add employee", icon: UserPlus }
-        : session.employeeId
-          ? { href: "/leave/new", label: "Request leave", icon: CalendarDays }
-          : { href: "/employees", label: "Browse employees", icon: Users };
-
-  const secondaryActions: { href: string; label: string; icon: LucideIcon }[] = [
-    session.employeeId ? { href: "/reimbursements", label: "Submit expense", icon: ReceiptText } : null,
-    { href: "/employees", label: "View employees", icon: Users },
-  ].filter((a): a is { href: string; label: string; icon: LucideIcon } => a !== null && a.href !== primaryAction.href);
+  // Quick actions beside the attention count, limited to what this person can do. The one priority action comes from the attention list itself (DayHero).
+  const quickActions: { href: string; label: string; icon: LucideIcon; count?: number | "error" }[] = [
+    { href: "/approvals", label: "Approvals", icon: ClipboardCheck, count: myPendingApprovals },
+    ...(session.employeeId
+      ? [
+          { href: "/reimbursements", label: "Submit expense", icon: ReceiptText },
+          { href: "/leave/new", label: "Request leave", icon: CalendarDays },
+        ]
+      : []),
+    ...(canAddEmployee ? [{ href: "/employees/new", label: "Add employee", icon: UserPlus }] : []),
+    ...(showHrView || !session.employeeId ? [{ href: "/employees", label: "View employees", icon: Users }] : []),
+  ];
 
   // Sales follow-ups for people with a Sales grant (same loaders and rules as the Sales overview; "none" for everyone else).
   const salesToday: Awaited<ReturnType<typeof loadSalesToday>> = salesRead.status === "fulfilled" ? salesRead.value : { status: "error" };
@@ -399,14 +392,15 @@ export default async function DashboardPage() {
   } else if (equipment === "error") {
     stats.push(<OsStatCard key="equipment" href="/inventory/requests" label="Live equipment requests" value="—" icon={PackageCheck} edge="cyan" hint="Could not be loaded" />);
   }
-  const hasLeft = hasProjects || salesToday.status !== "none";
-  const hasStrip = stats.length > 0 || Boolean(opsDay);
-  const statCols = ({ 1: "xl:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" } as Record<number, string>)[Math.min(4, stats.length)];
+  const hasFigures = stats.length > 0;
+  const hasSales = salesToday.status !== "none";
+  const hasLower = Boolean(opsDay) || hasProjects || hasSales;
+  const statCols = ({ 1: "md:grid-cols-1", 2: "md:grid-cols-2", 3: "md:grid-cols-3", 4: "md:grid-cols-4" } as Record<number, string>)[Math.min(4, stats.length)];
   // What is open but not an action (and so not counted in the headline): unread discussion, recent budget decisions, a handover the PM accepted.
   const alsoOpen = [...quietProjectItems, ...budgetQuietItems.filter((i) => i.count > 0), ...(salesToday.status === "ok" ? handoverNotice(salesToday.data.handover) : [])];
 
   return (
-    <OsScope className="os-myday flex flex-col gap-4">
+    <OsScope className="os-myday flex flex-col gap-[var(--os-gap)]">
       {isMyBirthdayToday ? (
         <Alert variant="success">
           <span className="font-heading font-semibold">Enginious wishes you a very Happy Birthday{greetingName ? `, ${greetingName}` : ""}!</span>
@@ -415,24 +409,29 @@ export default async function DashboardPage() {
 
       <BirthdaysToday notices={birthdayNotices} failed={birthdays.failed} />
 
-      <OsHero
-        title={`Good ${greetingPeriod(getBusinessHour(dashboardTimeZone, now))}${firstName ? `, ${firstName}` : ""}`}
-        sub={<AttentionLine headline={attention.headline} />}
-        meta={
-          <DashboardHeader timeZone={dashboardTimeZone} locationLabel={headerLocationLabel} initialDateLabel={headerInitialDateLabel} initialTimeLabel={headerInitialTimeLabel} weather={headerWeather} />
-        }
+      <DayHero
+        greeting={`Good ${greetingPeriod(getBusinessHour(dashboardTimeZone, now))}`}
+        name={greetingName ?? null}
+        attention={attention}
+        date={<DashboardHeader timeZone={dashboardTimeZone} locationLabel={headerLocationLabel} initialDateLabel={headerInitialDateLabel} initialTimeLabel={headerInitialTimeLabel} weather={headerWeather} />}
       >
-        <Link href={primaryAction.href} className={cn(buttonVariants({ variant: "default" }))}>
-          <primaryAction.icon className="h-4 w-4" aria-hidden />
-          {primaryAction.label}
-        </Link>
-        {secondaryActions.map((action) => (
-          <Link key={action.href} href={action.href} className={cn(buttonVariants({ variant: "outline" }))}>
-            <action.icon className="h-4 w-4" aria-hidden />
-            {action.label}
-          </Link>
-        ))}
-      </OsHero>
+        <DisplaySettings variant="quick" />
+      </DayHero>
+
+      <nav aria-label="Start here" className="os-start">
+        <p className="os-start-line" data-attention-summary><AttentionLine headline={attention.headline} /></p>
+        <ul>
+          {quickActions.map((action) => (
+            <li key={action.href}>
+              <Link href={action.href} className="os-start-btn">
+                <action.icon className="h-4 w-4" aria-hidden />
+                {action.label}
+                {action.count === "error" ? <span className="os-start-count" aria-label="count could not be loaded">—</span> : action.count ? <span className="os-start-count">{action.count}<span className="sr-only"> waiting for you</span></span> : null}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
 
       {hrSectionError ? (
         <Alert variant="warning">
@@ -442,40 +441,39 @@ export default async function DashboardPage() {
       ) : null}
 
       {/* One reading order for the keyboard, a screen reader and the eye: the DOM is the priority sequence and nothing is reordered with CSS `order`.
-          Phone and tablet (one column): what needs you, your work due, the clock, your site calls, who is in today and the next dispatch, then the counts, operations, the week and the pipeline.
-          Wide screen (xl): the counts strip sits on top across both columns; below it the left column (week, pipeline) and the right column (what waits on you) are placed by grid area only.
-          Tab order at xl follows the DOM: the right column top to bottom, then the counts strip, then the left column top to bottom (one jump back up to the strip, then down the left column). */}
-      <div className={cn("flex flex-col gap-4 xl:items-start", hasLeft ? "xl:grid xl:grid-cols-[minmax(0,68fr)_minmax(0,32fr)] xl:gap-4" : "xl:grid xl:grid-cols-1 xl:gap-4")}>
-        <div data-myday-region="right" className={cn("flex min-w-0 flex-col gap-4 xl:w-full", hasLeft ? "xl:col-start-2" : "xl:grid xl:grid-cols-3 xl:items-start", hasStrip ? "xl:row-start-2" : "xl:row-start-1")}>
-          <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} /></div>
-          {hasProjects && myWork !== null ? <div className="min-w-0"><MyWorkToday work={myWork} /></div> : null}
-          {session.employeeId ? <div className="min-w-0"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
+          Phone and tablet (one column): what needs you and what you wait on, your next site call and dispatch, the clock, your work, the week, then the figures and
+          operations, sales and people. Wide screen: the first four form two columns, in that same order (left, then right). */}
+      <div className="os-day-grid">
+        <div data-myday-region="now" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
+          <div className="min-w-0"><DecisionsCard attention={attention} other={alsoOpen} waiting={waitingItems} showHeadline={false} /></div>
           <div className="min-w-0 empty:hidden"><SiteAssignmentsCard rows={siteAssignments} changes={siteChanges} /></div>
-          {showHrView && live !== null ? <div className="min-w-0"><PeopleToday live={live} /></div> : null}
           {equipment !== null ? <div className="min-w-0"><NextDispatch equipment={equipment} /></div> : null}
         </div>
+        <div data-myday-region="work" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
+          {session.employeeId ? <div className="min-w-0"><AttendanceClockCard employeeId={session.employeeId} /></div> : null}
+          {hasProjects && myWork !== null ? <div className="min-w-0"><MyWorkToday work={myWork} /></div> : null}
+          {hasProjects ? <div className="min-w-0"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
+        </div>
+      </div>
 
-        {hasStrip ? (
-          <div data-myday-region="strip" className="flex min-w-0 flex-col gap-4 xl:col-span-full xl:row-start-1 xl:w-full">
-            {stats.length > 0 ? (
-              <ul className={cn("grid grid-cols-2 gap-3", statCols)} aria-label="Today at a glance">
-                {stats.map((card, n) => <li key={n} className={stats.length % 2 === 1 && n === stats.length - 1 ? "col-span-2 xl:col-span-1" : undefined}>{card}</li>)}
-              </ul>
-            ) : null}
-            {opsDay ? <div className="min-w-0"><OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /></div> : null}
-          </div>
-        ) : null}
+      {hasFigures ? (
+        <ul className={cn("grid grid-cols-2 gap-[var(--os-gap)]", statCols)} aria-label="Today at a glance">
+          {stats.map((card, n) => <li key={n} className={stats.length % 2 === 1 && n === stats.length - 1 ? "col-span-2 md:col-span-1" : undefined}>{card}</li>)}
+        </ul>
+      ) : null}
 
-        {hasLeft ? (
-          <div data-myday-region="left" className={cn("flex min-w-0 flex-col gap-4 xl:col-start-1 xl:w-full", hasStrip ? "xl:row-start-2" : "xl:row-start-1")}>
-            {hasProjects ? <div className="min-w-0"><DeliveryWeekCard week={portfolio === "error" || portfolio === null ? "error" : portfolio.delivery} /></div> : null}
-            <div className={cn("grid min-w-0 gap-4", hasProjects && salesToday.status !== "none" && "md:grid-cols-2")}>
-              {salesToday.status !== "none" ? <SalesPipeline result={salesToday} /> : null}
+      {hasLower || (showHrView && live !== null) ? (
+        <div className={cn("os-day-grid", !hasLower && "os-day-grid-single")}>
+          {hasLower ? (
+            <div data-myday-region="operations" className="flex min-w-0 flex-col gap-[var(--os-gap)]">
+              {opsDay ? <div className="min-w-0"><OperationsSummary summary={opsDay === "error" ? "error" : opsDaySummary(opsDay, today)} /></div> : null}
+              {hasSales ? <SalesPipeline result={salesToday} /> : null}
               {hasProjects ? <ProjectHealth portfolio={portfolio ?? "error"} /> : null}
             </div>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+          {showHrView && live !== null ? <div className="min-w-0"><PeopleToday live={live} /></div> : null}
+        </div>
+      ) : null}
 
       {showHrView ? (
         <section aria-labelledby="hr-today" className="space-y-4 pt-2">

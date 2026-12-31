@@ -8,7 +8,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
-import { StatusBadge, statusNextAction } from "@/components/ui/status-badge";
 import { parseLeaveRequestImpact, sentLateLine, type LeaveRequestImpact } from "@/lib/leave/requestPreview";
 import { LeaveImpactLines } from "@/components/leave/leave-impact-lines";
 import { DecisionButtons } from "./decision-buttons";
@@ -40,6 +39,8 @@ import { LeaveChangesSection, leaveChangesEmpty, loadLeaveChangesToActOn } from 
 import { leaveWaitingLines, parseLeaveWaitingState, type LeaveWaitingState } from "@/lib/leave/waiting";
 import { parsePayrollRunsToDecide, payrollTotalsText, type PayrollRunState } from "@/lib/payroll/run-state";
 import { leaveTypeLabel } from "@/lib/leave/type-label";
+import { dateText } from "@/lib/projects/format";
+import { ApprovalsHead, MyRequestsView, ReviewedView, approvalsTab } from "./views";
 
 export const metadata = { title: "Approvals" };
 
@@ -64,12 +65,22 @@ const UPDATED_NOTICE: Record<string, string> = {
   review_declined: "You declined. The request is kept and cannot be approved as it is: its reviewer can reject it, or the employee can cancel it. Tell the employee the reason yourself, in private.",
 };
 
-export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string }> } = {}) {
-  const updatedNotice = UPDATED_NOTICE[(await searchParams)?.updated ?? ""] ?? null;
+export default async function ApprovalsPage({ searchParams }: { searchParams?: Promise<{ updated?: string; tab?: string }> } = {}) {
+  const params = (await searchParams) ?? {};
+  const updatedNotice = UPDATED_NOTICE[params.updated ?? ""] ?? null;
+  const tab = approvalsTab(params.tab);
   const session = await getCurrentSession();
   if (!session) return null;
 
   const supabase = await createClient();
+  if (tab !== "me") {
+    return (
+      <div className="space-y-6">
+        <ApprovalsHead tab={tab} />
+        {tab === "mine" ? <MyRequestsView supabase={supabase} employeeId={session.employeeId} /> : <ReviewedView supabase={supabase} userId={session.userId} />}
+      </div>
+    );
+  }
   // A read that fails is never shown as "nothing waiting": the page says it could not load (the whole page when the approvals
   // themselves failed, a notice when only a lookup did), and every row it can still show stays.
   const failedReads: string[] = [];
@@ -126,10 +137,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     logServerError({ route: "/approvals", operation: "load pending approvals" }, approvalsError);
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-semibold">Approvals</h1>
-          <p className="text-muted-foreground">Requests waiting on your decision.</p>
-        </div>
+        <ApprovalsHead tab="me" />
         <LoadError what="your approvals" retryHref="/approvals" />
       </div>
     );
@@ -639,12 +647,11 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
     return t ? <p className="text-sm text-muted-foreground">{t}</p> : null;
   };
 
+  const listed = leaveApprovals.length + claimApprovals.length + timesheetApprovals.length + letterApprovals.length + recoveryApprovals.length + (payrollToDecide?.length ?? 0) + (expenseQueue?.length ?? 0);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Approvals</h1>
-        <p className="text-muted-foreground">Requests waiting on your decision.</p>
-      </div>
+      <ApprovalsHead tab="me" waiting={failedReads.length === 0 ? listed : null} next={listed > 0} />
 
       {updatedNotice ? <Alert data-testid="approvals-updated-notice">{updatedNotice}</Alert> : null}
 
@@ -664,6 +671,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
         </Card>
       ) : null}
 
+      <span id="decisions" className="block scroll-mt-24" />
       {/* Corrections an HR or Finance colleague asked for on their own record: drawn only when this person has a part in one (or the read failed). */}
       {expenseQueue && expenseQueue.length > 0 ? (
         <Card data-testid="approvals-expenses">
@@ -701,7 +709,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   <TableHead>Dates</TableHead>
                   <TableHead>Days</TableHead>
                   <TableHead>Reason</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -715,7 +723,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                       <TableCell>{employeeName(request.employee_id)}</TableCell>
                       <TableCell>{leaveTypeLabel(request.leave_type_code)}</TableCell>
                       <TableCell>
-                        {request.start_date === request.end_date ? request.start_date : `${request.start_date} – ${request.end_date}`}
+                        {request.start_date === request.end_date ? dateText(request.start_date) : `${dateText(request.start_date)} – ${dateText(request.end_date)}`}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
@@ -748,11 +756,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                         })()}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} reasonRequired coverOnly={(waitingById.get(a.entity_id)?.step?.hrReasons?.length ?? 0) > 0} />
@@ -779,7 +783,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   <TableHead>Claim</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Amount</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -789,21 +793,17 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                   return (
                     <ClickableRow key={a.id} href={`/reimbursements/${claim.id}`}>
                       <TableCell>{employeeName(claim.employee_id)}</TableCell>
-                      <TableCell className="font-mono text-sm">
-                        <Link href={`/reimbursements/${claim.id}`} className="hover:underline">
-                          {claim.id.slice(0, 8)}…
+                      <TableCell>
+                        <Link href={`/reimbursements/${claim.id}`} className="font-semibold text-primary hover:underline">
+                          View claim
                         </Link>
                       </TableCell>
-                      <TableCell>{claim.claim_date}</TableCell>
+                      <TableCell>{dateText(claim.claim_date)}</TableCell>
                       <TableCell>
                         {claim.currency} {claimAmount(claim.total_amount)}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />
@@ -828,7 +828,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 <TableRow>
                   <TableHead>Employee</TableHead>
                   <TableHead>Period</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -839,14 +839,10 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                     <TableRow key={a.id}>
                       <TableCell>{employeeName(timesheet.employee_id)}</TableCell>
                       <TableCell>
-                        {timesheet.period_start} – {timesheet.period_end}
+                        {dateText(timesheet.period_start)} – {dateText(timesheet.period_end)}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />
@@ -871,7 +867,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                 <TableRow>
                   <TableHead>Employee</TableHead>
                   <TableHead>Template</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Elapsed</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -883,11 +879,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
                       <TableCell>{employeeName(letter.employee_id)}</TableCell>
                       <TableCell>{templateName.get(letter.template_id) ?? "—"}</TableCell>
                       <TableCell>
-                        <div className="space-y-0.5">
-                          <StatusBadge status="pending_approval" />
-                          <p className="text-sm text-muted-foreground">{statusNextAction("pending_approval", { asApprover: true })}</p>
-                          {waitingAge(a.created_at)}
-                        </div>
+                        {waitingAge(a.created_at)}
                       </TableCell>
                       <TableCell>
                         <DecisionButtons approvalId={a.id} />

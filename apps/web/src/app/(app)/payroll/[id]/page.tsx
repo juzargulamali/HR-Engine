@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
+import { resolveCountryTimeZone, canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { RunStepper } from "./run-stepper";
 import { encashmentLineText, employeeSubtotalText, runTotalText } from "./hold-totals";
 import { ENCASHMENT_PENDING_NOTE, isAffectedRun, isAutoEncashmentLine } from "@/lib/actions/payroll-encashment-hold";
 import { Alert } from "@/components/ui/alert";
@@ -113,6 +114,8 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
   const reviewHold = isApproved && !run.sent_at && (state?.leave_reviews_waiting ?? 0) > 0;
   const mayDownload = mayReadDownloads && state?.viewer.can_export === true;
 
+  // Run history times in the run company's own time zone, in words rather than a raw server timestamp.
+  const runTime = (iso: string) => new Intl.DateTimeFormat("en-GB", { timeZone: resolveCountryTimeZone(company?.country_code), day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
   const employeeName = new Map((employees ?? []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
   // Finance writes hand-entered lines on a draft; HR prepares, re-checks, submits and replaces (payroll roles, row 96 B10).
   const canManage = canManagePayrollExport(session.grants, run.company_id);
@@ -171,7 +174,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             Payroll run{company?.legal_name ? `: ${company.legal_name}` : ""} — {run.period_month}/{run.period_year}
           </h1>
           <p className="text-muted-foreground">
-            {stageWords ? stageWords.owner : run.authorized_at ? `Approved ${new Date(run.authorized_at).toLocaleString()}` : "Not approved yet"}
+            {stageWords ? stageWords.owner : run.authorized_at ? `Approved ${runTime(run.authorized_at)}` : "Not approved yet"}
           </p>
         </div>
         <Badge>{run.status === "rejected" ? "returned" : run.status.replace(/_/g, " ")}</Badge>
@@ -185,18 +188,19 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             <CardTitle>Where this run stands: {stageWords!.owner}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <p data-testid="run-next">{stageWords!.next}</p>
+            <RunStepper state={state} />
+            <p data-testid="run-next" className="text-base font-medium">{stageWords!.next}</p>
             <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted-foreground">Prepared by</dt>
-              <dd>{state.prepared_by ?? "Not recorded"}{state.prepared_at ? `, ${new Date(state.prepared_at).toLocaleString()}` : ""}</dd>
+              <dd>{state.prepared_by ?? "Not recorded"}{state.prepared_at ? `, ${runTime(state.prepared_at)}` : ""}</dd>
               <dt className="text-muted-foreground">Submitted to Finance by</dt>
-              <dd>{state.submitted_at ? `${state.submitted_by ?? "Not recorded"}, ${new Date(state.submitted_at).toLocaleString()}` : state.status === "draft" ? "Not submitted yet" : "Not recorded (submitted before this was kept)"}</dd>
+              <dd>{state.submitted_at ? `${state.submitted_by ?? "Not recorded"}, ${runTime(state.submitted_at)}` : state.status === "draft" ? "Not submitted yet" : "Not recorded (submitted before this was kept)"}</dd>
               <dt className="text-muted-foreground">Finance check by</dt>
-              <dd>{state.finance_checked_at ? `${state.finance_checked_by ?? "Not recorded"}, ${new Date(state.finance_checked_at).toLocaleString()}` : ["pending_approval", "approved"].includes(state.status) ? "Not recorded (checked before this was kept)" : "Not checked yet"}</dd>
+              <dd>{state.finance_checked_at ? `${state.finance_checked_by ?? "Not recorded"}, ${runTime(state.finance_checked_at)}` : ["pending_approval", "approved"].includes(state.status) ? "Not recorded (checked before this was kept)" : "Not checked yet"}</dd>
               <dt className="text-muted-foreground">Final approval by</dt>
-              <dd>{state.authorised_at ? `${state.authorised_by ?? "Not recorded"}, ${new Date(state.authorised_at).toLocaleString()}` : "Not approved"}</dd>
+              <dd>{state.authorised_at ? `${state.authorised_by ?? "Not recorded"}, ${runTime(state.authorised_at)}` : "Not approved"}</dd>
               <dt className="text-muted-foreground">Marked as sent by</dt>
-              <dd>{state.sent_at ? `${state.sent_by ?? "Not recorded"}, ${new Date(state.sent_at).toLocaleString()} (sent is not paid)` : "Not sent"}</dd>
+              <dd>{state.sent_at ? `${state.sent_by ?? "Not recorded"}, ${runTime(state.sent_at)} (sent is not paid)` : "Not sent"}</dd>
               <dt className="text-muted-foreground">Totals by currency</dt>
               <dd className="tabular-nums" data-testid="run-totals">{payrollTotalsText(state.totals)}{onHoldNote(affected)}</dd>
             </dl>
@@ -207,7 +211,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
                   {state.history.filter((h) => h.decision !== "pending").map((h, n) => (
                     <li key={n}>
                       {h.step === "finance" ? "Finance check" : h.step === "executive" ? "Final approval" : h.step}: {h.decision === "approved" ? (h.step === "finance" ? "checked and forwarded" : "approved") : h.decision === "rejected" ? "returned" : h.decision} by {h.person ?? "a person not recorded"}
-                      {h.decided_at ? `, ${new Date(h.decided_at).toLocaleString()}` : ""}
+                      {h.decided_at ? `, ${runTime(h.decided_at)}` : ""}
                       {h.reason ? <span className="block text-muted-foreground">Reason: {h.reason}</span> : null}
                     </li>
                   ))}
@@ -495,7 +499,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
             ) : (
               <ul className="text-sm text-muted-foreground">
                 {(exportsMade ?? []).map((x) => (
-                  <li key={x.version}>Version {x.version}: downloaded {new Date(x.exported_at).toLocaleString()} ({x.run_state === "sent" ? "run marked as sent" : "run approved"})</li>
+                  <li key={x.version}>Version {x.version}: downloaded {runTime(x.exported_at)} ({x.run_state === "sent" ? "run marked as sent" : "run approved"})</li>
                 ))}
               </ul>
             )}

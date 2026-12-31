@@ -205,9 +205,10 @@ export default async function EmployeeDetailPage({
         </Alert>
       ) : null}
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">
+      <div className="os-surface os-identity flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4 sm:px-6 sm:py-5">
+        <span className="os-identity-mark" aria-hidden>{`${employee.first_name.charAt(0)}${employee.last_name.charAt(0)}`.toUpperCase()}</span>
+        <div className="min-w-0 flex-1 basis-56">
+          <h1 className="break-words text-2xl font-semibold sm:text-3xl">
             {employee.first_name} {employee.last_name}
           </h1>
           <p className="text-muted-foreground" data-testid="profile-subtitle">

@@ -13,6 +13,7 @@ import { todayIso } from "@/lib/projects/format";
 import type { SiteActivityRead } from "@/lib/projects/phase2/model";
 import { createClient } from "@/lib/supabase/server";
 import { RememberList } from "@/components/workspace/list-memory";
+import { logServerError } from "@/lib/log";
 
 export const metadata = { title: "Project calendar" };
 
@@ -21,6 +22,12 @@ const MY_KINDS = [
   // Opt-in: every dated site activity of the companies you hold a Projects grant for, with the same words the Site schedule uses.
   { id: "site_activity", label: "Site activities" },
 ];
+
+/** A failed read is logged with its detail and said in plain words; the database's own message is never shown. */
+function failRead(what: "my calendar" | "company calendar" | "site activities", cause: unknown): string {
+  logServerError({ route: "/projects/calendar", operation: `load ${what}` }, cause);
+  return what === "site activities" ? "Site activities could not be loaded. Reload to try again." : "The calendar could not be loaded. Reload to try again.";
+}
 
 export default async function ProjectsCalendarPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
@@ -33,7 +40,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
   const companyIds = [...new Set([...ctx.grants.map((g) => g.companyId), ...directory.map((d) => d.company_id)])];
   const scopeRaw = Array.isArray(sp.scope) ? sp.scope[0] : sp.scope;
   const scope: "mine" | "company" = hasGrants && scopeRaw !== "company" ? "mine" : "company";
-  const params = parseCalendarParams(sp, today, scope === "mine" ? MY_KINDS.map((k) => k.id) : undefined);
+  const params = parseCalendarParams(sp, today, scope === "mine" ? MY_KINDS.map((k) => k.id) : undefined, "week");
   const companyRaw = Array.isArray(sp.company) ? sp.company[0] : sp.company;
   const companyId = companyIds.includes(companyRaw ?? "") ? (companyRaw as string) : companyIds[0];
   const keep: Record<string, string> = { scope, ...(scope === "company" && companyId ? { company: companyId } : {}) };
@@ -44,25 +51,25 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
   let entries = [] as ReturnType<typeof mapMyRows>;
   if (scope === "mine") {
     const { data, error: e } = await supabase.rpc("proj_my_calendar", { p_from: range.from, p_to: range.to, p_view_tz: params.tz });
-    if (e) error = e.message;
+    if (e) error = failRead("my calendar", e);
     entries = filterKinds(mapMyRows(data ?? []), params.kinds);
     // Site activities are read only when asked for (the filter), once per company, never for everything by default.
     if (params.kinds.includes("site_activity")) {
       const reads = await Promise.all(ctx.grants.map((g) => g.companyId).filter((c, i, a) => a.indexOf(c) === i).map((cid) => supabase.rpc("proj_site_activities_read", { p_company_id: cid, p_limit: 300 })));
       const acts: SiteActivityRead[] = [];
       for (const r of reads) {
-        if (r.error) { if (!error) error = `site activities: ${r.error.message}`; continue; }
+        if (r.error) { const said = failRead("site activities", r.error); if (!error) error = said; continue; }
         if (Array.isArray(r.data)) acts.push(...(r.data as unknown as SiteActivityRead[]));
       }
       entries = [...entries, ...mapSiteActivities(acts, range.from, range.to)];
     }
   } else if (companyId) {
     const { data, error: e } = await supabase.rpc("proj_company_calendar", { p_company_id: companyId, p_from: range.from, p_to: range.to });
-    if (e) error = e.message;
+    if (e) error = failRead("company calendar", e);
     entries = mapCompanyRows(data ?? []);
   }
   const visible = visibleRange(params.view, params.date);
-  const tabClass = (on: boolean) => `rounded-t-md border-b-2 px-3 py-2 text-sm font-medium ${on ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`;
+  const tabClass = "os-switch";
   const base = { view: params.view, date: params.date, tz: params.tz === "Asia/Dubai" ? null : params.tz };
 
   return (
@@ -72,9 +79,9 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
         <p><strong>My calendar:</strong> deadlines, reviews, milestones and site bookings that are yours. Tick Site activities to add the dated setup, show and dismantling activities of your companies; each opens its row in the Site schedule. On a phone, Agenda lists the days one under the other.</p>
         <p className="mt-1.5"><strong>Company calendar:</strong> the company&apos;s project dates at summary level only: reference, name, status and the start and end dates. Milestones, tasks and bookings are not shown there.{hasGrants ? "" : " People who are only linked to a project as Sales see just their own projects."}</p>
       </>} />
-      <nav aria-label="Calendar scope" className="-mx-1 flex gap-1 overflow-x-auto border-b border-border pb-px">
-        {hasGrants ? <Link href={calendarHref("/projects/calendar", { ...base, scope: "mine", kind: params.kinds })} aria-current={scope === "mine" ? "page" : undefined} className={tabClass(scope === "mine")}>My calendar</Link> : null}
-        <Link href={calendarHref("/projects/calendar", { ...base, scope: "company", company: companyId })} aria-current={scope === "company" ? "page" : undefined} className={tabClass(scope === "company")}>Company calendar</Link>
+      <nav aria-label="Calendar scope" className="os-switches os-tabs max-w-full overflow-x-auto">
+        {hasGrants ? <Link href={calendarHref("/projects/calendar", { ...base, scope: "mine", kind: params.kinds })} aria-current={scope === "mine" ? "page" : undefined} data-active={scope === "mine" ? "true" : undefined} className={tabClass}>My calendar</Link> : null}
+        <Link href={calendarHref("/projects/calendar", { ...base, scope: "company", company: companyId })} aria-current={scope === "company" ? "page" : undefined} data-active={scope === "company" ? "true" : undefined} className={tabClass}>Company calendar</Link>
       </nav>
       {scope === "company" && companyIds.length > 1 ? (
         <form method="get" action="/projects/calendar" className="flex flex-wrap items-end gap-2">
@@ -87,7 +94,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
           <Button type="submit" variant="outline" size="sm">Show</Button>
         </form>
       ) : null}
-      {error ? <Alert variant="destructive" role="alert">The calendar could not be loaded: {error}</Alert> : null}
+      {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       {!companyId && scope === "company" ? (
         <Alert role="status">There is no company to show.</Alert>
       ) : (

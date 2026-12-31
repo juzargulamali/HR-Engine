@@ -70,12 +70,12 @@ function ErrorRow({ error }: { error: AttentionError }) {
  * or how long, and links to where it is handled. A part that could not be loaded is its own error row. "Also open" is information that is not an action
  * (not counted). "Waiting on others" is what the person submitted themselves, still with someone else: never counted as something for them to do.
  */
-export function DecisionsCard({ attention, other = [], waiting = [] }: { attention: Attention; other?: readonly ActionItem[]; waiting?: readonly ActionItem[] }) {
+export function DecisionsCard({ attention, other = [], waiting = [], showHeadline = true }: { attention: Attention; other?: readonly ActionItem[]; waiting?: readonly ActionItem[]; /** Off where the same sentence is already on screen just above (My Day). */ showHeadline?: boolean }) {
   const { items, errors } = attention;
   const empty = items.length === 0 && errors.length === 0;
   return (
     <MyDayCard id={ATTENTION_LIST_ID} title="Needs me" tone={items.length > 0 ? "warm" : undefined} label="Needs me" actions={items.length > 0 ? <span className="os-badge" data-tone="amber">{items.length}</span> : undefined}>
-      <p className="mb-2 text-sm text-muted-foreground" data-attention-headline>{attention.headline.text}</p>
+      {showHeadline ? <p className="mb-2 text-sm text-muted-foreground" data-attention-headline>{attention.headline.text}</p> : null}
       {empty ? (
         <p className="flex items-start gap-2.5 text-sm text-muted-foreground"><CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-[hsl(var(--os-green))]" aria-hidden />Anything that needs you will be listed here.</p>
       ) : (
