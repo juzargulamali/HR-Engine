@@ -7,7 +7,7 @@ import { failing, fakeSupabase, row, rows, type FakeResult } from "@/test/fake-s
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/leave", redirect: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/leave", useSearchParams: () => new URLSearchParams(), redirect: vi.fn() }));
 vi.mock("./cancel-request-button", () => ({ CancelRequestButton: () => null }));
 
 let tables: Record<string, FakeResult | (() => FakeResult)> = {};

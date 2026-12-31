@@ -1,3 +1,4 @@
+import { FilterForm, FilterLink, FilterResults, FilterScope } from "@/components/workspace/filter-form";
 import { dateText } from "@/lib/projects/format";
 import { LoadError } from "@/components/workspace/states";
 import Link from "next/link";
@@ -236,7 +237,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
           <CardTitle>My requests</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form method="get" className="flex flex-wrap items-end gap-3">
+          <FilterScope>
+          <FilterForm values={{ status }} className="flex flex-wrap items-end gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="status">Status</Label>
               <Select id="status" name="status" defaultValue={status}>
@@ -252,11 +254,12 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
               Apply
             </button>
             {status ? (
-              <Link href="/leave" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+              <FilterLink href="/leave" className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
                 Reset
-              </Link>
+              </FilterLink>
             ) : null}
-          </form>
+          </FilterForm>
+          <FilterResults of={status}>
           {requestsFailed ? <LoadError what="your leave requests" retryHref="/leave" note="This is a problem loading the information, not an empty history." /> : (
           <Table stack>
             <TableHeader>
@@ -362,6 +365,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
             </TableBody>
           </Table>
           )}
+          </FilterResults>
+          </FilterScope>
         </CardContent>
       </Card>
 

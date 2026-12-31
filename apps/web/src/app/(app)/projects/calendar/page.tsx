@@ -1,3 +1,4 @@
+import { FilterForm, FilterResults, FilterScope } from "@/components/workspace/filter-form";
 import { LinkPending } from "@/components/workspace/link-pending";
 import Link from "next/link";
 import { Alert } from "@/components/ui/alert";
@@ -74,6 +75,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
   const base = { view: params.view, date: params.date, tz: params.tz === "Asia/Dubai" ? null : params.tz };
 
   return (
+    <FilterScope>
     <div className="space-y-5">
       <RememberList section="calendar" />
       <PageTitle title="Calendar" hint={<>
@@ -85,7 +87,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
         <Link href={calendarHref("/projects/calendar", { ...base, scope: "company", company: companyId })} aria-current={scope === "company" ? "page" : undefined} data-active={scope === "company" ? "true" : undefined} className={tabClass}>Company calendar<LinkPending /></Link>
       </nav>
       {scope === "company" && companyIds.length > 1 ? (
-        <form method="get" action="/projects/calendar" className="flex flex-wrap items-end gap-2">
+        <FilterForm values={{ company: companyId ?? "" }} action="/projects/calendar" className="flex flex-wrap items-end gap-2">
           <input type="hidden" name="scope" value="company" />
           <input type="hidden" name="view" value={params.view} />
           <input type="hidden" name="date" value={params.date} />
@@ -93,7 +95,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
             <Select name="company" defaultValue={companyId} className="w-64">{companyIds.map((id) => <option key={id} value={id}>{ctx.companyName(id) === COMPANY_NOT_SHOWN ? "Company" : ctx.companyName(id)}</option>)}</Select>
           </label>
           <Button type="submit" variant="outline" size="sm">Show</Button>
-        </form>
+        </FilterForm>
       ) : null}
       {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
       {!companyId && scope === "company" ? (
@@ -106,12 +108,13 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
             emptyText={scope === "mine" ? "You have no deadlines, reviews, milestones or site bookings in this period. Tick Site activities to add the dated site activities of your companies." : "No project in your view starts or runs in this period."}
           />
           {scope === "company" && entries.length > 0 ? (
-            <Panel title="Project spans" hint="A drawing of the same dates, for a quick overall picture. The agenda above has the dates in words.">
+            <FilterResults of={companyId ?? ""}><Panel title="Project spans" hint="A drawing of the same dates, for a quick overall picture. The agenda above has the dates in words.">
               <SpanBars entries={entries.filter((e) => (e.endDate ?? e.onDate ?? "") >= visible.from && (e.onDate ?? "") <= visible.to)} label="Project spans in the visible period" />
-            </Panel>
+            </Panel></FilterResults>
           ) : null}
         </>
       )}
     </div>
+    </FilterScope>
   );
 }

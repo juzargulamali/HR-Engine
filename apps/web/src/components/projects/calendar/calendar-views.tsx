@@ -1,3 +1,4 @@
+import { FilterForm, FilterResults, FilterScope } from "@/components/workspace/filter-form";
 import { LinkPending } from "@/components/workspace/link-pending";
 import { InfoHint } from "@/components/ui/info-hint";
 import Link from "next/link";
@@ -74,7 +75,7 @@ export function CalendarToolbar(p: CalendarProps) {
         <label htmlFor="calendar-filters" className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-md border border-input px-3 text-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring md:hidden">
           <span>Filters: <span className="font-semibold">{chosenWords(p)}</span></span><ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
         </label>
-        <form method="get" action={p.basePath} className="flex flex-wrap items-end gap-3 max-md:mt-3 max-md:hidden max-md:peer-checked:flex">
+        <FilterForm values={{ tz: p.params.tz, kind: p.params.kinds }} action={p.basePath} className="flex flex-wrap items-end gap-3 max-md:mt-3 max-md:hidden max-md:peer-checked:flex">
           {Object.entries(p.keep ?? {}).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <input type="hidden" name="view" value={p.params.view} />
           <input type="hidden" name="date" value={p.params.date} />
@@ -97,7 +98,7 @@ export function CalendarToolbar(p: CalendarProps) {
             </fieldset>
           ) : null}
           <Button type="submit" variant="outline" size="sm">Apply</Button>
-        </form>
+        </FilterForm>
         </div>
       ) : null}
     </div>
@@ -208,8 +209,10 @@ function WeekGrid(p: CalendarProps) {
 export function CalendarShell(p: CalendarProps & { emptyText: string }) {
   const { from, to } = visibleRange(p.params.view, p.params.date);
   return (
+    <FilterScope>
     <div className="space-y-4">
       <CalendarToolbar {...p} />
+      <FilterResults of={JSON.stringify([p.keep, p.params])} className="space-y-4">
       {p.params.view === "month" ? (
         <>
           <MonthGrid {...p} />
@@ -220,7 +223,9 @@ export function CalendarShell(p: CalendarProps & { emptyText: string }) {
       ) : (
         <AgendaView entries={p.entries} from={from} to={to} viewTz={p.params.tz} showProject={p.showProject} today={p.today} emptyText={p.emptyText} />
       )}
+      </FilterResults>
     </div>
+    </FilterScope>
   );
 }
 
