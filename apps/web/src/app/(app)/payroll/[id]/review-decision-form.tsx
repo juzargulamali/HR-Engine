@@ -1,5 +1,7 @@
 "use client";
 
+import { FigureField } from "@/components/payroll/figures";
+
 import { useActionState } from "react";
 import { recordPayrollReviewDecision, type ReviewDecisionState } from "@/lib/actions/payroll";
 import { Button } from "@/components/ui/button";
@@ -39,22 +41,22 @@ export function ReviewDecisionForm({ runId, employeeId, currency, decided, canSp
         ) : null}
       </fieldset>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
+        <FigureField><div className="space-y-1.5">
           <Label htmlFor={id("amount")}>Amount{currency ? ` (${currency})` : ""}</Label>
           <Input id={id("amount")} name="amount" type="number" step="0.01" min="0.01" defaultValue={start.amount} />
           <p className="text-sm text-muted-foreground">Only for &quot;Pay this amount&quot;. Nothing is calculated for you.</p>
-        </div>
+        </div></FigureField>
         <div className="space-y-1.5">
           <Label htmlFor={id("reason")}>Reason</Label>
           <Input id={id("reason")} name="reason" required minLength={3} defaultValue={start.reason} placeholder="How the amount was worked out, or why there is no line" />
         </div>
       </div>
       {canSplit ? (
-        <div className="space-y-1.5">
+        <FigureField><div className="space-y-1.5">
           <Label htmlFor={id("stipend")}>Stipend part{currency ? ` (${currency})` : ""}</Label>
           <Input id={id("stipend")} name="stipend" type="number" step="0.01" min="0.01" defaultValue={start.stipend ?? ""} />
           <p className="text-sm text-muted-foreground">Only for the two-part choice. The amount above is then the salary part.</p>
-        </div>
+        </div></FigureField>
       ) : null}
       {state.error ? <Alert variant="destructive">{state.error}</Alert> : null}
       {state.saved && !state.error ? <p role="status" className="text-sm text-muted-foreground">Decision recorded.</p> : null}

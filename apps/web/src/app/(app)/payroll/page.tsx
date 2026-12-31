@@ -1,3 +1,9 @@
+import { buttonVariants } from "@/components/ui/button";
+import { RunStepper } from "./[id]/run-stepper";
+import { parsePayrollRunState, payrollStageWords, type PayrollRunState } from "@/lib/payroll/run-state";
+import { figure } from "@/lib/payroll/breakdown";
+import { NetFigures } from "@/components/payroll/net-figures";
+import { FiguresToggle, Money } from "@/components/payroll/figures";
 import Link from "next/link";
 import { resolveCountryTimeZone } from "@enginious-hr/domain";
 import { momentDateText } from "@/lib/format/business-date";
@@ -37,6 +43,10 @@ const STATUS_WORDS: Record<string, string> = {
   approved: "approved",
   rejected: "returned",
 };
+
+/** How many of the newest runs show their figures in the list; older ones are read when opened. */
+const RUNS_WITH_FIGURES = 6;
+const periodWords = (month: number, year: number) => new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1)));
 
 export default async function PayrollPage({ searchParams }: { searchParams?: Promise<{ company?: string }> } = {}) {
   const session = await getCurrentSession();
@@ -80,22 +90,49 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
     .order("period_month", { ascending: false });
 
   const payReviews = await loadPayReviews(supabase, company.id);
+  // The net per currency of the newest runs, as the database records it (payroll_run_state): the same figures the run itself shows. An answer that cannot be read is said, never shown as zero.
+  const figures = new Map<string, PayrollRunState | null>(await Promise.all((runsError ? [] : (runs ?? []).slice(0, RUNS_WITH_FIGURES)).map(async (r) => {
+    const { data, error } = await supabase.rpc("payroll_run_state", { p_run_id: r.id });
+    return [r.id, error ? null : parsePayrollRunState(data)] as [string, PayrollRunState | null];
+  })));
+  // A run holding leave encashment in days has a total that leaves those days out: it is marked partial. If that cannot be checked, the list says so.
+  const shownIds = [...figures.keys()];
+  const { data: heldLines, error: heldError } = shownIds.length === 0 ? { data: [], error: null } : await supabase.from("payroll_export_lines").select("run_id").in("run_id", shownIds).or("component_code.eq.leave_encashment,source_reference_type.eq.leave_ledger");
+  const held = new Set((heldLines ?? []).map((l) => l.run_id));
+  const latest = runsError ? undefined : (runs ?? [])[0];
+  const latestState = latest ? figures.get(latest.id) ?? null : null;
 
   return (
     <div className="space-y-6">
       <RememberList section="payroll" />
       <div>
         <h1 className="text-2xl font-semibold">Payroll runs: {company.legal_name}</h1>
-        <p className="max-w-3xl text-muted-foreground">
-          HR prepares and submits each run, one Finance person checks and forwards it, and either the CEO or the CTO gives the one final
-          approval, whatever the amount. Finance then has the payment made outside the app and marks the run as sent. Once a run is
-          approved, a reconciliation file (CSV) can be downloaded from the run. It is for checking, it is not a bank file, and neither the file nor &quot;sent&quot; shows
-          that anyone was paid.
-        </p>
       </div>
 
-      <CompanyChooser companies={viewable} selectedId={company.id} basePath="/payroll" remember={remember} />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <CompanyChooser companies={viewable} selectedId={company.id} basePath="/payroll" remember={remember} />
+        <FiguresToggle />
+      </div>
       {refused ? <CompanyNotice refused shown={company.legal_name} what="its payroll runs" /> : null}
+
+      {latest ? (
+        latestState ? (
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]" data-testid="latest-run">
+            <Card>
+              <CardHeader><CardTitle className="text-base">Net on the {periodWords(latest.period_month, latest.period_year)} run</CardTitle></CardHeader>
+              <CardContent><NetFigures totals={latestState.totals} affected={held.has(latest.id)} /></CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle className="text-base">Where it stands: {payrollStageWords(latestState).owner}</CardTitle></CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <RunStepper state={latestState} />
+                <p className="font-medium">{payrollStageWords(latestState).next}</p>
+                <Link className={buttonVariants({ size: "sm" })} href={`/payroll/${latest.id}`}>Open the run</Link>
+              </CardContent>
+            </Card>
+          </div>
+        ) : <LoadError what="the figures of the newest run" retryHref={`/payroll?company=${company.id}`} note="No total is shown: it is not zero, it could not be read. The list below is complete." />
+      ) : null}
 
       {canPrepare ? (
         <Card className="max-w-md">
@@ -119,12 +156,14 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
           <CardTitle>Runs</CardTitle>
         </CardHeader>
         <CardContent>
+          {heldError ? <p className="mb-2 text-sm text-muted-foreground">Whether any total leaves out leave encashment recorded in days could not be checked. Open a run before relying on its total.</p> : null}
           {runsError ? <LoadError what="the payroll runs" retryHref={`/payroll?company=${company.id}`} /> : (
           <Table stack>
             <TableHeader>
               <TableRow>
                 <TableHead>Period</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Net by currency</TableHead>
                 <TableHead>Marked as sent</TableHead>
               </TableRow>
             </TableHeader>
@@ -139,12 +178,15 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[r.status] ?? "outline"}>{STATUS_WORDS[r.status] ?? r.status.replace(/_/g, " ")}</Badge>
                   </TableCell>
+                  <TableCell className="tabular-nums" data-testid={`run-net-${r.id}`}>
+                    {!figures.has(r.id) ? <span className="text-muted-foreground">Open the run</span> : !figures.get(r.id) ? <span className="text-muted-foreground">Could not load</span> : figures.get(r.id)!.totals.length === 0 ? <span className="text-muted-foreground">No money lines</span> : <><Money>{figures.get(r.id)!.totals.map((t) => `${t.currency} ${figure(t.total)}`).join(" · ")}</Money>{held.has(r.id) ? <span className="text-muted-foreground"> (partial: leave days left out)</span> : null}</>}
+                  </TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">{momentDateText(r.sent_at, resolveCountryTimeZone(company.country_code))}</TableCell>
                 </ClickableRow>
               ))}
               {(runs ?? []).length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={3}>
+                  <TableCell colSpan={4}>
                     <EmptyState dense title={`No payroll runs yet for ${company.legal_name}.`} />
                   </TableCell>
                 </TableRow>
@@ -154,6 +196,14 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
           )}
         </CardContent>
       </Card>
+
+      {/* How a run moves: read once, so it follows the figures and the list. */}
+        <p className="max-w-3xl text-sm text-muted-foreground">
+          HR prepares and submits each run, one Finance person checks and forwards it, and either the CEO or the CTO gives the one final
+          approval, whatever the amount. Finance then has the payment made outside the app and marks the run as sent. Once a run is
+          approved, a reconciliation file (CSV) can be downloaded from the run. It is for checking, it is not a bank file, and neither the file nor &quot;sent&quot; shows
+          that anyone was paid.
+        </p>
     </div>
   );
 }

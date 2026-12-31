@@ -1,3 +1,4 @@
+import { Money } from "@/components/payroll/figures";
 import { createClient } from "@/lib/supabase/server";
 import { momentDateText } from "@/lib/format/business-date";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -55,12 +56,12 @@ export async function FirstSalarySection({ runId, timeZone = "Asia/Dubai" }: { r
 }
 
 function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: string; split: SalarySplit; sent: boolean }) {
-  const money = (n: number | null) => `${split.currency} ${n ?? 0}`;
+  const money = (n: number | null) => <Money>{`${split.currency} ${n ?? 0}`}</Money>;
   return (
     <div className="space-y-2" data-testid="salary-split">
-      <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? `, allowances ${money(split.allowance_total)}` : ""}.</p>
+      <p>{(split.employments ?? 2) > 2 ? "More than two employments" : "Two employments"} in this month: one from {split.earlier_from} to {split.earlier_to}, the next from {split.new_from}{split.new_is_current === false ? ` to ${split.new_to}` : ""}. On this run: salary {money(split.basic_total)}{Number(split.allowance_total) > 0 ? <>, allowances {money(split.allowance_total)}</> : null}.</p>
       {split.recorded ? (
-        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? ` (allowances: earlier ${money(split.earlier_allowance)}, later ${money(Number(split.allowance_total) - Number(split.earlier_allowance))})` : ""}. {split.note}</p>
+        <p>Recorded by {split.recorded_by}: earlier employment {money(split.earlier_basic)}, {laterWords(split)} {money(Number(split.basic_total) - Number(split.earlier_basic))}{Number(split.allowance_total) > 0 ? <> (allowances: earlier {money(split.earlier_allowance)}, later {money(Number(split.allowance_total) - Number(split.earlier_allowance))})</> : null}. {split.note}</p>
       ) : (
         <p role="status">{split.outdated ? "The amounts or dates changed after the split was recorded, so record it again." : "Finance has to record how much of this belongs to each employment before anything is checked."}</p>
       )}
@@ -80,11 +81,11 @@ function Check({ runId, row: r, timeZone }: { runId: string; row: CheckableSalar
     <>
             <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted-foreground">Monthly salary on record</dt>
-              <dd>{r.terms.currency} {r.terms.base_salary}, from {r.terms.effective_from}</dd>
+              <dd><Money>{`${r.terms.currency} ${r.terms.base_salary}`}</Money>, from {r.terms.effective_from}</dd>
               <dt className="text-muted-foreground">Allowances on record</dt>
-              <dd>{Object.entries(r.terms.allowances).map(([k, v]) => `${k} ${r.terms.currency} ${v}`).join(", ") || "None"}</dd>
+              <dd><Money>{Object.entries(r.terms.allowances).map(([k, v]) => `${k} ${r.terms.currency} ${v}`).join(", ") || "None"}</Money></dd>
               <dt className="text-muted-foreground">On this run</dt>
-              <dd>Salary {r.terms.currency} {r.terms.basic_line}; allowances {r.terms.currency} {r.terms.allowance_line}</dd>
+              <dd><Money>{`Salary ${r.terms.currency} ${r.terms.basic_line}; allowances ${r.terms.currency} ${r.terms.allowance_line}`}</Money></dd>
               <dt className="text-muted-foreground">Contract</dt>
               <dd>{r.terms.contract_version === null ? "No current contract on record" : `${(r.terms.contract_type ?? "").replace(/_/g, " ")}, version ${r.terms.contract_version}, from ${r.terms.contract_start}`}</dd>
               <dt className="text-muted-foreground">Pay record entered by</dt>

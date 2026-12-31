@@ -1,5 +1,7 @@
 "use client";
 
+import { Money } from "@/components/payroll/figures";
+
 import { momentDateText } from "@/lib/format/business-date";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -71,7 +73,7 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone =
         ) : null}
         <p data-testid="exception-figures">
           <span className="font-medium">Approved figures: </span>
-          {view.approved.currencyTotals.length === 0 ? "no money lines" : view.approved.currencyTotals.map((t) => `${t.currency} ${total(t.total)} (${t.people} ${t.people === 1 ? "person" : "people"}, ${t.lines} ${t.lines === 1 ? "line" : "lines"})`).join(" · ")}
+          <Money>{view.approved.currencyTotals.length === 0 ? "no money lines" : view.approved.currencyTotals.map((t) => `${t.currency} ${total(t.total)} (${t.people} ${t.people === 1 ? "person" : "people"}, ${t.lines} ${t.lines === 1 ? "line" : "lines"})`).join(" · ")}</Money>
         </p>
         {e ? (
           <div className="space-y-0.5" data-testid="exception-record">

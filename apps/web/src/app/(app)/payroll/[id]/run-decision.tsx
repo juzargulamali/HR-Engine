@@ -28,6 +28,7 @@ export function RunDecision({
   changedAfterCheck,
   materialChanges,
   onHold,
+  totalsText,
 }: {
   runId: string;
   /** False when the step is no longer this person's to decide (somebody decided it, or it moved on). The card then shows only what it last said. */
@@ -47,6 +48,8 @@ export function RunDecision({
   /** People whose records changed, in a way that affects this period, since the lines were checked. */
   materialChanges: number;
   onHold: boolean;
+  /** The recorded net per currency, always readable here: what is being decided is never hidden from the person deciding. */
+  totalsText?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -122,6 +125,7 @@ export function RunDecision({
                 ? "Check the figures, allowances, deductions, claims and the cases above. Forwarding sends exactly the figures on this page to the CEO and the CTO. No second Finance signature is needed."
                 : "You are approving exactly the figures on this page, as Finance checked them. One approval is final: the CEO or the CTO, whoever decides first."}
             </p>
+            {totalsText ? <p className="text-sm font-medium tabular-nums" data-testid="decision-figures">On this run: {totalsText}</p> : null}
             {!canApprove && blockedBecause ? (
               <Alert data-testid="decision-conflict">
                 <strong>You can return this run, but not {isFinance ? "give its Finance check" : "approve it"}:</strong> {blockedBecause}. {alternates ?? ""}
