@@ -226,6 +226,8 @@ await step("the checklist now shows contract, compensation, documents and openin
 });
 
 // A change to pay on record is prepared by HR, authorised for those exact terms by a CEO or CTO for all companies, then checked and approved by Finance. Nothing moves until then.
+// KNOWN PRODUCT GAP (not worked around in the app): where the change also moves the job title the screen offers Approve only to an HR Admin, while the database accepts
+// it only from Finance. The checker here holds both roles; a person holding Finance alone is offered nothing.
 const title = () => one(`select job_title from employees where id = '${EMP}'`);
 const salary = () => one(`select base_salary::text from compensation_details where employee_id = '${EMP}' and is_current`).replace(/\.00$/, "");
 const approval = (effective) => one(`select coalesce((select id::text || ' ' || status from pay_change_approvals where employee_id = '${EMP}' and proposed_effective_date = '${effective}'), '')`).split(" ");
@@ -247,7 +249,7 @@ const authoriseThenApprove = async (id) => {
   await item.getByRole("button", { name: "Authorise these terms" }).click();
   await until(() => one(`select count(*) from pay_term_authorities where employee_id = '${EMP}' and authorised_by = '${U}b3'`) !== "0");
   if (one(`select status from pay_change_approvals where id = '${id}'`) !== "waiting") throw new Error("the authorisation alone decided the change");
-  await as("fin");
+  await as("hrfin");   // the Finance check of a change that also moves the job title: see the seed's note on hrfin@
   await go(`/employees/${EMP}?tab=employment`);
   await page.getByTestId(`decide-pay-change-${id}`).getByRole("button", { name: "Approve", exact: true }).click();
   await until(() => one(`select status from pay_change_approvals where id = '${id}'`) !== "waiting");

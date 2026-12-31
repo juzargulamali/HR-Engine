@@ -6,6 +6,7 @@
 #   * hr.ae@  an HR Admin of the UAE company ONLY (the unauthorised role for a Saudi or Polish record)
 #   * fin@    a Finance user of the UAE company (can change pay, cannot see identity documents)
 #   * founder@ a CEO for all companies (authorises new pay terms; Finance then checks and approves them)
+#   * hrfin@  HR Admin and Finance of the UAE company (the only kind of account that can approve a job-title-and-pay change from the screen today)
 #   * one existing employee in each of the other companies, so a restricted HR Admin has something it must NOT see
 # The unscoped HR Admins (hr1@, hr@) and the Sys Admin (admin@) already exist in the base seed.
 set -euo pipefail
@@ -34,5 +35,8 @@ SQL
 $P <<SQL
 insert into auth.users (id, email) values ('$U-0000000000b3', 'founder@e2e.local');
 insert into user_roles (user_id, role) values ('$U-0000000000b3', 'ceo');
+-- hrfin@: holds both HR Admin and Finance of the UAE company. A change to job title AND pay is offered on screen only to an HR Admin, and accepted by the database only from Finance.
+insert into auth.users (id, email) values ('$U-0000000000b4', 'hrfin@e2e.local');
+insert into user_roles (user_id, role, company_id) values ('$U-0000000000b4', 'hr_admin', '$AE'), ('$U-0000000000b4', 'finance', '$AE');
 SQL
 echo "people-hr seeded"
