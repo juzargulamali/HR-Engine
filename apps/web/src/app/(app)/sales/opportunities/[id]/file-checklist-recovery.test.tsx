@@ -21,7 +21,7 @@ describe("checklist: interrupted add", () => {
     fireEvent.change(screen.getByLabelText("Document name"), { target: { value: "Final drawing" } });
     fireEvent.change(screen.getByLabelText("Document type"), { target: { value: "technical_drawing" } });
     fireEvent.click(screen.getByRole("button", { name: "Add to checklist" }));
-    expect((await screen.findByTestId("checklist-unconfirmed")).textContent).toMatch(/Final drawing.*may or may not have been recorded/);
+    expect((await screen.findByTestId("checklist-unconfirmed")).textContent).toMatch(/couldn’t confirm.*Final drawing|Final drawing.*(checking|couldn’t confirm)/);
     expect((screen.getByLabelText("Document name") as HTMLInputElement).value).toBe("Final drawing");
     expect((screen.getByLabelText("Document type") as HTMLSelectElement).value).toBe("technical_drawing");
     expect(add).toHaveBeenCalledTimes(1);

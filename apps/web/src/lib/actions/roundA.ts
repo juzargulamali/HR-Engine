@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { gapWaiting, parseAttendanceGaps } from "@/lib/roundA/data";
 import { plainMessage } from "@/lib/messages/plain";
+import { dateText } from "@/lib/projects/format";
 
 export type RoundAState = { error: string | null; done: string | null; stale?: boolean; conflict?: boolean };
 
@@ -55,6 +56,18 @@ export async function recordSalarySplit(_prev: RoundAState, form: FormData): Pro
   return answer(error, "Recorded. Any part that needs a first salary check is listed below.");
 }
 
+/** The database keeps one report per day. The words come from the report itself (read back), never from the refusal's text. */
+async function alreadyReported(db: Awaited<ReturnType<typeof createClient>>, workDate: string): Promise<string> {
+  const listed = await db.rpc("hr_attendance_gap_list");
+  // The list also holds reports the person reviews for others; their own are the ones with no one else's name to show, so match on the day and on `mine`.
+  const row = parseAttendanceGaps(listed.data)?.find((g) => g.work_date === workDate && g.mine === true && g.status !== "declined");
+  const day = dateText(workDate);
+  if (!row) return `You already reported ${day}. Your new details weren’t saved. Open Approvals to see that report.`;
+  const times = `${row.from_time.slice(0, 5)} to ${row.to_time.slice(0, 5)}`;
+  if (row.status === "recorded") return `You already reported ${day}, ${times}, and HR has recorded it. Your new details weren’t saved. If it’s wrong, open Approvals, Changes to records, and use “Something is wrong?”, or ask HR.`;
+  return `You already have an open report for ${day}, ${times}. Your new details weren’t saved. ${gapWaiting(row)}. To change it, ask them to note what’s different; HR can then decline it and you report the day again.`;
+}
+
 export async function reportAttendanceGap(_prev: RoundAState, form: FormData): Promise<RoundAState> {
   const time = z.string().regex(/^\d{2}:\d{2}$/);
   const parsed = z.object({ workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), from: time, to: time, workMode: z.enum(["office", "wfh", "site_work", "client_meeting", "business_travel"]), projectId: z.union([id, z.literal("")]).optional(), facts: z.string().trim().min(3).max(1000) }).safeParse(Object.fromEntries(form));
@@ -62,6 +75,7 @@ export async function reportAttendanceGap(_prev: RoundAState, form: FormData): P
   const d = parsed.data;
   const db = await createClient();
   const { data, error } = await db.rpc("hr_attendance_gap_report", { p_work_date: d.workDate, p_from: d.from, p_to: d.to, p_work_mode: d.workMode, p_project_id: d.projectId || null, p_facts: d.facts });
+  if (error?.hint === "gap_already_reported") return { error: await alreadyReported(db, d.workDate), done: null, conflict: true };
   if (error) return answer(error, "");
   revalidatePath("/attendance-clock");
   const saved = isObj(data) ? data : {};

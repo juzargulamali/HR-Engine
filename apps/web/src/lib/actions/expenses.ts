@@ -121,7 +121,8 @@ export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
   let sha: string | null = null;
   if (d.receipt) {
     const stored = await storedUpload(d.receipt);
-    if (stored.error !== null) return { ...none, error: stored.error, startAgain: stored.startAgain };
+    // Nothing has been written yet at this point, so what is (and is not) saved is known.
+    if (stored.error !== null) return { ...none, error: `${stored.error} ${d.claimId ? "Your saved draft is unchanged." : "Nothing was saved this time."}`, startAgain: stored.startAgain };
     path = stored.path;
     sha = stored.sha;
   }
@@ -145,7 +146,13 @@ export async function saveExpense(raw: ExpenseInput): Promise<ExpenseResult> {
   if (!["draft", "returned"].includes(saved.data.stage)) { refresh(at.claimId); return { ...at, stage: saved.data.stage, error: null }; }
   const sent = await run<{ stage: string }>("expense_submit", { p_claim: at.claimId, p_version: at.version, p_duplicate_reason: d.duplicateReason ?? null });
   refresh(at.claimId);
-  if (!sent.data) return { ...at, stage: "draft", error: refusal(sent.error), duplicate: sent.error?.code === "23505" };
+  if (!sent.data) {
+    // The draft is confirmed saved (it was read back above); only the sending failed or went unanswered, and each is said as such.
+    const error = sent.error && databaseAnswered(sent.error)
+      ? `Saved as a draft, but not sent. ${plainMessage(sent.error.message, "Open the draft to check it, then send it.")}`
+      : "Saved as a draft. We couldn’t confirm that it was sent. Open it to check before sending it again.";
+    return { ...at, stage: "draft", error, duplicate: sent.error?.code === "23505" };
+  }
   return { ...at, stage: sent.data.stage, error: null };
 }
 

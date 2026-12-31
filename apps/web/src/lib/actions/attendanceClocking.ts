@@ -81,7 +81,7 @@ export async function clockIn(input: {
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  if (error) return { error: plainMessage(error.message) };
+  if (error) return { error: plainMessage(error.message, "We couldn’t clock you in. Reload to see whether you’re clocked in before trying again.") };
   return { error: null, at: await recordedTime(supabase, data, "clock_in_at") };
 }
 
@@ -122,7 +122,7 @@ export async function switchWorkSegment(input: {
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  return { error: error ? plainMessage(error.message) : null };
+  return { error: error ? plainMessage(error.message, "We couldn’t change your work mode. Reload to see your current work mode before trying again.") : null };
 }
 
 const clockOutSchema = z.object({ location: locationSchema });
@@ -147,7 +147,7 @@ export async function clockOut(input: {
   revalidatePath("/attendance-clock");
   revalidatePath("/");
   revalidatePath("/attendance");
-  if (error) return { error: plainMessage(error.message) };
+  if (error) return { error: plainMessage(error.message, "We couldn’t clock you out. Reload to see whether you’re still clocked in before trying again.") };
   return { error: null, at: await recordedTime(supabase, data, "clock_out_at") };
 }
 

@@ -62,7 +62,7 @@ export function LeaveChangesSection({ load }: { load: LeaveChangeLoad }) {
             <p className="text-sm text-muted-foreground">Approved leave the employee asks to cancel, move or partly return. It stays booked and charged until you decide; rejecting changes nothing.</p>
             <ul className="space-y-4">
               {toDecide.map((row) => (
-                <li key={row.change.id} id={`leave-change-${row.change.id}`} className="scroll-mt-16 space-y-3 rounded-md border p-3">
+                <li key={row.change.id} id={`leave-change-${row.change.id}`} data-actionable={!!row.change.approvalId || undefined} className="scroll-mt-16 space-y-3 rounded-md border p-3">
                   <Facts row={row} />
                   <p className="text-sm">{leaveChangeEffect(row.change)}</p>
                   {row.change.approvalId ? <DecideLeaveChange approvalId={row.change.approvalId} kind={row.change.kind} /> : null}
@@ -76,7 +76,7 @@ export function LeaveChangesSection({ load }: { load: LeaveChangeLoad }) {
             <p className="text-sm text-muted-foreground">For HR: these cannot move until HR does something. You do not approve or reject the change here.</p>
             <ul className="space-y-4">
               {forHr.map((row) => (
-                <li key={row.change.id} id={`leave-change-hr-${row.change.id}`} className="scroll-mt-16 space-y-3 rounded-md border p-3">
+                <li key={row.change.id} id={`leave-change-hr-${row.change.id}`} data-actionable className="scroll-mt-16 space-y-3 rounded-md border p-3">
                   <Facts row={row} />
                   {row.needs === "hr_reconciliation" ? (
                     <div className="space-y-2">

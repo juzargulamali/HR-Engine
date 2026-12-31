@@ -1,4 +1,6 @@
 import { LifecycleForm, type Field } from "@/components/hr/lifecycle-form";
+import { resolveCountryTimeZone } from "@enginious-hr/domain";
+import { momentDateText } from "@/lib/format/business-date";
 import { createClient } from "@/lib/supabase/server";
 import { notInstalled } from "@/lib/hr/lifecycle";
 import { longDate } from "@/lib/hr/exit";
@@ -50,7 +52,7 @@ const termFields = (t?: Term): Field[] => [
  * Internship terms and the decisions about them (rows 109 and 110). Shown to the intern, their supervisor, HR, Finance and the executives of the company; each sees only what the
  * database gives them (no stipend or HR reason reaches a supervisor). A failed read says so.
  */
-export async function InternshipSection({ employeeId, isIntern }: { employeeId: string; isIntern: boolean }) {
+export async function InternshipSection({ employeeId, isIntern, countryCode }: { employeeId: string; isIntern: boolean; countryCode?: string | null }) {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("ic_view" as never, { p_employee_id: employeeId } as never);
   if (error) {
@@ -207,7 +209,7 @@ export async function InternshipSection({ employeeId, isIntern }: { employeeId: 
           <details>
             <summary className="min-h-11 cursor-pointer text-accent">History ({v.terms.length} version{v.terms.length === 1 ? "" : "s"} of the terms)</summary>
             <ul className="mt-2 space-y-1 text-muted-foreground">
-              {v.events.map((x, i) => <li key={i}>{new Date(x.at).toLocaleDateString("en-GB")}: {x.kind.replace(/_/g, " ")}{x.by ? ` by ${x.by}` : ""}{x.note ? `. ${x.note}` : ""}</li>)}
+              {v.events.map((x, i) => <li key={i}>{momentDateText(x.at, resolveCountryTimeZone(countryCode))}: {x.kind.replace(/_/g, " ")}{x.by ? ` by ${x.by}` : ""}{x.note ? `. ${x.note}` : ""}</li>)}
               {v.terms.map((x) => <li key={x.id}>Version {x.version}: {longDate(x.start_date)} to {longDate(x.end_date)}, {STATUS[x.status].toLowerCase()}{x.reason ? `. ${x.reason}` : ""}</li>)}
             </ul>
           </details>

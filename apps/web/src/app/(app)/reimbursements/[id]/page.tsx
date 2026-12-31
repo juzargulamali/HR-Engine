@@ -1,4 +1,5 @@
 import { DocumentLinkButton } from "../../employees/[id]/document-link-button";
+import { viewerTimeZone } from "@/lib/format/business-date";
 import Link from "next/link";
 import { claimAmount } from "@/lib/format/claim-amount";
 import { notFound } from "next/navigation";
@@ -58,7 +59,7 @@ export default async function ClaimDetailPage({ params }: { params: Promise<{ id
   let payrollText: string | null = null;
   if (claim.status === "approved") {
     const { data: pos, error: posError } = await supabase.rpc("claim_payroll_positions", { p_claim_ids: [claim.id] });
-    payrollText = claimPayrollText(((pos ?? []) as ClaimPosition[])[0], Boolean(posError));
+    payrollText = claimPayrollText(((pos ?? []) as ClaimPosition[])[0], Boolean(posError), await viewerTimeZone(supabase, claim.employee_id));
   }
 
   const jobsRead = isOwner && isDraft ? await expenseRpc(supabase, "expense_jobs", { p_query: null }) : { data: [], error: null };

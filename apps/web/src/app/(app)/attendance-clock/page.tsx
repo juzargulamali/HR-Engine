@@ -221,6 +221,7 @@ export default async function AttendanceClockPage() {
           <ClockControls
             isClockedIn={!!openSession}
             currentWorkMode={openSegment?.work_mode ?? null}
+            since={openSession?.clock_in_at ?? null}
             colleagues={colleagues}
             timeZone={timeZone}
           />

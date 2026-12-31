@@ -4,6 +4,8 @@
  * not load); nothing is assumed.
  */
 
+import { momentDateText } from "@/lib/format/business-date";
+
 export interface LeaveWaitingStep {
   approvalId: string;
   state: "with_reviewer" | "needs_reassignment";
@@ -242,7 +244,7 @@ const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
  * The lines shown under a waiting request's status, for the person who sent it ("requester") or for the person deciding it ("reviewer").
  * Only what is still in the way is said; an ordinary request waiting with its reviewer adds nothing here.
  */
-export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester" | "reviewer"): { text: string; tone: "info" | "warning" }[] {
+export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester" | "reviewer", { timeZone = "Asia/Dubai", held = false }: { timeZone?: string; held?: boolean } = {}): { text: string; tone: "info" | "warning" }[] {
   if (!state.waiting) return [];
   const lines: { text: string; tone: "info" | "warning" }[] = [];
   if (state.step?.state === "needs_reassignment") {
@@ -251,9 +253,10 @@ export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester
     lines.push(state.step.nextAction
       ? { text: `${audience === "requester" ? "Your request is with HR now, not with a reviewer." : "This request is with HR now, not with a reviewer."}${why ? ` ${why}` : ""} ${state.step.nextAction}`, tone: "warning" }
       : { text: `Waiting for reassignment: HR can arrange it.${state.step.reason ? ` ${state.step.reason}` : ""} Your request is kept.`, tone: "warning" });
-  } else if (state.step?.state === "with_reviewer" && state.step.owner === "reviewer" && audience === "requester") {
+  } else if (state.step?.state === "with_reviewer" && state.step.owner === "reviewer" && audience === "requester" && !held) {
+    // While the request is held (its note says on whom), nobody is named as next: the reviewer cannot act yet.
     lines.push({ text: state.step.role
-      ? `Waiting for ${state.step.reviewerName ?? "a reviewer (name not available)"} · ${state.step.role}${state.step.since ? `, since ${state.step.since.slice(0, 10)}` : ""}.`
+      ? `Waiting for ${state.step.reviewerName ?? "a reviewer (name not available)"} · ${state.step.role}${state.step.since ? `, since ${momentDateText(state.step.since, timeZone)}` : ""}.`
       : `Now with ${state.step.reviewerName ?? "its reviewer"}, who decides it.`, tone: "info" });
   }
   // Database update 113: when HR reasons apply, the manager confirms cover first and HR makes one final decision. The separate "HR must agree first" lines do not apply.

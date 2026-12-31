@@ -122,8 +122,8 @@ describe("a save of uncertain outcome stays locked until the page has been read 
     act(() => markWriteFailed(false));
     expect(held()).toBe(true);
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/Checking what was saved/);
-    expect(screen.getByTestId("reconcile-notice").textContent).not.toMatch(/now shows what is recorded/);
+    expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/We’re checking whether your last action was saved/);
+    expect(screen.getByTestId("reconcile-notice").textContent).not.toMatch(/now shows what is saved|You’re clocked|clocked in\./);
     await act(async () => { a.resolve(same); });
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(held()).toBe(true); // asked for the page, not yet applied
@@ -138,7 +138,7 @@ describe("a save of uncertain outcome stays locked until the page has been read 
     const ask = vi.fn().mockResolvedValueOnce({ kind: "unavailable" }).mockResolvedValueOnce(same);
     const { rerender } = render(<ConnectionStatus build={null} userId="u1" readMark="" ask={ask} />);
     act(() => markWriteFailed(false));
-    await waitFor(() => expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/could not be re-read/));
+    await waitFor(() => expect(screen.getByTestId("reconcile-notice").textContent).toMatch(/couldn’t check whether/));
     expect(held()).toBe(true);
     act(() => { screen.getByRole("button", { name: "Check again" }).click(); });
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
@@ -146,7 +146,7 @@ describe("a save of uncertain outcome stays locked until the page has been read 
     rerender(<ConnectionStatus build={null} userId="u1" readMark={sent[0]} ask={ask} />);
     await waitFor(() => expect(held()).toBe(false));
     expect(getWriteState().reconciled).toBe(true);
-    expect(screen.getByTestId("reconciled-notice").textContent).toMatch(/re-read from the server/);
+    expect(screen.getByTestId("reconciled-notice").textContent).toMatch(/now shows what is saved/);
   });
   it("a read that belongs to an older loss can never release a newer one", async () => {
     const ask = vi.fn().mockResolvedValue(same);

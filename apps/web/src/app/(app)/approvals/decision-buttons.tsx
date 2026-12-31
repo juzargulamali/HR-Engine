@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { decideApproval } from "@/lib/actions/approvals";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
+import { getWriteState, lostSave, useLostSave, useWritesHeld, type LostSave } from "@/lib/pwa/write-tracker";
 
 /** `reasonRequired` is for leave requests: a rejection needs a short reason the person can read (the database refuses it otherwise, 20270126001800). */
 export function DecisionButtons({ approvalId, reasonRequired = false, coverOnly = false }: { approvalId: string; reasonRequired?: boolean; /** The manager's step when HR decides afterwards. */ coverOnly?: boolean }) {
@@ -14,9 +14,10 @@ export function DecisionButtons({ approvalId, reasonRequired = false, coverOnly 
   const held = useWritesHeld();
   const pending = pendingT || held;
   const [error, setError] = useState<string | null>(null);
-  const [interrupted, setInterrupted] = useState<string | null>(null);
-  const interruptedText = useInterruptedText(interrupted);
-  const shown = error ?? interruptedText;
+  // A lost answer. While it is being checked the page-wide notice says so (the row may be gone afterwards); if the row is still here once checked, it says so itself.
+  const [lost, setLost] = useState<LostSave | null>(null);
+  const status = useLostSave(lost, (phase) => phase !== "checking" && phase !== "elsewhere");
+  const shown = error ?? (status && status.phase !== "checking" && status.phase !== "elsewhere" ? (status.phase === "checked" ? "Your decision wasn’t saved. You can try again." : status.text) : null);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const router = useRouter();
@@ -34,12 +35,13 @@ export function DecisionButtons({ approvalId, reasonRequired = false, coverOnly 
 
   function approve() {
     if (!window.confirm(coverOnly ? "Confirm team cover for this absence? HR makes the final decision." : "Approve this request?")) return;
+    const before = getWriteState().holdId;
     startTransition(async () => {
-      setInterrupted(null);
+      setLost(null);
       try {
         settle(await decideApproval({ approvalId, decision: "approved" }));
       } catch {
-        setInterrupted("your decision");
+        setLost(lostSave("your decision", before));
       }
     });
   }
@@ -50,12 +52,13 @@ export function DecisionButtons({ approvalId, reasonRequired = false, coverOnly 
       return;
     }
     setError(null);
+    const before = getWriteState().holdId;
     startTransition(async () => {
-      setInterrupted(null);
+      setLost(null);
       try {
         if (settle(await decideApproval({ approvalId, decision: "rejected", comments: reason.trim() || undefined }))) setRejecting(false);
       } catch {
-        setInterrupted("your decision");
+        setLost(lostSave("your decision", before));
       }
     });
   }

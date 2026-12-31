@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import { BackLink } from "@/components/workspace/list-memory";
 import { loadHrQueue } from "@/lib/hr/queue-data";
 import { EmploymentStatusBadge } from "@/components/hr/status";
@@ -192,7 +193,7 @@ export default async function EmployeeDetailPage({
     <div className="space-y-6">
       {employee.deleted_at ? (
         <Alert variant="destructive">
-          This employee was removed on {new Date(employee.deleted_at).toLocaleDateString()}.
+          This employee was removed on {momentDateText(employee.deleted_at, resolveCountryTimeZone(employee.country_code))}.
           {canDelete ? " You can restore them below." : ""}
         </Alert>
       ) : null}
@@ -258,7 +259,7 @@ export default async function EmployeeDetailPage({
           <Link className="min-h-11 text-accent underline underline-offset-2" href={`/reports?report=directory&employee=${employee.id}&company=${employee.company_id}&preset=year`}>All reports</Link>
         </p>
       ) : null}
-      {activeTab === "overview" ? <InternshipSection employeeId={employee.id} isIntern={employee.employment_type === "intern"} /> : null}
+      {activeTab === "overview" ? <InternshipSection employeeId={employee.id} isIntern={employee.employment_type === "intern"} countryCode={employee.country_code} /> : null}
 
       {/* The end of employment (End employment, a scheduled exit, correction, rehire, leaver steps): HR Admin, CEO and CTO of this company only, never on a person's own profile. */}
       {activeTab === "overview" && exitView.canSee ? (

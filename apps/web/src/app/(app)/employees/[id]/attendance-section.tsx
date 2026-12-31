@@ -11,9 +11,9 @@ import { formatDate } from "@/components/sales/format";
 import { attendanceDayLabel, DAY_LABEL_TONE } from "@/lib/hr/attendance-status";
 import { attendanceHref } from "@/lib/hr/queue";
 
-function formatTime(value: string | null): string {
+function formatTime(value: string | null, timeZone: string): string {
   if (!value) return "—";
-  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone });
 }
 
 /**
@@ -79,9 +79,9 @@ export async function AttendanceSection({ employeeId, canManage, companyId, coun
             const label = attendanceDayLabel({ status: r.status, hasClockEvidence: !!r.clock_in, isRestDay: isRestDay(r.work_date) });
             return (
               <TableRow key={r.id}>
-                <TableCell>{r.work_date}</TableCell>
-                <TableCell>{formatTime(r.clock_in)}</TableCell>
-                <TableCell>{formatTime(r.clock_out)}</TableCell>
+                <TableCell>{formatDate(r.work_date)}</TableCell>
+                <TableCell>{formatTime(r.clock_in, resolveCountryTimeZone(countryCode))}</TableCell>
+                <TableCell>{formatTime(r.clock_out, resolveCountryTimeZone(countryCode))}</TableCell>
                 <TableCell>{r.hours_worked ?? "—"}</TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-1">

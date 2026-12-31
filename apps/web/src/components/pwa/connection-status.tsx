@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { listenForInstallPrompt } from "@/lib/pwa/install-prompt";
 import { hasReadFailure, readCovers, startFreshRead } from "@/lib/pwa/fresh-read";
 import { askSession, type SessionAnswer } from "@/components/pwa/session-guard";
-import { dismissWriteNotice, getWriteState, installWriteTracker, markWritesReconciled, subscribeWrites } from "@/lib/pwa/write-tracker";
+import { dismissWriteNotice, getWriteState, installWriteTracker, lossName, markWritesReconciled, setCheckFailed, subscribeWrites, unclaimedLoss } from "@/lib/pwa/write-tracker";
 
 /** Not more often than this: the version is looked at when the person comes back to the app, never on a timer. */
 export const VERSION_CHECK_MIN_GAP_MS = 30 * 60 * 1000;
@@ -30,6 +30,10 @@ export function ConnectionStatus({ build, userId = "", readMark = "", checkVersi
   const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false); // the last attempt to read the page again from the server did not complete
   const checking = writes.held && online && !failed;
+  // A screen that is showing its own lost save is the one status for it; this notice speaks for the others, and whenever the check itself failed.
+  const loss = unclaimedLoss(writes);
+  const what = lossName(loss) ?? "your last action";
+  useEffect(() => { setCheckFailed(writes.held && failed); }, [writes.held, failed]);
   const last = useRef<number>(0);
   const attempt = useRef(0); // identifies the current reconcile attempt; older ones are ignored
   const waiting = useRef<{ id: number; hold: number; read: number } | null>(null); // a page re-read that has been asked for and not yet applied: its number, and the loss it is for
@@ -108,19 +112,19 @@ export function ConnectionStatus({ build, userId = "", readMark = "", checkVersi
       {!online ? (
         <div role="status" data-testid="offline-notice" className="fixed inset-x-0 bottom-0 z-50 bg-destructive px-4 py-2 text-center text-sm text-destructive-foreground pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {writes.held
-            ? "You are offline and a save was interrupted. It may or may not have been recorded. Do not repeat it yet: when you reconnect, this page will show what was saved."
-            : "You are offline. You can read what is on this page, but changes cannot be saved until you reconnect. A save you try now will not go through."}
+            ? `You’re offline, so we can’t yet tell whether ${what} was saved. Reconnect and we’ll check. Don’t repeat it yet.`
+            : "You’re offline. You can read this page, but changes cannot be saved until you reconnect."}
         </div>
       ) : null}
-      {online && writes.held ? (
+      {online && writes.held && (failed || loss !== undefined) ? (
         <div role="status" data-testid="reconcile-notice" className="fixed inset-x-0 bottom-0 z-50 flex flex-wrap items-center justify-center gap-3 bg-destructive px-4 py-2 text-center text-sm text-destructive-foreground pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <span>{checking ? "Back online. Checking what was saved… Saving stays off until this page has been re-read from the server." : "A save was interrupted and this page could not be re-read from the server to check it. Saving stays off until it has been checked."}</span>
+          <span>{checking ? `We’re checking whether ${what} was saved. Please wait.` : `We couldn’t check whether ${what} was saved. Press Check again before repeating it.`}</span>
           <button type="button" className="min-h-9 rounded underline" onClick={() => void reconcile()}>Check again</button>
         </div>
       ) : null}
-      {online && !writes.held && writes.reconciled ? (
+      {online && !writes.held && writes.reconciled && loss !== undefined ? (
         <div role="status" data-testid="reconciled-notice" className="fixed inset-x-0 bottom-0 z-50 flex flex-wrap items-center justify-center gap-3 bg-primary px-4 py-2 text-center text-sm text-primary-foreground pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-          <span>A save was interrupted while the connection was down. This page has been re-read from the server and now shows what is recorded. Check it before trying again.</span>
+          <span>We couldn’t confirm {what}. This page now shows what is saved, so check it before trying again.</span>
           <button type="button" className="min-h-9 rounded underline" onClick={dismissWriteNotice}>Dismiss</button>
         </div>
       ) : null}

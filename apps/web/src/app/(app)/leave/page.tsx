@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/projects/format";
 import { LoadError } from "@/components/workspace/states";
 import Link from "next/link";
 import { getBusinessDateString, resolveCountryTimeZone } from "@enginious-hr/domain";
@@ -122,6 +123,8 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
       }),
     ),
   );
+  /** Requests whose advance recheck holds them: the note under each says what is needed and from whom. */
+  const heldIds = new Set([...recheckById].filter(([, c]) => c && !["covered", "ready", "hr_needed", "hr_declined"].includes(c.state)).map(([id]) => id));
   const queued = await loadQueuedRequestIds(supabase, "leave_request", (requests ?? []).filter((r) => r.status === "submitted" || r.status === "pending_approval").map((r) => r.id));
   // HR Batch 1 (Q28): the reason the approver gave for a rejection, shown to the person on the request itself. Read through the person's own session
   // (they may already read the approval steps of their own requests). A failed read says so; a rejection with no reason says that too.
@@ -271,11 +274,11 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>{leaveTypeLabel(r.leave_type_code)}</TableCell>
                   <TableCell>
                     <div className="min-w-0">
-                      {r.start_date === r.end_date ? r.start_date : `${r.start_date} – ${r.end_date}`}
+                      {r.start_date === r.end_date ? dateText(r.start_date) : `${dateText(r.start_date)} – ${dateText(r.end_date)}`}
                       {returned.get(r.id) ? (
-                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-returned-early">Returned early: leave counted up to {returned.get(r.id)}. The dates after it no longer count; the original booking is kept.</p>
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-returned-early">Returned early: leave counted up to {dateText(returned.get(r.id))}. The dates after it no longer count; the original booking is kept.</p>
                       ) : effectiveEnd(r) < r.end_date ? (
-                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-earlier-employment">From your earlier employment: dates after {r.employment_ended_on} no longer count.</p>
+                        <p className="whitespace-normal text-sm text-muted-foreground" data-testid="leave-earlier-employment">From your earlier employment: dates after {dateText(r.employment_ended_on)} no longer count.</p>
                       ) : null}
                     </div>
                   </TableCell>
@@ -283,7 +286,9 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={r.status} />
-                      <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>
+                      {(r.status === "submitted" || r.status === "pending_approval") && (heldIds.has(r.id) || (waitingStates?.get(r.id) && leaveWaitingLines(waitingStates.get(r.id)!, "requester").length > 0))
+                        ? null /* the lines below say who or what it waits for; the badge already says it was sent */
+                        : <p className="text-sm text-muted-foreground">{statusNextAction(r.status, { queued: queued?.has(r.id) })}</p>}
                       {(r.status === "submitted" || r.status === "pending_approval") && r.created_at && sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at))) ? (
                         <p className="text-sm text-muted-foreground" data-testid="leave-sent-late">{sentLateLine(r.start_date, getBusinessDateString(resolveCountryTimeZone(me?.country_code), new Date(r.created_at)))}</p>
                       ) : null}
@@ -291,7 +296,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                         waitingStates === null
                           ? <p className="text-sm text-destructive" data-testid="leave-waiting-failed">Could not load what this request is waiting for. Reload the page to try again.</p>
                           : waitingStates.get(r.id)
-                            ? leaveWaitingLines(waitingStates.get(r.id)!, "requester").map((l) => <p key={l.text} className={l.tone === "warning" ? "text-sm text-warning" : "text-sm"} data-testid="leave-waiting-line">{l.text}</p>)
+                            ? leaveWaitingLines(waitingStates.get(r.id)!, "requester", { timeZone: resolveCountryTimeZone(me?.country_code), held: heldIds.has(r.id) }).map((l) => <p key={l.text} className={l.tone === "warning" ? "text-sm text-warning" : "text-sm"} data-testid="leave-waiting-line">{l.text}</p>)
                             : null
                       ) : null}
                       {recheckById.has(r.id) ? <AdvanceRecheckNote requestId={r.id} recheck={recheckById.get(r.id)} /> : null}

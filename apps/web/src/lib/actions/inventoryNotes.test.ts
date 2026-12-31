@@ -68,7 +68,7 @@ describe("resolveDifference", () => {
   it("a failed lookup is a failure, not 'no such movement'", async () => {
     movement = { data: null, error: { message: "the data service did not answer" } };
     const r = await resolveDifference({ error: null }, form({ noteId: N, projectId: P, resolution: "corrected", comment: "x", movementCode: "ENG-M-1" }));
-    expect(r.error).toBe("the data service did not answer");
+    expect(r.error).toBe("That couldn’t be completed. Reload and check before trying again."); // the failed lookup, not "no such movement"
     expect(calls).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import { getCurrentSession } from "@/lib/auth/session";
+import { viewerTimeZone } from "@/lib/format/business-date";
 import { createClient } from "@/lib/supabase/server";
 import { companyToday, expenseRpc, type Colleague, type ExpenseJob } from "@/lib/expenses/data";
 import { BackLink } from "@/components/workspace/list-memory";
@@ -29,7 +30,7 @@ export default async function ImportExpensesPage({ searchParams }: { searchParam
         : jobs.error || people.error || batches.error || !currency ? <LoadError what="your jobs, people and saved imports" retryHref="/reimbursements/import" />
         : <ImportExpenses self={{ name: `${me!.first_name} ${me!.last_name}`, employee_number: me!.employee_number }} jobs={jobs.data as ExpenseJob[]} people={people.data as Colleague[]} saved={(batches.data ?? []) as { id: string; file_name: string | null; created_at: string; rows: number; version: number }[]}
             currency={currency} today={await companyToday(supabase, session.employeeId)} open={(await searchParams).batch ?? null} />}
-      {!session.employeeId ? null : unused.error ? <LoadError what="your unused uploads" retryHref="/reimbursements/import" /> : <UnusedUploads files={(unused.data ?? []) as UnusedUpload[]} />}
+      {!session.employeeId ? null : unused.error ? <LoadError what="your unused uploads" retryHref="/reimbursements/import" /> : <UnusedUploads files={(unused.data ?? []) as UnusedUpload[]} timeZone={await viewerTimeZone(supabase, session.employeeId)} />}
     </div>
   );
 }

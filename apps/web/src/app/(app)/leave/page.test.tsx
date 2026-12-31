@@ -68,7 +68,7 @@ describe("Leave page", () => {
     expect(html).toContain("Not confirmed with an approver yet.");
     expect(html).not.toContain("Submitted.");
     expect(html).not.toContain("Awaiting approval.");
-    expect(html).toContain("2026-12-01");
+    expect(html).toContain("1 Dec 2026");
     vi.restoreAllMocks();
     // The same evidence rule for a request whose status already says pending approval.
     tables = { ...tables, leave_requests: rows([{ id: "r1", leave_type_code: "annual", start_date: "2026-12-01", end_date: "2026-12-02", total_days: 2, status: "pending_approval", reason: null }]), approvals: rows([]) };

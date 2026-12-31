@@ -1,4 +1,5 @@
 import { LoadError } from "@/components/workspace/states";
+import { viewerTimeZone } from "@/lib/format/business-date";
 import { claimAmount } from "@/lib/format/claim-amount";
 import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
@@ -85,6 +86,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
 
   // Where each approved claim stands on payroll (own claims and the Finance list in one read). A failed read is said as such.
   const approvedIds = [...new Set([...(claims ?? []).filter((c) => c.status === "approved").map((c) => c.id), ...financeClaims.map((c) => c.id)])];
+  const ownZone = await viewerTimeZone(supabase, session.employeeId);
   const positions = new Map<string, ClaimPosition>();
   let positionsFailed = false;
   if (approvedIds.length > 0) {
@@ -146,7 +148,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
         <CardContent>
           {defaultCurrency === null ? <LoadError what="your company's currency" retryHref="/reimbursements" note="This is a problem loading the information, so the form is not shown with a guessed currency." />
             : <ExpenseForm jobs={jobs} colleagues={colleagues} canFindOthers={othersRead.data === true} defaultCurrency={defaultCurrency} today={today} projectId={projectId} />}
-          {unusedRead.error ? <LoadError what="your unused uploads" retryHref="/reimbursements" /> : <UnusedUploads files={(unusedRead.data ?? []) as UnusedUpload[]} />}
+          {unusedRead.error ? <LoadError what="your unused uploads" retryHref="/reimbursements" /> : <UnusedUploads files={(unusedRead.data ?? []) as UnusedUpload[]} timeZone={ownZone} />}
         </CardContent>
       </Card>
 
@@ -185,7 +187,7 @@ export default async function ReimbursementsPage({ searchParams }: { searchParam
                   <TableCell>
                     <div className="space-y-0.5">
                       <StatusBadge status={c.status} />
-                      <p className="text-sm text-muted-foreground">{c.status === "approved" ? claimPayrollText(positions.get(c.id), positionsFailed) : statusNextAction(c.status, { queued: queued?.has(c.id) })}</p>
+                      <p className="text-sm text-muted-foreground">{c.status === "approved" ? claimPayrollText(positions.get(c.id), positionsFailed, ownZone) : statusNextAction(c.status, { queued: queued?.has(c.id) })}</p>
                     </div>
                   </TableCell>
                   <TableCell>{c.status === "draft" ? <DeleteDraftClaimButton claimId={c.id} /> : null}</TableCell>

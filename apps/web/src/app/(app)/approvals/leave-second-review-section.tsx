@@ -46,7 +46,7 @@ export function LeaveSecondReviews({ load }: { load: LeaveSecondReviewLoad }) {
         <p className="text-sm text-muted-foreground">You agree or decline here; you do not approve or reject. Each request needs your agreement as well as its reviewer&apos;s decision. Declining does not reject it: its reviewer rejects it, or the employee cancels it.</p>
         <ul className="space-y-4">
           {load.rows.map((r) => (
-            <li key={`${r.requestId}-${r.kind}`} id={`second-review-${r.requestId}-${r.kind}`} className="scroll-mt-16 space-y-2 rounded-md border p-3">
+            <li key={`${r.requestId}-${r.kind}`} id={`second-review-${r.requestId}-${r.kind}`} data-actionable className="scroll-mt-16 space-y-2 rounded-md border p-3">
               <p className="text-sm">
                 <strong>{r.employeeName}</strong>
                 <span className="text-muted-foreground"> · <span className="capitalize">{r.leaveTypeCode.replace(/_/g, " ")}</span> · {r.startDate === r.endDate ? r.startDate : `${r.startDate} to ${r.endDate}`} · {days(r.totalDays)}</span>

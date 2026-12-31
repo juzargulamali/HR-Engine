@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { momentDateText } from "@/lib/format/business-date";
 import { notInstalled } from "@/lib/hr/lifecycle";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +13,7 @@ interface State {
 const WORDS = { not_released: "Not released", released: "Released", changed: "Changed since release" } as const;
 
 /** Release of an approved run's statements to the employees (row 111). Its own explicit step: approving, sending or exporting a run releases nothing. */
-export async function StatementRelease({ runId, approved }: { runId: string; approved: boolean }) {
+export async function StatementRelease({ runId, approved, timeZone = "Asia/Dubai" }: { runId: string; approved: boolean; timeZone?: string }) {
   if (!approved) return null;
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("payroll_statement_state" as never, { p_run_id: runId } as never);
@@ -34,7 +35,7 @@ export async function StatementRelease({ runId, approved }: { runId: string; app
               <span className="break-words">{p.name} ({p.number})</span>
               <span className="flex flex-wrap items-center gap-2">
                 <Badge variant={p.state === "released" ? "default" : "secondary"}>{WORDS[p.state]}</Badge>
-                {p.released_at ? <span className="text-muted-foreground">{new Date(p.released_at).toLocaleDateString("en-GB")}{p.released_by ? ` by ${p.released_by}` : ""}</span> : null}
+                {p.released_at ? <span className="text-muted-foreground">{momentDateText(p.released_at, timeZone)}{p.released_by ? ` by ${p.released_by}` : ""}</span> : null}
                 {p.held && p.state !== "released" ? <span className="text-muted-foreground">Held: first salary not checked.</span> : null}
                 {p.own && p.state !== "released" ? <span className="text-muted-foreground">Your own: another authorised person releases it.</span> : null}
               </span>

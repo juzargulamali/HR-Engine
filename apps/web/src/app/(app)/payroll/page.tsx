@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { resolveCountryTimeZone } from "@enginious-hr/domain";
+import { momentDateText } from "@/lib/format/business-date";
 import { canPreparePayrollRun, canViewPayrollExport, hasRole } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
@@ -46,7 +48,7 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
   const supabase = await createClient();
   // The companies come from the person's ROLES, not from their own employee record: a Finance or HR person covering several companies
   // works in each of them, one at a time, and a role holder with no employee record works within the companies they were granted.
-  const { data: companies, error: companiesError } = await supabase.from("companies").select("id, legal_name");
+  const { data: companies, error: companiesError } = await supabase.from("companies").select("id, legal_name, country_code");
   if (companiesError) return <LoadError what="the companies" retryHref="/payroll" note="Payroll access could not be checked. This is a problem loading the information, not a missing permission." />;
 
   const viewable = (companies ?? []).filter((c) => canViewPayrollExport(session.grants, c.id));
@@ -137,7 +139,7 @@ export default async function PayrollPage({ searchParams }: { searchParams?: Pro
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[r.status] ?? "outline"}>{STATUS_WORDS[r.status] ?? r.status.replace(/_/g, " ")}</Badge>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap tabular-nums">{r.sent_at ? new Date(r.sent_at).toLocaleDateString() : "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{momentDateText(r.sent_at, resolveCountryTimeZone(company.country_code))}</TableCell>
                 </ClickableRow>
               ))}
               {(runs ?? []).length === 0 ? (

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import { notFound } from "next/navigation";
 import { resolveCountryTimeZone, canDownloadPayrollReconciliation, canManagePayrollExport, canPreparePayrollRun, canViewPayrollExport } from "@enginious-hr/domain";
 import { getCurrentSession } from "@/lib/auth/session";
@@ -261,7 +262,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
 
       {historical ? (
         <Alert>
-          <strong>Sent on {new Date(run.sent_at as string).toLocaleDateString()}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
+          <strong>Sent on {momentDateText(run.sent_at as string, resolveCountryTimeZone(company?.country_code))}.</strong> This is sent history. It records leave encashment as a quantity of days, not as money: those days are left out of the totals below, and this page does not show or verify what, if anything, was paid for them. Nothing here needs to be submitted again.
         </Alert>
       ) : null}
 
@@ -374,9 +375,9 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
         </Card>
       ) : null}
 
-      <FirstSalarySection runId={run.id} />
+      <FirstSalarySection runId={run.id} timeZone={resolveCountryTimeZone(company?.country_code)} />
 
-      <StatementRelease runId={run.id} approved={isApproved} />
+      <StatementRelease runId={run.id} approved={isApproved} timeZone={resolveCountryTimeZone(company?.country_code)} />
 
       {reviewCases.length > 0 ? (
         <Card data-testid="review-cases">
@@ -465,7 +466,7 @@ export default async function PayrollRunPage({ params }: { params: Promise<{ id:
           {state?.viewer.is_finance ? <><span className="font-medium">Payroll is on hold.</span> <Link className="underline" href="/approvals">Review the leave request in Approvals.</Link></> : <><span className="font-medium">Payroll is on hold</span> while Finance reviews a leave request.</>}
         </p>
       ) : null}
-      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} sendHeld={reviewHold || !state} /> : null}
+      {exceptionLoad.state === "ok" ? <ReleaseExceptionCard runId={run.id} view={exceptionLoad.view} timeZone={resolveCountryTimeZone(company?.country_code)} sendHeld={reviewHold || !state} /> : null}
 
       {isApproved ? (
         <Card className="max-w-3xl" data-testid="reconciliation-file">

@@ -18,6 +18,10 @@ const KNOWN: [RegExp, string][] = [
 ];
 
 const NETWORK = /fetch failed|failed to fetch|networkerror|econn[a-z]+|etimedout|socket hang up|TimeoutError|AbortError|aborted due to timeout|signal timed out|upstream|502 bad gateway|503 service/i;
+// Errors the database engine, the data service or the sign-in service write themselves. Our own functions start a sentence with a capital letter; the engine
+// does not ("canceling statement due to statement timeout", "deadlock detected"), so a message that starts in lower case is never shown.
+const ENGINE = /^[a-z]/;
+const SERVICE = /timed? ?out|\bJWT\b|refresh token|auth session|internal server error|gateway time-?out|bad request|payload too large|object not found|resource already exists|mime type|exceeded the maximum/i;
 const TECHNICAL = /violates|constraint|\brelation\b|\bcolumn\b|schema cache|syntax error|invalid input|pg_|PGRST|\bJSON\b|undefined|null value|TypeError|ReferenceError|duplicate key|row-level|permission denied|[a-z]+_[a-z]+|[0-9a-f]{8}-[0-9a-f]{4}-|[{}<>]|\bat \S+\.[tj]sx?:\d/i;
 
 export function plainMessage(message: string | null | undefined, fallback: string = FALLBACK): string {
@@ -29,6 +33,6 @@ export function plainMessage(message: string | null | undefined, fallback: strin
   if (/permission denied|row-level security/i.test(text)) return NOT_ALLOWED;
   if (/duplicate key/i.test(text)) return "That already exists. Nothing was added twice.";
   // A sentence written for people has words and spaces and none of the technical marks.
-  if (TECHNICAL.test(text) || !text.includes(" ")) return fallback;
+  if (ENGINE.test(text) || SERVICE.test(text) || TECHNICAL.test(text) || !text.includes(" ")) return fallback;
   return text;
 }

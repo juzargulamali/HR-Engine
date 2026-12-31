@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Alert } from "@/components/ui/alert";
-import { useInterruptedText, useWritesHeld } from "@/lib/pwa/write-tracker";
+import { getWriteState, lostSave, useLostSave, useWritesHeld, type LostSave } from "@/lib/pwa/write-tracker";
 
 type WorkMode = "office" | "wfh" | "site_work" | "client_meeting" | "business_travel";
 
@@ -50,20 +50,23 @@ export function ClockControls({
   currentWorkMode,
   colleagues,
   timeZone = "Asia/Dubai",
+  since = null,
 }: {
   isClockedIn: boolean;
   currentWorkMode: string | null;
   colleagues: { id: string; name: string }[];
   timeZone?: string;
+  /** When the open shift began, as the page read it. */
+  since?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   // While a save of unknown outcome has not been compared with the server (see ConnectionStatus), the buttons stay off so nothing is sent twice.
   const held = useWritesHeld();
   const off = pending || held;
   const [error, setError] = useState<string | null>(null);
-  const [interrupted, setInterrupted] = useState<string | null>(null);
-  const interruptedText = useInterruptedText(interrupted);
-  const shown = error ?? interruptedText;
+  // A lost answer: what was attempted. Once the page has been re-read, what it shows says whether that happened.
+  const [lost, setLost] = useState<(LostSave & { action: "in" | "out" | "switch"; mode?: string }) | null>(null);
+  const status = useLostSave(lost);
   const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
   const [switching, setSwitching] = useState(false);
 
@@ -72,6 +75,19 @@ export function ClockControls({
   const [projectLeadEmployeeId, setProjectLeadEmployeeId] = useState("");
 
   const requiresProject = workMode === "site_work";
+
+  function lostStatus(): { text: string; tone: "default" | "success" | "warning" | "destructive" } | null {
+    if (!lost || !status) return null;
+    const asked = lost.action === "in" ? "you clocked in" : lost.action === "out" ? "you clocked out" : "your work mode changed";
+    if (status.phase === "checking") return { text: `We’re checking whether ${asked}. Please wait.`, tone: "default" };
+    if (status.phase === "checked") {
+      if (lost.action === "in") return isClockedIn ? { text: since ? `You’re clocked in, since ${clockTime(since, timeZone)}.` : "You’re clocked in.", tone: "success" } : { text: "You’re not clocked in. Press Clock In to try again.", tone: "warning" };
+      if (lost.action === "out") return isClockedIn ? { text: "You’re still clocked in. Press Clock Out to try again.", tone: "warning" } : { text: "You’re clocked out.", tone: "success" };
+      return currentWorkMode === lost.mode ? { text: "Your work mode changed.", tone: "success" } : { text: "Your work mode hasn’t changed. Press Switch work mode to try again.", tone: "warning" };
+    }
+    return status.text ? { text: status.text, tone: "destructive" } : null;
+  }
+  const recovery = lostStatus();
 
   function resetForm() {
     setWorkMode("office");
@@ -86,8 +102,9 @@ export function ClockControls({
       return;
     }
     setError(null);
-    setInterrupted(null);
+    setLost(null);
     setNotice(null);
+    const before = getWriteState().holdId;
     startTransition(async () => {
       try {
         const location = workMode === "site_work" ? await captureLocation() : undefined;
@@ -105,7 +122,7 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setInterrupted("your clock-in");
+        setLost({ ...lostSave("your clock-in", before), action: "in" });
       }
     });
   }
@@ -116,8 +133,9 @@ export function ClockControls({
       return;
     }
     setError(null);
-    setInterrupted(null);
+    setLost(null);
     setNotice(null);
+    const before = getWriteState().holdId;
     startTransition(async () => {
       try {
         const closingLocation = currentWorkMode === "site_work" ? await captureLocation() : undefined;
@@ -137,15 +155,16 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setInterrupted("the change of work mode");
+        setLost({ ...lostSave("your work mode change", before), action: "switch", mode: workMode });
       }
     });
   }
 
   function handleClockOut() {
     setError(null);
-    setInterrupted(null);
+    setLost(null);
     setNotice(null);
+    const before = getWriteState().holdId;
     startTransition(async () => {
       try {
         const location = currentWorkMode === "site_work" ? await captureLocation() : undefined;
@@ -157,7 +176,7 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setInterrupted("your clock-out");
+        setLost({ ...lostSave("your clock-out", before), action: "out" });
       }
     });
   }
@@ -224,7 +243,8 @@ export function ClockControls({
         </div>
       )}
       {notice ? <Alert variant={notice.warn ? "warning" : "success"} role="status">{notice.text}</Alert> : null}
-      {shown ? <Alert variant="destructive">{shown}</Alert> : null}
+      {error ? <Alert variant="destructive">{error}</Alert> : null}
+      {recovery ? <Alert variant={recovery.tone} role="status" data-testid="clock-recovery">{recovery.text}</Alert> : null}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 "use server";
 
+import { momentDateText } from "@/lib/format/business-date";
+import { resolveCountryTimeZone } from "@enginious-hr/domain";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -191,12 +193,15 @@ export async function decidePayrollRun(input: { runId: string; stage: "finance" 
 
 export async function markPayrollSent(runId: string): Promise<{ error: string | null }> {
   const supabase = await createClient();
-  const { data: run, error: readError } = await supabase.from("payroll_export_runs").select("status, sent_at").eq("id", runId).maybeSingle();
+  const { data: run, error: readError } = await supabase.from("payroll_export_runs").select("status, sent_at, company_id").eq("id", runId).maybeSingle();
   if (readError) return { error: "This payroll run couldn’t be loaded. Nothing was changed. Reload and try again." };
   if (!run) return { error: "Could not find this payroll run." };
   // Only a CEO-approved run can have gone to the provider; the first sent date is never overwritten.
   if (run.status !== "approved") return { error: "Only an approved run can be marked as sent." };
-  if (run.sent_at) return { error: `This run was already marked as sent on ${String(run.sent_at).slice(0, 10)}; that date is kept.` };
+  if (run.sent_at) {
+    const { data: company } = await supabase.from("companies").select("country_code").eq("id", run.company_id).maybeSingle();
+    return { error: `This run was already marked as sent on ${momentDateText(String(run.sent_at), resolveCountryTimeZone(company?.country_code))}; that date is kept.` };
+  }
 
   // An approved run that still holds leave-encashment days (approved before the hold, or by a trusted path) cannot be marked sent.
   const hold = await checkEncashmentHold(supabase, runId);

@@ -145,3 +145,7 @@ html:not([data-theme="light"]) .os-signature a.os-switch[data-active="true"] { b
 .os-signature .os-steps li[data-done="true"] .os-step-dot { background: hsl(var(--sel)); border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
 .os-signature .os-steps li[aria-current="step"] { color: hsl(var(--foreground)); font-weight: 700; }
 .os-signature .os-steps li[aria-current="step"] .os-step-dot { background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+
+/* Approvals: where "Review next" lands. */
+.os-signature [data-actionable] { scroll-margin-block: 6rem; }
+.os-signature [data-actionable]:focus { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; border-radius: 0.75rem; }

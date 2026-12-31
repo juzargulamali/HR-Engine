@@ -21,6 +21,19 @@ describe("plainMessage", () => {
   ])("never shows technical text: %s", (raw) => {
     expect(plainMessage(raw, "Could not save.")).toBe("Could not save.");
   });
+  it.each([
+    "canceling statement due to statement timeout",
+    "deadlock detected",
+    "could not serialize access due to concurrent update",
+    "value too long for type character varying(50)",
+    "numeric field overflow",
+    "JWT expired",
+    "Invalid Refresh Token: Already Used",
+    "Request timed out",
+    "Internal Server Error",
+  ])("replaces an engine or service message written in words: %s", (raw) => {
+    expect(plainMessage(raw, "Could not save.")).toBe("Could not save.");
+  });
   it("never claims success when the answer was lost", () => {
     for (const raw of ["fetch failed", "socket hang up", "TimeoutError: signal timed out", "502 Bad Gateway"]) expect(plainMessage(raw)).toBe(UNCONFIRMED);
   });

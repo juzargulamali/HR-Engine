@@ -190,20 +190,20 @@ describe.each(PATHS)("updateEmployee: $name", (path) => {
   it("an update failure AFTER a saved date of birth starts with the note (the two-step risk is visible)", async () => {
     updateResult = { error: { message: "update refused" } };
     const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
-    expect(r.error).toBe(NOTE + "update refused");
+    expect(r.error).toBe(NOTE + "That couldn’t be completed. Reload and check before trying again.");
   });
 
   it("an update failure with NO date change carries no such note", async () => {
     updateResult = { error: { message: "update refused" } };
     const r = await run({ jobTitle: "Analyst" });
-    expect(r.error).toBe("update refused");
+    expect(r.error).toBe("That couldn’t be completed. Reload and check before trying again.");
   });
 
   it("an update failure after an UNCHANGED answer (date saved by nobody this time) still counts as a saved step: the rpc answered, the note is shown", async () => {
     rpcResults[DOB] = { data: "unchanged", error: null };
     updateResult = { error: { message: "update refused" } };
     const r = await run({ dobIncluded: "1", dateOfBirth: "1991-02-03", dobExpected: "1990-05-17" });
-    expect(r.error).toBe(NOTE + "update refused");
+    expect(r.error).toBe(NOTE + "That couldn’t be completed. Reload and check before trying again.");
   });
 });
 

@@ -18,7 +18,7 @@ describe("round A forms", () => {
     const box = screen.getByLabelText("What is wrong (needed to raise a concern)") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Fictional: the hours are mine" } });
     fireEvent.click(screen.getByRole("button", { name: "Raise a concern", hidden: true }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/could not confirm|offline|connection/i));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/couldn’t confirm|offline|connection/i));
     expect(box.value).toBe("Fictional: the hours are mine");
   });
   it("withdrawing asks first and sends the withdraw action once", async () => {

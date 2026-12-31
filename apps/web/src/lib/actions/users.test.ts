@@ -106,7 +106,7 @@ describe("resendInvite and adminSendPasswordReset", () => {
     vi.mocked(getCurrentSession).mockResolvedValue(SYS_ADMIN);
     expect((await resendInvite("nope")).error).toBe("Invalid email.");
     const c = userClient({ id: TARGET_ID }, { message: "smtp down" });
-    expect((await resendInvite("invited@example.invalid")).error).toBe("smtp down");
+    expect((await resendInvite("invited@example.invalid")).error).toBe("That couldn’t be completed. Reload and check before trying again.") /* a raw mail error is never shown */;
     expect(c.rpc).not.toHaveBeenCalled();
   });
 

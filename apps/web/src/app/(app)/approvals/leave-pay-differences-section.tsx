@@ -5,6 +5,8 @@ import { LoadError } from "@/components/workspace/states";
 import { conflictWords, findingWords, needsWords, parseLeavePayFindings, type FinancePayFinding, type HrPayFinding, type LeavePayFinding } from "@/lib/leave/payFindings";
 import { ClassifyLeaveForPay, RequestSendException, SettleLeavePayFinding, WithdrawCarriedCorrection, type SettleChoice } from "./leave-pay-differences-controls";
 
+import { payFindingIsMine } from "./work";
+
 export type LeavePayDifferencesLoad = { state: "absent" } | { state: "failed" } | { state: "ok"; rows: LeavePayFinding[] };
 
 /**
@@ -33,7 +35,7 @@ function FinanceRow({ f }: { f: FinancePayFinding }) {
   const hasProposal = (f.finding === "underpaid" || f.finding === "recover") && f.amount !== null;
   const conflict = conflictWords(f);
   return (
-    <li id={`finding-${f.findingId}`} className="scroll-mt-16 space-y-2 rounded-md border p-3" data-testid={`pay-finding-${f.findingId}`}>
+    <li id={`finding-${f.findingId}`} data-actionable={payFindingIsMine(f) || undefined} className="scroll-mt-16 space-y-2 rounded-md border p-3" data-testid={`pay-finding-${f.findingId}`}>
       <p className="text-sm"><strong>{f.employeeName}</strong><span className="text-muted-foreground"> · payroll month {f.month} · <span className="capitalize">{leaveLine(f)}</span></span></p>
       {f.carried ? (
         <p className="text-sm" data-testid="carried-figure">
@@ -74,7 +76,7 @@ function HrBlock({ findingId }: { findingId: string }) {
 
 function HrRow({ r }: { r: HrPayFinding }) {
   return (
-    <li id={`finding-${r.findingId}`} className="scroll-mt-16 space-y-2 rounded-md border p-3" data-testid={`pay-finding-${r.findingId}`}>
+    <li id={`finding-${r.findingId}`} data-actionable className="scroll-mt-16 space-y-2 rounded-md border p-3" data-testid={`pay-finding-${r.findingId}`}>
       <p className="text-sm"><strong>{r.employeeName}</strong><span className="text-muted-foreground"> · payroll month {r.month} · <span className="capitalize">{leaveLine(r)}</span></span></p>
       <p className="text-sm text-muted-foreground">Finance found a pay difference for this month, which was already paid ({r.direction === "recover" ? "an amount to recover from pay" : "an amount owed to the employee"}). Nothing is carried to payroll until HR has confirmed the leave record.</p>
       <HrBlock findingId={r.findingId} />

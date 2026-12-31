@@ -1,5 +1,6 @@
 "use client";
 
+import { momentDateText } from "@/lib/format/business-date";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { decidePayrollReleaseException, requestPayrollReleaseException } from "@/lib/actions/payrollReleaseException";
@@ -15,7 +16,7 @@ const total = (n: number) => n.toLocaleString("en-GB", { minimumFractionDigits: 
  * requests an exception with a reason; either founder approves or declines it once. The decision carries the basis key this page showed,
  * so a changed run or difference saves nothing and asks for a refresh. The database decides who may act; this only shows the choice.
  */
-export function ReleaseExceptionCard({ runId, view, sendHeld = false }: { runId: string; view: ExceptionView; sendHeld?: boolean }) {
+export function ReleaseExceptionCard({ runId, view, sendHeld = false, timeZone = "Asia/Dubai" }: { runId: string; view: ExceptionView; sendHeld?: boolean; timeZone?: string }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export function ReleaseExceptionCard({ runId, view, sendHeld = false }: { runId:
           <div className="space-y-0.5" data-testid="exception-record">
             <p><span className="font-medium">{view.newHoldAfterApproval ? "Earlier exception (kept as decided): " : "Exception "}{e.status === "requested" ? "requested" : e.status}</span>{e.requestedBy ? ` by ${e.requestedBy}` : ""}{e.requestedAt ? `, ${new Date(e.requestedAt).toLocaleString()}` : ""}</p>
             <p className="text-muted-foreground">Reason: {e.reason}</p>
-            {e.decidedBy ? <p className="text-muted-foreground">{e.status === "declined" ? "Declined" : "Decided"} by {e.decidedBy}{e.decidedAt ? `, ${new Date(e.decidedAt).toLocaleString()}` : ""}{e.decisionNote ? `. ${e.decisionNote}` : ""}</p> : null}
+            {e.decidedBy ? <p className="text-muted-foreground">{e.status === "declined" ? "Declined" : "Decided"} by {e.decidedBy}{e.decidedAt ? `, ${momentDateText(e.decidedAt, timeZone)}` : ""}{e.decisionNote ? `. ${e.decisionNote}` : ""}</p> : null}
           </div>
         ) : null}
         <p data-testid="exception-authorises">{EXCEPTION_AUTHORISES}</p>

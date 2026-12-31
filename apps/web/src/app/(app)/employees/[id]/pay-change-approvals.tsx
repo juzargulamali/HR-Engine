@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import type { createClient } from "@/lib/supabase/server";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,11 +34,11 @@ const part = (a: PayChangeApproval) =>
         : "You can see this but cannot decide it.";
 
 /** One pay change or correction: what is on record, what is proposed, the difference, the date, the reason, who is responsible and the next step. */
-function PayChangeItem({ a, showEmployee }: { a: PayChangeApproval; showEmployee: boolean }) {
+function PayChangeItem({ a, showEmployee, timeZone }: { a: PayChangeApproval; showEmployee: boolean; timeZone: string }) {
   const open = a.status === "waiting" || a.status === "approved";
   const nobody = a.status === "waiting" && !a.stale && a.approvers.length === 0;
   return (
-    <li className="space-y-2 rounded-md border border-border p-3 text-sm" data-testid={`pay-change-${a.id}`} data-status={a.status}>
+    <li className="space-y-2 rounded-md border border-border p-3 text-sm" data-testid={`pay-change-${a.id}`} data-status={a.status} data-actionable={(showEmployee && a.status === "waiting" && a.my_part === "approve") || undefined}>
       <p className="flex flex-wrap items-center gap-1.5 font-medium">
         {showEmployee ? <span>{a.employee_name ?? "An employee"}{a.company_name ? <span className="font-normal text-muted-foreground"> · {a.company_name}</span> : null} ·</span> : null}
         <span>{a.kind === "correction" ? "Correction to a pay record" : a.new_job_title ? "Job title and pay change" : "Pay change"}</span>
@@ -56,7 +57,7 @@ function PayChangeItem({ a, showEmployee }: { a: PayChangeApproval; showEmployee
         <dt className="text-muted-foreground">Reason</dt>
         <dd>{a.reason}</dd>
         <dt className="text-muted-foreground">Prepared by</dt>
-        <dd>{a.prepared_by_name ?? "An authorised person"} on {longDate(a.prepared_at)}</dd>
+        <dd>{a.prepared_by_name ?? "An authorised person"} on {momentDateText(a.prepared_at, timeZone)}</dd>
         <dt className="text-muted-foreground">Next step</dt>
         <dd data-testid={`pay-change-next-${a.id}`}>{a.next_step}</dd>
       </dl>
@@ -79,7 +80,7 @@ function PayChangeItem({ a, showEmployee }: { a: PayChangeApproval; showEmployee
  * (open ones first, then the recent decided ones); on Approvals it lists every open one the person may see, with the employee named.
  * Drawn only when there is something to show, or when the read failed (which is said, never shown as nothing waiting).
  */
-export function PayChangeApprovalsCard({ load, showEmployee, retryHref }: { load: PayChangeApprovalsLoad; showEmployee: boolean; retryHref: string }) {
+export function PayChangeApprovalsCard({ load, showEmployee, retryHref, timeZone = "Asia/Dubai" }: { load: PayChangeApprovalsLoad; showEmployee: boolean; retryHref: string; timeZone?: string }) {
   if (load.state === "absent") return null;
   const title = showEmployee ? "Pay changes waiting for a second person" : "Pay changes and their approval";
   if (load.state === "failed") {
@@ -105,7 +106,7 @@ export function PayChangeApprovalsCard({ load, showEmployee, retryHref }: { load
         </div>
       </CardHeader>
       <CardContent>
-        <ul className="space-y-4">{load.approvals.map((a) => <PayChangeItem key={a.id} a={a} showEmployee={showEmployee} />)}</ul>
+        <ul className="space-y-4">{load.approvals.map((a) => <PayChangeItem key={a.id} a={a} showEmployee={showEmployee} timeZone={timeZone} />)}</ul>
       </CardContent>
     </Card>
   );

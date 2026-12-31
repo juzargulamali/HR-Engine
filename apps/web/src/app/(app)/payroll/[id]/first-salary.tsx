@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { momentDateText } from "@/lib/format/business-date";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
 import { FirstSalaryForm, PaidBeforeForm, SplitForm } from "./first-salary-form";
@@ -24,7 +25,7 @@ const partWords = (part: string | undefined, split: SalarySplit | null | undefin
     : part === "current" ? `Part for the ${laterWords(split)}` : null;
 
 /** Round A decision 6: the first salary someone is paid (here, for this employment) is compared with the approved employment terms inside the payroll review. */
-export async function FirstSalarySection({ runId }: { runId: string }) {
+export async function FirstSalarySection({ runId, timeZone = "Asia/Dubai" }: { runId: string; timeZone?: string }) {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("payroll_first_salary_list", { p_run_id: runId });
   if (error && (error.code === "42883" || error.code === "PGRST202" || error.code === "42501")) return null;
@@ -45,7 +46,7 @@ export async function FirstSalarySection({ runId }: { runId: string }) {
             <p className="font-medium">{r.employee_name}{partWords(r.terms?.part, r.split) ? `: ${partWords(r.terms?.part, r.split)}` : ""}</p>
             {/* the split is shown once, above the first of the person's rows */}
             {r.split && rows.findIndex((x) => x.employee_id === r.employee_id) === i ? <Split runId={runId} employeeId={r.employee_id} split={r.split} sent={Boolean(r.run_sent)} /> : null}
-            {r.terms && r.terms.part !== "unsplit" ? <Check runId={runId} row={r as CheckableSalary} /> : null}
+            {r.terms && r.terms.part !== "unsplit" ? <Check runId={runId} row={r as CheckableSalary} timeZone={timeZone} /> : null}
           </div>
         ))}
       </CardContent>
@@ -74,7 +75,7 @@ function Split({ runId, employeeId, split, sent }: { runId: string; employeeId: 
   );
 }
 
-function Check({ runId, row: r }: { runId: string; row: CheckableSalary }) {
+function Check({ runId, row: r, timeZone }: { runId: string; row: CheckableSalary; timeZone: string }) {
   return (
     <>
             <dl className="grid gap-x-6 gap-y-1 sm:grid-cols-[max-content_1fr]">
@@ -90,7 +91,7 @@ function Check({ runId, row: r }: { runId: string; row: CheckableSalary }) {
               <dd>{r.entered_by ?? "Not recorded"}</dd>
             </dl>
             {r.checked_by ? (
-              <p>Checked by {r.checked_by} on {new Date(r.checked_at!).toLocaleString()} against: {r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</p>
+              <p>Checked by {r.checked_by} on {momentDateText(r.checked_at, timeZone)} against: {r.evidence_ref}{r.proration_reason ? `. Part month: ${r.proration_reason}` : ""}</p>
             ) : (
               <>
                 {r.stale ? <p role="status">The pay record or the amounts changed after the last check, so it has to be checked again.</p> : null}

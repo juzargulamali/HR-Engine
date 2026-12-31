@@ -3,8 +3,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { LoadError } from "@/components/workspace/states";
+import { momentDateText } from "@/lib/format/business-date";
+import { ReviewNext } from "./review-next";
 import { logServerError } from "@/lib/log";
-import { dateText } from "@/lib/projects/format";
 import { loadMyWaitingRequests, waitingAgeText, type WaitingSource } from "@/lib/my-day/waiting";
 import type { createClient } from "@/lib/supabase/server";
 
@@ -14,7 +15,14 @@ export type ApprovalsTab = "me" | "mine" | "reviewed";
 export const approvalsTab = (value: string | undefined): ApprovalsTab => (value === "mine" || value === "reviewed" ? value : "me");
 
 /** Title, then the three views. Each view reads only what it shows. */
-export function ApprovalsHead({ tab, waiting, next }: { tab: ApprovalsTab; /** Requests listed for this person now; null where not counted. */ waiting?: number | null; next?: boolean }) {
+/** The one line under the title. With a list unread there is no total and no all-clear. */
+export function approvalsSummary(mine: number, incomplete: boolean, others: number): string {
+  if (incomplete) return "Some approvals could not load, so there may be more than shown.";
+  if (mine > 0) return `${mine} ${mine === 1 ? "item needs" : "items need"} your action.`;
+  return others > 0 ? "Nothing needs your action. What is below is for information or with someone else." : "Nothing needs your action.";
+}
+
+export function ApprovalsHead({ tab, summary, next }: { tab: ApprovalsTab; summary?: string; next?: boolean }) {
   const tabs: [ApprovalsTab, string, string][] = [["me", "For me", "/approvals"], ["mine", "My requests", "/approvals?tab=mine"], ["reviewed", "Reviewed", "/approvals?tab=reviewed"]];
   return (
     <div className="space-y-3">
@@ -22,10 +30,10 @@ export function ApprovalsHead({ tab, waiting, next }: { tab: ApprovalsTab; /** R
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold">Approvals</h1>
           <p className="text-muted-foreground" data-testid="approvals-summary">
-            {tab === "mine" ? "What you sent that is still waiting." : tab === "reviewed" ? "Decisions recorded under your name." : waiting ? `${waiting} ${waiting === 1 ? "request" : "requests"} waiting for your decision.` : "Requests waiting on your decision."}
+            {tab === "mine" ? "Leave, older claims and Recovery Leave you sent that are still waiting." : tab === "reviewed" ? "Decisions you made on named approval steps." : summary ?? "Requests waiting on your decision."}
           </p>
         </div>
-        {next ? <a href="#decisions" className="inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Review next</a> : null}
+        {next ? <ReviewNext /> : null}
       </div>
       <nav aria-label="View" className="os-switches max-w-full overflow-x-auto">
         {tabs.map(([id, label, href]) => (
@@ -56,6 +64,9 @@ export async function MyRequestsView({ supabase, employeeId }: { supabase: Clien
   return (
     <>
       {failed.length > 0 ? <LoadError what={`some of your requests (${failed.map((k) => SOURCES[k].label.toLowerCase()).join(", ")})`} retryHref="/approvals?tab=mine" /> : null}
+      <p className="text-sm text-muted-foreground">
+        Expenses you sent are followed in <Link className="underline" href="/reimbursements">Expenses</Link>. Missing attendance reports and changes to your record appear under For me.
+      </p>
       {rows.length === 0 && failed.length === 0 ? <Card><CardContent><EmptyState dense title="Nothing you sent is waiting." description="Leave, claims and Recovery Leave you send appear here until decided." /></CardContent></Card> : null}
       {rows.length > 0 ? (
         <Card>
@@ -84,7 +95,7 @@ const ENTITY: Record<string, string> = { leave_request: "Leave request", reimbur
 const DECIDED: Record<string, string> = { approved: "Approved", rejected: "Rejected" };
 
 /** The last approval steps this person decided, with the reason they wrote, unchanged. Payroll and expense decisions live on their own records. */
-export async function ReviewedView({ supabase, userId }: { supabase: Client; userId: string }) {
+export async function ReviewedView({ supabase, userId, timeZone, payrollLink }: { supabase: Client; userId: string; timeZone: string; payrollLink?: boolean }) {
   const { data, error } = await supabase.from("approvals").select("id, entity_type, entity_id, decision, decided_at, comments").eq("approver_id", userId).neq("decision", "pending").order("decided_at", { ascending: false }).limit(50);
   if (error) {
     logServerError({ route: "/approvals", operation: "load reviewed approvals" }, error);
@@ -103,7 +114,7 @@ export async function ReviewedView({ supabase, userId }: { supabase: Client; use
                 <TableRow key={a.id}>
                   <TableCell className="font-medium">{ENTITY[a.entity_type] ?? "Request"}</TableCell>
                   <TableCell>{DECIDED[a.decision] ?? "Closed"}</TableCell>
-                  <TableCell>{a.decided_at ? dateText(a.decided_at.slice(0, 10)) : "—"}</TableCell>
+                  <TableCell>{momentDateText(a.decided_at, timeZone)}</TableCell>
                   <TableCell className="max-w-xs whitespace-normal break-words text-muted-foreground">{a.comments || "—"}</TableCell>
                   <TableCell>{a.entity_type === "reimbursement_claim" ? <Link className="font-semibold text-primary hover:underline" href={`/reimbursements/${a.entity_id}`}>Open claim</Link> : null}</TableCell>
                 </TableRow>
@@ -111,7 +122,11 @@ export async function ReviewedView({ supabase, userId }: { supabase: Client; use
             </TableBody>
           </Table>
         )}
-        <p className="mt-3 text-sm text-muted-foreground">Shows the latest 50. Payroll and expense decisions are on the record itself.</p>
+        <p className="mt-3 text-sm text-muted-foreground">
+          The latest 50. Steps taken from a shared queue, such as HR&apos;s Recovery Leave queue, are not listed. Expense decisions are on each expense in{" "}
+          <Link className="underline" href="/reimbursements">Expenses</Link>
+          {payrollLink ? <>, payroll decisions on each run in <Link className="underline" href="/payroll">Payroll</Link></> : null}.
+        </p>
       </CardContent>
     </Card>
   );

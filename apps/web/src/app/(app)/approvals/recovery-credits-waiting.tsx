@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { momentDateText } from "@/lib/format/business-date";
 import type { createClient } from "@/lib/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LoadError } from "@/components/workspace/states";
@@ -39,14 +40,14 @@ export async function loadRecoveryCreditsWaitingOnHr(supabase: Awaited<ReturnTyp
   return { state: "ok", rows };
 }
 
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null);
+const since = (iso: string | null, timeZone: string) => (iso ? momentDateText(iso, timeZone) : null);
 
 /**
  * A small section of the Approvals page for HR Admin (HR Batch 1 round 2): Recovery Leave days that no leave request can use, and that cannot expire, until HR
  * has reviewed them. Nothing is decided here: each row opens the person's profile, where the hold is released (with how the review ended), a documented extension
  * is recorded, or the verified dates of an undated credit are recorded. Drawn only when there is something to review, or when the read failed.
  */
-export function RecoveryCreditsWaitingOnHr({ load }: { load: RecoveryCreditsWaitingLoad }) {
+export function RecoveryCreditsWaitingOnHr({ load, timeZone = "Asia/Dubai" }: { load: RecoveryCreditsWaitingLoad; timeZone?: string }) {
   if (load.state === "absent") return null;
   if (load.state === "failed") {
     return (
@@ -64,9 +65,9 @@ export function RecoveryCreditsWaitingOnHr({ load }: { load: RecoveryCreditsWait
         <p className="text-sm text-muted-foreground">These days cannot be used for leave, or expire, until an HR Admin reviews them. Review each on the person&apos;s profile, under Leave. You cannot review your own.</p>
         <ul className="space-y-3">
           {load.rows.map((r) => (
-            <li key={r.employeeId} className="space-y-1 rounded-md border p-3 text-sm" data-testid={`recovery-credits-waiting-${r.employeeId}`}>
+            <li key={r.employeeId} data-actionable className="space-y-1 rounded-md border p-3 text-sm" data-testid={`recovery-credits-waiting-${r.employeeId}`}>
               <p><strong>{r.employeeName}</strong><span className="text-muted-foreground"> · {waitingParts(r)}</span></p>
-              {r.onHold > 0 ? <p className="text-muted-foreground">On hold{since(r.oldestHoldAt) ? ` since ${since(r.oldestHoldAt)}` : ""}{r.holdReasons ? `. Reason: ${r.holdReasons}` : ""}</p> : null}
+              {r.onHold > 0 ? <p className="text-muted-foreground">On hold{r.oldestHoldAt ? ` since ${since(r.oldestHoldAt, timeZone)}` : ""}{r.holdReasons ? `. Reason: ${r.holdReasons}` : ""}</p> : null}
               <p><Link className="font-medium underline" href={`/employees/${r.employeeId}?tab=leave`}>Open the profile to review</Link></p>
             </li>
           ))}
