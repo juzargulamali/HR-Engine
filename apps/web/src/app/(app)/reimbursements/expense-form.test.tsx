@@ -10,6 +10,7 @@ vi.mock("@/lib/actions/expenses", () => action);
 const upload = vi.hoisted(() => ({ uploadChosenFile: vi.fn() }));
 vi.mock("@/lib/hr-upload-client", () => upload);
 
+import { getWriteState, markWriteFailed, resetWriteStateForTests, unclaimedLoss } from "@/lib/pwa/write-tracker";
 import { ExpenseForm } from "./expense-form";
 
 const A = { employee_id: "11111111-1111-4111-8111-111111111111", name: "Fictional Current", employee_number: "F-1" };
@@ -40,6 +41,15 @@ describe("ExpenseForm: a failed attachment says what was saved", () => {
   const attach = () => fireEvent.change(document.querySelector("#receipt")!, { target: { files: [new File(["x"], "receipt.png", { type: "image/png" })] } });
   const shown = () => screen.getAllByRole("alert").map((a) => a.textContent).join(" | ");
   beforeEach(() => upload.uploadChosenFile.mockReset().mockResolvedValue("The file could not be uploaded."));
+
+  it("a cut-off upload has one status: the form takes it, so the page-wide notice stays quiet", async () => {
+    resetWriteStateForTests();
+    upload.uploadChosenFile.mockImplementationOnce(async () => { markWriteFailed(false); return "The file could not be uploaded."; });
+    show(); attach(); await submit();
+    expect(getWriteState().open).toHaveLength(1);
+    expect(unclaimedLoss(getWriteState())).toBeUndefined();
+    resetWriteStateForTests();
+  });
 
   it("nothing saved yet, and no save is attempted", async () => {
     show(); attach(); await submit();
