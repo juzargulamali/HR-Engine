@@ -247,13 +247,15 @@ const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester" | "reviewer", { timeZone = "Asia/Dubai", held = false }: { timeZone?: string; held?: boolean } = {}): { text: string; tone: "info" | "warning" }[] {
   if (!state.waiting) return [];
   const lines: { text: string; tone: "info" | "warning" }[] = [];
+  // A second review still outstanding is what is next: naming the reviewer as well would read as two people to wait for.
+  const reviewFirst = state.reviews.some((r) => r.status === "requested" && r.kind !== "pl_part_day");
   if (state.step?.state === "needs_reassignment") {
     // Round 2 (Q13): who holds the request now, why, and what happens next. The reason often ends with who arranges it; that is said once.
     const why = state.step.reason ? state.step.reason.replace(/\s*An HR Admin of the company can name a reviewer\.\s*$/, "").trim() : "";
     lines.push(state.step.nextAction
       ? { text: `${audience === "requester" ? "Your request is with HR now, not with a reviewer." : "This request is with HR now, not with a reviewer."}${why ? ` ${why}` : ""} ${state.step.nextAction}`, tone: "warning" }
       : { text: `Waiting for reassignment: HR can arrange it.${state.step.reason ? ` ${state.step.reason}` : ""} Your request is kept.`, tone: "warning" });
-  } else if (state.step?.state === "with_reviewer" && state.step.owner === "reviewer" && audience === "requester" && !held) {
+  } else if (state.step?.state === "with_reviewer" && state.step.owner === "reviewer" && audience === "requester" && !held && !(reviewFirst && !(state.step.hrReasons?.length))) {
     // While the request is held (its note says on whom), nobody is named as next: the reviewer cannot act yet.
     lines.push({ text: state.step.role
       ? `Waiting for ${state.step.reviewerName ?? "a reviewer (name not available)"} · ${state.step.role}${state.step.since ? `, since ${momentDateText(state.step.since, timeZone)}` : ""}.`
@@ -304,7 +306,7 @@ export function leaveWaitingLines(state: LeaveWaitingState, audience: "requester
       lines.push({
         text: audience === "requester"
           // Leave QA: who acts next, first; the reason after it. Nothing here asks the reader to know a payroll rule.
-          ? `Next: ${who} must agree before your reviewer can approve this (${r.label}). There is nothing you need to do.`
+          ? `Next: ${who} must agree before ${state.step?.reviewerName ?? "your reviewer"} can approve this (${r.label}). There is nothing you need to do.`
           : `Next: ${who} must agree before you can approve this (${r.label}). You can still reject it.`,
         tone: "info",
       });
