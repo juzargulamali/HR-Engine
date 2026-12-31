@@ -624,7 +624,7 @@ export default async function AttendancePage({
             {manualLoadFailed ? (
               <LoadError what="the stored entries for this date" retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} note="Manual entry is withheld so that nothing is typed over entries that could not be read." />
             ) : (
-              <BulkAttendanceForm key={`${companyId}:${workDate}`} workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
+              <BulkAttendanceForm key={`${companyId}:${workDate}`} userId={session.userId} companyId={companyId} workDate={workDate} rows={manualRows} isRecoveryDay={isRecoveryDay} />
             )}
             <RegisterHistory companyId={companyId} workDate={workDate} names={Object.fromEntries(allRows.map((r) => [r.employeeId, r.name]))} retryHref={`/attendance?${hrLinkParams.toString()}&manual=1`} />
             <p className="text-sm text-muted-foreground">

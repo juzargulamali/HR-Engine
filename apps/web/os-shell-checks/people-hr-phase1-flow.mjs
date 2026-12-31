@@ -19,7 +19,10 @@ const PHONE = { width: 390, height: 844 };
 const browser = await chromium.launch();
 let page = null; let fails = 0; let passes = 0;
 const as = async (email, viewport = PHONE) => { if (page) await page.context().close(); page = await newPage(browser, viewport, "dark", { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await login(page, `${email}@e2e.local`); return page; };
+// ONLY_STEPS="regex" runs just the named steps (the ones being re-checked and the setup they need); the summary then counts only those.
+const ONLY = process.env.ONLY_STEPS ? new RegExp(process.env.ONLY_STEPS) : null;
 const step = async (name, fn) => {
+  if (ONLY && !ONLY.test(name)) return;
   try { await fn(); passes++; console.log("PASS", name); }
   catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); }
 };
@@ -222,31 +225,60 @@ await step("the checklist now shows contract, compensation, documents and openin
   await page.screenshot({ path: `${SHOTS}/profile-setup-mostly-done-phone.png`, fullPage: true });
 });
 
-await step("job and pay: a change dated today is applied (title and pay together); one dated later is SCHEDULED and changes nothing until its date; before the hire date is refused", async () => {
+// A change to pay on record is prepared by HR, authorised for those exact terms by a CEO or CTO for all companies, then checked and approved by Finance. Nothing moves until then.
+const title = () => one(`select job_title from employees where id = '${EMP}'`);
+const salary = () => one(`select base_salary::text from compensation_details where employee_id = '${EMP}' and is_current`).replace(/\.00$/, "");
+const approval = (effective) => one(`select coalesce((select id::text || ' ' || status from pay_change_approvals where employee_id = '${EMP}' and proposed_effective_date = '${effective}'), '')`).split(" ");
+const prepare = async (effective, pay, jobTitle, sentence) => {
   await go(`/employees/${EMP}?tab=employment&change=job`);
   await page.getByTestId("change-employment-form").waitFor();
-  await page.locator("#newJobTitle").fill("Senior technician"); await page.locator("#newBasicSalary").fill("7000");
-  if (!/today/i.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it takes effect today");
-  await page.getByRole("button", { name: /Save|Record|Change/ }).last().click();
-  await until(() => one(`select job_title from employees where id = '${EMP}'`) === "Senior technician");
+  await page.locator("#effectiveDate").fill(effective); await page.locator("#newBasicSalary").fill(pay); await page.locator("#newJobTitle").fill(jobTitle);
+  if (!sentence.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error(`the effect sentence: ${await page.getByTestId("change-employment-effect").innerText()}`);
+  await page.locator("#note").fill("Fictional: agreed annual review");
+  await page.getByRole("button", { name: "Send for approval" }).click();
+  await until(() => approval(effective)[1] === "waiting");
+  return approval(effective)[0];
+};
+const authoriseThenApprove = async (id) => {
+  await as("founder");
+  await go("/approvals");
+  const item = page.getByTestId("pay-authority").locator("li", { hasText: `${FIRST} ${LAST}` });
+  page.once("dialog", (d) => d.accept());
+  await item.getByRole("button", { name: "Authorise these terms" }).click();
+  await until(() => one(`select count(*) from pay_term_authorities where employee_id = '${EMP}' and authorised_by = '${U}b3'`) !== "0");
+  if (one(`select status from pay_change_approvals where id = '${id}'`) !== "waiting") throw new Error("the authorisation alone decided the change");
+  await as("fin");
+  await go(`/employees/${EMP}?tab=employment`);
+  await page.getByTestId(`decide-pay-change-${id}`).getByRole("button", { name: "Approve", exact: true }).click();
+  await until(() => one(`select status from pay_change_approvals where id = '${id}'`) !== "waiting");
+  await as("hr1");
+};
+
+await step("job and pay: a change dated today waits for authorisation and Finance, then applies title and pay together; a later one changes nothing until its date; before the hire date is refused", async () => {
+  const today = plus(0); const later = plus(30);
+  const first = await prepare(today, "7000", "Senior technician", /authorised person approves/);
+  if (title() !== "Installation technician" || salary() !== "6500") throw new Error(`a waiting change altered the record: ${title()} ${salary()}`);
+  await authoriseThenApprove(first);
+  if (title() !== "Senior technician" || salary() !== "7000") throw new Error(`the approved change of today was not applied: ${title()} ${salary()}`);
   if (one(`select count(*) from compensation_details where employee_id = '${EMP}' and is_current`) !== "1") throw new Error("more than one current pay");
-  await go(`/employees/${EMP}?tab=employment&change=salary`);
-  await page.locator("#effectiveDate").fill(plus(30)); await page.locator("#newBasicSalary").fill("7500"); await page.locator("#newJobTitle").fill("Lead technician");
-  if (!/Scheduled/i.test(await page.getByTestId("change-employment-effect").innerText())) throw new Error("the effect sentence does not say it is scheduled");
-  await page.getByRole("button", { name: /Schedule|Save|Record|Change/ }).last().click();
-  await until(() => one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is null`) === "1");
-  if (one(`select job_title from employees where id = '${EMP}'`) !== "Senior technician") throw new Error("a scheduled change altered the title early");
-  if (one(`select base_salary::text from compensation_details where employee_id = '${EMP}' and is_current`).replace(/\.00$/, "") !== "7000") throw new Error("a scheduled change altered pay early");
+  const second = await prepare(later, "7500", "Lead technician", /applied automatically that day/);
+  if (title() !== "Senior technician" || salary() !== "7000") throw new Error("a waiting change altered the record early");
+  await authoriseThenApprove(second);
+  if (title() !== "Senior technician" || salary() !== "7000") throw new Error("an approved later change altered the record early");
+  if (one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is null and dismissed_at is null`) !== "1") throw new Error("the later change is not scheduled");
   await go(`/employees/${EMP}?tab=employment`); if (!/Takes effect on/.test(await body())) throw new Error("the scheduled change is not listed");
   await page.screenshot({ path: `${SHOTS}/employment-scheduled-phone.png`, fullPage: true });
   await go(`/employees/${EMP}?tab=employment&change=salary`);
   await page.locator("#effectiveDate").fill(plus(-400)); await page.locator("#newBasicSalary").fill("9000");
-  await page.getByRole("button", { name: /Save|Record|Change|Schedule/ }).last().click(); await page.waitForTimeout(1500);
+  await page.locator("#note").fill("Fictional: before the hire date");
+  await page.getByRole("button", { name: /Send for approval|Save|Record|Change|Schedule/ }).last().click(); await page.waitForTimeout(1500);
   if (one(`select count(*) from compensation_details where employee_id = '${EMP}'`) !== "2") throw new Error("a change before the hire date was saved");
-  // the daily job on its date applies the scheduled change (as the service role would)
+  if (one(`select count(*) from pay_change_approvals where employee_id = '${EMP}'`) !== "2") throw new Error("a change before the hire date was sent for approval");
+  // the daily job on its date applies the approved change (as the service role would)
   db(`select apply_due_employment_changes(((current_date + 31)::timestamp + interval '12 hours') at time zone 'UTC')`);
-  if (one(`select job_title from employees where id = '${EMP}'`) !== "Lead technician") throw new Error("the scheduled title was not applied on its date");
+  if (title() !== "Lead technician" || salary() !== "7500") throw new Error(`the approved change was not applied on its date: ${title()} ${salary()}`);
   if (one(`select count(*) from compensation_details where employee_id = '${EMP}' and is_current`) !== "1") throw new Error("pay current count after applying");
+  if (grantsHash() !== GRANTS_BEFORE) throw new Error("the pay changes touched a module grant");
 });
 
 await step("Change salary shortcut: the Compensation tab sends an authorised user into the one change form with pay first", async () => {

@@ -42,7 +42,7 @@ describe("clock confirmations", () => {
 describe("a lost answer to a work mode switch", () => {
   const A = { id: "seg-a", workMode: "site_work", projectName: "Fictional Site A", leadId: "lead-1" };
   const colleagues = [{ id: "lead-1", name: "Fictional Lead One" }, { id: "lead-2", name: "Fictional Lead Two" }];
-  const view = (segment: typeof A) => <ClockControls isClockedIn currentWorkMode={segment.workMode} segment={segment} colleagues={colleagues} />;
+  const view = (segment: typeof A, sessionId: string | null = "shift-1") => <ClockControls isClockedIn={!!sessionId} sessionId={sessionId} currentWorkMode={sessionId ? segment.workMode : null} segment={sessionId ? segment : null} colleagues={colleagues} />;
   async function switchToSiteB() {
     actions.switchWorkSegment.mockImplementation(async () => { markWriteFailed(false); throw new TypeError("lost"); });
     const shown = render(view(A));
@@ -53,7 +53,7 @@ describe("a lost answer to a work mode switch", () => {
     await press("Switch work mode");
     return shown;
   }
-  const reread = async (shown: ReturnType<typeof render>, segment: typeof A) => { await act(async () => { markWritesReconciled(getWriteState().holdId); shown.rerender(view(segment)); }); };
+  const reread = async (shown: ReturnType<typeof render>, segment: typeof A, sessionId: string | null = "shift-1") => { await act(async () => { markWritesReconciled(getWriteState().holdId); shown.rerender(view(segment, sessionId)); }); };
   const said = () => screen.getByTestId("clock-recovery").textContent;
 
   it("the same entry still open is not a success, though the mode is the one asked for; the choice is kept and nothing is re-sent", async () => {
@@ -74,5 +74,13 @@ describe("a lost answer to a work mode switch", () => {
   ])("a different entry with %s confirms nothing", async (_, other) => {
     const shown = await switchToSiteB(); await reread(shown, other);
     expect(said()).toBe("We couldn’t confirm the change. Check the current work shown above before you switch again.");
+  });
+  it.each([
+    ["a new shift holding exactly what was asked", "shift-2"],
+    ["no open shift", null],
+  ])("the shift the switch was sent from has ended: %s confirms nothing and nothing is re-sent", async (_, session) => {
+    const shown = await switchToSiteB(); await reread(shown, { id: "seg-z", workMode: "site_work", projectName: "Fictional Site B", leadId: "lead-2" }, session);
+    expect(said()).toBe("We couldn’t confirm that change: the shift you were switching has ended. Check your current shift.");
+    expect(actions.switchWorkSegment).toHaveBeenCalledTimes(1);
   });
 });

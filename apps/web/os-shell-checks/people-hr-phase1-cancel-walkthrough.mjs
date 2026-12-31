@@ -15,7 +15,10 @@ const PHONE = { width: 390, height: 844 };
 const browser = await chromium.launch();
 let page = null; let fails = 0; let passes = 0;
 const as = async (email) => { if (page) await page.context().close(); page = await newPage(browser, PHONE, "dark", { hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await login(page, `${email}@e2e.local`); };
+// ONLY_STEPS="regex" runs just the named steps (the ones being re-checked and the setup they need); the summary then counts only those.
+const ONLY = process.env.ONLY_STEPS ? new RegExp(process.env.ONLY_STEPS) : null;
 const step = async (name, fn) => {
+  if (ONLY && !ONLY.test(name)) return;
   try { await fn(); passes++; console.log("PASS", name); }
   catch (e) { fails++; console.log("FAIL", name, "::", String(e.message).split("\n")[0]); await page?.screenshot({ path: `${SHOTS}/fail-${name.replace(/\W+/g, "_").slice(0, 44)}.png`, fullPage: true }).catch(() => {}); }
 };
@@ -96,7 +99,8 @@ await step("current terms show the pay before the change", async () => {
   if (!/7250 AED \(basic 6500, others 750\)/.test(await page.getByTestId("current-terms").innerText().then((x) => x.replace(/\s+/g, " ")))) throw new Error(`current terms: ${await page.getByTestId("current-terms").innerText()}`);
 });
 
-let EVENT = "";
+let EVENT = ""; let HOLD = "";
+const hold = () => one(`select coalesce(conflict_at::text, 'none') || ' | ' || coalesce(conflict_reason, 'none') from employee_career_events where id = '${EVENT}'`);
 // A pay change on record now waits for other people before it can apply; what is cancelled here is that waiting change.
 await step("schedule a future pay change: the sentence says it needs approval; it is listed as not in force yet; current pay is exactly as before", async () => {
   await go(`/employees/${EMP}?tab=employment&change=salary`);
@@ -138,9 +142,12 @@ await step("the HR Admin cancels it in two taps: the first only asks, the second
   const form = page.getByTestId(`cancel-form-${EVENT}`);
   await form.getByRole("button", { name: /Cancel this (held )?change/ }).click();
   if (one(`select dismissed_at is null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the first tap already cancelled it");
+  HOLD = hold();   // a change waiting for approval carries its hold; cancelling and the daily job must leave it exactly as it was
+  console.log("     hold before cancelling:", HOLD);
   await page.screenshot({ path: `${SHOTS}/3-asking-phone.png`, fullPage: true });
   await form.getByRole("button", { name: /Yes, cancel this change/ }).click();
   await until(() => one(`select dismissed_at is not null from employee_career_events where id = '${EVENT}'`) === "t");
+  if (one(`select status || ' ' || (withdrawn_at is not null) || ' ' || (decided_at is null) from pay_change_approvals where career_event_id = '${EVENT}'`) !== "withdrawn true true") throw new Error("the approval of the cancelled change was not withdrawn, undecided");
 });
 
 await step("after cancelling: current pay is exactly as before (same pay version, one version); the change is gone from Scheduled changes and appears in History as cancelled, never applied", async () => {
@@ -160,12 +167,14 @@ await step("after cancelling: current pay is exactly as before (same pay version
   await page.screenshot({ path: `${SHOTS}/4-cancelled-in-history-phone.png`, fullPage: true });
 });
 
-await step("the daily job on the change's date does not apply a cancelled change: nothing applied, nothing held, the cancelled event stays unapplied, pay unchanged", async () => {
+await step("the daily job on the change's date does not apply a cancelled change: nothing applied, no new hold, the cancelled event stays unapplied, pay unchanged", async () => {
   const appliedBefore = one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is not null`);   // the first salary entry is an applied event
   const r = one(`select (apply_due_employment_changes(((current_date + 31)::timestamp + interval '12 hours') at time zone 'UTC') ->> 'applied') || ' ' || (apply_due_employment_changes(((current_date + 31)::timestamp + interval '12 hours') at time zone 'UTC') ->> 'conflicts')`);
   if (r !== "0 0") throw new Error(`the job applied or held something for a cancelled change: ${r}`);
   if (one(`select count(*) from employee_career_events where employee_id = '${EMP}' and applied_at is not null`) !== appliedBefore) throw new Error("an applied event appeared after the job ran");
-  if (one(`select applied_at is null and dismissed_at is not null and conflict_at is null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the cancelled event changed state");
+  if (one(`select applied_at is null and dismissed_at is not null from employee_career_events where id = '${EVENT}'`) !== "t") throw new Error("the cancelled event changed state");
+  if (hold() !== HOLD) throw new Error(`the job changed the hold on the cancelled event: ${hold()} vs ${HOLD}`);
+  if (one(`select status from pay_change_approvals where career_event_id = '${EVENT}'`) !== "withdrawn") throw new Error("the withdrawn approval changed");
   if (paySnapshot() !== PAY_BEFORE) throw new Error("pay moved after the job ran");
 });
 

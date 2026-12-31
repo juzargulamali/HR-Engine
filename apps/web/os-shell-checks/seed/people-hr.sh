@@ -5,6 +5,7 @@
 #   * Enginious Local NC (AED company whose default currency is MISSING): the "ask for it in place" fixture
 #   * hr.ae@  an HR Admin of the UAE company ONLY (the unauthorised role for a Saudi or Polish record)
 #   * fin@    a Finance user of the UAE company (can change pay, cannot see identity documents)
+#   * founder@ a CEO for all companies (authorises new pay terms; Finance then checks and approves them)
 #   * one existing employee in each of the other companies, so a restricted HR Admin has something it must NOT see
 # The unscoped HR Admins (hr1@, hr@) and the Sys Admin (admin@) already exist in the base seed.
 set -euo pipefail
@@ -28,5 +29,10 @@ insert into user_roles (user_id, role, company_id) values
 -- a pay record for the Saudi employee, so a restricted HR Admin has a salary it must not read
 insert into compensation_details (employee_id, effective_from, base_salary, allowances, currency, created_by) values
   ('$U-0000000000f3', '2025-02-01', 9000, '{"other": 1000}', 'SAR', '$U-0000000000a1');
+SQL
+# founder@: a fictional CEO for ALL companies (no company or country limit), who authorises the exact terms of a pay change before Finance checks it.
+$P <<SQL
+insert into auth.users (id, email) values ('$U-0000000000b3', 'founder@e2e.local');
+insert into user_roles (user_id, role) values ('$U-0000000000b3', 'ceo');
 SQL
 echo "people-hr seeded"

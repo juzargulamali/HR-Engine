@@ -23,13 +23,16 @@ const WORK_MODE_OPTIONS: { value: WorkMode; label: string }[] = [
 /** The open work segment as the page read it. */
 export type OpenSegment = { id: string; workMode: string; projectName: string | null; leadId: string | null };
 /** What a switch asked for, and the entry that was open when it was sent. */
-type AskedSwitch = { fromId: string | null; workMode: string; projectName: string | null; leadId: string | null };
+type AskedSwitch = { sessionId: string | null; fromId: string | null; workMode: string; projectName: string | null; leadId: string | null };
 
 /**
- * After a lost answer, what the re-read page shows. A switch always opens a new entry, so the same entry means it did not happen; a different entry counts only when it is
+ * After a lost answer, what the re-read page shows. Only the shift the switch was sent from can answer for it: once that shift has ended, or cannot be named,
+ * nothing on screen says what happened to the switch, even a new shift holding exactly what was asked. Within that shift, a switch always opens a new entry, so the same entry means it did not happen; a different entry counts only when it is
  * exactly what was asked (mode, project and lead). Anything else is not a confirmation: the mode alone says nothing when it was to stay the same.
  */
-function switchOutcome(asked: AskedSwitch, now: OpenSegment | null): "changed" | "unchanged" | "unsure" {
+function switchOutcome(asked: AskedSwitch, sessionId: string | null, now: OpenSegment | null): "changed" | "unchanged" | "ended" | "unsure" {
+  if (!asked.sessionId) return "unsure";
+  if (sessionId !== asked.sessionId) return "ended";
   if (!now || !asked.fromId) return "unsure";
   if (now.id === asked.fromId) return "unchanged";
   return now.workMode === asked.workMode && now.projectName === asked.projectName && now.leadId === asked.leadId ? "changed" : "unsure";
@@ -67,6 +70,7 @@ export function ClockControls({
   timeZone = "Asia/Dubai",
   since = null,
   segment = null,
+  sessionId = null,
 }: {
   isClockedIn: boolean;
   currentWorkMode: string | null;
@@ -75,6 +79,8 @@ export function ClockControls({
   /** When the open shift began, as the page read it. */
   since?: string | null;
   segment?: OpenSegment | null;
+  /** The open shift itself, as the page read it. */
+  sessionId?: string | null;
 }) {
   const [pending, startTransition] = useTransition();
   // While a save of unknown outcome has not been compared with the server (see ConnectionStatus), the buttons stay off so nothing is sent twice.
@@ -100,9 +106,10 @@ export function ClockControls({
     if (status.phase === "checked") {
       if (lost.action === "in") return isClockedIn ? { text: since ? `You’re clocked in, since ${clockTime(since, timeZone)}.` : "You’re clocked in.", tone: "success" } : { text: "You’re not clocked in. Press Clock In to try again.", tone: "warning" };
       if (lost.action === "out") return isClockedIn ? { text: "You’re still clocked in. Press Clock Out to try again.", tone: "warning" } : { text: "You’re clocked out.", tone: "success" };
-      const outcome = switchOutcome(lost.asked!, segment);
+      const outcome = switchOutcome(lost.asked!, sessionId, segment);
       if (outcome === "changed") return { text: "Your work mode changed.", tone: "success" };
       if (outcome === "unchanged") return { text: "Your work mode hasn’t changed. Press Switch work mode to try again.", tone: "warning" };
+      if (outcome === "ended") return { text: "We couldn’t confirm that change: the shift you were switching has ended. Check your current shift.", tone: "warning" };
       return { text: "We couldn’t confirm the change. Check the current work shown above before you switch again.", tone: "warning" };
     }
     return status.text ? { text: status.text, tone: "destructive" } : null;
@@ -110,7 +117,7 @@ export function ClockControls({
   const recovery = lostStatus();
   // A switch the re-read page confirms is finished: close its form, so it is not pressed a second time.
   const [closed, setClosed] = useState<object | null>(null);
-  if (lost?.action === "switch" && status?.phase === "checked" && switchOutcome(lost.asked!, segment) === "changed" && closed !== lost) {
+  if (lost?.action === "switch" && status?.phase === "checked" && switchOutcome(lost.asked!, sessionId, segment) === "changed" && closed !== lost) {
     setClosed(lost);
     resetForm();
   }
@@ -162,7 +169,7 @@ export function ClockControls({
     setLost(null);
     setNotice(null);
     const before = getWriteState().holdId;
-    const asked: AskedSwitch = { fromId: segment?.id ?? null, workMode, projectName: projectName.trim() || null, leadId: projectLeadEmployeeId || null };
+    const asked: AskedSwitch = { sessionId, fromId: segment?.id ?? null, workMode, projectName: projectName.trim() || null, leadId: projectLeadEmployeeId || null };
     startTransition(async () => {
       try {
         const closingLocation = currentWorkMode === "site_work" ? await captureLocation() : undefined;

@@ -15,7 +15,7 @@ import { CancelRequestButton } from "./cancel-request-button";
 import { AdvanceRecheckNote } from "./advance-recheck-note";
 import { parseLeaveRequestImpact, type AdvanceRecheck } from "@/lib/leave/requestPreview";
 import { LeaveChangeControls } from "./leave-change-controls";
-import { LifecycleForm } from "@/components/hr/lifecycle-form";
+import { EarlyReturn } from "./early-return";
 import { ReturnQueueCard, loadReturnQueue } from "./return-queue";
 import { LeaveChangeSummary } from "./leave-change-summary";
 import { parseLeaveChangeStates, type LeaveChangeState } from "@/lib/leave/change";
@@ -321,16 +321,7 @@ export default async function LeavePage({ searchParams }: { searchParams: Promis
                   </TableCell>
                   <TableCell>
                     {r.status === "approved" && r.start_date <= today && effectiveEnd(r) >= r.start_date && !(rehiredAt && r.created_at && r.created_at <= rehiredAt) && changeStates !== undefined && !changeStates?.get(r.id)?.openChange ? (
-                      <details data-testid="report-early-return">
-                        <summary className="min-h-11 cursor-pointer text-accent">I came back early</summary>
-                        <div className="mt-2 max-w-xs">
-                          <LifecycleForm step="reportReturn" hidden={{ requestId: r.id }} submit="Report my return" fields={[
-                            { name: "firstDay", label: "First day actually back", type: "date", required: true, min: r.start_date, max: today },
-                            { name: "half", label: "Back for half of that day only", type: "checkbox" },
-                            { name: "note", label: "Note", type: "textarea", required: true },
-                          ]} />
-                        </div>
-                      </details>
+                      <EarlyReturn userId={session.userId} requestId={r.id} startDate={r.start_date} today={today} />
                     ) : null}
                     {r.status === "submitted" || r.status === "pending_approval" ? (
                       <CancelRequestButton requestId={r.id} />
