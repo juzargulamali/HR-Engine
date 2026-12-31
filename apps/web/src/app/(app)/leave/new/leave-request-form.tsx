@@ -292,7 +292,7 @@ export function LeaveRequestForm({ versions, leaveTypesByVersion, today, partDay
       </section>
       )}
 
-      {state.error && state.error !== ANNUAL_LEAVE_HOLD_MESSAGE ? <Alert variant="destructive" data-testid="leave-submit-error">{state.error} What you entered is still here.</Alert> : null}
+      {state.error && state.error !== ANNUAL_LEAVE_HOLD_MESSAGE ? <Alert variant="destructive" data-testid="leave-submit-error">{preview.status === "failed" && state.error.startsWith(preview.message) ? "Nothing was sent, for the reason above." : state.error} What you entered is still here.</Alert> : null}
       <div className="flex gap-3">
         <Button type="submit" disabled={pending || held || leaveTypes.length === 0 || blockedByPreview || blockedByLimit || blockedByPast || blockedByUsable} data-testid="leave-submit">
           {pending ? "Submitting…" : "Submit request"}
