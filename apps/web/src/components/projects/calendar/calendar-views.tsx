@@ -1,3 +1,4 @@
+import { LinkPending } from "@/components/workspace/link-pending";
 import { InfoHint } from "@/components/ui/info-hint";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -37,22 +38,22 @@ function hrefFor(p: CalendarProps, over: Partial<{ view: CalendarView; date: str
 /** View switcher, previous / next / today as plain links, a viewing-zone selector and kind filters as plain GET forms (no JavaScript needed). */
 export function CalendarToolbar(p: CalendarProps) {
   const { prev, next } = neighbourDates(p.params.view, p.params.date);
-  const link = "inline-flex h-8 items-center justify-center rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70";
+  const link = "relative inline-flex h-8 items-center justify-center rounded-md border border-input px-3 text-sm font-medium hover:bg-secondary/70";
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Calendar view" data-testid="calendar-view-switch" className="inline-flex overflow-hidden rounded-md border border-input max-md:flex max-md:w-full">
           {CALENDAR_VIEWS.map((v) => (
             <Link key={v} href={hrefFor(p, { view: v })} aria-current={p.params.view === v ? "true" : undefined}
-              className={cn("px-3 py-1.5 text-sm font-medium max-md:flex max-md:min-h-11 max-md:flex-1 max-md:items-center max-md:justify-center", p.params.view === v ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
-              {VIEW_LABELS[v]}
+              className={cn("relative px-3 py-1.5 text-sm font-medium max-md:flex max-md:min-h-11 max-md:flex-1 max-md:items-center max-md:justify-center", p.params.view === v ? "bg-accent font-semibold text-accent-foreground" : "text-muted-foreground hover:bg-secondary/60")}>
+              {VIEW_LABELS[v]}<LinkPending />
             </Link>
           ))}
         </div>
         <div className="inline-flex gap-2">
-          <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /></Link>
-          <Link href={hrefFor(p, { date: p.today })} className={link}>Today</Link>
-          <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /></Link>
+          <Link href={hrefFor(p, { date: prev })} aria-label="Previous period" className={link}><ChevronLeft className="h-4 w-4" aria-hidden /><LinkPending /></Link>
+          <Link href={hrefFor(p, { date: p.today })} className={link}>Today<LinkPending /></Link>
+          <Link href={hrefFor(p, { date: next })} aria-label="Next period" className={link}><ChevronRight className="h-4 w-4" aria-hidden /><LinkPending /></Link>
         </div>
         <h2 className="ml-1 text-base font-semibold" aria-live="polite">{rangeTitle(p.params.view, p.params.date)}</h2>
         <InfoHint label="dates and time zones">

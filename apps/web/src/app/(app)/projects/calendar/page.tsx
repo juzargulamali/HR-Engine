@@ -1,3 +1,4 @@
+import { LinkPending } from "@/components/workspace/link-pending";
 import Link from "next/link";
 import { Alert } from "@/components/ui/alert";
 import { Select } from "@/components/ui/select";
@@ -69,7 +70,7 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
     entries = mapCompanyRows(data ?? []);
   }
   const visible = visibleRange(params.view, params.date);
-  const tabClass = "os-switch";
+  const tabClass = "os-switch relative";
   const base = { view: params.view, date: params.date, tz: params.tz === "Asia/Dubai" ? null : params.tz };
 
   return (
@@ -80,8 +81,8 @@ export default async function ProjectsCalendarPage({ searchParams }: { searchPar
         <p className="mt-1.5"><strong>Company calendar:</strong> the company&apos;s project dates at summary level only: reference, name, status and the start and end dates. Milestones, tasks and bookings are not shown there.{hasGrants ? "" : " People who are only linked to a project as Sales see just their own projects."}</p>
       </>} />
       <nav aria-label="Calendar scope" className="os-switches os-tabs max-w-full overflow-x-auto">
-        {hasGrants ? <Link href={calendarHref("/projects/calendar", { ...base, scope: "mine", kind: params.kinds })} aria-current={scope === "mine" ? "page" : undefined} data-active={scope === "mine" ? "true" : undefined} className={tabClass}>My calendar</Link> : null}
-        <Link href={calendarHref("/projects/calendar", { ...base, scope: "company", company: companyId })} aria-current={scope === "company" ? "page" : undefined} data-active={scope === "company" ? "true" : undefined} className={tabClass}>Company calendar</Link>
+        {hasGrants ? <Link href={calendarHref("/projects/calendar", { ...base, scope: "mine", kind: params.kinds })} aria-current={scope === "mine" ? "page" : undefined} data-active={scope === "mine" ? "true" : undefined} className={tabClass}>My calendar<LinkPending /></Link> : null}
+        <Link href={calendarHref("/projects/calendar", { ...base, scope: "company", company: companyId })} aria-current={scope === "company" ? "page" : undefined} data-active={scope === "company" ? "true" : undefined} className={tabClass}>Company calendar<LinkPending /></Link>
       </nav>
       {scope === "company" && companyIds.length > 1 ? (
         <form method="get" action="/projects/calendar" className="flex flex-wrap items-end gap-2">

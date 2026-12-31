@@ -1,3 +1,4 @@
+import { LinkPending } from "@/components/workspace/link-pending";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -37,7 +38,7 @@ export function ApprovalsHead({ tab, summary, next }: { tab: ApprovalsTab; summa
       </div>
       <nav aria-label="View" className="os-switches max-w-full overflow-x-auto">
         {tabs.map(([id, label, href]) => (
-          <Link key={id} href={href} scroll={false} aria-current={tab === id ? "page" : undefined} data-active={tab === id ? "true" : undefined} className="os-switch">{label}</Link>
+          <Link key={id} href={href} scroll={false} aria-current={tab === id ? "page" : undefined} data-active={tab === id ? "true" : undefined} className="os-switch relative">{label}<LinkPending /></Link>
         ))}
       </nav>
     </div>
