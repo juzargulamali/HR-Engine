@@ -121,6 +121,7 @@ await step("leave midway and resume the same record: the directory flags it, the
 });
 
 await step("contract step: the form opens with the employee and company shown and the hire date as the start; saving marks the step done", async () => {
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-contract").getByRole("link").first().click();
   await page.getByTestId("add-contract").waitFor();
   const who = await page.getByTestId("add-contract-who").innerText(); if (!new RegExp(FIRST).test(who) || !/Enginious Local AE/.test(who)) throw new Error(`context: ${who}`);
@@ -131,6 +132,7 @@ await step("contract step: the form opens with the employee and company shown an
 
 await step("pay step: Add salary opens in the same change form with the date from the hire date and the company currency; saving records the first salary", async () => {
   await go(`/employees/${EMP}`);
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-compensation").getByRole("link").first().click();
   await page.getByTestId("change-employment-form").waitFor();
   if (!/AED/.test(await page.locator("#currency-shown").inputValue())) throw new Error("currency was not the company's");
@@ -142,6 +144,7 @@ await step("pay step: Add salary opens in the same change form with the date fro
 
 await step("documents step: the Add document form opens with the employee, company and the type usual for the country; the type decides the fields; saving marks the step done", async () => {
   await go(`/employees/${EMP}`);
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-documents").getByRole("link").first().click();
   await page.getByTestId("add-document-form").waitFor();
   const ctx = await page.getByTestId("add-document-context").innerText(); if (!new RegExp(FIRST).test(ctx) || !/Enginious Local AE/.test(ctx)) throw new Error(`context: ${ctx}`);
@@ -166,6 +169,7 @@ const NEW_CONFIRM = process.env.OPENING_BALANCES_UI !== "old"; // PR #131: the C
 if (!NEW_CONFIRM) {
 await step("opening balances (optional step): recorded once with the employee and company shown; a second submit is refused and no second row exists", async () => {
   await go(`/employees/${EMP}`);
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-opening_balances").getByRole("link").first().click();
   await page.getByTestId("opening-balances-card").waitFor();
   await page.locator("#openingAnnualLeaveDays").fill("5"); await page.locator("#openingCompDays").fill("2");

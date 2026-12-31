@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { dateText } from "@/lib/projects/format";
 import { momentDateText } from "@/lib/format/business-date";
 import { BackLink } from "@/components/workspace/list-memory";
 import { loadHrQueue } from "@/lib/hr/queue-data";
@@ -216,7 +217,7 @@ export default async function EmployeeDetailPage({
             {employee.job_title ?? "No job title set"} · {companyName}
           </p>
           <p className="text-sm text-muted-foreground" data-testid="profile-context">
-            {[department?.name ? `Department: ${department.name}` : null, `Status: ${employee.employment_status.replace(/_/g, " ")}`, `Hired ${employee.hire_date}`].filter(Boolean).join(" · ")}
+            {[department?.name ? `Department: ${department.name}` : null, `Hired ${dateText(employee.hire_date)}`].filter(Boolean).join(" · ")}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -245,6 +246,7 @@ export default async function EmployeeDetailPage({
           isSelf={isSelf}
           viewer={viewer}
           focusStep={focus.step}
+          justCreated={Boolean(justCreated)}
           queue={queueData?.items ?? null}
           queueFailed={queueData?.failed ?? []}
         />

@@ -76,6 +76,7 @@ await step("leave midway and resume: the directory flags the unfinished setup, t
   await page.waitForURL(/\/employees\/[0-9a-f-]{36}/);
   if (page.url().match(/employees\/([0-9a-f-]{36})/)[1] !== EMP) throw new Error("resuming opened a different record");
   await page.getByTestId("setup-checklist").waitFor();
+  await page.getByTestId("setup-steps").evaluate((d) => { d.open = true; }); // the setup list starts closed
   await page.getByTestId("setup-step-compensation").getByRole("link").first().click();
   await page.getByTestId("change-employment-form").waitFor();
   const t = await body();

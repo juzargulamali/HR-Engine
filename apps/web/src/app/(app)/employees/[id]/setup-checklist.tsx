@@ -18,7 +18,7 @@ const STATUS_CLASS: Record<SetupStatus, string> = {
  * The card's header keeps the employee and company in view; a row the person came from (`?step=`) is highlighted. Pure rendering: the steps are derived from the
  * existing records by `computeSetup`, so opening the profile again on any device shows the same list.
  */
-export function SetupChecklist({ steps, employeeName, companyName, focusStep }: { steps: readonly SetupStep[]; employeeName: string; companyName: string; focusStep?: string }) {
+export function SetupChecklist({ steps, employeeName, companyName, focusStep, open = false }: { steps: readonly SetupStep[]; employeeName: string; companyName: string; focusStep?: string; /** Start with the steps shown: just after creating the employee. */ open?: boolean }) {
   if (steps.length === 0) return null;
   const summary = setupSummary(steps);
   const complete = summary.total > 0 && summary.remaining === 0;
@@ -44,7 +44,10 @@ export function SetupChecklist({ steps, employeeName, companyName, focusStep }: 
         ) : null}
       </CardHeader>
       <CardContent>
-        <ol className="space-y-3">
+        {/* The progress is always said above; the full list opens on request, or by itself when a link asks for one of its steps. */}
+        <details open={open || Boolean(focusStep)} data-testid="setup-steps">
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-medium text-accent">{complete ? "Show the completed steps" : "Show the steps"}</summary>
+        <ol className="space-y-3 pt-2">
           {steps.map((s) => (
             <li
               key={s.key}
@@ -68,6 +71,7 @@ export function SetupChecklist({ steps, employeeName, companyName, focusStep }: 
             </li>
           ))}
         </ol>
+        </details>
       </CardContent>
     </Card>
   );
