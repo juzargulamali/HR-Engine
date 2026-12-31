@@ -20,6 +20,21 @@ const WORK_MODE_OPTIONS: { value: WorkMode; label: string }[] = [
   { value: "business_travel", label: "Business travel" },
 ];
 
+/** The open work segment as the page read it. */
+export type OpenSegment = { id: string; workMode: string; projectName: string | null; leadId: string | null };
+/** What a switch asked for, and the entry that was open when it was sent. */
+type AskedSwitch = { fromId: string | null; workMode: string; projectName: string | null; leadId: string | null };
+
+/**
+ * After a lost answer, what the re-read page shows. A switch always opens a new entry, so the same entry means it did not happen; a different entry counts only when it is
+ * exactly what was asked (mode, project and lead). Anything else is not a confirmation: the mode alone says nothing when it was to stay the same.
+ */
+function switchOutcome(asked: AskedSwitch, now: OpenSegment | null): "changed" | "unchanged" | "unsure" {
+  if (!now || !asked.fromId) return "unsure";
+  if (now.id === asked.fromId) return "unchanged";
+  return now.workMode === asked.workMode && now.projectName === asked.projectName && now.leadId === asked.leadId ? "changed" : "unsure";
+}
+
 function locationNote(loc: LocationCapture | undefined): string | null {
   if (!loc || loc.permissionStatus === "granted") return null;
   return "Your location wasn’t captured, so HR will review it.";
@@ -51,6 +66,7 @@ export function ClockControls({
   colleagues,
   timeZone = "Asia/Dubai",
   since = null,
+  segment = null,
 }: {
   isClockedIn: boolean;
   currentWorkMode: string | null;
@@ -58,6 +74,7 @@ export function ClockControls({
   timeZone?: string;
   /** When the open shift began, as the page read it. */
   since?: string | null;
+  segment?: OpenSegment | null;
 }) {
   const [pending, startTransition] = useTransition();
   // While a save of unknown outcome has not been compared with the server (see ConnectionStatus), the buttons stay off so nothing is sent twice.
@@ -65,7 +82,7 @@ export function ClockControls({
   const off = pending || held;
   const [error, setError] = useState<string | null>(null);
   // A lost answer: what was attempted. Once the page has been re-read, what it shows says whether that happened.
-  const [lost, setLost] = useState<(LostSave & { action: "in" | "out" | "switch"; mode?: string }) | null>(null);
+  const [lost, setLost] = useState<(LostSave & { action: "in" | "out" | "switch"; asked?: AskedSwitch }) | null>(null);
   const status = useLostSave(lost);
   const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -83,11 +100,20 @@ export function ClockControls({
     if (status.phase === "checked") {
       if (lost.action === "in") return isClockedIn ? { text: since ? `You’re clocked in, since ${clockTime(since, timeZone)}.` : "You’re clocked in.", tone: "success" } : { text: "You’re not clocked in. Press Clock In to try again.", tone: "warning" };
       if (lost.action === "out") return isClockedIn ? { text: "You’re still clocked in. Press Clock Out to try again.", tone: "warning" } : { text: "You’re clocked out.", tone: "success" };
-      return currentWorkMode === lost.mode ? { text: "Your work mode changed.", tone: "success" } : { text: "Your work mode hasn’t changed. Press Switch work mode to try again.", tone: "warning" };
+      const outcome = switchOutcome(lost.asked!, segment);
+      if (outcome === "changed") return { text: "Your work mode changed.", tone: "success" };
+      if (outcome === "unchanged") return { text: "Your work mode hasn’t changed. Press Switch work mode to try again.", tone: "warning" };
+      return { text: "We couldn’t confirm the change. Check the current work shown above before you switch again.", tone: "warning" };
     }
     return status.text ? { text: status.text, tone: "destructive" } : null;
   }
   const recovery = lostStatus();
+  // A switch the re-read page confirms is finished: close its form, so it is not pressed a second time.
+  const [closed, setClosed] = useState<object | null>(null);
+  if (lost?.action === "switch" && status?.phase === "checked" && switchOutcome(lost.asked!, segment) === "changed" && closed !== lost) {
+    setClosed(lost);
+    resetForm();
+  }
 
   function resetForm() {
     setWorkMode("office");
@@ -136,6 +162,7 @@ export function ClockControls({
     setLost(null);
     setNotice(null);
     const before = getWriteState().holdId;
+    const asked: AskedSwitch = { fromId: segment?.id ?? null, workMode, projectName: projectName.trim() || null, leadId: projectLeadEmployeeId || null };
     startTransition(async () => {
       try {
         const closingLocation = currentWorkMode === "site_work" ? await captureLocation() : undefined;
@@ -155,7 +182,7 @@ export function ClockControls({
         }
       } catch {
         // The connection failed during the request: the outcome is not known, so say that and never claim success or offer a blind retry.
-        setLost({ ...lostSave("your work mode change", before), action: "switch", mode: workMode });
+        setLost({ ...lostSave("your work mode change", before), action: "switch", asked });
       }
     });
   }

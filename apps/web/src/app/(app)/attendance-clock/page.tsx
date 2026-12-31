@@ -222,6 +222,7 @@ export default async function AttendanceClockPage() {
             isClockedIn={!!openSession}
             currentWorkMode={openSegment?.work_mode ?? null}
             since={openSession?.clock_in_at ?? null}
+            segment={openSegment ? { id: openSegment.id, workMode: openSegment.work_mode, projectName: openSegment.project_name, leadId: openSegment.project_lead_employee_id } : null}
             colleagues={colleagues}
             timeZone={timeZone}
           />
