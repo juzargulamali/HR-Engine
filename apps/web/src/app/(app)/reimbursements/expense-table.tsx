@@ -1,3 +1,4 @@
+import { dateText } from "@/lib/projects/format";
 import Link from "next/link";
 import { money, STAGE_LABEL, waitedDays, type ExpenseRow } from "@/lib/expenses/data";
 
@@ -13,7 +14,7 @@ export function ExpenseCards({ rows, showClaimant = false }: { rows: ExpenseRow[
               <span className="min-w-0 break-words font-medium">{showClaimant || r.mine === false ? `${r.claimant}: ` : ""}{r.purpose || r.category}</span>
               <span className="whitespace-nowrap tabular-nums">{r.share ? "Your part " : ""}{money(r.currency, r.amount)}</span>
               <span className="w-full break-words text-sm text-muted-foreground">
-                {r.expense_date} · {r.job} · <strong className="font-medium text-foreground">{STAGE_LABEL[r.stage]}</strong>
+                {dateText(r.expense_date)} · {r.job} · <strong className="font-medium text-foreground">{STAGE_LABEL[r.stage]}</strong>
                 {r.step.people.length > 0 && open ? ` · with ${r.step.people.join(r.step.all ? " and " : " or ")}` : ""}
                 {open && r.stage !== "draft" ? ` · ${waitedDays(r.step.since)} d at this step` : ""}
                 {r.late_days ? ` · sent ${r.late_days} days after the date` : ""}

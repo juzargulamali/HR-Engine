@@ -1,3 +1,4 @@
+import { momentDateText } from "@/lib/format/business-date";
 import Link from "next/link";
 import { dateText } from "@/lib/projects/format";
 import type { createClient } from "@/lib/supabase/server";
@@ -84,7 +85,7 @@ const day = (from: string, to: string) => (from === to ? from : `${from} to ${to
 const money = (n: number | string | null, currency: string | null) => (n === null ? "none" : `${currency ?? ""} ${Number(n).toLocaleString("en-GB")}`.trim());
 const allowances = (a: Record<string, unknown> | null) => Object.entries(a ?? {}).map(([k, v]) => `${k.replace(/_/g, " ")} ${String(v)}`).join(", ") || "none";
 
-export function RoundASections({ load, viewerUserId }: { load: RoundALoad; viewerUserId?: string }) {
+export function RoundASections({ load, viewerUserId, timeZone = "Asia/Dubai" }: { load: RoundALoad; viewerUserId?: string; timeZone?: string }) {
   const { hrLeave, notices, pay, exits, gaps, overdue } = load;
   return (
     <>
@@ -98,7 +99,7 @@ export function RoundASections({ load, viewerUserId }: { load: RoundALoad; viewe
                 const next = attentionNext(r);
                 return (
                   <li key={`${r.kind}:${r.ref_id}`} className="space-y-1 [overflow-wrap:anywhere]">
-                    <p><strong className="text-warning">{PROBLEM_WORDS[r.problem]}</strong> · {KIND_WORDS[r.kind]} · {r.subject}{r.date ? `, ${dateText(r.date)}` : ""}{r.waiting_for ? ` · waiting for ${r.waiting_for}` : ""} · {r.working_days === null ? "age in working days not counted" : `${r.working_days} working day${r.working_days === 1 ? "" : "s"}`}, since {r.since.slice(0, 10)}</p>
+                    <p><strong className="text-warning">{PROBLEM_WORDS[r.problem]}</strong> · {KIND_WORDS[r.kind]} · {subjectWords(r.subject)}{r.date ? `, ${dateText(r.date)}` : ""}{r.waiting_for ? ` · waiting for ${r.waiting_for}` : ""} · {r.working_days === null ? "age in working days not counted" : `${r.working_days} working day${r.working_days === 1 ? "" : "s"}`}, since {momentDateText(r.since, timeZone)}</p>
                     <p>{next.words}{next.href ? <> <Link className="inline-flex min-h-11 items-center text-accent underline underline-offset-2 sm:min-h-0" href={next.href}>{next.link}</Link></> : null}</p>
                   </li>
                 );
@@ -194,6 +195,9 @@ export function RoundASections({ load, viewerUserId }: { load: RoundALoad; viewe
   );
 }
 
+/** "Payroll 2026-12, ..." names its month in words. */
+const subjectWords = (subject: string) => subject.replace(/^Payroll (\d{4})-(\d{2})\b/, (_, y: string, m: string) => `Payroll ${new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(Number(y), Number(m) - 1, 1)))}`);
+
 /** The stored effect sentence, shown with the app's own date and status words. Display only: the record keeps what was written. */
 const effectWords = (effect: string, applied: boolean) => (applied ? effect.replace("would change from", "changed from").replace("would be removed", "was removed") : effect).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => dateText(d)).replace(/\b(partial_day|not_recorded)\b/g, (w) => w.replace("_", " ")).replace(/\b(\d+)\.00 h\b/g, "$1 h");
 
@@ -217,7 +221,7 @@ export function CorrectionNotices({ load }: { load: Load<CorrectionNotice> }) {
           {load.rows.map((n) => (
             <li key={n.id} id={`change-${n.id}`} data-actionable={noticeIsMine(n) || undefined} className="scroll-mt-16 space-y-1 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
               <p><strong>{n.mine ? "Your record" : n.employee_name}</strong> <span className="text-muted-foreground">· {n.effective ? "changed" : "proposed"} by {n.changed_by ?? "HR"} on {localDateTime(n.changed_at, n.time_zone)}</span></p>
-              <p>{effectWords(n.effect, Boolean(n.effective))}</p>
+              <p>{effectWords(n.mine ? n.effect : n.effect.replace(/^Your /, "Their "), Boolean(n.effective))}</p>
               <NoticeComparison notice={n} />
               {n.reason ? <p><span className="text-muted-foreground">Reason: </span>{n.reason}</p> : null}
               <p className="text-muted-foreground">{noticeStatus(n)}{n.resolved_by ? ` · decided by ${n.resolved_by}` : ""}</p>

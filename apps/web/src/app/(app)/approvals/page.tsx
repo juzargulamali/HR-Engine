@@ -702,7 +702,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams?: P
           <CardContent data-actionable><ExpenseCards rows={expenseQueue} showClaimant /></CardContent>
         </Card>
       ) : null}
-      <RoundASections load={roundA} viewerUserId={session.userId} />
+      <RoundASections timeZone={ownZone} load={roundA} viewerUserId={session.userId} />
       <PersonalCorrectionsSection load={personalCorrections} />
       <LeaveChangesSection load={leaveChanges} />
       {payChanges ? <PayChangeApprovalsCard load={payChanges.state === "ok" ? { state: "ok", approvals: payChanges.approvals.filter((a) => a.status === "waiting") } : payChanges} showEmployee retryHref="/approvals" timeZone={ownZone} /> : null}
