@@ -319,14 +319,16 @@ Use Correct pay record on the Compensation tab's history when an entry was wrong
 - id: people-payroll-figures
 - area: people
 - status: published
-- keywords: payroll figures; net total; hide figures; show figures; totals by currency; payroll list; breakdown
+- keywords: payroll figures; net total; hide figures; show figures; totals by currency; partial total; payroll list; breakdown; is an approved run paid; approved or paid; approved sent and paid; figures hidden; button off while figures are hidden
 - links: Payroll -> /payroll
 - screens: /payroll; /payroll/[id]
 
-Payroll shows each run's net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial leaves out leave encashment recorded in days.
 
-1. Open Payroll. The newest run shows its net and where it stands; press Open the run for the lines.
-2. Press Hide figures to cover amounts while someone else can see your screen, and Show figures to bring them back. It changes only what is drawn in this browser tab, not who may see payroll. The card where you check or approve a run always shows the totals being decided.
+Payroll shows a separate net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial is not complete: it leaves out leave encashment that is recorded in days and has no money amount yet. Approving a run, sending it and paying it are separate things: Approved means the figures were agreed, Marked as sent records that the file was passed on, and neither one means anyone has been paid.
+
+1. Open Payroll. The newest run shows its totals and where it stands; press Open the run for the lines.
+2. Press Hide figures while someone else can see your screen. Amounts and typed notes are covered in this browser tab only; nothing on the record changes, and it does not change who may see payroll.
+3. Press Show figures before you check a salary, record or replace an amount decision, add or change a line, ask for or decide an exception, forward a run to Finance or approve or return it. Those buttons stay off while figures are hidden. What you had already typed is still there.
 
 ## A payroll run says it is on hold
 - id: people-payroll-hold

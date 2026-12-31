@@ -26,10 +26,11 @@ My Day is the home page. It shows what needs you today, according to what you ha
 - links: My Day -> /
 - screens: /
 
-Crystal (light) and Obsidian (dark) are at the top of the page. The Display button beside them sets the background (Glass, Wallpaper or Solid) and, on a computer, the spacing. A wallpaper photo stays in the open browser tab only: it is never uploaded, and it is cleared when you reload or sign out.
 
-1. Press Crystal or Obsidian at the top to switch between light and dark.
-2. Press the Display button (the sliders icon), or Wallpaper on My Day.
+Open Display to choose Crystal or Obsidian. On wider screens, you can also switch at the top. Crystal is the light look and Obsidian the dark one. Display (the sliders button) also sets the background to Glass, Wallpaper or Solid and, on a computer, the spacing. A wallpaper photo of your own stays in that one browser tab: it is not uploaded, other tabs and devices do not show it, and it is gone when you reload the page, close the tab or sign out.
+
+1. Press the Display button (the sliders button), or Wallpaper on My Day.
+2. Choose Crystal or Obsidian.
 3. To use your own photo, press Choose wallpaper and pick a JPG, PNG or WebP image under 32 MB. Blur and Theme tint keep the page readable.
 4. Press Remove to take the photo away, or Reset display to go back to the standard look.
 

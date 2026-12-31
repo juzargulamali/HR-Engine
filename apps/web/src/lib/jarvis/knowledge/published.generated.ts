@@ -65,10 +65,10 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "solid background",
       "display"
     ],
-    "summary": "Crystal (light) and Obsidian (dark) are at the top of the page. The Display button beside them sets the background (Glass, Wallpaper or Solid) and, on a computer, the spacing. A wallpaper photo stays in the open browser tab only: it is never uploaded, and it is cleared when you reload or sign out.",
+    "summary": "Open Display to choose Crystal or Obsidian. On wider screens, you can also switch at the top. Crystal is the light look and Obsidian the dark one. Display (the sliders button) also sets the background to Glass, Wallpaper or Solid and, on a computer, the spacing. A wallpaper photo of your own stays in that one browser tab: it is not uploaded, other tabs and devices do not show it, and it is gone when you reload the page, close the tab or sign out.",
     "steps": [
-      "Press Crystal or Obsidian at the top to switch between light and dark.",
-      "Press the Display button (the sliders icon), or Wallpaper on My Day.",
+      "Press the Display button (the sliders button), or Wallpaper on My Day.",
+      "Choose Crystal or Obsidian.",
       "To use your own photo, press Choose wallpaper and pick a JPG, PNG or WebP image under 32 MB. Blur and Theme tint keep the page readable.",
       "Press Remove to take the photo away, or Reset display to go back to the standard look."
     ],
@@ -1501,13 +1501,20 @@ export const PUBLISHED_GUIDANCE: GuidanceEntry[] = [
       "hide figures",
       "show figures",
       "totals by currency",
+      "partial total",
       "payroll list",
-      "breakdown"
+      "breakdown",
+      "is an approved run paid",
+      "approved or paid",
+      "approved sent and paid",
+      "figures hidden",
+      "button off while figures are hidden"
     ],
-    "summary": "Payroll shows each run's net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial leaves out leave encashment recorded in days.",
+    "summary": "Payroll shows a separate net total for each currency, as recorded on the run. Currencies are never added together. A total marked partial is not complete: it leaves out leave encashment that is recorded in days and has no money amount yet. Approving a run, sending it and paying it are separate things: Approved means the figures were agreed, Marked as sent records that the file was passed on, and neither one means anyone has been paid.",
     "steps": [
-      "Open Payroll. The newest run shows its net and where it stands; press Open the run for the lines.",
-      "Press Hide figures to cover amounts while someone else can see your screen, and Show figures to bring them back. It changes only what is drawn in this browser tab, not who may see payroll. The card where you check or approve a run always shows the totals being decided."
+      "Open Payroll. The newest run shows its totals and where it stands; press Open the run for the lines.",
+      "Press Hide figures while someone else can see your screen. Amounts and typed notes are covered in this browser tab only; nothing on the record changes, and it does not change who may see payroll.",
+      "Press Show figures before you check a salary, record or replace an amount decision, add or change a line, ask for or decide an exception, forward a run to Finance or approve or return it. Those buttons stay off while figures are hidden. What you had already typed is still there."
     ],
     "links": [
       {
