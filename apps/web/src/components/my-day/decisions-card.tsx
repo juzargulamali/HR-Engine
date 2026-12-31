@@ -31,7 +31,7 @@ function Row({ item }: { item: ActionItem }) {
   );
 }
 
-/** `featured`: the same item is shown in full just above (My Day's next item), so the row keeps its place and count but not its description. */
+/** `featured`: the same item is shown in full just above (My Day's next item), so its row is kept to one line of each. */
 function AttentionRow({ item, featured = false }: { item: AttentionItem; featured?: boolean }) {
   const urgent = item.tier === 0;
   const meta = [item.what, item.context].filter(Boolean).join(" · ");
@@ -41,7 +41,7 @@ function AttentionRow({ item, featured = false }: { item: AttentionItem; feature
         <item.icon className={urgent ? "h-4 w-4 flex-none text-destructive" : "h-4 w-4 flex-none text-[hsl(var(--os-amber))]"} aria-hidden />
         <span className="min-w-0 flex-1">
           <span className={featured ? "block truncate font-medium" : "block break-words font-medium"}>{item.title}</span>
-          {featured ? <span className="block text-os-ui text-muted-foreground">Next, shown above</span> : <span className="block break-words text-os-ui text-muted-foreground">{meta}</span>}
+          <span className={featured ? "block truncate text-os-ui text-muted-foreground" : "block break-words text-os-ui text-muted-foreground"}>{meta}</span>
           {item.when ? <span className={urgent ? "block break-words text-os-ui font-medium text-destructive" : "block break-words text-os-ui text-muted-foreground"}>{item.when}</span> : null}
           {item.also.length > 0 ? <span className="block break-words text-os-ui text-muted-foreground">Also: {item.also.join("; ")}</span> : null}
         </span>

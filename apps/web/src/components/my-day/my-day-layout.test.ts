@@ -10,10 +10,14 @@ describe("My Day layout source guards", () => {
   it("the DOM is the priority sequence: no CSS order, no contents wrappers, no positive tabindex, no duplicated cards", () => {
     expect(page).not.toMatch(/\border-(\d|last|first|none)\b|xl:order-|\bcontents\b|tabIndex=\{[1-9]/);
     const at = (needle: string) => page.indexOf(needle);
-    const seq = ["<DayHero", "<AttentionLine", "<DecisionsCard", "<SiteAssignmentsCard", "<NextDispatch", "<AttendanceClockCard", "<MyWorkToday", "<DeliveryWeekCard", 'aria-label="Today at a glance"', "<OperationsSummary", "<SalesPipeline", "<ProjectHealth", "<PeopleToday"].map(at);
+    const seq = ["<DayHero", "<AttentionLine", "<DecisionsCard", "<SiteAssignmentsCard", "<NextDispatch", "<AttendanceClockCard", "<MyWorkToday", "<DeliveryWeekCard", 'aria-label="Today at a glance"', "<OperationsSummary", "<SalesPipeline", "<ProjectHealth", "<PeopleToday"].map((n) => (n === "<SalesPipeline" ? page.lastIndexOf(n) : at(n)));
     expect(seq.every((n) => n > 0)).toBe(true);
     expect([...seq].sort((a, b) => a - b)).toEqual(seq);
-    for (const c of ["<DayHero", "<DecisionsCard", "<MyWorkToday", "<AttendanceClockCard", "<SiteAssignmentsCard", "<PeopleToday", "<NextDispatch", "<OperationsSummary", "<DeliveryWeekCard", "<SalesPipeline", "<ProjectHealth"]) expect(page.split(c).length - 1).toBe(1);
+    for (const c of ["<DayHero", "<DecisionsCard", "<MyWorkToday", "<AttendanceClockCard", "<SiteAssignmentsCard", "<PeopleToday", "<NextDispatch", "<OperationsSummary", "<DeliveryWeekCard", "<ProjectHealth"]) expect(page.split(c).length - 1).toBe(1);
+    // The pipeline has two places that can never both be drawn: beside the list when there is no project work to fill that column, otherwise below the figures.
+    expect(page.split("<SalesPipeline").length - 1).toBe(2);
+    expect(page).toContain("{salesBeside ? <div className=\"min-w-0\"><SalesPipeline");
+    expect(page).toContain("{hasSales && !salesBeside ? <SalesPipeline");
     // the People & HR section stays last in the DOM
     expect(page.indexOf('aria-labelledby="hr-today"')).toBeGreaterThan(at("<PeopleToday"));
   });
