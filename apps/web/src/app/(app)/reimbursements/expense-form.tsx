@@ -243,7 +243,7 @@ export function ExpenseForm({ jobs: todaysJobs, colleagues = [], canFindOthers =
           </Alert>
         ) : held ? (
           <Alert data-testid="expense-held">
-            <p>{held.claimId ? <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</> : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
+            <p>{held.claimId ? (held.name === "yourself" ? "Your draft is saved." : <>Saved as a draft for <strong>{held.name}</strong>. It stays theirs.</>) : <>This may have been saved for <strong>{held.name}</strong>. Submit finishes it for them, or check My expenses.</>}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {held.claimId ? <Link href={`/reimbursements/${held.claimId}`} className="inline-flex min-h-[40px] items-center font-medium underline">Open the saved draft</Link> : null}
               <Button type="button" variant="outline" className="min-h-[40px]" disabled={busy} onClick={() => { newEntry(); setError(null); setDuplicate(false); }}>Start a separate entry</Button>
