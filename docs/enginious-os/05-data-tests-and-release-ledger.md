@@ -367,6 +367,12 @@ Module roles of these personas in the Sales, Projects and Budget seeds are as de
 * Broader user and security testing is planned separately and is **not done**.
 * Deferred items have no hosted tests: scheduled jobs and the Recovery Leave scheduler (activation deferred by owner decision; hosted status `Unverified`).
 
+## Signature draft pull request: six-item closure (facts kept apart)
+* Merged: no (draft pull request 154). Required CI on the new head: recorded on the pull request, not here. Hosted database: no SQL, nothing to apply. Production: not deployed from this branch.
+* Local evidence: focused unit tests (register, early return, clock), signed-in browser checks of the register, early return, clock boundary and client search at 1440 and 390 px, and partial runs of the two People & HR walkthroughs (`modules/signature-design.md` section 15.3).
+* **Open owner decision:** a change that moves both title and pay is offered for approval only to HR Admin but accepted only from Finance when founder authority is on; fixing it needs a new migration. Current behaviour is kept.
+* Not checked: Firefox, WebKit, Safari, physical phones, a screen reader, hosted speed and acceptance.
+
 ## D. Current-state snapshot (at `551f615`)
 
 * **Built and merged:** HR core, Recovery Leave windows (scheduler activation deferred by owner decision; hosted status `Unverified`), Sales & CRM, Projects & Tasks, Inventory (including cross-company receiving and location versus ownership), Project Budget & Expenses, People & Access with grant rules, My Day with the attention count, the launch-refinement correctness, usability and dispatch/return packages. Module detail in `01-overview-and-modules.md`.

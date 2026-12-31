@@ -14,13 +14,13 @@
   "moduleGroups": 14,
   "textPxClasses": 11,
   "textRemClasses": 1,
-  "textTokenClasses": 602,
+  "textTokenClasses": 603,
   "textPxDistinct": {
    "text-[11px]": 6,
    "text-[10px]": 4,
    "text-[13px]": 1
   },
-  "arbitraryPxClasses": 161
+  "arbitraryPxClasses": 162
  },
  "byGroup": [
   {

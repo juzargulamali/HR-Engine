@@ -12,7 +12,7 @@ Approved, staff-facing guidance. JARVIS answers "how do I" questions from the to
 
 Your own leave balances and requests are on the My Leave page, and a new request starts from there. The Recovery Leave figure is the number of days you can actually use now; a Recovery day past its expiry date is not counted, even if it has not yet been removed from the list. A new rejection always has a reason, typed by the approver for you to read. After a rehire your balances start fresh; HR and Finance handle anything left from before. JARVIS cannot read or change leave: use the screens.
 
-1. Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.
+1. Open My Leave. Came back early from leave that has started? Use I came back early on that request (in Poland a half day goes to HR to work out the hours): what you have typed stays if you change the status filter, but it is not sent until you send it; your manager confirms, then HR verifies, and only then do the unused days go back. Clocking in alone returns nothing.
 2. Press the button for a new request, choose the type and dates, and read What this request uses before you send it (see What a leave request will use, and advance leave). If the kind of leave you need is not in the list, open Leave type missing? under the list: it names the HR Admins to speak to in private. Do not use Annual Leave instead.
 3. Under a request's status, "Awaiting approval." means it is with an approver now. "Not confirmed with an approver yet." means the page could not confirm that: refresh, and ask HR if it stays that way.
 4. A rejected request shows "Reason given:" with the approver's words, or "No reason was recorded". An Annual Leave balance below zero is shown as advance leave outstanding.
@@ -237,7 +237,7 @@ The attendance register leads with Needs review: days where a manual entry and t
 - links: Attendance register -> /attendance
 - screens: /attendance
 
-The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history.
+The manual daily entry is the previous register, opened from the Attendance register for one company and date; HR Admins use it. Changing an entry someone already typed needs a reason. The old and new values, who changed it, when, the reason and any effect on Recovery Leave are kept. Clock corrections are a separate step with their own history. Rows you have changed but not saved are kept while you change the date, Show or name search, and the screen says when the name search is hiding some; only rows on screen are saved.
 
 1. Open the manual daily entry for the date and change only the rows that need it. Rows left as they were are not saved again.
 2. If you changed an existing entry, fill in Reason for changing. A first entry needs none.

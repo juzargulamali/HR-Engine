@@ -243,7 +243,7 @@
 |---|---|---|---|---|---|---|
 | HR-153 | Card **Leave across or after the last day**: bookings, Record days taken, Finance check, history; notices on the settlement, Leave tab and exit steps | `/employees/[id]?tab=compensation` | HR Admin records, another person in Finance checks, CEO / CTO read; never the person | W 23.1 | record; one adjustment ledger entry | `DB` (`hr_exit_leave_reconciliation`); local browser run |
 | HR-154 | Annual Leave hold on New leave request, and its read-failure message | `/leave/new` | the person | W 23.2 | none | `Code` (`leave-request-form.test.tsx`); local browser run |
-| HR-155 | Manual daily entry: row labels, Reason for changing, Corrections for this date | `/attendance?manual=1` | HR Admin of the company | W 23.3 | register rows and history | `DB`; `Code` (`bulk-attendance-form.test.tsx`); local browser run |
+| HR-155 | Manual daily entry: row labels, Reason for changing, Corrections for this date | `/attendance?manual=1` | HR Admin of the company | W 23.3 | register rows and history | `DB`; `Code` (`bulk-attendance-form.test.tsx`); local browser run Six-item closure: unsaved rows and their reasons are kept, in this tab's memory only, through Show, name and date changes (per user, company, date and person); hidden rows are not sent: unit tests and local browser at 1440 and 390 px. |
 | HR-156 | Rejecting a leave request needs a reason | `/approvals` | the step's approver | W 23.4 | decision with reason | `DB`; `Code` (`decision-buttons.test.tsx`); local browser run |
 
 **Counts after this section.** 4 rows, HR-153 to HR-156. **154 rows in the whole file** (150 before).
@@ -258,7 +258,7 @@
 | HR-160 | Case card: answer the date, confirm arrangements, handover, schedule, close, history | `/employment` | manager, HR Admin | W 24.2 | case versions; scheduled exit | `DB`; browser |
 | HR-161 | Case card: send to and decide by a founder, record communication and answers | `/employment` | HR Admin; all-companies CEO / CTO; the person after communication | W 24.3 | decision; communication | `DB`; browser |
 | HR-162 | Older **End employment** refused without a ready case | `/employees/[id]` | HR Admin | W 24.4 | none | `DB`; browser |
-| HR-163 | **I came back early** and the **Early returns from leave** card | `/leave` | the person; manager; HR Admin | W 24.5 | return request; verified tail | `DB`; browser |
+| HR-163 | **I came back early** and the **Early returns from leave** card | `/leave` | the person; manager; HR Admin | W 24.5 | return request; verified tail | `DB`; browser Six-item closure: an unsent return date, half-day choice and note are kept through the status filter and Back/Forward, per user and request, and cleared on success: unit tests and local browser at 1440 and 390 px. |
 | HR-164 | Manager confirmation of a return | `/approvals` | current approver | W 24.5 | approval step | `DB`; browser |
 | HR-165 | Recovery days on the exit-leave record | `/employees/[id]?tab=compensation` | HR Admin; Finance checks | W 24.6 | exit record | `DB`; browser (mixed booking) |
 | HR-166 | Separate the earlier balance; earlier-period figure after a rehire | `/employees/[id]` | HR Admin | W 24.7 | ledger entry to the earlier period | `DB`; browser (rehire) |
